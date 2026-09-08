@@ -28,14 +28,17 @@ their real domain/contracts and never import oracle logic.
 | `CAP-PKG-TESTKIT-003` | interoperability, downgrade, replay, resilience, privacy-adversary or disabled-profile scenario | protocol, clock, network, observer, collusion, onboarding cancellation/abandonment, dependency outage, backup/restore, intermediary crash and other failures are injected reproducibly and an unapproved/disabled profile remains unreachable | `GOV-004`, `SEC-001`, `SUP-001`, `DAT-002`, `DAT-003`, `SRV-033`, `WAL-036` | `ACC-001`, `ACC-002`, `ACC-016`, `ACC-017`, `ACC-032`, `ACC-035`, `ACC-036`, `ACC-039`, `ACC-046`–`ACC-070` |
 | `CAP-PKG-TESTKIT-004` | G1 planning or completed test execution | versioned control-plan schema/instance first joins every canonical atomic child to its row/snapshot digest, concrete component, ACC/oracle and expected evidence; runs then produce signed results, profile/gate verdict, control-level coverage and privacy-minimised immutable evidence without raw subject identifiers or payloads | `GOV-003`, `GOV-004`, `SUP-001`, `DAT-002`, `DAT-003`, `SRV-033`, `WAL-036` | `ACC-002`, `ACC-017`, `ACC-032`, `ACC-036`, `ACC-039`, `ACC-041`, `ACC-042`, `ACC-050`, `ACC-062`–`ACC-070` |
 | `CAP-PKG-TESTKIT-005` | approved defect reproduction request | redacted synthetic replay bundle recreates the scenario without production data, stable identifiers or secrets | `SEC-001`, `SUP-001` | `ACC-035`, `ACC-042` |
+| `CAP-PKG-TESTKIT-006` | FULL lifecycle notice or mailbox view | active synthetic-notification-sink-v1 receiver and one-time-challenge viewer display only the bounded generic notice, without real delivery or recovery-authority claim | `SRV-017`, `SRV-029`, `WAL-014`, `DAT-001` | `ACC-029`, `ACC-044`, `ACC-055`, `ACC-042` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
 | `ELM-PKG-TESTKIT-001` | Fixture factory | creates schema-valid and deliberately invalid synthetic inputs, unlinkability transcripts and deletion/restore canaries | local/CI test artefacts |
-| `ELM-PKG-TESTKIT-002` | Protocol and synthetic peer simulators | expose PID/PoA issuer, exact ISO reader/wallet, trust/status/time, `.test` notification/handoff and signing-CA state machines; `synthetic-signing-ca-v1` alone owns its test hierarchy | isolated `.test` containers; never production authority/CA/QTSP trust |
+| `ELM-PKG-TESTKIT-002` | Protocol and synthetic peer simulators | expose PID/PoA issuer, exact ISO reader/wallet, trust/status/time, `.test` notification/handoff and signing-CA state machines; `synthetic-signing-ca-v1` alone owns its test hierarchy FULL: additional isolated synthetic TS2 receiver, generic issuer, PSP/payment RP and foreign matching source; no real authority or shared business data. | isolated `.test` containers; never production authority/CA/QTSP trust |
 | `ELM-PKG-TESTKIT-003` | Scenario and observer orchestrator | controls clock, network, edge logs, colluding actors, ordering, backup images and failure injection | local/CI runner |
 | `ELM-PKG-TESTKIT-004` | Control-plan, result and replay packager | validates the bijective canonical-child plan, signs privacy-minimised manifests and creates redacted synthetic reproduction bundles | versioned control plan and immutable evidence artefacts |
 | `ELM-PKG-TESTKIT-005` | Semantic oracle | evaluates reviewed contract/profile rules, state transitions and expected results without exposing a network endpoint | versioned local/CI test library |
+| `ELM-PKG-TESTKIT-006` | FULL synthetic mailbox receiver | receives CTR-015 notices at mailbox.bg-open-wallet.test under synthetic-notification-sink-v1; bounded queue/retry/receipt/TTL | isolated testkit service/state; no real provider plugin |
+| `ELM-PKG-TESTKIT-007` | FULL mailbox viewer | one-time-challenge access to generic bilingual notice and truthful receipt state | separate browser page; no cross-mailbox list/search or persistent browser storage |
 
 ## Interfaces and dependencies
 
@@ -568,3 +571,25 @@ Primary coverage: `GOV-003`, `GOV-004`, `SEC-001`, `SUP-001`, `ACC-001`,
 - [E2E testing application](../../upstream/eu-digital-identity-wallet/eudi-doc-testing-application)
 - [Interoperability Test Bed](../../upstream/eu-digital-identity-wallet/eudi-itb)
 - [Wallet tester](../../upstream/eu-digital-identity-wallet/eudi-app-web-wallet-tester-py)
+
+## SYNTHETIC_FULL_V1 active demo peers
+
+`DEC-030` enables mailbox receiver/viewer as active overlay elements, owned
+by PKG-TESTKIT through logical `ADP-NOTIF`/`CTR-015`. Exact host is
+`mailbox.bg-open-wallet.test`; one-time OS-CSPRNG 256-bit challenge expires
+in five minutes and binds run, destination and read action. Consumed/expired,
+wrong-run/destination and guessed challenges reveal no content. Challenge
+values never enter URLs, referrers, logs or browser storage. A short-lived
+view does not mint a reusable mailbox access token or complete recovery.
+
+Parent notice template, enqueue≤60s, bounded retry/deadline, payload≤24h,
+receipt≤30d and no-backup rules remain. Viewer uses no-store responses,
+strict origin/CSRF policy and no analytics, subject search or mailbox index.
+Human viewing is a demo action, not proof of institutional delivery; lifecycle
+success remains separate from delivery. Unit keys/credentials/PID/RP/history
+are never payload. The receiver/viewer have human demo/smoke and web axe.
+
+FULL test peers also include synthetic TS2 receiver, catalogue fixture source,
+generic issuer source, PSP/ASPSP and foreign matching source. They use isolated
+`.test` identities and never route to the Commission, real provider or
+authoritative national registry. E2E no-route fixtures remain profile-scoped.

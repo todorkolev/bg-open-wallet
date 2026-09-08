@@ -19,10 +19,10 @@ store wallet credentials by default or bypass RP access-certificate custody.
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-PKG-RP-SDK-001` | active RP starts/polls a direct native remote or proximity transaction; future browser/combined/intermediary request | active typed initialisation, engagement, status and response result adds no per-use wallet/issuer/registry/status call. Disabled browser/combined/intermediary branches export no runtime entry point/route/state and reject before request/disclosure | `SRV-022`, `WAL-004`, `WAL-029`, `WAL-030`, `DAT-002` | `ACC-006`, `ACC-007`, `ACC-047`, `ACC-048`, `ACC-064` |
-| `CAP-PKG-RP-SDK-002` | active registered purpose/attribute request, or future promoted pseudonym/payment-SCA request | active minimised DCQL/request is constructed without stable cross-RP SDK metadata. TS12 is target-contract documentation only: active synthetic has no SDK entry point, exported runtime branch or state for it and keeps only schema/negative no-route fixtures | `SRV-022`, `SRV-031`, `WAL-007`, `WAL-029`, `WAL-032`, `WAL-033`, `DAT-002` | `ACC-027`, `ACC-047`, `ACC-050` disabled gate, `ACC-051`, `ACC-063` |
+| `CAP-PKG-RP-SDK-001` | active RP starts/polls a direct native remote or proximity transaction; future browser/combined/intermediary request | active typed initialisation, engagement, status and response result adds no per-use wallet/issuer/registry/status call. Disabled browser/combined/intermediary branches export no runtime entry point/route/state and reject before request/disclosure FULL: execute browser/combined/intermediary contract with actor separation and zero intermediary persistence. | `SRV-022`, `WAL-004`, `WAL-029`, `WAL-030`, `DAT-002` | `ACC-006`, `ACC-007`, `ACC-047`, `ACC-048`, `ACC-064` |
+| `CAP-PKG-RP-SDK-002` | active registered purpose/attribute request, or future promoted pseudonym/payment-SCA request | active minimised DCQL/request is constructed without stable cross-RP SDK metadata. TS12 is target-contract documentation only: active synthetic has no SDK entry point, exported runtime branch or state for it and keeps only schema/negative no-route fixtures FULL: build the exact synthetic TS12 request under DEC-030; parent SCA no-route is E2E-only. | `SRV-022`, `SRV-031`, `WAL-007`, `WAL-029`, `WAL-032`, `WAL-033`, `DAT-002` | `ACC-027`, `ACC-047`, `ACC-050` disabled gate, `ACC-051`, `ACC-063` |
 | `CAP-PKG-RP-SDK-003` | callback or response delivery | nonce, state, session and idempotency checks produce an explicit outcome | `SRV-022`, `WAL-029`, `WAL-030` | `ACC-047`, `ACC-048` |
-| `CAP-PKG-RP-SDK-004` | successful verifier validation | validation report and minimum disclosed claims are handed to the RP application | `SRV-022`, `WAL-033` | `ACC-047`, `ACC-051` |
+| `CAP-PKG-RP-SDK-004` | successful verifier validation | validation report and minimum disclosed claims are handed to the RP application FULL: AgeAtLeast18V1 findings are exposed separately, never converted to RP business success when holder/status is unresolved. | `SRV-022`, `WAL-033` | `ACC-047`, `ACC-051` |
 | `CAP-PKG-RP-SDK-005` | SDK integration/conformance build | synthetic web/mobile examples expose secure headers, typed error UX and exact enabled/disabled profile verdicts | `GOV-004`, `SRV-022` | `ACC-036`, `ACC-047`, `ACC-048`, `ACC-050` |
 
 | Element ID | Element | Responsibility | Runtime / store |
@@ -30,7 +30,7 @@ store wallet credentials by default or bypass RP access-certificate custody.
 | `ELM-PKG-RP-SDK-001` | Verifier client | calls transaction and response endpoints using pinned contracts | RP application process |
 | `ELM-PKG-RP-SDK-002` | Request builder | constructs registered, minimized DCQL/request payloads | RP application process |
 | `ELM-PKG-RP-SDK-003` | Session guard | enforces nonce, state, callback, expiry and idempotency checks | caller-supplied request guard constrained to 5 minutes/no backup; raw wallet response and decryption key never enter the SDK store |
-| `ELM-PKG-RP-SDK-004` | Result mapper and examples | exposes validated minimal claims and safe integration patterns | language package/examples |
+| `ELM-PKG-RP-SDK-004` | Result mapper and examples | exposes validated minimal claims and safe integration patterns FULL: typed proof result and no raw credential/proof or reusable digest in examples. | language package/examples |
 
 ## Interfaces and dependencies
 
@@ -108,3 +108,13 @@ Primary coverage: `GOV-004`, `WAL-029`, `WAL-030`, `WAL-032`, `WAL-033`,
 - [Verifier web UI](../../upstream/eu-digital-identity-wallet/eudi-web-verifier)
 - [Booking RP demo](../../upstream/eu-digital-identity-wallet/eudi-web-booking-service-demo)
 - [Recruitment RP demo](../../upstream/eu-digital-identity-wallet/eudi-web-recruitment-service-demo)
+
+## SYNTHETIC_FULL_V1 contract scope
+
+`DEC-030` и [FULL contracts](../architecture/synthetic-full-v1.md) задават
+изпълнимия synthetic subset на горните future/no-route rows. Parent E2E
+restrictions остават E2E-only за приетите additions; всяка друга disabled
+capability и qualified/representation branch остава без entry point.
+Exact source/native/profile/circuit/wire locks и applicable negative tests
+предхождат feature admission; human demo, automated smoke и web axe са
+задължителни по [quality gates](../delivery/quality-gates.md).

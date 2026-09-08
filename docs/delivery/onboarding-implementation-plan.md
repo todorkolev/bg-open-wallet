@@ -558,3 +558,37 @@ canonical requirement, interface text, decision, source pin, machine profile
 reviewed canonical промяна. След интегрирането ѝ G0/G1 planning и целият
 remaining dependency graph се оценяват отново спрямо новия current snapshot;
 старите generated locks и G2 evidence не се приемат автоматично.
+
+## SYNTHETIC_FULL_V1 — Run 2 overlay
+
+[`DEC-030`](../governance/decisions/DEC-030.md) и
+[synthetic-full-v1 delta](../../baseline/test-profiles/synthetic-full-v1.yaml)
+разширяват engineering scope, без да променят parent onboarding YAML или
+`DEC-003`. Първо се materialise-ват overlay composition, новите scoped
+decisions и contract/schema/negative fixtures; после pinned toolchain,
+KVM emulator, Keycloak/registrar, demo DNS/TLS, mailbox и WebAuthn enrollment.
+`SVC-PREG`/общият `SVC-CATALOG`/`ADP-PROVIDER-NOTIF` и operator portal
+предхождат зависимите J-14/J-18/UI slices. J-09/J-11/J-12/J-15/J-17/J-19/J-24
+са FULL-only extensions; J-25/J-26 са отложени по DEC-030.
+
+G1/G2 и DOR остават необходими за invoked contracts. Scoped FULL readiness
+не наследява E2E negative no-route disposition за изрично включените branches;
+проверява се срещу новия profile и текущия interface register. G4–G6 остават
+отделни provider, real-data и production gates. Това планиране не стартира
+имплементация без отделно owner указание.
+
+Completion прилага [FULL quality gates](quality-gates.md): human demo AC и
+one automated smoke per task, hermetic build, unit/integration и web axe. UI
+задачите не чакат DSSE chains, qualification locks, MobSF или evidence index.
+Android KVM SDK 37 x86_64 emulator е приет qualification/run-context input;
+iOS е core + web rendering без native/platform claim. Final review е internal
+fresh native review на exact candidate, `synthetic engineering only`; E2E
+external institutional keyholder/RC/INDEX/FINAL chain не блокира FULL финала
+и никой Run 1 missing result не се преименува на PASS.
+
+Tier B планирането следва [FULL contracts](../architecture/synthetic-full-v1.md):
+source/SDK/Keycloak locks → common catalogue/provider/portal/mailbox → mobile
+UI/emulator → J-09/J-11/J-12/J-14/J-15/J-17/J-19/J-24. G1 материализира exact
+contract/circuit/transcript bytes преди feature build. J-25/J-26 са отложени
+по `DEC-030`; липсващ native iOS или external interop evidence остава честно
+неизпълнен, а internal final review прилага само FULL scope.

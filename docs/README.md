@@ -1,7 +1,7 @@
 # Документация
 
 > **Статус:** работна GitHub-native wiki за full target architecture;
-> `SYNTHETIC_E2E_V1` е разрешен за техническа имплементация, а official pilot/
+> `SYNTHETIC_E2E_V1` и `SYNTHETIC_FULL_V1` са приети engineering overlays; official pilot/
 > production остава отделен promotion stage
 >
 > **Каноничен регистър на решенията:** [Решения и отворени въпроси](governance/decision-register.md)
@@ -171,3 +171,12 @@ flowchart TD
 Git историята и release tags пазят предишните версии. Стари копия не се държат
 в активното wiki дърво, защото могат да станат неволен източник за човек или
 implementation agent.
+
+## Run 2 synthetic overlay
+
+[`DEC-030`](governance/decisions/DEC-030.md) и
+[`synthetic-full-v1`](../baseline/test-profiles/synthetic-full-v1.yaml)
+определят FULL delta, human demo acceptance, KVM emulator qualification и
+internal final engineering review. Канонната промяна разрешава планиране;
+implementation start изисква отделно owner указание. Parent profile остава
+непроменен, а synthetic engineering не е production/certification approval.

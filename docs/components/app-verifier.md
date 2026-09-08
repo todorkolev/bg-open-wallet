@@ -46,12 +46,12 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-APP-VERIFIER-001` | active direct native online/proximity use case; future browser/combined/intermediary | active request contains only registered actor, purpose and attributes, fresh transaction metadata and exact RP/reader signing binding. Disabled channels have no entry point/bridge/route/state and reject before request/disclosure; intermediary requires separate zero-persistence proof before promotion | `SRV-007`, `SRV-022`, `WAL-005`, `WAL-006`, `WAL-008`, `WAL-029`, `WAL-030`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-063`, `ACC-064` |
+| `CAP-APP-VERIFIER-001` | active direct native online/proximity use case; future browser/combined/intermediary | active request contains only registered actor, purpose and attributes, fresh transaction metadata and exact RP/reader signing binding. Disabled channels have no entry point/bridge/route/state and reject before request/disclosure; intermediary requires separate zero-persistence proof before promotion FULL DEC-030: browser/combined/intermediary request preview with separate registered actors and no intermediary persistence. | `SRV-007`, `SRV-022`, `WAL-005`, `WAL-006`, `WAL-008`, `WAL-029`, `WAL-030`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-063`, `ACC-064` |
 | `CAP-APP-VERIFIER-002` | wallet response | machine-readable validation/policy result is rendered with allowlisted claims only and has RP-purpose retention/deletion disposition without cross-session/RP identifier | `SRV-010`, `SRV-011`, `SRV-022`, `DAT-001` | `ACC-005`–`ACC-007`, `ACC-013`, `ACC-030`, `ACC-032`, `ACC-042`, `ACC-047` |
 | `CAP-APP-VERIFIER-003` | offline/proximity session | exact QR/BLE reader role creates a fresh P-256 `EReaderKey` and session state, but signs detached ES256 ReaderAuthenticationBytes with the separate non-exportable RP ReaderAuth key matching its pre-issued maximum-30-day access leaf; it accepts one terminal DeviceResponse/status20 and only `eu.europa.ec.av.1/age_over_18=true`, while cache/time validation makes zero network calls | `WAL-004`, `WAL-016`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-006`, `ACC-007`, `ACC-013`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-064` |
 | `CAP-APP-VERIFIER-004` | user declines wallet route | `synthetic-assisted-web-v1` accessible simulator handles both RP fixtures with a one-time run reference, no wallet/credential/identity graph and only a test result | `WAL-014`, `WAL-026` | `ACC-025`, `ACC-029` |
 | `CAP-APP-VERIFIER-005` | conformance run for an approved profile | deterministic positive/negative fixture result is exported without production personal data; an unapproved W2W profile yields only disabled/gate evidence, not a simulated feature-success result | `SEC-001`, `DAT-001` | `ACC-024`, `ACC-027`, `ACC-035`, `ACC-042` |
-| `CAP-APP-VERIFIER-006` | future ZKP or representation response | executable-disabled in active: no prover/verifier/mandate route/parameter/state exists and invocation rejects before request/disclosure; after promotion, proof/mandate bindings and represented context are validated separately | `SRV-022`, `WAL-031`, `WAL-033` | `ACC-049`, `ACC-051` |
+| `CAP-APP-VERIFIER-006` | future ZKP or representation response | executable-disabled in active: no prover/verifier/mandate route/parameter/state exists and invocation rejects before request/disclosure; after promotion, proof/mandate bindings and represented context are validated separately FULL: AgeAtLeast18V1 minimal result plus explicit crypto/holder/status/non-production findings; representation remains disabled. | `SRV-022`, `WAL-031`, `WAL-033` | `ACC-049`, `ACC-051` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -161,3 +161,13 @@ CA key or demo signing key is never loaded by the application.
 - W2W verifier-wallet behavior remains disabled until Q-26 is decided.
 - `ACC-017` is not allocated to the generic conformance capability; a future
   APP-side W2W capability requires its own approved profile, contract and dossier update.
+
+## SYNTHETIC_FULL_V1 contract scope
+
+`DEC-030` и [FULL contracts](../architecture/synthetic-full-v1.md) задават
+изпълнимия synthetic subset на горните future/no-route rows. Parent E2E
+restrictions остават E2E-only за приетите additions; всяка друга disabled
+capability и qualified/representation branch остава без entry point.
+Exact source/native/profile/circuit/wire locks и applicable negative tests
+предхождат feature admission; human demo, automated smoke и web axe са
+задължителни по [quality gates](../delivery/quality-gates.md).

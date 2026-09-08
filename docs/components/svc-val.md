@@ -7,7 +7,7 @@
 | Kind / ownership | policy-driven validation service / project-owned boundary |
 | Target path / work package | `services/validation-service/` / `WP-70` |
 | Specification status | `DRAFT` |
-| Governing decisions | `Q-02`, `Q-11`, `Q-12`, `Q-14`, `Q-20`, `Q-21` |
+| Governing decisions | `Q-02`, `Q-11`, `Q-12`, `Q-14`, `Q-20`, `Q-21`, `DEC-030` |
 | Primary contract | `CTR-011`; planned verifier dependency `CTR-028`; synthetic certificate status `CTR-044` |
 
 ## Purpose and boundary
@@ -38,15 +38,15 @@ flowchart LR
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
 | `CAP-SVC-VAL-001` | active synthetic-signing result or separately enabled qualified signature, seal or preservation artefact/evidence and policy | active branch returns typed PAdES B-B mechanics, synthetic-chain/status and profile findings without AdES/QES/legal-effect claim; future branches keep signature/seal, certificate, mandate/capacity, qualified-service, revocation/time, timestamp, preservation and format findings distinct | `SRV-011`, `SRV-032`, `WAL-011`, `WAL-027`, `WAL-035` | `ACC-009`, `ACC-010`, `ACC-037`, `ACC-038`, `ACC-060`, `ACC-061` |
-| `CAP-SVC-VAL-002` | PID/PoA mdoc, PID SD-JWT VC, presentation or disabled ZKP/mandate evidence | exact mdoc MSO/issuerAuth/DS-IACA/CRL and SD-JWT claims/disclosure/KB-JWT/status findings remain distinct from format, schema, request/proof, qualification and disabled-domain findings | `SRV-011`, `SRV-021`, `SRV-022`, `SRV-025`, `WAL-031`, `WAL-033`, `WAL-034` | `ACC-002`, `ACC-003`, `ACC-005`, `ACC-030`, `ACC-032`, `ACC-036`, `ACC-046`, `ACC-047`, `ACC-049`, `ACC-051`, `ACC-053` |
+| `CAP-SVC-VAL-002` | PID/PoA mdoc, PID SD-JWT VC, presentation or disabled ZKP/mandate evidence | exact mdoc MSO/issuerAuth/DS-IACA/CRL and SD-JWT claims/disclosure/KB-JWT/status findings remain distinct from format, schema, request/proof, qualification and disabled-domain findings FULL: verify AgeAtLeast18V1 via Multipaz JVM with exact profile/deployment/circuit/session binding and separate typed findings. | `SRV-011`, `SRV-021`, `SRV-022`, `SRV-025`, `WAL-031`, `WAL-033`, `WAL-034` | `ACC-002`, `ACC-003`, `ACC-005`, `ACC-030`, `ACC-032`, `ACC-036`, `ACC-046`, `ACC-047`, `ACC-049`, `ACC-051`, `ACC-053` |
 | `CAP-SVC-VAL-003` | wallet/WIA/KA evidence | exact TS3 producer/consumer algorithms, WIA/KA `typ`/`x5c`/claim/status/one-use/TTL policy and typed findings; synthetic `iso_18045_high` is fixture-only and cannot produce certification result | `SRV-011`, `SRV-020` | `ACC-001`, `ACC-032`, `ACC-039` |
-| `CAP-SVC-VAL-004` | validation request/retry | deterministic `VALID`/`INVALID`/`INDETERMINATE`/`UNSUPPORTED` report with exact policy/profile; no caller-controlled URL fetch or report storage by default | `SRV-011`, `SRV-013`, `SRV-015` | `ACC-032`, `ACC-033` |
+| `CAP-SVC-VAL-004` | validation request/retry | deterministic `VALID`/`INVALID`/`INDETERMINATE`/`UNSUPPORTED` report with exact policy/profile; no caller-controlled URL fetch or report storage by default FULL: unresolved holder/status maps to outer INDETERMINATE and overall NON_PRODUCTION, never business VALID. | `SRV-011`, `SRV-013`, `SRV-015` | `ACC-032`, `ACC-033` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
 | `ELM-SVC-VAL-001` | Validation API | authenticated request, limits and report envelope | stateless API |
-| `ELM-SVC-VAL-002` | Policy resolver | exact policy/profile/version selection | active: exact unsigned compiled/embedded policy bytes in verified release artefact, digest-bound by signed release manifest; future: separately admitted catalogue cache |
-| `ELM-SVC-VAL-003` | Validation engines | isolated QES, credential and wallet-evidence engines | sandboxed libraries/processes |
+| `ELM-SVC-VAL-002` | Policy resolver | exact policy/profile/version selection FULL: common catalogue projection of exact release-bound ProfileDefinition/State/DeploymentPolicy, no new signer. | active: exact unsigned compiled/embedded policy bytes in verified release artefact, digest-bound by signed release manifest; future: separately admitted catalogue cache |
+| `ELM-SVC-VAL-003` | Validation engines | isolated QES, credential and wallet-evidence engines FULL: isolated JVM Longfellow verifier adapter; startup circuit hash verification cached for immutable loaded instance per ZKP-D-023. | sandboxed libraries/processes |
 | `ELM-SVC-VAL-004` | Report builder | typed findings, provenance and policy versions | transient; retention only by approved policy |
 
 ## Interfaces and dependencies
@@ -55,7 +55,7 @@ flowchart LR
 |---|---|---|---|---|
 | `CTR-011` | inbound/outbound | wallet/RP consumers | all | unsupported/timeout/unknown is a report finding, never valid |
 | `CTR-009`, `CTR-010` | read | trust and status services | all | stale/invalid dependency blocks or reports per exact policy; PID validation accepts only one complete signed snapshot whose exact member lists carry the same `pid_status_epoch`, never mixed/partial state |
-| `CTR-031` | future/disabled | catalogue service | all | active synthetic has no resolver, external fetch, cache or catalogue state; invocation rejects before call, while an unknown local release-bound validation profile is `UNSUPPORTED`/non-success |
+| `CTR-031` | FULL active-synthetic / E2E disabled | catalogue service | all | active synthetic has no resolver, external fetch, cache or catalogue state; invocation rejects before call, while an unknown local release-bound validation profile is `UNSUPPORTED`/non-success |
 | `CTR-041` | future/disabled; active negative no-route fixture only | future `ADP-QTSP`; the adapter owns the external QTSP boundary only after promotion | `001`, `004` | active invocation rejects before adapter call/evidence transaction/state; future failed qualification, proof, renewal or export validation cannot produce preserved success and has no direct provider fallback |
 | `CTR-037` | outbound | `OPS-OBS` | `004` | no document/credential/evidence body in telemetry |
 | `CTR-044` | read synthetic-only | `PKG-TESTKIT synthetic-signing-ca-v1` | `001`, `004` | wrong chain/profile/SPKI binding, revoked leaf or stale/unknown CRL is never valid. Device cutover has zero selectable-handle/private-operation overlap, while certificate-status convergence is bounded to ≤15m: a prior unexpired cache may temporarily validate the predecessor, but the fresh CRL revokes it and completion evidence waits for that CRL. PAdES B-B has no trusted timestamp, so validation after the fresh revocation returns `INVALID_REVOKED` and never infers a pre-revocation signing time. Stale/unknown remains `INDETERMINATE`; signature/status failure is `INVALID` |
@@ -182,3 +182,13 @@ views are `J-14`, `J-16`, `J-17`, `J-23`–`J-26`.
   no-storage defaults. Exact G1 policy digests/report schema remain task-local
   DoR; qualified-service sources and production validation role remain gated.
 - Generic library output is not evidence of profile conformance without the tests.
+
+## SYNTHETIC_FULL_V1 contract scope
+
+`DEC-030` и [FULL contracts](../architecture/synthetic-full-v1.md) задават
+изпълнимия synthetic subset на горните future/no-route rows. Parent E2E
+restrictions остават E2E-only за приетите additions; всяка друга disabled
+capability и qualified/representation branch остава без entry point.
+Exact source/native/profile/circuit/wire locks и applicable negative tests
+предхождат feature admission; human demo, automated smoke и web axe са
+задължителни по [quality gates](../delivery/quality-gates.md).

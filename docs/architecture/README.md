@@ -29,6 +29,7 @@ flowchart LR
     subgraph WalletSystem[Wallet Unit system]
         Wallet[APP-AND / APP-IOS]
         Selfcare[APP-SELFCARE]
+        Operator[APP-OPERATOR]
         WUS[SVC-WUS optional]
     end
 
@@ -151,7 +152,7 @@ projection/cache.
 ## Component и integration model
 
 Единственият каноничен project component catalog е
-[в `docs/components/`](../components/README.md). Той съдържа 38 stable IDs и по
+[в `docs/components/`](../components/README.md). Той съдържа 39 stable IDs и по
 една DRAFT dossier страница с capabilities, internal elements, interfaces,
 state/data/trust, security, deployment и verification path. Тази страница не
 повтаря component responsibility таблицата.
@@ -162,7 +163,7 @@ state/data/trust, security, deployment и verification path. Тази стран
 
 [Own-QTSP target](qtsp.md) използва само descriptive candidate labels, докато
 accountable decomposition бъде приета в component и interface catalogs. Тези
-labels не се броят сред 38-те stable component IDs и не могат да бъдат runtime
+labels не се броят сред 39-те stable component IDs и не могат да бъдат runtime
 dependency на V1 по силата на architecture diagram.
 
 Контролираните service задължения са в [Service
@@ -265,6 +266,7 @@ qualification boundary за собствен доставчик е в
 │   ├── android-wallet/
 │   ├── ios-wallet/
 │   ├── selfcare-portal/
+│   ├── operator-portal/
 │   └── verifier/
 ├── services/
 │   ├── pid-provider/
@@ -345,3 +347,9 @@ flowchart LR
     Baseline --> Integration
     Integration --> Evidence[Evidence pack]
 ```
+
+## SYNTHETIC_FULL_V1 execution contracts
+
+[Canonical FULL contracts](synthetic-full-v1.md) свързват Tier B actors,
+Browser/combined/intermediary, TS12, matching и единствения `AgeAtLeast18V1`
+profile с typed findings, threat/data boundaries и emulator evidence.

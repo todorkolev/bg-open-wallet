@@ -144,7 +144,7 @@ conformance assessment и не е security review.
 
 | Компонент | Източник | Предложено състояние | Основание |
 |---|---|---|---|
-| [Multipaz](https://github.com/openwallet-foundation/multipaz) | `FOUNDATION-OSS` | `EVALUATED` → кандидат за `CANDIDATE` | Kotlin Multiplatform; mdoc + SD-JWT VC; вече транзитивно присъства през EC каталога; EC Android wallet-core го ползва опционално за `SecureArea`/`Storage`. Единственият компонент, който минава `TPA-05` без изключение. Отворено: `TPA-04` — pre-1.0 |
+| [Multipaz](https://github.com/openwallet-foundation/multipaz) | `FOUNDATION-OSS` | `CANDIDATE` за `multipaz-longfellow` 0.100.0, само `DEC-030` synthetic slice | Kotlin Multiplatform; mdoc + SD-JWT VC; вече транзитивно присъства през EC каталога; EC Android wallet-core го ползва опционално за `SecureArea`/`Storage`. Единственият компонент, който минава `TPA-05` без изключение. `TPA-04` pre-1.0: Project owner е bounded fork-and-own owner; exact source/native payload/circuit digests и licence/SBOM graph остават преди build. Scoped authority и adoption-map row са описани по-долу |
 | [EUDIPLO](https://github.com/openwallet-foundation/eudiplo) | `FOUNDATION-OSS` | `OBSERVED` | OID4VCI/OID4VP/SD-JWT VC/mdoc middleware, Apache-2.0. Пада на `TPA-05` (Node backend runtime) и `TPA-04` (early development). Полезен като reference за API дизайн на RP integration слоя |
 | [walt.id](https://github.com/walt-id/waltid-identity) | `VENDOR-OPEN-CORE` | `OBSERVED` | Apache-2.0 Kotlin, но припокрива слой с вече избран EC кандидат → `TPA-P5` displacement case липсва. `TPA-03` не е проверен. Вградената KMS абстракция се сблъсква с P6 |
 | [Credo](https://openwallet.foundation/projects/credo/) | `FOUNDATION-OSS` | `OBSERVED` | TypeScript; замества вече избран слой; извън backend paved road |
@@ -193,3 +193,26 @@ conformance assessment и не е security review.
 
 Всяко от тези е промяна на каноничен вход и струва регенерация на
 оставащия план. По тази причина точки 1–3 се правят заедно или не се правят.
+
+## SYNTHETIC_FULL_V1 scoped candidate decision
+
+[`DEC-030`](../governance/decisions/DEC-030.md) приема само
+`multipaz-longfellow` 0.100.0 като `CANDIDATE` за Android local prover и JVM
+verifier в `SVC-VAL`; точният ред е в [canonical adoption map](../upstream/README.md).
+Longfellow v0.9, circuits v7 и libzk draft-02 са source selections в
+[`versions.lock`](../../baseline/versions.lock), не оценка на построени binaries.
+Snapshot-ът назовава release-а, но не съдържа immutable Multipaz commit или
+circuit/native payload checksums; първата зависима задача ги затваря преди
+hermetic build, заедно с transitive licence/SBOM graph и compatibility suite.
+
+Това е изрично scoped изключение от предложеното в §6 изискване всички
+`TPA-01`…`TPA-08` да са затворени още при `CANDIDATE`. Не се отбелязват като
+изпълнени липсващи audits. Project owner поема fork-and-own ownership за
+pre-1.0 slice; exit е изключване на `AgeAtLeast18V1` и запазване на независимите
+`ProofEngine`/verifier interfaces. Няма паралелен wallet stack, нов backend
+runtime или включен Multipaz KMS/custody path. Native crypto binding е
+bounded dependency payload по съществуващия mobile/JVM път, не нов service.
+Exact sources, licence/security/maintenance review и negative suite остават
+per-slice build/admission gates. Submodule не се добавя от това решение.
+Общата third-party policy и останалите кандидати остават draft; записът тук
+отразява външния приет DEC, не приема целия draft.

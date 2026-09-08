@@ -158,3 +158,22 @@ privacy-rights handling follows `CTR-042`.
   legal retention exceptions. Active synthetic projection/wire profile and
   `.test` actors are fixed separately.
 - Project legal-basis/controller/retention fields must not be labelled Annex I minimum.
+
+## SYNTHETIC_FULL_V1 registrar and intermediary
+
+`DEC-030` admits APP-OPERATOR as the protected registrar UI. Separate
+MAKER/CHECKER JWS authorize `/v1/admin/lifecycle`; REGISTRAR supplies only
+scoped permission. SUSPENDED/CANCELLED is propagated into the signed
+projection, and verifier `/v1/admission` denies with `RP_REVOKED` using the
+current service-side admission view. Refresh/invalidation is use-independent;
+no holder/session/presentation-triggered registry fetch or joined audit exists.
+Stale/unknown projection remains fail-closed.
+
+FULL adds separate synthetic records for the two DEC-022 membership RPs, a
+J-15 intermediary and the TS12 PSP; the inherited E2E exact-two-record rule
+continues only for E2E. The intermediary's actor, purpose, endpoints and
+allowed attributes are explicit and distinct from the final RP, with no
+shared data store. Catalogue reads use the FULL CTR-031 branch, exact
+synthetic snapshot and current provider projection. Lifecycle/admission,
+intermediary separation, wrong-role/JWS replay and no per-use lookup are
+verified by negative tests plus human demo/smoke. Real actors stay gated.

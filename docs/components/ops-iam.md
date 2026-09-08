@@ -36,7 +36,7 @@ federation, staffing or assurance claims.
 |---|---|---|---|
 | `ELM-OPS-IAM-001` | Workforce federation and lifecycle broker | authenticates personnel and applies joiner/mover/leaver changes | isolated workforce realm and identity store |
 | `ELM-OPS-IAM-002` | Workload identity issuer | issues and rotates ≤24-hour SPIFFE X.509 SVIDs for service and CI identities | isolated runtime/CI trust domains |
-| `ELM-OPS-IAM-003` | Authorization and PAM engine | enforces the four-role synthetic catalogue, no-superadmin rule, SoD and two-distinct-role privileged approval | policy/approval/session store |
+| `ELM-OPS-IAM-003` | Authorization and PAM engine | enforces the E2E four-role catalogue or explicit FULL five-role catalogue with REGISTRAR scope and distinct MAKER/CHECKER approvals, no-superadmin rule, SoD and two-distinct-role privileged approval | policy/approval/session store |
 | `ELM-OPS-IAM-004` | Certification and emergency-access controller | manages entitlement reviews and expiring break-glass | review and emergency-access records |
 
 ## Interfaces and dependencies
@@ -81,8 +81,8 @@ and signing-key ceremonies require their separate promotion profile.
 Tests cover least privilege, role conflicts, revocation propagation, token
 audience/replay, four-eyes, emergency access, tenant isolation and audit
 completeness.
-The selected-profile suite enumerates all four roles and proves rejection of an
-unknown fifth role, superadmin, same-role approval, role/key reuse, static service
+The E2E suite enumerates all four roles and rejects REGISTRAR; the FULL suite
+enumerates all five roles and rejects any unknown sixth role, superadmin, same-role approval, role/key reuse, static service
 credentials, expired SVIDs and cross-trust-domain workload identity.
 
 Primary coverage: `GOV-002`, `SRV-013`, `SRV-030`, `ACC-033`, `ACC-058`, `J-22` and
@@ -105,3 +105,16 @@ Primary coverage: `GOV-002`, `SRV-013`, `SRV-030`, `ACC-033`, `ACC-058`, `J-22` 
 
 The extension concerns wallet client attestation and is not a complete workforce
 or production service-IAM solution.
+
+## SYNTHETIC_FULL_V1 role catalogue
+
+`DEC-030` selects Keycloak 26.6.2 and the closed five-role catalogue
+`MAKER`, `CHECKER`, `KEY_CUSTODIAN`, `AUDITOR`, `REGISTRAR` for FULL only.
+`ELM-OPS-IAM-003` treats REGISTRAR as an RP/provider registrar permission
+scope. A registrar principal maps to exactly one approval side, MAKER or
+CHECKER; the other side is a different named principal with a different key.
+REGISTRAR alone cannot approve or execute lifecycle mutation. Dual-side
+mapping, same-person approval, cross-module audience, role/key reuse and
+superadmin fail closed. APP-OPERATOR modules use separate sessions/audiences/data
+permissions; common authentication does not create shared business data.
+The four-role E2E machine profile remains unchanged.

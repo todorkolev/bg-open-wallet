@@ -83,3 +83,30 @@ flowchart LR
 - `NOT_ASSESSED` означава, че няма завършена clause-by-clause оценка и evidence.
 - Нито един от тези статуси не може да се интерпретира като `COMPLIANT`.
 - Register-ът се проверява седмично до M5 и преди всеки release candidate.
+
+## SYNTHETIC_FULL_V1 delta
+
+[`test-profiles/synthetic-full-v1.yaml`](test-profiles/synthetic-full-v1.yaml)
+е вторият engineering execution overlay по
+[`DEC-030`](../docs/governance/decisions/DEC-030.md), функционален superset
+на `SYNTHETIC_E2E_V1` със scoped evidence/qualification/review правила.
+Parent YAML и source snapshot не се редактират. Toolchain additions се
+записват в existing versions.lock schema; native locks, executable profile
+composition и component registry са първи Run 2 deliverables. Synthetic
+adoption не променя production/conformance PENDING/NOT_ASSESSED.
+
+FULL additions използват затворените `[[technology_product]]` и `[[standard]]`
+таблици в [`versions.lock`](versions.lock). TS9 1.1, TS10 1.2 и TS12 1.0.1
+са bound към съществуващия standards commit и SHA-256 на точните source bytes.
+Longfellow v0.9/circuits v7, Multipaz 0.100.0, iOS wrapper v0.15.0 и libzk
+revision 02 са точните release/designation selections от ZKP draft 0.2.
+Observed iOS gitlink е записан отделно от непроверената release-tag equivalence.
+Това не променя стария observed source cutoff или submodules.
+
+API 37 и избраният `system-images;android-37;google_apis;x86_64` package са
+фиксирани; build-tools, platform-tools и emulator revisions не са именувани
+в binding snapshots. Те, image package revision, archive checksums,
+Keycloak 26.6.2 OCI digest и ZKP source/native/circuit digests остават
+`PENDING` до първите Run 2 owner locks. Тези липси блокират съответния build,
+не canonical planning; няма измислен checksum, `latest` resolution или
+промяна на validator schema, за да се представят като затворени.

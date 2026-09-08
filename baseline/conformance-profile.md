@@ -217,3 +217,25 @@ fixtures и без claim/release; underlying legal obligation не изчезв�
 | DPO (independent opinion and monitoring) | `PENDING` | `OPINION_PENDING` | — |
 | Legal owner | `PENDING` | `PENDING` | — |
 | Certification lead/CAB liaison | `PENDING` | `PENDING` | — |
+
+## SYNTHETIC_FULL_V1 engineering applicability
+
+[`DEC-030`](../docs/governance/decisions/DEC-030.md) и
+[delta machine profile](test-profiles/synthetic-full-v1.yaml) избират само
+FULL synthetic branches. DEC-013/DEC-022/DEC-026/DEC-027 не са production
+conformance решения. TS9 peer authentication е explicit synthetic substitute;
+TS10 metadata-only fallback е named synthetic interpretation на existing
+CredentialInfo placement, без proprietary field и без unmodified TS10 claim.
+AgeAtLeast18V1 връща typed NON_PRODUCTION findings, докато unlinkable
+holder-binding/status са promotion gates. J-25/J-26 остават disabled.
+
+[Quality gates](../docs/delivery/quality-gates.md) запазват hermetic build,
+unit/integration/negative tests, human demo/smoke и web axe. UI tasks не
+изискват DSSE chains, qualification locks, MobSF или evidence index. FULL
+final review е internal fresh native review, synthetic engineering only;
+E2E external institutional keyholder/RC/INDEX/FINAL tail не е prerequisite.
+KVM SDK 37 x86_64 emulator е валиден qualification/run-context input, без
+hardware assurance; iOS е web rendering над core, без platform claim.
+Existing seven-owner-lock/38-component release closure по-горе принадлежи
+на E2E. FULL registry и owner-lock closure се materialise-ват отделно;
+това не променя parent YAML, Run 1 evidence или real-provider admission.

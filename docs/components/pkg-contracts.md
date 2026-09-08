@@ -19,7 +19,7 @@ logic, runtime data, mutable environment configuration or provider secrets.
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-PKG-CONTRACTS-001` | approved interface change | versioned OpenAPI 3.1, AsyncAPI or JSON Schema source is published | `GOV-003`, `SRV-015` | `ACC-041` |
+| `CAP-PKG-CONTRACTS-001` | approved interface change | versioned OpenAPI 3.1, AsyncAPI or JSON Schema source is published FULL DEC-030: versioned proof-profile definition/state/deployment, request/response and coarse-error contracts plus native wire/transcript vectors; no proprietary TS10 field. | `GOV-003`, `SRV-015` | `ACC-041` |
 | `CAP-PKG-CONTRACTS-002` | cross-component error, event or evidence-reference need | one canonical envelope/model is available to every consumer | `SRV-015` | `ACC-041` |
 | `CAP-PKG-CONTRACTS-003` | approved schema release | deterministic generator metadata produces equivalent typed models | `SRV-015` | `ACC-041` |
 | `CAP-PKG-CONTRACTS-004` | compatible, deprecated or breaking change | compatibility class, changelog and deprecation window are explicit | `GOV-003`, `SRV-015` | `ACC-041` |
@@ -116,3 +116,13 @@ schemas cover the controlled `CTR-001`–`CTR-044` register without redefining i
 - [EUDI standards and technical specifications](../../upstream/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications)
 - [Verifier OpenAPI reference](https://github.com/eu-digital-identity-wallet/eudi-srv-verifier-endpoint/blob/de66a3e311ed413838de240affef4511072b8687/src/main/resources/public/openapi.json)
 - [Trust validator OpenAPI reference](https://github.com/eu-digital-identity-wallet/eudi-srv-trust-validator/blob/ac4b9f5e7dd019f63316733a95de99b458e36b73/src/main/resources/public/openapi.json)
+
+## SYNTHETIC_FULL_V1 contract scope
+
+`DEC-030` и [FULL contracts](../architecture/synthetic-full-v1.md) задават
+изпълнимия synthetic subset на горните future/no-route rows. Parent E2E
+restrictions остават E2E-only за приетите additions; всяка друга disabled
+capability и qualified/representation branch остава без entry point.
+Exact source/native/profile/circuit/wire locks и applicable negative tests
+предхождат feature admission; human demo, automated smoke и web axe са
+задължителни по [quality gates](../delivery/quality-gates.md).

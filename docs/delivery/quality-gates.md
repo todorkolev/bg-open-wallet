@@ -62,3 +62,26 @@ notification или институционално приемане.
 Simulator availability удовлетворява само test dependency. То не затваря
 governing decision, production provider admission или real-data gate и никога
 не променя `BLOCKED` contract на `READY` без reviewed artifact/profile/tests.
+
+## SYNTHETIC_FULL_V1 — приложимост на delivery gates
+
+[`DEC-030`](../governance/decisions/DEC-030.md) и
+[delta profile](../../baseline/test-profiles/synthetic-full-v1.yaml) управляват
+само изрично избран `SYNTHETIC_FULL_V1`. Всички DOR остават приложими към
+точния slice; scoped decisions и реални reviewed contract/schema/test inputs
+са нужни преди feature work. E2E profile и неговите резултати не се променят.
+
+| Gate / дейност | FULL правило |
+|---|---|
+| `DOD-001`–`DOD-004`, `DOD-006`, `DOD-009`–`DOD-011` | Domain/security/privacy correctness, hermetic sealed build, unit/integration и negative tests остават mandatory; всеки task има AC „потокът се изпълнява от човек в демо средата“ плюс един automated smoke drive. |
+| `DOD-005` | Dependency pins, SBOM и build provenance остават; за UI task provenance не изисква DSSE evidence chain. |
+| `DOD-007` | За FULL UI task няма qualification-lock, MobSF, DSSE или implementation-evidence-index prerequisite. FULL финалът използва internal fresh native technical/security/privacy review на exact candidate с label `synthetic engineering only`; E2E external-keyholder RC/INDEX/FINAL chain не е зависимост на този финал. |
+| `DOD-008` | Android core/UI integration и KVM emulator SDK 37 x86_64 qualification са валиден run-context input. iOS core плюс web rendering минават integration/smoke и web axe; native Apple platform/physical-device result не се твърди. |
+| Accessibility | Web axe е mandatory за всяка web повърхност; Android Compose semantics/Espresso и осемте critical flows са demo/smoke обхват. Няма human-subject pilot или legal conformance claim. |
+
+Не-UI задачите пазят своите приложими security/domain evidence controls.
+Освобождаването на UI/final acceptance от E2E release tail не изключва
+защитите, които продуктът изпълнява: signatures, role separation, replay,
+retention, status, test-material exclusion и no-runtime-fallback. Task review
+посочва exact inputs/command/result и човешкия demo резултат. Непроведено демо
+или непроверен emulator не може да бъде маркиран PASS.

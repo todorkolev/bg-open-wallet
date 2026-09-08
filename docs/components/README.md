@@ -36,6 +36,7 @@ flowchart LR
         AND[APP-AND]
         IOS[APP-IOS]
         SELF[APP-SELFCARE]
+        OAPP[APP-OPERATOR]
         VAPP[APP-VERIFIER]
     end
 
@@ -102,6 +103,12 @@ flowchart LR
     IOS -. future/disabled CTR-033; active no-route .-> SCA
     AND -. future CTR-012 disabled .-> QTSP
     IOS -. future CTR-012 disabled .-> QTSP
+    OAPP -->|FULL CTR-035| IAM
+    OAPP -->|FULL CTR-034| INC
+    OAPP -->|FULL CTR-005| RPREG
+    OAPP -->|FULL CTR-040| PREG
+    OAPP -->|FULL CTR-037 audit read| OBS
+    OAPP -->|FULL CTR-038 evidence read| EVID
     SELF -->|CTR-024| WP
     VAPP --> RPSDK
     RPSDK -->|CTR-027| VER
@@ -114,15 +121,15 @@ flowchart LR
     PID -. CTR-013 CAP-050 optional .-> TLOG
     AND -->|CTR-026| ATT
     IOS -->|CTR-026| ATT
-    CAT -. future CTR-031 disabled .-> ATT
-    CAT -. future CTR-031 disabled .-> PID
-    CAT -. future CTR-031 disabled .-> VER
-    CAT -. future CTR-031 disabled .-> RPREG
-    CAT -. future CTR-031 disabled .-> PREG
-    CAT -. future CTR-031 disabled .-> TRUST
-    CAT -. future CTR-031 disabled .-> VAL
-    CAT -. future CTR-031 disabled .-> AND
-    CAT -. future CTR-031 disabled .-> IOS
+    CAT -->|FULL CTR-031; E2E disabled| ATT
+    CAT -->|FULL CTR-031; E2E disabled| PID
+    CAT -->|FULL CTR-031; E2E disabled| VER
+    CAT -->|FULL CTR-031; E2E disabled| RPREG
+    CAT -->|FULL CTR-031; E2E disabled| PREG
+    CAT -->|FULL CTR-031; E2E disabled| TRUST
+    CAT -->|FULL CTR-031; E2E disabled| VAL
+    CAT -->|FULL CTR-031; E2E disabled| AND
+    CAT -->|FULL CTR-031; E2E disabled| IOS
     ATT -->|CTR-010| STATUS
     TRUST -->|CTR-009 authority profile| STATUS
     VER -->|CTR-028| TRUST
@@ -133,9 +140,9 @@ flowchart LR
     VAPP -->|local validator or CTR-011 transient validation| VAL
     RPREG -->|CTR-006| ACA
     RPREG -. future CTR-007 disabled .-> RCA
-    PREG -. future CTR-040 disabled .-> CAT
-    PREG -. future CTR-010 disabled .-> STATUS
-    PREG -. future CTR-030 disabled .-> PNOTIF
+    PREG -->|FULL CTR-040; E2E disabled| CAT
+    PREG -->|FULL CTR-010; E2E disabled| STATUS
+    PREG -->|FULL CTR-030; E2E disabled| PNOTIF
     INC -->|CTR-034| WP
     INC -->|CTR-022| INOTIF
     WP -->|active CTR-015 internal sink| TESTKIT
@@ -179,11 +186,21 @@ flowchart LR
 има само logical contract; active implementation/queue/state е изцяло в
 isolated `PKG-TESTKIT` `.test` mailbox, без adapter image или external provider.
 
+За `SYNTHETIC_FULL_V1` `DEC-030`/`DEC-022` активират `SVC-PREG`,
+общия `SVC-CATALOG` runtime/source worker и `ADP-PROVIDER-NOTIF` само към
+synthetic TS2 receiver. `APP-OPERATOR` е активният operator portal, а testkit
+mailbox има receiver/viewer. E2E future-only правилото по-горе остава
+профилно ограничено; `ADP-RP-REGCERT-CA`, `ADP-QTSP` и real `ADP-NOTIF`
+остават absent и в FULL. `ADP-SCA` и `ADP-MATCH` имат active-synthetic
+FULL branches по [execution contracts](../architecture/synthetic-full-v1.md);
+`SVC-WUS` остава optional/no-route и не се активира от multi-unit/migration.
+
 | ID | Компонент | Kind | Target path | Work package | Spec status | Dossier |
 |---|---|---|---|---|---|---|
 | `APP-AND` | Android Wallet | application | `apps/android-wallet/` | `WP-20` | `DRAFT` | [APP-AND](app-and.md) |
 | `APP-IOS` | iOS Wallet | application | `apps/ios-wallet/` | `WP-21` | `DRAFT` | [APP-IOS](app-ios.md) |
 | `APP-SELFCARE` | User Self-Service Portal | application | `apps/selfcare-portal/` | `WP-80` | `DRAFT` | [APP-SELFCARE](app-selfcare.md) |
+| `APP-OPERATOR` | Operator Portal | application | `apps/operator-portal/` | `WP-80` | `DRAFT` | [APP-OPERATOR](app-operator.md) |
 | `APP-VERIFIER` | Reference Verifier / RP Application | application | `apps/verifier/` | `WP-50` | `DRAFT` | [APP-VERIFIER](app-verifier.md) |
 | `SVC-WP` | Wallet Provider control plane | service | `services/wallet-provider/` | `WP-30` | `DRAFT` | [SVC-WP](svc-wp.md) |
 | `SVC-WUS` | Wallet Unit Services | service | `services/wallet-unit-services/` | `WP-30` | `DRAFT` | [SVC-WUS](svc-wus.md) |

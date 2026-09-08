@@ -129,3 +129,13 @@ claims.
   routes, real 24h/72h clocks/time source, recipient resolution, retention,
   public notice policy and operator.
 - Service automation cannot close a legal decision or claim delivery from hand-off alone.
+
+## SYNTHETIC_FULL_V1 incident review surface
+
+`DEC-030` adds APP-OPERATOR's isolated incident reviewer through CTR-034.
+The UI displays findings, named synthetic decision, four-eyes approval,
+execution and dispatch as different states; SVC-INCIDENT retains authority
+gating and deadline ownership. OPS-IAM authentication never turns a case
+into a regulatory decision. Human demo/smoke covers distinct MAKER/CHECKER,
+missing authority, deadline continuity and partial action. No shared portal
+case/audit/provider store or real institutional dispatch is created.

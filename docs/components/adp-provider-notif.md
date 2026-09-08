@@ -4,15 +4,18 @@
 
 | Field | Value |
 |---|---|
-| Kind / ownership | future ecosystem-provider notification adapter / project-owned; executable-disabled in active profile |
+| Kind / ownership | FULL synthetic / future production ecosystem-provider notification adapter / project-owned; executable-disabled in E2E profile |
 | Target path / work package | `adapters/provider-notifications/` / `WP-50` |
 | Specification status | `DRAFT` |
 | Primary contract | `CTR-030` |
 
 ## Purpose and boundary
 
+`DEC-030` enables the FULL synthetic branch described below; E2E remains
+unchanged. Every future real-provider branch still requires promotion.
+
 `ADP-PROVIDER-NOTIF` is the future authorised Member-State client for notifying
-and updating provider information through the Commission TS2 system. Active
+and updating provider information through the Commission TS2 system. E2E
 `SYNTHETIC_E2E_V1` retains only contract schema/models and a negative `CTR-030`
 no-route fixture. There is no adapter or `SVC-PREG` process/image, endpoint,
 TS2 credential, egress, queue, reconciliation state or synthetic receipt.
@@ -23,24 +26,24 @@ trust-list operation.
 
 | Capability ID | Observable result | Controlled coverage |
 |---|---|---|
-| `CAP-ADP-PROVIDER-NOTIF-001` | Active scope validates only the future TS2 schema/model; no package is submitted. | `SRV-024`, `ACC-052` |
-| `CAP-ADP-PROVIDER-NOTIF-002` | Future authorised CRUD preserves ETag concurrency; active invocation rejects before call/state. | `SRV-024`, `ACC-052` |
-| `CAP-ADP-PROVIDER-NOTIF-003` | Future approval/submission/receipt/publication remain separate; active creates none of these states. | `SRV-024`, `ACC-052` |
-| `CAP-ADP-PROVIDER-NOTIF-004` | Future rollover/lifecycle preserves history; no active key/certificate/provider state exists. | `SRV-024`, `ACC-052` |
-| `CAP-ADP-PROVIDER-NOTIF-005` | Future submitted/published drift reconciliation never overwrites newer TS2 state; no active reconciliation runs. | `SRV-024`, `ACC-052` |
+| `CAP-ADP-PROVIDER-NOTIF-001` | E2E scope validates only the future TS2 schema/model; no package is submitted.; FULL: build exact pinned TS2 synthetic packages for the admitted actor allowlist | `SRV-024`, `ACC-052` |
+| `CAP-ADP-PROVIDER-NOTIF-002` | Future authorised CRUD preserves ETag concurrency; E2E invocation rejects before call/state.; FULL: submit only to synthetic TS2 receiver with ETag/idempotency checks | `SRV-024`, `ACC-052` |
+| `CAP-ADP-PROVIDER-NOTIF-003` | Future approval/submission/receipt/publication remain separate; E2E creates none of these states.; FULL: separate local approval, submission, receiver acceptance and simulated publication | `SRV-024`, `ACC-052` |
+| `CAP-ADP-PROVIDER-NOTIF-004` | Future rollover/lifecycle preserves history; no E2E key/certificate/provider state exists.; FULL: versioned synthetic rollover/lifecycle history without real certificate/qualification claim | `SRV-024`, `ACC-052` |
+| `CAP-ADP-PROVIDER-NOTIF-005` | Future submitted/published drift reconciliation never overwrites newer TS2 state; no E2E reconciliation runs.; FULL: reconcile receiver versions without overwriting newer state | `SRV-024`, `ACC-052` |
 
 | Element ID | Element | Responsibility |
 |---|---|---|
-| `ELM-ADP-PROVIDER-NOTIF-001` | Future TS2 package builder | Absent in active; after promotion produces exact-schema records/manifests. |
-| `ELM-ADP-PROVIDER-NOTIF-002` | Future approval/submission client | Absent in active; after promotion enforces authority, four-eyes, ETag and idempotency. |
-| `ELM-ADP-PROVIDER-NOTIF-003` | Future reconciliation read model | Absent in active; after promotion tracks local/submitted/accepted/published versions. |
+| `ELM-ADP-PROVIDER-NOTIF-001` | Future TS2 package builder | Absent in E2E; after promotion produces exact-schema records/manifests.; FULL: active synthetic package builder |
+| `ELM-ADP-PROVIDER-NOTIF-002` | Future approval/submission client | Absent in E2E; after promotion enforces authority, four-eyes, ETag and idempotency.; FULL: active four-eyes client to synthetic receiver only |
+| `ELM-ADP-PROVIDER-NOTIF-003` | Future reconciliation read model | Absent in E2E; after promotion tracks local/submitted/accepted/published versions.; FULL: isolated receiver-state reconciliation view |
 
 ## Interfaces and dependencies
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-030` | future/disabled `SVC-PREG ↔ ADP-PROVIDER-NOTIF ↔ EXT-TS2` | `001`–`005` | Active invocation rejects before call/queue/state; future outcomes stay distinct and adapter cannot approve a provider. |
-| `CTR-035`, `CTR-038` | future `OPS-IAM`, `OPS-EVIDENCE` | `002`–`005` | No active operator/evidence route; after promotion missing authority/four-eyes/evidence blocks mutation. |
+| `CTR-030` | future/disabled `SVC-PREG ↔ ADP-PROVIDER-NOTIF ↔ EXT-TS2` | `001`–`005` | E2E invocation rejects before call/queue/state; future outcomes stay distinct and adapter cannot approve a provider. |
+| `CTR-035`, `CTR-038` | future `OPS-IAM`, `OPS-EVIDENCE` | `002`–`005` | No E2E operator/evidence route; after promotion missing authority/four-eyes/evidence blocks mutation. |
 
 Inputs may cover only the approved TS2 allowlist: WRP registrar, Wallet
 Provider/solution, PID Provider, RP Access-CA and PubEAA Provider after the
@@ -49,7 +52,7 @@ are rejected here and remain separate `SVC-TRUST`/authority responsibilities.
 
 ## State, data and trust
 
-Active profile processes and stores no TS2/provider data. After promotion it processes TS2 legal-entity/provider data, policies, contacts, certificates,
+E2E profile processes and stores no TS2/provider data. After promotion it processes TS2 legal-entity/provider data, policies, contacts, certificates,
 wallet-solution references and authorised supporting documents. Every mutation
 binds named national authority, four-eyes approval, source record and TS2
 schema/version. No submission implies Commission acceptance or publication.
@@ -62,14 +65,14 @@ or overwrite a newer record after a concurrency conflict.
 
 ## Deployment and operations
 
-There is no active deployment unit or runtime resource. After promotion the
+There is no E2E deployment unit or runtime resource. After promotion the
 adapter uses a restricted administration plane, mTLS/service credentials,
 WAF-egress controls and immutable audit. Production credentials are unavailable
 to ordinary application workloads.
 
 ## Verification and traceability
 
-Active tests validate schemas/models and prove no process/image/endpoint/TS2
+E2E tests validate schemas/models and prove no process/image/endpoint/TS2
 credential/egress/queue/state plus immediate no-route rejection. Future tests cover every allowlisted provider subtype plus explicit rejection of
 QTSP/QEAA/non-qualified-EAA routes, validation failures, ETag races, rollover,
 rejection, outage, reconciliation and separation from incident flows.
@@ -89,3 +92,28 @@ Primary coverage: `SRV-024`, `ACC-052`, `J-18` and `CTR-030`.
 - [Trusted-list manager reference](../../upstream/eu-digital-identity-wallet/eudi-srv-web-trustedlist-manager-py)
 
 No direct TS2 national-client implementation is selected.
+
+## SYNTHETIC_FULL_V1 TS2 receiver route
+
+`DEC-030` enables J-18 and `CTR-030` only toward the PKG-TESTKIT synthetic
+TS2 receiver. This is an active synthetic adapter/package/reconciliation
+boundary, never the Commission system, national notification authority or
+a publication claim. The exact TS2 snapshot, request/schema/digest, receiver
+identity and .test endpoint are pinned before its first hermetic build.
+
+The admitted types are WRP registrar, Wallet Provider/solution, PID Provider
+and RP Access-CA. PubEAA, QTSP, QEAA and non-qualified-EAA notification
+routes remain rejected; local discovery of a non-qualified demo issuer is
+separate. APP-OPERATOR/SVC-PREG supply approval and source record/version; the
+adapter cannot approve a provider or invent missing authority. ETag conflict,
+replay, rejection, timeout, rollover and publication drift have explicit
+outcomes and never overwrite a newer receiver version.
+
+FULL deploys an isolated service identity, bounded outbox and reconciliation
+store, with workload authentication and deny-by-default egress to its sole
+synthetic receiver. Only generated provider metadata enters this boundary;
+payload TTL is 24 hours, receipt/version metadata at most run teardown
+(30 days), purge within 24 hours, no backup. Human demo/smoke covers
+submit→receipt→simulated publication plus rejected/stale ETag cases.
+Real actor, TS2 credential/endpoint, institutional records and production
+retention remain separate `OPEN — PROMOTION ONLY` gates.

@@ -43,18 +43,18 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-VERIFIER-001` | registered active same-device OpenID4VP; separately gated browser/combined/intermediary/payment use case | active exact `vp_token`/`direct_post.jwt`, DCQL-AKI and a 300-second JAR-by-`request_uri` use the registered access-certificate leaf and fresh ECDH-ES response key/CEK. Duplicate pre-terminal GETs are idempotent and byte-identical until first accepted response or expiry; every later GET is fixed 410/GONE. Browser/combined/intermediary/payment branches expose no runtime entry point/route/state and reject before request, external call or wallet authorization until separately promoted | `SRV-007`, `SRV-022`, `SRV-031`, `WAL-005`–`WAL-008`, `WAL-029`, `WAL-030`, `WAL-032`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-027`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-050`, `ACC-063`, `ACC-064`, `ACC-067` |
+| `CAP-SVC-VERIFIER-001` | registered active same-device OpenID4VP; separately gated browser/combined/intermediary/payment use case | active exact `vp_token`/`direct_post.jwt`, DCQL-AKI and a 300-second JAR-by-`request_uri` use the registered access-certificate leaf and fresh ECDH-ES response key/CEK. Duplicate pre-terminal GETs are idempotent and byte-identical until first accepted response or expiry; every later GET is fixed 410/GONE. Browser/combined/intermediary/payment branches expose no runtime entry point/route/state and reject before request, external call or wallet authorization until separately promoted FULL: scoped browser/combined/intermediary and TS12 sessions under DEC-030; E2E no-route rules stay E2E-only. | `SRV-007`, `SRV-022`, `SRV-031`, `WAL-005`–`WAL-008`, `WAL-029`, `WAL-030`, `WAL-032`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-027`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-050`, `ACC-063`, `ACC-064`, `ACC-067` |
 | `CAP-SVC-VERIFIER-002` | online wallet response or local `RP-SYN-AGE-CHECK` proximity transcript/result | encrypted raw response is consumed once and erased; online holder/SD-JWT/request bindings or proximity four-key/ReaderAuth/DeviceSignature/inner-status0/outer-status20 bindings validate. Only allowlisted minimised result survives; PoA returns solely `age_over_18=true` | `SRV-022`, `SRV-031`, `WAL-004`, `WAL-032`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-005`, `ACC-013`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-050`, `ACC-063`, `ACC-064` |
 | `CAP-SVC-VERIFIER-003` | release-bound local schema/policy plus signed trust/status artefacts and transient validation report | typed aggregate decision preserves exact policy/version/freshness; policy is unsigned compiled/embedded release input with release-manifest digest binding, trust/status are use-independent signed artefacts and any `CTR-011` report is authenticated/request-bound and never reusable cache/projection | `SRV-009`–`SRV-011`, `SRV-022`, `SRV-025`, `DAT-002` | `ACC-006`, `ACC-007`, `ACC-030`, `ACC-032`, `ACC-047`, `ACC-053`, `ACC-064` |
 | `CAP-SVC-VERIFIER-004` | approved future W2W verifier-wallet profile | gated placeholder remains disabled and exposes no runtime behavior until genuine verifier-unit authentication and a dedicated contract are approved | `WAL-018` | `ACC-017` |
 | `CAP-SVC-VERIFIER-005` | conformance request | synthetic positive/negative report with no production personal fixture | `SEC-001`, `DAT-001` | `ACC-035`, `ACC-042` |
-| `CAP-SVC-VERIFIER-006` | future ZKP or representation response | executable-disabled in active: no proof/mandate verifier, parameters, route or state exists and invocation rejects before request/disclosure; after promotion, issuer, scope, request binding and represented context are validated separately | `SRV-022`, `WAL-031`, `WAL-033` | `ACC-049`, `ACC-051` |
+| `CAP-SVC-VERIFIER-006` | future ZKP or representation response | executable-disabled in active: no proof/mandate verifier, parameters, route or state exists and invocation rejects before request/disclosure; after promotion, issuer, scope, request binding and represented context are validated separately FULL: exact AgeAtLeast18V1 request/profile/circuit binding and SVC-VAL JVM adapter findings, no partial business acceptance; representation remains disabled. | `SRV-022`, `WAL-031`, `WAL-033` | `ACC-049`, `ACC-051` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
 | `ELM-SVC-VERIFIER-001` | Session API | request creation, fresh nonce/state and callback binding | RP/tenant-scoped short-lived store; no cross-session identifier |
-| `ELM-SVC-VERIFIER-002` | Policy evaluator | RP registration/intended-use/attribute policy | exact unsigned compiled/embedded policy bytes in verified release, digest-bound by signed release manifest; no policy signer/cache service |
-| `ELM-SVC-VERIFIER-003` | Assurance orchestrator | signed trust/status artefacts plus local validation or transient authenticated `CTR-011` result | no reusable validation report/projection, credential-URI egress, per-use status fetch or silent fallback |
+| `ELM-SVC-VERIFIER-002` | Policy evaluator | RP registration/intended-use/attribute policy FULL: exact proof-definition/state/deployment eligibility and actor-separated browser/combined/SCA policy. | exact unsigned compiled/embedded policy bytes in verified release, digest-bound by signed release manifest; no policy signer/cache service |
+| `ELM-SVC-VERIFIER-003` | Assurance orchestrator | signed trust/status artefacts plus local validation or transient authenticated `CTR-011` result FULL: request/profile/circuit binding and transient SVC-VAL proof findings; unresolved holder/status cannot become business acceptance. | no reusable validation report/projection, credential-URI egress, per-use status fetch or silent fallback |
 | `ELM-SVC-VERIFIER-004` | One-time response and decision worker | envelope-decrypts/consumes raw response, builds typed allowlisted result and erases payload/key | isolated encrypted disposable no-backup store plus minimised result store per RP policy |
 
 ## Interfaces and dependencies
@@ -149,3 +149,13 @@ transcript comparison and proof of no credential-URI/status egress.
   active same-device synthetic verifier slice.
 - No current `CTR-*` is allocated to `CAP-SVC-VERIFIER-004`; generic
   presentation or conformance paths cannot be reported as W2W support.
+
+## SYNTHETIC_FULL_V1 contract scope
+
+`DEC-030` и [FULL contracts](../architecture/synthetic-full-v1.md) задават
+изпълнимия synthetic subset на горните future/no-route rows. Parent E2E
+restrictions остават E2E-only за приетите additions; всяка друга disabled
+capability и qualified/representation branch остава без entry point.
+Exact source/native/profile/circuit/wire locks и applicable negative tests
+предхождат feature admission; human demo, automated smoke и web axe са
+задължителни по [quality gates](../delivery/quality-gates.md).

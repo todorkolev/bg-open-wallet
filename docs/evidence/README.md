@@ -468,3 +468,28 @@ catalog](../components/README.md#каноничен-каталог) или сл�
 mapping. Ред с atomic `control_id` използва точно един canonical concrete
 component; collaborators са dossier/notes metadata. Platform/operations
 компонентът е `OPS-PLATFORM`; краткото `OPS` не е отделен component ID.
+
+## SYNTHETIC_FULL_V1 — engineering evidence
+
+За explicit `SYNTHETIC_FULL_V1`
+[`DEC-030`](../governance/decisions/DEC-030.md) наслагва
+[quality-gate applicability](../delivery/quality-gates.md#synthetic_full_v1--приложимост-на-delivery-gates).
+Всяка задача пази exact candidate, profile/input digests, hermetic build и
+unit/integration results, human demo outcome и един automated smoke drive;
+web UI добавя axe result. За UI tasks DSSE chains, qualification locks,
+MobSF gates и implementation evidence index не са изискуеми.
+
+Финалният FULL review е internal fresh native technical/security/privacy
+review на exact final candidate, `synthetic engineering only`. Той не
+използва E2E external institutional keyholders, техния CURRENT trust set или
+RC→INDEX→FINAL DSSE chain като prerequisite. Не-UI domain/security evidence
+остава приложимо; operational signed records не се заменят с screenshots.
+Няма промяна на Run 1 index, external verdict или `traceability.csv` status
+към VERIFIED/COMPLIANT само поради това решение.
+
+Android KVM SDK 37 x86_64 emulator execution е приет qualification/run-context
+input с exact tool/image digests и actual install/upgrade/rollback/smoke
+results. Не е hardware/WSCD assurance. iOS evidence е core tests и web
+rendering/axe/smoke, без Apple platform claim. Reviewer PASS е процедурна,
+неавтентикирана engineering оценка; production/regulatory/certification и
+qualified-service admission остават отделни gates.

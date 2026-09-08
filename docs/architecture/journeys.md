@@ -14,22 +14,22 @@
 | <a id="j-06"></a>J-06 | Synthetic device signing и future AdES/QES gate | Active V1-A подписва generated PDF чрез PAdES Baseline B-B mechanics със separate hardware-backed non-exportable ECDSA P-256 key и fresh OS authentication; `CTR-044` осигурява synthetic certificate lifecycle, след което `SVC-VAL` връща typed final result. UI/result е `SYNTHETIC TEST`, без УЕП/AdES, timestamp, QES/QC, qseal, legal-effect, qualified-service или production claim. External AdES/QES routes остават executable-disabled. |
 | <a id="j-07"></a>J-07 | Загубено устройство | Независимият channel автентикира holder-а преди приемане на user-requested hold/revocation; след потвърждение старият unit влиза в immediate project hold и се revoke-ва terminally. Отделен evidence-based security/risk hold не се представя като приета user заявка; successor минава нова Wallet Unit activation и private keys не се възстановяват от backup. |
 | <a id="j-08"></a>J-08 | RP data-erasure request | От prior presentation record user избира RP и claim identifiers, Wallet прилага пинования TS7 `supportURI` resolution и отваря external browser/e-mail/phone application; local status различава initiation/hand-off от RP acknowledgement и никога не твърди completed erasure без обвързано RP evidence. Access и complaint requests са отделен optional profile. |
-| <a id="j-09"></a>J-09 | Второ устройство | Capability-то е disabled до `DEC-013`; след решението всеки simultaneously valid wallet unit има отделни keys/attestations и се управлява/отнема независимо според approved entitlement policy. |
+| <a id="j-09"></a>J-09 | Второ устройство | **Active-synthetic в FULL (`DEC-013`):** до два independently activated units с отделни keys/attestations; self-care ги управлява/отнема отделно; трети unit е отказ. E2E остава disabled, real entitlement е promotion gate. |
 | <a id="j-10"></a>J-10 | Upgrade | Нов build има одобрена provenance/measurement; няма downgrade; credential data се мигрира без export на non-exportable keys. |
-| <a id="j-11"></a>J-11 | Wallet-to-wallet | Capability остава disabled до Q-26. След pin Holder wallet автентикира genuine/non-revoked Verifier wallet по approved TS9 mechanism, Verifier валидира presentation, user одобрява, rate limits важат и двата units записват type-specific result без WIA/KA disclosure. |
-| <a id="j-12"></a>J-12 | Export/migration | До `DEC-027` capability-то е disabled. Одобреният profile трябва да reconcile-не ARF Mig_03a metadata fallback с exact TS10 schema, без private-key export или proprietary field по подразбиране. |
+| <a id="j-11"></a>J-11 | Wallet-to-wallet | **Active-synthetic в FULL (`DEC-026`):** TS9 1.1 QR/BLE между два KVM emulators с dedicated synthetic verifier-wallet ReaderAuth, non-revoked status, fresh consent и restart-safe quotas; WIA/KA не се разкриват. E2E остава disabled; STS9_30 substitute не е TS9 conformance. |
+| <a id="j-12"></a>J-12 | Export/migration | **Active-synthetic в FULL (`DEC-027`):** TS10 1.2 JWE export/import с per-item metadata/full choice, fresh destination activation и reissuance без private keys; CredentialInfo metadata semantics изрично reconcile-ват ARF Mig_03a само synthetic, без proprietary field. E2E остава disabled. |
 | <a id="j-13"></a>J-13 | Support/report | User достига technical support и може да report-не vulnerability/security incident през payload-minimised support boundary; suspicious/unlawful RP request използва отделно публикуваните канали на компетентния DPA и се записва локално. |
-| <a id="j-14"></a>J-14 | Generic attestation issuance | **Future/disabled in active:** invocation rejects before issuer/catalogue/source call or state. After promotion, Wallet избира approved issuer/rulebook, proofing и catalogue snapshot; immediate/deferred/batch/reissuance result се валидира с отделен qualification/status provenance. Active narrow PoA is only `CTR-026` and has no catalogue/external issuer route. |
-| <a id="j-15"></a>J-15 | Browser, combined и intermediary presentation | **Future/disabled in active:** invocation rejects before browser/intermediary bridge, request, disclosure, call or state. After promotion, requester/intermediary, purpose and attribute sets are shown separately and partial failure never becomes full success. Active presentation supports only the pinned native direct lanes. |
+| <a id="j-14"></a>J-14 | Generic attestation issuance | **Active-synthetic в FULL (`DEC-022`/`DEC-030`):** issuer picker и общ SVC-CATALOG за non-qualified demo-membership; immediate/deferred/batch/reissue, separate type/status и embedded policy. E2E остава no-route; narrow PoA CTR-026 и real issuer/qualification gates са отделни. |
+| <a id="j-15"></a>J-15 | Browser, combined и intermediary presentation | **Active-synthetic в FULL (`DEC-030`):** browser lane, combined PID + synthetic membership и отделно регистриран intermediary; actor/purpose/attribute sets се показват отделно, intermediary не пази business data и partial result не става full success. E2E остава no-route. |
 | <a id="j-16"></a>J-16 | Reference verifier | RP създава session през PKG-RP-SDK/SVC-VERIFIER или APP-VERIFIER; request и response bindings, trust, status, schema, device proof и policy се валидират преди minimised result. |
-| <a id="j-17"></a>J-17 | Payment SCA | External ASPSP/PSP издава SCA Attestation; Wallet валидира и render-ва TS12 OID4VP request, прилага два независими factor categories и връща holder/request/transaction-bound KB-JWT response, отделен от последващото PSP/payment outcome; capability остава disabled без approved TS12/Rulebook/actor contract. |
-| <a id="j-18"></a>J-18 | Provider registration, TS2 и TS11 | **Future/disabled in active:** `CTR-030`/`CTR-031`/`CTR-040` reject before call/state and no registry/catalogue/adapter process exists. After promotion, only a TS2-allowlisted actor gets an authority-approved package/receipt and an authoritative TS11 snapshot is mirrored without transferring authority to the adapter. |
-| <a id="j-19"></a>J-19 | Cross-border identity matching | **Future/disabled in active:** `CTR-032` rejects before matching call, egress, remediation or state. After promotion, authorised minimum attributes are matched with provenance and `AMBIGUOUS` blocks issuance without silent merge or RP-visible stable identifier. |
+| <a id="j-17"></a>J-17 | Payment SCA | **Active-synthetic в FULL (`DEC-030`):** separate synthetic PSP издава TS12 SCA Attestation; ADP-SCA/wallet/verifier изпълняват четирите transaction schemas и два independent factor categories с exact KB-JWT binding. PSP/payment outcome е отделен simulated state; E2E остава disabled и няма PSD2 claim. |
+| <a id="j-18"></a>J-18 | Provider registration, TS2 и TS11 | **Active-synthetic в FULL (`DEC-030`/`DEC-022`):** APP-OPERATOR registrar → SVC-PREG → ADP-PROVIDER-NOTIF → synthetic TS2 receiver; общият SVC-CATALOG служи namespaced synthetic metadata и exact provider projection. Submission/receipt/simulated publication са отделни; няма Commission/authoritative TS11 claim. E2E остава no-route за CTR-030/CTR-031/CTR-040; real authority е promotion gate. |
+| <a id="j-19"></a>J-19 | Cross-border identity matching | **Active-synthetic в FULL (`DEC-030`):** ADP-MATCH използва minimum generated country-pair inputs/provenance; exact MATCH допуска continuation, AMBIGUOUS/NO_MATCH/INSUFFICIENT блокират issuance; няма manual/silent merge или RP-visible stable ID. E2E CTR-032 остава no-route. |
 | <a id="j-20"></a>J-20 | Incident orchestration | Finding, assessment, affected scope, competent decision, containment/status actions, portability и recipient notices образуват една immutable deadline-aware timeline; delivery status не се представя като authority decision. |
 | <a id="j-21"></a>J-21 | Independent holder self-care | Без изгубения unit holder се автентикира по независим channel, вижда opaque unit inventory, заявява hold/revocation и започва fresh recovery без credential, history или key export. |
 | <a id="j-22"></a>J-22 | Privileged operation | Admin се автентикира през PAM, получава narrowly scoped approval, secondary approver потвърждава, key/service action се изпълнява и immutable audit/evidence се свързва с exact change; break-glass има expiry и retrospective review. |
 | <a id="j-23"></a>J-23 | Natural-person representation / conditional legal-entity mandate | Wallet и verifier показват holder natural person, represented natural person или conditionally represented legal entity, role, issuer, scope и validity отделно; out-of-scope/expired/revoked mandate се отхвърля и history запазва represented context без unrelated PID data. Това не създава legal-person Wallet Unit. |
-| <a id="j-24"></a>J-24 | ZKP / derived attribute | **Future/disabled in active:** no prover/verifier/parameters/route/state exists and invocation rejects before request/disclosure. After promotion, Wallet shows the predicate and creates a request-bound proof without raw attribute; any downgrade requires a new disclosure authorization. |
+| <a id="j-24"></a>J-24 | ZKP / derived attribute | **Active-synthetic в FULL (`DEC-030`):** само AgeAtLeast18V1, Android local Longfellow proof от age-only mdoc и JVM SVC-VAL verification; RP вижда минимален predicate result плюс explicit non-production holder/status findings. Няма raw DOB или silent downgrade; E2E остава no-route. |
 | <a id="j-25"></a>J-25 | Qualified electronic seal | **Future/disabled in active:** qseal and `ADP-QTSP` routes reject before adapter call/state. After promotion, an authorised representative uses a separate qualified-seal credential/provider and independent validation verifies service status, mandate/capacity and result without reusing a holder-QES key. |
 | <a id="j-26"></a>J-26 | Qualified preservation | **Future/disabled in active:** `CTR-041` rejects before adapter call/state and evidence storage is not a substitute. After promotion, a validated signature/seal package follows an approved retention/lawful-basis policy through a qualified preservation service with independently checked proof/status/export. |
 | <a id="j-27"></a>J-27 | Controller-scoped privacy rights and deletion | User избира конкретен controller, record family и право; Wallet/self-care отваря или извиква approved controller route с minimum scope, а всеки controller връща отделен authenticated disposition/receipt. Active stores, projections, queues, processors и backup-erasure state се проследяват без central identity/activity aggregator; hand-off, partial action и retention exception никога не се показват като completed deletion. |
@@ -1022,7 +1022,7 @@ revocation notice е само допълнителен канал.
 
 ## Generic attestation, catalogue и provider lifecycle
 
-Този целеви flow е изцяло **future/conditional**. В active
+Следващата generic diagram е **future production target**; FULL synthetic actors и изпълнимият subset са в [FULL contracts](synthetic-full-v1.md). В active
 `SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`
 и `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic
 negative no-route result преди process/endpoint call, credential/egress,
@@ -1068,7 +1068,7 @@ sequenceDiagram
     end
 ```
 
-Единственият active non-PID attestation slice е тесният hidden
+Единственият parent E2E active non-PID attestation slice е тесният hidden
 `synthetic-proof-of-age-mdoc-v1` pool по `CTR-026`: `SVC-PID` издава
 privacy-safe one-time predicate grant след active PID pair, `SVC-ATTEST`
 издава exact batch от 30 single-use PoA mdocs и `SVC-STATUS` публикува техния
@@ -1117,7 +1117,7 @@ flowchart LR
 
 `CAP-017` browser/DC API, `CAP-021` intermediary, `CAP-022` combined,
 `CAP-029` wallet-to-wallet и `CAP-031` ZKP са executable-disabled в active
-profile: няма entry point, resolver, bridge, prover/verifier, parameters, queue
+E2E profile: няма entry point, resolver, bridge, prover/verifier, parameters, queue
 или state, а invocation се отхвърля преди request/disclosure/domain call.
 Future combined/intermediary profile изисква
 exact contract, actor/purpose separation и intermediary zero-persistence.
@@ -1133,10 +1133,11 @@ remain in [interfaces](interfaces.md), а controlled behavior е в
 [WAL-029–WAL-031](../requirements/wallet.md#wal-029) и
 [SRV-022](../requirements/services.md#srv-022).
 
-## Payment SCA transaction binding — future target only
+## Payment SCA transaction binding — FULL synthetic и future production
 
-Следващата диаграма описва target behavior след отделна promotion; тя не е
-active flow и не разрешава `CAP-033`, `CTR-033` или `CTR-039`.
+Следващата диаграма е active-synthetic във FULL по `DEC-030` със synthetic
+PSP/issuer actors и [synthetic TS12 rulebook](synthetic-full-v1.md#synthetic-ts12-sca-rulebook).
+В E2E `CAP-033`, `CTR-033` и `CTR-039` остават disabled; real actors са promotion-only.
 
 ```mermaid
 sequenceDiagram
@@ -1147,7 +1148,7 @@ sequenceDiagram
     participant A as ADP-SCA / RP SDK
     participant V as SVC-VERIFIER
 
-    Note over U,V: FUTURE ONLY — active invocation rejects before issuer/RP/adapter call or wallet authorization
+    Note over U,V: FULL synthetic PSP only; E2E disabled; no PSD2 or payment acceptance claim
     I->>W: CTR-039 external issuance of SCA Attestation
     RP->>A: Signed and preferably JAR-encrypted OID4VP request + transaction_data
     A->>V: CTR-033 RP/rulebook/category/type/schema context
@@ -1169,7 +1170,7 @@ sequenceDiagram
 Wallet поддържа четирите TS12 basic transaction types: payment,
 login-risk transaction, account access и e-mandate. При unsigned request
 прилага изричния warning + separate confirmation branch; invalid signature не
-се downgrade-ва към него. Capability остава disabled, докато exact TS12/SCA
+се downgrade-ва към него. Production capability остава disabled, докато exact TS12/SCA
 Attestation Rulebook, external issuer/payment-RP actors, trust/status и
 conformance profile не са независимо прегледани; диаграмата не е compliance
 claim и не приписва issuer role на `SVC-ATTEST` или `ADP-SCA`.
@@ -1203,3 +1204,17 @@ status owner и key owner остават отделни trust/approval boundarie
 - [Интерфейси и договори](interfaces.md)
 - [QES profile](qes.md)
 - [Operations и resilience](../delivery/operations.md)
+
+## SYNTHETIC_FULL_V1 execution view
+
+[FULL contracts](synthetic-full-v1.md) определят изпълнимия synthetic subset
+на target diagrams: `DEC-013` за J-09, `DEC-026` за J-11, `DEC-027` за J-12,
+`DEC-022` за J-14 и `DEC-030` за J-15/J-17/J-18/J-19/J-24. No-route labels в
+parent diagrams са E2E-only за тези additions; общите privacy/failure controls
+се наследяват. Q-18/Q-24 и J-25/J-26 остават deferred/disabled.
+
+Demo acceptance включва APP-OPERATOR incident four-eyes и privileged approval,
+AUDITOR view, provider registration и RP registrar SUSPENDED → signed projection
+→ verifier RP_REVOKED; mailbox viewer и independent self-care enrollment са
+реални synthetic endpoints. Всяка задача има human execution и automated smoke;
+неизпълнен emulator lane или unavailable iOS native prover не се брои за PASS.

@@ -87,14 +87,14 @@ EXPECTED_REQUIREMENT_IDS = (
 )
 EXPECTED_REQUIREMENT_COUNT = len(EXPECTED_REQUIREMENT_IDS)
 EXPECTED_ACCEPTANCE_COUNT = 70
-EXPECTED_QUESTION_COUNT = 29
+EXPECTED_QUESTION_COUNT = 30
 EXPECTED_CONTRACT_COUNT = 44
 EXPECTED_SUCCESS_COUNT = 12
 EXPECTED_RISK_COUNT = 29
 EXPECTED_JOURNEY_COUNT = 27
 EXPECTED_CAPABILITY_COUNT = 57
-EXPECTED_COMPONENT_COUNT = 38
-EXPECTED_COMPONENT_CAPABILITY_COUNT = 190
+EXPECTED_COMPONENT_COUNT = 39
+EXPECTED_COMPONENT_CAPABILITY_COUNT = 196
 EXPECTED_INTEGRATION_COUNT = 20
 
 EXPECTED_SYNTHETIC_DECISION_IDS = {
@@ -13517,6 +13517,16 @@ def validate_controlled_baseline(errors: list[str]) -> None:
         "quality-and-supply-chain",
         "source-and-ci",
         "ai-development-runtime",
+        "google-longfellow-zk",
+        "longfellow-circuits-v7",
+        "multipaz-longfellow",
+        "av-lib-ios-longfellow-zkp",
+        "android-sdk-platform-37",
+        "android-build-tools",
+        "android-platform-tools",
+        "android-emulator",
+        "android-system-image-37-x86-64",
+        "keycloak-26.6.2",
     }
     technology_product_ids: Counter[str] = Counter()
     for index, item in enumerate(technology_products, 1):

@@ -41,7 +41,7 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-STATUS-001` | active authorized unit/PID/narrow-PoA owner update; PoA retirement additionally carries the exact status-signed retirement authorization receipt plus bound-family DPoP proof; future promoted provider/other-attestation namespace | idempotent profile/namespace-specific status version is published; every PID transition publishes both format-list objects then atomically advances one signed shared-epoch snapshot; PoA generation retirement atomically accepts exactly 30 ordered prior indices at fixed cutover+120s without count oracle and never accepts the PoA access token in place of its receipt; disabled namespaces have no active route/state | `SRV-010`, `SRV-016`, `SRV-017`, `SRV-020`, `SRV-021`, `SRV-024` | `ACC-005`, `ACC-032`, `ACC-033`, `ACC-039`, `ACC-044`, `ACC-046`, `ACC-052` |
+| `CAP-SVC-STATUS-001` | active authorized unit/PID/narrow-PoA owner update; PoA retirement additionally carries the exact status-signed retirement authorization receipt plus bound-family DPoP proof; future promoted provider/other-attestation namespace | idempotent profile/namespace-specific status version is published; every PID transition publishes both format-list objects then atomically advances one signed shared-epoch snapshot; PoA generation retirement atomically accepts exactly 30 ordered prior indices at fixed cutover+120s without count oracle and never accepts the PoA access token in place of its receipt; disabled namespaces have no active route/state FULL DEC-022/DEC-030 adds separately owned generic synthetic status and contract-scoped original signed PSP status inputs; parent PID/PoA namespaces and atomicity remain unchanged, and no new producer authority is inferred. | `SRV-010`, `SRV-016`, `SRV-017`, `SRV-020`, `SRV-021`, `SRV-024` | `ACC-005`, `ACC-032`, `ACC-033`, `ACC-039`, `ACC-044`, `ACC-046`, `ACC-052` |
 | `CAP-SVC-STATUS-002` | use-independent signed artefact/cache refresh or constrained verifier read | valid/revoked/suspended/withdrawn/unknown/stale result from the exact namespace without stable subject/credential identifier, enumeration or activity oracle; a consumer commits only a complete atomically verified PID snapshot/list/trust cache epoch | `SRV-010`, `SRV-016`, `SRV-022`, `SRV-024`, `DAT-001`, `DAT-002` | `ACC-013`, `ACC-030`, `ACC-032`, `ACC-039`, `ACC-042`, `ACC-046`, `ACC-047`, `ACC-052`, `ACC-064` |
 | `CAP-SVC-STATUS-003` | WIA/KA horizon, PoA lifecycle association or terminal-unit update | every fresh-per-WIA and per-KA association remains available through exact environment-teardown+31d expiry capped by status-root `notAfter`, at least 31 days after its WIA/KA issuance/presentation and strictly after maximum bound PID/PoA `validUntil`; before releasing a PoA batch, its exact WIA/KA status pair is durably associated with all 30 ordered PoA status references; confirmed invalidity or an unverifiable ≤24h upstream check atomically invalidates every unexpired associated PoA index in the same durable status outbox, and terminal-unit completion/successor admission waits for that commit | `SRV-005`, `SRV-020` | `ACC-008`, `ACC-039` |
 | `CAP-SVC-STATUS-004` | owner/profile conflict or stale source | explicit failure/freshness state and security audit; no guessed status | `SRV-010`, `SEC-001` | `ACC-030`, `ACC-035` |
@@ -275,3 +275,11 @@ captures proving that presentation never triggers a status request.
   namespaces, empirical anonymity-set/privacy admission, external cache/CDN
   topology and real-data history/retention.
 - Status service is not the semantic lifecycle owner.
+
+## SYNTHETIC_FULL_V1 scope
+
+`DEC-013`/`DEC-022`/`DEC-027`/`DEC-030` и [FULL contracts](../architecture/synthetic-full-v1.md)
+добавят само горните synthetic branches. Parent no-route restrictions остават
+E2E-only за тези additions; real authority и всички останали inactive routes
+не се активират. Use-independent refresh, semantic-owner status updates,
+unit/key isolation, no subject graph и no issuer phone-home се запазват.

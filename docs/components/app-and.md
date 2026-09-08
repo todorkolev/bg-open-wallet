@@ -43,19 +43,19 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-APP-AND-001` | install, activation or recovery | unit stays locally gated until `CTR-001` confirms approved keystore/user-control challenge evidence, future-attestation-capability authorization and successful idempotent enrollment of an independent recovery method; activation accepts no credential-flow WIA/KA. Duplicate, cancelled or abandoned bootstrap remains non-operational; the app never persists/logs/exports factor secrets, and a factor available only in this unit/device cannot count as independent | `WAL-001`, `WAL-002`, `WAL-010`, `WAL-017`, `WAL-022`, `WAL-023`, `SRV-023` | `ACC-001`, `ACC-008`, `ACC-016`, `ACC-021`, `ACC-022`, `ACC-038`, `ACC-043`, `ACC-055`, `ACC-056` |
-| `CAP-APP-AND-002` | active PID or narrow-PoA issuance/local deletion; future generic EAA offer | active validated PID/narrow-PoA credential is stored or removed locally under its exact profile without implying issuer revocation. Generic EAA/PuB-EAA/QEAA offer/deferred/reissuance/catalogue paths are executable-disabled and reject before source/catalogue/issuer call or state | `WAL-003`, `WAL-017`, `WAL-025`, `WAL-034`, `SRV-021`, `SRV-026` | `ACC-002`, `ACC-016`, `ACC-024`, `ACC-039`, `ACC-046`, `ACC-053`, `ACC-059` |
-| `CAP-APP-AND-003` | active direct native online or proximity request; future browser/combined/intermediary/W2W/ZKP/representation | active trusted request, minimisation and fresh wallet disclosure authorization precede disclosure with no presentation-triggered control-plane/status/telemetry call. Every disabled channel has no entry point/bridge/prover/route/state and rejects before request, call or disclosure | `WAL-004`–`WAL-008`, `WAL-016`, `WAL-018`, `WAL-025`, `WAL-026`, `WAL-029`–`WAL-031`, `WAL-033`, `DAT-002` | `ACC-003`–`ACC-007`, `ACC-017`, `ACC-025`, `ACC-027`, `ACC-030`, `ACC-036`, `ACC-048`, `ACC-049`, `ACC-051`, `ACC-063`, `ACC-064`, `ACC-067` |
+| `CAP-APP-AND-001` | install, activation or recovery | unit stays locally gated until `CTR-001` confirms approved keystore/user-control challenge evidence, future-attestation-capability authorization and successful idempotent enrollment of an independent recovery method; activation accepts no credential-flow WIA/KA. Duplicate, cancelled or abandoned bootstrap remains non-operational; the app never persists/logs/exports factor secrets, and a factor available only in this unit/device cannot count as independent FULL DEC-013: up to two independent units, never cloned keys; DEC-027 selected-scope migration. | `WAL-001`, `WAL-002`, `WAL-010`, `WAL-017`, `WAL-022`, `WAL-023`, `SRV-023` | `ACC-001`, `ACC-008`, `ACC-016`, `ACC-021`, `ACC-022`, `ACC-038`, `ACC-043`, `ACC-055`, `ACC-056` |
+| `CAP-APP-AND-002` | active PID or narrow-PoA issuance/local deletion; future generic EAA offer | active validated PID/narrow-PoA credential is stored or removed locally under its exact profile without implying issuer revocation. Generic EAA/PuB-EAA/QEAA offer/deferred/reissuance/catalogue paths are executable-disabled and reject before source/catalogue/issuer call or state FULL DEC-022: generic membership issuer picker, policy, immediate/deferred/batch/reissue through the common catalogue. | `WAL-003`, `WAL-017`, `WAL-025`, `WAL-034`, `SRV-021`, `SRV-026` | `ACC-002`, `ACC-016`, `ACC-024`, `ACC-039`, `ACC-046`, `ACC-053`, `ACC-059` |
+| `CAP-APP-AND-003` | active direct native online or proximity request; future browser/combined/intermediary/W2W/ZKP/representation | active trusted request, minimisation and fresh wallet disclosure authorization precede disclosure with no presentation-triggered control-plane/status/telemetry call. Every disabled channel has no entry point/bridge/prover/route/state and rejects before request, call or disclosure FULL DEC-026/DEC-030: W2W, browser/combined/intermediary and local AgeAtLeast18V1 ProofEngine; representation remains disabled. | `WAL-004`–`WAL-008`, `WAL-016`, `WAL-018`, `WAL-025`, `WAL-026`, `WAL-029`–`WAL-031`, `WAL-033`, `DAT-002` | `ACC-003`–`ACC-007`, `ACC-017`, `ACC-025`, `ACC-027`, `ACC-030`, `ACC-036`, `ACC-048`, `ACC-049`, `ACC-051`, `ACC-063`, `ACC-064`, `ACC-067` |
 | `CAP-APP-AND-004` | active synthetic signing or separately enabled future device-AdES/QC, QES or seal request | `synthetic-device-signing-v1` uses generated-PDF PAdES Baseline B-B and signed-manifest exactly one lane: physical hardware-backed non-exportable key + fresh OS authorization, or synthetic-adapter opaque non-exportable-through-contract test-key handle + deterministic fresh test authorization/`NONE` assurance/production reject; there is no runtime fallback, success requires typed final validation and disabled future device-AdES/QC/QES/seal branches expose no entry point or claim | `WAL-011`, `WAL-012`, `WAL-015`, `WAL-021`, `WAL-027`, `WAL-035` | `ACC-009`, `ACC-010`, `ACC-031`, `ACC-034`, `ACC-037`, `ACC-038`, `ACC-060` |
 | `CAP-APP-AND-005` | completed/failed operation, local credential deletion, selected-scope export or controller-scoped rights action | protected local history records truthful state; export requires fresh authorization and authenticated encryption without plaintext temp; deletion/rights preserve separate hand-off, partial, retained and completed receipts | `WAL-009`, `WAL-019`, `WAL-020`, `WAL-024`, `WAL-028`, `WAL-034`, `WAL-036`, `DAT-001` | `ACC-018`, `ACC-023`, `ACC-028`, `ACC-042`, `ACC-045`, `ACC-046`, `ACC-066`, `ACC-068` |
 | `CAP-APP-AND-006` | startup/update, scheduled privacy refresh and critical UX | signed use-independent cache refresh, privacy-safe telemetry, explicit backup exclusion, bilingual accessible UX, freshness explanation and safe upgrade; active synthetic install/upgrade is an exact signed APK delivered by the `adb` harness, while the `.test` manifest only enforces minimum/blocked/compatible-rollback policy and never self-installs | `WAL-013`, `WAL-014`, `WAL-016`, `WAL-036`, `SUP-001`, `OPS-001` | `ACC-013`, `ACC-014`, `ACC-029`, `ACC-030`, `ACC-038`, `ACC-042`, `ACC-043`, `ACC-066` |
-| `CAP-APP-AND-007` | future TS12 SCA Attestation request, only after `CAP-033` promotion | target behavior is category/type, policy, signature/encryption, exact-payload and two-factor validation; active synthetic exposes no entry point, route, process or state and retains only contract/negative no-route fixtures | `WAL-032`, `SRV-031` | `ACC-050` disabled gate |
+| `CAP-APP-AND-007` | future TS12 SCA Attestation request, only after `CAP-033` promotion | target behavior is category/type, policy, signature/encryption, exact-payload and two-factor validation; active synthetic exposes no entry point, route, process or state and retains only contract/negative no-route fixtures FULL DEC-030: execute synthetic-ts12-sca-v1 on the pinned KVM lane; this no-route description remains E2E-only. | `WAL-032`, `SRV-031` | `ACC-050` disabled gate |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
 | `ELM-APP-AND-001` | Wallet shell and navigation | lifecycle-safe UX, accessibility and locale routing | Android process; no business payload telemetry |
 | `ELM-APP-AND-002` | Secure key facade | Android Keystore/StrongBox/WSCD calls and key non-export policy | Physical lane: Android 10/API 29+, hardware-backed Keystore/StrongBox when available and fresh OS authorization per operation. Synthetic lane: opaque handle non-exportable through contract, deterministic fresh test authorization, `assurance_claim: NONE`, production reject. Signed manifest selects exactly one; no fallback. |
-| `ELM-APP-AND-003` | Credential and protocol engine | issuance, presentation, status and disclosure-policy processing, including durable at-most-once PoA refill epochs and crash-safe staged/active/draining pool generations | encrypted device-local store plus monotonic scheduler/cutover journal |
+| `ELM-APP-AND-003` | Credential and protocol engine | issuance, presentation, status and disclosure-policy processing, including durable at-most-once PoA refill epochs and crash-safe staged/active/draining pool generations FULL: local ProofEngine/Multipaz adapter for exact AgeAtLeast18V1 profile/circuit, private witness buffers, fresh proof and single-use consumption. | encrypted device-local store plus monotonic scheduler/cutover journal |
 | `ELM-APP-AND-004` | Disclosure-authorization/signature/seal surface | wallet disclosure authorization, typed signer/entity/capacity, WYSIWYS and authorization evidence; GDPR consent appears only for an independently approved RP basis | transient render state; secrets excluded from logs |
 | `ELM-APP-AND-005` | Local history and rights module | transaction records, fresh-authorized encrypted export, forensic delete, TS7/TS8/support and `CTR-042` controller receipts | encrypted, integrity-protected device-local store; no plaintext export temp |
 | `ELM-APP-AND-006` | Update, cache and policy verifier | release manifest, minimum version, schema migration and scheduled/bucketed signed trust/status/registry refresh gates; rejects an expired head and atomically recovers its normal chained successor | signed metadata cache plus durable accepted-head digest; no private-key export or use-triggered refresh |
@@ -468,3 +468,37 @@ claim.
   remain gated.
 - Q-26/Q-27 capabilities остават disabled; dossier-ът не ги enable-ва.
 - Any upstream divergence requires an explicit ADR/deviation and new evidence.
+
+## SYNTHETIC_FULL_V1 emulator qualification
+
+`DEC-030` accepts hardware-accelerated KVM Android emulator qualification as
+a run-context input for FULL. Use pinned SDK platform 37, build-tools,
+platform-tools, emulator and `system-images;android-37;google_apis;x86_64`;
+record exact installed revisions, image/tool digests and KVM acceleration
+before qualification. The two APK lanes are the Compose wallet shell and
+Android proximity verifier. Core ownership remains `apps/android-wallet/`;
+the deployable shell may use the bounded WP-20 target
+`apps/android-wallet-app/` and the verifier belongs to APP-VERIFIER/WP-50.
+
+Install/upgrade/compatible rollback and the eight ACC-029 critical flows
+execute on the emulator, including Compose semantics/Espresso and human
+demo plus smoke. An emulator is sufficient for FULL synthetic qualification;
+no physical-only lock, MobSF or DSSE chain is required for the UI task.
+Explicit test secure-area selection remains non-exportable through contract
+with `assurance_claim: NONE`, never evidence of StrongBox/certified WSCD or
+a runtime fallback. Missing KVM/image/binary pin or failed execution remains
+a task blocker, not a reason to report a fixture as an emulator result.
+
+## SYNTHETIC_FULL_V1 contract scope
+
+`DEC-030` и [FULL contracts](../architecture/synthetic-full-v1.md) задават
+изпълнимия synthetic subset на горните future/no-route rows. Parent E2E
+restrictions остават E2E-only за приетите additions; всяка друга disabled
+capability и qualified/representation branch остава без entry point.
+Exact source/native/profile/circuit/wire locks и applicable negative tests
+предхождат feature admission; human demo, automated smoke и web axe са
+задължителни по [quality gates](../delivery/quality-gates.md).
+
+`ProofEngine` е local Multipaz adapter, избира exact installed profile,
+пази witness buffers локално и използва single-use PoA lifecycle. W2W
+изпълнява holder и verifier wallet на два KVM emulators по `DEC-026`.

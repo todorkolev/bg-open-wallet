@@ -21,7 +21,7 @@ basis, retention exception or rights disposition is approved.
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-PKG-POLICY-001` | approved intended-use/disclosure vocabulary change | versioned attribute, purpose, disclosure and RP-policy models are released | `GOV-003`, `SRV-015`, `DAT-002` | `ACC-041`, `ACC-063`, `ACC-067` |
+| `CAP-PKG-POLICY-001` | approved intended-use/disclosure vocabulary change | versioned attribute, purpose, disclosure and RP-policy models are released FULL DEC-030: typed proof-definition/state/deployment, eligibility and no-downgrade policy for AgeAtLeast18V1; no runtime arbitrary-predicate engine. | `GOV-003`, `SRV-015`, `DAT-002` | `ACC-041`, `ACC-063`, `ACC-067` |
 | `CAP-PKG-POLICY-002` | approved lifecycle vocabulary change | credential, wallet-unit and provider lifecycle/reason models are released | `GOV-003`, `SRV-015` | `ACC-041` |
 | `CAP-PKG-POLICY-003` | approved governance, institutional-role, privacy or administrative-control metadata change | field owner/controller, purpose and lawful-basis category, mandatory/optional status, recipients/processors/transfers, identifier/linkability and observer exposure, telemetry, retention, backup/restore/deletion, rights and disposition metadata remain machine-readable and versioned | `GOV-002`, `GOV-003`, `SRV-015`, `SRV-030`, `SRV-033`, `DAT-003` | `ACC-040`, `ACC-041`, `ACC-058`, `ACC-062`, `ACC-065`, `ACC-068`, `ACC-069` |
 | `CAP-PKG-POLICY-004` | consuming service supplies an approved catalogue projection/material reference | policy model preserves TS11 provenance and local approval state without resolving the catalogue | `SRV-025` | `ACC-053` |
@@ -120,3 +120,13 @@ package.
 - [TS5 RP registration information](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/b53874f1477a76f00a91c87cfd3f18abea572e65/docs/technical-specifications/ts5-common-formats-and-api-for-rp-registration-information.md)
 - [TS11 catalogue specification](https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/b53874f1477a76f00a91c87cfd3f18abea572e65/docs/technical-specifications/ts11-interfaces-and-formats-for-catalogue-of-attributes-and-catalogue-of-schemes.md)
 - [Attestation rulebooks](../../upstream/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog)
+
+## SYNTHETIC_FULL_V1 contract scope
+
+`DEC-030` и [FULL contracts](../architecture/synthetic-full-v1.md) задават
+изпълнимия synthetic subset на горните future/no-route rows. Parent E2E
+restrictions остават E2E-only за приетите additions; всяка друга disabled
+capability и qualified/representation branch остава без entry point.
+Exact source/native/profile/circuit/wire locks и applicable negative tests
+предхождат feature admission; human demo, automated smoke и web axe са
+задължителни по [quality gates](../delivery/quality-gates.md).

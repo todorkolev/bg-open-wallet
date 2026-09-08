@@ -4,16 +4,19 @@
 
 | Field | Value |
 |---|---|
-| Kind / ownership | future ecosystem provider registry / project-owned candidate; executable-disabled in active profile |
+| Kind / ownership | FULL synthetic / future production ecosystem provider registry / project-owned candidate; executable-disabled in E2E profile |
 | Target path / work package | `services/provider-registry/` / `WP-50` |
 | Specification status | `DRAFT` |
-| Governing decisions | `Q-01`, `Q-02`, `Q-09`, `Q-11`, `Q-12`, `Q-22` |
+| Governing decisions | `Q-01`, `Q-02`, `Q-09`, `Q-11`, `Q-12`, `Q-22`, `DEC-030`, `DEC-022` |
 | Candidate contracts | `CTR-010` provider status, `CTR-030` notification, `CTR-031` catalogue input, `CTR-040` registry/admin/discovery |
 
 ## Purpose and boundary
 
+`DEC-030` enables the FULL synthetic branch described below; E2E remains
+unchanged. Every future real-provider branch still requires promotion.
+
 `SVC-PREG` is the future candidate administrative registry for approved
-ecosystem providers and their service endpoints/roles. In active
+ecosystem providers and their service endpoints/roles. In E2E
 `SYNTHETIC_E2E_V1` it is executable-disabled: only contract schema/models and
 a negative no-route fixture exist. There is no `SVC-PREG` process, image,
 endpoint, credential, egress, registry/discovery state, queue or projection.
@@ -24,7 +27,7 @@ Every capability and element below describes a target after separate promotion.
   provider-lifecycle input to its dedicated `CTR-010` namespace.
 - **Does not own:** RP registration, Commission trust publication, qualified
   status, certificates, catalogue schemas or supervisory decisions.
-- **Invariant:** active invocation rejects before call/state; after promotion a local provider record is never presented as an EU trust-list,
+- **Invariant:** E2E invocation rejects before call/state; after promotion a local provider record is never presented as an EU trust-list,
   qualification or certification verdict.
 - **TS2 projection invariant:** only the approved WRP-registrar, Wallet
   Provider/solution, PID Provider, RP Access-CA and gated PubEAA categories can
@@ -33,7 +36,7 @@ Every capability and element below describes a target after separate promotion.
 
 ```mermaid
 flowchart LR
-    Gate[Active negative no-route fixture] -. rejects .-> PREG[SVC-PREG future only]
+    Gate[E2E negative no-route fixture] -. rejects .-> PREG[SVC-PREG future only]
     Admin[Authorized registrar] -. future CTR-040 .-> PREG
     TS11[SVC-CATALOG exact snapshot] -. future CTR-031 .-> PREG
     PREG -. future CTR-040 discovery projection .-> CAT[SVC-CATALOG]
@@ -46,42 +49,42 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-PREG-001` | future approved provider application | after promotion, versioned provider, role, endpoint and authority record; active invocation is no-route rejection | `SRV-024` | `ACC-033`, `ACC-040`, `ACC-041`, `ACC-052` |
-| `CAP-SVC-PREG-002` | future authorised role/status change | after promotion, auditable lifecycle and typed provider-status update without qualification claim; no active status namespace | `SRV-010`, `SRV-024` | `ACC-032`, `ACC-033`, `ACC-052` |
-| `CAP-SVC-PREG-003` | future approved record/version | after promotion, constrained discovery/catalogue projection; no active projection/cache | `SRV-015`, `SRV-024`, `SRV-025` | `ACC-032`, `ACC-042`, `ACC-052`, `ACC-053` |
-| `CAP-SVC-PREG-004` | future authority-approved provider package | after promotion, versioned notification request and receipt reference; no active queue/state | `SRV-024` | `ACC-052` |
+| `CAP-SVC-PREG-001` | future approved provider application | after promotion, versioned provider, role, endpoint and authority record; E2E invocation is no-route rejection; FULL: versioned synthetic provider application, role and endpoint record under four-eyes, without qualification claim | `SRV-024` | `ACC-033`, `ACC-040`, `ACC-041`, `ACC-052` |
+| `CAP-SVC-PREG-002` | future authorised role/status change | after promotion, auditable lifecycle and typed provider-status update without qualification claim; no E2E status namespace; FULL: authorized synthetic lifecycle and typed provider-status update; stale/conflicting version rejects | `SRV-010`, `SRV-024` | `ACC-032`, `ACC-033`, `ACC-052` |
+| `CAP-SVC-PREG-003` | future approved record/version | after promotion, constrained discovery/catalogue projection; no E2E projection/cache; FULL: least-data versioned provider discovery projection consumed by SVC-CATALOG; withdrawn/role mismatch blocks use | `SRV-015`, `SRV-024`, `SRV-025` | `ACC-032`, `ACC-042`, `ACC-052`, `ACC-053` |
+| `CAP-SVC-PREG-004` | future authority-approved provider package | after promotion, versioned notification request and receipt reference; no E2E queue/state; FULL: recipient/version-bound package to synthetic TS2 receiver; submitted/accepted/published states remain separate | `SRV-024` | `ACC-052` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
-| `ELM-SVC-PREG-001` | Future registrar workflow | application, evidence review and four-eyes lifecycle actions | absent in active; future protected admin plane |
-| `ELM-SVC-PREG-002` | Future provider registry store | versioned role/endpoint/authority metadata | absent in active; future relational store |
-| `ELM-SVC-PREG-003` | Future discovery projection | least-data machine-readable provider view | absent in active; future signed/read-optimized projection |
-| `ELM-SVC-PREG-004` | Future notification coordinator | creates recipient/version-specific provider events | absent in active; future dispatch references only |
+| `ELM-SVC-PREG-001` | Future registrar workflow | application, evidence review and four-eyes lifecycle actions | absent in E2E; future protected admin plane; FULL: active ELM-SVC-PREG-001 registrar reached by APP-OPERATOR, separate MAKER/CHECKER approvals |
+| `ELM-SVC-PREG-002` | Future provider registry store | versioned role/endpoint/authority metadata | absent in E2E; future relational store; FULL: isolated synthetic registry DB, no wallet/person/credential fields |
+| `ELM-SVC-PREG-003` | Future discovery projection | least-data machine-readable provider view | absent in E2E; future signed/read-optimized projection; FULL: authenticated least-data versioned provider projection |
+| `ELM-SVC-PREG-004` | Future notification coordinator | creates recipient/version-specific provider events | absent in E2E; future dispatch references only; FULL: bounded synthetic TS2 dispatch/reconciliation state |
 
 ## Interfaces and dependencies
 
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
-| `CTR-010` | future/disabled | `SVC-STATUS` | `002` | active invocation rejects before call/state; future owner/profile mismatch cannot mutate lifecycle state |
-| `CTR-030` | future/disabled | `ADP-PROVIDER-NOTIF` | `004` | active invocation rejects before queue/state; future delivery failure stays distinct from lifecycle state |
-| `CTR-031` | future/disabled | `SVC-CATALOG` | `001`, `003` | active invocation rejects before resolver/cache/state; future stale/conflicting snapshot blocks activation |
-| `CTR-040` | future/disabled | authorised providers/admins/consumers | `001`–`003` | active invocation rejects before endpoint/state; future unauthorised/conflicting/stale/withdrawn record fails closed |
-| `CTR-035` | future/disabled | `OPS-IAM` | `001`, `002` | no active registrar identity/session; future unauthorized action is denied |
+| `CTR-010` | future/disabled | `SVC-STATUS` | `002` | E2E invocation rejects before call/state; future owner/profile mismatch cannot mutate lifecycle state |
+| `CTR-030` | future/disabled | `ADP-PROVIDER-NOTIF` | `004` | E2E invocation rejects before queue/state; future delivery failure stays distinct from lifecycle state |
+| `CTR-031` | FULL active-synthetic / E2E disabled | `SVC-CATALOG` | `001`, `003` | E2E invocation rejects before resolver/cache/state; future stale/conflicting snapshot blocks activation |
+| `CTR-040` | FULL active-synthetic / E2E disabled | authorised providers/admins/consumers | `001`–`003` | E2E invocation rejects before endpoint/state; future unauthorised/conflicting/stale/withdrawn record fails closed |
+| `CTR-035` | future/disabled | `OPS-IAM` | `001`, `002` | no E2E registrar identity/session; future unauthorized action is denied |
 
 ## State, data and trust
 
 | Asset/state | Data class | Location | Retention reference | Protection/key owner |
 |---|---|---|---|---|
-| future provider registration/evidence refs | D2–D3 | absent in active; future registry DB/evidence links | `OPEN — PROMOTION ONLY` | future registrar identity |
-| future provider discovery view | D1–D2 | absent in active; future projection | provider lifecycle | future publication key |
-| future provider-status update/version | D2 | absent in active; future outbox/audit boundary | provider lifecycle | future `SVC-PREG` semantic owner |
-| future dispatch reference | D2 | absent in active; future audit/evidence boundary | `OPEN — PROMOTION ONLY` | future workload identity |
+| future provider registration/evidence refs | D2–D3 | absent in E2E; future registry DB/evidence links | `OPEN — PROMOTION ONLY` | future registrar identity |
+| future provider discovery view | D1–D2 | absent in E2E; future projection | provider lifecycle | future publication key |
+| future provider-status update/version | D2 | absent in E2E; future outbox/audit boundary | provider lifecycle | future `SVC-PREG` semantic owner |
+| future dispatch reference | D2 | absent in E2E; future audit/evidence boundary | `OPEN — PROMOTION ONLY` | future workload identity |
 
 ## Security, privacy and failure handling
 
 - Prevent role/authority conflation, endpoint takeover, stale discovery and
   forged provider status.
-- Active negative tests prove absence of route, process/image, endpoint,
+- E2E negative tests prove absence of route, process/image, endpoint,
   credential, egress, queue and durable state; a schema fixture is never a
   provider record or successful lifecycle result.
 - Evidence references do not expose restricted assessment material publicly.
@@ -93,11 +96,11 @@ flowchart LR
 
 | Deployment unit | Exposure | Scale/HA | Health/SLO | Backup/upgrade |
 |---|---|---|---|---|
-| all `SVC-PREG` runtime units | executable-absent in active profile: no process/image/endpoint/credential/egress/queue/state | no active replica | negative no-route gate only | no active store or backup; future topology `OPEN — PROMOTION ONLY` |
+| all `SVC-PREG` runtime units | executable-absent in E2E profile: no process/image/endpoint/credential/egress/queue/state | no E2E replica | negative no-route gate only | no E2E store or backup; future topology `OPEN — PROMOTION ONLY` |
 
 ## Verification and traceability
 
-Active verification is limited to schema/model validation and deterministic
+E2E verification is limited to schema/model validation and deterministic
 no-route/absence tests. Future controlled coverage includes `SRV-010`, `SRV-024`, `CTR-010`, `CTR-030`,
 `CTR-031`, `CTR-040`, cross-cutting
 `GOV-002`, `GOV-003`, `DAT-001`, `SEC-001`, `SRV-013`, `SRV-015` and
@@ -110,3 +113,31 @@ The end-to-end provider/catalogue flow is `J-18`.
   discovery exposure, retention, provider-status namespace/profile and accepted
   `CTR-031`/`CTR-040` artifacts.
 - No record may imply qualified/certified/trusted status beyond its evidence.
+
+## SYNTHETIC_FULL_V1 provider lifecycle
+
+`DEC-030` enables SVC-PREG for J-18: APP-OPERATOR provider registrar invokes
+ELM-SVC-PREG-001 through `CTR-040` under OPS-IAM REGISTRAR scope and separate
+MAKER/CHECKER approvals. The registry owns synthetic provider lifecycle,
+not RP registration, catalogue schema, qualification or Commission approval.
+Allowed TS2 types are WRP registrar, Wallet Provider/solution, PID Provider
+and RP Access-CA; PubEAA remains behind its separate legal/actor gate.
+QTSP/QEAA/non-qualified EAA records can be namespaced registry records for
+local discovery but never enter the TS2 route.
+
+FULL deploys isolated registrar/API/store/projection/outbox identities.
+`CTR-030` reaches only ADP-PROVIDER-NOTIF and the synthetic TS2 receiver;
+`CTR-031` pins catalogue/schema versions and `CTR-040` serves constrained
+provider projections. `CTR-010` publishes only provider-owned synthetic
+status; no owner namespace reuse is allowed. Application, approval,
+submission, receipt and simulated publication are different states.
+
+Records/queue/receipts contain generated provider metadata and no wallet
+subject, credential or presentation data. Retention ends at teardown
+(maximum 30 days), payload at 24 hours, purge within 24 hours; no backup.
+Workload mTLS protects the exact versioned discovery projection; there is
+no external-authority signature or qualification inference. Four-eyes,
+stale/conflicting versions, withdrawn discovery, ETag races and no-real-TS2
+egress have positive/negative tests and human demo/smoke. Real registrar,
+retention, source credentials and public production exposure remain
+`OPEN — PROMOTION ONLY`.

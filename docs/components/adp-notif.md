@@ -55,7 +55,7 @@ optional user choice are recorded separately from the controller's lawful basis.
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-015` | active logical contract: `SVC-WP → PKG-TESTKIT synthetic sink`; future only: `SVC-WP/APP-AND/APP-IOS → ADP-NOTIF ↔ EXT-NOTIFY` | active synthetic subset of `001`–`005`; future full target | Invalid synthetic destination/authority, rejected payload, timeout or expiry remains explicit and retry-bounded; active invocation never enters an adapter process and no external fallback exists. |
+| `CTR-015` | active logical contract: `SVC-WP → PKG-TESTKIT synthetic sink`, FULL viewer/APP-SELFCARE reads; future only: `SVC-WP/APP-AND/APP-IOS → ADP-NOTIF ↔ EXT-NOTIFY` | active synthetic subset of `001`–`005`; future full target | Invalid synthetic destination/authority, rejected payload, timeout or expiry remains explicit and retry-bounded; active invocation never enters an adapter process and no external fallback exists. |
 | `CTR-037` | active test fixture/future adapter → `OPS-OBS` | `003`, `004` | Active fixture emits only allowlisted synthetic coarse state; no provider telemetry route exists. |
 | `CTR-042` | active: data subject/authorized client ↔ synthetic sink; future: adapter/admitted provider | `001`, `003`, `004` | Destination, preference, queue, receipt, retry and sink/provider deletion dispositions remain separate; legal retention or an in-flight mandatory notice is explicit and cannot be reported as deleted. |
 
@@ -130,3 +130,14 @@ Primary coverage: `WAL-015`, `SRV-017`, `ACC-031`, `ACC-044`,
 
 No direct upstream production notification implementation is available. Wallet
 lifecycle semantics are informed by the local [ARF snapshot](../../upstream/eu-digital-identity-wallet/eudi-doc-architecture-and-reference-framework).
+
+## SYNTHETIC_FULL_V1 mailbox surface
+
+`DEC-030` adds a PKG-TESTKIT receiver and viewer at
+`mailbox.bg-open-wallet.test` under `synthetic-notification-sink-v1`.
+`CTR-015` consumers include the viewer and APP-SELFCARE read flow. A bound
+one-time challenge gates viewing; inherited template/retry/payload/receipt
+limits remain. This dossier still owns the logical notification contract,
+not a deployed ADP-NOTIF provider adapter. No real e-mail/SMS/push plugin,
+provider credential or fallback is admitted. Viewing never authorizes
+account reset and never changes authoritative unit-revocation state.

@@ -7,8 +7,8 @@
 | Kind / ownership | credential issuer framework / project-owned candidate |
 | Target path / work package | `services/attestation-provider/` / `WP-40` |
 | Specification status | `DRAFT` |
-| Governing decisions | `DEC-003`, `DEC-014`, `Q-01`, `Q-02`, `Q-14`, `Q-22` |
-| Primary contract | planned `CTR-026`; exact active status is `CTR-010`; runtime catalogue `CTR-031` is disabled |
+| Governing decisions | `DEC-003`, `DEC-014`, `Q-01`, `Q-02`, `Q-14`, `Q-22`, `DEC-030`, `DEC-022` |
+| Primary contract | planned `CTR-026`; exact active status is `CTR-010`; FULL generic/catalogue through `CTR-026`/`CTR-031` under DEC-022; E2E catalogue disabled |
 
 ## Purpose and boundary
 
@@ -44,16 +44,16 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-ATTEST-001` | machine profile plus pinned AV snapshot `3a213e8f…` | exact `eu.europa.ec.av.1`/`age_over_18` synthetic schema and lifecycle are loaded; unlisted attributes/types reject | `SRV-021`, `SRV-025`, `WAL-025`, `WAL-034` | `ACC-024`, `ACC-032`, `ACC-046`, `ACC-053` |
-| `CAP-SVC-ATTEST-002` | standard empty Nonce Endpoint request first, then nonce-bound WIA/KA exchange and PID token/grant legs, followed by one DPoP-authorized standard Credential Endpoint request carrying the grant, WIA and exactly one `proofs.jwt`. WIA has no nonce claim; KA nonce equals the issued nonce and proof-body nonce; protected proof header is exact `alg`/`typ`/`jwk`/`key_attestation` and signer is `attested_keys[0]` | one fresh five-minute nonce with no request binding, then—only for authenticated `age_over_18=true`—one idempotent response with exactly 30 device-bound ≤30-day single-use mdocs. Wrong proof cardinality/member/value/signature or top-level/separate non-standard KA rejects; false/unknown ends without credential request/pool/daily schedule; source/DOB/exact-age/PID/person/account linkage and generic fallback are prohibited | `SRV-021`, `SRV-026`, `SRV-027`, `WAL-034` | `ACC-003`, `ACC-033`, `ACC-038`, `ACC-046`, `ACC-054`, `ACC-059` |
+| `CAP-SVC-ATTEST-001` | machine profile plus pinned AV snapshot `3a213e8f…` | exact `eu.europa.ec.av.1`/`age_over_18` synthetic schema and lifecycle are loaded; unlisted attributes/types reject FULL: separately load DEC-022 generic membership profile from the common catalogue; parent PoA profile unchanged. | `SRV-021`, `SRV-025`, `WAL-025`, `WAL-034` | `ACC-024`, `ACC-032`, `ACC-046`, `ACC-053` |
+| `CAP-SVC-ATTEST-002` | standard empty Nonce Endpoint request first, then nonce-bound WIA/KA exchange and PID token/grant legs, followed by one DPoP-authorized standard Credential Endpoint request carrying the grant, WIA and exactly one `proofs.jwt`. WIA has no nonce claim; KA nonce equals the issued nonce and proof-body nonce; protected proof header is exact `alg`/`typ`/`jwk`/`key_attestation` and signer is `attested_keys[0]` | one fresh five-minute nonce with no request binding, then—only for authenticated `age_over_18=true`—one idempotent response with exactly 30 device-bound ≤30-day single-use mdocs. Wrong proof cardinality/member/value/signature or top-level/separate non-standard KA rejects; false/unknown ends without credential request/pool/daily schedule; source/DOB/exact-age/PID/person/account linkage and generic fallback are prohibited FULL generic branch: separate type/key/status/routes and DEC-022 immediate/deferred/batch/reissue; exact 30-item PoA behavior remains PoA-only. | `SRV-021`, `SRV-026`, `SRV-027`, `WAL-034` | `ACC-003`, `ACC-033`, `ACC-038`, `ACC-046`, `ACC-054`, `ACC-059` |
 | `CAP-SVC-ATTEST-003` | disclosure-policy-bearing credential | approved embedded policy remains bound to its non-PID attestation profile | `SRV-021`, `WAL-025`, `WAL-034` | `ACC-024`, `ACC-046` |
-| `CAP-SVC-ATTEST-004` | issuance/use/revocation event | fresh unpredictable per-credential status index is published through an independently scheduled signed cache; presentation-time fetch is prohibited | `SRV-021`, `WAL-034` | `ACC-030`, `ACC-032`, `ACC-046` |
+| `CAP-SVC-ATTEST-004` | issuance/use/revocation event | fresh unpredictable per-credential status index is published through an independently scheduled signed cache; presentation-time fetch is prohibited FULL: separate generic status lifecycle; existing age-only pool may be consumed once by AgeAtLeast18V1 without new issuance/phone-home. | `SRV-021`, `WAL-034` | `ACC-030`, `ACC-032`, `ACC-046` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
-| `ELM-SVC-ATTEST-001` | Exact profile loader | active: validates the release-bound local PoA profile/digest; future: resolves separately approved schema/issuer/policy versions | active embedded immutable configuration, no catalogue resolver/cache/state |
+| `ELM-SVC-ATTEST-001` | Exact profile loader | active: validates the release-bound local PoA profile/digest; future: resolves separately approved schema/issuer/policy versions FULL: exact shared catalogue/profile resolution for the separate generic domain. | active embedded immutable configuration, no catalogue resolver/cache/state |
 | `ELM-SVC-ATTEST-002` | Nonce and issuance API | standard unprotected zero-octet nonce requests; one-time grant/access-token validation at the one standard Credential Endpoint and exact 30-item response. WIA/KA exchange and KA are bound to the issued nonce; its one `proofs.jwt` has exact protected `alg=ES256`, `typ=openid4vci-proof+jwt`, `jwk=<exact crv/kty/x/y-only public projection of KA attested_keys[0]>`, `key_attestation=<exact KA>`, exact body `aud`/`iat`/`nonce`, `attested_keys[0]` signature and no top-level KA | transient unused nonce/grant≤15m/no-backup plus committed-body replay state only through the first next UTC-minute slot while access token/KA/nonce/proof remain valid; no 24h credential replay |
-| `ELM-SVC-ATTEST-003` | Credential builder | `eu.europa.ec.av.1` mdoc with only issuer-signed boolean `age_over_18`, exact tag-24 MSO/DS/IACA issuerAuth, ES256 device binding and coarsened identical batch timestamps | key operation via `OPS-KEYS`; OS-CSPRNG item random/status index |
+| `ELM-SVC-ATTEST-003` | Credential builder | `eu.europa.ec.av.1` mdoc with only issuer-signed boolean `age_over_18`, exact tag-24 MSO/DS/IACA issuerAuth, ES256 device binding and coarsened identical batch timestamps FULL: separate generic SD-JWT builder; unchanged age-only mdoc builder supplies AgeAtLeast18V1, never DOB or remote prover. | key operation via `OPS-KEYS`; OS-CSPRNG item random/status index |
 | `ELM-SVC-ATTEST-004` | Lifecycle publisher | type-specific expiry/revocation/status | issuer lifecycle store |
 
 ## Interfaces and dependencies
@@ -61,7 +61,7 @@ flowchart LR
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-026` | inbound presentation/consumption | wallet apps presenting the SVC-PID grant obtained only through `CTR-002` | `002`, `003` | wrong/replayed/expired/audience-or-binding-mismatched grant, format/type/element, batch cardinality other than 30, reused/missing target key or WIA/KA proof, mixed dataset, wrong `bgow-pad-v1` body/header/frame/timing, stale evidence or ambiguous result rejects atomically; SVC-ATTEST never receives a PID credential/source/person identifier |
-| `CTR-031` | future/disabled | `SVC-CATALOG` | `001` | active invocation rejects before call/state; absent/invalid local release-bound profile blocks issuance, while future catalogue behavior needs separate promotion |
+| `CTR-031` | FULL active-synthetic / E2E disabled | `SVC-CATALOG` | `001` | active invocation rejects before call/state; absent/invalid local release-bound profile blocks issuance, while future catalogue behavior needs separate promotion |
 | `CTR-003`, `CTR-004`, `CTR-032` | future generic-domain only | `ADP-REG`, `ADP-IDPROOF`, `ADP-MATCH` | none in active PoA profile | executable-disabled for active PoA; any attempted direct source/proofing/matching lookup rejects before call or durable state |
 | `CTR-010` | publish/read | `SVC-STATUS` | `004` | exact attestation-type profile is required; no generic status semantics may be assumed |
 | `CTR-036` | bidirectional | `OPS-KEYS` | `002` | key/profile failure prevents signing |
@@ -256,3 +256,18 @@ AV snapshot; all real domain-specific profile/source mappings remain
 - `OPEN — PROMOTION ONLY`: Q-22 real domain/issuer authority, additional formats, real source
   adapters, qualification/public-body status, legal retention and contracts.
 - This dossier must not be cited as evidence that any issuer is qualified.
+
+## SYNTHETIC_FULL_V1 contract scope
+
+`DEC-030` и [FULL contracts](../architecture/synthetic-full-v1.md) задават
+изпълнимия synthetic subset на горните future/no-route rows. Parent E2E
+restrictions остават E2E-only за приетите additions; всяка друга disabled
+capability и qualified/representation branch остава без entry point.
+Exact source/native/profile/circuit/wire locks и applicable negative tests
+предхождат feature admission; human demo, automated smoke и web axe са
+задължителни по [quality gates](../delivery/quality-gates.md).
+
+Generic membership има separate standard Credential Endpoint/profile и
+issuer key/status namespace по `DEC-022`; не използва PoA grant или PID
+source/keys. PoA точните clauses остават само за age-only batch-а; remote
+AgeAtLeast18V1 consumer не прави нов issuer/pool-refresh call.

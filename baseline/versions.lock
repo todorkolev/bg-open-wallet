@@ -474,3 +474,104 @@ commit = "a309ff8b426b58ec0e2a45f0f869d46889d02405"
 usage = "documentation CI"
 approval_status = "PENDING"
 assessment_status = "NOT_ASSESSED"
+
+# DEC-030 SYNTHETIC_FULL_V1 additions. These source/package selections do not
+# change the parent implementation_source_baseline or claim built-artifact admission.
+# PENDING denotes missing immutable binary/owner-lock evidence, never permission
+# to resolve a moving version at build or runtime. No new top-level schema.
+
+[[technology_product]]
+id = "google-longfellow-zk"
+selection = "google/longfellow-zk v0.9; source release selection from ZKP draft 0.2 snapshot 2026-09-03; release-tag commit and native binary SHA-256 not present in the pinned inputs"
+selection_status = "SELECTED_BOUNDED_EXCEPTION"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "longfellow-circuits-v7"
+selection = "Longfellow circuits version 7 bundled by multipaz-longfellow 0.100.0 / Longfellow v0.9; exact AgeAtLeast18V1 circuit bytes/digest and parameter compatibility must be locked before build/deployment"
+selection_status = "SELECTED_BOUNDED_EXCEPTION"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "multipaz-longfellow"
+selection = "openwallet-foundation/multipaz 0.100.0, module multipaz-longfellow; Android local prover and JVM SVC-VAL verifier only; release selection from ZKP draft 0.2; exact source commit, native payload and transitive locks pending"
+selection_status = "SELECTED_BOUNDED_EXCEPTION"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "av-lib-ios-longfellow-zkp"
+selection = "eu-digital-identity-wallet/av-lib-ios-longfellow-zkp v0.15.0 selected by ZKP draft 0.2; observed repository gitlink c51bdfd0bd69d33a7e581aff089022486929efab; release-tag equivalence and MdocZK.xcframework checksum unverified; native implementation remains outside FULL iOS web ceiling"
+selection_status = "SELECTED_BOUNDED_EXCEPTION"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "android-sdk-platform-37"
+selection = "Android SDK platforms;android-37; compile/target API 37 and min API 29 from pinned Android source/charter; exact repository package revision, archive digest and licence inventory pending owner lock"
+selection_status = "SELECTED_BOUNDED_EXCEPTION"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "android-build-tools"
+selection = "Android SDK build-tools compatible with API 37 / AGP 9.2.1 / Kotlin 2.4.0 / Gradle 9.5; build-tools revision is not named in the pinned snapshots and must be resolved with archive digest before the first dependent build"
+selection_status = "SELECTED_BOUNDED_EXCEPTION"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "android-platform-tools"
+selection = "Android SDK platform-tools for adb install/upgrade/compatible rollback; revision is not named in the pinned snapshots and must be locked with archive digest before emulator use"
+selection_status = "SELECTED_BOUNDED_EXCEPTION"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "android-emulator"
+selection = "Android hardware-accelerated KVM emulator for SDK 37 x86_64; emulator package revision is not named in the pinned snapshots and must be locked with archive digest before qualification"
+selection_status = "SELECTED_BOUNDED_EXCEPTION"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "android-system-image-37-x86-64"
+selection = "system-images;android-37;google_apis;x86_64; one explicit FULL system-image package selection; exact revision/archive SHA-256 pending owner lock; no latest alias or hardware assurance claim"
+selection_status = "SELECTED_BOUNDED_EXCEPTION"
+exact_pin_status = "PENDING"
+
+[[technology_product]]
+id = "keycloak-26.6.2"
+selection = "Keycloak 26.6.2; OPS-IAM workforce realm with MAKER/CHECKER/KEY_CUSTODIAN/AUDITOR/REGISTRAR; release selected by owner charter; architecture-specific OCI digest, extensions, realm fixture digest and dependency lock pending"
+selection_status = "SELECTED_BOUNDED_EXCEPTION"
+exact_pin_status = "PENDING"
+
+[[standard]]
+id = "draft-google-cfrg-libzk-02"
+designation = "draft-google-cfrg-libzk-02 (2026-07-22), individual draft; no standards-body approval"
+source_of_norm = "PROJECT_INTEROPERABILITY_PROFILE_INPUT"
+incorporating_source = "DEC-030 AgeAtLeast18V1 only; source designation from ZKP draft 0.2; exact draft bytes/checksum pending"
+url = "https://www.ietf.org/archive/id/draft-google-cfrg-libzk-02.txt"
+artifact_checksum = "PENDING"
+assessment_status = "SELECTED_SYNTHETIC_INPUT_NOT_ASSESSED"
+
+[[standard]]
+id = "eudi-ts9"
+designation = "EUDI TS9 1.1; observed technical-specifications commit b53874f1477a76f00a91c87cfd3f18abea572e65"
+source_of_norm = "EUDI_TECHNICAL_SPECIFICATION"
+incorporating_source = "SYNTHETIC_FULL_V1; DEC-026; STS9_30 synthetic ReaderAuth substitute"
+url = "https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/b53874f1477a76f00a91c87cfd3f18abea572e65/docs/technical-specifications/ts9-wallet-to-wallet-interactions.md"
+artifact_checksum = "sha256:e0faadb1de355e40fdcb8fbb811900e48b02d94e7700dae554482194c6910b58"
+assessment_status = "ADOPTED_SYNTHETIC_PROFILE"
+
+[[standard]]
+id = "eudi-ts10"
+designation = "EUDI TS10 1.2; observed technical-specifications commit b53874f1477a76f00a91c87cfd3f18abea572e65"
+source_of_norm = "EUDI_TECHNICAL_SPECIFICATION"
+incorporating_source = "SYNTHETIC_FULL_V1; DEC-027; explicit synthetic CredentialInfo semantics for ARF Mig_03a"
+url = "https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/b53874f1477a76f00a91c87cfd3f18abea572e65/docs/technical-specifications/ts10-data-portability-and-download-(export).md"
+artifact_checksum = "sha256:fd358293643ca3516203429e68ac54d91ab9ff3670d777e97cd7003857cebce1"
+assessment_status = "ADOPTED_SYNTHETIC_PROFILE"
+
+[[standard]]
+id = "eudi-ts12"
+designation = "EUDI TS12 1.0.1; observed technical-specifications commit b53874f1477a76f00a91c87cfd3f18abea572e65"
+source_of_norm = "EUDI_TECHNICAL_SPECIFICATION"
+incorporating_source = "SYNTHETIC_FULL_V1; DEC-030; synthetic PSP only"
+url = "https://github.com/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/blob/b53874f1477a76f00a91c87cfd3f18abea572e65/docs/technical-specifications/ts12-electronic-payments-SCA-implementation-with-wallet.md"
+artifact_checksum = "sha256:a8a7fd731c8a421c8d7236f1d5b40a798ff689fe3eeaf2e52d064548e525e2cb"
+assessment_status = "ADOPTED_SYNTHETIC_PROFILE"

@@ -202,3 +202,32 @@ listener/key-destruction horizon. Any missing, rewritten, truncated, oversized,
 wrong-path, unreferenced or partial closure marks release/run history incomplete
 and blocks `COMPLETE`. The final 31-day status/trust/time static publication
 plane is separate unless a release manifest explicitly references an object.
+
+## SYNTHETIC_FULL_V1 — scoped project-policy applicability
+
+[`DEC-030`](../governance/decisions/DEC-030.md) определя точната приложимост
+на `SUP-001`, `GOV-004`, `SEC-001`, `DAT-001` и `OPS-001` в
+[delta profile](../../baseline/test-profiles/synthetic-full-v1.yaml).
+`SYNTHETIC_E2E_V1` release-tail текстът по-горе продължава да управлява
+само parent overlay. FULL запазва hermetic sealed build, exact source и
+dependency pins, SBOM/provenance, unit/integration/negative tests и web axe.
+Всяка FULL задача има human demo AC и automated smoke drive.
+
+За UI задачите FULL не изисква DSSE evidence chains, qualification locks,
+MobSF gates или implementation evidence index; останалите domain/security
+controls не се освобождават. Internal fresh native final review на exact
+candidate носи `synthetic engineering only` и замества E2E external
+institutional-keyholder ceremony като FULL completion gate. Съответно
+E2E-specific RC/INDEX/FINAL artefact cardinalities, CURRENT institutional
+signer preflight и physical-only qualification не са FULL UI/final
+prerequisites. Това не променя подписване/проверка на operational trust,
+status, registry или privileged-action records.
+
+KVM emulator с exact SDK 37 x86_64 image е валиден Android qualification и
+run-context input при `assurance_claim: NONE`. iOS е web rendering на
+SwiftUI screens върху core и не дава native/platform claim.
+`SYNTHETIC_ONLY`, `SYNTHETIC TEST / NOT CERTIFIED` и
+`production_use: PROHIBITED`, no-real-data, no-runtime-fallback, purpose
+separation и retention/deletion controls остават mandatory. Няма централен
+data-subject dossier, superadmin, Trust Mark, manual AMBIGUOUS merge или
+store console; реалните applicability/legal/actor gates не се затварят.

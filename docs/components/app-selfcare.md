@@ -38,9 +38,9 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-APP-SELFCARE-001` | independent account authentication or recovery-method lifecycle action | short-lived, risk-evaluated portal session and authoritative enrollment/change receipt without relying on the Wallet Unit | `WAL-001`, `WAL-010`, `SRV-005`, `SRV-029` | `ACC-001`, `ACC-008`, `ACC-038`, `ACC-055` |
+| `CAP-APP-SELFCARE-001` | independent WebAuthn enrollment/authentication or recovery-method lifecycle action; FULL activation seed or dev-only enrollment | short-lived, risk-evaluated portal session and authoritative enrollment/change receipt without relying on the Wallet Unit | `WAL-001`, `WAL-010`, `SRV-005`, `SRV-029` | `ACC-001`, `ACC-008`, `ACC-038`, `ACC-055` |
 | `CAP-APP-SELFCARE-002` | unit list/lost-device action | authoritative unit status is shown; accepted action returns a receipt, not a guessed state | `WAL-010`, `SRV-005`, `SRV-017`, `SRV-029` | `ACC-008`, `ACC-044`, `ACC-055` |
-| `CAP-APP-SELFCARE-003` | recovery/support navigation | active user receives approved recovery/support routes; migration route is absent until `DEC-027` and future promotion | `WAL-023`, `WAL-024`, `SRV-029`, `OPS-001` | `ACC-022`, `ACC-023`, `ACC-043`, `ACC-055` |
+| `CAP-APP-SELFCARE-003` | recovery/support navigation | active user receives approved recovery/support routes; migration route is absent in E2E; FULL uses the accepted `DEC-027` synthetic profile | `WAL-023`, `WAL-024`, `SRV-029`, `OPS-001` | `ACC-022`, `ACC-023`, `ACC-043`, `ACC-055` |
 | `CAP-APP-SELFCARE-004` | notice, controller-scoped rights request or receipt view | payload-minimised notices and per-controller request/disposition receipts are shown under approved retention without collecting returned data or activity history | `SRV-017`, `SRV-033`, `DAT-001` | `ACC-013`, `ACC-042`, `ACC-044`, `ACC-062`, `ACC-068`, `ACC-069` |
 
 | Element ID | Element | Responsibility | Runtime / store |
@@ -48,6 +48,7 @@ flowchart LR
 | `ELM-APP-SELFCARE-001` | Web UX | accessible bilingual recovery/lifecycle screens | browser application |
 | `ELM-APP-SELFCARE-002` | Session/BFF boundary | CSRF/session/rate-limit enforcement and per-controller routing without broad API/data aggregation | short-lived server-side session; no credential, returned-rights or presentation payload |
 | `ELM-APP-SELFCARE-003` | Receipt viewer | shows signed/authoritative lifecycle, notice and controller-specific rights references | minimum metadata with separate one-time namespace per controller |
+| `ELM-APP-SELFCARE-004` | FULL WebAuthn enrollment | activation-bound seed receipt or dev-only authenticated enrollment; one-use challenge, RP/origin/user-verification binding and independent recovery factor | SVC-WP credential public-key record; no factor private key or workforce identity |
 
 ## Interfaces and dependencies
 
@@ -114,4 +115,22 @@ an unresolved design question.
   parameters, one-unit replacement and isolated synthetic notification sink.
   Production authenticator/attestation, real institutional notices and
   per-controller real-data rights routes/retention remain admission work.
-- Q-13 continues to gate multi-unit semantics; the portal does not decide them.
+- `DEC-013` selects two independent units for FULL; E2E retains the single-unit rule. The portal displays authoritative inventory and cannot infer state.
+
+## SYNTHETIC_FULL_V1 enrollment and mailbox
+
+FULL uses the existing `DEC-029` WebAuthn parameters and `CTR-024` owner.
+Activation may seed only a verified enrollment receipt/public credential
+reference; it never seeds an authenticator private key. Alternatively a
+dev-only enrollment endpoint is available only on the explicit isolated
+FULL deployment, with account/activation binding, fresh one-time challenge,
+required user verification, CSRF/origin/RP-ID checks and no arbitrary-account
+registration. It is absent from production and is not an authentication
+bypass. Replay, wrong origin/account and cancelled enrollment leave the
+unit non-operational. Independent passkey access survives loss of the unit.
+
+`CTR-015` read views link to the PKG-TESTKIT receiver/viewer at
+`mailbox.bg-open-wallet.test`, protected by its one-time challenge; no
+mailbox possession alone completes recovery. Human demo plus smoke covers
+enroll→activate→lost-unit notice→recovery, two-unit listing/revocation and
+DEC-027 migration. Axe remains mandatory.

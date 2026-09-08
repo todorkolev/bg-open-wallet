@@ -17,7 +17,7 @@
 > институционално решение и не отключва feature package.
 >
 > **Каноничен регистър:** тази страница е единственият live регистър за
-> Q-01…Q-29, техните временни defaults и връзките към приетите или бъдещите
+> Q-01…Q-30, техните временни defaults и връзките към приетите или бъдещите
 > `DEC-###` записи.
 >
 > **Свързани каталози:** [Controlled requirements](../requirements/README.md) и
@@ -65,7 +65,7 @@ Q-23, Q-28 и Q-29 в точния им scoped обхват. Това разре
 Q-01, Q-12, Q-16 и Q-25 остават explicit promotion gates за реални actors,
 CAB/certification, production operations и hosting. Q-11/Q-18/Q-20 остават
 gates за бъдещия disabled external-QES profile. Q-13, Q-19, Q-22, Q-24, Q-26 и
-Q-27 не блокират active core, докато зависимите capabilities остават
+Q-27 не блокират E2E active core, докато зависимите capabilities остават
 `CONDITIONAL`/`DISABLED` и имат зелен negative gate. Всяко бъдещо enablement
 изисква съответния accepted decision и пълния acceptance profile.
 
@@ -114,6 +114,7 @@ Q-27 не блокират active core, докато зависимите capabi
 | [Q-27](#q-27) | TS10 Migration Object representability |
 | [Q-28](#q-28) | V1 technology product-family baseline |
 | [Q-29](#q-29) | Holder account authentication, recovery bootstrap и PID/account binding |
+| [Q-30](#q-30) | SYNTHETIC_FULL_V1 superset engineering overlay |
 
 ## Decision process
 
@@ -777,9 +778,9 @@ Official scheme/version, CAB checklist, evaluation plan, evidence reuse policy, 
 
 - **Приоритет:** P1
 - **Blocker:** WAL-010, ACC-008 final multi-unit pass, lifecycle, cost и abuse controls
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-013`](decisions/DEC-013.md)
 - **Срок / следващ преглед:** Преди enablement на `CAP-005` или multiple simultaneous units
 
 ### Решение, което е нужно
@@ -791,7 +792,7 @@ Official scheme/version, CAB checklist, evaluation plan, evidence reuse policy, 
 - free entitlement renewal и anti-abuse;
 - поведение при lost/replaced device.
 
-### Предложена стойност по подразбиране
+### Parent / promotion default
 
 До `DEC-013` multiple-simultaneous-unit capability остава disabled; само WP-00
 може да подготвя documentation/schema и isolated synthetic fixtures.
@@ -805,6 +806,15 @@ keys и attestation. QES enrollment/entitlement е person/provider-level, не �
 ### Необходими доказателства
 
 Legal/funding policy, QTSP lifecycle support, UI prototype, abuse/recovery threat model.
+
+
+### Приет FULL synthetic scope
+
+[`DEC-013`](decisions/DEC-013.md) решава `J-09 / CAP-005 само в SYNTHETIC_FULL_V1`.
+Решението наслагва горния disabled default само за exact FULL branch;
+`SYNTHETIC_E2E_V1` и real actor/QTSP/CAB/hosting/data promotion gates
+не се променят. `Allow two independently managed synthetic Wallet Units per opaque account`.
+Няма qualification, legal-effect или production claim.
 
 ---
 
@@ -1198,9 +1208,9 @@ Consumer requirements, sample artefacts, legal policy mapping, performance/secur
 
 - **Приоритет:** P2
 - **Blocker:** optional level C only
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-022`](decisions/DEC-022.md)
 - **Срок / следващ преглед:** Преди enablement на първи non-PID attestation domain
 
 ### Решение, което е нужно
@@ -1219,11 +1229,20 @@ Consumer requirements, sample artefacts, legal policy mapping, performance/secur
 
 Образование, професионална правоспособност, здравноосигурителен статус без медицински данни, представителна власт или социално право. Изборът трябва да се основава на data-owner readiness, не на демонстрационна привлекателност.
 
-### Предложена стойност по подразбиране
+### Parent / promotion default
 
 В target architecture има generic QEAA boundary, но първият pilot release
 profile не активира QEAA domain. Решението за първия enabled domain се взема
 след стабилен PID/RP/QES vertical slice.
+
+
+### Приет FULL synthetic scope
+
+[`DEC-022`](decisions/DEC-022.md) решава `J-14 / CAP-010–015, CAP-025 и CAP-040 само в SYNTHETIC_FULL_V1`.
+Решението наслагва горния disabled default само за exact FULL branch;
+`SYNTHETIC_E2E_V1` и real actor/QTSP/CAB/hosting/data promotion gates
+не се променят. `Select a non-qualified synthetic demo membership domain and shared local catalogue`.
+Няма qualification, legal-effect или production claim.
 
 ---
 
@@ -1370,9 +1389,9 @@ are dependencies; Q-25 не ги затваря самостоятелно.
 
 - **Приоритет:** P2
 - **Blocker:** WAL-018, ACC-017, wallet-to-wallet release
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-026`](decisions/DEC-026.md)
 - **Срок / следващ преглед:** Преди enablement на `CAP-029`
 
 ### Решение, което е нужно
@@ -1392,7 +1411,7 @@ TS3 WIA/KA не се използват за тази цел: observed TS3 ги 
 на PID/attestations, а observed TS9 STS9_30 все още не определя authentication
 mechanism.
 
-### Предложена стойност по подразбиране
+### Parent / promotion default
 
 Wallet-to-wallet capability е `disabled`. Само WP-00 може да подготвя
 документация, contract/schema описания и isolated synthetic fixtures по
@@ -1407,6 +1426,15 @@ Pinned local TS9 artefact, пълна STS9 conformance mapping, trust/status des
 privacy review, threat model, cross-wallet QR/BLE mdoc interop results,
 sliding-rate-limit tests и transaction-log schema.
 
+
+### Приет FULL synthetic scope
+
+[`DEC-026`](decisions/DEC-026.md) решава `J-11 / CAP-029 само в SYNTHETIC_FULL_V1`.
+Решението наслагва горния disabled default само за exact FULL branch;
+`SYNTHETIC_E2E_V1` и real actor/QTSP/CAB/hosting/data promotion gates
+не се променят. `Adopt pinned TS9 1.1 constraints with an explicit synthetic peer-authentication limitation`.
+Няма qualification, legal-effect или production claim.
+
 ---
 
 <a id="q-27"></a>
@@ -1416,9 +1444,9 @@ sliding-rate-limit tests и transaction-log schema.
 - **Приоритет:** P2
 
 - **Blocker:** WAL-023, ACC-022 и всяко бъдещо enablement на migration capability
-- **Статус:** OPEN
-- **Отговорник:** UNASSIGNED
-- **Decision record:** —
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-027`](decisions/DEC-027.md)
 - **Срок / следващ преглед:** Преди enablement на `CAP-030`
 
 ### Решение, което е нужно
@@ -1438,7 +1466,7 @@ credential. В observed schema няма очевиден field за ARF Mig_03a 
 fallback при non-device-bound attestation. Това е profile conflict за решение,
 не разрешение агент да добави proprietary field.
 
-### Предложена стойност по подразбиране
+### Parent / promotion default
 
 Migration capability е `disabled`. Само WP-00 може да подготвя документация,
 contract/schema описания и isolated synthetic schema/negative fixtures;
@@ -1453,6 +1481,15 @@ Pinned ARF и TS10 artefacts, clause/schema diff, approved decision, privacy
 review, JSON/JWE fixtures за metadata/full-credential choices, negative
 downgrade/tamper tests и interop result с поне една независима wallet
 implementation.
+
+
+### Приет FULL synthetic scope
+
+[`DEC-027`](decisions/DEC-027.md) решава `J-12 / CAP-030 само в SYNTHETIC_FULL_V1`.
+Решението наслагва горния disabled default само за exact FULL branch;
+`SYNTHETIC_E2E_V1` и real actor/QTSP/CAB/hosting/data promotion gates
+не се променят. `Adopt an explicit synthetic TS10 interoperability profile reusing CredentialInfo for metadata-only reissuance`.
+Няма qualification, legal-effect или production claim.
 
 ---
 
@@ -1549,6 +1586,46 @@ activation-allocation alignment, provider-neutral holder-account/recovery
 profile and positive/negative synthetic fixtures for `ACC-001` and `ACC-055`.
 
 ---
+
+<a id="q-30"></a>
+
+## Q-30 — SYNTHETIC_FULL_V1 superset engineering overlay
+
+- **Приоритет:** P0
+- **Blocker:** Run 2 scope, UI acceptance, emulator qualification и final engineering review
+- **Статус:** DECIDED
+- **Отговорник:** Project owner
+- **Decision record:** [`DEC-030`](decisions/DEC-030.md)
+- **Срок / следващ преглед:** Преди G4, нов profile/platform или non-synthetic input
+
+### Прието решение
+
+Вторият engineering execution overlay е функционален superset на
+`SYNTHETIC_E2E_V1` под `V1-A SYNTHETIC_SIGNING_ONLY`. Parent DEC/YAML не се
+редактират. FULL избира human demo плюс automated smoke за всяка задача,
+hermetic build, unit/integration и web axe; UI задачите не изискват DSSE
+chains, qualification locks, MobSF или evidence index. KVM SDK 37 x86_64
+emulator е валиден synthetic qualification/run-context input; финалният
+review е internal fresh native review, `synthetic engineering only`.
+iOS остава web rendering върху core без platform claim. J-25/J-26 са
+отложени; Q-18/Q-24 и всички реални actors/CAB/QTSP/hosting/data gates остават.
+
+### Доказателства и граници
+
+Owner charter от 04.09/08.09.2026 г., current controlled dossiers и
+[delta machine profile](../../baseline/test-profiles/synthetic-full-v1.yaml).
+Решението разрешава canonical adoption/replanning; implementation започва
+само след отделно owner указание. Няма промяна на Run 1 evidence status,
+production/legal/certification claim или runtime fallback.
+
+---
+
+## FULL admission supplement
+
+Q-30 приема втория overlay; Q-13, Q-22, Q-26 и Q-27 са DECIDED само за
+неговите synthetic branches. Q-18/Q-24 остават OPEN: J-25/J-26 са deferred,
+representation е disabled. `DEC-031` не е приет запис. Q-01/Q-12/Q-16/Q-25
+и real-domain остатъкът на scoped decisions остават promotion gates.
 
 ## Следващо действие
 

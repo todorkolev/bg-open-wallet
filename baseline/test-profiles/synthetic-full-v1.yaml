@@ -1,0 +1,191 @@
+schema_version: 1
+profile_id: synthetic-full-v1
+execution_overlay: SYNTHETIC_FULL_V1
+parent_execution_overlay: SYNTHETIC_E2E_V1
+parent_profile: baseline/test-profiles/onboarding-synthetic-v1.yaml
+parent_release_profile: V1-A_SYNTHETIC_SIGNING_ONLY
+status: ADOPTED_FOR_IMPLEMENTATION
+production_use: PROHIBITED
+# This is a delta, never a replacement or mutation of the parent profile.
+decision_records:
+  - docs/governance/decisions/DEC-030.md
+  - docs/governance/decisions/DEC-013.md
+  - docs/governance/decisions/DEC-022.md
+  - docs/governance/decisions/DEC-026.md
+  - docs/governance/decisions/DEC-027.md
+composition:
+  inherit: ALL_PARENT_RULES_EXCEPT_EXPLICIT_DELTA
+  select_at: BUILD_AND_DEPLOYMENT
+  runtime_fallback: PROHIBITED
+  pilot_state_cells: UNCHANGED
+  inactive_gate_override: ONLY_CAPABILITIES_IN_ADMITTED_CAPABILITIES
+  other_inactive_and_branch_gates: INHERITED_UNCHANGED
+  implementation_start: SEPARATE_EXPLICIT_OWNER_INSTRUCTION
+claims:
+  data: SYNTHETIC_ONLY
+  label: SYNTHETIC TEST / NOT CERTIFIED
+  production_regulatory_certification_qualified_service_legal_effect: PROHIBITED
+admitted_capabilities:
+  - CAP-005
+  - CAP-007
+  - CAP-010
+  - CAP-011
+  - CAP-012
+  - CAP-013
+  - CAP-014
+  - CAP-015
+  - CAP-017
+  - CAP-021
+  - CAP-022
+  - CAP-025
+  - CAP-029
+  - CAP-030
+  - CAP-031
+  - CAP-033
+  - CAP-039
+  - CAP-040
+admitted_journeys:
+  - J-09
+  - J-11
+  - J-12
+  - J-14
+  - J-15
+  - J-17
+  - J-18
+  - J-19
+  - J-24
+deferred_journeys:
+  - J-25
+  - J-26
+# CAP-035 qualified-seal/timestamp branches and CTR-041 remain disabled.
+effective_state_counts:
+  ENABLED: 50
+  CONDITIONAL: 2
+  DISABLED: 5
+acceptance_delta:
+  mandatory:
+    - HERMETIC_SEALED_BUILD
+    - UNIT_AND_INTEGRATION_TESTS
+    - APPLICABLE_NEGATIVE_SECURITY_PRIVACY_TESTS
+    - WEB_AXE_ACCESSIBILITY_GATE
+  every_task:
+    human_demo_ac: потокът се изпълнява от човек в демо средата
+    automated_smoke_drives_minimum: 1
+    evidence: EXACT_CANDIDATE_INPUTS_COMMAND_RESULT_AND_HUMAN_EXECUTION
+  ui_tasks_not_required:
+    - DSSE_EVIDENCE_CHAINS
+    - QUALIFICATION_LOCKS
+    - MOBSF_GATES
+    - IMPLEMENTATION_EVIDENCE_INDEX
+  non_ui_tasks: RETAIN_APPLICABLE_DOMAIN_AND_SECURITY_EVIDENCE
+  parent_release_tail_as_ui_or_final_prerequisite: PROHIBITED
+android_qualification_delta:
+  accepted_input: HARDWARE_ACCELERATED_KVM_EMULATOR
+  platform: platforms;android-37
+  abi: x86_64
+  system_image: system-images;android-37;google_apis;x86_64
+  exact_binary_revisions_and_digests: REQUIRED_IN_OWNER_LOCK_BEFORE_BUILD
+  evidence:
+    - KVM_ACCELERATION
+    - WALLET_AND_VERIFIER_APK_INSTALL_UPGRADE_COMPATIBLE_ROLLBACK
+    - COMPOSE_SEMANTICS_AND_ESPRESSO
+    - HUMAN_DEMO_AND_AUTOMATED_SMOKE
+  run_context_input: ACCEPTED_SYNTHETIC_QUALIFICATION
+  physical_device_only_lock: NOT_REQUIRED
+  assurance_claim: NONE
+  fallback: PROHIBITED
+ios_delta:
+  ceiling: SWIFTUI_SCREEN_WEB_RENDERING_OVER_IOSWalletCore
+  evidence: CORE_INTEGRATION_WEB_AXE_AND_SMOKE
+  native_simulator_archive_device_or_platform_claim: PROHIBITED
+final_review_delta:
+  reviewer_context: FRESH_NATIVE_REVIEWER_AGENTS
+  scopes: [TECHNICAL, SECURITY, PRIVACY]
+  binding: EXACT_FINAL_CANDIDATE
+  label: synthetic engineering only
+  assessment: PROCEDURAL_UNAUTHENTICATED_ENGINEERING_REVIEW
+  external_institutional_keyholders: NOT_REQUIRED
+  parent_RC_INDEX_FINAL_DSSE_CHAIN: NOT_REQUIRED
+demo_delta:
+  domain: bg-open-wallet.test
+  mailbox: mailbox.bg-open-wallet.test
+  mailbox_boundary: synthetic-notification-sink-v1
+  mailbox_owner: PKG-TESTKIT
+  mailbox_elements: [RECEIVER, VIEWER]
+  mailbox_access: ONE_TIME_CHALLENGE
+  real_provider_route: PROHIBITED
+  synthetic_dns_tls_and_endpoint_allowlist: REQUIRED
+  egress: DENY_BY_DEFAULT
+control_plane_delta:
+  component: APP-OPERATOR
+  authentication: OPS-IAM_KEYCLOAK
+  roles: [MAKER, CHECKER, KEY_CUSTODIAN, AUDITOR, REGISTRAR]
+  registrar_scope: REGISTRAR
+  registrar_approvals: DISTINCT_MAKER_AND_CHECKER_PRINCIPALS_AND_KEYS
+  module_business_data_sharing: PROHIBITED
+  rp_suspended_admission: RP_REVOKED
+holder_account_delta:
+  enrollment: SELFCARE_WEBAUTHN_ACTIVATION_SEED_OR_DEV_ONLY_ENROLLMENT
+  independent_from_wallet_unit_and_workforce: REQUIRED
+  simultaneous_operational_units_maximum: 2
+pinned_toolchain_additions:
+  source: baseline/versions.lock
+  ids:
+    - google-longfellow-zk
+    - longfellow-circuits-v7
+    - draft-google-cfrg-libzk-02
+    - multipaz-longfellow
+    - av-lib-ios-longfellow-zkp
+    - android-sdk-platform-37
+    - android-build-tools
+    - android-platform-tools
+    - android-emulator
+    - android-system-image-37-x86-64
+    - keycloak-26.6.2
+    - eudi-ts9
+    - eudi-ts10
+    - eudi-ts12
+  executable_artifact_digest_closure: REQUIRED_BEFORE_FIRST_DEPENDENT_HERMETIC_BUILD
+prohibited:
+  - ENTRY_POINT_FOR_REMAINING_DISABLED_CAPABILITY
+  - CENTRAL_DATA_SUBJECT_DOSSIER
+  - SUPERADMIN_ROLE_OR_CONSOLE
+  - TRUST_MARK_RENDERING
+  - MANUAL_MERGE_AT_AMBIGUOUS
+  - PLAY_OR_APP_STORE_CONSOLE
+  - PRODUCTION_OR_REAL_DATA
+  - RUNTIME_FALLBACK
+promotion_gates: INHERIT_ALL_REAL_ACTOR_QTSP_CAB_HOSTING_REAL_DATA_AND_LEGAL_GATES
+
+execution_contract_delta:
+  authority: docs/architecture/synthetic-full-v1.md
+  browser_intermediary_profile: synthetic-browser-intermediary-v1
+  generic_profile: synthetic-generic-attestation-v1
+  payment_profile: synthetic-ts12-sca-v1
+  matching_profile: synthetic-cross-border-match-v1
+  zkp:
+    name: AgeAtLeast18V1
+    profile_id: bg.openwallet.zkp.age-over-18.mdoc
+    version: 1
+    state: EXPERIMENTAL
+    credential_type: eu.europa.ec.av.1
+    statement: ISSUER_DERIVED_age_over_18_EQUALS_true
+    transport: REMOTE_ANDROID_TO_JVM_ONLY
+    local_prover: APP-AND_MULTIPAZ_LONGFELLOW
+    verifier: SVC-VAL_MULTIPAZ_LONGFELLOW_JVM
+    registry_integrity: EXACT_JCS_DIGEST_BOUND_BY_EXISTING_SIGNED_RELEASE_MANIFEST
+    circuit_integrity: VERIFY_ON_STARTUP_AND_CACHE_FOR_IMMUTABLE_LOADED_INSTANCE
+    holder_binding: EXPERIMENTAL_NOT_APPROVED
+    status: NOT_EVALUATED_SYNTHETIC_ONLY
+    overall: NON_PRODUCTION
+    outer_result_with_unresolved_holder_or_status: INDETERMINATE
+    missing_engine: UNSUPPORTED_IN_CURRENT_CONTEXT
+    raw_attribute_or_backend_prover: PROHIBITED
+    limits:
+      request_bytes_maximum: 1048576
+      proof_bytes_maximum: 524288
+      prover_seconds_maximum: 30
+      prover_memory_bytes_maximum: 536870912
+      verifier_seconds_maximum: 5
+      verifier_memory_bytes_maximum: 536870912
+    required_before_feature_build: EXACT_NATIVE_WIRE_TRANSCRIPT_CIRCUIT_AND_BUILD_DIGEST_VECTORS

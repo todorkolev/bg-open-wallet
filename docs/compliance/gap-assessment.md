@@ -8,7 +8,7 @@ current living assessment; Git history is the dated change record.
 
 > **Заключение:** документацията е по-добре структурирана за бъдеща оценка, но
 > проектът **не е оценен като compliant, certified или production-ready**.
-> Всички 86 controlled requirement groups и 340 candidate source mappings са
+> Всички 86 controlled requirement groups и 354 candidate source mappings са
 > `NOT_ASSESSED`, production/conformance profile-ът е `PENDING`, а 34
 > source/standard dispositions са `PENDING_REVIEW`. Отделно,
 > `SYNTHETIC_E2E_V1` engineering projection и source snapshot-ът са приети
@@ -20,7 +20,7 @@ current living assessment; Git history is the dated change record.
 
 ```mermaid
 flowchart LR
-    Sources["Official-source register<br/>наличен"] --> Mapping["86 controlled requirement groups / 340 source mappings<br/>NOT_ASSESSED"]
+    Sources["Official-source register<br/>наличен"] --> Mapping["86 controlled requirement groups / 354 source mappings<br/>NOT_ASSESSED"]
     Mapping --> Profile["Production conformance<br/>PENDING"]
     Mapping --> Synthetic["Synthetic engineering profile<br/>ADOPTED"]
     Synthetic --> Build["Implementation<br/>not started"]
@@ -56,7 +56,7 @@ flowchart LR
 | Retention, transfers и statistics | Pilot log durations, EU location или aggregate metric можеха да изглеждат като одобрени privacy решения | 15-minute/30-day/180-day/no-report-storage periods са accepted synthetic test controls, не production/legal periods; registrar records са отделени, а real dataset deletion/backup/legal-hold, processor/subprocessor/Chapter V/egress и statistics gates остават Q-14/Q-25 promotion evidence |
 | Dashboard deletion | Minimum retention беше описан като забрана за user deletion | User може да изтрие всеки transaction след warning; non-user/capacity deletion има отделни ограничения и export guidance |
 | Certification wording | Evidence pack можеше да изглежда като certification result | Pack-ът е само certification-relevant; TOE и verdict се определят от приложимата схема/CAB |
-| Full-target decomposition | Pilot-focused pages не даваха проверима спецификация на всеки system/component/external boundary | 86 controlled requirement groups, 57 system capabilities, 38 component dossiers, 20 integration dossiers, 44 contracts, 27 journeys и system-to-component crosswalk описват target-а; release profile отделя pilot intent от readiness/compliance |
+| Full-target decomposition | Pilot-focused pages не даваха проверима спецификация на всеки system/component/external boundary | 86 controlled requirement groups, 57 system capabilities, 39 component dossiers, 20 integration dossiers, 44 contracts, 27 journeys и system-to-component crosswalk описват target-а; release profile отделя pilot intent от readiness/compliance |
 | Provider/catalogue authority | Provider registry, TS2 notification и TS11 catalogue можеха да се четат като една authority функция | `CTR-030`, `CTR-040` и `CTR-031` разделят registry/admin/discovery, allowlisted TS2 dispatch и externally governed catalogue mirror; local record не създава qualification/certification |
 | Payment SCA legal boundary | Bespoke factor/provider-result flow можеше да замести TS12 SCA Attestation/OID4VP модела и да изглежда като PSD2 compliance доказателство | `WAL-032`/`SRV-031`/`ACC-050` вече изискват external ASPSP/PSP-issued SCA Attestation, category/type/schema/disclosure/JAR validation и HAIP KB-JWT response; PSP запазва applicability, exemption, payment outcome и compliance решението |
 | Qualified signature/seal/preservation | Holder QES, legal-entity seal и evidence retention не бяха достатъчно разделени, а optional preservation failure можеше да скрие валиден seal success | `WAL-035`/`ACC-060` забраняват credential-role substitution; `SRV-032`/`ACC-061`/`CTR-041` държат preservation като отделна external qualified service, не приписват статуса на `OPS-EVIDENCE` и отчитат seal и preservation резултатите независимо |
@@ -100,7 +100,7 @@ national legal authority.
 1. G1 materialisation на вече canonical-ните 146 atomic child controls в
    bijective implementation control plan с exact row/snapshot digests, oracle и
    expected evidence, без промяна на source meaning.
-2. Human legal и technical review на 86-те primary реда и всички 340 source-mapping реда в
+2. Human legal и technical review на 86-те primary реда и всички 354 source-mapping реда в
    [`traceability.csv`](../evidence/traceability.csv),
    както и на 34-те `PENDING_REVIEW` source/standard dispositions от
    [`legal-sources.md`](../../baseline/legal-sources.md) в [evidence
@@ -126,3 +126,13 @@ national legal authority.
 - [Controlled requirement groups](../requirements/README.md)
 - [Acceptance scenarios](../requirements/acceptance-criteria.md)
 - [Traceability rules and seed matrix](../evidence/README.md)
+
+## SYNTHETIC_FULL_V1 engineering delta
+
+`DEC-030` и scoped `DEC-013`/`DEC-022`/`DEC-026`/`DEC-027` допускат FULL
+synthetic execution по [canonical contract](../architecture/synthetic-full-v1.md).
+По-горните W2W/migration/provider no-route gaps са parent E2E или production
+scope; Q-26/Q-27 са DECIDED само за explicit synthetic substitutes, не за
+неизменен TS9/TS10 interop или реална authority. Деветте допълнителни mapping
+реда отделят тази design allocation от старите candidate legal/source rows.
+Няма промяна на NOT_ASSESSED verdict, production blockers или Run 1 evidence.

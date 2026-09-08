@@ -1649,7 +1649,7 @@ approval references.
 Release profile може да остави capability disabled, но не избира втора
 технология.
 
-38 logical dossiers не стават 38 microservices. Пълният future target inventory
+39 logical dossiers не стават 39 microservices. Пълният future target inventory
 съдържа 20 application artefact families: три native mobile apps, петнадесет Kotlin OCI images
 (`selfcare`, `verifier`, `wallet-provider`, `issuer`, `registry`, `assurance`,
 `operations`, `adapter-worker`, `iam-controller`, `key-broker`,
@@ -1707,6 +1707,7 @@ flowchart TB
 | [APP-AND](../components/app-and.md) | fork на EUDI Android UI + EUDI Android wallet/rQES dependencies; Kotlin 2.4.0/Compose, AGP 9.2.1, Gradle 9.5, JDK21/JVM17, SDK37/min29/Android10+; Room/DataStore/WorkManager and physical-lane hardware-backed non-exportable Keystore/StrongBox-when-available + fresh BiometricPrompt authorization; active generated-PDF PAdES Baseline B-B mechanics use signed-manifest exactly one lane, while the synthetic adapter exposes only an opaque non-exportable-through-contract handle with deterministic fresh test authorization, `NONE` assurance and production reject; `CTR-044` test-certificate lifecycle; no runtime fallback; active CAP-001 is exact synthetic-signed APK verified/installed/upgraded by `adb` with `.test` manifest policy and no Play/store/self-update claim; exact release-bound unsigned local PID/RP profile plus signed issuer/trust/status artefacts and hardened network policy; explicit migrations/SQLCipher recovery, no destructive/software fallback, `FLAG_SECURE` | native Android app |
 | [APP-IOS](../components/app-ios.md) | fork на EUDI iOS UI + pinned wallet/OpenID/ISO/rQES Swift packages; Swift 6/SPM tools 6.2/Xcode 26.4 and iOS17+ main app; identity-document-provider extension disabled; SwiftUI, Keychain/Secure Enclave P-256 with separate App Attest and fresh LocalAuthentication in the physical lane; active generated-PDF PAdES Baseline B-B mechanics use signed-manifest exactly one lane, while the synthetic adapter exposes only an opaque non-exportable-through-contract handle with deterministic fresh test authorization, `NONE` assurance and production reject; `CTR-044` test-certificate lifecycle; no runtime fallback; active CAP-001 is exact deterministic simulator `.app.tar` safely verified/extracted before `simctl` plus exact qualified-runner development/ad-hoc `.ipa` bytes, with `.test` artifact-set policy and no App Store/TestFlight/self-update claim; exact release-bound unsigned local PID/RP profile plus signed issuer/trust/status artefacts and hardened network policy; SwiftData migration/file protection/backup exclusion/recovery | native iOS app |
 | [APP-SELFCARE](../components/app-selfcare.md) | React SPA + Kotlin/Spring WebFlux BFF, server-side PostgreSQL session and WebAuthn holder/recovery boundary in `SVC-WP`; RP ID/origin/user-verification/one-use/short-expiry, anti-enumeration and rate limits; one-for-one successor only after terminal revocation | `selfcare-service` image with bundled SPA |
+| [APP-OPERATOR](../components/app-operator.md) | FULL-only React/TypeScript SPA + Kotlin/Spring WebFlux BFF modules behind Keycloak 26.6.2/OPS-IAM; five isolated module sessions/audiences, no shared business data, exact MAKER/CHECKER JWS and AUDITOR read-only | operator portal modules under `apps/operator-portal/`, WP-80; per-module identities/stores, no superadmin |
 | [APP-VERIFIER](../components/app-verifier.md) | hardened fork на `av-web-verifier-ui`, който вижда само minimal server result и никога raw VP/credential; Android proximity fork с EUDI verifier core остава отделен ephemeral local path | SPA in `verifier-service`; separate native Android verifier app |
 | [SVC-WP](../components/svc-wp.md) | fork на EUDI Wallet Provider; Kotlin/Ktor/Exposed-R2DBC/PostgreSQL; random opaque 128-bit account + WebAuthn bootstrap; activation verifies keystore/user-control and authorizes future attestation capability without issuing WIA/KA; exact TS3 1.5.2 ES256 15-minute one-process WIA and nonce-bound one-use KA are issued only inside later target-issuer-nonce-bound issuance; physical path uses pinned Warden Supreme 0.15.0 + Makoto 1.0.1 for Android Keystore/Apple App Attest; upstream Noop/MOCK/JWK-only runtime paths are absent, while a dedicated manifest-selected `SYNTHETIC_TEST` adapter implements the same contract with no assurance and is rejected outside synthetic profile; signing uses typed mTLS `OPS-KEYS`, never file JKS/application PKCS#11 | `wallet-provider` |
 | [SVC-WUS](../components/svc-wus.md) | future delegated Wallet Unit Service target; active synthetic retains only contract schema/models and negative `CTR-025` no-route fixture | no active module/process profile, image endpoint, database/role, credential, queue/journal or state; future isolated profile only after separate promotion |
@@ -1783,7 +1784,7 @@ drivers, credentials и routes отсъстват от image/config/SBOM. Ако
 не е определила профила, component-ът остава disabled — агентът не имплементира
 всички варианти превантивно.
 
-Тази 38+20 матрица е canonical implementation technology baseline, но първият
+Тази 39+20 матрица е canonical implementation technology baseline, но първият
 активен cut е само `V1-A SYNTHETIC_SIGNING_ONLY`. Той не активира QES или own-QTSP
 routes/credentials/claims. Active `SYNTHETIC_E2E_V1` signing subprofile е
 generated PDF, PAdES Baseline B-B и ECDSA P-256/SHA-256. Signed manifest избира
@@ -1811,7 +1812,7 @@ executable-disabled.
 
 Future `V2 OWN_QTSP_CANDIDATE` и `V3 OWN_QTSP_PRODUCTION` се управляват от
 [поетапния delivery plan](../delivery/qtsp-implementation-plan.md). Те не са
-прикрито покрити от текущите 38 project components или 20 integrations.
+прикрито покрити от текущите 39 project components или 20 integrations.
 `QTSP-00` G0 трябва първо да приеме applicant/service scope и описателното
 component/contract/key/data ownership allocation. Едва след това отделна
 атомична canonical промяна може да разшири catalog-ите, contracts и checker
@@ -2121,7 +2122,7 @@ review package със:
 7. atomic update на applicable decisions, components, delivery, risks,
    acceptance and traceability.
 
-Technology selection-ът в този документ е завършен за 38+20 catalog-а, но
+Technology selection-ът в този документ е завършен за 39+20 catalog-а, но
 активният release scope е само `V1-A SYNTHETIC_SIGNING_ONLY`. External QES остава
 `EXTERNAL_QES_DISABLED`, а бъдещият own-QTSP `V2`/`V3` stack не е избран. Този
 canonical документ сам по себе си не разрешава production или
@@ -2154,9 +2155,34 @@ build gate, не основание за ново product decision.
    отрицателни тестове за silent/default routing.
 6. Own-QTSP `V2`/`V3` allocation остава future `QTSP-00`/G0 промяна. Тя добавя
    stable component/contract/key/data ownership само атомично с catalog и
-   checker invariants; текущият 38+20 baseline не прикрива own-QTSP
+   checker invariants; текущият 39+20 baseline не прикрива own-QTSP
    responsibilities.
 
 Git history пази предишните technology решения. Merge gate за промяна на този
 baseline са green `make verify`, независим content/security/licence review и
 липса на canonical страница, която твърди несъвместим technology state.
+
+## SYNTHETIC_FULL_V1 technology delta
+
+`DEC-030` adds the APP-OPERATOR React/TypeScript + Kotlin/Spring WebFlux
+portal behind Keycloak 26.6.2; five modules share authentication only.
+SVC-PREG, SVC-CATALOG runtime/source worker and ADP-PROVIDER-NOTIF are
+active-synthetic in FULL, with the same registry-service paved road and
+separate .test identities. The catalogue serves digest-pinned namespaced
+fixtures and authenticated provider projections, without a new catalogue
+signer or authoritative TS11 claim. PKG-TESTKIT owns active mailbox
+receiver/viewer. E2E future-only allocations above remain E2E-specific.
+
+The FULL Android lane uses pinned SDK 37 x86_64 KVM emulator qualification;
+iOS delivery is core plus web rendering without platform claim. Source
+versions in versions.lock do not replace native owner locks or binary digests
+required before the first dependent hermetic build. The existing Run 1
+COMPONENT.yaml and 38-manifest/29-active/9-inactive literals are historical
+implementation inputs; first Run 2 tasks must materialise FULL registries.
+
+`AgeAtLeast18V1` ползва само Multipaz `multipaz-longfellow` 0.100.0
+Android/JVM adapters върху Longfellow v0.9/circuits v7; iOS wrapper v0.15.0
+е future native input. Project owner е pre-1.0 fork-and-own owner по
+`DEC-030`; language/runtime/datastore families не се заменят. Допълнителните
+SDK, image и Keycloak selections са bounded version inputs в versions.lock,
+със статус `PENDING` за липсващите immutable binaries и owner-lock evidence.
