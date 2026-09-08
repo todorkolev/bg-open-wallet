@@ -1,10 +1,10 @@
 ---
 id: BGOW-001
 title: Implement complete SYNTHETIC_E2E_V1 profile
-status: In Progress
+status: Blocked
 assignee: []
 created_date: '2026-07-22 08:56'
-updated_date: '2026-07-27 22:24'
+updated_date: '2026-09-08 13:11'
 labels:
   - campaign
 milestone: m-0
@@ -159,4 +159,16 @@ Green sealed gates carried no information about it.
 No certification, production approval, external independence, interoperability or
 legal conformance is claimed. Reviewer PASS throughout was a procedural,
 unauthenticated assessment.
+
+## Run 1 closure — 2026-09-08
+
+Run 1 (SYNTHETIC_E2E_V1, milestone m-0) is closed as BLOCKED at commit 6c24d247, the last accepted integration (BGOW-001.45 recorded Done on 29014633). Final counts over the 80 leaf tasks: 78 Done, 2 Blocked (BGOW-001.46 evidence index, BGOW-001.47 final engineering review), none To Do or In Progress. No archive or complete command was used; every task keeps its recorded evidence.
+
+Why BLOCKED rather than COMPLETE. BGOW-001.46 cannot sign the evidence index: without an observed real qualification no accepted BGOW-001.50 run-context lock exists, so no evidence-dsse-signer or release-provenance-signer key version is CURRENT (the RUN_CONTEXT row of the BGOW-001.44 ledger). BGOW-001.47 cannot produce a schema-valid final-review request: eight of its fourteen required fields depend on unresolved oracles and the schema admits no partial variant, and it requires three external Ed25519 keyholder verdicts whose private keys must never be imported. Both refusals are the designed behaviour of the qualification chain, executed against real inputs and proved conditional in both directions by BGOW-001.45. The missing producers are external to this repository and cannot be supplied here without fabricating evidence.
+
+Gate state at closure. The sealed gate is green on the final integrated candidate 29014633 (run-target.sh verify BUILD SUCCESSFUL, verify-build-foundation, verify-docs, git diff --check). make verify-automation is green at 6c24d247 with zero ledger errors: the replay errors described under "Failing repository gate" above were resolved by BGOW-001.80's verified correction record (automation/ledger-errata.tsv), which distinguishes recorded bookkeeping shapes from tampering without rewriting history, so that paragraph is historical.
+
+Not claimed: certification, production approval, external independence, interoperability or legal conformance. Reviewer PASS remained a procedural, unauthenticated assessment throughout.
+
+What follows. The owner has authorised planning, not implementation, of Run 2 (SYNTHETIC_FULL_V1, a superset synthetic overlay, milestone m-1). It is planned under this same campaign task because the ledger validator admits exactly one campaign root and one RC/INDEX/FINAL release tail; implementation starts only on the owner's explicit go.
 <!-- SECTION:NOTES:END -->
