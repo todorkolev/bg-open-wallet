@@ -13,8 +13,8 @@
 > product stack-ът няма отворен технологичен A/B избор; development container
 > configuration-ът е materialized, но exact Codex/Claude client и VPS runtime
 > evidence остават operational qualification decision. `DEC-003` плюс explicit
-> implementation campaign разрешават `SYNTHETIC_E2E_V1` scaffold/contracts/code
-> след applicable DoR; production и regulatory activation не се разрешават само
+> implementation campaign разрешават `SYNTHETIC_E2E_V1` scaffold/contracts/code; `DEC-030` разрешава и exact `SYNTHETIC_FULL_V1` delta
+> след applicable DoR и G1/G2 за feature slices; production и regulatory activation не се разрешават само
 > от този документ
 >
 > **Версия:** 1.2
@@ -472,7 +472,7 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   production graph-а; unknown/invalid Android Keystore chain или Apple App
   Attest evidence fail-ва issuance.
 - Това не премахва отделния `SYNTHETIC_TEST` device adapter от exact
-  `SYNTHETIC_E2E_V1` manifest. Той следва същия `CTR-043` state/failure contract,
+  `SYNTHETIC_E2E_V1` manifest; `SYNTHETIC_FULL_V1` приема същия boundary с SDK 37 x86_64 KVM emulator qualification по `DEC-030`. Той следва същия `CTR-043` state/failure contract,
   carries `assurance_claim: NONE`, не се избира динамично и всяко негово
   присъствие в production artefact/configuration fail-ва admission.
 - Wallet Provider production startup policy отхвърля unlocked/unverified boot,
@@ -493,14 +493,14 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   достъпът минава само през isolated typed adapter identity.
 - PID не чете Keycloak user attributes като authoritative PID/attestation
   data. Upstream `GetPidDataFromKeyCloak` се заменя с typed, transaction-bound
-  project `GetAttestationAttributes` port, който в active profile приема само
-  approved `ADP-REG`/`ADP-IDPROOF` result с provenance. `ADP-MATCH` може да
-  стане отделен допустим source едва след future promotion; Keycloak дава само
+  project `GetAttestationAttributes` port. `SYNTHETIC_E2E_V1` приема само approved `ADP-REG`/`ADP-IDPROOF` result с provenance;
+  `SYNTHETIC_FULL_V1` допълнително приема generated `ADP-MATCH` result само по `synthetic-cross-border-match-v1` с exact transaction/profile/provenance binding;
+  real matching sources остават promotion-gated; Keycloak дава само
   authenticated subject/scopes; admin user-attribute read и full `UserInfo` logging са absent.
 - Random mDL и learning-credential factories/modules/routes/signing keys и default-on config са
   физически изключени от PID production graph/image. Startup fail-ва, ако enabled
   credential configuration няма approved rulebook и authentic-source port
-  (а matching port — само за отделно promoted profile),
+  (`SYNTHETIC_E2E_V1` няма matching runtime; `SYNTHETIC_FULL_V1` допуска generated `ADP-MATCH` result само по `synthetic-cross-border-match-v1`; real matching sources остават promotion-gated),
   signing purpose и lifecycle/status contract. Endpoint/config/SBOM scan и negative startup
   test доказват липсата на demo issuance.
 - PID issuer и Wallet Provider fork-овете премахват static `X-API-Key`
@@ -536,13 +536,13 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   reconciled states. Retry връща същия persisted result или safe terminal outcome,
   никога нов credential/status slot. Crash tests покриват всяка boundary
   между reserve/sign/persist/outbox/consume и partial-pair compensation.
-- PID deferred issuance е executable-disabled: metadata не рекламира endpoint,
+- PID deferred issuance е executable-disabled и в `SYNTHETIC_E2E_V1`, и в `SYNTHETIC_FULL_V1`: PID metadata не рекламира endpoint,
   route/process/state/credential/queue липсват и invocation reject-ва преди
   durable state. `InMemoryDeferredCredentialRepository` и server-side deferred
   substitute не влизат в active graph. `issuer-transient` остава само за
   изрично разрешените bounded synchronous payloads; cross-node, cluster-loss,
   restart, duplicate, expiry,
-  rotation и canary non-persistence tests са release gates.
+  rotation и canary non-persistence tests са release gates. Само отделният FULL generic domain по `DEC-022` допуска deferred issuance до 15 минути по `synthetic-generic-attestation-v1`, със собствен bounded state; PID/PoA договорите не се променят.
 - Избраните JVM fork-ове премахват Foojay/Gradle toolchain auto-download.
   Backend application build-ът приема само JDK 25 от pinned Temurin image;
   Android fork-ът използва pinned Temurin JDK 21 с JVM 17 bytecode target, а
@@ -563,9 +563,9 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   pinned issuer/status profile и signed `SVC-TRUST` bundle. `Ignore`, no-op и
   caller-omitted signature verification не съществуват в production graph-а;
   missing, invalid или stale issuer key/signature fail-ват startup и validation.
-- Само бъдещ promoted status-mirroring profile може да добави отделен minimized
-  `status-fetch-worker` с restricted egress. Active profile няма такъв
-  image/process, source credential, external egress или external-source state.
+- Само бъдещ promoted real external status-mirroring profile може да добави отделен minimized
+  `status-fetch-worker` с restricted external egress. `SYNTHETIC_E2E_V1` няма такъв image/process; `SYNTHETIC_FULL_V1` приема internal synthetic generic/PSP/provider status по отделни type/key/namespace policies,
+  включително original signed PSP status, без external fetch worker, source credential, external egress или external-source state.
   Бъдещият worker приема само issuer/status sources, разрешени от exact
   promoted catalogue/trust
   policy **и** exact approved producer/mirroring contract; прилага HTTPS source
@@ -626,10 +626,10 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   запазва отделния ephemeral local verifier-core path по offline profile.
 - `SVC-VERIFIER` няма generic/direct Internet egress. Credential-provided
   status-list URI и type-metadata URI не се fetch-ват от verifier/parser process;
-  resolution и validation в active profile са само върху release-bound local
+  в `SYNTHETIC_E2E_V1` няма `SVC-CATALOG` runtime/source worker и resolution/validation използва само release-bound local
   PID/RP manifests и freshness-checked signed projections от `SVC-STATUS` и
-  `SVC-TRUST`. Няма `SVC-CATALOG` runtime или source worker. Само след отделна
-  promotion restricted-egress workers могат да прилагат exact HTTPS source
+  `SVC-TRUST`. В `SYNTHETIC_FULL_V1` catalogue runtime/source worker използва само exact release-bound internal fixtures, а clients приемат exact digest-bound catalogue snapshots; само external/authoritative source retrieval остава promotion-gated.
+  FULL internal-fixture worker-ът прилага същите ограничени source controls; real-source workers остават отделно promotion-gated. Приложими са exact HTTPS source
   allowlist, DNS/IP/redirect, size, timeout, content-type, signature и quarantine
   controls. Missing/stale projection, untrusted URI/issuer/key/algorithm
   и invalid JWT/CWT signature fail-ват presentation validation; upstream success/no-op
@@ -695,25 +695,25 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   FULL DEC-022 admits only synthetic-generic-attestation-v1 deferred ≤15m/no-backup state with pinned response-key lifecycle,
   decryption, zeroization and cross-platform fixtures before its G1 build; emulator key evidence is not hardware assurance. Until that branch is ready, an issuer/profile
   requiring deferred response fails closed without plaintext downgrade; real-provider deferred profiles remain promotion-gated.
-- Android/iOS production forks забраняват `IgnoreSigned` issuer metadata.
-  В active synthetic profile issuer, authorization server, endpoints,
+- Android/iOS production forks забраняват `IgnoreSigned` issuer metadata. В `SYNTHETIC_E2E_V1` metadata resolution използва local manifests, без `SVC-CATALOG` runtime/source worker.
+  В `SYNTHETIC_FULL_V1` clients приемат exact digest-bound catalogue snapshots; и в двата profiles issuer, authorization server, endpoints,
   algorithms, credential type/docType и keys трябва да съвпадат с exact
-  release-bound local manifest и signed/fresh `SVC-TRUST` projection; бъдещ
-  `SVC-CATALOG` runtime може да замени local manifest само след promotion;
+  release-bound local manifest за inherited E2E lane или exact FULL snapshot и signed/fresh `SVC-TRUST` projection.
+  В `SYNTHETIC_E2E_V1` няма `SVC-CATALOG` runtime/source worker; в `SYNTHETIC_FULL_V1` той използва само exact release-bound internal fixtures. Само external/authoritative source retrieval остава promotion-gated;
   unsigned, invalid, stale или mismatched live metadata блокира flow-а, без
   direct metadata fallback. Static/runtime downgrade tests са release gates.
-- iOS премахва arbitrary-issuer `autoRegisterVciConfiguration` и fallback-config
-  cloning. В active profile normalized issuer URL/profile трябва да съвпада с
-  exact release-bound unsigned local-profile manifest и signed/fresh
-  `SVC-TRUST` projection преди registration; signed/fresh `SVC-CATALOG` entry е
-  допустима само след future promotion. Issued SD-JWT `iss` трябва да съвпада
+- iOS премахва arbitrary-issuer `autoRegisterVciConfiguration` и fallback-config cloning. В `SYNTHETIC_E2E_V1` няма `SVC-CATALOG` runtime/source worker и registration използва local manifests.
+  В `SYNTHETIC_FULL_V1` catalogue runtime/source worker използва само exact release-bound internal fixtures, а clients приемат exact digest-bound catalogue snapshots. Normalized issuer URL/profile трябва да съвпада с
+  exact release-bound unsigned local-profile manifest за inherited E2E lane или exact FULL snapshot и signed/fresh
+  `SVC-TRUST` projection преди registration; FULL snapshot-ът е digest-bound към existing signed release manifest, без independent catalogue signer.
+  Само external/authoritative source retrieval остава promotion-gated. Issued SD-JWT `iss` трябва да съвпада
   exactly с approved transaction issuer, а `x5c`/`kid`/`alg`/docType — с същия
   issuance profile; mismatch се reject-ва, никога warning. Malicious offer,
   redirect/normalization, wrong-issuer и valid-cert-wrong-issuer tests са release gates.
-- Mobile status resolution първо мапва issuer + status namespace към active
-  release-bound local manifest и signed/fresh `SVC-TRUST` policy; бъдещ promoted
-  profile може да използва signed/fresh `SVC-CATALOG` projection. Project-owned и contract-approved
-  mirrored namespaces четат `SVC-STATUS` projection/cache. Само future promoted
+- Mobile status resolution в `SYNTHETIC_E2E_V1` използва local manifests, без `SVC-CATALOG` runtime/source worker; първо мапва issuer + status namespace към
+  release-bound local manifest и signed/fresh `SVC-TRUST` policy. В `SYNTHETIC_FULL_V1` catalogue runtime/source worker използва само exact release-bound internal fixtures,
+  а clients приемат exact digest-bound catalogue snapshots; само external/authoritative source retrieval остава promotion-gated. Project-owned и contract-approved
+  mirrored namespaces четат `SVC-STATUS` projection/cache с type-separated generic/PSP/provider policies и original signed PSP status. Само future promoted real
   external-issuer profile може да разреши direct wallet fetch за namespace без mirroring contract, и то по
   exact pinned HTTPS source/trust/privacy profile, с ephemeral no-cookie client, без
   redirects, ambient credentials и fallback; arbitrary scheme/host/path, DNS rebinding,
@@ -779,8 +779,8 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   заместител. Точният SHA-256 хеш на ресурса е посочен в точния неподписан
   локален PID/RP манифест, сериализиран по RFC 8785 JCS в UTF-8 без BOM, а
   SHA-256 хешът на точните байтове на самия вграден манифест е обвързан в
-  подписания манифест на изданието. Няма активна каталогова услуга, подписващ
-  каталогов компонент или каталогов ключ. Packet test-ът изисква zero image fetch for
+  подписания манифест на изданието. В `SYNTHETIC_E2E_V1` няма активна каталогова услуга/source worker и clients използват local manifests; в `SYNTHETIC_FULL_V1` catalogue runtime/source worker използва само exact release-bound internal fixtures, а clients приемат exact digest-bound catalogue snapshots.
+  Само external/authoritative source retrieval остава promotion-gated; няма independent каталогов подписващ компонент или ключ и в двата profiles. Packet test-ът изисква zero image fetch for
   `https:`, `data:` и embedded metadata values. Бъдещо image rendering изисква
   отделен reviewed HAIP profile, който покрива целия разрешен SVG+PNG и
   `data:`+`https:` surface с origin/digest, SVG active-content/external-reference,
@@ -800,10 +800,10 @@ teardown няма request/commit/replay и late access е terminal `GONE`.
   tests. Sensitive Android screens използват `FLAG_SECURE`; iOS използва
   scene-snapshot privacy overlay и screen-capture detection/response. Screenshot,
   app-switcher, recording и migration negative tests са mobile release gates.
-- Android/iOS active build-ът получава exact release-bound local PID/RP
-  configuration manifest и signed, versioned trust bundle от `SVC-TRUST` и ги
-  проверява с pinned
-  `OPS-KEYS` public key. Demo/dev flavors, `eudiw.dev`, `r45_staging`, test roots,
+- Android/iOS build-ът в `SYNTHETIC_E2E_V1` получава exact release-bound local PID/RP
+  configuration manifest, без `SVC-CATALOG` runtime/source worker; в `SYNTHETIC_FULL_V1` clients приемат exact digest-bound catalogue snapshots от runtime/source worker само с exact release-bound internal fixtures.
+  И двата profiles проверяват signed, versioned `SVC-TRUST` bundle с pinned `OPS-KEYS` public key и unsigned manifest/snapshot digest чрез signed release manifest, без нов catalogue signer.
+  Само external/authoritative catalogue source retrieval остава promotion-gated. Demo/dev flavors, `eudiw.dev`, `r45_staging`, test roots,
   mock issuer/WP/QTSP/TSA и embedded demo rQES configuration са изключени
   от production artefact-а. Static release scan доказва липсата им; missing,
   invalid или stale bundle блокира affected flow, без test fallback.
@@ -1278,7 +1278,7 @@ process от същата pinned image.
 - общ вътрешен `web-ui` npm workspace package;
 - Vitest, React Testing Library, `user-event`, MSW, Playwright и axe-core.
 
-`APP-VERIFIER` започва от EU React shell-а. `APP-SELFCARE` използва същия
+`APP-VERIFIER` започва от EU React shell-а. `APP-SELFCARE` и FULL-only `APP-OPERATOR` използват същия
 paved road. Build artefact-ите се bundle-ват в Kotlin BFF/service и се
 обслужват same-origin. Няма Angular, Next.js, Redux, MUI, Storybook, Nx,
 Turborepo, Cypress, Jest или production Thymeleaf UI.
@@ -1649,13 +1649,13 @@ approval references.
 Release profile може да остави capability disabled, но не избира втора
 технология.
 
-39 logical dossiers не стават 39 microservices. Пълният future target inventory
+39 logical dossiers не стават 39 microservices. Бъдещият production target inventory, описан към parent `SYNTHETIC_E2E_V1`,
 съдържа 20 application artefact families: три native mobile apps, петнадесет Kotlin OCI images
 (`selfcare`, `verifier`, `wallet-provider`, `issuer`, `registry`, `assurance`,
 `operations`, `adapter-worker`, `iam-controller`, `key-broker`,
 `evidence-service`, `catalog-source-worker`, `trust-fetch-worker`,
 `status-fetch-worker`, `validation-worker`) и два Go images (`transparency-log`,
-`transparency-witness`). Това не е active build list.
+`transparency-witness`). Това не е active build list. `SYNTHETIC_FULL_V1` вече активира internal-fixture `catalog-source-worker` и своите admitted modules/portal artefacts; само real external-source worker profiles остават promotion-gated.
 
 Active `SYNTHETIC_E2E_V1` set е точно 17 families: същите три native apps,
 дванадесет Kotlin OCI images (`selfcare`, `verifier`, `wallet-provider`,
@@ -1666,17 +1666,17 @@ Active `SYNTHETIC_E2E_V1` set е точно 17 families: същите три nat
 `adapter-worker` images включват само SYNTHETIC_E2E_V1 profiles от редовете по-долу;
 SYNTHETIC_E2E_V1-disabled `SVC-PREG`, `SVC-CATALOG` runtime, `ADP-RP-REGCERT-CA`, `ADP-QTSP`,
 `ADP-PROVIDER-NOTIF` и real `ADP-NOTIF` не добавят process profile, route,
-credential, egress или state. Build/admission tooling derivира set-а чрез
-deduplication на execution-unit имената само от active rows и fail-ва, ако
-SYNTHETIC_E2E_V1 future/no-active-deployment row materialise-не image или process profile.
+credential, egress или state в `SYNTHETIC_E2E_V1`. `SYNTHETIC_FULL_V1` добавя active `APP-OPERATOR` и активира `ADP-MATCH`, `SVC-PREG`, `SVC-CATALOG`, `ADP-PROVIDER-NOTIF` и `ADP-SCA` само с internal synthetic peers по `DEC-030`.
+Build/admission tooling derivира set-а чрез deduplication на execution-unit имената от active rows на exact selected overlay и fail-ва, ако
+inactive row за този overlay materialise-не image или process profile; FULL delta не наследява E2E no-route disposition на активираните components.
 
-Release artifact set-ът има различна byte-level cardinality: exact 20 active
+`SYNTHETIC_E2E_V1` release artifact set-ът има различна byte-level cardinality: exact 20 active
 release families са тези 17 application families плюс трите platform-extension
 families (ABCA JAR, Keycloak `OPS-KEYS` provider JAR и SPIRE KeyManager plugin).
 Те дават exact 21 ordered rows, защото единствено `ios-wallet` има два
 channel-specific stored artifacts — simulator `.app.tar` и physical `.ipa`;
-всички останали families имат по един row. Това не активира трите future
-source-worker application families.
+всички останали E2E families имат по един row. В `SYNTHETIC_E2E_V1` трите source-worker families остават inactive.
+`SYNTHETIC_FULL_V1` активира `catalog-source-worker` само с exact release-bound internal fixtures и digest-bound snapshots, плюс admitted module/portal artefacts; FULL set-ът се derivира от неговите active rows/owner locks, без E2E 21-row ceiling. Real external catalogue/trust/status source retrieval остава promotion-gated.
 
 Security-zone images са отделни, но всички Kotlin
 application images идват от един Gradle workspace и една JDK 25/Kotlin 2.4
@@ -1693,7 +1693,7 @@ codebases.
 ```mermaid
 flowchart TB
     C["SYNTHETIC_E2E_V1: 38 total / 29 active / 9 inactive\nSYNTHETIC_FULL_V1: 39 total / 35 active / 4 inactive"] --> M["E2E: 3 native mobile families\n4 distribution artifact rows"]
-    C --> K["E2E: 12 Kotlin OCI images"]
+    C --> K["E2E: 12 Kotlin OCI images\nFULL: internal catalogue worker + admitted modules"]
     C --> G["E2E: 2 Go OCI images"]
     C -. real external-source promotion only .-> F["3 external-source workers\ncatalog / trust / status"]
     K --> A["active adapter-worker image\nactive profiles only"]
@@ -1704,22 +1704,22 @@ flowchart TB
 
 | Component | Конкретна имплементация | Execution unit |
 |---|---|---|
-| [APP-AND](../components/app-and.md) | fork на EUDI Android UI + EUDI Android wallet/rQES dependencies; Kotlin 2.4.0/Compose, AGP 9.2.1, Gradle 9.5, JDK21/JVM17, SDK37/min29/Android10+; Room/DataStore/WorkManager and physical-lane hardware-backed non-exportable Keystore/StrongBox-when-available + fresh BiometricPrompt authorization; active generated-PDF PAdES Baseline B-B mechanics use signed-manifest exactly one lane, while the synthetic adapter exposes only an opaque non-exportable-through-contract handle with deterministic fresh test authorization, `NONE` assurance and production reject; `CTR-044` test-certificate lifecycle; no runtime fallback; active CAP-001 is exact synthetic-signed APK verified/installed/upgraded by `adb` with `.test` manifest policy and no Play/store/self-update claim; exact release-bound unsigned local PID/RP profile plus signed issuer/trust/status artefacts and hardened network policy; explicit migrations/SQLCipher recovery, no destructive/software fallback, `FLAG_SECURE` | native Android app |
-| [APP-IOS](../components/app-ios.md) | fork на EUDI iOS UI + pinned wallet/OpenID/ISO/rQES Swift packages; Swift 6/SPM tools 6.2/Xcode 26.4 and iOS17+ main app; identity-document-provider extension disabled; SwiftUI, Keychain/Secure Enclave P-256 with separate App Attest and fresh LocalAuthentication in the physical lane; active generated-PDF PAdES Baseline B-B mechanics use signed-manifest exactly one lane, while the synthetic adapter exposes only an opaque non-exportable-through-contract handle with deterministic fresh test authorization, `NONE` assurance and production reject; `CTR-044` test-certificate lifecycle; no runtime fallback; active CAP-001 is exact deterministic simulator `.app.tar` safely verified/extracted before `simctl` plus exact qualified-runner development/ad-hoc `.ipa` bytes, with `.test` artifact-set policy and no App Store/TestFlight/self-update claim; exact release-bound unsigned local PID/RP profile plus signed issuer/trust/status artefacts and hardened network policy; SwiftData migration/file protection/backup exclusion/recovery | native iOS app |
-| [APP-SELFCARE](../components/app-selfcare.md) | React SPA + Kotlin/Spring WebFlux BFF, server-side PostgreSQL session and WebAuthn holder/recovery boundary in `SVC-WP`; RP ID/origin/user-verification/one-use/short-expiry, anti-enumeration and rate limits; one-for-one successor only after terminal revocation | `selfcare-service` image with bundled SPA |
+| [APP-AND](../components/app-and.md) | fork на EUDI Android UI + EUDI Android wallet/rQES dependencies; Kotlin 2.4.0/Compose, AGP 9.2.1, Gradle 9.5, JDK21/JVM17, SDK37/min29/Android10+; Room/DataStore/WorkManager and physical-lane hardware-backed non-exportable Keystore/StrongBox-when-available + fresh BiometricPrompt authorization; active generated-PDF PAdES Baseline B-B mechanics use signed-manifest exactly one lane, while the synthetic adapter exposes only an opaque non-exportable-through-contract handle with deterministic fresh test authorization, `NONE` assurance and production reject; `CTR-044` test-certificate lifecycle; no runtime fallback; SYNTHETIC_E2E_V1 CAP-001 is exact synthetic-signed APK verified/installed/upgraded by `adb` with `.test` manifest policy and no Play/store/self-update claim; exact release-bound unsigned local PID/RP profile plus signed issuer/trust/status artefacts and hardened network policy; explicit migrations/SQLCipher recovery, no destructive/software fallback, `FLAG_SECURE` | native Android app; SYNTHETIC_FULL_V1 uses SDK 37 x86_64 KVM emulator qualification, exact digest-bound internal catalogue snapshots and the DEC-013/DEC-022/DEC-026/DEC-027/DEC-030 admitted flows, without hardware/platform assurance |
+| [APP-IOS](../components/app-ios.md) | fork на EUDI iOS UI + pinned wallet/OpenID/ISO/rQES Swift packages; Swift 6/SPM tools 6.2/Xcode 26.4 and iOS17+ main app; identity-document-provider extension disabled; SwiftUI, Keychain/Secure Enclave P-256 with separate App Attest and fresh LocalAuthentication in the physical lane; active generated-PDF PAdES Baseline B-B mechanics use signed-manifest exactly one lane, while the synthetic adapter exposes only an opaque non-exportable-through-contract handle with deterministic fresh test authorization, `NONE` assurance and production reject; `CTR-044` test-certificate lifecycle; no runtime fallback; SYNTHETIC_E2E_V1 CAP-001 is exact deterministic simulator `.app.tar` safely verified/extracted before `simctl` plus exact qualified-runner development/ad-hoc `.ipa` bytes, with `.test` artifact-set policy and no App Store/TestFlight/self-update claim; exact release-bound unsigned local PID/RP profile plus signed issuer/trust/status artefacts and hardened network policy; SwiftData migration/file protection/backup exclusion/recovery | SYNTHETIC_E2E_V1 native iOS app; SYNTHETIC_FULL_V1 core plus web rendering of SwiftUI screens, exact digest-bound internal catalogue snapshots and no native/platform claim |
+| [APP-SELFCARE](../components/app-selfcare.md) | React SPA + Kotlin/Spring WebFlux BFF, server-side PostgreSQL session and WebAuthn holder/recovery boundary in `SVC-WP`; RP ID/origin/user-verification/one-use/short-expiry, anti-enumeration and rate limits; SYNTHETIC_E2E_V1 one operational unit and one-for-one successor only after terminal revocation; SYNTHETIC_FULL_V1 DEC-013 permits at most two independent units, each with fresh activation/keys and separate lifecycle, with replacement still terminal one-for-one and no SVC-WUS | `selfcare-service` image with bundled SPA |
 | [APP-OPERATOR](../components/app-operator.md) | FULL-only React/TypeScript SPA + Kotlin/Spring WebFlux BFF modules behind Keycloak 26.6.2/OPS-IAM; five isolated module sessions/audiences, no shared business data, exact MAKER/CHECKER JWS and AUDITOR read-only | operator portal modules under `apps/operator-portal/`, WP-80; per-module identities/stores, no superadmin |
 | [APP-VERIFIER](../components/app-verifier.md) | hardened fork на `av-web-verifier-ui`, който вижда само minimal server result и никога raw VP/credential; Android proximity fork с EUDI verifier core остава отделен ephemeral local path | SPA in `verifier-service`; separate native Android verifier app |
 | [SVC-WP](../components/svc-wp.md) | fork на EUDI Wallet Provider; Kotlin/Ktor/Exposed-R2DBC/PostgreSQL; random opaque 128-bit account + WebAuthn bootstrap; activation verifies keystore/user-control and authorizes future attestation capability without issuing WIA/KA; exact TS3 1.5.2 ES256 15-minute one-process WIA and nonce-bound one-use KA are issued only inside later target-issuer-nonce-bound issuance; physical path uses pinned Warden Supreme 0.15.0 + Makoto 1.0.1 for Android Keystore/Apple App Attest; upstream Noop/MOCK/JWK-only runtime paths are absent, while a dedicated manifest-selected `SYNTHETIC_TEST` adapter implements the same contract with no assurance and is rejected outside synthetic profile; signing uses typed mTLS `OPS-KEYS`, never file JKS/application PKCS#11 | `wallet-provider` |
 | [SVC-WUS](../components/svc-wus.md) | future delegated Wallet Unit Service target; active synthetic retains only contract schema/models and negative `CTR-025` no-route fixture | no active module/process profile, image endpoint, database/role, credential, queue/journal or state; future isolated profile only after separate promotion |
 | [SVC-PID](../components/svc-pid.md) | fork на EUDI PID issuer, Spring WebFlux/R2DBC/PostgreSQL; owns `CTR-002` request-/credential-/wallet-key-bound activation and sends no account confirmation to `SVC-WP`; mdoc MSO signed/validFrom pins the one run-scoped DS-version activation timestamp with no in-run replacement; active source/proofing adapters are `synthetic-registry-v1`/`synthetic-proofing-v1` with `SYNTHETIC_ONLY` and no LoA claim; dedicated issuer Keycloak/ABCA; typed mTLS `OPS-KEYS`; durable DPoP replay state plus ≤15m encrypted/no-backup transient store; exported JKS/JWK/static Basic/application PKCS#11 and static `X-API-Key` fail startup | `issuer-service` PID profile |
 | [SVC-ATTEST](../components/svc-attest.md) | SYNTHETIC_E2E_V1 executable scope is only exact `synthetic-proof-of-age-mdoc-v1` `CTR-026` in the issuer image. It issues a fresh five-minute `c_nonce` before the wallet obtains fresh WIA and 30-key KA whose required nonce equals it. The one standard Credential Endpoint request has exactly one `proofs.jwt` signed by `attested_keys[0]`; protected JOSE header exact `alg,typ,jwk,key_attestation` binds `jwk=attested_keys[0]` as the exact same four-member `crv,kty,x,y` public object with no `alg,use,key_ops,kid`, and the exact KA, body exact `aud,iat,nonce` binds the same nonce, and no top-level/separate KA is accepted. Exact profile/run/grant/ordered-30-key binding persists prepared credential/status/padded-response bytes, waits durable status association, then atomically commits the 30-credential set+grant consumption; same committed body replays byte-identically only in the first next UTC-minute slot while access token, KA, `c_nonce` and proof (`iat+60s`) remain valid and nonce state is unused or identical-digest committed. A later slot, expiry or conflict returns the fixed terminal outcome, fails the run, invalidates committed-unclaimed credentials and deletes raw response; there is no recovery endpoint or 24-hour credential replay. One authenticated precommit `invalid_nonce` permits at most one all-fresh five-leg restart after old request/grant/WIA/KA terminalization; second/other error fails closed. False/unknown stops after grant without a Credential Endpoint request. In SYNTHETIC_E2E_V1 every generic EAA/PuB-EAA/QEAA route retains only schema/models and negative no-route fixtures | SYNTHETIC_E2E_V1 narrow PoA issuer-service only, no generic runtime. FULL DEC-022 adds isolated non-qualified membership immediate/deferred/batch-of-two/reissue and catalogue/status branches under synthetic-generic-attestation-v1, with separate state/type/key and no real issuer authority |
-| [SVC-VERIFIER](../components/svc-verifier.md) | fork на EUDI verifier endpoint; online SD-JWT VC path is `RP-SYN-EGOV-LOGIN`, while proximity mdoc `RP-SYN-AGE-CHECK` accepts only `age_over_18=true`; owns raw remote response ingestion and returns typed minimal results; raw response is one-time/envelope-encrypted/≤15m/no-backup; signed RP projection is mandatory and no generic egress/credential URL fetch exists; offline LOW accepts signed cached material ≤24h with trusted time ±5m, hard-rejects stale/unknown and performs zero network/telemetry calls; request signing/decryption uses typed mTLS `OPS-KEYS`; trust-all/self-signed profiles are test-only | `verifier-service` |
-| [SVC-RPREG](../components/svc-rpreg.md) | project Kotlin/Spring module; owns signed/versioned/cacheable two-RP projection with exact purpose/attribute-or-predicate policy and `NOT_APPLICABLE_SYNTHETIC`; separate access CA, registration certificate disabled; Python EU service is reference only | `registry-service` |
+| [SVC-VERIFIER](../components/svc-verifier.md) | fork на EUDI verifier endpoint; SYNTHETIC_E2E_V1 online SD-JWT VC path is `RP-SYN-EGOV-LOGIN`, while proximity mdoc `RP-SYN-AGE-CHECK` accepts only `age_over_18=true`; SYNTHETIC_FULL_V1 adds exact synthetic-browser-intermediary-v1 browser/DC-API, combined minimal PID+membership and named-intermediary branches with separate actor/request bindings and no intermediary persistence/outbox/retry; real RP/intermediary authority stays promotion-gated. In both profiles it owns raw remote response ingestion and returns typed minimal results; raw response is one-time/envelope-encrypted/≤15m/no-backup; signed RP projection is mandatory and no generic egress/credential URL fetch exists; offline LOW accepts signed cached material ≤24h with trusted time ±5m, hard-rejects stale/unknown and performs zero network/telemetry calls; request signing/decryption uses typed mTLS `OPS-KEYS`; trust-all/self-signed profiles are test-only | `verifier-service` |
+| [SVC-RPREG](../components/svc-rpreg.md) | project Kotlin/Spring module; SYNTHETIC_E2E_V1 owns the signed/versioned/cacheable two-RP projection; SYNTHETIC_FULL_V1 extends it only with DEC-022 membership RPs and DEC-030 synthetic browser/combined/named-intermediary/TS12 payment-RP records, exact actor/purpose/attribute-or-predicate policy and registrar lifecycle/MAKER-CHECKER approvals. SUSPENDED blocks admission in both profiles; `NOT_APPLICABLE_SYNTHETIC` remains a test marker without legal approval; separate access CA, registration certificate disabled; Python EU service is reference only | `registry-service` |
 | [SVC-PREG](../components/svc-preg.md) | FULL DEC-030 synthetic registrar/lifecycle/discovery/provider-status; SYNTHETIC_E2E_V1 retains only schema/no-route fixture | FULL isolated registry-service profile behind APP-OPERATOR/OPS-IAM with synthetic store/outbox; E2E no process/state; real national authority remains promotion-gated |
 | [SVC-CATALOG](../components/svc-catalog.md) | FULL DEC-022/DEC-030 common namespaced catalogue snapshots with exact JCS/digest release binding; SYNTHETIC_E2E_V1 retains only unsigned embedded PID/RP manifests and no-route fixtures | FULL registry-service and isolated catalog-source-worker use only internal fixtures/authenticated provider projection; E2E no runtime/cache; no new signer/CTR-036 or authoritative TS11 source in either synthetic profile |
 | [SVC-TRUST](../components/svc-trust.md) | active project-owned synthetic trust/time publisher, validator, archive and signed read projection; immediate content-change/≤15m heartbeat, durable single-writer due/chain recovery and exact one-use bootstrap signer terminal lifecycle; forked EUDI validator core + ETSI 1196x2; real Commission/national ingestion is promotion-only | active `assurance-service` trust profile; no active external-fetch process, image, credential or egress; isolated `trust-fetch-worker` exists only after promotion |
 | [SVC-STATUS](../components/svc-status.md) | active project Kotlin/Spring synthetic owner-publish/read service + mandatory JWT/CWT verifier; each 16,384-entry list reserves exact 4,096 fixed decoys, allocates only among 12,288 UNUSED via random CAS and rolls over exactly at 9,216 assignments. PID publisher immediately or at ≤15m heartbeat exposes both complete new-epoch format-list sets then CAS-advances exact signed `STATUS_PID_PAIR_SNAPSHOT`; exact URI/JWS digests bind membership and consumers atomically commit only a complete equal-epoch snapshot/list/trust/CRL candidate. PoA retirement durably binds profile/run/generation/ordered 30 refs and atomically commits 30 invalidations+outbox+exact response; binding/bytes may remain internally through confirmation+24h, but HTTP replay is allowed only strictly before teardown and at/after teardown returns fixed padded terminal-gone without mutation. Presentation/later generations remain blocked until confirmation. Producer key is `CURRENT`; verifier also permits time-valid/fresh `RETIRED_VALIDATION_ONLY`; external mirroring is promotion-only | active `registry-service` status profile with durable retirement journal; no active external-fetch process, image, credential or egress; isolated `status-fetch-worker` exists only after promotion |
-| [SVC-VAL](../components/svc-val.md) | Kotlin validation API + EUDI mdoc trust manager, Statium mandatory verifier, ETSI library and EU DSS; exact unsigned compiled/embedded validation policy is digest-bound by the signed release manifest; returns transient authenticated/request-bound `VALID`/`INVALID`/`INDETERMINATE`/`UNSUPPORTED` `CTR-011` reports for PID mdoc/SD-JWT VC, WIA, KA, trust/status, release evidence and active synthetic-signing PAdES Baseline B-B mechanics/`CTR-044` chain+CRL; no signed validation projection, report cache or policy signer; QES/qseal/timestamp/preservation unsupported; no caller URL fetch/default report storage; ≤15m encrypted/no-backup large-job input | `assurance-service` API + separately minimized isolated `validation-worker` image/profiles from the same Gradle workspace |
+| [SVC-VAL](../components/svc-val.md) | Kotlin validation API + EUDI mdoc trust manager, Statium mandatory verifier, ETSI library and EU DSS; exact unsigned compiled/embedded validation policy is digest-bound by the signed release manifest; returns transient authenticated/request-bound `VALID`/`INVALID`/`INDETERMINATE`/`UNSUPPORTED` `CTR-011` reports for PID mdoc/SD-JWT VC, WIA, KA, trust/status, release evidence and active synthetic-signing PAdES Baseline B-B mechanics/`CTR-044` chain+CRL; SYNTHETIC_FULL_V1 additionally validates type-separated synthetic generic/PSP/provider status and the exact Multipaz/Longfellow AgeAtLeast18V1 proof profile, with immutable startup circuit cache and unresolved holder/status yielding INDETERMINATE/NON_PRODUCTION, never business-RP success; no signed validation projection, report cache or policy signer; QES/qseal/timestamp/preservation unsupported; no caller URL fetch/default report storage; ≤15m encrypted/no-backup large-job input | `assurance-service` API + separately minimized isolated `validation-worker` image/profiles from the same Gradle workspace |
 | [SVC-TLOG](../components/svc-tlog.md) | Go service around Rekor v2 `rekor-tiles` POSIX/Tessera backend; active schema accepts only exact binary `release` manifest commitments. Every identity-adjacent type/call/queue/precomputation is absent by `DEC-008`; POSIX store is dedicated CephFS and admission/finalization journal is PostgreSQL | `transparency-log` active writer/read replicas with mandatory pre-promotion fencing |
 | [SVC-WIT](../components/svc-wit.md) | pinned OmniWitness commit provides C2SP consistency/cosigning and embedded SQLite current state; wrapper enforces 2-of-3 distinct key/tenant/process domains, checkpoint ≤15m, duplicate-domain rejection and hard block on missing quorum/stale key/inconsistency/split view without emergency bypass; archive/gossip/finding and incident handoff remain independently testable | `transparency-witness`; synthetic domains prove mechanism, real organisations remain promotion evidence |
 | [SVC-INCIDENT](../components/svc-incident.md) | Kotlin/Spring persisted state machine, rules, case/evidence references and outbox jobs | `operations-service` |
@@ -1756,11 +1756,11 @@ flowchart TB
 
 | External boundary | Project-side technology |
 |---|---|
-| [EXT-DEVICE](../integrations/ext-device.md) | Android API29+ hardware-backed Keystore, StrongBox when available, BiometricPrompt/NFC/BLE/QR and key-attestation chain; iOS17+ Keychain/Secure Enclave P-256/LocalAuthentication/CoreNFC with separate App Attest; identity-document-provider extension disabled; exact `SYNTHETIC_TEST` adapter follows `CTR-043`, carries no assurance and is never runtime fallback |
-| [EXT-DISTRIBUTION](../integrations/ext-distribution.md) | active Android exact synthetic-signed APK verified/installed/upgraded by `adb`; active iOS uses exact deterministic simulator `.app.tar` bytes safely verified/extracted before `simctl` plus exact development/ad-hoc `.ipa` bytes on the qualified physical-device runner. `synthetic-release-manifest-v1` at `.test` binds the exact 21-row/20-family artifact set and enforces minimum/blocked/compatible rollback, but is not a store/transport/self-update mechanism. Play/App Store/TestFlight tooling, accounts, signing and receipts remain production-promotion-only; Cosign/CTR-013 are project provenance, not platform signatures |
+| [EXT-DEVICE](../integrations/ext-device.md) | Android API29+ hardware-backed Keystore, StrongBox when available, BiometricPrompt/NFC/BLE/QR and key-attestation chain; iOS17+ Keychain/Secure Enclave P-256/LocalAuthentication/CoreNFC with separate App Attest; identity-document-provider extension disabled; exact `SYNTHETIC_TEST` adapter follows `CTR-043`, carries no assurance and is never runtime fallback; SYNTHETIC_FULL_V1 additionally accepts pinned SDK 37 x86_64 KVM emulator qualification/run-context input, with iOS core+web ceiling and no hardware/native-platform assurance |
+| [EXT-DISTRIBUTION](../integrations/ext-distribution.md) | SYNTHETIC_E2E_V1 Android exact synthetic-signed APK verified/installed/upgraded by `adb`; active iOS uses exact deterministic simulator `.app.tar` bytes safely verified/extracted before `simctl` plus exact development/ad-hoc `.ipa` bytes on the qualified physical-device runner. `synthetic-release-manifest-v1` at `.test` binds the exact 21-row/20-family artifact set and enforces minimum/blocked/compatible rollback, but is not a store/transport/self-update mechanism. SYNTHETIC_FULL_V1 uses Android SDK 37 x86_64 KVM emulator and iOS core+web rendering with its admitted artefact set; the E2E 21-row/native-iOS qualification tail is not a FULL UI/final prerequisite. Play/App Store/TestFlight tooling, accounts, signing and receipts remain production-promotion-only; Cosign/CTR-013 are project provenance, not platform signatures |
 | [EXT-IDPROOF](../integrations/ext-idproof.md) | active `synthetic-proofing-v1` deterministic adapter; future real provider technology is Kotlin OIDC/OAuth/JAR/JARM/mTLS with SAML only in provider-specific profile |
 | [EXT-AUTH-SOURCE](../integrations/ext-auth-source.md) | active `synthetic-registry-v1`; replaceable production Kotlin REST/SOAP/OOTS/TS11 connector with XML/JSON Schema and XMLDSig/JWS validation |
-| [EXT-RP](../integrations/ext-rp.md) | `RP-SYN-EGOV-LOGIN` uses online OpenID4VP/SD-JWT VC; `RP-SYN-AGE-CHECK` uses proximity ISO 18013-5 mdoc and only `age_over_18=true`; signed projection and separate synthetic access CA, no registration certificate |
+| [EXT-RP](../integrations/ext-rp.md) | SYNTHETIC_E2E_V1 `RP-SYN-EGOV-LOGIN` uses online OpenID4VP/SD-JWT VC; `RP-SYN-AGE-CHECK` uses proximity ISO 18013-5 mdoc and only `age_over_18=true`; signed projection and separate synthetic access CA, no registration certificate. SYNTHETIC_FULL_V1 adds synthetic-browser-intermediary-v1 browser/DC-API, minimal PID+membership combined and named-intermediary actors with exact separate request/origin/audience/nonce bindings and no intermediary persistence/outbox/retry; real actors remain promotion-gated |
 | [EXT-RP-ACCESS-CA](../integrations/ext-rp-access-ca.md) | Kotlin REST/EST/CMP/ACME adapter, X.509/OCSP/CRL via Bouncy Castle/EU DSS |
 | [EXT-RP-REGCERT-CA](../integrations/ext-rp-regcert-ca.md) | future-only: same protocol library, separate trust/credential/process profile; active profile has no adapter/client/credential/route |
 | [EXT-ATTEST-ISSUER](../integrations/ext-attest-issuer.md) | SYNTHETIC_E2E_V1 external issuer route is no-route. FULL DEC-030 reuses pinned OpenID4VCI for the internal synthetic ASPSP actor; DEC-022 generic membership remains internal CTR-026. Real external EAA/PuB-EAA/QEAA issuer trust/qualification is promotion-gated |
@@ -1778,11 +1778,11 @@ flowchart TB
 | [EXT-HSM-KMS](../integrations/ext-hsm-kms.md) | application consumers, wrappers and one-shot jobs use typed SPIFFE-mTLS `OPS-KEYS` operations with opaque key IDs. In active synthetic the domain broker is the sole general cryptographic direct SoftHSM2 PKCS#11 caller. Exact exceptions are pinned Nginx/OpenSSL3 read/sign only with the isolated single-key edge token for TLS 1.3 `CertificateVerify`, plus the separate manager initializer/OpenBao plugin accessing only `openbao-seal` for auto-unseal/wrapping; no other process receives module/slot/token/PIN/private handle. Active SPIRE uses the broker. Direct SPIRE CA PKCS#11, broader Nginx/provider profiles and KMIP/vendor API exist only inside the separately admitted production provider adapter |
 
 Slash-separated protocol names в adapter rows са bounded external contract
-families, не runtime options. За deployment се генерира и компилира само
+families, не runtime options. За external deployment се генерира и компилира само
 официално договореният exact profile/plugin; всички неизползвани clients,
 drivers, credentials и routes отсъстват от image/config/SBOM. Ако институцията
-не е определила профила, component-ът остава disabled — агентът не имплементира
-всички варианти превантивно.
+не е определила профила, real external route остава promotion-gated. `SYNTHETIC_E2E_V1` пази своите no-route boundaries; `SYNTHETIC_FULL_V1` активира само приетите synthetic matching/catalogue/provider/TS2/SCA/browser/intermediary routes с exact internal peers по `DEC-022`/`DEC-030`.
+Нито един synthetic profile не разрешава институционален default или превантивна имплементация на всички real external варианти.
 
 Тази 39+20 матрица е canonical implementation technology baseline, но първият
 активен cut е само `V1-A SYNTHETIC_SIGNING_ONLY`. Той не активира QES или own-QTSP
@@ -2099,7 +2099,7 @@ portfolio monitoring без платен feature dependency.
 | External institutions | official CA/QTSP/TS2/TS11/CIRAS/DPA/support/notification/payment transports and test tenants |
 | Certified custody | active SoftHSM catalogue/typed-broker operation path and separate OpenBao auto-unseal/wrapping control are fixed and carry no assurance; exact production HSM/QSCD model, certification, partitions, ceremonies, backup and continuity remain Q-25 only |
 | Operations | numeric SLOs, retention, PII telemetry allowlists, escalation and restore cadence |
-| Mobile distribution | active engineering is fixed at APK/`adb`, exact deterministic simulator `.app.tar` verification/safe extraction/`simctl`, exact qualified-runner development/ad-hoc physical `.ipa`, and a signed `.test` policy manifest binding the exact 21-row/20-family artifact set; store accounts, Play/App Store/TestFlight, broader production device matrix and production signing ceremonies remain promotion evidence |
+| Mobile distribution | SYNTHETIC_E2E_V1 engineering is fixed at APK/`adb`, exact deterministic simulator `.app.tar` verification/safe extraction/`simctl`, exact qualified-runner development/ad-hoc physical `.ipa`, and a signed `.test` policy manifest binding the exact 21-row/20-family artifact set; SYNTHETIC_FULL_V1 uses Android SDK 37 x86_64 KVM emulator qualification and iOS core+web rendering with no native/platform claim or E2E 21-row ceiling; store accounts, Play/App Store/TestFlight, broader production device matrix and production signing ceremonies remain promotion evidence |
 
 Ако approved RTO, scale или institutional contract докаже, че избраният stack
 не може да изпълни requirement, промяната се прави чрез ADR с benchmark,
@@ -2128,7 +2128,7 @@ Technology selection-ът в този документ е завършен за 
 canonical документ сам по себе си не разрешава production или
 compliance/qualified-service твърдение. Accepted `DEC-002`/`DEC-003`, explicit
 implementation campaign и applicable task DoR разрешават scaffold, contracts,
-testkit и production-shaped source code в `SYNTHETIC_E2E_V1`; per-slice locks са
+testkit и production-shaped source code в `SYNTHETIC_E2E_V1`, а `DEC-030` и scoped decisions — exact `SYNTHETIC_FULL_V1` delta; per-slice locks са
 build gate, не основание за ново product decision.
 
 ### 12.1 Контролиран change flow
