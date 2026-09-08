@@ -27,16 +27,16 @@ operations requirements и техните source labels.
 `SUP-001` treats `baseline/versions.lock` as immutable canonical
 product-family/source/protocol/profile input, not as a feature-task output.
 Every executable slice resolves exact versions/digests in its owner-local/native
-lock and binds the baseline digest. BGOW-001.44 generates the exact RFC 8785 JCS
+lock and binds the baseline digest. For `SYNTHETIC_E2E_V1`, BGOW-001.44 generates the exact RFC 8785 JCS
 `infra/platform/release/synthetic-e2e-v1-lock-index.json` from that baseline
 digest and the deterministic union of seven fixed owner locks, their seven
 indexed path-specific schemas, one common no-remote-ref component-manifest
-schema, all exact 29-active/9-inactive `COMPONENT.yaml` files, and every
+schema, all exact 29-active/9-inactive `SYNTHETIC_E2E_V1` `COMPONENT.yaml` files, and every
 recognized Git-tracked native lock under
 root-direct-only plus exact recursive machine-profile prefixes. Fixed owner
 locks, owner schemas, component schema and registry manifest paths take
 precedence in that order over native-name recognition; this is exactly 53 fixed
-rows plus the de-duplicated native set. BGOW-001.50 creates the
+rows plus the de-duplicated native set. FULL follows its explicit [component delta](../../baseline/test-profiles/synthetic-full-v1.yaml): 39 total / 35 active / 4 inactive, exact FULL profile/overlay manifests; an applicable inherited seven-owner index has 54 fixed rows, without becoming a FULL UI/final prerequisite. BGOW-001.50 creates the
 late accepted release-run-context owner lock; Android, iOS and final Trivy
 inputs bind the same run/bootstrap/context digest or reject.
 The accepted context primitives remain live through final RC and evidence-index

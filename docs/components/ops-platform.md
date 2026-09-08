@@ -134,12 +134,12 @@ Context/key/transport/reviewer-trust/controller primitives и
 accepted locks са immutable и остават live през `.45`; `.44` може да
 deploy/restart-ва exact
 candidate workloads, а teardown tests работят само в disposable clones.
-BGOW-001.44 генерира index-а без
+За `SYNTHETIC_E2E_V1` BGOW-001.44 генерира index-а без
 source-commit/self reference от immutable `baseline/versions.lock` digest и
 exact union-а на седемте profile-fixed owner locks, техните седем indexed
-schemas, common component schema, всичките exact 29-active/9-inactive
+schemas, common component schema, всичките exact 29-active/9-inactive `SYNTHETIC_E2E_V1`
 `COMPONENT.yaml` files и всички recognized Git-tracked native locks: 53 fixed
-rows плюс native set. Петте exact kinds са `OWNER_IMPLEMENTATION_LOCK`,
+rows плюс native set. FULL има 39 total / 35 active / 4 inactive с exact profile/overlay manifests по [delta profile](../../baseline/test-profiles/synthetic-full-v1.yaml); seven-owner index, когато е приложим, има 54 fixed rows, без да става UI/final prerequisite. Петте exact kinds са `OWNER_IMPLEMENTATION_LOCK`,
 `OWNER_LOCK_SCHEMA`, `COMPONENT_MANIFEST_SCHEMA`, `COMPONENT_MANIFEST` и
 `NATIVE_LOCK`, с precedence в този ред. Fixed owner locks са registry-only, не
 component native-lock rows. Index row-ът съдържа само normalized

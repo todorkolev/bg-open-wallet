@@ -15,9 +15,9 @@ The European Commission owns the Secure Electronic Notification System, API,
 web interface and published provider lists. Designated Member-State authorities
 own submitted national information and approval.
 
-This project boundary uses only the approved TS2 categories: WRP registrar,
-Wallet Provider/solution, PID Provider, RP Access-CA and PubEAA Provider after
-the 2025/1569 Article 5/Annex III gate. QTSP, QEAA and non-qualified EAA providers follow separate
+`SYNTHETIC_FULL_V1` dispatches exactly WRP registrar, Wallet Provider/solution,
+PID Provider and RP Access-CA records to the internal synthetic receiver.
+PubEAA is a negative route until its separate 2025/1569 Article 5/Annex III real-actor promotion gate is satisfied. QTSP, QEAA and non-qualified EAA providers follow separate
 trusted-list/supervision routes and are out of this integration.
 
 ## Onboarding

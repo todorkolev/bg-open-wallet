@@ -21,8 +21,8 @@
 >
 > **Snapshot:** 22.07.2026 г.
 >
-> **Предмет:** един конкретен OSS product stack за всички 38 project-owned
-> компонента, project-side технологията за 20 external boundaries и
+> **Предмет:** един конкретен OSS product stack за 38 project-owned компонента в `SYNTHETIC_E2E_V1` и 39 в `SYNTHETIC_FULL_V1`,
+> project-side технологията за 20 external boundaries и
 > development/assurance средата с изрично описана non-OSS AI-tool exception
 >
 > **Активен release scope:** първата активна версия е само `V1-A SYNTHETIC_SIGNING_ONLY`.
@@ -318,21 +318,21 @@ synthetic slice. Missing, placeholder или mismatched applicable local lock е
 per-slice DoR/build/admission failure.
 
 Release-grade completeness is machine-derived, not self-declared. Exact
-machine profile-ът фиксира седем owner-lock path-а с отделни producer и
+`SYNTHETIC_E2E_V1` machine profile-ът фиксира седем owner-lock path-а с отделни producer и
 release-acceptance задачи и седем Git-tracked path-specific JSON Schema файла.
 Schema файловете са самостоятелни `OWNER_LOCK_SCHEMA` редове в индекса; така
 remote verifier-ът не трябва да гадае path-specific полета или да има checkout.
-Registry-то съдържа exact 38 `{component_id,path,activation}` реда: 29 active и
-9 inactive. Всеки registry path има точно един tracked regular
+`SYNTHETIC_E2E_V1` registry-то съдържа exact 38 `{component_id,path,activation}` реда: 29 active и
+9 inactive. `SYNTHETIC_FULL_V1` има 39 total / 35 active / 4 inactive по explicit delta в [FULL machine profile](../../baseline/test-profiles/synthetic-full-v1.yaml). Всеки избран registry path има точно един tracked regular
 `COMPONENT.yaml`, записан като RFC 8785 JCS JSON/YAML-1.2-JSON-subset с точно
-петте machine fields и валидиран от
+петте machine fields и валидиран за exact selected profile/overlay от
 `packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json`.
 Common schema-ът няма remote refs/extra fields и е отделен
-`COMPONENT_MANIFEST_SCHEMA` index row; всичките 38 active и inactive files са
-`COMPONENT_MANIFEST` rows. Active manifest-ът има exact
+`COMPONENT_MANIFEST_SCHEMA` index row; в `SYNTHETIC_E2E_V1` всичките 38 active и inactive files са
+`COMPONENT_MANIFEST` rows. В FULL exact set-ът е 39 manifests; active manifest-ът има `profile_id=synthetic-full-v1`, `execution_overlays=[SYNTHETIC_FULL_V1]` и поне един native lock. В E2E active manifest-ът има `profile_id=onboarding-synthetic-v1`, exact
 `execution_overlays=[SYNTHETIC_E2E_V1]` и поне един normalized
 `implementation_locks` native-lock ред, а inactive manifest-ът има празни
-overlay/lock списъци. Missing, unknown, duplicate или self-activated inactive
+overlay/lock списъци и profile ID на избрания build. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. Missing, unknown, duplicate, mixed-profile или self-activated inactive
 component fail-ва closed.
 
 B10 сканира само root direct children и изрично изброените recursive
@@ -341,8 +341,8 @@ Git-index prefixes за recognized package-manager/custom lock имена.
 изключени, а седемте fixed owner paths винаги се класифицират само като
 `OWNER_IMPLEMENTATION_LOCK`, дори basename-ът им да прилича на native lock.
 Final set-ът е exact union на седем owner locks, седем owner schemas, common
-component schema, всичките 38 component declarations и recognized native
-locks: точно 53 fixed rows плюс de-duplicated native set. Classification
+component schema, всичките 38 `SYNTHETIC_E2E_V1` component declarations и recognized native
+locks: точно 53 fixed rows плюс de-duplicated native set. Ако inherited seven-owner-lock index е приложим към FULL, неговите 39 manifests дават 54 fixed rows; това не връща E2E release tail като FULL UI/final prerequisite. Classification
 precedence е owner lock → owner schema → component schema → registry manifest →
 native lock. Всеки path е normalized
 repository-relative UTF-8, tracked regular file и се среща веднъж с един kind;
@@ -1643,7 +1643,7 @@ mTLS access се одитира без profile/device bytes и retention control
 180-дневния actual-workforce mapping зад unlinkable public Apple trust-review
 approval references.
 
-## 6. Матрица на 38-те project-owned компонента
+## 6. Матрица на project-owned компонентите — 38 в SYNTHETIC_E2E_V1, 39 в SYNTHETIC_FULL_V1
 
 Всички редове са `SELECTED` в рамките на този canonical technology baseline.
 Release profile може да остави capability disabled, но не избира втора
@@ -1692,10 +1692,10 @@ codebases.
 
 ```mermaid
 flowchart TB
-    C["38 logical components"] --> M["Active: 3 native mobile families\n4 distribution artifact rows"]
-    C --> K["Active: 12 Kotlin OCI images"]
-    C --> G["Active: 2 Go OCI images"]
-    C -. future target only .-> F["3 external-source workers\ncatalog / trust / status"]
+    C["SYNTHETIC_E2E_V1: 38 total / 29 active / 9 inactive\nSYNTHETIC_FULL_V1: 39 total / 35 active / 4 inactive"] --> M["E2E: 3 native mobile families\n4 distribution artifact rows"]
+    C --> K["E2E: 12 Kotlin OCI images"]
+    C --> G["E2E: 2 Go OCI images"]
+    C -. real external-source promotion only .-> F["3 external-source workers\ncatalog / trust / status"]
     K --> A["active adapter-worker image\nactive profiles only"]
     C --> X["3 platform extensions\nABCA + Keycloak signer + SPIRE KeyManager"]
 ```
@@ -2177,8 +2177,8 @@ The FULL Android lane uses pinned SDK 37 x86_64 KVM emulator qualification;
 iOS delivery is core plus web rendering without platform claim. Source
 versions in versions.lock do not replace native owner locks or binary digests
 required before the first dependent hermetic build. The existing Run 1
-COMPONENT.yaml and 38-manifest/29-active/9-inactive literals are historical
-implementation inputs; first Run 2 tasks must materialise FULL registries.
+`COMPONENT.yaml` and 38-manifest/29-active/9-inactive literals describe `SYNTHETIC_E2E_V1` historical
+implementation inputs; first Run 2 tasks materialise the explicit FULL delta: 39 total / 35 active / 4 inactive, FULL manifest profile/overlay bindings and schema/registry equality, without editing the parent profile.
 
 `AgeAtLeast18V1` ползва само Multipaz `multipaz-longfellow` 0.100.0
 Android/JVM adapters върху Longfellow v0.9/circuits v7; iOS wrapper v0.15.0

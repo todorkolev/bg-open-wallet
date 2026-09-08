@@ -49,10 +49,10 @@ flowchart LR
    разрешени owner-local implementation artefacts. `versions.lock` остава
    immutable input за campaign candidates; global built-artefact
    `PENDING_IMPLEMENTATION_LOCKS` не заменя и не обезсилва проверен task-local
-   lock. Release closure-ът се изчислява детерминистично от седемте фиксирани
+   lock. `SYNTHETIC_E2E_V1` release closure-ът се изчислява детерминистично от седемте фиксирани
    owner-lock paths и техните indexed schemas, един common component-manifest
-   schema, всичките exact 29-active/9-inactive `COMPONENT.yaml` files и
-   разпознатите Git-tracked native locks: 53 fixed rows плюс native set. Late
+   schema, всичките exact 29-active/9-inactive `SYNTHETIC_E2E_V1` `COMPONENT.yaml` files и
+   разпознатите Git-tracked native locks: 53 fixed rows плюс native set. FULL има 39 total / 35 active / 4 inactive по [delta profile](test-profiles/synthetic-full-v1.yaml), exact FULL profile/overlay manifests и 54 fixed rows само ако inherited seven-owner index е приложим; E2E tail не става FULL UI/final prerequisite. Late
    `BGOW-001.50` release-run-context lock bind-ва Android/iOS/Trivy към един
    bootstrap/run. Trivy използва exact acyclic preactivation projection и
    per-row fresh official-source feed closure; mobile locks са immutable inputs,

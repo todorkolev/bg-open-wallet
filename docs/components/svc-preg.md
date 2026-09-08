@@ -29,10 +29,10 @@ The rows below admit SYNTHETIC_FULL_V1 generated records under DEC-030; only rea
   status, certificates, catalogue schemas or supervisory decisions.
 - **Invariant:** SYNTHETIC_E2E_V1 invocation rejects before call/state; in FULL and any real promotion a local provider record is never presented as an EU trust-list,
   qualification or certification verdict.
-- **TS2 projection invariant:** only the approved WRP-registrar, Wallet
-  Provider/solution, PID Provider, RP Access-CA and gated PubEAA categories can
-  enter `CTR-030`; QTSP, QEAA and non-qualified-EAA records, even if present in
-  a broader national registry, use separate trust/supervision routes.
+- **TS2 projection invariant:** `SYNTHETIC_FULL_V1` dispatches exactly WRP registrar, Wallet
+  Provider/solution, PID Provider and RP Access-CA records through `CTR-030` to the internal synthetic receiver.
+  PubEAA is a negative route until its separate 2025/1569 Article 5/Annex III real-actor promotion gate is satisfied.
+  QTSP, QEAA and non-qualified-EAA records, even in a broader registry, use separate trust/supervision routes and never enter `CTR-030`.
 
 ```mermaid
 flowchart LR
@@ -121,7 +121,7 @@ ELM-SVC-PREG-001 through `CTR-040` under OPS-IAM REGISTRAR scope and separate
 MAKER/CHECKER approvals. The registry owns synthetic provider lifecycle,
 not RP registration, catalogue schema, qualification or Commission approval.
 Allowed TS2 types are WRP registrar, Wallet Provider/solution, PID Provider
-and RP Access-CA; PubEAA remains behind its separate legal/actor gate.
+and RP Access-CA; PubEAA is a negative route until its separate 2025/1569 Article 5/Annex III real-actor promotion gate is satisfied.
 QTSP/QEAA/non-qualified EAA records can be namespaced registry records for
 local discovery but never enter the TS2 route.
 

@@ -19,7 +19,7 @@ logic, runtime data, mutable environment configuration or provider secrets.
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-PKG-CONTRACTS-001` | approved interface change | versioned OpenAPI 3.1, AsyncAPI or JSON Schema source is published FULL DEC-030: versioned proof-profile definition/state/deployment, request/response and coarse-error contracts plus native wire/transcript vectors; no proprietary TS10 field. | `GOV-003`, `SRV-015` | `ACC-041` |
+| `CAP-PKG-CONTRACTS-001` | approved interface change | versioned OpenAPI 3.1, AsyncAPI or JSON Schema source is published. FULL DEC-030: versioned proof-profile definition/state/deployment, request/response and coarse-error contracts plus native wire/transcript vectors; no proprietary TS10 field. | `GOV-003`, `SRV-015` | `ACC-041` |
 | `CAP-PKG-CONTRACTS-002` | cross-component error, event or evidence-reference need | one canonical envelope/model is available to every consumer | `SRV-015` | `ACC-041` |
 | `CAP-PKG-CONTRACTS-003` | approved schema release | deterministic generator metadata produces equivalent typed models | `SRV-015` | `ACC-041` |
 | `CAP-PKG-CONTRACTS-004` | compatible, deprecated or breaking change | compatibility class, changelog and deprecation window are explicit | `GOV-003`, `SRV-015` | `ACC-041` |

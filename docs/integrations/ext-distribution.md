@@ -115,13 +115,13 @@ active profile has no Play Store, App Store or TestFlight dependency or claim.
   live through `.45` and `.46`; `.44` may deploy candidate workloads, but its
   teardown suite uses disposable clones. `.50` fixes automatic exact-horizon
   teardown and `.47` owns isolated post-teardown observation/final review with
-  no runtime signing. BGOW-001.44 then deterministically aggregates the
+  no runtime signing. For `SYNTHETIC_E2E_V1`, BGOW-001.44 then deterministically aggregates the
   immutable `baseline/versions.lock` digest and the exact union of seven fixed
   owner locks, their seven path-specific schemas, one common component-manifest
-  schema, all exact 29-active/9-inactive `COMPONENT.yaml` files and every
+  schema, all exact 29-active/9-inactive `SYNTHETIC_E2E_V1` `COMPONENT.yaml` files and every
   recognized Git-tracked native lock into
   `infra/platform/release/synthetic-e2e-v1-lock-index.json`; the index excludes
-  itself, has 53 fixed rows before native de-duplication, exactly five
+  itself, has 53 fixed rows before native de-duplication. FULL uses the [component delta](../../baseline/test-profiles/synthetic-full-v1.yaml): 39 total / 35 active / 4 inactive and FULL profile/overlay manifests, with 54 fixed rows only when this inherited seven-owner index applies; it is no FULL UI/final prerequisite. Both use exactly five
   classification kinds and unique UTF-8 path ordering with exact
   `path`,`sha256`,`lock_kind` rows. The Trivy lock exact pending/accepted state
   machine preserves every

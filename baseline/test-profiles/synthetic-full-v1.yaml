@@ -189,3 +189,125 @@ execution_contract_delta:
       verifier_seconds_maximum: 5
       verifier_memory_bytes_maximum: 536870912
     required_before_feature_build: EXACT_NATIVE_WIRE_TRANSCRIPT_CIRCUIT_AND_BUILD_DIGEST_VECTORS
+
+# Exact FULL component closure; the parent registry and accepted decisions stay immutable.
+component_registry_delta:
+  parent_profile: baseline/test-profiles/onboarding-synthetic-v1.yaml
+  parent_registry_key: distribution.implementation_lock_closure.component_manifest_registry
+  merge_rule: INHERIT_BY_COMPONENT_ID_APPLY_ONLY_LISTED_ACTIVATION_OVERRIDES_AND_ADDITIONS
+  parent_cardinality:
+    total: 38
+    active: 29
+    inactive: 9
+  activation_overrides:
+    - component_id: ADP-MATCH
+      path: adapters/identity-matching/COMPONENT.yaml
+      activation: ACTIVE
+    - component_id: ADP-PROVIDER-NOTIF
+      path: adapters/provider-notifications/COMPONENT.yaml
+      activation: ACTIVE
+    - component_id: ADP-SCA
+      path: adapters/payment-sca/COMPONENT.yaml
+      activation: ACTIVE
+    - component_id: SVC-CATALOG
+      path: services/catalogue/COMPONENT.yaml
+      activation: ACTIVE
+    - component_id: SVC-PREG
+      path: services/provider-registry/COMPONENT.yaml
+      activation: ACTIVE
+  added_components:
+    - component_id: APP-OPERATOR
+      path: apps/operator-portal/COMPONENT.yaml
+      activation: ACTIVE
+  unchanged_component_ids_paths_and_activations: INHERITED_WITHOUT_RENAME_REMOVAL_OR_IMPLICIT_ENABLEMENT
+  effective_cardinality:
+    total: 39
+    active: 35
+    inactive: 4
+  effective_activation:
+    ACTIVE:
+      - ADP-IDPROOF
+      - ADP-INCIDENT-NOTIF
+      - ADP-MATCH
+      - ADP-PROVIDER-NOTIF
+      - ADP-REG
+      - ADP-RP-ACCESS-CA
+      - ADP-SCA
+      - ADP-SUPPORT
+      - APP-AND
+      - APP-IOS
+      - APP-OPERATOR
+      - APP-SELFCARE
+      - APP-VERIFIER
+      - OPS-EVIDENCE
+      - OPS-IAM
+      - OPS-KEYS
+      - OPS-OBS
+      - OPS-PLATFORM
+      - PKG-CONTRACTS
+      - PKG-POLICY
+      - PKG-RP-SDK
+      - PKG-TESTKIT
+      - SVC-ATTEST
+      - SVC-CATALOG
+      - SVC-INCIDENT
+      - SVC-PID
+      - SVC-PREG
+      - SVC-RPREG
+      - SVC-STATUS
+      - SVC-TLOG
+      - SVC-TRUST
+      - SVC-VAL
+      - SVC-VERIFIER
+      - SVC-WIT
+      - SVC-WP
+    INACTIVE:
+      - ADP-NOTIF
+      - ADP-QTSP
+      - ADP-RP-REGCERT-CA
+      - SVC-WUS
+  manifest_rules:
+    selection: ONE_BUILD_AND_DEPLOYMENT_SELECTED_PROFILE_FOR_THE_COMPLETE_MANIFEST_SET
+    component_manifest_profile_id: synthetic-full-v1
+    component_manifest_active_execution_overlays:
+      - SYNTHETIC_FULL_V1
+    component_manifest_inactive_execution_overlays: []
+    component_manifest_inactive_implementation_locks: []
+    component_manifest_active_native_lock_rows_minimum: 1
+    component_manifest_exact_fields:
+      - schema_version
+      - component_id
+      - profile_id
+      - execution_overlays
+      - implementation_locks
+    component_manifest_schema_path: packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json
+    component_manifest_schema_delta: SAME_FIVE_FIELD_CLOSED_SCHEMA_WITH_SELECTED_PROFILE_AND_EXACT_OVERLAY_CONSTRAINTS
+    component_manifest_set_equality: EXACTLY_ONE_TRACKED_REGULAR_RFC8785_MANIFEST_AT_EACH_OF_THE_39_EFFECTIVE_REGISTRY_PATHS_NO_UNKNOWN_MISSING_DUPLICATE_OR_MIXED_PROFILE_MANIFEST
+    component_manifest_activation_source: EFFECTIVE_REGISTRY_ONLY_NOT_A_SELF_DECLARED_MANIFEST_FIELD
+    other_serialization_path_schema_native_lock_order_and_discovery_rules: INHERITED_UNCHANGED
+    parent_manifest_profile_and_overlay_rules: APPLY_ONLY_TO_SYNTHETIC_E2E_V1_SELECTED_MANIFEST_SETS
+  when_inherited_seven_owner_lock_index_applies:
+    required_lock_set: EXACT_UNION_OF_SEVEN_OWNER_LOCKS_THEIR_SEVEN_SCHEMAS_ONE_COMPONENT_SCHEMA_ALL_39_EFFECTIVE_COMPONENT_MANIFESTS_AND_RECOGNIZED_TRACKED_NATIVE_LOCKS
+    required_fixed_index_row_count_before_native_lock_deduplication: 54
+    required_fixed_index_row_formula: SEVEN_OWNER_IMPLEMENTATION_LOCKS_PLUS_SEVEN_OWNER_LOCK_SCHEMAS_PLUS_ONE_COMPONENT_MANIFEST_SCHEMA_PLUS_THIRTY_NINE_COMPONENT_MANIFESTS
+    acceptance_scope: DOES_NOT_REINTRODUCE_PARENT_RELEASE_TAIL_QUALIFICATION_OR_EVIDENCE_INDEX_AS_FULL_UI_OR_FINAL_PREREQUISITE
+  inactive_boundary_reasons:
+    ADP-NOTIF: DEC_030_MAILBOX_RECEIVER_AND_VIEWER_ARE_PKG_TESTKIT_ELEMENTS_NOT_A_PROVIDER_ADAPTER
+    SVC-WUS: DEC_013_INDEPENDENT_UNITS_USE_SVC_WP_INVENTORY_WITHOUT_WUS
+    ADP-QTSP: DEC_030_DEFERS_J_25_AND_J_26_REAL_QUALIFIED_SERVICES_REMAIN_GATED
+    ADP-RP-REGCERT-CA: RP_REGISTRATION_CERTIFICATE_BRANCH_REMAINS_UNSELECTED
+
+provider_notification_delta:
+  execution_overlay: SYNTHETIC_FULL_V1
+  receiver: PKG_TESTKIT_INTERNAL_SYNTHETIC_TS2_RECEIVER
+  category_labels: LOGICAL_CATEGORIES_USE_EXACT_PINNED_TS2_SCHEMA_WIRE_VALUES
+  allowed_categories:
+    - WRP registrar
+    - Wallet Provider/solution
+    - PID Provider
+    - RP Access-CA
+  positive_category_count: 4
+  pubeaa: NEGATIVE_ROUTE_UNTIL_SEPARATE_2025_1569_ARTICLE_5_ANNEX_III_REAL_ACTOR_PROMOTION_GATE
+  other_rejected_categories: [QTSP, QEAA, NON_QUALIFIED_EAA]
+  tests: POSITIVE_DISPATCH_FOR_EACH_OF_FOUR_CATEGORIES_AND_PUBEAA_REJECTION_BEFORE_SUBMISSION
+  official_dispatch_publication_or_qualification_claim: PROHIBITED

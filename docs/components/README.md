@@ -293,3 +293,26 @@ decomposition или решение за приложимия profile и не е
 implementation по предположение. `OPEN — PROMOTION ONLY` означава, че active
 synthetic branch има отделно exact решение или е executable-disabled, а
 отвореният въпрос се активира едва при promotion.
+
+## Component closure по execution overlay
+
+`SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive.
+`APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive.
+Точният machine delta е в [FULL profile](../../baseline/test-profiles/synthetic-full-v1.yaml),
+върху parent `distribution.implementation_lock_closure.component_manifest_registry`.
+Всички други component IDs, paths и activation states се наследяват.
+`DEC-013` държи independent-unit inventory в `SVC-WP`, без `SVC-WUS`;
+`DEC-030` mailbox receiver/viewer са `PKG-TESTKIT` elements, без `ADP-NOTIF` deployment.
+
+FULL изисква точно 39 regular tracked `COMPONENT.yaml` files, по един на
+effective registry path, със същите пет closed schema fields и exact JCS bytes.
+Всички имат `profile_id=synthetic-full-v1`; 35 active имат точно
+`execution_overlays=[SYNTHETIC_FULL_V1]` и поне един native lock, а 4 inactive
+имат празни overlay/lock списъци. Mixed-profile/unknown/missing/duplicate
+manifest или activation drift се отказва; няма implicit runtime activation.
+E2E запазва `profile_id=onboarding-synthetic-v1`, `[SYNTHETIC_E2E_V1]` за
+29 active и празни overlay/lock списъци за 9 inactive. Ако inherited
+seven-owner-lock index е приложим, FULL има 54 fixed rows (7 + 7 + 1 + 39),
+вместо E2E 53 (7 + 7 + 1 + 38); това не връща E2E release tail като
+FULL UI/final prerequisite. Първите Run 2 implementation задачи materialise-ват
+registry/schema/manifests; канонната delta не променя code-side registries.

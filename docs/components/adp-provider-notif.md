@@ -26,17 +26,17 @@ trust-list operation.
 
 | Capability ID | Observable result | Controlled coverage |
 |---|---|---|
-| `CAP-ADP-PROVIDER-NOTIF-001` | E2E scope validates only the future TS2 schema/model; no package is submitted.; FULL: build exact pinned TS2 synthetic packages for the admitted actor allowlist | `SRV-024`, `ACC-052` |
-| `CAP-ADP-PROVIDER-NOTIF-002` | Real-authority promotion authorised CRUD preserves ETag concurrency; E2E invocation rejects before call/state.; FULL: submit only to synthetic TS2 receiver with ETag/idempotency checks | `SRV-024`, `ACC-052` |
-| `CAP-ADP-PROVIDER-NOTIF-003` | Real-authority promotion approval/submission/receipt/publication remain separate; E2E creates none of these states.; FULL: separate local approval, submission, receiver acceptance and simulated publication | `SRV-024`, `ACC-052` |
-| `CAP-ADP-PROVIDER-NOTIF-004` | Real-authority promotion rollover/lifecycle preserves history; no E2E key/certificate/provider state exists.; FULL: versioned synthetic rollover/lifecycle history without real certificate/qualification claim | `SRV-024`, `ACC-052` |
-| `CAP-ADP-PROVIDER-NOTIF-005` | Real-authority promotion submitted/published drift reconciliation never overwrites newer TS2 state; no E2E reconciliation runs.; FULL: reconcile receiver versions without overwriting newer state | `SRV-024`, `ACC-052` |
+| `CAP-ADP-PROVIDER-NOTIF-001` | E2E scope validates only the future TS2 schema/model; no package is submitted. FULL: build exact pinned TS2 synthetic packages for the admitted actor allowlist | `SRV-024`, `ACC-052` |
+| `CAP-ADP-PROVIDER-NOTIF-002` | Real-authority promotion authorised CRUD preserves ETag concurrency; E2E invocation rejects before call/state. FULL: submit only to synthetic TS2 receiver with ETag/idempotency checks | `SRV-024`, `ACC-052` |
+| `CAP-ADP-PROVIDER-NOTIF-003` | Real-authority promotion approval/submission/receipt/publication remain separate; E2E creates none of these states. FULL: separate local approval, submission, receiver acceptance and simulated publication | `SRV-024`, `ACC-052` |
+| `CAP-ADP-PROVIDER-NOTIF-004` | Real-authority promotion rollover/lifecycle preserves history; no E2E key/certificate/provider state exists. FULL: versioned synthetic rollover/lifecycle history without real certificate/qualification claim | `SRV-024`, `ACC-052` |
+| `CAP-ADP-PROVIDER-NOTIF-005` | Real-authority promotion submitted/published drift reconciliation never overwrites newer TS2 state; no E2E reconciliation runs. FULL: reconcile receiver versions without overwriting newer state | `SRV-024`, `ACC-052` |
 
 | Element ID | Element | Responsibility |
 |---|---|---|
-| `ELM-ADP-PROVIDER-NOTIF-001` | FULL synthetic TS2 package builder | Absent in E2E; after real-authority promotion produces exact-schema records/manifests.; FULL: active synthetic package builder |
-| `ELM-ADP-PROVIDER-NOTIF-002` | FULL synthetic approval/submission client | Absent in E2E; after real-authority promotion enforces authority, four-eyes, ETag and idempotency.; FULL: active four-eyes client to synthetic receiver only |
-| `ELM-ADP-PROVIDER-NOTIF-003` | FULL synthetic reconciliation read model | Absent in E2E; after real-authority promotion tracks local/submitted/accepted/published versions.; FULL: isolated receiver-state reconciliation view |
+| `ELM-ADP-PROVIDER-NOTIF-001` | FULL synthetic TS2 package builder | Absent in E2E; after real-authority promotion produces exact-schema records/manifests. FULL: active synthetic package builder |
+| `ELM-ADP-PROVIDER-NOTIF-002` | FULL synthetic approval/submission client | Absent in E2E; after real-authority promotion enforces authority, four-eyes, ETag and idempotency. FULL: active four-eyes client to synthetic receiver only |
+| `ELM-ADP-PROVIDER-NOTIF-003` | FULL synthetic reconciliation read model | Absent in E2E; after real-authority promotion tracks local/submitted/accepted/published versions. FULL: isolated receiver-state reconciliation view |
 
 ## Interfaces and dependencies
 
@@ -45,9 +45,9 @@ trust-list operation.
 | `CTR-030` | FULL `SVC-PREG ↔ ADP-PROVIDER-NOTIF ↔ PKG-TESTKIT synthetic TS2 receiver`; SYNTHETIC_E2E_V1 disabled; real EXT-TS2 only after promotion | `001`–`005` | E2E rejects before call/queue/state. FULL uses exact schema/allowlist/ETag/idempotency with separate submitted/accepted/simulated-publication outcomes; receiver failure cannot approve a provider or imply official dispatch. |
 | `CTR-035`, `CTR-038` | FULL `OPS-IAM`, `OPS-EVIDENCE`; SYNTHETIC_E2E_V1 provider-workflow route absent | `002`–`005` | FULL missing REGISTRAR scope, distinct MAKER/CHECKER approval, source-version binding or evidence blocks mutation; real notifying authority remains promotion-gated. |
 
-Inputs may cover only the approved TS2 allowlist: WRP registrar, Wallet
-Provider/solution, PID Provider, RP Access-CA and PubEAA Provider after the
-2025/1569 Article 5/Annex III gate. QTSP, QEAA and non-qualified EAA trust-list/supervision routes
+`SYNTHETIC_FULL_V1` dispatches exactly WRP registrar, Wallet Provider/solution,
+PID Provider and RP Access-CA records to the internal synthetic receiver.
+PubEAA is a negative route until its separate 2025/1569 Article 5/Annex III real-actor promotion gate is satisfied. QTSP, QEAA and non-qualified EAA trust-list/supervision routes
 are rejected here and remain separate `SVC-TRUST`/authority responsibilities.
 
 ## State, data and trust
@@ -72,9 +72,9 @@ to ordinary application workloads.
 
 ## Verification and traceability
 
-E2E tests validate schemas/models and prove no process/image/endpoint/TS2
-credential/egress/queue/state plus immediate no-route rejection. FULL synthetic tests cover every allowlisted provider subtype plus explicit rejection of
-QTSP/QEAA/non-qualified-EAA routes, validation failures, ETag races, rollover,
+`SYNTHETIC_E2E_V1` tests validate schemas/models and prove no process/image/endpoint/TS2
+credential/egress/queue/state plus immediate no-route rejection. FULL positive tests dispatch each of exactly four categories: WRP registrar, Wallet Provider/solution, PID Provider and RP Access-CA. Negative tests reject PubEAA before submission until its separate Article 5/Annex III real-actor promotion gate is satisfied. Additional tests cover
+QTSP/QEAA/non-qualified-EAA route rejection, validation failures, ETag races, rollover,
 rejection, outage, reconciliation and separation from incident flows.
 
 Primary coverage: `SRV-024`, `ACC-052`, `J-18` and `CTR-030`.
@@ -102,7 +102,7 @@ a publication claim. The exact TS2 snapshot, request/schema/digest, receiver
 identity and .test endpoint are pinned before its first hermetic build.
 
 The admitted types are WRP registrar, Wallet Provider/solution, PID Provider
-and RP Access-CA. PubEAA, QTSP, QEAA and non-qualified-EAA notification
+and RP Access-CA. PubEAA is a negative route until its separate 2025/1569 Article 5/Annex III real-actor promotion gate is satisfied. QTSP, QEAA and non-qualified-EAA notification
 routes remain rejected; local discovery of a non-qualified demo issuer is
 separate. APP-OPERATOR/SVC-PREG supply approval and source record/version; the
 adapter cannot approve a provider or invent missing authority. ETag conflict,

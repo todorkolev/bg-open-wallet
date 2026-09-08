@@ -357,13 +357,13 @@ Retention and payload prohibitions remain canonical in
 
 ## Required component deployment specification
 
-Machine profile-ът фиксира exact 38 component ID/path/activation rows. Всеки
-path има exactly one tracked regular `COMPONENT.yaml`: 29 active manifest-а
+`SYNTHETIC_E2E_V1` machine profile-ът фиксира exact 38 component ID/path/activation rows; `SYNTHETIC_FULL_V1` delta-ът фиксира 39 total / 35 active / 4 inactive. Всеки
+избран path има exactly one tracked regular `COMPONENT.yaml`: в `SYNTHETIC_E2E_V1` 29 active manifest-а
 декларират exact `SYNTHETIC_E2E_V1` overlay и поне един native lock, а 9
-inactive manifest-а имат празни overlay/lock списъци и не създават executable
-unit. Всеки файл е exact RFC 8785 JCS JSON в YAML 1.2 JSON subset и се валидира
-от общия tracked Draft 2020-12 schema; schema + всичките 38 manifest-а са
-release-index rows. Unknown/missing/duplicate/non-JCS manifest, schema или
+inactive manifest-а имат празни overlay/lock списъци и не създават executable unit. В FULL всичките 39 manifests имат `profile_id=synthetic-full-v1`: 35 active с exact `[SYNTHETIC_FULL_V1]` и поне един native lock, 4 inactive с празни overlay/lock списъци.
+Всеки файл е exact RFC 8785 JCS JSON в YAML 1.2 JSON subset и се валидира
+от общия tracked Draft 2020-12 schema; schema + всичките 38 `SYNTHETIC_E2E_V1` manifest-а са
+release-index rows. FULL компонентният набор е 39 по [delta profile](../../baseline/test-profiles/synthetic-full-v1.yaml), независимо от UI/final evidence-index exemption. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. Unknown/missing/duplicate/non-JCS/mixed-profile manifest, schema или
 activation drift reject-ва. Всеки active component repository dossier и
 deployment profile декларира:
 
