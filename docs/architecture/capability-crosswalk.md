@@ -367,6 +367,7 @@ capabilities whose mapping cell contains the system capability.
 | [CAP-PKG-TESTKIT-003](../components/pkg-testkit.md) | [CAP-018](capabilities.md#cap-018), [CAP-053](capabilities.md#cap-053), [CAP-055](capabilities.md#cap-055) |
 | [CAP-PKG-TESTKIT-004](../components/pkg-testkit.md) | [CAP-051](capabilities.md#cap-051), [CAP-055](capabilities.md#cap-055) |
 | [CAP-PKG-TESTKIT-005](../components/pkg-testkit.md) | [CAP-045](capabilities.md#cap-045), [CAP-049](capabilities.md#cap-049), [CAP-055](capabilities.md#cap-055), [CAP-057](capabilities.md#cap-057) |
+| [CAP-PKG-TESTKIT-006](../components/pkg-testkit.md) | [CAP-003](capabilities.md#cap-003), [CAP-044](capabilities.md#cap-044), [CAP-054](capabilities.md#cap-054) |
 
 ### Core and ecosystem services
 
@@ -533,8 +534,6 @@ adding a second privacy `CAP-*` to escape an existing negative gate is forbidden
 | [CAP-APP-OPERATOR-003](../components/app-operator.md) | [CAP-020](capabilities.md#cap-020), [CAP-054](capabilities.md#cap-054) |
 | [CAP-APP-OPERATOR-004](../components/app-operator.md) | [CAP-039](capabilities.md#cap-039), [CAP-040](capabilities.md#cap-040), [CAP-054](capabilities.md#cap-054) |
 | [CAP-APP-OPERATOR-005](../components/app-operator.md) | [CAP-047](capabilities.md#cap-047), [CAP-054](capabilities.md#cap-054) |
-
-| [CAP-PKG-TESTKIT-006](../components/pkg-testkit.md) | [CAP-003](capabilities.md#cap-003), [CAP-044](capabilities.md#cap-044), [CAP-054](capabilities.md#cap-054) |
 
 ## Verification invariant
 

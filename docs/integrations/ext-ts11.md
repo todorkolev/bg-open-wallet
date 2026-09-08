@@ -18,9 +18,9 @@ rejects before call/state; the active unsigned local PID/RP manifest is an
 embedded release input, not a TS11 mirror. There is no catalogue process/image,
 source worker, endpoint, credential, egress, cache or state in SYNTHETIC_E2E_V1. Only after separate real-authority
 promotion may `SVC-CATALOG` ingest from or submit an approved change request to
-this external integration. FULL DEC-022/DEC-030 already admits an internal fixture-ingestion worker and common catalogue for `APP-AND`, `APP-IOS`, `SVC-PID`,
-`SVC-ATTEST`, `SVC-VERIFIER`, `SVC-RPREG`, `SVC-PREG`, `SVC-TRUST` and
-`SVC-VAL` and `ADP-REG`, serving namespaced exact JCS/digest-bound release snapshots with authenticated provider projection; none calls
+this external integration. FULL DEC-022/DEC-030 already admits an internal fixture-ingestion worker and common catalogue for `ADP-REG`, `APP-AND`, `APP-IOS`, `APP-VERIFIER`, `SVC-PID`,
+`SVC-ATTEST`, `SVC-PREG`, `SVC-RPREG`, `SVC-TRUST`, `SVC-VAL` and
+`SVC-VERIFIER`, serving namespaced exact JCS/digest-bound release snapshots with authenticated provider projection; none calls
 `EXT-TS11` directly. FULL has no authoritative catalogue claim, new catalogue signer or presentation-time fetch; real-source trust/authority stays promotion-gated.
 For `SVC-PREG`, the dependency is limited to exact provider-role/profile
 catalogue input; it cannot turn a catalogue entry into registration,

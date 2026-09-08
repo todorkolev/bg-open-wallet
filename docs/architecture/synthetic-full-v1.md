@@ -205,7 +205,9 @@ Threat/data таблицата е synthetic design input за `DAT-001`/`DAT-002
 ## Забрани и inactive admission
 
 FULL disabled set е `CAP-032`, `CAP-034`, `CAP-038`, `CAP-050`, `CAP-053`;
-`CAP-024` и `CAP-037` остават conditional/unselected и не получават route.
+`CAP-024` остава conditional/unselected и не получава route; `CAP-037` остава
+conditional за qualified timestamps без route, а наследената synthetic
+trusted-time support branch остава активна.
 `CAP-035` qseal/timestamp branch gates и `CTR-041` остават unchanged.
 Няма discovery, UI control, endpoint, credential, state или fallback, който
 заобикаля тези gates. Provider registrar не е QTSP, role REGISTRAR не е
