@@ -753,7 +753,8 @@ result; G4–G6 са отделен provider/real-data/production admission и �
 `DEC-030` и [delta profile](../../baseline/test-profiles/synthetic-full-v1.yaml)
 добавят APP-OPERATOR към WP-80; WP-00 притежава mailbox receiver/viewer, scoped
 contract/schema/oracle profiles и current control-plan derivation. WP-50
-материализира общия provider registry/catalogue/TS2 synthetic receiver
+материализира общия provider registry/catalogue и интегрира WP-00-owned
+PKG-TESTKIT synthetic TS2 receiver
 преди J-14/J-18 и browser/intermediary consumers. WP-20 притежава Android
 Compose wallet shell и координира KVM SDK 37 x86_64 emulator qualification;
 verifier APK-ът е собственост на APP-VERIFIER/WP-50;
