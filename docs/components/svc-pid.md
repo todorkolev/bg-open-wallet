@@ -8,7 +8,7 @@
 | Target path / work package | `services/pid-provider/` / `WP-40` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-01`, `Q-02`, `Q-05`, `Q-06`, `Q-07`, `Q-14`, `Q-24`, `Q-29` |
-| Primary contracts | `CTR-002`–`CTR-004`, `CTR-010`, `CTR-013`; future/disabled `CTR-032` |
+| Primary contracts | `CTR-002`–`CTR-004`, `CTR-010`, `CTR-013`; FULL synthetic / SYNTHETIC_E2E_V1 disabled `CTR-032` |
 
 ## Purpose and boundary
 
@@ -32,7 +32,7 @@ flowchart LR
     Wallet[APP-AND / APP-IOS] -->|CTR-002| PID[SVC-PID]
     PID -->|CTR-004| IDP[ADP-IDPROOF]
     PID -->|CTR-003| REG[ADP-REG]
-    PID -. future/disabled CTR-032; no active route .-> MATCH[ADP-MATCH]
+    PID -->|FULL CTR-032 synthetic matching; E2E disabled| MATCH[ADP-MATCH]
     PID -->|CTR-010| STATUS[SVC-STATUS]
     PID -. CTR-013 only for enabled CAP-050 PID type .-> TLOG[SVC-TLOG]
 ```
@@ -42,7 +42,7 @@ flowchart LR
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
 | `CAP-SVC-PID-001` | issuance request and wallet proof | LoA route, canonical-source result, WIA/KA, target wallet key, exact issuance transaction and the fresh normalized proofing result when required by the selected initial/reissuance profile validate as one purpose-bound operation | `SRV-001`, `SRV-020`, `SRV-026`, `WAL-017` | `ACC-001`, `ACC-002`, `ACC-016`, `ACC-039`, `ACC-059` |
-| `CAP-SVC-PID-002` | active exact `CTR-003` synthetic source lookup; future matching only after `CAP-007` promotion | provenance-bound `CanonicalPidRecord` or hard failure on incomplete/mismatched source input; active synthetic has no matching engine, remediation process, external route or matching state FULL DEC-030: scoped synthetic matching through CTR-032; exact MATCH bound to the same issuance transaction may continue, AMBIGUOUS/NO_MATCH/INSUFFICIENT block without manual merge. | `SRV-001`, `SRV-026`; `SRV-027` negative gate | `ACC-002`, `ACC-042`, `ACC-054` disabled gate, `ACC-059` |
+| `CAP-SVC-PID-002` | active exact `CTR-003` synthetic source lookup; FULL DEC-030 synthetic matching; real matching only after promotion | provenance-bound `CanonicalPidRecord` or hard failure on incomplete/mismatched source input; SYNTHETIC_E2E_V1 has no matching engine, remediation process, external route or matching state. FULL DEC-030: scoped synthetic matching through CTR-032; exact MATCH bound to the same issuance transaction may continue, AMBIGUOUS/NO_MATCH/INSUFFICIENT block without manual merge. | `SRV-001`, `SRV-026`; `SRV-027` FULL branch / E2E negative gate | `ACC-002`, `ACC-042`, `ACC-054` FULL suite / E2E disabled gate, `ACC-059` |
 | `CAP-SVC-PID-003` | canonical record, one exact OpenID4VCI authorization/token transaction with one one-process WIA, approved ordinary trigger or separately gated migration metadata, and two fresh target keys | ordered idempotent pair issuance through exact per-format Nonce → fresh nonce-bound single-key KA under the same WIA → Credential subflows; ordinary successor stays pending while predecessor remains unchanged, then activation atomically commits successor active + predecessor both-format invalid status outbox + opaque lineage/receipt. Lost-unit replacement invalidates predecessor before new issuance and permits no overlap FULL DEC-027 admits metadata-triggered fresh issuance after destination activation and normal subject/source/key checks; migration is not identity proof or authority to reuse private keys. | `SRV-002`, `SRV-003`, `SRV-020`, `SRV-025`, `WAL-003`, `WAL-023` | `ACC-002`, `ACC-011`, `ACC-022`, `ACC-033`, `ACC-039`, `ACC-053` |
 | `CAP-SVC-PID-004` | two target-key activation proofs; after activation, exact PoA request with wallet-generated fresh 16-octet `issuance_request_id`, WIA/KA and ordered 30-key set | one pair receipt; then true yields one five-minute ES256 `age_over_18=true` grant, while false/unknown yields fixed padded HTTP 200 `PREDICATE_NOT_SATISFIED` with only outcome/request ID after atomic family revocation and committed SVC-WP-owned WIA/KA cleanup. SVC-PID generates the separate fresh 16-octet `derivation_reference` only in the first atomic true-grant commit; request binding excludes it, and same binding replays the stored typed result without re-evaluation. No DOB/exact-age/PID/source/person/account data or source lookup; neither PID format activates separately and no identity graph is created | `SRV-002`, `SRV-021`, `WAL-017` | `ACC-003`, `ACC-016`, `ACC-046` |
 | `CAP-SVC-PID-005` | issuer/user/underlying WIA/KA status event or missed ≤24h check | one semantic decision/outbox atomically updates both PID formats as `VALID`, `SUSPENDED` or terminal `INVALID`; SVC-STATUS publishes both type-separated list objects under one signed `STATUS_PID_PAIR_SNAPSHOT` epoch and consumers never commit a mixed epoch | `SRV-016`, `SRV-020` | `ACC-030`, `ACC-032`, `ACC-039` |
@@ -51,7 +51,7 @@ flowchart LR
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
 | `ELM-SVC-PID-001` | Issuance API | wallet-initiated auth code, PKCE/PAR/DPoP/one-process WIA client-attestation PoP and two ordered standard Nonce/KA/Credential subflows; one permitted authenticated `invalid_nonce` restart is scoped only to the affected subflow | stateless API plus transaction store |
-| `ELM-SVC-PID-002` | Proofing/source coordinator | active identity proof and exact synthetic source lookup; the future matching seam rejects before call/state | transient D3; minimal provenance retained; no active matching store |
+| `ELM-SVC-PID-002` | Proofing/source coordinator | identity proof and exact synthetic source lookup; SYNTHETIC_E2E_V1 matching rejects before call/state; FULL DEC-030 invokes only transaction-bound generated matching | transient minimum provenance; E2E has no matching store; FULL raw matching input ≤15m and opaque replay marker ≤24h/no backup, no person index or manual merge |
 | `ELM-SVC-PID-003` | Canonical mapper | versioned national-source-to-PID schema mapping | reviewed mapping artefact |
 | `ELM-SVC-PID-004` | Credential builder | exact `pid_mdoc_v1` and `pid_sd_jwt_vc_v1` claim/type/status serialization; tag-24 MSO/ES256/DS-leaf issuerAuth | signing operation through `OPS-KEYS`; runtime random from OS CSPRNG |
 | `ELM-SVC-PID-005` | Lifecycle/status worker | initial/ordinary/lost-replacement activation receipt, predecessor/successor cutover, ≤24h WIA/KA checks and one atomic both-format status outbox; it does not publish a list/snapshot head itself | issuer lifecycle/opaque-lineage store |
@@ -64,8 +64,8 @@ flowchart LR
 | `CTR-002` | bidirectional | wallet apps | `001`, `003`, `004` | ordinary PID accepts one authorization/token transaction and two ordered exact Nonce → nonce-bound fresh single-key KA → Credential subflows under the same valid one-process WIA. One authenticated `invalid_nonce` restarts only the affected subflow with the same still-unissued key and new nonce/KA/proof; it never repeats PAR, Token or the other format. Second `invalid_nonce`, expired WIA/access token, insufficient time, mixed/reused key/KA/proof or other/ambiguous failure rejects and compensates any partial pair. Wrong pair order/digest/thumbprint/challenge, partial activation, replay, timeout/pending or idempotency conflict rejects success or leaves the whole pair pending. The PoA-grant sub-exchange is exact 16,384-byte request and response; duplicate same binding is idempotent, conflict or wrong padding/frame/header/timing shape rejects |
 | `CTR-004` | bidirectional | `ADP-IDPROOF` | `001` | cancelled/failed/ambiguous/expired/wrong-audience-state-nonce-transaction proof produces no PID |
 | `CTR-003` | bidirectional | `ADP-REG` | `001`, `002` | partial/stale or issuance-transaction/key-mismatched exact synthetic source result fails closed |
-| `CTR-032` | future/disabled | `ADP-MATCH` | `002` negative gate only | active invocation rejects before call, external egress, remediation or durable state; future matching requires `CAP-007` promotion |
-| `CTR-031` | future/disabled | `SVC-CATALOG` | `003` | active invocation rejects before call/state; missing/invalid release-bound local PID profile blocks issuance, while future catalogue behavior needs separate promotion |
+| `CTR-032` | FULL synthetic / SYNTHETIC_E2E_V1 disabled | `ADP-MATCH` | `002` FULL / E2E negative gate | E2E rejects before call/state. FULL synthetic-cross-border-match-v1 accepts exact MATCH only; NO_MATCH/AMBIGUOUS/INSUFFICIENT, wrong actor/purpose, stale provenance or endpoint failure blocks issuance. No manual result/merge, stable identifier or real-source route; real matching remains promotion-gated |
+| `CTR-031` | SYNTHETIC_FULL_V1 synthetic read; SYNTHETIC_E2E_V1 disabled | `SVC-CATALOG` | `003` | E2E invocation rejects before resolver/cache/call/state; its embedded PID/RP/PoA manifest still validates locally. FULL DEC-022/DEC-030 consumes only exact namespaced SVC-CATALOG snapshots bound to the existing signed release manifest and authenticated provider projection where applicable; missing, stale, unknown, conflicting or rollback input blocks use, with no new signer, presentation-time fetch or real-authority route. |
 | `CTR-010` | publish/read | `SVC-STATUS` | `001`, `005` | one owner command must cover both format transitions; partial/mixed command stays pending/non-success. SVC-STATUS returns/publishes one signed snapshot epoch binding all current mdoc/SD list JWS digests; mixed/missing/unpublished epoch never becomes issuer or consumer success |
 | `CTR-013` | outbound | `SVC-TLOG` | `003`, `006` | when PID transparency is enabled, no successful issue result precedes finalization; when disabled, the issuer neither calls nor waits for the log |
 | `CTR-036` | bidirectional | `OPS-KEYS` | `003` | key/algorithm/policy failure prevents signing |
@@ -272,8 +272,8 @@ Primary coverage: `SRV-001`–`SRV-003`, `SRV-016`, `SRV-020`, `SRV-025`,
 `SRV-026`, `SRV-027`, `WAL-003`,
 `WAL-017`, and `ACC-002`, `ACC-011`, `ACC-016`, `ACC-030`, `ACC-032`,
 `ACC-033`, `ACC-038`, `ACC-039`, `ACC-041`–`ACC-043`, `ACC-053`,
-`ACC-054`, `ACC-059`. In the active profile `ACC-054` proves only the disabled
-`CTR-032` no-route gate; future cross-border behavior remains described by `J-19`.
+`ACC-059`. In `SYNTHETIC_E2E_V1`, `ACC-054` proves the disabled
+`CTR-032` no-route gate; `SYNTHETIC_FULL_V1` exercises the DEC-030 synthetic positive/negative J-19 suite. Real cross-border matching remains promotion-gated.
 
 ## Decisions, risks and deviations
 

@@ -20,9 +20,9 @@ worker may cross through `CTR-009`; a future `SVC-CATALOG` source worker may
 cross through `CTR-031` only for an approved authoritative catalogue. Their
 validator, archive, admin and read workloads do not inherit external egress or
 source credentials. `CTR-010` is not an
-external-source contract: active namespaces are only WIA/KA, the atomic PID
-pair and narrow single-use PoA status through `SVC-STATUS`; provider status is
-future-only after `SVC-PREG` promotion and has no active projection/state. Internal status
+external-source contract: SYNTHETIC_E2E_V1 namespaces are WIA/KA, atomic PID
+and narrow PoA. SYNTHETIC_FULL_V1 adds DEC-022 generic membership, original signed internal PSP status and DEC-030 SVC-PREG-owned provider status/projection, with separate owner/type/key/freshness.
+Provider/catalogue consumers use authenticated CTR-040 and release-bound CTR-031 snapshots; no qualification or official TS2 inference. Real external namespaces and source workers remain promotion-gated. Internal status
 consumers therefore obtain external trust material from the validated
 `SVC-TRUST` projection rather than calling this integration as `SVC-STATUS`.
 

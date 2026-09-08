@@ -63,7 +63,7 @@ flowchart LR
 | `CTR-006` | bidirectional/active | `ADP-RP-ACCESS-CA` | `002` | unknown/revoked/mismatched access certificate remains explicit |
 | `CTR-007` | future/disabled | `ADP-RP-REGCERT-CA` | `002` negative gate only | invocation rejects before process/endpoint/call/state; absence does not block active access-certificate/registry flow |
 | `CTR-017`, `CTR-023` | read with fresh user authorization for the lookup | wallet apps | `005` | denied/stale/no contact returns no false action state |
-| `CTR-031` | future/disabled | `SVC-CATALOG` | `001`, `004` | active invocation rejects before call/state; invalid release-bound local RP manifest blocks publication, while future catalogue behavior needs separate promotion |
+| `CTR-031` | SYNTHETIC_FULL_V1 synthetic read; SYNTHETIC_E2E_V1 disabled | `SVC-CATALOG` | `001`, `004` | E2E invocation rejects before resolver/cache/call/state; its embedded PID/RP/PoA manifest still validates locally. FULL DEC-022/DEC-030 consumes only exact namespaced SVC-CATALOG snapshots bound to the existing signed release manifest and authenticated provider projection where applicable; missing, stale, unknown, conflicting or rollback input blocks use, with no new signer, presentation-time fetch or real-authority route. |
 | `CTR-042` | bidirectional | data subject through published intake or verified client, plus registry processors | `001`, `003`, `004`, `005` | intake does not require an account; disclosure/mutation uses proportionate verification, and controller, scope, legal exception, processor or backup disposition remains explicit; a retained statutory record is never reported as deleted |
 
 Normal wallet/verifier consumption uses signed cacheable publication with

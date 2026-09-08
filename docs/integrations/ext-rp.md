@@ -4,11 +4,11 @@
 
 > **Status:** `DRAFT`
 
-> **Active allocation:** only the two direct synthetic RPs and pinned native
-> online/proximity lanes are executable. Browser/DC API, combined/intermediary
-> routing and optional registration-certificate `CTR-007` are immediate
-> no-route. Institutional `CTR-022`/`CTR-023` hand-offs terminate in synthetic
-> `.test` sinks and do not prove external authority/RP delivery or action.
+> **SYNTHETIC_E2E_V1 allocation:** the two direct synthetic RPs and pinned native
+> online/proximity lanes; browser/DC-API and combined/intermediary paths are no-route.
+> **SYNTHETIC_FULL_V1 allocation:** DEC-030 `synthetic-browser-intermediary-v1` adds
+> synthetic browser, combined PID/membership and separately registered named-intermediary actors. Optional `CTR-007` remains disabled in both profiles.
+> Institutional `CTR-022`/`CTR-023` hand-offs end at `.test` sinks; all real RP/recipient authority, external delivery and general browser interoperability remain promotion-gated.
 
 ## Authority and ownership
 
@@ -24,12 +24,12 @@ business outcome.
 
 ## Onboarding
 
-Active onboarding requires registration, intended use/allowed attributes,
-synthetic contacts, instance endpoints, access certificate/key custody,
-controller/retention information and tested direct verifier integration. A
-registration certificate, intermediary/browser route and real `CTR-022`/
-`CTR-023` recipient channels are future promotion work with separate
-authentication, availability, retention and escalation evidence.
+Both profiles require registration, intended use/allowed attributes, synthetic
+contacts, instance endpoints, access certificate/key custody and controller/retention information.
+SYNTHETIC_E2E_V1 tests direct verifier integration only; SYNTHETIC_FULL_V1 additionally registers each browser RP, named intermediary and final RP separately under DEC-030, with distinct keys, audiences, purposes and allowed downstream scope.
+FULL combined requests bind ordered PID/membership queries and each actor/purpose/claim/origin/audience/nonce/expiry; user authorization covers both scopes, and no intermediary inherits final-RP permission.
+Real actors, optional registration certificates and real `CTR-022`/`CTR-023` channels remain promotion work with separate
+authentication, availability, retention and escalation evidence; the FULL synthetic actor fixtures confer no external authority.
 
 ## Trust
 
@@ -51,9 +51,9 @@ success as authority.
 
 ## Exchanged data
 
-Active signed presentation request, purpose/attribute set, nonce/state, direct
-RP identity, user-approved presentation and minimal result/errors. Future
-intermediary identity appears only after the disabled route is promoted. The RP receives
+Both profiles exchange a signed request, purpose/attribute set, nonce/state, registered RP identity, user-approved presentation and minimal result/errors.
+SYNTHETIC_FULL_V1 additionally binds the distinct named-intermediary/final-RP identities and ordered combined claims under `synthetic-browser-intermediary-v1`; SYNTHETIC_E2E_V1 keeps those routes disabled.
+The FULL browser bridge passes only origin/session-bound encrypted response bytes; intermediary forwarding has no decryption, persistence, queue/dead-letter, raw result/consent/handle cache or backup, including failure/retry/crash. Uncertain forwarding is terminal, partial success is never full success, and the final RP receives
 only claims approved for that transaction. `CTR-022` separately carries a
 recipient-specific, authority-approved and payload-minimised incident package.
 `CTR-023` carries only the RP/contact/request metadata needed for user-controlled

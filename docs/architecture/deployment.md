@@ -28,10 +28,10 @@ process/profile, нито `catalog-source-worker`, `trust-fetch-worker` или
 immediate negative no-route fixtures. Active `SVC-TRUST`/`SVC-STATUS` core
 publisher/validator/read paths остават, а lifecycle notice state е единствено
 в изолирания `PKG-TESTKIT` `.test` mailbox. Active application execution-unit
-set-ът е exact 17-family inventory от technology baseline-а. Заедно с трите
+SYNTHETIC_E2E_V1 set-ът е exact 17-family inventory от technology baseline-а. Заедно с трите
 platform-extension families той образува exact 20-family/21-row release
 artefact set; target zone membership не разрешава допълнителен executable unit
-или release artefact.
+или release artefact. SYNTHETIC_FULL_V1 separately admits the DEC-030/DEC-022 internal provider/catalogue/source-worker/matching/SCA and portal/mailbox units, with exact deployment/owner locks before G1; no real external route is implied.
 
 ## Active synthetic run transport overlay
 
@@ -256,7 +256,7 @@ Active validation policy is exact unsigned compiled/embedded release input and
 its digest is bound by the signed release manifest. `SVC-VAL` returns only a
 transient authenticated, request-bound `CTR-011` report; there is no signed
 validation-policy/report projection, cache or policy signer. `SVC-CATALOG`
-runtime/projection is future-only and is absent from active recovery ordering.
+runtime/projection is absent from SYNTHETIC_E2E_V1 recovery ordering. FULL restores/rebuilds its synthetic catalogue/provider projection only from exact release-bound snapshots and authoritative synthetic owners before dependent reads; no application-domain backup or stale/withdrawn-state resurrection is admitted.
 
 Restore does not silently declare interrupted issuance, QES, notification or
 incident workflows successful. Reconciliation follows the owning aggregate and
@@ -319,9 +319,9 @@ depend exclusively on an unavailable or revoked Wallet Unit.
   by the conformance profile; a network location is not authorization.
 - Each adapter has an independent egress policy, provider credential set,
   circuit breaker and audit scope.
-- After separate promotion, the `SVC-TRUST` and `SVC-CATALOG`
-  source-ingestion workers follow the same isolated-egress rule; they are absent
-  from the active profile. Their validator, archive, admin and read workloads
+- Real-authority promotion alone admits external `SVC-TRUST`/`SVC-CATALOG` sources;
+  their external-ingestion workers are absent from both synthetic profiles. FULL DEC-022/DEC-030 deploys only an isolated internal-fixture catalogue worker,
+  with exact allowlisted `.test` source/digest and authenticated provider projection. Validator, archive, admin and read workloads
   have no direct authoritative-source route or source credentials.
 - Administrative access uses a separate identity/approval plane and controlled
   session recording without business payload.

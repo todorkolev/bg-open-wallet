@@ -8,7 +8,7 @@
 | Target path / work package | `services/trust-publication/` / `WP-60` |
 | Specification status | `DRAFT` |
 | Governing decisions | `Q-01`, `Q-02`, `Q-12`, `Q-14`, `Q-17`; selected offline/time profile `DEC-015` |
-| Primary contract | active `CTR-009` and consumer aggregation through `CTR-028`; provider/catalogue inputs `CTR-040`/`CTR-031` are promotion-only |
+| Primary contract | active `CTR-009` and consumer aggregation through `CTR-028`; `SYNTHETIC_FULL_V1` synthetic `CTR-040`/`CTR-031` provider/catalogue inputs, disabled in `SYNTHETIC_E2E_V1`; real-authority ingestion remains promotion-gated |
 
 ## Purpose and boundary
 
@@ -89,8 +89,8 @@ flowchart LR
     FETCH -. future .-> TRUST[SVC-TRUST validator/archive]
     PLATFORM[OPS-PLATFORM one-use run bootstrap] -->|embedded verified bootstrap| TRUST
     CLOCK[Controlled G2 clock] --> TIME[Trusted-time bundle publisher]
-    PREG[SVC-PREG] -. future CTR-040 provider projection .-> TRUST
-    CAT[SVC-CATALOG] -. future CTR-031 rulebook/schema snapshot .-> TRUST
+    PREG[SVC-PREG] -->|FULL CTR-040 synthetic provider projection; E2E disabled| TRUST
+    CAT[SVC-CATALOG] -->|FULL CTR-031 synthetic snapshot; E2E disabled| TRUST
     TIME -->|CTR-028| VER
     TRUST --> Wallet[Wallet apps]
     TRUST --> VER[SVC-VERIFIER]
@@ -102,7 +102,7 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-TRUST-001` | active generated synthetic artefact; future external source/history update | signature, version, actor and freshness are validated before acceptance; external fetch remains absent until promotion | `SRV-009` | `ACC-030`, `ACC-032` |
+| `CAP-SVC-TRUST-001` | generated synthetic artefact plus FULL authenticated provider/release-bound catalogue input; real external source/history update only after promotion | signature, version, actor and freshness are validated before acceptance; external fetch remains absent until promotion | `SRV-009` | `ACC-030`, `ACC-032` |
 | `CAP-SVC-TRUST-002` | verified embedded run bootstrap, paged successor-chain recovery or scheduled controlled-clock tick | initial/higher ES256 trust projection or `synthetic-trusted-time-v1` anchor with exact profile/run/sequence/time/payload/key-history/digest-chain binding; pages never partially advance a head | `SRV-009`, `SRV-022`, `WAL-016` | `ACC-006`, `ACC-007`, `ACC-032` |
 | `CAP-SVC-TRUST-003` | use-independent scheduled refresh or explicit first-launch/reboot recovery outside presentation execution | signed current-or-explicitly-stale trust/time result without user tracking; a fresh challenge-bound live proof authenticates the captured anchor head before signed UTC is atomically bound to the OS monotonic reading | `SRV-009`, `SRV-021`, `SRV-022`, `WAL-016`, `DAT-001` | `ACC-006`, `ACC-007`, `ACC-013`, `ACC-030`, `ACC-032`, `ACC-046`, `ACC-047` |
 | `CAP-SVC-TRUST-004` | invalid/conflicting source | quarantine, alert and evidence reference; previous valid view is not silently replaced | `SEC-001`, `OPS-001` | `ACC-035`, `ACC-043` |
@@ -121,8 +121,8 @@ flowchart LR
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-009` | active generated-input publish/read/paged chain recovery; future external ingest | active generated roots into core and approved consumers through `ELM-SVC-TRUST-004`; only after promotion EU/national sources through `ELM-SVC-TRUST-001` | all | no active external-source call/credential/state. Trust changes publish immediately and unchanged decision content still gets a chained successor no later than 15m. A missed heartbeat alerts, never extends/reuses old bytes; consumers fail closed at signed expiry and publisher recovers with one normal successor linked to the exact expired head. Consumer captures one current head and atomically advances only after every bounded page forms one contiguous signed profile/run chain from embedded/cached head; gap/fork/reset/wrong target/namespace/key transition/oversize/partial/stale head rejects without advancing. Future invalid source quarantines and read workloads never fall back to direct source egress |
-| `CTR-031` | future/disabled | `SVC-CATALOG` | `001`, `003`, `004` | active invocation rejects before call/state; future unknown, stale or conflicting rulebook/schema snapshot cannot become trusted input |
-| `CTR-040` | future/disabled | `SVC-PREG` | `001`–`004` | active invocation rejects before call/state; future withdrawn, role-conflicting or stale provider projection is explicit and never becomes a qualification inference |
+| `CTR-031` | FULL synthetic consumer; SYNTHETIC_E2E_V1 disabled | `SVC-CATALOG` | `001`, `003`, `004` | E2E invocation rejects before call/state. FULL DEC-022/DEC-030 verifies exact namespaced schema/rulebook/profile snapshot JCS/digest binding to the existing signed release manifest; unknown, stale, conflicting or rollback input blocks use. No new catalogue signer, authoritative TS11 claim or presentation-time fetch; real-authority ingestion remains promotion-gated |
+| `CTR-040` | FULL synthetic consumer; SYNTHETIC_E2E_V1 disabled | `SVC-PREG` | `001`–`004` | E2E invocation rejects before call/state. FULL DEC-030 consumes the authenticated, versioned least-data synthetic provider projection with exact owner/role/freshness binding; withdrawn, conflicting, unknown or stale input fails closed. Provider lifecycle is type-separated from credential status and TS2 receipt and never implies qualification; real-authority ingestion remains promotion-gated |
 | `CTR-028` | outbound/read/recovery refresh | `SVC-VERIFIER`; `APP-VERIFIER` only for approved exact-version signed cache/local-projection reads | `002`, `003` | anchor is ES256 and profile/run monotonic-sequence chained. Recovery POST binds a fresh 32-octet challenge and exact captured anchor sequence/digest with current signer, ≤30 s monotonic round trip and 60 s proof expiry; replay/wrong challenge/head/signer, unavailable/invalid/expired/rollback/chain-break, ±5-minute skew or cache-policy failure discards tentative time/head without state advance. Presentation execution never calls it |
 | `CTR-036` | bidirectional | `OPS-KEYS` | `002`, `003` | trust/time signing resolves the logical `trust-projection-signer`/`trusted-time-signer` to the exact current immutable key-version ID; unknown/non-current version or signing failure prevents publication. The one-use bootstrap signer is authorized only to `OPS-PLATFORM`, never this service. |
 | `CTR-038` | outbound | `OPS-EVIDENCE` | `002`, `004` | evidence outage does not rewrite trust history |

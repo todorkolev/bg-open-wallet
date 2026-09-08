@@ -50,10 +50,10 @@ reject, exempt, initiate or settle a payment remains a distinct external state.
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-039` | FULL active-synthetic / E2E disabled `EXT-PAYMENT ASPSP Attestation Provider ↔ APP-AND/APP-IOS` | external prerequisite, not adapter issuance | E2E invocation rejects before call/state; future unknown issuer/rulebook/qualification/status yields no usable SCA Attestation. |
-| `CTR-033` | FULL active-synthetic / E2E disabled `EXT-PAYMENT ↔ ADP-SCA/PKG-RP-SDK/SVC-VERIFIER ↔ APP-AND/APP-IOS` | negative gate only; future `001`–`005` | E2E invocation rejects before call/state; after promotion, category/type/schema/disclosure/signature/encryption/binding/replay failure is terminal. |
-| `CTR-027` | future SCA specialization over the otherwise active verifier contract | future `002`–`004` | No SCA specialization is exported in E2E synthetic; after promotion invalid RP session, request/result binding or callback state fails closed. |
-| `CTR-028` | future SCA use of signed trust/status artefacts plus embedded policy; any validation result uses transient `CTR-011` | future `001`, `004` | No SCA state exists in E2E; there is no signed validation projection/report cache or policy signer, and after promotion missing/stale/inconsistent input fails closed. |
+| `CTR-039` | FULL internal PKG-TESTKIT ASPSP issuer ↔ wallet; SYNTHETIC_E2E_V1 disabled; real EXT-PAYMENT only after promotion | separate issuer prerequisite, never adapter issuance | FULL synthetic-ts12-sca-v1 validates issuer/type/rulebook, original signed type-separated status and holder binding; unknown/stale/conflicting input yields no usable SCA Attestation. |
+| `CTR-033` | FULL internal synthetic payment RP ↔ ADP-SCA/PKG-RP-SDK/SVC-VERIFIER ↔ wallet; SYNTHETIC_E2E_V1 disabled | FULL `001`–`005`; E2E negative gate | E2E rejects before call/state. FULL category/type/schema/disclosure/signature/encryption/factor/binding/replay failure is terminal; real PSP authority remains promotion-gated. |
+| `CTR-027` | FULL synthetic SCA specialization; SYNTHETIC_E2E_V1 specialization disabled | FULL `002`–`004`; E2E negative gate | FULL invalid RP session, request/result binding or callback state fails closed; no simulated payment acceptance is inferred from SCA authentication. |
+| `CTR-028` | FULL original signed synthetic trust/status plus release-bound policy; transient validation uses CTR-011; SYNTHETIC_E2E_V1 SCA disabled | FULL `001`, `004`; E2E negative gate | Missing/stale/inconsistent/wrong-type input fails closed; no validation-report cache or policy signer. Real-authority status admission remains promotion-gated. |
 | `CTR-035`–`CTR-037` | platform identity, keys and audit | `001`, `002`, `005` | Missing authority/key or disallowed telemetry blocks processing; no attestation/payment payload enters generic logs. |
 
 ## State, data and trust

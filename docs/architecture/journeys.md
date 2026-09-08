@@ -1026,7 +1026,7 @@ revocation notice е само допълнителен канал.
 `SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`
 и `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic
 negative no-route result преди process/endpoint call, credential/egress,
-queue/cache или durable state. Диаграмата по-долу не е active runtime path.
+queue/cache или durable state. Диаграмата по-долу е real-authority target, не SYNTHETIC_E2E_V1 runtime; FULL internal actors follow DEC-022/DEC-030.
 
 ```mermaid
 sequenceDiagram
@@ -1039,7 +1039,7 @@ sequenceDiagram
     participant X as Approved proofing / authentic source
     participant S as SVC-STATUS
 
-    Note over U,S: FUTURE ONLY — requires separate promotion of every invoked capability and contract
+    Note over U,S: REAL-AUTHORITY TARGET; SYNTHETIC_E2E_V1 no-route; FULL uses only DEC-022/DEC-030 internal fixtures
     W-->>C: future CTR-031 resolve exact rulebook/schema snapshot
     C-->>W: future signed version + provenance
     alt future project-operated generic SVC-ATTEST issuer
@@ -1079,12 +1079,12 @@ type-separated status. Преди да върне който и да е credenti
 manifest и **не** извиква `SVC-CATALOG`, `SVC-PREG`, `ADP-PROVIDER-NOTIF` или
 external attestation issuer.
 
-След promotion provider registration/Commission notification използва
+След real-authority promotion provider registration/Commission notification използва
 [CTR-030](interfaces.md#ctr-030), provider registry/admin/discovery —
 [CTR-040](interfaces.md#ctr-040), external attestation issuance —
 [CTR-039](interfaces.md#ctr-039), а catalogue consumption —
 [CTR-031](interfaces.md#ctr-031). Registration, qualification и notification
-receipt остават отделни states; никое не се извежда от successful issuance.
+receipt остават отделни states; никое не се извежда от successful issuance. FULL DEC-022/DEC-030 already executes the internal synthetic catalogue/provider/issuer branches, without real-source/Commission authority.
 
 ## Verifier, browser, combined и privacy-preserving proof flows
 
@@ -1096,30 +1096,32 @@ flowchart LR
     V -->|CTR-008 active native remote request| W
     W --> Choice{Requested capability}
     Choice --> Native[Native disclosure]
-    Choice -. CAP-017 disabled .-> Browser[Digital Credentials API]
-    Choice -. CAP-021/CAP-022 disabled .-> Combined[Combined / intermediary]
-    Choice -. CAP-031 disabled .-> ZKP[ZKP / derived attribute]
-    Choice -. CAP-029 disabled .-> W2W[Wallet-to-wallet]
-    Browser --> Gate[Reject before request, disclosure, call or state]
+    Choice -->|FULL CAP-017; E2E disabled| Browser[Digital Credentials API]
+    Choice -->|FULL CAP-021/CAP-022; E2E disabled| Combined[Combined / named intermediary]
+    Choice -->|FULL CAP-031; E2E disabled| ZKP[AgeAtLeast18V1]
+    Choice -->|FULL CAP-029; E2E disabled| W2W[Local wallet-to-wallet peers]
+    Browser --> Gate{Selected FULL profile and bindings valid?}
     Combined --> Gate
     ZKP --> Gate
-    W2W --> Gate
-    W --> Authorization[Actor, purpose, attributes and role-specific wallet disclosure authorization]
+    W2W --> Local[DEC-026 local authorization, peer validation and history; E2E rejects before call]
+    Native --> Authorization[Actor, purpose, attributes and role-specific wallet disclosure authorization]
+    Gate -->|FULL accepted browser or proof profile| Authorization
     Authorization --> Response[Request-bound response]
     Response --> Route{Online or device-local verifier}
     Route -->|CTR-008 response| V
     Route -->|CTR-008 proximity response| Reader
     V -->|CTR-028 online dependencies| Validate
     Reader -->|CTR-028 pinned cached artefacts| Validate
-    Validate --> Result[Minimised RP result]
+    Validate --> Result[Minimised typed RP result; unresolved age-proof holder/status is INDETERMINATE / NON_PRODUCTION]
     Validate --> Reject[Stable failure / no partial-success upgrade]
+    Gate -->|E2E, unsupported or invalid| Reject
 ```
 
 `CAP-017` browser/DC API, `CAP-021` intermediary, `CAP-022` combined,
-`CAP-029` wallet-to-wallet и `CAP-031` ZKP са executable-disabled в active
-E2E profile: няма entry point, resolver, bridge, prover/verifier, parameters, queue
+`CAP-029` wallet-to-wallet и `CAP-031` ZKP са executable-disabled в
+`SYNTHETIC_E2E_V1`: няма entry point, resolver, bridge, prover/verifier, parameters, queue
 или state, а invocation се отхвърля преди request/disclosure/domain call.
-Future combined/intermediary profile изисква
+`SYNTHETIC_FULL_V1` DEC-030 `synthetic-browser-intermediary-v1` изисква
 exact contract, actor/purpose separation и intermediary zero-persistence.
 Intermediary може тогава да route-не only one transaction-bound encrypted
 response към exact final RP, но не пази raw response, disclosed values,

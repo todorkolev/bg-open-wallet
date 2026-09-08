@@ -43,12 +43,12 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-SVC-VERIFIER-001` | registered active same-device OpenID4VP; separately gated browser/combined/intermediary/payment use case | active exact `vp_token`/`direct_post.jwt`, DCQL-AKI and a 300-second JAR-by-`request_uri` use the registered access-certificate leaf and fresh ECDH-ES response key/CEK. Duplicate pre-terminal GETs are idempotent and byte-identical until first accepted response or expiry; every later GET is fixed 410/GONE. Browser/combined/intermediary/payment branches expose no runtime entry point/route/state and reject before request, external call or wallet authorization until separately promoted FULL: scoped browser/combined/intermediary and TS12 sessions under DEC-030; E2E no-route rules stay E2E-only. | `SRV-007`, `SRV-022`, `SRV-031`, `WAL-005`–`WAL-008`, `WAL-029`, `WAL-030`, `WAL-032`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-027`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-050`, `ACC-063`, `ACC-064`, `ACC-067` |
+| `CAP-SVC-VERIFIER-001` | registered active same-device OpenID4VP; FULL DEC-030 browser/combined/intermediary/payment use case | active exact `vp_token`/`direct_post.jwt`, DCQL-AKI and a 300-second JAR-by-`request_uri` use the registered access-certificate leaf and fresh ECDH-ES response key/CEK. Duplicate pre-terminal GETs are idempotent and byte-identical until first accepted response or expiry; every later GET is fixed 410/GONE. In SYNTHETIC_E2E_V1, browser/combined/intermediary/payment branches expose no runtime entry point/route/state and reject before request, external call or wallet authorization ; FULL: scoped browser/combined/intermediary and TS12 sessions under DEC-030; E2E no-route rules stay E2E-only. | `SRV-007`, `SRV-022`, `SRV-031`, `WAL-005`–`WAL-008`, `WAL-029`, `WAL-030`, `WAL-032`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-027`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-050`, `ACC-063`, `ACC-064`, `ACC-067` |
 | `CAP-SVC-VERIFIER-002` | online wallet response or local `RP-SYN-AGE-CHECK` proximity transcript/result | encrypted raw response is consumed once and erased; online holder/SD-JWT/request bindings or proximity four-key/ReaderAuth/DeviceSignature/inner-status0/outer-status20 bindings validate. Only allowlisted minimised result survives; PoA returns solely `age_over_18=true` | `SRV-022`, `SRV-031`, `WAL-004`, `WAL-032`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-005`, `ACC-013`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-050`, `ACC-063`, `ACC-064` |
 | `CAP-SVC-VERIFIER-003` | release-bound local schema/policy plus signed trust/status artefacts and transient validation report | typed aggregate decision preserves exact policy/version/freshness; policy is unsigned compiled/embedded release input with release-manifest digest binding, trust/status are use-independent signed artefacts and any `CTR-011` report is authenticated/request-bound and never reusable cache/projection | `SRV-009`–`SRV-011`, `SRV-022`, `SRV-025`, `DAT-002` | `ACC-006`, `ACC-007`, `ACC-030`, `ACC-032`, `ACC-047`, `ACC-053`, `ACC-064` |
-| `CAP-SVC-VERIFIER-004` | approved future W2W verifier-wallet profile | gated placeholder remains disabled and exposes no runtime behavior until genuine verifier-unit authentication and a dedicated contract are approved | `WAL-018` | `ACC-017` |
+| `CAP-SVC-VERIFIER-004` | SYNTHETIC_E2E_V1 W2W gate; FULL DEC-026 local verifier-wallet profile | E2E W2W placeholder has no runtime. FULL DEC-026 execution belongs to two local KVM wallet peers with synthetic ReaderAuth, signed unit status, local history and restart-safe quotas; this server never substitutes for a genuine Verifier Wallet Unit or collects local W2W payload/history. Real cross-wallet authentication/conformance remains promotion-gated | `WAL-018` | `ACC-017` |
 | `CAP-SVC-VERIFIER-005` | conformance request | synthetic positive/negative report with no production personal fixture | `SEC-001`, `DAT-001` | `ACC-035`, `ACC-042` |
-| `CAP-SVC-VERIFIER-006` | future ZKP or representation response | executable-disabled in active: no proof/mandate verifier, parameters, route or state exists and invocation rejects before request/disclosure; after promotion, issuer, scope, request binding and represented context are validated separately FULL: exact AgeAtLeast18V1 request/profile/circuit binding and SVC-VAL JVM adapter findings, no partial business acceptance; representation remains disabled. | `SRV-022`, `WAL-031`, `WAL-033` | `ACC-049`, `ACC-051` |
+| `CAP-SVC-VERIFIER-006` | FULL AgeAtLeast18V1 response; representation remains disabled in both profiles | executable-disabled in SYNTHETIC_E2E_V1: no proof/mandate verifier, parameters, route or state exists and invocation rejects before request/disclosure; FULL validates proof issuer/scope/request binding; represented context remains real-promotion-only. FULL: exact AgeAtLeast18V1 request/profile/circuit binding and SVC-VAL JVM adapter findings, no partial business acceptance; representation remains disabled. | `SRV-022`, `WAL-031`, `WAL-033` | `ACC-049`, `ACC-051` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -67,8 +67,8 @@ flowchart LR
 | `CTR-007` | future/disabled | registration-certificate schema/no-route fixture | `001`, `003` negative gate only | invocation rejects before adapter call/state; absence does not block active registry/access-certificate validation |
 | `CTR-028` | signed-artefact read/orchestration | `SVC-TRUST`, `SVC-STATUS` | `003` | timeout/unknown/stale remains explicit non-success; there is no SVC-VAL projection or report cache and presentation-triggered dependency fetch is prohibited |
 | `CTR-011` | transient authenticated request/result | `SVC-VAL` | `002`, `003` | exact request binding and typed result are required; result is not reusable across artefacts/sessions and is never claimed as signed projection/online-fresh cache |
-| `CTR-031` | future/disabled | `SVC-CATALOG` | `001`, `003`, `006` | active synthetic has no resolver, external fetch, cache or catalogue state; invocation rejects before call, while unknown local release-bound schema/profile fails the ordinary policy decision |
-| `CTR-033` | future/disabled | `ADP-SCA`, `PKG-RP-SDK`, wallet apps and authorised payment RP | negative gate only | active invocation rejects before any call, session or durable state. Future promotion additionally makes invalid TS12 actor/rulebook/category/schema/request/response binding a typed non-success; provider acknowledgement remains separate |
+| `CTR-031` | SYNTHETIC_FULL_V1 synthetic read; SYNTHETIC_E2E_V1 disabled | `SVC-CATALOG` | `001`, `003`, `006` | E2E invocation rejects before resolver/cache/call/state; its embedded PID/RP/PoA manifest still validates locally. FULL DEC-022/DEC-030 consumes only exact namespaced SVC-CATALOG snapshots bound to the existing signed release manifest and authenticated provider projection where applicable; missing, stale, unknown, conflicting or rollback input blocks use, with no new signer, presentation-time fetch or real-authority route. |
+| `CTR-033` | SYNTHETIC_FULL_V1 synthetic TS12; SYNTHETIC_E2E_V1 disabled | `ADP-SCA`, `PKG-RP-SDK`, wallet apps and authorised payment RP | `001`–`003` FULL; E2E negative gate | E2E invocation rejects before call/session/state. FULL DEC-030 synthetic-ts12-sca-v1 uses separate internal ASPSP/payment-RP actors, four pinned schemas and original signed type-separated PSP status; invalid category/type/schema/policy/signature/encryption, altered payload, duplicate jti, wrong holder/request/factor binding or stale/unknown status fails closed. SCA authentication is separate from simulated PSP/payment outcome; real authority remains promotion-gated. |
 | `CTR-042` | controller-scoped lifecycle | authorised RP/controller requester and verifier stores/processors | `001`–`003` | session/result access, expiry or deletion is scoped to the exact RP controller; processor/backups/retained state is explicit and cannot create cross-RP subject lookup |
 
 ## State, data and trust
@@ -88,7 +88,7 @@ flowchart LR
 - Request IDs are server-generated hop-local diagnostics and never become
   session/business IDs or propagate to RP/edge/status/evidence. Edge IP/UA/TLS,
   path/query, exact time and size are not joined to result/session records.
-- Combined/intermediary stays disabled until encrypted end-to-end routing and
+- Combined/intermediary is disabled in `SYNTHETIC_E2E_V1`; FULL DEC-030 requires encrypted end-to-end routing and
   zero-persistence are proved for success, partial, retry, crash, queue,
   dead-letter and terminal-failure paths. No raw response, disclosed value,
   derived result, disclosure-authorization content or reusable handle remains at the intermediary.
@@ -114,9 +114,9 @@ flowchart LR
 - `SRV-022` controls the verifier-system boundary. The active overlay fixes
   same-device OpenID4VP redirect, the low/elevated offline thresholds,
   fail-closed typed validation and the 5/15-minute one-time storage profile.
-  ZKP, representation, intermediary and W2W branches remain disabled or
-  conditional under their own capability gates; production RP policy and
-  controller-specific retention do not change the active synthetic runtime.
+  In `SYNTHETIC_E2E_V1`, ZKP/intermediary/W2W are disabled; FULL adds scoped DEC-030 browser/proof/SCA and DEC-026 local wallet-peer execution.
+  Representation remains disabled in both profiles; real-authority profile and
+  controller-specific retention changes require promotion and cannot silently change synthetic runtime.
 
 ## Deployment and operations
 

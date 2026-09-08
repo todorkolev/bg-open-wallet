@@ -8,7 +8,7 @@ current living assessment; Git history is the dated change record.
 
 > **Заключение:** документацията е по-добре структурирана за бъдеща оценка, но
 > проектът **не е оценен като compliant, certified или production-ready**.
-> Всички 86 controlled requirement groups и 354 candidate source mappings са
+> Всички 86 controlled requirement groups и 358 candidate source mappings са
 > `NOT_ASSESSED`, production/conformance profile-ът е `PENDING`, а 34
 > source/standard dispositions са `PENDING_REVIEW`. Отделно,
 > `SYNTHETIC_E2E_V1` engineering projection и source snapshot-ът са приети
@@ -20,7 +20,7 @@ current living assessment; Git history is the dated change record.
 
 ```mermaid
 flowchart LR
-    Sources["Official-source register<br/>наличен"] --> Mapping["86 controlled requirement groups / 354 source mappings<br/>NOT_ASSESSED"]
+    Sources["Official-source register<br/>наличен"] --> Mapping["86 controlled requirement groups / 358 source mappings<br/>NOT_ASSESSED"]
     Mapping --> Profile["Production conformance<br/>PENDING"]
     Mapping --> Synthetic["Synthetic engineering profile<br/>ADOPTED"]
     Synthetic --> Build["Implementation<br/>not started"]
@@ -40,14 +40,14 @@ flowchart LR
 | Lifecycle | Wallet Solution suspension, Wallet Unit revocation и local safety hold бяха слети | Solution и unit имат отделни ARF state machines; project hold е orthogonal control, replacement е relation |
 | Unit revocation | User authentication и independent notification channel не бяха testable clauses | `WAL-010`/`SRV-005` изискват registered-user authentication; `SRV-017`/`ACC-044` изискват канал извън revoked Wallet Unit |
 | Activation | Wallet Unit activation неправилно доказваше civil identity на LoA High, pre-issue-ваше credential-flow WIA/KA и не правеше ARF Topic 40 prerequisites testable | Unit activation установява provider/instance trust, independent recovery, approved WSCA/WSCD keystore/user-control challenge и authorization за future attestation capability, но не издава WIA/KA. Actual one-process WIA и nonce-bound one-use KA се издават едва за конкретен issuance process след target-issuer `c_nonce`; PID identification/delivery/activation и production LoA High/WSCA/WSCD evidence имат отделни gates |
-| Wallet-to-wallet | WIA/KA неправилно се използваха за mutual authentication | TS3 artefacts остават issuance-only; W2W е disabled до одобрен механизъм за verifier-wallet authentication в TS9 |
+| Wallet-to-wallet | WIA/KA неправилно се използваха за mutual authentication | TS3 artefacts остават issuance-only; W2W е disabled в SYNTHETIC_E2E_V1; FULL DEC-026 изпълнява two-emulator QR/BLE с explicit synthetic ReaderAuth/unit-status substitute, local history и restart-safe quotas; standardized TS9 authentication и independent interoperability остават promotion-gated |
 | PID lifecycle | Issuer state, Wallet Unit transition и activation се сливаха | ARF issuer/unit lifecycle-ите са отделни; local `ACTIVATION_PENDING` блокира употребата, но не променя issuer/unit state; pre-provisioned `ISSUED` edge остава explicit profile decision |
 | RP governance | Access и optional registration certificates се смесваха; terminal state се различаваше | Ролите са разделени и каноничният registry terminal state е `CANCELLED` |
 | RP implementation boundary | Registry можеше да изглежда като signer и custodian на двата certificate типа | Отделни access-CA/registration-CA adapters и ownership paths пазят provider keys извън `SVC-RPREG` |
 | Credential formats | SD-JWT VC можеше да се чете като автоматично изпълнение на W3C VCDM 1.1 референцията, а moved PID Rulebook се приписваше на ARF repository pin-а | Съответствието остава неустановено до exact standard/Rulebook pin, clause mapping и independent review; `GUIDE-EU-004` и отделният observed Rulebook 1.6 lock пазят provenance-а отделен. Rulebook claim-ът за updated CIR 2024/2977 и portrait gate-ът 24 месеца след неизвестната entry-into-force дата остават `CW-001` blocker и не се приписват на `LAW-EU-003` |
 | rQES authorization | Project AER и SAD можеха да изглеждат еквивалентни, а detached evidence — като доказано QTSP enforcement | `WAL-027`/`ACC-009`/`ACC-010` изискват exact evaluated SAD/SCAL authorization с direct SAM enforcement; legacy/project AER е само optional audit/interoperability evidence и не носи activation, validity или sole-control claim |
 | Recovery | Lost-device flow обещаваше безусловно reissuance | Нови keys/attestations са задължителни; credential reissuance следва policy на конкретния issuer |
-| Migration object | Generic data/configuration беше смесено с TS10 `MigrationData`, а ARF Mig_03a fallback изглеждаше representable без доказателство | `WAL-023`/`ACC-022` запазват ARF metadata-or-transfer semantics и mandatory JWE algorithms, но capability-то е disabled до Q-27/DEC-027, защото observed TS10 няма очевидно поле за non-device-bound metadata fallback |
+| Migration object | Generic data/configuration беше смесено с TS10 `MigrationData`, а ARF Mig_03a fallback изглеждаше representable без доказателство | `WAL-023`/`ACC-022` запазват ARF metadata-or-transfer semantics и mandatory JWE algorithms, в SYNTHETIC_E2E_V1 capability-то остава disabled; FULL DEC-027 приема synthetic-ts10-migration-v1 с existing CredentialInfo metadata/reissue choice като explicit semantic exception, без нов field/private-key export; unmodified TS10/real cross-wallet admission остава promotion-gated |
 | Transparency trace | Binary release transparency и identity-transaction transparency бяха смесени в един безусловен gate | `CAP-052`/`SUP-001`/`ACC-014` държат core release manifest, inclusion, checkpoint и witness gate; `CAP-050`/`ACC-011` държат WUA/PID/QES/qseal event types отделно conditional и забраняват log call/wait, когато type-ът е disabled |
 | Trust publication | Commission-owned TLPub duties бяха приписани на national `SVC-TRUST` | Commission artefacts са external validated inputs; national/project mirror behavior е отделна project policy |
 | Privacy/evidence | „Opaque“ и успешен тест можеха да се приемат за достатъчни | Linkability/personal-data classification, DPIA, reviewer и immutable evidence са отделни gates |
@@ -83,7 +83,7 @@ flowchart LR
 | <a id="gap-12"></a>`GAP-12` | Requirement decomposition | Някои parent IDs събират независимо имплементируеми или оценими obligations; един row-level status би скрил partial implementation, особено за GDPR roles/bases/rights/transfers, RP minimisation, unlinkability/issuer observability/status, local history/provider access, telemetry/statistics and retention/deletion | `WP-00` atomic child controls с отделни binding/guidance/project provenance, tests, owners, evidence/reviewer and status; parent aggregation rule | Requirements / privacy architecture / verification |
 | <a id="gap-13"></a>`GAP-13` | Payment SCA actor, Bulgarian transposition and provider contract | TS12/PSD2/RTS mappings are candidate-only; wallet support cannot decide PSP applicability, exemptions or compliance | Named PSP/ASPSP actor map, verified Bulgarian transposition, immutable TS12 profile, contract and independent legal/security test review | Payment owner / Legal / Security / PSP |
 | <a id="gap-14"></a>`GAP-14` | Qualified seal and preservation production boundaries | Legal-entity mandate, seal credential/provider and qualified-preservation service/retention profile are unselected | Approved mandate/rulebook, typed QTSP contracts, qualified-service/trust evidence, preservation policy, negative tests and legal/technical review | QES/QTSP owner / Legal / DPO / Procurement |
-| <a id="gap-15"></a>`GAP-15` | External issuer, provider-registry and catalogue authority contracts | `CTR-039`/`CTR-040`/`CTR-031` are future-promotion contracts and immediate no-route gates in the active profile; competent registrar, external issuer and authoritative catalogue publisher are not allocated | Institutional RACI, signed interfaces/contracts, trust roots, lifecycle/exit tests and source-specific evidence before any executable promotion | Credential ecosystem / Institution / Legal |
+| <a id="gap-15"></a>`GAP-15` | External issuer, provider-registry and catalogue authority contracts | SYNTHETIC_E2E_V1 CTR-039/CTR-040/CTR-031 are immediate no-route gates; FULL DEC-022/DEC-030 admits the internal synthetic PSP/provider/common-catalogue branches only. Real competent registrar, external issuer and authoritative catalogue publisher remain promotion-gated | Institutional RACI, signed interfaces/contracts, trust roots, lifecycle/exit tests and source-specific evidence before any executable promotion | Credential ecosystem / Institution / Legal |
 
 Последната колона описва необходимата роля, не текущо назначен owner. Докато
 decision/risk register-ът показва `UNASSIGNED`, съответният blocker остава
@@ -100,7 +100,7 @@ national legal authority.
 1. G1 materialisation на вече canonical-ните 146 atomic child controls в
    bijective implementation control plan с exact row/snapshot digests, oracle и
    expected evidence, без промяна на source meaning.
-2. Human legal и technical review на 86-те primary реда и всички 354 source-mapping реда в
+2. Human legal и technical review на 86-те primary реда и всички 358 source-mapping реда в
    [`traceability.csv`](../evidence/traceability.csv),
    както и на 34-те `PENDING_REVIEW` source/standard dispositions от
    [`legal-sources.md`](../../baseline/legal-sources.md) в [evidence

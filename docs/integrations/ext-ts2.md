@@ -4,10 +4,10 @@
 
 > **Status:** `DRAFT`
 
-> **Active profile:** `CTR-030` is executable-disabled. Only schema/models and
-> a negative no-route fixture exist; there is no `SVC-PREG`/adapter process or
-> image, TS2 endpoint/credential, egress, queue, reconciliation state or
-> synthetic official receipt.
+> **SYNTHETIC_E2E_V1:** `CTR-030` is disabled; only schema/models and a negative
+> no-route fixture exist, with no SVC-PREG/adapter runtime, queue or state.
+> **SYNTHETIC_FULL_V1:** DEC-030 admits APP-OPERATOR/SVC-PREG/ADP-PROVIDER-NOTIF against the internal PKG-TESTKIT synthetic TS2 receiver, with exact allowlist/version/ETag and separate submitted/accepted/simulated-publication states.
+> The real Commission endpoint, notifying authority, credentials and official receipt/publication remain promotion-gated; a synthetic receipt confers no registration, certification or qualification authority.
 
 ## Authority and ownership
 

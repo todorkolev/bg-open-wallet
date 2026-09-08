@@ -4,10 +4,10 @@
 
 > **Status:** `DRAFT`
 
-> **Active allocation:** `CAP-029` wallet-to-wallet is executable-disabled. No
-> external peer-wallet endpoint, credential, route, queue or state exists;
-> invocation rejects before peer call/disclosure. Active work uses only bounded
-> interoperability fixtures, while the peer boundary below is future-only.
+> **SYNTHETIC_E2E_V1:** `CAP-029` W2W is disabled and invocation rejects before
+> peer call/disclosure, with no peer runtime/state beyond negative fixtures.
+> **SYNTHETIC_FULL_V1:** DEC-026 admits actual QR/BLE W2W between two internal KVM wallet peers using dedicated synthetic ReaderAuth, use-independent signed unit status, local history and restart-safe 5/hour, 20/day, 50/week quotas; no WIA/KA disclosure.
+> Independent external Wallet Providers, real peer authority and standardised STS9_30 authentication/conformance remain promotion-gated; the synthetic substitute is not a TS9 or physical/independent interoperability claim.
 
 ## Authority and ownership
 
@@ -23,9 +23,9 @@ test exchanges, incident route and compatible versions.
 
 ## Trust
 
-Trust uses the applicable Wallet Provider/solution lists, WIA/KA or approved
-wallet authentication mechanism, certification/status and exact transaction
-protocol. A successful demo or familiar source repository is not production
+W2W requires an approved verifier-wallet authentication mechanism and applicable
+Wallet Provider recognition/status; WIA/KA are issuance-only and never peer-authentication credentials. FULL uses only the DEC-026 synthetic ReaderAuth/unit-status substitute.
+Real certification, standardised peer authentication and independent interoperability require promotion; a successful demo or familiar source repository is not production
 trust.
 
 ## Exchanged data

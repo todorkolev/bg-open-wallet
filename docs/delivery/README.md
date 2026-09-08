@@ -119,7 +119,7 @@ flowchart LR
     A["ACC-001–007<br/>activation, PID, disclosure, RP, offline"]
     B["ACC-008–015<br/>recovery, QES, transparency, supply chain, restore"]
     C["ACC-016–020<br/>PID activation, wallet-to-wallet, history, incident, RP lifecycle"]
-    D["ACC-021–026<br/>Trust Mark, Q-27-gated migration/export,<br/>support, policies, alternative, certification boundary"]
+    D["ACC-021–026<br/>Trust Mark, E2E migration gate / FULL DEC-027 export,<br/>support, policies, alternative, certification boundary"]
     E["ACC-027–031<br/>pseudonyms, local privacy, accessibility, freshness UX, second channel"]
     F["ACC-032–035<br/>trust/status/validation, API/admin controls, QES entitlement, security exit"]
     G["ACC-036–039<br/>protocol split, WYSIWYS, key boundaries,<br/>TS3 privacy/horizon/polling + PID revocation"]

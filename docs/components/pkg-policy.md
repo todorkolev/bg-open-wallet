@@ -51,8 +51,8 @@ outcomes across controllers.
 `SYNTHETIC_E2E_V1` has no `SVC-CATALOG` runtime/path at all: consumers use only
 release-bound local PID/RP manifests through their owning contracts, while the
 package consumes the resulting reviewed policy model through `CTR-019`. A
-future promoted `CTR-031` terminates at its explicitly approved consuming
-services; even then the package must not join, call or bypass it. Governing
+FULL synthetic `CTR-031` under DEC-022/DEC-030, and real-authority CTR-031 only after promotion, terminate at explicitly approved consuming
+services; the package must not join, call or bypass them. Governing
 decisions and source clauses remain linked metadata, never copied free-form
 interpretations.
 
@@ -91,9 +91,9 @@ global identifiers, incomplete processor or backup disposition, consent/basis
 conflation and a false `COMPLETED` deletion result.
 
 Primary coverage: `GOV-003`, `SRV-015`, `SRV-025`, `ACC-041`, `ACC-053`,
-`J-27`, `CTR-019` and `CTR-042`. Active `SRV-025`/`ACC-053` coverage is the
-no-route/no-catalogue-state negative gate; future catalogue provenance and
-snapshot resolution belong to future approved `CTR-031` consumers, not this
+`J-27`, `CTR-019` and `CTR-042`. In `SYNTHETIC_E2E_V1`, `SRV-025`/`ACC-053` coverage is the
+no-route/no-catalogue-state negative gate; FULL catalogue provenance and
+snapshot resolution are tested at the DEC-022/DEC-030 `CTR-031` consumers, not this
 package.
 
 ## Decisions, risks and deviations
@@ -111,9 +111,9 @@ package.
   reviewed migration. Real actor, lawful-basis and national applicability
   approval remains a G4–G6 promotion gate, not a blocker for the synthetic
   package schema.
-- Deviation guard: `PKG-POLICY` has no catalogue client. In the active profile
-  no `SVC-CATALOG`/`CTR-031` runtime exists; after a future promotion the package
-  still cannot become an alternate publication or resolution route around it.
+- Deviation guard: `PKG-POLICY` has no catalogue client. In `SYNTHETIC_E2E_V1`
+  no `SVC-CATALOG`/`CTR-031` runtime exists; in FULL the package supplies reviewed policy models to the admitted consumers and
+  cannot become an alternate publication or resolution route around the catalogue.
 
 ## Upstream references
 

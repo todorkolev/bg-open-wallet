@@ -6,10 +6,10 @@
 
 > **Runtime boundary:** [`CTR-039`](../architecture/interfaces.md#ctr-039)
 
-> **Active profile:** `CTR-039` and generic EAA/PuB-EAA/QEAA issuance are
-> executable-disabled; invocation rejects before call/state. The only active
-> non-PID attestation is the internal narrow PoA `CTR-026` batch and it does not
-> contact this boundary or `SVC-CATALOG`.
+> **SYNTHETIC_E2E_V1:** `CTR-039` and generic EAA/PuB-EAA/QEAA issuance are
+> executable-disabled; only the internal narrow PoA `CTR-026` batch is active.
+> **SYNTHETIC_FULL_V1:** DEC-022 adds internal SVC-ATTEST membership via `CTR-026`/`SVC-CATALOG`; DEC-030 admits `CTR-039` only for the separate internal synthetic ASPSP issuer under `synthetic-ts12-sca-v1`.
+> The internal fixture owns its issuer keys/lifecycle/type-separated signed status; no project adapter becomes a PSP issuer. Real external EAA/PuB-EAA/QEAA/PSP authority, qualification and external routes remain promotion-gated.
 
 ## Authority and ownership
 

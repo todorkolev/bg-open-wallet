@@ -4,11 +4,11 @@
 
 > **Status:** `DRAFT`
 
-> **Active allocation:** future-only. `SYNTHETIC_E2E_V1` has no SCA credential
-> configuration, `ADP-SCA` process, payment-RP route/endpoint, provider
-> credential, egress, factor evaluator, queue or state. `CTR-033` and the
-> external SCA-attestation `CTR-039` branch reject before external call or wallet
-> authorization. Everything below is post-promotion target behavior.
+> **SYNTHETIC_E2E_V1 allocation:** SCA is disabled: no credential configuration,
+> ADP-SCA process, payment-RP endpoint, factor evaluator, queue or state;
+> `CTR-033`/`CTR-039` reject before call or wallet authorization.
+> **SYNTHETIC_FULL_V1:** DEC-030 `synthetic-ts12-sca-v1` admits separate internal PKG-TESTKIT ASPSP issuer/payment-RP `.test` peers, four pinned TS12 schemas, independent emulator factors and original signed type-separated PSP status.
+> FULL request/holder/KB-JWT transaction bindings and synthetic lifecycle execute through `CTR-033`/`CTR-039`; SCA authentication and simulated PSP outcome remain separate. Real actors, financial authority, payment networks and PSD2/platform assurance remain promotion-gated.
 
 ## Authority and ownership
 

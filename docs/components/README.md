@@ -25,9 +25,9 @@
 
 ## Карта на компонентите
 
-Диаграмата е ориентационен full-target component view. Пунктираните future
-edges нямат active runtime. Edge labels използват само
-контролирани или планирани `CTR-*` IDs; подробностите и readiness статусът им са
+Диаграмата е profile-scoped component view: FULL = `SYNTHETIC_FULL_V1`, E2E = `SYNTHETIC_E2E_V1`.
+Solid edges са admitted в означения profile; dotted future edges нямат runtime в нито един от двата synthetic profiles.
+`FULL CTR-*; E2E disabled` означава FULL-admitted synthetic route, не completed implementation; controlled/planned IDs и readiness статусът им са
 канонични в interface register-а.
 
 ```mermaid
@@ -99,8 +99,8 @@ flowchart LR
     IOS -->|CTR-002| PID
     AND -->|active CTR-008| VER
     IOS -->|active CTR-008| VER
-    AND -. future/disabled CTR-033; active no-route .-> SCA
-    IOS -. future/disabled CTR-033; active no-route .-> SCA
+    AND -->|FULL CTR-033; E2E disabled| SCA
+    IOS -->|FULL CTR-033; E2E disabled| SCA
     AND -. future CTR-012 disabled .-> QTSP
     IOS -. future CTR-012 disabled .-> QTSP
     OAPP -->|FULL CTR-035| IAM
@@ -116,7 +116,7 @@ flowchart LR
     WUS -. CTR-013 CAP-050 optional .-> TLOG
     PID -->|CTR-003| REG
     PID -->|CTR-004| IDP
-    PID -. future/disabled CTR-032; active no-route .-> MATCH
+    PID -->|FULL CTR-032; E2E disabled| MATCH
     PID -->|CTR-010| STATUS
     PID -. CTR-013 CAP-050 optional .-> TLOG
     AND -->|CTR-026| ATT
@@ -150,8 +150,8 @@ flowchart LR
     AND -->|CTR-016| SUPPORT
     IOS -->|CTR-016| SUPPORT
     SELF -->|CTR-016| SUPPORT
-    RPSDK -. future/disabled CTR-033; active no-route .-> SCA
-    SCA -. future/disabled CTR-033; active no-route .-> VER
+    RPSDK -->|FULL CTR-033; E2E disabled| SCA
+    SCA -->|FULL CTR-033; E2E disabled| VER
     TLOG -->|CTR-014| WIT
     WIT -->|CTR-014 split-view finding| INC
     CONTRACTS --> AND

@@ -14,11 +14,11 @@
 
 `SVC-ATTEST` is the framework for issuing non-PID attestations. Active
 `SYNTHETIC_E2E_V1` permits exactly one non-qualified project profile:
-`synthetic-proof-of-age-mdoc-v1`. Every real EAA, PuB-EAA, QEAA and other
-generic domain remains executable-disabled until its separate authority,
+`synthetic-proof-of-age-mdoc-v1`. In SYNTHETIC_E2E_V1 every other generic domain is disabled; real EAA, PuB-EAA and QEAA
+authority remains executable-disabled in both synthetic profiles until its separate authority,
 rulebook and promotion gates are approved.
 
-The dossier remains `DRAFT` because the generic/production boundary is not
+The dossier remains `DRAFT` because the real generic/production boundary is not
 approved; that status does not reopen the exact accepted synthetic subprofile.
 
 - **Owns:** the exact synthetic proof-of-age OpenID4VCI batch transaction,
@@ -34,7 +34,7 @@ approved; that status does not reopen the exact accepted synthetic subprofile.
 flowchart LR
     Wallet[APP-AND / APP-IOS] -->|CTR-026| ATT[SVC-ATTEST]
     Profile[Release-bound local PoA profile] --> ATT
-    ATT -. future CTR-031 disabled .-> CAT[SVC-CATALOG]
+    ATT -->|FULL CTR-031 synthetic catalogue; E2E disabled| CAT[SVC-CATALOG]
     ATT --> STATUS[SVC-STATUS]
     ATT --> KEYS[OPS-KEYS]
     PID[SVC-PID predicate-grant issuer] -->|one-time ES256 grant via wallet / CTR-026| ATT
@@ -51,7 +51,7 @@ flowchart LR
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
-| `ELM-SVC-ATTEST-001` | Exact profile loader | active: validates the release-bound local PoA profile/digest; future: resolves separately approved schema/issuer/policy versions FULL: exact shared catalogue/profile resolution for the separate generic domain. | active embedded immutable configuration, no catalogue resolver/cache/state |
+| `ELM-SVC-ATTEST-001` | Exact profile loader | active: validates the release-bound local PoA profile/digest; real promotion: resolves separately approved authoritative schema/issuer/policy versions; FULL: exact shared catalogue/profile resolution for the separate generic domain. | active embedded immutable configuration, no catalogue resolver/cache/state |
 | `ELM-SVC-ATTEST-002` | Nonce and issuance API | standard unprotected zero-octet nonce requests; one-time grant/access-token validation at the one standard Credential Endpoint and exact 30-item response. WIA/KA exchange and KA are bound to the issued nonce; its one `proofs.jwt` has exact protected `alg=ES256`, `typ=openid4vci-proof+jwt`, `jwk=<exact crv/kty/x/y-only public projection of KA attested_keys[0]>`, `key_attestation=<exact KA>`, exact body `aud`/`iat`/`nonce`, `attested_keys[0]` signature and no top-level KA | transient unused nonce/grant≤15m/no-backup plus committed-body replay state only through the first next UTC-minute slot while access token/KA/nonce/proof remain valid; no 24h credential replay |
 | `ELM-SVC-ATTEST-003` | Credential builder | `eu.europa.ec.av.1` mdoc with only issuer-signed boolean `age_over_18`, exact tag-24 MSO/DS/IACA issuerAuth, ES256 device binding and coarsened identical batch timestamps FULL: separate generic SD-JWT builder; unchanged age-only mdoc builder supplies AgeAtLeast18V1, never DOB or remote prover. | key operation via `OPS-KEYS`; OS-CSPRNG item random/status index |
 | `ELM-SVC-ATTEST-004` | Lifecycle publisher | type-specific expiry/revocation/status | issuer lifecycle store |
@@ -61,8 +61,8 @@ flowchart LR
 | Contract | Direction | Peer | Capabilities | Failure behavior |
 |---|---|---|---|---|
 | `CTR-026` | inbound presentation/consumption | wallet apps presenting the SVC-PID grant obtained only through `CTR-002` | `002`, `003` | wrong/replayed/expired/audience-or-binding-mismatched grant, format/type/element, batch cardinality other than 30, reused/missing target key or WIA/KA proof, mixed dataset, wrong `bgow-pad-v1` body/header/frame/timing, stale evidence or ambiguous result rejects atomically; SVC-ATTEST never receives a PID credential/source/person identifier |
-| `CTR-031` | FULL active-synthetic / E2E disabled | `SVC-CATALOG` | `001` | active invocation rejects before call/state; absent/invalid local release-bound profile blocks issuance, while future catalogue behavior needs separate promotion |
-| `CTR-003`, `CTR-004`, `CTR-032` | future generic-domain only | `ADP-REG`, `ADP-IDPROOF`, `ADP-MATCH` | none in active PoA profile | executable-disabled for active PoA; any attempted direct source/proofing/matching lookup rejects before call or durable state |
+| `CTR-031` | SYNTHETIC_FULL_V1 synthetic read; SYNTHETIC_E2E_V1 disabled | `SVC-CATALOG` | `001` | E2E invocation rejects before resolver/cache/call/state; its embedded PID/RP/PoA manifest still validates locally. FULL DEC-022/DEC-030 consumes only exact namespaced SVC-CATALOG snapshots bound to the existing signed release manifest and authenticated provider projection where applicable; missing, stale, unknown, conflicting or rollback input blocks use, with no new signer, presentation-time fetch or real-authority route. |
+| `CTR-003`, `CTR-004`, `CTR-032` | real generic-domain promotion only; parent PoA and FULL DEC-022 membership do not use these direct source/proofing/matching routes | `ADP-REG`, `ADP-IDPROOF`, `ADP-MATCH` | none in active PoA profile | executable-disabled for active PoA; any attempted direct source/proofing/matching lookup rejects before call or durable state |
 | `CTR-010` | publish/read | `SVC-STATUS` | `004` | exact attestation-type profile is required; no generic status semantics may be assumed |
 | `CTR-036` | bidirectional | `OPS-KEYS` | `002` | key/profile failure prevents signing |
 
@@ -237,7 +237,7 @@ ordinal mismatch се отказва преди batch issuance.
 
 | Deployment unit | Exposure | Scale/HA | Health/SLO | Backup/upgrade |
 |---|---|---|---|---|
-| synthetic proof-of-age issuer plus disabled generic plug-in boundary | wallet-facing synthetic endpoint; real domain adapters disabled | isolated worker; deterministic non-security fixtures only, runtime security randomness from OS CSPRNG; production HA `OPEN — PROMOTION ONLY` | batch=30, fail-closed cardinality/grant/single-use and scheduled-status gates; общите active synthetic engineering targets са в `docs/delivery/operations.md` | no application-domain backup; environment-local ES256 keys |
+| synthetic PoA issuer plus FULL DEC-022 membership branch; SYNTHETIC_E2E_V1 generic plug-in disabled | wallet-facing synthetic endpoint; real domain adapters disabled | isolated worker; deterministic non-security fixtures only, runtime security randomness from OS CSPRNG; production HA `OPEN — PROMOTION ONLY` | batch=30, fail-closed cardinality/grant/single-use and scheduled-status gates; общите active synthetic engineering targets са в `docs/delivery/operations.md` | no application-domain backup; environment-local ES256 keys |
 
 ## Verification and traceability
 

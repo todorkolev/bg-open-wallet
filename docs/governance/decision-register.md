@@ -1413,7 +1413,7 @@ mechanism.
 
 ### Parent / promotion default
 
-Wallet-to-wallet capability е `disabled`. Само WP-00 може да подготвя
+В SYNTHETIC_E2E_V1 wallet-to-wallet capability е `disabled`; FULL DEC-026 below is the accepted synthetic exception. Само WP-00 може да подготвя
 документация, contract/schema описания и isolated synthetic fixtures по
 observed candidate constraints; feature implementation и enablement са
 забранени. Не може да се избере proprietary mechanism, SD-JWT/remote W2W,
@@ -1468,7 +1468,7 @@ fallback при non-device-bound attestation. Това е profile conflict за 
 
 ### Parent / promotion default
 
-Migration capability е `disabled`. Само WP-00 може да подготвя документация,
+В SYNTHETIC_E2E_V1 migration capability е `disabled`; FULL DEC-027 below is the accepted synthetic exception. Само WP-00 може да подготвя документация,
 contract/schema описания и isolated synthetic schema/negative fixtures;
 feature implementation и enablement са забранени. Не се export-ва object,
 който пропуска ARF fallback, не се добавя непиновано extension поле и не се

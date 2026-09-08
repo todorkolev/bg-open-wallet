@@ -41,7 +41,7 @@ new authentic source or long-term identity store.
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
 | `CTR-003` | `SVC-PID ↔ ADP-REG ↔ EXT-AUTH-SOURCE` logical port implemented by `synthetic-registry-v1`; a real source provider only after promotion | `001`–`005` | Unknown source/profile, non-`SYN-*` input in the synthetic branch, missing or wrong purpose/issuance-transaction binding, stale metadata, ambiguous result or failed provenance blocks the requesting issuer before credential issuance. |
-| `CTR-031` | no active route; future promoted catalogue consumers only | future dependency only | Active invocation rejects before call/state: the adapter consumes only the release-bound local PID source/schema manifest through `CTR-003` and contains no `SVC-CATALOG` client, resolver or cache. A future promoted catalogue profile must be separately pinned and cannot be bypassed. |
+| `CTR-031` | SYNTHETIC_FULL_V1 synthetic catalogue consumer; SYNTHETIC_E2E_V1 no-route | FULL `001`–`005`; E2E negative gate | E2E consumes only the release-bound local PID source/schema manifest through `CTR-003`, with no runtime resolver/cache. FULL DEC-022/DEC-030 additionally consumes exact namespaced SVC-CATALOG snapshots bound to the existing signed release manifest, with authenticated provider projection where required; stale/unknown/rollback/type conflict rejects and never mutates inherited PID source semantics. No source fetch at presentation, new catalogue signer or real authoritative-source route; production remains promotion-gated |
 | `CTR-035`, `CTR-037` | `OPS-IAM`, `OPS-OBS` | all | Missing workload authority fails closed; telemetry outside the allowlist is rejected. |
 
 `CTR-003` names both issuer types, but does not make their authority, schema or
@@ -86,8 +86,8 @@ of non-`SYN-*` or ambiguous-provenance input and absence of external network
 traffic, real-source credentials and authentic-source claims.
 
 Primary coverage: `SRV-001`, `SRV-021`, `ACC-002`, `ACC-046`, `J-02`, `J-14`
-and `CTR-003`; `CTR-031` is only a future disabled-gate negative test in the
-active profile.
+and `CTR-003`; `CTR-031` remains a no-route negative in `SYNTHETIC_E2E_V1`.
+`SYNTHETIC_FULL_V1` additionally tests exact catalogue/provider bindings, stale/unknown/rollback refusal and the DEC-022/DEC-030 synthetic consumer branch; real-source authority remains promotion-gated.
 
 ## Decisions, risks and deviations
 

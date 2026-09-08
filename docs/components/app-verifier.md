@@ -46,12 +46,12 @@ flowchart LR
 
 | Capability ID | Trigger/input | Observable result | Requirements | Acceptance |
 |---|---|---|---|---|
-| `CAP-APP-VERIFIER-001` | active direct native online/proximity use case; future browser/combined/intermediary | active request contains only registered actor, purpose and attributes, fresh transaction metadata and exact RP/reader signing binding. Disabled channels have no entry point/bridge/route/state and reject before request/disclosure; intermediary requires separate zero-persistence proof before promotion FULL DEC-030: browser/combined/intermediary request preview with separate registered actors and no intermediary persistence. | `SRV-007`, `SRV-022`, `WAL-005`, `WAL-006`, `WAL-008`, `WAL-029`, `WAL-030`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-063`, `ACC-064` |
+| `CAP-APP-VERIFIER-001` | direct native online/proximity use case; FULL synthetic browser/combined/named-intermediary | active request contains only registered actor, purpose and attributes, fresh transaction metadata and exact RP/reader signing binding. In SYNTHETIC_E2E_V1, disabled channels have no entry point/bridge/route/state and reject before request/disclosure; FULL intermediary requires zero-persistence tests before feature acceptance; real intermediary authority requires promotion. FULL DEC-030: browser/combined/intermediary request preview with separate registered actors and no intermediary persistence. | `SRV-007`, `SRV-022`, `WAL-005`, `WAL-006`, `WAL-008`, `WAL-029`, `WAL-030`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-004`, `ACC-020`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-048`, `ACC-063`, `ACC-064` |
 | `CAP-APP-VERIFIER-002` | wallet response | machine-readable validation/policy result is rendered with allowlisted claims only and has RP-purpose retention/deletion disposition without cross-session/RP identifier | `SRV-010`, `SRV-011`, `SRV-022`, `DAT-001` | `ACC-005`–`ACC-007`, `ACC-013`, `ACC-030`, `ACC-032`, `ACC-042`, `ACC-047` |
 | `CAP-APP-VERIFIER-003` | offline/proximity session | exact QR/BLE reader role creates a fresh P-256 `EReaderKey` and session state, but signs detached ES256 ReaderAuthenticationBytes with the separate non-exportable RP ReaderAuth key matching its pre-issued maximum-30-day access leaf; it accepts one terminal DeviceResponse/status20 and only `eu.europa.ec.av.1/age_over_18=true`, while cache/time validation makes zero network calls | `WAL-004`, `WAL-016`, `DAT-001`, `DAT-002` | `ACC-003`, `ACC-006`, `ACC-007`, `ACC-013`, `ACC-036`, `ACC-042`, `ACC-047`, `ACC-064` |
 | `CAP-APP-VERIFIER-004` | user declines wallet route | `synthetic-assisted-web-v1` accessible simulator handles both RP fixtures with a one-time run reference, no wallet/credential/identity graph and only a test result | `WAL-014`, `WAL-026` | `ACC-025`, `ACC-029` |
 | `CAP-APP-VERIFIER-005` | conformance run for an approved profile | deterministic positive/negative fixture result is exported without production personal data; an unapproved W2W profile yields only disabled/gate evidence, not a simulated feature-success result | `SEC-001`, `DAT-001` | `ACC-024`, `ACC-027`, `ACC-035`, `ACC-042` |
-| `CAP-APP-VERIFIER-006` | future ZKP or representation response | executable-disabled in active: no prover/verifier/mandate route/parameter/state exists and invocation rejects before request/disclosure; after promotion, proof/mandate bindings and represented context are validated separately FULL: AgeAtLeast18V1 minimal result plus explicit crypto/holder/status/non-production findings; representation remains disabled. | `SRV-022`, `WAL-031`, `WAL-033` | `ACC-049`, `ACC-051` |
+| `CAP-APP-VERIFIER-006` | FULL AgeAtLeast18V1 response; representation remains disabled in both profiles | executable-disabled in SYNTHETIC_E2E_V1: no prover/verifier/mandate route/parameter/state exists and invocation rejects before request/disclosure; in FULL proof bindings, and after real promotion mandate bindings, and represented context are validated separately. FULL: AgeAtLeast18V1 minimal result plus explicit crypto/holder/status/non-production findings; representation remains disabled. | `SRV-022`, `WAL-031`, `WAL-033` | `ACC-049`, `ACC-051` |
 
 | Element ID | Element | Responsibility | Runtime / store |
 |---|---|---|---|
@@ -70,7 +70,7 @@ flowchart LR
 | `CTR-005`, `CTR-006` | indirect/read active | `SVC-RPREG`, `ADP-RP-ACCESS-CA` artefacts | `001` | suspended/cancelled/invalid RP/access-certificate state prevents request |
 | `CTR-007` | future/disabled | registration-certificate schema/no-route fixture | `001` negative gate only | invocation rejects before adapter call/state; absence does not block active registry/access-certificate validation |
 | `CTR-028` | direct/read for local proximity; indirect through `SVC-VERIFIER` for online sessions | signed trust/status artefacts only | `002`, `003`, `006` | exact unsigned embedded validation policy is release-manifest-digest-bound; validation is local or a transient authenticated `CTR-011` call/result, never a signed projection/reusable cache; unknown/stale/error/policy conflict is never coerced |
-| `CTR-031` | future/disabled | `SVC-CATALOG` | `001`, `003`, `006` | active synthetic has no resolver, external fetch, cache or catalogue state; invocation rejects before call, while unknown local release-bound schema/profile fails closed |
+| `CTR-031` | SYNTHETIC_FULL_V1 synthetic read; SYNTHETIC_E2E_V1 disabled | `SVC-CATALOG` | `001`, `003`, `006` | E2E invocation rejects before resolver/cache/call/state; its embedded PID/RP/PoA manifest still validates locally. FULL DEC-022/DEC-030 consumes only exact namespaced SVC-CATALOG snapshots bound to the existing signed release manifest and authenticated provider projection where applicable; missing, stale, unknown, conflicting or rollback input blocks use, with no new signer, presentation-time fetch or real-authority route. |
 | `CTR-042` | controller-scoped lifecycle | RP/controller endpoint and its stores/processors | `002` | access/export/expiry/deletion is exact-RP scoped; partial/retained/processor/backup state remains explicit without cross-RP subject search |
 | `CTR-043` | bidirectional/local or RP-controlled signer call | `EXT-DEVICE` reader OS, secure keystore or approved RP signer | `001`, `003` | missing, revoked, stale, wrong-instance, non-approved or exportable key/certificate blocks request signing; no test-key fallback |
 
@@ -93,8 +93,8 @@ mandatory backend interaction or hidden online-freshness claim.
 Neither online nor proximity mode propagates caller/edge request IDs or joins
 IP/UA/TLS/path/time/size with the result. Online raw response remains only in the
 one-time `SVC-VERIFIER` boundary; local proximity erases response/session bytes
-after the approved result is committed. Combined/intermediary mode is disabled
-until routing retains nothing at the intermediary on success, retry, crash or
+after the approved result is committed. In `SYNTHETIC_E2E_V1`, combined/intermediary mode is disabled.
+`SYNTHETIC_FULL_V1` executes DEC-030 routing with no intermediary persistence on success, retry, crash or
 terminal failure.
 
 ## State, data and trust
@@ -124,7 +124,7 @@ terminal failure.
 - `SRV-022` controls the verifier-system boundary. `DEC-010`/`DEC-014`/
   `DEC-015` fix the synthetic RP projection, no-storage/15-minute transient
   data and LOW-risk offline profile; real controller/retention and additional
-  feature profiles remain promotion/future work.
+  real-authority profiles remain promotion work; FULL scoped browser/combined/intermediary and AgeAtLeast18V1 use DEC-030.
 
 ## Deployment and operations
 
@@ -158,9 +158,9 @@ CA key or demo signing key is never loaded by the application.
   manifest-bound synthetic access-certificate/reader key contract under
   `DEC-010`/`DEC-015`; real controller/retention, CA and reader hardware
   admission remain G4–G6 evidence.
-- W2W verifier-wallet behavior remains disabled until Q-26 is decided.
-- `ACC-017` is not allocated to the generic conformance capability; a future
-  APP-side W2W capability requires its own approved profile, contract and dossier update.
+- `SYNTHETIC_E2E_V1` keeps W2W disabled. FULL DEC-026 assigns Holder/Verifier Wallet roles to the wallet apps on two KVM peers, not to this RP reader.
+- `ACC-017` belongs to that explicit wallet-role suite; the generic conformance capability does not confer Wallet Unit identity on APP-VERIFIER.
+  Real/independent cross-wallet authentication and interoperability remain promotion-gated.
 
 ## SYNTHETIC_FULL_V1 contract scope
 

@@ -8,7 +8,7 @@
 > `synthetic-registry-v1` implementation of the logical `EXT-AUTH-SOURCE` port
 > behind `ADP-REG`. It receives only generated `SYN-*` requests and makes no real
 > external endpoint, authority or identity claim. The real-source integration
-> described below remains `OPEN` only for promotion.
+> described below remains `OPEN` only for promotion. SYNTHETIC_FULL_V1 adds DEC-030 generated country-pair matching and DEC-022 internal membership fixtures; neither is a real authentic-source authority or external route.
 
 ## Authority and ownership
 

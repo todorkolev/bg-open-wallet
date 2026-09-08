@@ -69,7 +69,7 @@ Functional и assurance резултатите са обобщени чрез `S
 `ENABLED` изисква пълния applicable functional evidence, неизбрано
 `CONDITIONAL` и `DISABLED` изискват зелен disabled/gate test, а избрано
 `CONDITIONAL` изисква посочения decision/profile и пълния applicable evidence.
-Тези scope/gate решения ограничават първия pilot release, но не премахват
+Тези scope/gate решения ограничават първия SYNTHETIC_E2E_V1 pilot release, но не премахват
 capability records или component boundaries от target архитектурата:
 
 - един PID issuer, един canonical PID attribute set и поне два RP use cases;
@@ -86,9 +86,9 @@ capability records или component boundaries от target архитектур�
   device signature, един `age_over_18` request, нула runtime network calls и
   fail-closed downgrade; remote mdoc/ISO 18013-7 не е част от active use case;
 - wallet-to-wallet (`CAP-029`) и TS10 migration (`CAP-030`) са `DISABLED` за
-  първия pilot; Q-26/Q-27 блокират само бъдещото им enablement, а не M5, ако
+  SYNTHETIC_E2E_V1; FULL DEC-026/DEC-027 admits scoped W2W/migration, while real authentication/interop remains promotion-gated. Parent M5 passes if
   disabled/gate evidence е зелен;
-- multiple-unit/replacement е `CONDITIONAL`; external QES е `DISABLED` в
+- SYNTHETIC_E2E_V1 multiple-unit/replacement е `CONDITIONAL`; FULL DEC-013 admits at most two independent units without cloning/primary/WUS; external QES е `DISABLED` в
   active `V1-A_SYNTHETIC_SIGNING_ONLY` и може да стане conditional само чрез бъдещ `V1-B`
   profile след Q-11/Q-18 и provider-admission gates; identity-transaction
   transparency е `CONDITIONAL`, но executable-disabled от `DEC-008` за

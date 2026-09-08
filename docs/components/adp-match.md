@@ -42,13 +42,13 @@ branch по `DEC-030`; real-provider behavior остава promotion-only.
 
 | Contract | Direction / peer | Capabilities | Failure behavior |
 |---|---|---|---|
-| `CTR-032` | FULL active-synthetic / E2E disabled `SVC-PID/SVC-ATTEST ↔ ADP-MATCH ↔ EXT matching source` | negative gate only; future `001`–`005` | E2E invocation rejects before call, egress, remediation or durable state. After promotion, no-match, ambiguity, unauthorised access, stale provenance or endpoint failure blocks continuation. |
+| `CTR-032` | FULL `SVC-PID ↔ ADP-MATCH ↔ internal synthetic source`; SYNTHETIC_E2E_V1 disabled; real source/SVC-ATTEST matching only after promotion | FULL `001`–`005`; E2E negative gate | E2E rejects before call/remediation/state. FULL exact MATCH only may continue; NO_MATCH/AMBIGUOUS/INSUFFICIENT, wrong actor/purpose, stale provenance or outage blocks issuance. No manual result/merge; real matching remains promotion-gated. |
 | `CTR-003` | active source result from `ADP-REG` via issuer; no call into this adapter | negative separation gate | Source lookup remains an independent active decision and never implicitly enables matching. |
 | `CTR-018`, `CTR-019` | `PKG-CONTRACTS`, `PKG-POLICY` | all | Unknown result or policy version fails closed. |
 
 ## State, data and trust
 
-For the future promoted profile, inputs carry attribute identifiers, values only when required, country, source
+FULL generated-fixture inputs, and real inputs only after promotion, carry minimum attribute identifiers/values, country, source
 and freshness provenance. Results contain classification, applied rules/version
 and evidence reference. No reusable EU-wide subject index, derived identity hash
 or population cache is created.
@@ -70,12 +70,12 @@ deletion jobs are then mandatory.
 ## Verification and traceability
 
 The E2E test is a negative no-route fixture proving absence of engine,
-egress, remediation and state. After promotion, country-pair fixtures cover
+egress, remediation and state. In FULL, generated country-pair fixtures cover
 diacritics/transliteration, multiple names, date and place variations, homonyms,
 missing fields, replay and ambiguous cases and prove no match-data leakage.
 
 Primary E2E coverage: `ACC-054` disabled gate and `CTR-032` no-route fixture.
-`SRV-027` and `J-19` describe the future promoted behavior.
+`SRV-027` and `J-19` also require the FULL DEC-030 positive/negative matching suite; real national matching stays promotion-gated.
 
 ## Decisions, risks and deviations
 
