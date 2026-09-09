@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-09 10:35'
 labels:
   - implementation
 milestone: m-0
@@ -38,7 +38,10 @@ modified_files:
   - adapters/payment-sca/build.gradle.kts
   - adapters/identity-matching/build.gradle.kts
   - apps/android-wallet/build.gradle.kts
-  - apps/verifier/build.gradle.kts
+  - apps/android-wallet/app/build.gradle.kts
+  - apps/android-wallet/app/src/main/AndroidManifest.xml
+  - apps/verifier/android/build.gradle.kts
+  - apps/verifier/android/src/main/AndroidManifest.xml
   - apps/operator-portal/build.gradle.kts
   - apps/operator-portal/package.json
   - packages/testkit/package.json
@@ -69,11 +72,11 @@ journey_ids: J-14; J-15; J-17; J-18; J-19; J-24
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 settings.gradle.kts registers the provider-registry, catalogue, provider-notification, payment-SCA and identity-matching projects, the Android wallet and Android verifier application modules and the Kotlin/WebFlux operator-portal backend-for-frontend, and this candidate also writes each of those modules' own minimal descriptor so the registration compiles and runs an empty test source set; a registered path without a descriptor, or a descriptor without a registration, fails the build
+- [ ] #1 settings.gradle.kts registers the provider-registry, catalogue, provider-notification, payment-SCA and identity-matching projects and the Kotlin/WebFlux operator-portal backend-for-frontend together with each minimal descriptor. The existing :app-and project remains the wallet core library at apps/android-wallet with its existing domain regressions retained; :app-and-app is registered at apps/android-wallet/app and consumes :app-and without moving or duplicating its domain logic; :app-verifier-android is registered at apps/verifier/android alongside the existing verifier web application. Both Android child projects have their own build.gradle.kts and minimal src/main/AndroidManifest.xml within this candidate, so each registration compiles and reaches its empty test source set. A registered path without its descriptor, or a descriptor without its registration, fails the build
 - [ ] #2 The root npm workspace list and package-lock.json carry the operator-portal frontend, the mailbox-viewer and the iOS web-rendering packages, each with its own package.json written here, and every site that froze the previous workspace closure is extended in the same candidate - the lock verifier's exact npm closure, the node-check and workspace test scripts, the evidence inputs, the staging and entrypoint assumptions, and the two package tests that assert the singleton workspace set in the RP SDK and the self-care portal. A site left asserting the old set fails the gate, and that failure is demonstrated before the fix
 - [ ] #3 An unqualified gate task (for example run_gradle check and the npm workspace test script) provably reaches every newly registered module, including both halves of the operator portal - the Kotlin/WebFlux backend-for-frontend and its npm frontend: the candidate records the executed task list or dry-run output naming each module, not merely the presence of a hook
 - [ ] #4 Every dependency the new modules need is in the verified offline closure with an exact version and digest; a coordinate missing from the closure fails the build instead of reaching the network
-- [ ] #5 Every module this task registers has its buildable descriptor inside this task's declared paths, and adding those descriptors regenerates the source-input digests of every qualified mobile root they touch. If a module's descriptor must live at a path this task does not declare, the task blocks with that exact path named rather than writing outside its scope or leaving a registration unbuildable for a later task to repair
+- [ ] #5 Every module this task registers has its buildable configuration inside this task's declared paths. The wallet core stays at its existing root; no additional core child project is introduced. Android child manifests contain only the minimal application declaration needed to build the empty modules, with no flow permissions, activities or domain implementation; the actual wallet and verifier shells remain BGOW-001.90 and BGOW-001.94. Adding the configuration regenerates the source-input digests of every qualified mobile root it touches. Any further required configuration path outside the declared scope blocks this task with the exact path named before a write; no registration is left unbuildable for a later task to repair
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the provider-registry, catalogue, operator-portal and Android flows these registrations make buildable in the Tier A demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
@@ -87,5 +90,5 @@ journey_ids: J-14; J-15; J-17; J-18; J-19; J-24
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Add each Gradle project, its minimal descriptor and its settings registration together, and each npm package, its package.json and its root workspace and lock entry together, extending every peer that froze the previous sets - including the two package tests that assert the singleton workspace. Add the new coordinates to the version catalogue and verification metadata. Prove execution by capturing the resolved task list of an unqualified gate invocation over every module including both operator-portal halves, and prove closure completeness by removing one coordinate and observing a build failure rather than a network fetch. Component implementation stays with the component tasks.
+Add each Gradle project, its minimal descriptor and its settings registration together, and each npm package, its package.json and its root workspace and lock entry together, extending every peer that froze the previous sets - including the two package tests that assert the singleton workspace. The exact Android configuration handoff is :app-and at apps/android-wallet as the existing consumable core library, :app-and-app at apps/android-wallet/app with a dependency on :app-and, and :app-verifier-android at apps/verifier/android beside the existing web verifier. The child descriptor and minimal manifest files are named in scope because each registered Android application must be buildable in this producer; they add no product flow or domain logic. Add the new coordinates to the version catalogue and verification metadata. Prove execution by capturing the resolved task list of an unqualified gate invocation over every module, the retained core regressions and both operator-portal halves, and prove closure completeness by removing one coordinate and observing a build failure rather than a network fetch. Component implementation stays with the component tasks.
 <!-- SECTION:PLAN:END -->

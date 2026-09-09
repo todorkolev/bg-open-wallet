@@ -4,7 +4,7 @@ title: Rebind the sealed gate to the current canon bytes and the Run 2 task corp
 status: To Do
 assignee: []
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-09 10:35'
 labels:
   - implementation
 milestone: m-0
@@ -53,7 +53,7 @@ journey_ids: J-22
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The toolchains lock's baseline binding equals the SHA-256 of the tracked baseline/versions.lock at the candidate, and every site that binds either that digest or the toolchains-lock digest moves with it in the same candidate: the lock itself, the foundation image entry point's expected lock digest, the offline mobile-assessment wrapper's baseline guard and the semantic-lab lock-digest fixture. Each stays an exact binding whose failure message names its source, the six-toolchain closure and the MobSF rows are unchanged, and a deliberately wrong digest is demonstrated to fail the lock verifier
+- [ ] #1 The toolchains lock's baseline binding equals the SHA-256 of the tracked baseline/versions.lock at the candidate, and every site that binds either that digest or the toolchains-lock digest moves with it in the same candidate: the lock itself, the foundation image entry point's expected lock digest, the offline mobile-assessment wrapper's baseline guard and the semantic-lab lock-digest fixture. Each stays an exact binding whose failure message names its source. The six toolchain entries and the upstream MobSF parent, version, policy, config, command, rule inventory and schema input bytes remain unchanged. The repository-owned assessment image is rebuilt from the changed wrapper, its exact container_manifest_sha256 is re-derived, and every consumer of that derived manifest and the resulting toolchains-lock digest is rebound in the same candidate. A deliberately wrong digest is demonstrated to fail the lock verifier
 - [ ] #2 The release run-context oracle no longer carries the superseded baseline digest as a constant or as a test expectation: the constant and every fixture and oracle that asserted it are re-derived from the tracked baseline/versions.lock, and a test proves the oracle still fails when the file and the binding disagree
 - [ ] #3 The backlog task-file corpus oracle is derived from the corpus it reads rather than retyped: it enumerates the tracked task files, asserts the properties it exists to assert (every file parses, every admitted differential field resolves, no duplicate or empty file) and reports the observed cardinality in its own output instead of freezing a number that a later ledger commit invalidates; a corrupted or unparsable task file still fails it, and that failure is demonstrated
 - [ ] #4 The candidate enumerates every remaining first-party site that binds a canon byte, a canon line anchor or a repository cardinality read from the working tree, re-derives each one, and records that enumeration beside the sealed-gate output that proves it green. No such site is left for a later candidate: a site found outside this task's declared paths blocks this task with that exact path named rather than being deferred
@@ -71,5 +71,5 @@ journey_ids: J-22
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Start from the exact failures the accepted canon batch left: run the lock verifier, the build-foundation checks and the release and platform suites read-only and record every red check. Re-derive the baseline binding in the toolchains lock and move the entry-point, mobile-assessment and semantic-lab bindings with it. Re-derive the run-context baseline oracle and the backlog corpus oracle from the bytes they describe rather than from a retyped constant. Then sweep for every other working-tree canon binding, re-derive it, and prove the whole gate green with the enumeration attached. Contract regeneration and the FULL topology belong to the following tasks.
+Start from the exact failures the accepted canon batch left: run the lock verifier, the build-foundation checks and the release and platform suites read-only and record every red check. Re-derive the baseline binding in the toolchains lock and move the entry-point, mobile-assessment and semantic-lab bindings with it. Rebuild the repository-owned MobSF assessment image after changing its wrapper, preserving its upstream parent/version and all policy/config/command/rule/schema inputs; bind the new exact derived manifest in the authoritative row and every verifier/release consumer, then close the resulting toolchains-lock digest bindings. Re-derive the run-context baseline oracle and the backlog corpus oracle from the bytes they describe rather than from a retyped constant. Then sweep for every other working-tree canon binding, re-derive it, and prove the whole gate green with the enumeration attached. Contract regeneration and the FULL topology belong to the following tasks.
 <!-- SECTION:PLAN:END -->
