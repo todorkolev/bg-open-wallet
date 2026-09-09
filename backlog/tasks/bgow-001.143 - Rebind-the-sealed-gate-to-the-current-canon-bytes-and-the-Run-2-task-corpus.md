@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.143
 title: Rebind the sealed gate to the current canon bytes and the Run 2 task corpus
-status: To Do
+status: In Progress
 assignee:
   - claude-opus-max
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-09 13:13'
+updated_date: '2026-09-09 13:48'
 labels:
   - implementation
 milestone: m-0
@@ -84,11 +84,13 @@ Start from the exact failures the accepted canon batch left: run the lock verifi
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-143-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-143-attempt-2
 Verification commands: PATH=/workspaces/bg-open-wallet/.venv/bin:$PATH make verify (including scripts/build/run-target.sh verify and make verify-build-foundation); git diff --check; git diff --check HEAD^ HEAD; focused passing controls followed by exact-property mutations for every added or changed regression, in external home scratch copies; own-output automated smoke and base/candidate test-name comparison.
 
 Attempt 1 returned BLOCKED without a candidate at fe92aacc364f5462949adb8fc78384f1798e6297: the required sealed gate reaches :adp-reg:conditionTest and its unchanged byte-identity oracle rejects adapters/authentic-sources/condition-catalog.json after the accepted canon changes. The worker was stopped and its 12-file in-scope diff preserved on codex/bgow-001-143-attempt-1. Evidence: /home/vscode/bgow-scratch/run2/evidence-bgow-143-a1/C1-run-target-verify.log and BLOCKER-adp-reg-condition-catalog.log. A bounded manager triage identified a missing early output-only rebinding allocation; this task returns to To Do for committed-plan validation and fresh semantic review before attempt 2. No mandatory gate was waived and no candidate was integrated.
 
 Exact P5 a75ff22a2746737176b354cfdbf6feb071ba876a received planning REWORK with one BLOCKING F1 finding and zero NON-BLOCKING findings: infra/observability/condition-ledger.tsv has three stale CTR-037 source-phrase cells read by the registered OPS-OBS byte oracle. The completed review is /home/vscode/bgow-scratch/run2/p5-review-result.md. A bounded manager triage found a routine missing early source-binding allocation; P6 adds only this output path and its narrow three-cell constraint. ADP-REG source-phrase repair and all other prior planning areas remain fixed. The task stays To Do pending clean validation and fresh semantic PASS/preflight; the next activation remains attempt 2. No A2 or candidate exists, and no required gate is waived.
+
+Attempt 2 activation: exact P6 5828d978bddc8821d7a75cc0a145cfd61e6f9a62 passed clean validation, fresh independent semantic review with zero findings and dispatch preflight. The reviewed task contract is unchanged. The preceding paragraphs record the stopped first attempt and planning history; this activation starts the next monotonic attempt. Prior planning area F1 is fixed at P6; no implementation candidate review has occurred. Reuse the verified preserved first-attempt patch only after independent inspection at the new assigned base, then complete both source-phrase refreshes and all outstanding candidate verification. Evidence: /home/vscode/bgow-scratch/run2/p6-review-result.md and preflight-P6-dispatch.json.
 <!-- SECTION:NOTES:END -->
