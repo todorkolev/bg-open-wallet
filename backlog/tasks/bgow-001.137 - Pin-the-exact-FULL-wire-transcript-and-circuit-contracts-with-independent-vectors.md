@@ -1,0 +1,75 @@
+---
+id: BGOW-001.137
+title: >-
+  Pin the exact FULL wire, transcript and circuit contracts with independent
+  vectors
+status: To Do
+assignee: []
+created_date: '2026-09-09 00:58'
+updated_date: '2026-09-09 01:00'
+labels:
+  - implementation
+milestone: m-0
+dependencies:
+  - BGOW-001.82
+  - BGOW-001.129
+  - BGOW-001.130
+  - BGOW-001.107
+references:
+  - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
+  - baseline/test-profiles/synthetic-full-v1.yaml
+  - docs/architecture/release-profiles.md
+  - docs/architecture/journeys.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
+  - docs/governance/decisions/DEC-026.md
+  - docs/governance/decisions/DEC-027.md
+  - baseline/versions.lock
+  - docs/upstream/README.md
+modified_files:
+  - packages/contracts
+  - packages/policy-model
+  - packages/testkit
+  - scripts/contracts
+parent_task_id: BGOW-001
+type: task
+ordinal: 137000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-10
+Blocking decisions: none
+
+Outcome: every Tier B feature builds against exact pinned project contracts rather than a draft: the TS9 1.1 proximity and PresentationOffer subset rules, the TS10 1.2 migration object and compact-JWE parameters, the four TS12 1.0.1 transaction schemas, the browser Digital Credentials API request and response bytes, and the AgeAtLeast18V1 ProfileDefinition, ProfileState, ProfileDeploymentPolicy, native wire encoding, domain-separated transcript mapping and circuit digests, each with independently derived vectors and parser rejection of extra or duplicate fields.
+Ownership: Producer for the WP-00-owned shared roots, executed under WP-10 because the ledger admits WP-00 only for the G1/G2 gates.
+requirement_ids: GOV-004; SUP-001; SRV-015; SEC-001; DAT-002; WAL-018; WAL-023; WAL-029; WAL-030; WAL-031; WAL-032
+acceptance_ids: ACC-017; ACC-022; ACC-036; ACC-041; ACC-048; ACC-049; ACC-050
+contract_ids: CTR-008; CTR-011; CTR-018; CTR-020; CTR-027; CTR-028; CTR-031; CTR-033; CTR-039
+component_ids: PKG-CONTRACTS; PKG-POLICY; PKG-TESTKIT
+journey_ids: J-11; J-12; J-15; J-17; J-24
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The generated contracts carry the exact TS9 1.1 PresentationOffer 1.0 and subset rules, the TS10 1.2 migration object with PBES2-HS256+A128KW, A128GCM, p2c=600000, a random 16-octet p2s, a 96-bit IV and a 128-bit tag and no proprietary member, the four pinned TS12 JSON schemas from one standards commit, and the browser Digital Credentials API request and response schema bytes; each is pinned by digest from baseline/versions.lock and a missing pin blocks the dependent build instead of resolving to a moving version
+- [ ] #2 The AgeAtLeast18V1 contracts bind the immutable profile identifier and version, statement, type and namespace, exact CBOR input order, proof-system version, security parameters, circuit and verifier artefact SHA-256, setup provenance, wire encoding and domain-separated transcript, the ProfileState with definition digest, lifecycle state, effective interval, previous-state digest and review references, and the ProfileDeploymentPolicy with definition and state digests, allowed Android and JVM build digests, exact SDK and ABI context, resource limits and enabled mode; there is no global supports_zkp flag
+- [ ] #3 Every vector is derived independently of the implementation - from the pinned standard or library artefact bytes, not from the project encoder - and a parser rejects extra, duplicate, reordered and wrong-typed fields; corrupting one expected constant makes the vector test fail
+- [ ] #4 The exact JCS definition, state and deployment bytes are digest-bound by the existing signed release manifest with no new catalogue or profile signer, no mutable unsigned approval and no new OPS-KEYS key role; a state change requires a new verified release-bound snapshot rather than an in-session reinterpretation
+- [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the wallet-to-wallet, migration, browser, payment and predicate-proof flows these contracts govern in the Tier B demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Materialise each Tier B wire, transcript and circuit contract from its pinned standards or library artefact, with vectors derived from those artefacts rather than from the project encoder, and parser rejection for extra, duplicate and reordered fields. Bind the AgeAtLeast18V1 definition, state and deployment bytes by digest to the existing signed release manifest. Prove the oracle by corrupting one expected constant.
+<!-- SECTION:PLAN:END -->

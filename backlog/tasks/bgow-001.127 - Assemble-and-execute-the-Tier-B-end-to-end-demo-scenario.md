@@ -4,7 +4,7 @@ title: Assemble and execute the Tier B end-to-end demo scenario
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:09'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
@@ -20,17 +20,18 @@ dependencies:
   - BGOW-001.120
   - BGOW-001.122
   - BGOW-001.126
+  - BGOW-001.141
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
-  - docs/architecture/synthetic-full-v1.md
+  - docs/delivery/quality-gates.md
 modified_files:
   - integration/demo
   - infra/platform
-  - Makefile
 parent_task_id: BGOW-001
 type: task
 ordinal: 127000
@@ -42,17 +43,21 @@ ordinal: 127000
 Work package: WP-60
 Blocking decisions: none
 
-Outcome: the eight Tier B steps admitted by DEC-030 (second device, wallet-to-wallet, migration, generic attestation, browser presentation, payment SCA, cross-border block, ZKP over-18; qualified seal and preservation are deferred to a later run) run in the same demo composition from the runbook by a human and by one automated smoke drive.
-acceptance_ids: ACC-013; ACC-029
-component_ids: APP-AND; APP-VERIFIER; APP-SELFCARE; APP-OPERATOR; OPS-PLATFORM
+Outcome: the eight Tier B steps DEC-030 admits - second device, wallet-to-wallet, migration, generic attestation, browser and intermediary presentation, payment SCA, blocked cross-border issuance and the ZKP over-18 predicate - run in the same demo composition from the runbook by a human and by one automated smoke drive; J-25 and J-26 stay deferred with no route.
+requirement_ids: WAL-014; WAL-036; OPS-001; SRV-030; DAT-001
+acceptance_ids: ACC-013; ACC-029; ACC-042; ACC-043
+contract_ids: CTR-021
+component_ids: APP-AND; APP-VERIFIER; APP-SELFCARE; APP-OPERATOR; APP-IOS; OPS-PLATFORM; PKG-TESTKIT
 journey_ids: J-09; J-11; J-12; J-14; J-15; J-17; J-19; J-24
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The runbook extends the Tier A scenario with the eight Tier B steps and their expected observations, and the same bring-up command serves both
+- [ ] #1 The runbook extends the Tier A scenario with the eight Tier B steps and their expected observations, and the same documented bring-up command serves both scenarios
 - [ ] #2 A human executes all eight steps and the reviewer executes them independently in the demo environment; every observation matches the runbook
 - [ ] #3 The automated smoke drive performs the eight steps end to end and is part of the declared verification; it fails when any expected outcome is missing
+- [ ] #4 The deferred and disabled set still has no entry point: a no-entry-point negative runs for the qualified seal, qualified timestamp, qualified preservation, representation and pseudonym-selection capabilities, and for every other capability the FULL delta leaves disabled
+- [ ] #5 A human executes all eight Tier B scenario steps from the runbook in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -65,5 +70,5 @@ journey_ids: J-09; J-11; J-12; J-14; J-15; J-17; J-19; J-24
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Extend the demo composition and runbook with the eight admitted Tier B journeys, automate them, and execute them as a human and as the reviewer.
+Extend the demo composition and runbook with the eight admitted Tier B journeys, automate them, execute them as a human and as the reviewer, and run the no-entry-point negatives for the exact inactive set alongside the positive steps.
 <!-- SECTION:PLAN:END -->

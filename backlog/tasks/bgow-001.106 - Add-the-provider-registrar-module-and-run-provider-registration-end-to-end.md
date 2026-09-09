@@ -4,7 +4,7 @@ title: Add the provider registrar module and run provider registration end to en
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
@@ -17,13 +17,14 @@ dependencies:
   - BGOW-001.105
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/app-operator.md
   - docs/components/svc-preg.md
-  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - apps/operator-portal
   - services/provider-registry
@@ -38,17 +39,23 @@ ordinal: 106000
 Work package: WP-80
 Blocking decisions: none
 
-Outcome: a REGISTRAR drives provider onboarding through the operator portal: application, four-eyes approval, TS2 notification and receipt, catalogue projection and status, so journey J-18 runs end to end in the demo.
-acceptance_ids: ACC-033; ACC-052; ACC-053
+Outcome: a REGISTRAR drives provider onboarding through the operator portal - application, four-eyes approval, TS2 notification and receipt, catalogue projection and provider status - so journey J-18 runs end to end in the demo with registration, receipt and simulated publication visibly separate.
+requirement_ids: SRV-024; SRV-025; GOV-002; WAL-014
+acceptance_ids: ACC-029; ACC-033; ACC-052; ACC-053
+contract_ids: CTR-040; CTR-030; CTR-031; CTR-035
 component_ids: APP-OPERATOR; SVC-PREG; SVC-CATALOG; ADP-PROVIDER-NOTIF
+integration_ids: EXT-TS2; EXT-TS11
 journey_ids: J-18
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A human completes provider registration through the portal with MAKER and CHECKER roles, sees the TS2 receipt and the catalogue projection update; the reviewer confirms it in the demo environment
-- [ ] #2 Registration of a category outside the TS2 projection invariant is refused in the portal with the typed reason from the registry
-- [ ] #3 A smoke drive covers application, approval, notification, receipt and projection and is part of the declared verification
+- [ ] #1 A human completes provider registration with distinct MAKER and CHECKER principals under REGISTRAR scope, sees the TS2 receipt and the catalogue projection update, and sees registration state, transport receipt and simulated publication as three separate results rather than one success
+- [ ] #2 An application for a category outside the four TS2-eligible ones is refused in the portal with the typed reason from the registry, and the selected non-qualified demo issuer is registered for local discovery without being dispatched; both outcomes are visible to the operator
+- [ ] #3 A stale version, a role conflict, a rejected package and an ambiguous receiver outcome never become a provider approval in the portal view
+- [ ] #4 The module keeps the shell's per-module origin, cookie, audience, store and 15-minute session isolation and shares no business object with the other modules
+- [ ] #5 The pinned axe accessibility gate runs over the provider registrar module in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
+- [ ] #6 A human executes the complete J-18 provider registration, approval, notification, receipt and catalogue projection sequence in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -61,5 +68,5 @@ journey_ids: J-18
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Build the last portal module over the running registry, catalogue and adapter, and prove journey J-18 with a smoke drive and the runbook.
+Build the last portal module over the running registry, catalogue and adapter, keep the three result states visibly separate, and prove journey J-18 plus the ineligible-category and local-discovery-only outcomes with a smoke drive and the runbook.
 <!-- SECTION:PLAN:END -->

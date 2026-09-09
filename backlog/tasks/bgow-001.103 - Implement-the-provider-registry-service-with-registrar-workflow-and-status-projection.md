@@ -6,41 +6,34 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
 milestone: m-0
 dependencies:
+  - BGOW-001.81
+  - BGOW-001.130
+  - BGOW-001.131
   - BGOW-001.84
+  - BGOW-001.134
   - BGOW-001.25
-  - BGOW-001.20
-  - BGOW-001.22
-  - BGOW-001.59
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/svc-preg.md
   - docs/architecture/interfaces.md
-  - docs/architecture/synthetic-full-v1.md
+  - docs/architecture/data-and-events.md
 modified_files:
   - services/provider-registry
-  - settings.gradle.kts
-  - gradle
-  - packages/contracts
-  - scripts/contracts
-  - packages/testkit
-  - infra/platform
-  - infra/iam
-  - infra/observability
   - services/status-service
-  - services/rp-registry
-  - scripts/build
-  - scripts/release
-  - integration/qes
+  - infra/platform
+  - integration/provider-registry-catalogue
 parent_task_id: BGOW-001
 type: task
 ordinal: 103000
@@ -52,18 +45,22 @@ ordinal: 103000
 Work package: WP-50
 Blocking decisions: none
 
-Outcome: SVC-PREG runs as a real service: versioned provider records with roles, endpoints and authority, a four-eyes registrar workflow, a least-data discovery projection and typed provider status through the status service, all synthetic and never a trust-list or qualification verdict.
-acceptance_ids: ACC-032; ACC-033; ACC-040; ACC-041; ACC-052
+Outcome: SVC-PREG runs as a real service with isolated registrar, API, store, projection and outbox identities: versioned provider records with role, endpoints and authority, a four-eyes registrar workflow under REGISTRAR scope, a least-data authenticated CTR-040 discovery projection and provider-owned CTR-010 status, separating local-discovery admission from TS2 dispatch eligibility.
+requirement_ids: SRV-010; SRV-013; SRV-015; SRV-024; SRV-025; GOV-002; GOV-003; DAT-001; SEC-001
+acceptance_ids: ACC-032; ACC-033; ACC-035; ACC-040; ACC-041; ACC-042; ACC-043; ACC-052; ACC-053
+contract_ids: CTR-040; CTR-010; CTR-031; CTR-035
 component_ids: SVC-PREG; SVC-STATUS; OPS-IAM
 journey_ids: J-18
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The code-side component registry, its cardinality oracles (registry script and tests, release lock index, disabled-capabilities topology oracle) and the composition gate move together with the activation so the sealed gate stays green
-- [ ] #2 The service builds in the sealed gate, starts in the demo composition, and exposes the registrar workflow, record versioning, discovery projection and status update contracts with fail-closed authorization through OPS-IAM
-- [ ] #3 A four-eyes lifecycle change produces an auditable version and a typed provider status; a single-role change, an unknown category or a QTSP/QEAA record is refused per the TS2 projection invariant
-- [ ] #4 The generated CTR-040 contract profile is activated for the FULL overlay by regeneration (not by editing a flag), the no-route oracles that froze the registry as inactive are narrowed to the routes that stay absent, contract tests run on the running service, and a smoke drive registers one provider end to end as part of the declared verification
+- [ ] #1 The service builds in the sealed gate, starts in the demo composition with isolated registrar, API, store, projection and outbox identities, and serves the CTR-040 registrar workflow, record versioning and least-data discovery projection over workload mTLS with fail-closed OPS-IAM authorization; application, approval, submission, receipt and simulated publication are distinct states
+- [ ] #2 Local-discovery admission and TS2 dispatch eligibility are separate decisions: the four TS2-eligible categories (WRP registrar, Wallet Provider/solution, PID Provider, RP Access-CA) are dispatch-eligible, the selected non-qualified synthetic demo issuer is admitted as a namespaced registry record for local discovery only and never enters the TS2 route, and a QTSP or QEAA record has no positive discovery route; each of those four outcomes has its own test
+- [ ] #3 A single-role change, a stale or conflicting version, an ETag race, a withdrawn discovery entry and a purge past retention are each refused or applied exactly once; provider status is published only in the provider-owned namespace and no owner namespace is reused
+- [ ] #4 Records, queue and receipts contain generated provider metadata only and no wallet subject, credential or presentation data; retention ends at teardown or at most 30 days, payload at 24 hours, purge within 24 hours, with no backup, each asserted by inspection after a run
+- [ ] #5 The delivered SVC-PREG component carries its active-component dossier, its reviewed OpenAPI 3.1 interface artefact, its threat-model and data-disposition entries and its verification evidence, and the generated CTR-040 profile is activated for the FULL overlay by regeneration rather than by editing a flag, with the no-route oracles narrowed only to the routes that stay absent
+- [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the provider registration flow driven from the operator portal in the operator provider registrar task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -76,5 +73,5 @@ journey_ids: J-18
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement the service over the generated contract suite and the registry patterns proven for the RP registry, wire it into the build and composition, and prove it with contract tests and a smoke drive. The portal module and TS2 notification follow in their own tasks.
+Implement the service over the generated CTR-040 suite and the patterns proven for the RP registry, with the registrar workflow, record versioning, discovery projection and provider status. Separate local-discovery admission from TS2 dispatch eligibility and prove all four category outcomes plus the concurrency, withdrawal and retention negatives. Deliver the component dossier and interface artefact.
 <!-- SECTION:PLAN:END -->

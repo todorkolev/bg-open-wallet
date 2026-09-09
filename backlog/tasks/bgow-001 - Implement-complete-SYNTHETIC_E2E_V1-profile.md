@@ -4,7 +4,7 @@ title: Implement complete SYNTHETIC_E2E_V1 profile
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:56'
-updated_date: '2026-09-08 15:06'
+updated_date: '2026-09-09 01:01'
 labels:
   - campaign
 milestone: m-0
@@ -16,16 +16,16 @@ ordinal: 1000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Deliver every active synthetic capability, every required disabled/no-route gate, the integrated release candidate, canonical evidence binding and final specialist review for SYNTHETIC_E2E_V1 (milestone m-0, closed BLOCKED on 2026-09-08), and every capability, UI surface, enabler and journey the SYNTHETIC_FULL_V1 superset overlay admits under DEC-030 (milestone m-1), demonstrable end to end by a human in the demo environment.
+Deliver every active synthetic capability, every required disabled/no-route gate, the integrated release candidate, canonical evidence binding and final engineering review for SYNTHETIC_E2E_V1 (Run 1, closed BLOCKED on 2026-09-08), and every capability, UI surface, enabler and journey the SYNTHETIC_FULL_V1 superset overlay admits under DEC-030 (Run 2), demonstrable end to end by a human in the demo environment. Both runs are planned in the single milestone m-0, the only active milestone the ledger admits.
 
 Blocking decisions: none
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every planned non-campaign task is independently reviewed, verified, integrated and Done
-- [ ] #2 The exact current documentation and baseline have zero unimplemented SYNTHETIC_E2E_V1 and SYNTHETIC_FULL_V1 obligations
-- [ ] #3 The integrated Docker end-to-end suite, the demo scenarios of both tiers, release evidence and final completion review pass without production or compliance overclaim
+- [ ] #1 Every planned non-campaign task of both overlays is independently reviewed, verified, integrated and Done
+- [ ] #2 The exact current documentation and baseline have zero unimplemented SYNTHETIC_E2E_V1 and SYNTHETIC_FULL_V1 obligations, and every obligation DEC-030 defers (J-25, J-26, qualified seal, timestamp and preservation) is recorded as deferred with its promotion gate rather than as implemented
+- [ ] #3 The integrated Docker end-to-end suite, the Tier A and Tier B demo scenarios executed by a human and by their automated smoke drives, the release evidence and the internal final engineering review pass without production, certification or compliance overclaim
 <!-- AC:END -->
 
 ## Definition of Done
@@ -38,7 +38,7 @@ Blocking decisions: none
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Manage the exact reviewed task graph serially. For each task, commit its activation checkpoint, implement one candidate in an isolated branch/worktree, verify and obtain an independent exact-commit review, fast-forward only PASS candidates, record a task-only Done checkpoint, and push the completed functionality. Run 2 (m-1) proceeds in the charter order: gate admission, enablers, operator portal and backends, Android application and verifier, deferred emulator lanes, demo A, the Tier B journeys, demo B, then the release tail (run context from emulator qualification, RC, INDEX, internal FINAL review), a fresh whole-system completion review and the repository completion gate.
+Manage the exact reviewed task graph serially. For each task, commit its activation checkpoint, implement one candidate in an isolated branch or worktree, verify it and obtain an independent exact-commit review, fast-forward only PASS candidates, record a task-only Done checkpoint and push the completed functionality. Run 1 (SYNTHETIC_E2E_V1) is closed BLOCKED in the m-0 Run 1 section. Run 2 (SYNTHETIC_FULL_V1) proceeds in the m-0 Run 2 section in the charter order: shared contract and topology admission, build and toolchain producers, platform enablers, runnable service boundaries, identity and operator portal, provider registry, catalogue and TS2, the Android and iOS surfaces, the deferred emulator lanes, demo A, the nine admitted Tier B journeys, demo B, then the release tail (final qualification refresh, FULL inventory seal and emulator-derived run context, RC, INDEX, internal FINAL review), a fresh whole-system completion review and the repository completion gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -170,5 +170,5 @@ Gate state at closure. The sealed gate is green on the final integrated candidat
 
 Not claimed: certification, production approval, external independence, interoperability or legal conformance. Reviewer PASS remained a procedural, unauthenticated assessment throughout.
 
-What follows. The owner has authorised planning, not implementation, of Run 2 (SYNTHETIC_FULL_V1, a superset synthetic overlay, milestone m-1). It is planned under this same campaign task because the ledger validator admits exactly one campaign root and one RC/INDEX/FINAL release tail; implementation starts only on the owner's explicit go.
+What follows. The owner has authorised planning, not implementation, of Run 2 (SYNTHETIC_FULL_V1, a superset synthetic overlay). It is planned under this same campaign task because the ledger validator admits exactly one campaign root and one RC/INDEX/FINAL release tail; implementation starts only on the owner's explicit go.
 <!-- SECTION:NOTES:END -->

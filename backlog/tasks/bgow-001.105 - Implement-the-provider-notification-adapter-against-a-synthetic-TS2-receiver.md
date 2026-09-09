@@ -1,39 +1,31 @@
 ---
 id: BGOW-001.105
-title: Implement the provider notification adapter against a synthetic TS2 receiver
+title: Implement the provider notification adapter against the synthetic TS2 receiver
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
 milestone: m-0
 dependencies:
   - BGOW-001.103
+  - BGOW-001.131
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/adp-provider-notif.md
   - docs/integrations/ext-ts2.md
-  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - adapters/provider-notifications
-  - settings.gradle.kts
-  - gradle
-  - packages/contracts
-  - scripts/contracts
-  - packages/testkit
-  - infra/platform
-  - infra/iam
-  - infra/observability
   - services/provider-registry
-  - scripts/build
-  - scripts/release
-  - integration/qes
+  - infra/platform
 parent_task_id: BGOW-001
 type: task
 ordinal: 105000
@@ -45,18 +37,23 @@ ordinal: 105000
 Work package: WP-50
 Blocking decisions: none
 
-Outcome: ADP-PROVIDER-NOTIF builds TS2-schema packages from approved provider records, submits them with ETag concurrency, approval and idempotency to a synthetic TS2 receiver in the composition, and reconciles submitted, accepted and published versions without ever reaching a real Commission system.
-acceptance_ids: ACC-052
+Outcome: ADP-PROVIDER-NOTIF builds exact pinned TS2 packages from approved provider records, submits them with ETag concurrency, four-eyes approval and idempotency to the isolated synthetic TS2 receiver, and reconciles submitted, accepted and published versions without ever reaching a Commission system or acquiring approval authority.
+requirement_ids: SRV-024; SRV-015; SRV-030; GOV-002; DAT-001; SEC-001
+acceptance_ids: ACC-032; ACC-041; ACC-042; ACC-052
+contract_ids: CTR-030; CTR-040
 component_ids: ADP-PROVIDER-NOTIF; SVC-PREG
+integration_ids: EXT-TS2
 journey_ids: J-18
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The code-side component registry, its cardinality oracles (registry script and tests, release lock index, disabled-capabilities topology oracle) and the composition gate move together with the activation so the sealed gate stays green
-- [ ] #2 The adapter builds in the sealed gate, runs in the composition with the synthetic TS2 receiver, and an approved provider package is submitted, acknowledged and reflected as published in the reconciliation read model
-- [ ] #3 A stale ETag, an unapproved package or a duplicate submission is refused; reconciliation never overwrites a newer receiver state
-- [ ] #4 The generated CTR-030 contract profile is activated for the FULL overlay by regeneration, the rejected/queued/accepted/superseded/withdrawn states stay distinct, no real TS2 endpoint, credential or egress exists, the receiver is labelled synthetic, and a smoke drive submits one package end to end as part of the declared verification
+- [ ] #1 A positive dispatch runs for each of the four admitted categories - WRP registrar, Wallet Provider/solution, PID Provider and RP Access-CA - using the exact pinned TS2 schema wire values, and each produces a distinct submitted, accepted and simulated-published state
+- [ ] #2 A PubEAA package is rejected before submission with its typed reason and its separate 2025/1569 Article 5 and Annex III promotion gate named, and QTSP, QEAA and non-qualified-EAA packages are rejected the same way; none of these four rejections reaches the receiver, and each has its own test
+- [ ] #3 A stale ETag, an unapproved package, a duplicate submission, a receiver rejection, a timeout, a key rollover and a publication drift each have an explicit outcome, and reconciliation never overwrites a newer receiver version; the adapter cannot approve a provider or invent missing authority
+- [ ] #4 The adapter runs with an isolated service identity, bounded outbox and reconciliation store and deny-by-default egress to its sole synthetic receiver; payload TTL is 24 hours, receipt and version metadata end at teardown or at most 30 days, purge within 24 hours and no backup exists, each asserted by inspection after a run
+- [ ] #5 The delivered ADP-PROVIDER-NOTIF component carries its active-component dossier, its interface artefact, its threat-model and data-disposition entries and its verification evidence, and the generated CTR-030 profile is activated by regeneration with the rejected, queued, accepted, superseded and withdrawn states kept distinct
+- [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the TS2 receipt an operator sees after approving a provider in the operator provider registrar task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -69,5 +66,5 @@ journey_ids: J-18
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement the adapter elements the dossier names over its generated contracts, add a synthetic TS2 receiver to the composition, and prove approval, submission, receipt and reconciliation with a smoke drive.
+Implement the package builder, four-eyes submission client and reconciliation read model over the generated CTR-030 contracts against the isolated synthetic receiver. Drive one positive dispatch per admitted category and one rejection per ineligible category, and prove the concurrency, rollover and drift outcomes.
 <!-- SECTION:PLAN:END -->

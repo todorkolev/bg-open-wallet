@@ -6,31 +6,31 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
 milestone: m-0
 dependencies:
   - BGOW-001.81
+  - BGOW-001.86
   - BGOW-001.06
   - BGOW-001.56
   - BGOW-001.09
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/ops-iam.md
   - baseline/versions.lock
-  - docs/architecture/synthetic-full-v1.md
+  - docs/delivery/work-packages.md
 modified_files:
   - infra/iam
   - infra/platform
-  - scripts/build
-  - packages/contracts
-  - scripts/contracts
 parent_task_id: BGOW-001
 type: task
 ordinal: 84000
@@ -42,17 +42,21 @@ ordinal: 84000
 Work package: WP-90
 Blocking decisions: none
 
-Outcome: a pinned Keycloak 26.6.2 runs in the demo composition, loads the materialised realm fixture, and issues workforce identities for the five synthetic roles (including REGISTRAR mapped to MAKER/CHECKER) that the operator portal and privileged flows consume.
-acceptance_ids: ACC-033; ACC-058
+Outcome: a pinned Keycloak 26.6.2 runs in the demo composition behind the demo edge, loads the materialised realm fixture and issues workforce identities for the closed five-role catalogue MAKER, CHECKER, KEY_CUSTODIAN, AUDITOR and REGISTRAR, where REGISTRAR supplies registrar scope only and maps to exactly one approval side.
+requirement_ids: GOV-002; SRV-013; SRV-030; WAL-014
+acceptance_ids: ACC-029; ACC-033; ACC-040; ACC-058
+contract_ids: CTR-035
 component_ids: OPS-IAM; OPS-PLATFORM
 journey_ids: J-22
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Keycloak 26.6.2 is pinned by image digest, starts from the composition with the realm fixture loaded, and a human can log in as each of the five synthetic roles at the demo domain; the reviewer confirms this in the demo environment
-- [ ] #2 The fixture contract, condition catalogue and IAM tests admit exactly five roles with REGISTRAR mapped to MAKER/CHECKER and no superadmin; an unknown role, one-person approval or role reuse still fails closed
-- [ ] #3 A smoke drive obtains a token for each role through the deployed realm and is part of the declared verification; the previous refusal scaffold is replaced, not bypassed
+- [ ] #1 Keycloak 26.6.2 is pinned by image digest, starts from the composition with the realm fixture loaded and is reachable at its demo host through the edge; a smoke drive obtains a token for each of the five roles through the deployed realm and is part of the declared verification
+- [ ] #2 The realm, condition catalogue, Kotlin role model and IAM tests admit exactly the five roles; REGISTRAR grants registrar scope only, maps to exactly one approval side, and cannot approve or execute a lifecycle mutation on its own. Dual-side mapping, same-person approval, cross-module audience, role or key reuse and any superadmin role fail closed, each with its own test
+- [ ] #3 Every module session issued for the operator portal has its own audience and scope and a TTL of at most 15 minutes; a token replayed across module audiences is refused
+- [ ] #4 The pinned axe accessibility gate runs over the Keycloak login and consent pages a demo operator sees in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
+- [ ] #5 A human executes logging in as each of the five synthetic roles at the identity host in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -65,5 +69,5 @@ journey_ids: J-22
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Turn the Keycloak Compose refusal scaffold into a pinned deployment that loads the existing realm fixture, extend the closed role catalogue to five with REGISTRAR, and prove it with a token smoke drive per role. Keep every negative IAM property the Run 1 tests assert.
+Turn the Keycloak Compose refusal scaffold into a pinned deployment that loads the existing realm fixture behind the demo edge, extend the closed role catalogue to five with REGISTRAR under the OPS-IAM mapping rules, and prove it with a per-role token smoke drive. Keep every negative IAM property the Run 1 tests assert and add the new REGISTRAR negatives.
 <!-- SECTION:PLAN:END -->

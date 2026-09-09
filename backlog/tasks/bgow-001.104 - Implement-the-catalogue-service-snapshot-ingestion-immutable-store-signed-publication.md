@@ -1,44 +1,33 @@
 ---
 id: BGOW-001.104
-title: >-
-  Implement the catalogue service: snapshot ingestion, immutable store, signed
-  publication
+title: Implement the common catalogue service with release-bound immutable snapshots
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
 milestone: m-0
 dependencies:
-  - BGOW-001.81
+  - BGOW-001.103
+  - BGOW-001.131
   - BGOW-001.16
-  - BGOW-001.22
   - BGOW-001.14
-  - BGOW-001.59
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/svc-catalog.md
-  - docs/architecture/interfaces.md
-  - docs/architecture/synthetic-full-v1.md
+  - docs/architecture/data-and-events.md
 modified_files:
   - services/catalogue
-  - settings.gradle.kts
-  - gradle
-  - packages/contracts
-  - scripts/contracts
-  - packages/testkit
   - infra/platform
-  - services/attestation-provider
-  - services/rp-registry
-  - scripts/build
-  - scripts/release
-  - integration/qes
+  - integration/provider-registry-catalogue
 parent_task_id: BGOW-001
 type: task
 ordinal: 104000
@@ -50,18 +39,23 @@ ordinal: 104000
 Work package: WP-50
 Blocking decisions: none
 
-Outcome: SVC-CATALOG runs as a real service: a restricted-egress ingestion worker mirrors a synthetic TS11 publisher, an immutable versioned store keeps entries and history, a signed publication API serves current and historical views, and namespaced project overlays pass a four-eyes workflow.
-acceptance_ids: ACC-030; ACC-032; ACC-043; ACC-053
-component_ids: SVC-CATALOG; OPS-KEYS
+Outcome: SVC-CATALOG runs as a real service: a restricted-egress worker ingests allowlisted internal fixture bytes, an immutable namespaced store keeps definitions, states and history, and a read API serves the exact JCS bytes and SHA-256 digests bound by the existing signed release manifest, with a four-eyes local-overlay workflow and no new catalogue signer.
+requirement_ids: SRV-002; SRV-015; SRV-024; SRV-025; SUP-001; GOV-003; DAT-001
+acceptance_ids: ACC-014; ACC-024; ACC-030; ACC-032; ACC-033; ACC-041; ACC-043; ACC-052; ACC-053
+contract_ids: CTR-031; CTR-040; CTR-018; CTR-019
+component_ids: SVC-CATALOG; SVC-PREG; PKG-CONTRACTS
+integration_ids: EXT-TS11
 journey_ids: J-14; J-18
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The code-side component registry, its cardinality oracles (registry script and tests, release lock index, disabled-capabilities topology oracle) and the composition gate move together with the activation so the sealed gate stays green
-- [ ] #2 The service builds in the sealed gate, starts in the demo composition with a synthetic TS11 publisher fixture, ingests a snapshot under an isolated worker identity and publishes signed current and historical views; old versions stay identifiable and conflict or staleness is explicit
-- [ ] #3 A namespaced overlay entry can be proposed and approved with four eyes and never impersonates an authoritative entry; an unapproved issuer, schema or standard pin is refused as trusted input
-- [ ] #4 The generated CTR-031 contract profile is activated for the FULL overlay by regeneration under the TS11 pin canon now records, the absent-catalogue oracles in the attestation and RP-registry tests are narrowed to what stays absent, the G1 unsigned local manifest and its digest binding are unchanged so consumers that still embed it keep working, and a smoke drive ingests one snapshot and reads it back as part of the declared verification
+- [ ] #1 Definition, state and deployment bytes are exact RFC 8785 JCS with SHA-256 digests bound by the existing signed release manifest; consumers verify the release signature and the exact embedded digest before parsing, and there is no new catalogue or profile signer, no mutable unsigned approval and no new OPS-KEYS key role. A published snapshot that is not release-bound is refused
+- [ ] #2 The ingestion worker is the only identity with source egress and reads only allowlisted internal fixture bytes; an unapproved issuer, schema or standard pin is refused as trusted input, and no admin, store, compatibility or read workload inherits the source credential
+- [ ] #3 Supersession, withdrawal, rollback, conflict and staleness are explicit and checked before consumer use: a missing, expired, unknown, conflicting or rolled-back snapshot blocks the affected policy fail-closed and readers never fall back to direct source egress; each of those six outcomes has its own test
+- [ ] #4 A namespaced overlay entry passes a four-eyes local workflow, never impersonates an authoritative entry and creates no authoritative TS11 claim; the G1 unsigned local manifest and its digest binding are unchanged so existing consumers keep working
+- [ ] #5 The delivered SVC-CATALOG component carries its active-component dossier, its reviewed OpenAPI 3.1 interface artefact, its threat-model and data-disposition entries and its verification evidence, and the generated CTR-031 profile is activated by regeneration with the absent-catalogue oracles narrowed only to what stays absent
+- [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the catalogue view an operator browses and the issuer picker a holder uses in the generic attestation UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -74,5 +68,5 @@ journey_ids: J-14; J-18
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement the catalogue over its generated contracts with the ingestion, store and publication elements the dossier names, keep the G1 embedded manifest as is, and prove it with contract tests and a smoke drive. Consumer wiring for generic attestation belongs to the J-14 tasks.
+Implement the catalogue over its generated CTR-031 contracts with the ingestion worker, immutable store, release-bound read API and four-eyes overlay workflow the dossier names. Bind every published byte to the existing signed release manifest instead of introducing a signer. Prove the six staleness and conflict outcomes and keep the G1 embedded manifest untouched.
 <!-- SECTION:PLAN:END -->

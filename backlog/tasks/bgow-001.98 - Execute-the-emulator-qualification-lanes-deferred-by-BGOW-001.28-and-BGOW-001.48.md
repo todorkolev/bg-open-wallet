@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
@@ -15,28 +15,26 @@ milestone: m-0
 dependencies:
   - BGOW-001.95
   - BGOW-001.96
+  - BGOW-001.97
   - BGOW-001.48
   - BGOW-001.50
   - BGOW-001.54
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/app-and.md
   - baseline/versions.lock
-  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - integration/mobile/android-qualification
-  - scripts/release
-  - scripts/platform
-  - scripts/build
-  - infra/platform
-  - infra/key-management
   - apps/android-wallet
   - apps/verifier
-  - .github
+  - infra/platform
+  - infra/key-management
 parent_task_id: BGOW-001
 type: task
 ordinal: 98000
@@ -48,18 +46,21 @@ ordinal: 98000
 Work package: WP-20
 Blocking decisions: none
 
-Outcome: the Android qualification harness executes on the emulator: clean install, in-place upgrade and allowlisted rollback for both APKs, the declared wallet and verifier journeys, and run-scoped DNS and trust provisioning, producing an accepted Android qualification lock from emulator evidence as DEC-030 admits.
-acceptance_ids: ACC-013; ACC-014; ACC-043; ACC-063; ACC-064
+Outcome: the Android qualification harness executes on the emulator - clean install, in-place upgrade, blocked and below-minimum rejection and allowlisted rollback for both APKs, the declared wallet and verifier journeys, and run-scoped DNS and trust provisioning - producing an accepted Android qualification lock from emulator evidence under the input class DEC-030 admits, while physical-hardware rows stay unresolved.
+requirement_ids: WAL-036; SUP-001; OPS-001; SEC-001; SRV-030
+acceptance_ids: ACC-013; ACC-014; ACC-038; ACC-043; ACC-063; ACC-066
+contract_ids: CTR-021; CTR-043
 component_ids: APP-AND; APP-VERIFIER; OPS-PLATFORM
 journey_ids: J-01; J-03; J-04; J-10
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The qualification harness runs both APKs through clean install, in-place upgrade, blocked/below-minimum rejection and allowlisted rollback on the emulator, executes the declared journeys, provisions and removes the run-scoped transport root and split DNS, and every unresolved-qualification row whose missing input was a device or emulator is retired by an executed result
-- [ ] #2 The harness materialises the Android qualification lock from the emulator evidence under the input class DEC-030 names, a run-scoped receipt authority is configured for the client-qualification and finalization ledgers so executed rows carry signed receipts instead of hand-edited PASS values, and physical-hardware rows (StrongBox, hardware Keystore) stay recorded as unresolved rather than claimed
-- [ ] #3 The not-executable-at-this-gate rows owned by BGOW-001.28, BGOW-001.48 and BGOW-001.53 that named the emulator as missing are removed, and their parser still fails on an unowned or empty row
-- [ ] #4 The qualification run is a declared verification command and its evidence is content-addressed
+- [ ] #1 The harness runs both APKs through clean install, in-place upgrade, blocked and below-minimum rejection and allowlisted rollback on the emulator, executes the declared wallet and verifier journeys and provisions and removes the run-scoped transport root and split DNS; every unresolved row whose missing input was a device or emulator is retired by an executed result
+- [ ] #2 The harness materialises the Android qualification lock from the emulator evidence under the DEC-030 input class with a run-scoped receipt authority configured for the client-qualification and finalization ledgers, so an executed row carries a signed receipt rather than a hand-edited PASS; physical-hardware rows such as StrongBox and hardware Keystore stay recorded as unresolved and an emulator result cannot be written against them
+- [ ] #3 The not-executable-at-this-gate rows owned by BGOW-001.28, BGOW-001.48 and BGOW-001.53 that named the emulator as the missing input are removed, and the parser still fails on an unowned, empty or unsupported row
+- [ ] #4 The qualification run is a declared verification command and its evidence is content-addressed; the run records the exact SDK, build-tools, platform-tools, emulator and system-image revisions and digests and the KVM acceleration state
+- [ ] #5 A human executes one full install, upgrade, rollback and journey qualification pass on the emulator in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,5 +73,5 @@ journey_ids: J-01; J-03; J-04; J-10
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Point the existing harness at the emulator lane, execute every deferred step it already describes, and let the ledgers reflect executed results. Physical-hardware evidence stays unresolved and honestly labelled; nothing is inferred from the emulator that only hardware can show.
+Point the existing harness at the emulator lane, execute every deferred step it already describes against the current APK source bytes, configure a run-scoped receipt authority and let the ledgers reflect executed results. Keep physical-hardware evidence unresolved and honestly labelled; the final refresh against the last Android change happens in the release-tail refresh task.
 <!-- SECTION:PLAN:END -->

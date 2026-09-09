@@ -4,7 +4,7 @@ title: Aggregate and sign the accepted implementation evidence index
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-08 15:06'
+updated_date: '2026-09-09 01:01'
 labels:
   - feature
   - controlled-change
@@ -26,6 +26,7 @@ references:
   - docs/requirements/cross-cutting.md
   - docs/governance/decisions/DEC-030.md
   - baseline/test-profiles/synthetic-full-v1.yaml
+  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - docs/evidence/artifacts/synthetic-e2e-v1/implementation-evidence-index.json
   - >-
@@ -44,21 +45,24 @@ Work package: WP-90
 Blocking decisions: none
 Evidence gate: INDEX
 
-Outcome: aggregate only prior accepted task, RC, artifact, transparency and witness results into the canonical unsigned index, detached index DSSE and release-binding DSSE.
-requirement_ids: GOV-004; SUP-001
-acceptance_ids: ACC-001–ACC-070
-control_ids: all canonical atomic controls applicable to SYNTHETIC_E2E_V1
-contract_ids: CTR-001–CTR-044
-risk_ids: R-01–R-29
+Outcome: aggregate only prior accepted task, RC, artifact, transparency and witness results of both overlays into the canonical unsigned index, its detached index DSSE and the release-binding DSSE, signed with the project run signers that the emulator-derived run context makes current.
+requirement_ids: GOV-003; GOV-004; SUP-001; SEC-001; OPS-001; DAT-001
+acceptance_ids: ACC-001-ACC-070
+control_ids: all canonical atomic controls applicable to SYNTHETIC_E2E_V1 and SYNTHETIC_FULL_V1
+contract_ids: CTR-001-CTR-044
+component_ids: OPS-EVIDENCE; OPS-KEYS; OPS-PLATFORM
+journey_ids: J-01-J-27
+risk_ids: R-01-R-29
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The unsigned index maps every applicable canonical atomic control and ACC-001 through ACC-070 to exact accepted immutable evidence, canonical input-set version/digest/count and prior task lineage
-- [ ] #2 The detached DSSE signs the exact unsigned index bytes and the release-binding DSSE binds exact source, release manifest, index and index-DSSE digests with verified manager identity
-- [ ] #3 All three and only the three declared files change; stale, missing, duplicate, failed, wrong-profile/run/source or self-referential evidence is rejected and no result is fabricated
-- [ ] #4 The accepted RC manifest/artifacts are neither rebuilt nor changed, and fresh exact-candidate review verifies schema, cryptography, coverage, lineage and release binding
-- [ ] #5 Generate and sign all three evidence-index files strictly before the immutable BGOW-001.50 expires_at while evidence-dsse-signer and release-provenance-signer are CURRENT. Verify the accepted .45 candidate-cut record/proof, manifest/transparency/archive evidence and six-field identity. No post-teardown signing exception, retry or trusted-time refresh exists; missed horizon invalidates the run and reopens .50-dependent stages.
+- [ ] #1 The unsigned index maps every applicable canonical atomic control and ACC-001 through ACC-070 to exact accepted immutable evidence, the canonical input-set version, digest and count and the prior task lineage of both overlays. Each row records the exact candidate, inputs, command and result of the accepted task that produced it, and a control whose only evidence is an unexecuted flow is recorded as unresolved with its honest missing input rather than as a pass.
+- [ ] #2 The detached DSSE signs the exact unsigned index bytes and the release-binding DSSE binds the exact source, release manifest, index and index-DSSE digests with verified manager identity. Both signatures use the project evidence-dsse-signer and release-provenance-signer key versions that the accepted run context makes CURRENT; no external institutional keyholder is required, claimed or contacted.
+- [ ] #3 All three and only the three declared files change; stale, missing, duplicate, failed, wrong-profile, wrong-run, wrong-source or self-referential evidence is rejected and no result is fabricated. The index states its selected profile and execution overlay explicitly and never presents a SYNTHETIC_E2E_V1 row as a SYNTHETIC_FULL_V1 result or the reverse.
+- [ ] #4 The accepted RC manifest and artifacts are neither rebuilt nor changed, and a fresh exact-candidate review verifies the schema, the cryptography, the coverage, the lineage and the release binding.
+- [ ] #5 Generate and sign all three evidence-index files strictly before the immutable BGOW-001.50 horizon while the run signers are CURRENT, and verify the accepted BGOW-001.45 candidate-cut record and proof, its manifest, transparency and archive evidence and its six-field identity. No post-teardown signing exception, retry or trusted-time refresh exists; a missed horizon invalidates the run and reopens the context-dependent stages. Under DEC-030 no MobSF result, DSSE qualification result or physical-device evidence is a prerequisite of this index.
+- [ ] #6 A human inspects the produced index in the demo environment, follows one control row back to the accepted task evidence and the exact candidate that produced it and confirms that an unresolved row names its missing input; the reviewer repeats that trace independently, and one automated smoke drive verifies both DSSE envelopes and the release binding offline as part of the declared verification.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -71,12 +75,14 @@ risk_ids: R-01–R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Before the immutable run horizon, use accepted evidence tooling and current run signers to validate all prior task/RC records, candidate-cut record/proof, external artifact/transparency/witness/archive evidence, then generate exactly the unsigned index and two DSSE siblings. Finish fresh review and Done before automatic teardown. Change no other file; any missed deadline or binding mismatch invalidates the run rather than enabling post-teardown signing.
+Before the immutable run horizon, use the accepted evidence tooling and the current project run signers to validate every prior task and RC record of both overlays, the candidate-cut record and proof and the external artifact, transparency, witness and archive evidence, then generate exactly the unsigned index and its two DSSE siblings. Record each row against the exact accepted candidate, inputs, command and result, and record an unresolved control with its honest missing input instead of a fabricated pass. Trace one row back to its producing task as a human and let the reviewer repeat it. Finish the fresh review and Done before the automatic teardown. Change no other file; a missed deadline or binding mismatch invalidates the run rather than enabling post-teardown signing. No external keyholder, MobSF result or DSSE qualification result is a prerequisite.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.
+
 Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.
 
 Status: Blocked. Not attempted; blocked on inputs that cannot exist in this

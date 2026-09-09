@@ -1,36 +1,38 @@
 ---
 id: BGOW-001.110
 title: >-
-  Implement verifier-wallet genuineness, status and rate limits for
-  wallet-to-wallet
+  Preprovision the wallet-to-wallet verifier ReaderAuth identity and signed unit
+  status
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
 milestone: m-0
 dependencies:
-  - BGOW-001.81
-  - BGOW-001.10
+  - BGOW-001.107
+  - BGOW-001.137
+  - BGOW-001.136
+  - BGOW-001.134
   - BGOW-001.19
   - BGOW-001.20
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/governance/decisions/DEC-026.md
   - docs/components/svc-wp.md
-  - baseline/versions.lock
-  - docs/architecture/synthetic-full-v1.md
+  - docs/architecture/data-and-events.md
 modified_files:
   - services/wallet-provider
   - services/trust-publication
   - services/status-service
-  - packages/contracts
 parent_task_id: BGOW-001
 type: task
 ordinal: 110000
@@ -42,17 +44,21 @@ ordinal: 110000
 Work package: WP-30
 Blocking decisions: none
 
-Outcome: under DEC-026 a holder wallet can authenticate a genuine, non-revoked verifier wallet of the recognised synthetic provider through the pinned TS9 mechanism, with trust anchors, status freshness and the sliding verifier limits enforced by the provider.
-acceptance_ids: ACC-017
+Outcome: under DEC-026 the synthetic Wallet Provider preprovisions and allowlists a dedicated run-scoped verifier-wallet key and certificate for ISO ReaderAuth and publishes a use-independently refreshed signed unit-status snapshot that a holder wallet reads through CTR-009 and CTR-010, so peer genuineness is a lab trust input and never a new TS9 wire field or a WIA or KA presentation.
+requirement_ids: WAL-018; SRV-004; SRV-009; SRV-010; SRV-020; DAT-002; SEC-001
+acceptance_ids: ACC-017; ACC-030; ACC-032; ACC-039; ACC-064
+contract_ids: CTR-009; CTR-010; CTR-008
 component_ids: SVC-WP; SVC-TRUST; SVC-STATUS
 journey_ids: J-11
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A verifier-mode unit obtains the TS9 verifier attestation from the provider, a holder validates it against the published trust and status material, and a revoked or unknown verifier unit is refused
-- [ ] #2 The sliding limits of five per hour, twenty per day and fifty per week are enforced per verifier unit with typed refusals; storage and reset behaviour are tested
-- [ ] #3 The negative gate that proved wallet-to-wallet disabled is replaced by tests of the enabled contract; a smoke drive issues and validates one verifier attestation as part of the declared verification
+- [ ] #1 The provider preprovisions a dedicated run-scoped verifier-wallet key and certificate, allowlists it for the run and publishes a signed unit-status snapshot for it; the snapshot is refreshed use-independently through the wallet-side CTR-009 and CTR-010 reads and never through CTR-028, and no status phone-home occurs during a session
+- [ ] #2 There is no provider-issued TS9 verifier attestation, no new TS9 wire field and no WIA or KA in the peer-authentication path; a test proves a WIA or KA offered as peer authentication is refused and that no proprietary field is added to the pinned TS9 profile
+- [ ] #3 A revoked, stale, unknown, run-mismatched or profile-mismatched verifier unit and an invalid ReaderAuth are each refused before disclosure with their typed reason, and there is no fallback to an unauthenticated peer
+- [ ] #4 Only a new isolated synthetic run with new keys and status can reset the fixture; a runtime bypass is refused and that refusal is demonstrated
+- [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the holder wallet authenticating the verifier wallet before disclosure in the wallet-to-wallet Android task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -65,5 +71,5 @@ journey_ids: J-11
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement the TS9 verifier-authentication contract DEC-026 pins on the provider and trust side, with status freshness and rate limits, and prove it with contract tests and a smoke drive.
+Implement the DEC-026 substitute exactly: provider preprovisioning and allowlisting of a run-scoped verifier-wallet ReaderAuth identity plus a use-independently refreshed signed unit-status snapshot read wallet-side over CTR-009 and CTR-010. Prove the five refusal branches, the absence of any TS9 wire addition and the absence of WIA or KA in the authentication path. Quota enforcement is wallet-local and belongs to the wallet task.
 <!-- SECTION:PLAN:END -->

@@ -1,33 +1,29 @@
 ---
 id: BGOW-001.83
-title: >-
-  Provide the KVM-accelerated Android emulator lane for the sealed gate and the
-  demo
+title: Run the KVM Android emulator lane and admit it as a qualification input class
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 00:59'
 labels:
   - implementation
 milestone: m-0
 dependencies:
-  - BGOW-001.82
+  - BGOW-001.130
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/app-and.md
-  - baseline/versions.lock
-  - docs/architecture/synthetic-full-v1.md
+  - docs/architecture/deployment.md
 modified_files:
-  - scripts/build
   - scripts/platform
-  - Makefile
   - integration/mobile/android-qualification
   - infra/platform
-  - .github
 parent_task_id: BGOW-001
 type: task
 ordinal: 83000
@@ -39,15 +35,20 @@ ordinal: 83000
 Work package: WP-10
 Blocking decisions: none
 
-Outcome: a pinned x86_64 API 37 system image and the emulator package boot headless under /dev/kvm inside the gate container and interactively for the demo, with adb reachable, so emulator-executed evidence exists for every later Android task.
-component_ids: PKG-BUILD; APP-AND
+Outcome: the pinned emulator boots reproducibly for the gate and interactively for the demo, adb is reachable from both, run-scoped client resolution and trust reach the emulator, and the Android qualification harness recognises the DEC-030 emulator input class without changing how physical-device evidence is classified.
+requirement_ids: OPS-001; SUP-001; SEC-001; WAL-036
+acceptance_ids: ACC-013; ACC-014; ACC-043; ACC-063
+contract_ids: CTR-021; CTR-043
+component_ids: OPS-PLATFORM; APP-AND; APP-VERIFIER
+journey_ids: J-01; J-04; J-10
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The emulator package and one x86_64 API 37 system image are pinned by digest, provisioned offline, and boot to a ready state under /dev/kvm both in the gate container (device passthrough declared in run-target.sh) and on the host for the demo; without KVM the lane refuses with a typed reason instead of falling back to software emulation
-- [ ] #2 A smoke drive installs a probe APK over adb, launches it and reads back its activity state; the drive is part of the declared verification and fails on a non-booted or non-reachable emulator
-- [ ] #3 The qualification harness that previously refused for a missing emulator now recognises the emulator lane as an input class named by DEC-030, without altering how physical-device evidence is classified
+- [ ] #1 One documented command starts and stops one or two emulator instances with a deterministic ready check, exact recorded SDK, build-tools, platform-tools, emulator and system-image revisions and digests, and recorded KVM acceleration; a non-booted or unreachable instance fails the drive rather than being reported as ready
+- [ ] #2 The qualification harness accepts the DEC-030 emulator input class as a named input class with assurance_claim NONE, keeps the physical-device input class and its rows distinct, and still refuses to record a physical-hardware row from an emulator result; that refusal is demonstrated
+- [ ] #3 Run-scoped resolver and trust-anchor installation reaches the emulator and is removed at teardown; state surviving teardown fails the drive
+- [ ] #4 This task delivers no surface of its own; its result becomes human-visible as the Android wallet activation flow executed on this emulator in the Android wallet application shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -60,5 +61,5 @@ component_ids: PKG-BUILD; APP-AND
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Add the emulator and system image to the toolchain closure, wire the KVM device into the gate invocation and a host-side demo target, and give the qualification harness an emulator input class. Prove the lane with an adb-driven smoke drive that is part of the gate.
+Add the emulator lifecycle and readiness probe to the platform scripts and the demo composition, extend the qualification harness with the emulator input class beside the physical one, and wire run-scoped DNS and trust into the emulator. Prove readiness and teardown with an adb-driven smoke drive and prove that an emulator result cannot be recorded against a physical-hardware row.
 <!-- SECTION:PLAN:END -->

@@ -4,31 +4,29 @@ title: Add the WebAuthn enrollment path to the self-care portal for demo identit
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
 milestone: m-0
 dependencies:
-  - BGOW-001.88
+  - BGOW-001.136
   - BGOW-001.40
   - BGOW-001.77
   - BGOW-001.10
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/app-selfcare.md
   - docs/components/svc-wp.md
-  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - apps/selfcare-portal
   - services/wallet-provider
-  - infra/platform
-  - package.json
-  - package-lock.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 89000
@@ -40,17 +38,21 @@ ordinal: 89000
 Work package: WP-80
 Blocking decisions: none
 
-Outcome: a demo identity can enrol its independent WebAuthn recovery credential and the self-care account through an explicitly synthetic enrollment path, so the self-care journeys run end to end at the real demo domain without a pre-seeded fixture.
-acceptance_ids: ACC-008; ACC-055
+Outcome: a demo identity enrols its independent WebAuthn recovery credential and self-care account through an explicitly synthetic FULL-only enrollment path bound to the account and activation, so the self-care journeys run end to end at the demo domain without a pre-seeded fixture and without any authentication bypass.
+requirement_ids: WAL-001; WAL-010; WAL-014; SRV-005; SRV-029; DAT-001
+acceptance_ids: ACC-001; ACC-008; ACC-029; ACC-038; ACC-055
+contract_ids: CTR-001; CTR-015; CTR-024
 component_ids: APP-SELFCARE; SVC-WP
-journey_ids: J-21; J-07; J-27
+journey_ids: J-07; J-21; J-27
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A human enrols a WebAuthn credential for a synthetic account at the self-care host served by the demo composition, receives the activation communication in the mailbox, authenticates with the credential, lists units and completes a lifecycle action; the reviewer confirms it in the demo environment
-- [ ] #2 The enrollment path is visibly synthetic, disabled in any non-demo profile, bound to the wallet-provider account model and does not weaken the anti-enumeration, lockout, CSRF and session properties the Run 1 tests assert
-- [ ] #3 A smoke drive performs enrollment, assertion and one lifecycle action through the running portal and is part of the declared verification
+- [ ] #1 Either the activation seeds a verified enrollment receipt and public credential reference, or a dev-only enrollment endpoint exists on the explicit isolated FULL deployment with account and activation binding, a fresh one-time challenge, required user verification and CSRF, origin and RP-ID checks; the path never seeds an authenticator private key and never registers an arbitrary account
+- [ ] #2 The path is absent from any non-FULL profile and is not an authentication bypass; replay, wrong origin, wrong account and cancelled enrollment leave the unit non-operational, each proved by its own test, and the anti-enumeration, lockout, CSRF and session properties the Run 1 tests assert are unchanged
+- [ ] #3 Independent passkey access survives loss of the unit, and the enrolled credential is distinct from every Wallet Unit key
+- [ ] #4 The pinned axe accessibility gate runs over the self-care enrollment and post-enrollment screens in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
+- [ ] #5 A human executes enrolling a WebAuthn credential for a synthetic account, receiving the activation notice in the mailbox, authenticating with the credential and completing one lifecycle action in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -63,5 +65,5 @@ journey_ids: J-21; J-07; J-27
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Add an explicitly synthetic enrollment ceremony (or an activation-seeded credential) to the portal and provider, keeping every security property already tested. Prove the path with a browser-level smoke drive at the demo domain.
+Add the FULL-only enrollment ceremony to the portal and provider under the DEC-029 WebAuthn parameters and the CTR-024 owner, keeping every security property already tested. Prove the four failure branches, the profile absence and the independent-passkey property, then drive enrollment, assertion and one lifecycle action end to end at the demo domain.
 <!-- SECTION:PLAN:END -->

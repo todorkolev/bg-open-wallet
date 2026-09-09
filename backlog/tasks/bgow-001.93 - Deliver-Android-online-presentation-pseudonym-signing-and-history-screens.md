@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.93
-title: 'Deliver Android online presentation, pseudonym, signing and history screens'
+title: 'Deliver Android online presentation, signing and history screens'
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
@@ -15,16 +15,18 @@ dependencies:
   - BGOW-001.30
   - BGOW-001.34
   - BGOW-001.38
+  - BGOW-001.78
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/app-and.md
   - docs/components/app-verifier.md
   - docs/components/svc-val.md
-  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - apps/android-wallet
   - integration/mobile/android-qualification
@@ -39,17 +41,22 @@ ordinal: 93000
 Work package: WP-20
 Blocking decisions: none
 
-Outcome: a human presents the synthetic PID to the verifier portal through the same-device online lane, manages RP pseudonyms, signs a generated PDF with the synthetic device-signing lane and reviews local history, all from the wallet app on the emulator.
-acceptance_ids: ACC-018; ACC-023; ACC-028; ACC-067
+Outcome: a human presents the synthetic PID to the verifier portal through the same-device online lane, signs a generated PDF with the synthetic device-signing lane and reviews local history from the wallet app on the emulator, with no pseudonym selection entry point because CAP-024 stays conditional and unselected in FULL.
+requirement_ids: WAL-004; WAL-005; WAL-006; WAL-008; WAL-009; WAL-012; WAL-016; WAL-019; WAL-027; DAT-002
+acceptance_ids: ACC-003; ACC-018; ACC-023; ACC-028; ACC-037; ACC-047; ACC-067
+contract_ids: CTR-008; CTR-011; CTR-027; CTR-028; CTR-044
 component_ids: APP-AND; SVC-VERIFIER; APP-VERIFIER; SVC-VAL
-journey_ids: J-03; J-05; J-06; J-16
+journey_ids: J-03; J-06; J-16
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A human starts an e-government login at the verifier portal, completes the same-device presentation from the wallet app with the disclosure authorization screen showing verified RP identity, purpose, exact attributes and the NOT_APPLICABLE_SYNTHETIC lawful-basis marker, and the portal shows the typed result; the reviewer confirms it in the demo environment
-- [ ] #2 Pseudonym choice per RP, PDF signing with fresh OS authentication and the SYNTHETIC TEST result view, and local history with re-authenticated export are operable from the app and remain faithful to the core
-- [ ] #3 An Espresso smoke drive completes one presentation and one signing end to end and is part of the declared verification; a request outside the registered purpose or attribute set is refused with the typed reason
+- [ ] #1 A human starts an e-government login at the verifier portal and completes the same-device presentation from the wallet app with the disclosure authorization screen showing verified RP identity, purpose, exact attributes, controller, recipients, retention and the NOT_APPLICABLE_SYNTHETIC lawful-basis marker; claim choices are not preselected and deny is as reachable as allow
+- [ ] #2 PDF signing with fresh OS authentication and the SYNTHETIC TEST result view, and local history with re-authenticated export, are operable from the app and remain a faithful projection of the core
+- [ ] #3 There is no RP pseudonym selection entry point, route, stored mapping or UI control anywhere in the app, and the existing no-entry-point test for CAP-024 still fails when such a control is added
+- [ ] #4 A request outside the registered purpose or attribute set, a downgraded request object and an unencrypted response are each refused with their typed reason
+- [ ] #5 An Espresso smoke drive completes one presentation and one signing end to end and is part of the declared verification
+- [ ] #6 A human executes one same-device online presentation to the verifier portal and one PDF signing in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -62,5 +69,5 @@ journey_ids: J-03; J-05; J-06; J-16
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Expose the core presentation, pseudonym, signing and history flows through Compose screens bound to the running verifier and validation services, and prove them with an emulator smoke drive and a runbook.
+Expose the core presentation, signing and history flows through Compose screens bound to the running verifier and validation services, keep the pseudonym capability without any entry point, and prove the flows plus the three refusal branches with an emulator smoke drive and a runbook.
 <!-- SECTION:PLAN:END -->

@@ -6,34 +6,31 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:09'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
 milestone: m-0
 dependencies:
+  - BGOW-001.107
+  - BGOW-001.137
+  - BGOW-001.139
   - BGOW-001.102
-  - BGOW-001.26
-  - BGOW-001.27
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/svc-rpreg.md
   - docs/components/svc-verifier.md
-  - docs/components/pkg-rp-sdk.md
-  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - services/rp-registry
   - services/verifier
   - packages/rp-sdk
   - apps/verifier
-  - packages/contracts
-  - scripts/contracts
-  - packages/testkit
-  - integration/qes
   - integration/mobile/android-qualification
 parent_task_id: BGOW-001
 type: task
@@ -46,17 +43,23 @@ ordinal: 117000
 Work package: WP-50
 Blocking decisions: none
 
-Outcome: the RP registry distinguishes a registered intermediary from the requesting RP, the verifier backend and SDK run a browser-mediated presentation with end-to-end transaction binding and proven zero persistence at the intermediary, and partial failure never reports success.
-acceptance_ids: ACC-048
+Outcome: the RP registry carries a separately registered intermediary actor with its own access key, audience and allowed downstream RP, and the verifier backend and SDK run a browser-mediated combined presentation over the versioned Digital Credentials API adapter with end-to-end transaction binding and provably zero persistence at the intermediary.
+requirement_ids: SRV-007; SRV-008; SRV-022; WAL-006; WAL-029; WAL-030; DAT-001; DAT-002; SEC-001
+acceptance_ids: ACC-032; ACC-035; ACC-047; ACC-048; ACC-063; ACC-064
+contract_ids: CTR-005; CTR-008; CTR-027; CTR-028
 component_ids: SVC-RPREG; SVC-VERIFIER; PKG-RP-SDK; APP-VERIFIER
 journey_ids: J-15
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A registered intermediary forwards a request from a registered RP through the browser lane; the request shows requester and intermediary separately, the response binds the transaction end to end, and the intermediary retains nothing after forward, retry, crash or terminal failure
-- [ ] #2 An unregistered intermediary, a mismatched requester or a partially failed multi-credential response is refused with the typed reason
-- [ ] #3 The negative no-route gate is replaced by contract tests; a smoke drive runs one browser-lane presentation through the intermediary as part of the declared verification
+- [ ] #1 The intermediary is a separate SVC-RPREG actor with its own access key, registration, audience and allowed downstream RP and inherits no downstream permission; the signed request binds the final RP, the intermediary identity and role, purpose, exact claims, callback and origin, nonce, expiry and the ordered credential queries
+- [ ] #2 A positive combined request for a minimal allowlisted PID claim and urn:bg-open-wallet:synthetic:demo-membership:1 member=true succeeds with a separate issuer, status and holder-proof check per item; one failed item yields a terminal non-success and never a partial combined result
+- [ ] #3 The browser response is origin-bound, encrypted to the exact verifier session and never exposed as a raw verifiable presentation in JavaScript; the UI receives only the minimal validated result, proved by inspecting the page context
+- [ ] #4 The intermediary forwards one transaction-bound encrypted response without decrypting it and retains nothing: no raw, disclosed, result, consent or handle persistence, queue, dead-letter, browser storage, debug copy or backup; a crash or uncertain forward makes the flow terminal and a retry is a new consented request, and each of those states is asserted by inspecting every layer
+- [ ] #5 Colluding RP and intermediary, origin and audience mix-up, replay, crash, retry and partial failure are each refused or terminated with their typed reason, and replay protection and the final result stay at SVC-VERIFIER within the inherited five-minute session and no-backup boundaries with no issuer or registry phone-home
+- [ ] #6 The pinned axe accessibility gate runs over the browser-lane and intermediary screens the verifier portal adds in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
+- [ ] #7 This task delivers no surface of its own; its result becomes human-visible as the browser-mediated combined presentation through the intermediary in the intermediary wallet task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -69,5 +72,5 @@ journey_ids: J-15
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Add the intermediary actor to the registry and the browser lane to the verifier stack under the zero-persistence and binding properties canon names, and prove them with contract tests and a smoke drive.
+Add the intermediary actor to the registry and the browser lane to the verifier stack over the pinned Digital Credentials API adapter, implement the combined ordered query with per-item validation, and prove zero persistence at every layer plus the collusion, mix-up, replay, crash and partial-failure negatives.
 <!-- SECTION:PLAN:END -->

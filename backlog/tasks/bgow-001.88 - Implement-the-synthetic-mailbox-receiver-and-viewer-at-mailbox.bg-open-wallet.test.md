@@ -6,35 +6,29 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
-  - feature
   - implementation
 milestone: m-0
 dependencies:
-  - BGOW-001.87
-  - BGOW-001.43
+  - BGOW-001.129
+  - BGOW-001.130
+  - BGOW-001.86
   - BGOW-001.41
   - BGOW-001.23
-  - BGOW-001.77
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
-  - docs/components/adp-notif.md
+  - docs/delivery/quality-gates.md
   - docs/components/pkg-testkit.md
+  - docs/architecture/data-and-events.md
   - docs/architecture/interfaces.md
-  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - packages/testkit
-  - scripts/contracts
-  - services/wallet-provider
-  - apps/selfcare-portal
-  - infra/platform
-  - package.json
-  - package-lock.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 88000
@@ -43,21 +37,26 @@ ordinal: 88000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Work package: WP-80
+Work package: WP-10
 Blocking decisions: none
 
-Outcome: lifecycle notices and support hand-offs land in a running synthetic mailbox that enforces the synthetic-notification-sink boundary with a one-time challenge, and a human reads them in a viewer page; the mailbox stays isolated and never becomes a provider route.
-acceptance_ids: ACC-031; ACC-044
-component_ids: PKG-TESTKIT; ADP-NOTIF; SVC-WP
+Outcome: the PKG-TESTKIT mailbox receiver and viewer run at mailbox.bg-open-wallet.test under synthetic-notification-sink-v1 and logical CTR-015, guarded by a one-time OS-CSPRNG 256-bit challenge that expires within five minutes and binds run, destination and read action, so a human reads a lifecycle notice in a bilingual accessible viewer without the mailbox ever becoming a provider route.
+Ownership: Producer for the WP-00-owned shared roots, executed under WP-10 because the ledger admits WP-00 only for the G1/G2 gates. DEC-030 assigns the mailbox receiver and viewer to PKG-TESTKIT, so they are produced here and consumed by the CTR-015 senders in their own tasks.
+requirement_ids: SRV-017; SRV-029; WAL-014; WAL-036; DAT-001; DAT-002; DAT-003
+acceptance_ids: ACC-029; ACC-042; ACC-044; ACC-055
+contract_ids: CTR-015
+component_ids: PKG-TESTKIT
 journey_ids: J-07; J-21
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A mailbox service runs in the demo composition, accepts only payloads that satisfy the synthetic-notification-sink boundary with a one-time 128-bit OS-CSPRNG challenge (replacing the deterministic truncated digest the provider sends today), rejects replay and unknown senders, and stores minimum metadata under the declared TTLs
-- [ ] #2 A human opens the viewer page at the mailbox host, sees a revocation notice produced by the lost-unit flow and a support hand-off receipt, and the reviewer confirms this in the demo environment
-- [ ] #3 The wallet-provider sender and every other CTR-015 producer deliver to the running mailbox; a smoke drive produces one notice end to end and is part of the declared verification
-- [ ] #4 Labels state SYNTHETIC TEST / NOT CERTIFIED and no real e-mail, SMS or push provider exists or is configured
+- [ ] #1 A mailbox receiver runs in the demo composition at mailbox.bg-open-wallet.test, accepts only payloads that satisfy the synthetic-notification-sink-v1 boundary, and stores the notice payload for at most 24 hours and receipt metadata for at most 30 days with no backup; the parent enqueue-within-60s, bounded retry, deadline and seven delivery states are preserved
+- [ ] #2 Access is a one-time OS-CSPRNG 256-bit challenge that expires within five minutes and is bound to run, destination and read action; a consumed, expired, wrong-run, wrong-destination or guessed challenge reveals no content, and each of those five refusals has its own test
+- [ ] #3 The challenge value never appears in a URL, a Referer header, a log line or browser storage, the viewer responses are no-store with strict origin and CSRF policy, and there is no mailbox index, subject search or analytics; each absence is asserted by an inspection test over HTML, headers, logs and browser storage
+- [ ] #4 A short-lived view does not mint a reusable mailbox access token and does not complete recovery, and unit keys, credentials, PID, RP identities and history never appear in a payload
+- [ ] #5 The pinned axe accessibility gate runs over the mailbox viewer in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
+- [ ] #6 A human executes reading a lifecycle notice in the mailbox viewer through its one-time challenge link in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -70,5 +69,5 @@ journey_ids: J-07; J-21
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Promote the test-sink contract into a small running receiver plus viewer under the testkit package (declared in the shared-root ownership allowlist, not added as a new root npm workspace), wire the existing producers to it, and keep the isolation properties the Run 1 tests assert. The viewer is an operator-free page for the demo, not a notification product.
+Promote the test-sink contract into a running receiver plus a bilingual accessible viewer page inside the PKG-TESTKIT shared root, using the 256-bit one-time challenge canon fixes and the payload/receipt TTLs of the FULL aggregate table. Keep every isolation property Run 1 asserted, and prove the five refusal cases, the leakage absences and the axe gate. CTR-015 senders are wired by their own component tasks.
 <!-- SECTION:PLAN:END -->

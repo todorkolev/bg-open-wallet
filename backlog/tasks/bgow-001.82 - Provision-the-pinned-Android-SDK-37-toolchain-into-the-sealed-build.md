@@ -1,10 +1,12 @@
 ---
 id: BGOW-001.82
-title: Provision the pinned Android SDK 37 toolchain into the sealed build
+title: >-
+  Provision the pinned Android SDK 37, emulator and FULL dependency closure into
+  the build
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 00:59'
 labels:
   - implementation
 milestone: m-0
@@ -15,14 +17,16 @@ dependencies:
   - BGOW-001.74
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/architecture/implementation-technology-stack.md
   - baseline/versions.lock
   - docs/components/app-and.md
-  - docs/architecture/synthetic-full-v1.md
+  - docs/delivery/work-packages.md
 modified_files:
   - scripts/build
   - scripts/contracts
@@ -32,6 +36,7 @@ modified_files:
   - Makefile
   - settings.gradle.kts
   - .dockerignore
+  - .github
 parent_task_id: BGOW-001
 type: task
 ordinal: 82000
@@ -43,16 +48,23 @@ ordinal: 82000
 Work package: WP-10
 Blocking decisions: none
 
-Outcome: the sealed build image contains a pinned, offline-resolvable Android SDK platform 37, build-tools, platform-tools and command-line tools plus AGP 9.2.1, Kotlin 2.4.0 and Jetpack Compose coordinates in the verified dependency closure, so an Android application module can build hermetically.
-component_ids: PKG-BUILD; APP-AND
+Outcome: the sealed build image contains a pinned, offline-resolvable Android SDK platform 37, build-tools, platform-tools, command-line tools, emulator and x86_64 system image plus AGP 9.2.1, Kotlin 2.4.0, Jetpack Compose, Multipaz multipaz-longfellow 0.100.0 and every other FULL coordinate in the verified dependency closure, and the gate can run a KVM-accelerated emulator target, so no later FULL build reaches the network for a pin.
+Ownership: Producer for the WP-00-owned shared roots, executed under WP-10 because the ledger admits WP-00 only for the G1/G2 gates.
+requirement_ids: SUP-001; GOV-004; OPS-001; SEC-001
+acceptance_ids: ACC-014; ACC-026; ACC-043
+contract_ids: CTR-021; CTR-043
+component_ids: OPS-PLATFORM; APP-AND; APP-VERIFIER
+journey_ids: J-01; J-10
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The sealed image build pins the Android SDK packages by exact version and digest in the toolchains lock, its closed schema, the lock verifier and licence verification (every site that froze the six-tool closure grows together), mirrors them into the offline dependency volume, and the workload builds an AGP 9.2.1 Compose module with the network disabled
-- [ ] #2 gradle/verification-metadata.xml and the provisioning manifest contain every AGP, AndroidX and Compose coordinate the module needs; a coordinate missing from the closure fails the build rather than reaching the network
-- [ ] #3 The evidence generator and image-licence check record the new toolchain rows, and reproducibility of the image is unchanged (two builds produce the same descriptor)
-- [ ] #4 A minimal Android library module compiled inside the gate proves the SDK is usable; the module is removed or kept only as a build-foundation probe, never as product code
+- [ ] #1 The toolchains lock, its closed schema, the lock verifier, the licence verifier and the evidence generator grow together to carry the Android SDK platform 37, build-tools, platform-tools, command-line tools, emulator and system-images;android-37;google_apis;x86_64 rows by exact version and digest; every site that froze the six-tool closure is extended in the same candidate and none is left contradicting another
+- [ ] #2 gradle/verification-metadata.xml, gradle/libs.versions.toml and the provisioning manifest carry every AGP 9.2.1, Kotlin 2.4.0, AndroidX, Compose and multipaz-longfellow 0.100.0 coordinate the FULL modules need, mirrored into the offline dependency volume; a coordinate missing from the closure fails the build instead of reaching the network, and that failure is demonstrated
+- [ ] #3 A gate target passes /dev/kvm through to the workload, boots the pinned system image headless to a ready state with adb reachable, and refuses with a typed reason instead of falling back to software emulation when KVM is absent; the KVM device is wired only into that target and does not widen the read-only, capability-dropped posture of the ordinary verify target
+- [ ] #4 A throwaway Android library module and a throwaway Compose application module compile hermetically inside the gate and a probe APK installs and launches on the emulator over adb; both probes are removed or kept only as build-foundation probes and never become product code
+- [ ] #5 Image reproducibility is unchanged (two builds produce the same descriptor), the image-licence check and the evidence generator record the new toolchain rows, and the Kotlin/JDK/AGP matrix is reconciled into one tested combination rather than two competing compiler pins
+- [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the Android wallet activation flow that this toolchain builds and runs in the Android wallet application shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -65,5 +77,5 @@ component_ids: PKG-BUILD; APP-AND
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Follow the Swift and PostgreSQL provisioning precedent: pin the SDK packages and Gradle plugin coordinates, mirror them into the offline volume, extend the licence and evidence descriptors, and prove hermetic use with a throwaway probe module. Reconcile the Kotlin compiler pins (the portable modules use 2.3.20 while the catalogue and canon say 2.4.0) into one tested matrix with AGP 9.2.1 and the JDK in the image. State the exact package versions in the toolchains lock; versions.lock is the canon they must match.
+Follow the Swift and PostgreSQL provisioning precedent: pin every SDK, emulator and system-image archive with its digest and licence, stage it outside the network-disabled step, mount it read-only, and extend the lock, licence and evidence descriptors together. Add the FULL Maven coordinates to the verified closure. Add one gate target with an explicit checked /dev/kvm pass-through and a narrowly writable AVD directory. Prove hermetic use with a throwaway library module, a throwaway Compose module and an adb install/launch probe.
 <!-- SECTION:PLAN:END -->

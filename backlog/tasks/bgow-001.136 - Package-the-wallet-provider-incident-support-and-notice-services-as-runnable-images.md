@@ -1,0 +1,79 @@
+---
+id: BGOW-001.136
+title: >-
+  Package the wallet provider, incident, support and notice services as runnable
+  images
+status: To Do
+assignee: []
+created_date: '2026-09-09 00:58'
+updated_date: '2026-09-09 01:00'
+labels:
+  - feature
+  - implementation
+milestone: m-0
+dependencies:
+  - BGOW-001.88
+  - BGOW-001.133
+  - BGOW-001.11
+  - BGOW-001.41
+  - BGOW-001.42
+  - BGOW-001.43
+references:
+  - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
+  - baseline/test-profiles/synthetic-full-v1.yaml
+  - docs/architecture/release-profiles.md
+  - docs/architecture/journeys.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
+  - docs/components/svc-wp.md
+  - docs/components/svc-incident.md
+  - docs/components/adp-support.md
+  - docs/architecture/data-and-events.md
+modified_files:
+  - services/wallet-provider
+  - services/incident-orchestration
+  - adapters/support-reporting
+  - adapters/incident-notifications
+  - infra/platform
+parent_task_id: BGOW-001
+type: task
+ordinal: 136000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-80
+Blocking decisions: none
+
+Outcome: SVC-WP, SVC-INCIDENT, ADP-SUPPORT and ADP-INCIDENT-NOTIF each run from a built image with an entry point, a health endpoint and a routed host, and every CTR-015 producer delivers to the running mailbox with the 256-bit one-time challenge instead of a deterministic truncated digest.
+requirement_ids: SRV-005; SRV-017; SRV-028; SRV-029; SRV-030; WAL-024; INC-001; INC-003; DAT-001
+acceptance_ids: ACC-013; ACC-019; ACC-023; ACC-044; ACC-055; ACC-057
+contract_ids: CTR-001; CTR-015; CTR-016; CTR-022; CTR-024; CTR-034; CTR-021
+component_ids: SVC-WP; SVC-INCIDENT; ADP-SUPPORT; ADP-INCIDENT-NOTIF; PKG-TESTKIT
+integration_ids: EXT-SUPPORT; EXT-NOTIFY; EXT-CIRAS-SPOC
+journey_ids: J-07; J-13; J-20; J-21
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Each of the four components has a component-local image definition, an entry point, a health endpoint and a routed host, and serves its declared CTR-001, CTR-015, CTR-016, CTR-022, CTR-024 and CTR-034 routes at its .test name
+- [ ] #2 The wallet-provider CTR-015 sender delivers the complete generated envelope - run identifier, destination, one-time reference, expiry, binding digest, attempt number and message identifier - to the running mailbox with a one-time OS-CSPRNG 256-bit challenge; the deterministic truncated-digest reference is removed and a test proves the sender is refused when the challenge is not fresh, not 256-bit or not run-bound
+- [ ] #3 The user notice, provider notice and incident namespaces stay distinct with their own receipts, and a delivery receipt never changes business authority; a test proves a viewer read is not delivery authority and not user comprehension
+- [ ] #4 A smoke drive produces one revocation notice end to end into the mailbox and one incident notice into its own sink; it is part of the declared verification
+- [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the lost-unit revocation notice arriving in the mailbox in the Android lifecycle task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Add the missing images, entry points and health endpoints, route each host through the edge, and replace the truncated-digest delivery reference with the full generated CTR-015 envelope and a 256-bit one-time challenge against the running mailbox. Prove the distinct namespaces and the delivery-is-not-authority property with negatives.
+<!-- SECTION:PLAN:END -->

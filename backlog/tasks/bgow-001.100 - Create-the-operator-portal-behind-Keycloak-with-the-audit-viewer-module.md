@@ -4,36 +4,33 @@ title: Create the operator portal behind Keycloak with the audit viewer module
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
 milestone: m-0
 dependencies:
-  - BGOW-001.84
+  - BGOW-001.81
+  - BGOW-001.132
+  - BGOW-001.86
   - BGOW-001.07
   - BGOW-001.56
   - BGOW-001.77
   - BGOW-001.53
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/app-operator.md
   - docs/components/ops-obs.md
   - docs/components/ops-iam.md
-  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - apps/operator-portal
-  - package.json
-  - package-lock.json
-  - infra/observability
   - infra/platform
-  - scripts/build
-  - scripts/release
-  - integration/qes
 parent_task_id: BGOW-001
 type: task
 ordinal: 100000
@@ -45,18 +42,23 @@ ordinal: 100000
 Work package: WP-80
 Blocking decisions: none
 
-Outcome: the new APP-OPERATOR component exists as a bilingual, accessible web application at the demo domain that authenticates operators through Keycloak, scopes every module to a role, and ships its first module: the AUDITOR audit viewer over the payload-free audit read model.
-acceptance_ids: ACC-029; ACC-033; ACC-058
-component_ids: APP-OPERATOR; OPS-IAM; OPS-OBS
+Outcome: APP-OPERATOR runs as a bilingual, accessible web application at the demo domain that authenticates operators through Keycloak, isolates every module by origin, cookie, audience and store permission, and ships its first module: the AUDITOR audit viewer over the payload-free read model.
+requirement_ids: GOV-002; GOV-003; SRV-013; SRV-030; DAT-001; WAL-014
+acceptance_ids: ACC-029; ACC-033; ACC-040; ACC-042; ACC-058
+contract_ids: CTR-035; CTR-037; CTR-038
+component_ids: APP-OPERATOR; OPS-IAM; OPS-OBS; OPS-EVIDENCE
 journey_ids: J-22
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The code-side component registry, its cardinality oracles (registry script and tests, release lock index, disabled-capabilities topology oracle) and the composition gate move together with the activation so the sealed gate stays green
-- [ ] #2 A human logs in at the operator host with each synthetic role and sees only the modules that role owns; an AUDITOR browses the audit read model with hop-local identifiers only and no payloads; the reviewer confirms it in the demo environment
-- [ ] #3 The five modules are isolated: no shared data store, no cross-module navigation state, and the portal never aggregates identity or activity across them
-- [ ] #4 The web axe gate and a smoke drive (login per role, one audit query) are part of the declared verification; the component registry and its oracles mark APP-OPERATOR active with its COMPONENT.yaml and Compose service, and the observability component gains the queryable audit read model the viewer needs
+- [ ] #1 A human logs in at the operator host with each synthetic role and sees only the modules that role owns; an AUDITOR browses the audit read model with hop-local identifiers only and no business payload, and an AUDITOR write to any backend route is denied by the backend
+- [ ] #2 Module isolation is enforced and tested per module: separate origin or path namespace, separate cookie and audience, separate store permission, no shared business object, no cross-module navigation state and no cross-module subject, incident or provider join; a token or cookie replayed across modules is refused
+- [ ] #3 Module session TTL is at most 15 minutes, logout, expiry and teardown purge transient view data, and localStorage, analytics, browser cache and backup are absent; each absence is asserted by inspection
+- [ ] #4 CSRF, strict origin and CSP, anti-enumeration and least-privilege controls apply per module, and a backend outage or a stale approval shows pending or failed separately from committed rather than failing open
+- [ ] #5 The delivered APP-OPERATOR component carries its active-component dossier, its kind-specific interface artefact, its threat-model and data-disposition entries and its verification evidence, and the component gate is green with APP-OPERATOR active
+- [ ] #6 The pinned axe accessibility gate runs over the operator portal shell and the audit viewer module in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
+- [ ] #7 A human executes logging in as each of the five roles and running one audit query as AUDITOR in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -69,5 +71,5 @@ journey_ids: J-22
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Build the portal shell with role-scoped module loading over Keycloak, implement the audit viewer as the first module against the existing observability read model, and register the component. Later tasks add the remaining four modules without sharing state.
+Build the portal shell with role-scoped module loading over Keycloak and per-module origin, cookie, audience and store isolation, then implement the audit viewer as the first module over the protected read model. Deliver the component dossier and interface artefact, and prove isolation, TTL, purge, AUDITOR write denial and the axe gate.
 <!-- SECTION:PLAN:END -->

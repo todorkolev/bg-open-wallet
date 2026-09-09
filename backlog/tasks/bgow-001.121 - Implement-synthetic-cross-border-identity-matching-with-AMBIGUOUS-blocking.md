@@ -1,41 +1,37 @@
 ---
 id: BGOW-001.121
-title: Implement synthetic cross-border identity matching with AMBIGUOUS blocking
+title: >-
+  Implement synthetic cross-border identity matching with four outcomes and
+  blocking
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:09'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
 milestone: m-0
 dependencies:
-  - BGOW-001.91
+  - BGOW-001.107
+  - BGOW-001.131
+  - BGOW-001.133
   - BGOW-001.13
   - BGOW-001.14
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/adp-match.md
   - docs/components/svc-pid.md
-  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - adapters/identity-matching
   - services/pid-provider
   - adapters/identity-proofing
-  - adapters/authentic-sources
-  - packages/contracts
-  - scripts/contracts
-  - packages/testkit
-  - settings.gradle.kts
-  - gradle
-  - infra/platform
-  - scripts/build
-  - scripts/release
-  - integration/qes
+  - integration/onboarding
 parent_task_id: BGOW-001
 type: task
 ordinal: 121000
@@ -47,17 +43,23 @@ ordinal: 121000
 Work package: WP-40
 Blocking decisions: none
 
-Outcome: ADP-MATCH matches the authorised minimum attributes of a synthetic foreign source with provenance, SVC-PID consumes the result before issuance, and AMBIGUOUS blocks issuance without any silent merge or RP-visible stable identifier.
-acceptance_ids: ACC-006; ACC-041
-component_ids: ADP-MATCH; SVC-PID; ADP-IDPROOF
+Outcome: ADP-MATCH accepts only issuer- and transaction-bound minimum attributes from the allowlisted .test country-pair source, preserves the original values through normalisation and transliteration and returns the applied profile and version with MATCH, NO_MATCH, AMBIGUOUS or INSUFFICIENT; only exact MATCH permits issuance continuation and nothing offers a manual or silent merge.
+requirement_ids: SRV-001; SRV-026; SRV-027; DAT-001; DAT-002; SEC-001
+acceptance_ids: ACC-002; ACC-006; ACC-042; ACC-054; ACC-059
+contract_ids: CTR-032; CTR-004; CTR-002; CTR-003
+component_ids: ADP-MATCH; SVC-PID; ADP-IDPROOF; ADP-REG
+integration_ids: EXT-AUTH-SOURCE; EXT-IDPROOF
 journey_ids: J-19
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A synthetic foreign source produces MATCH, NO_MATCH and AMBIGUOUS outcomes with provenance; issuance proceeds only on MATCH, and AMBIGUOUS blocks with a typed reason and no remediation state that merges identities
-- [ ] #2 The negative no-route gate is replaced by contract tests of the enabled path; egress goes only to the synthetic source under the declared adapter identity
-- [ ] #3 A smoke drive exercises all three outcomes as part of the declared verification
+- [ ] #1 All four outcomes - MATCH, NO_MATCH, AMBIGUOUS and INSUFFICIENT - are produced deterministically from the generated country-pair fixture with provenance, the applied profile and version and the transaction binding in every result; SVC-PID continues issuance only on exact MATCH and blocks on the other three with their typed reasons, and each of the four continuation rules has its own test
+- [ ] #2 Normalisation and transliteration preserve the original values and their provenance, there is no fuzzy confidence threshold treated as exact identity, the identifier is a one-time transaction reference rather than a reusable subject hash, and no stable RP-visible identifier, person index, population cache or central dossier exists
+- [ ] #3 Raw inputs are deleted at the terminal result or within 15 minutes and the opaque replay marker expires within 24 hours with no backup; a purge inspection after each outcome proves both TTLs
+- [ ] #4 A wrong-purpose request, a stale result, a replayed or duplicate request and a source outage are each refused with their typed reason, and the remediation broker can only display the refusal and start a new independently authenticated proofing after a separate user action - there is no manual outcome, merge control or best-match shortcut anywhere
+- [ ] #5 Egress goes only to the allowlisted synthetic source under the declared adapter identity, and the negative no-route gate is replaced by contract tests of the enabled path for the FULL profile while the E2E no-route gate stays asserted for an E2E-selected profile
+- [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the blocked issuance a holder sees for an ambiguous persona in the cross-border wallet task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -70,5 +72,5 @@ journey_ids: J-19
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement the matching adapter and its PID consumer over the generated contracts with the three outcomes and the no-merge invariant, and prove them with contract tests and a smoke drive.
+Implement the router, comparison engine and remediation broker over the generated CTR-032 contracts and the country-pair fixture source, wire SVC-PID as the continuation consumer, and prove all four outcomes, the original-value preservation, the applied profile and transaction binding, both TTLs and the four failure cases.
 <!-- SECTION:PLAN:END -->

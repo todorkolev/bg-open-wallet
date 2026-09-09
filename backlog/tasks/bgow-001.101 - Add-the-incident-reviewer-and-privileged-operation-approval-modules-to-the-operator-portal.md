@@ -6,26 +6,28 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:08'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
 milestone: m-0
 dependencies:
   - BGOW-001.100
+  - BGOW-001.136
   - BGOW-001.42
   - BGOW-001.22
   - BGOW-001.09
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/app-operator.md
   - docs/components/svc-incident.md
   - docs/components/ops-keys.md
-  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - apps/operator-portal
   - services/incident-orchestration
@@ -42,17 +44,21 @@ ordinal: 101000
 Work package: WP-80
 Blocking decisions: none
 
-Outcome: operators run the incident timeline with four-eyes decisions and the MAKER/CHECKER privileged-operation approval through the portal, each action landing in the immutable audit and the key or service action executing only after the second distinct role approves.
-acceptance_ids: ACC-033; ACC-058
+Outcome: operators run the incident timeline with four-eyes decisions and the MAKER/CHECKER privileged-operation approval through the portal, each action landing in the immutable audit and the key or service action executing only after a second distinct principal approves.
+requirement_ids: INC-001; INC-002; SRV-013; SRV-028; SRV-030; GOV-002; WAL-014
+acceptance_ids: ACC-019; ACC-029; ACC-033; ACC-040; ACC-057; ACC-058
+contract_ids: CTR-034; CTR-035; CTR-036
 component_ids: APP-OPERATOR; SVC-INCIDENT; OPS-IAM; OPS-KEYS
 journey_ids: J-20; J-22
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A human records a finding, assessment and containment decision with a second reviewer's approval in the incident module, and approves a privileged key action as MAKER then CHECKER; both leave immutable audit entries and the reviewer confirms the flows in the demo environment
-- [ ] #2 One-person approval, same-role approval and an expired break-glass session are refused with the typed reason; delivery status is never shown as an authority decision
-- [ ] #3 A smoke drive performs one four-eyes incident decision and one MAKER/CHECKER approval through the running portal and is part of the declared verification
+- [ ] #1 A human records a finding, assessment and containment decision with a second reviewer's approval, and approves a privileged key action as MAKER then CHECKER; both leave immutable audit entries, and finding, named decision, approval, execution and dispatch remain visibly different states
+- [ ] #2 One-person approval, same-role approval, an expired break-glass session, a missing authority and a backend timeout are refused or left pending with the typed reason; delivery status is never shown as an authority decision and a UI receipt never resets a deadline
+- [ ] #3 The two modules keep the shell's per-module origin, cookie, audience, store and 15-minute session isolation, and neither shares a case, audit or key object with the audit viewer
+- [ ] #4 The pinned axe accessibility gate runs over the incident reviewer and privileged approval modules in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
+- [ ] #5 A human executes recording one four-eyes incident decision and one MAKER then CHECKER privileged approval in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -65,5 +71,5 @@ journey_ids: J-20; J-22
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Add two isolated modules over the existing incident orchestration and privileged-governance services, keep the negative properties Run 1 proved, and prove the flows with a smoke drive and the runbook.
+Add two isolated modules over the running incident orchestration and privileged governance services, keep every negative property Run 1 proved, add the missing-authority, deadline-continuity and partial-action cases, and prove the flows with a smoke drive and the runbook.
 <!-- SECTION:PLAN:END -->

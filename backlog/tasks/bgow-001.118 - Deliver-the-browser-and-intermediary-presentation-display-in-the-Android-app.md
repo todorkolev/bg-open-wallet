@@ -4,7 +4,7 @@ title: Deliver the browser and intermediary presentation display in the Android 
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-08 15:09'
+updated_date: '2026-09-09 01:00'
 labels:
   - feature
   - implementation
@@ -13,14 +13,16 @@ milestone: m-0
 dependencies:
   - BGOW-001.117
   - BGOW-001.93
+  - BGOW-001.116
 references:
   - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
   - baseline/test-profiles/synthetic-full-v1.yaml
   - docs/architecture/release-profiles.md
   - docs/architecture/journeys.md
   - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
   - docs/components/app-and.md
-  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - apps/android-wallet
   - integration/presentation
@@ -36,17 +38,20 @@ ordinal: 118000
 Work package: WP-20
 Blocking decisions: none
 
-Outcome: a human completes a browser-initiated presentation from the wallet app that shows the requester, the intermediary, purpose and attribute set separately before authorization, and the verifier portal shows the bound result.
-acceptance_ids: ACC-048
+Outcome: a human completes a browser-initiated combined presentation from the wallet app that shows the final RP, the named intermediary, both purposes and both attribute scopes separately before one fresh authorization, and the verifier portal shows the bound minimal result.
+requirement_ids: WAL-005; WAL-006; WAL-029; WAL-030; DAT-002
+acceptance_ids: ACC-029; ACC-048; ACC-067
+contract_ids: CTR-008; CTR-027
 component_ids: APP-AND; SVC-VERIFIER
 journey_ids: J-15
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A human runs the browser-lane presentation via the intermediary from the emulator, sees requester and intermediary separately with their purposes, authorizes, and the portal shows the result; the reviewer confirms it in the demo environment
-- [ ] #2 A downgrade to the direct lane or a mismatch between shown and bound requester is refused
-- [ ] #3 An integration drive covers the browser lane end to end and is part of the declared verification
+- [ ] #1 A human runs the browser-lane combined presentation via the intermediary from the emulator, sees the final RP and the intermediary with their separate purposes and the two attribute scopes before a single fresh authorization, and the portal shows the bound minimal result
+- [ ] #2 A downgrade to the direct lane, a mismatch between the shown and the bound requester, an over-requesting actor and a partially failing multi-credential response are each refused with their typed reason
+- [ ] #3 An integration drive covers the positive combined lane and each negative end to end and is part of the declared verification
+- [ ] #4 A human executes one browser-mediated combined presentation through the named intermediary in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -59,5 +64,5 @@ journey_ids: J-15
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Add the separate-actor authorization screen over the browser lane and prove the journey with an integration drive and the runbook.
+Add the separate-actor authorization screen over the browser lane, drive the positive combined PID and membership request, and prove the four refusal branches with an integration drive and the runbook.
 <!-- SECTION:PLAN:END -->

@@ -4,7 +4,7 @@ title: Materialize and verify the exact SYNTHETIC_E2E_V1 release candidate
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-08 15:06'
+updated_date: '2026-09-09 01:01'
 labels:
   - feature
   - implementation
@@ -133,6 +133,20 @@ dependencies:
   - BGOW-001.126
   - BGOW-001.127
   - BGOW-001.128
+  - BGOW-001.129
+  - BGOW-001.130
+  - BGOW-001.131
+  - BGOW-001.132
+  - BGOW-001.133
+  - BGOW-001.134
+  - BGOW-001.135
+  - BGOW-001.136
+  - BGOW-001.137
+  - BGOW-001.138
+  - BGOW-001.139
+  - BGOW-001.140
+  - BGOW-001.141
+  - BGOW-001.142
 references:
   - baseline/change-watch.md
   - baseline/conformance-profile.md
@@ -154,9 +168,9 @@ references:
   - docs/requirements/wallet.md
   - docs/governance/decisions/DEC-030.md
   - baseline/test-profiles/synthetic-full-v1.yaml
+  - docs/architecture/synthetic-full-v1.md
 modified_files:
   - integration/release
-  - settings.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 45000
@@ -169,23 +183,24 @@ Work package: WP-99
 Blocking decisions: none
 Release gate: RC
 
-Outcome: create the exact integrated source candidate C, then externally build and bind its distributables, SBOM, provenance, manifest, transparency inclusion and witness quorum without storing self-referential source-bound bytes in tree C.
-requirement_ids: GOV-003; GOV-004; OPS-001; SEC-001; SUP-001; DAT-001–DAT-003; WAL-001–WAL-036; SRV-001–SRV-033; INC-001–INC-007
-acceptance_ids: ACC-001–ACC-070
-contract_ids: CTR-001–CTR-044
-journey_ids: J-01–J-27
-risk_ids: R-01–R-29
+Outcome: create the exact integrated SYNTHETIC_FULL_V1 source candidate C over the completed Run 1 and Run 2 result set, then externally build and bind its distributables, SBOM, licence report, provenance, release manifest, transparency inclusion and witness quorum without storing self-referential source-bound bytes in tree C, under the FULL evidence rules of DEC-030 rather than the parent external qualification tail.
+requirement_ids: GOV-003; GOV-004; OPS-001; SEC-001; SUP-001; DAT-001-DAT-003; WAL-001-WAL-036; SRV-001-SRV-033; INC-001-INC-007
+acceptance_ids: ACC-001-ACC-070
+contract_ids: CTR-001-CTR-044
+component_ids: OPS-PLATFORM; OPS-KEYS; OPS-EVIDENCE; SVC-TLOG; SVC-WIT
+journey_ids: J-01-J-27
+risk_ids: R-01-R-29
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Run official-source/change-watch preflight, freeze/reverify accepted .50/.48/.49/Trivy/index inputs and create exact candidate commit C with no generated record/manifest/native-output bytes and no later source or implementation-lock mutation. Reverify that .44 one-way-sealed the exact C teardown-inventory digest with the same run/context/controller-closure/source binding, that the immutable seal receipt read-backs, and that no topology/inventory/adapter/controller mutation followed it. Only after C exists obtain one fresh trusted-time proof, then create the sole RFC-8785-JCS candidate-cut record binding exact C, run/context, frozen index, feed bundle and proof. Its time is inside the context and inside the fetched_at-to-fetched_at-plus-24h interval of every feed row; stale/untrusted/unsealed input rejects that C and reopens .44 before a new candidate.
-- [ ] #2 From exact C deterministically rebuild all reproducible targets and perform one bounded native signing/qualification pass. Emit two raw Android apksigner reports, exactly three MobSF assessment requests bound to artifact/accepted qualification/toolchains/time-proof inputs, three zero-allowlist normalized results/redaction closures, then Android/iOS DSSE qualification results and native evidence without cycles. Publish every distributable/SBOM/licence/provenance/manifest/index/baseline/schema/lock, candidate-cut record/proof, complete Trivy image/feed/OSV-schema/time-proof closure and MobSF image/static/request/result/redaction/time-proof closure; manifest binds the six-field identity and provenance contains exactly two ordered descriptors: source-C first and the complete-index descriptor second.
-- [ ] #3 While the accepted control plane, transport and signers are live, exercise exact Rekor-v2 project/external binding and durable two-of-three witness quorum within 15 minutes, capture immutable ACC-014 evidence, atomically export the complete public D0 archive including candidate-cut record/proof outside Compose and verify a second full read, and verify the protected-IPA deletion schedule. .45 must finish before the immutable horizon and performs no real accepted-run teardown; .46 signs the evidence index while keys are current and .47 owns terminal observation after the automatic cutover.
-- [ ] #4 Fresh exact-C review verifies per-row feed freshness, pinned OSV schema and literal Trivy OCI contracts, preactivation/transition history, signed closure, all-38 component/owner-schema/native discovery, complete index/baseline/schema/lock bytes, .50 context/trigger/controller/handoff readiness, immutable .48/.49 inputs, exact sealed teardown inventory and seal receipt, MobSF request/result replay DAG, Android/iOS native evidence equality and six-field successor/rollback/retention on one profile/run/source/digest set. Missing, stale, placeholder, post-index, mismatched, expired, unsealed or lost state fails closed and reopens affected stages; no certification/production claim is made.
-- [ ] #5 Before RC completion verify the physical IPA only through exact protected mTLS, publish only digest/SBOM/provenance/redacted qualification/native evidence, and prove public endpoint/archive constant refusal, no cache/temp/backup/export/hold and scheduled bounded delete+crypto-erasure. Public Apple review DSSE contains only fresh bundle-scoped approval refs and distinctness assertion; exact workforce mapping remains protected and 180-day bounded.
-- [ ] #6 Every one of the exactly three normalized MobSF results must carry the byte-identical authoritative static_assessment_tool row from both its accepted qualification lock and toolchains lock and literal outcome PASS; wrong tool bytes or any non-PASS result rejects before mobile DSSE/native evidence and invalidates RC.
-- [ ] #7 Before RC acceptance every deployed route, capability, signing branch, artefact and claim label is reconciled against the canonical capability and signing-overlay matrices and an approved change log; undeclared, disabled-but-present or unapproved drift rejects the candidate
+- [ ] #1 Run the official-source and change-watch preflight, freeze and reverify the accepted run-context, transport, key-provider, Android qualification, supply-chain feed and lock-index inputs, and create the exact candidate commit C with no generated record, manifest or native-output bytes and no later source or implementation-lock mutation. Reverify that the FULL teardown inventory and controller closure accepted by BGOW-001.128 seal the exact C topology with the same run, context, controller and source binding, that the immutable seal receipt reads back, and that no topology, inventory, adapter or controller mutation followed it. Only after C exists obtain one fresh trusted-time proof and create the sole RFC-8785-JCS candidate-cut record binding exact C, the run and context, the frozen lock index, the feed bundle and that proof; its time lies inside the context and inside the fetched_at-to-fetched_at-plus-24h interval of every feed row. A stale, untrusted or unsealed input rejects that C and reopens the affected producer before a new candidate.
+- [ ] #2 From exact C deterministically rebuild every reproducible target and perform one bounded signing pass. Emit the raw apksigner verification report for each signed APK and publish every distributable, SBOM, licence report, provenance, manifest, lock index, baseline, indexed schema and lock bytes, the candidate-cut record and its proof and the complete supply-chain image, feed and time-proof closure content-addressed outside tree C. The manifest binds the six-field identity with source_commit=C and its provenance contains exactly two ordered descriptors: source-C first and the complete-index descriptor second. Under DEC-030 the FULL candidate requires no MobSF assessment, no Android or iOS DSSE qualification result, no native iOS archive, simulator or device lane and no physical IPA handling; the Android evidence is the accepted emulator qualification and the iOS evidence is the core plus web rendering, each labelled with assurance_claim NONE.
+- [ ] #3 While the accepted control plane, transport and run signers are live, exercise the exact Rekor-v2 project and external binding and the durable two-of-three witness quorum within 15 minutes, capture immutable ACC-014 evidence, atomically export the complete public D0 archive including the candidate-cut record and proof outside the composition and verify a second full read. BGOW-001.45 finishes before the immutable horizon and performs no accepted-run teardown: BGOW-001.46 signs the evidence index while the run signers are current and BGOW-001.47 owns the terminal observation and the internal final review after the automatic cutover.
+- [ ] #4 A fresh exact-C review verifies per-row feed freshness, the pinned vulnerability-schema and literal OCI contracts, the preactivation and transition history, the signed closure, the complete 39-manifest component and owner-schema and native-lock discovery, the complete index, baseline, schema and lock bytes, the BGOW-001.50 context, trigger, controller and handoff readiness, the immutable emulator-qualification inputs, the exact sealed FULL teardown inventory and its seal receipt, and the six-field successor/rollback/retention rules on one profile, run, source and digest set. Missing, stale, placeholder, post-index, mismatched, expired, unsealed or lost state fails closed and reopens the affected stage; no certification or production claim is made.
+- [ ] #5 Before RC completion reconcile every deployed route, capability, signing branch, artefact and claim label against the canonical capability and signing-overlay matrices, the FULL delta profile and an approved change log. Undeclared, disabled-but-present or unapproved drift rejects the candidate, and a no-entry-point negative runs for the exact FULL inactive set (CAP-032, CAP-034, CAP-038, CAP-050, CAP-053, the unselected CAP-024 and the CAP-035 qualified-seal and qualified-timestamp branches with CTR-041).
+- [ ] #6 The candidate carries the evidence DEC-030 requires for the whole overlay: every accepted Run 2 task records its exact candidate, inputs, command, result and human execution, and no unexecuted flow is recorded as PASS. A task whose demo or smoke drive was not executed blocks the candidate instead of being aggregated as a pass.
+- [ ] #7 A human brings the release candidate composition up from the runbook, executes the Tier A and Tier B demo scenarios against the exact candidate bytes and confirms every observation in the demo environment; the reviewer repeats it independently, and one automated smoke drive over both scenarios is part of the declared verification.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -198,13 +213,38 @@ risk_ids: R-01–R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Run official-source/change-watch preflight; freeze accepted context/mobile/Trivy/feed/index inputs; verify the immutable .44 inventory seal receipt and exact run/context/controller/source/inventory binding; then create final C first. Reverify C did not mutate the sealed topology, controller, adapters or inventory. Obtain a new trusted-time proof after C exists and materialize/store the external candidate-cut record/proof; stale, unsealed or mismatched input rejects that C and reopens .44. Rebuild exact-C outputs, create three schema-valid MobSF requests and results, sign once, emit Android raw reports then platform DSSE results/native evidence, and publish complete artifact/index/Trivy/MobSF/cut-record closure. Exercise transparency/witness quorum, protected IPA checks and pre-teardown D0 archive export plus second read while the run/signers remain live. Complete fresh exact-C review and .45 Done before the immutable horizon; leave evidence-index signing to .46 and automatic controller/public/offline real-teardown observation/final specialist review to .47.
+Run the official-source and change-watch preflight; freeze the accepted run-context, transport, key-provider, Android qualification, feed and index inputs; verify the immutable FULL teardown-inventory seal receipt and its exact run, context, controller, source and inventory binding; then create the final candidate C first. Reverify that C did not mutate the sealed topology, controller, adapters or inventory. Obtain a new trusted-time proof after C exists and materialize the external candidate-cut record and proof; a stale, unsealed or mismatched input rejects that C and reopens its producer. Rebuild the exact-C outputs, sign once, emit the raw apksigner reports and publish the complete artifact, index, supply-chain and cut-record closure content-addressed outside the tree. Exercise transparency and witness quorum and the pre-teardown D0 archive export plus a second read while the run and signers remain live. Execute both demo scenarios against the exact candidate as a human and as the reviewer. Complete the fresh exact-C review and BGOW-001.45 Done before the immutable horizon; leave evidence-index signing to BGOW-001.46 and the automatic teardown observation and internal final review to BGOW-001.47. Under DEC-030 no MobSF assessment, DSSE qualification result, native iOS lane or physical IPA is produced or required.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Planning state (Run 2). The reviewed Run 1 contract of this task is unchanged; only its dependency set now includes every Run 2 task and the emulator-derived run context (DEC-030). Attempt, worker branch and verification commands are recorded at dispatch.
+Planning state (Run 2). Re-planned under DEC-030 for the SYNTHETIC_FULL_V1 overlay: the candidate now covers the complete Run 1 and Run 2 result set, the Android evidence is the accepted hardware-accelerated KVM emulator qualification and the iOS evidence is the core plus web rendering. Attempt, worker branch and verification commands are recorded at dispatch.
+
+### Historical SYNTHETIC_E2E_V1 acceptance (Run 1, superseded)
+
+The paragraph below is the Run 1 acceptance text of this task. It is kept verbatim as historical
+record and as the source of the phrases the repository documentation check pins to this file. It is
+NOT current acceptance: DEC-030 removes the MobSF gate, the native iOS lane, the physical IPA
+handling and the DSSE qualification chain from the FULL release candidate.
+
+```text
+Run 1 required: create exact candidate commit C with no generated record/manifest/native-output
+bytes and no later source or implementation-lock mutation; from exact C deterministically rebuild
+all reproducible targets and perform one bounded native signing/qualification pass, emitting two raw
+Android apksigner reports, exactly three MobSF assessment requests, three zero-allowlist normalized
+results/redaction closures, then Android/iOS DSSE qualification results and native evidence without
+cycles; the manifest binds the six-field identity and provenance contains exactly two ordered
+descriptors: source-C first and the complete-index descriptor second; the fresh exact-C review
+verified all-38 component/owner-schema/native discovery and six-field successor/rollback/retention
+on one profile/run/source/digest set; before RC completion the physical IPA was verified only through
+the exact protected mTLS path and the public Apple review DSSE contained only fresh bundle-scoped
+approval refs.
+```
+
+Run 1 outcome for this task remains REJECTED_UNRESOLVED_QUALIFICATION; its superseded attempt, base,
+candidate, review verdict and integration commit are recorded in the Final Summary and stay
+immutable. The historical content-addressed evidence is unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

@@ -1,0 +1,78 @@
+---
+id: BGOW-001.134
+title: >-
+  Package the trust, status, validation and transparency services as runnable
+  images
+status: To Do
+assignee: []
+created_date: '2026-09-09 00:57'
+updated_date: '2026-09-09 01:00'
+labels:
+  - feature
+  - implementation
+milestone: m-0
+dependencies:
+  - BGOW-001.86
+  - BGOW-001.130
+  - BGOW-001.19
+  - BGOW-001.20
+  - BGOW-001.37
+  - BGOW-001.08
+references:
+  - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
+  - baseline/test-profiles/synthetic-full-v1.yaml
+  - docs/architecture/release-profiles.md
+  - docs/architecture/journeys.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
+  - docs/components/svc-trust.md
+  - docs/components/svc-status.md
+  - docs/components/svc-val.md
+  - docs/architecture/deployment.md
+modified_files:
+  - services/trust-publication
+  - services/status-service
+  - services/validation-service
+  - services/transparency-service
+  - services/witness-service
+  - infra/platform
+parent_task_id: BGOW-001
+type: task
+ordinal: 134000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-60
+Blocking decisions: none
+
+Outcome: SVC-TRUST, SVC-STATUS, SVC-VAL, SVC-TLOG and SVC-WIT each run from a built image with an entry point, a health endpoint and a routed host, publishing and serving the signed trust, status, validation and transparency artefacts that wallets, verifiers and portals read use-independently.
+requirement_ids: SRV-009; SRV-010; SRV-011; SRV-016; SRV-018; SRV-019; SRV-030; DAT-002; OPS-001
+acceptance_ids: ACC-012; ACC-013; ACC-030; ACC-032; ACC-064
+contract_ids: CTR-009; CTR-010; CTR-011; CTR-013; CTR-014; CTR-021
+component_ids: SVC-TRUST; SVC-STATUS; SVC-VAL; SVC-TLOG; SVC-WIT
+journey_ids: J-03; J-04; J-16
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Each of the five components has a component-local image definition, a start command, a health endpoint and a routed host, and serves its declared CTR-009, CTR-010, CTR-011, CTR-013 and CTR-014 routes over HTTPS at its .test name
+- [ ] #2 Trust, status and time projections publish immediate changes and the unchanged heartbeat within their pinned intervals from the running services, consumers refresh use-independently, and a stale or unknown projection fails closed; the no-phone-home property is asserted against the running composition
+- [ ] #3 A smoke drive calls each health endpoint through the edge, reads one signed trust projection, one status list and one typed validation result, and is part of the declared verification
+- [ ] #4 This task delivers no surface of its own; its result becomes human-visible as the typed verifier result and the offline freshness decision these services produce in the verifier portal live task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Add the missing Dockerfiles, entry points and health endpoints, route each through the edge, and prove publication, refresh and typed validation against the running composition with a smoke drive that also asserts the no-phone-home property.
+<!-- SECTION:PLAN:END -->
