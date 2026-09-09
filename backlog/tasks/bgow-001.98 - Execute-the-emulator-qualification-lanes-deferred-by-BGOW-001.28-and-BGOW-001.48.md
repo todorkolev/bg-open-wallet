@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:06'
 labels:
   - feature
   - implementation
@@ -31,8 +31,6 @@ references:
   - baseline/versions.lock
 modified_files:
   - integration/mobile/android-qualification
-  - apps/android-wallet
-  - apps/verifier
   - infra/platform
   - infra/key-management
 parent_task_id: BGOW-001
@@ -56,11 +54,12 @@ journey_ids: J-01; J-03; J-04; J-10
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The harness runs both APKs through clean install, in-place upgrade, blocked and below-minimum rejection and allowlisted rollback on the emulator, executes the declared wallet and verifier journeys and provisions and removes the run-scoped transport root and split DNS; every unresolved row whose missing input was a device or emulator is retired by an executed result
-- [ ] #2 The harness materialises the Android qualification lock from the emulator evidence under the DEC-030 input class with a run-scoped receipt authority configured for the client-qualification and finalization ledgers, so an executed row carries a signed receipt rather than a hand-edited PASS; physical-hardware rows such as StrongBox and hardware Keystore stay recorded as unresolved and an emulator result cannot be written against them
-- [ ] #3 The not-executable-at-this-gate rows owned by BGOW-001.28, BGOW-001.48 and BGOW-001.53 that named the emulator as the missing input are removed, and the parser still fails on an unowned, empty or unsupported row
-- [ ] #4 The qualification run is a declared verification command and its evidence is content-addressed; the run records the exact SDK, build-tools, platform-tools, emulator and system-image revisions and digests and the KVM acceleration state
-- [ ] #5 A human executes one full install, upgrade, rollback and journey qualification pass on the emulator in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #1 This task produces evidence and writes no application source: it reads the tracked apps/android-wallet and apps/verifier bytes to derive the source-input table and executes their built APKs. A finding that requires an application change reopens the owning Android task and this qualification is re-executed afterwards; a repair made inside this candidate is a scope defect
+- [ ] #2 The harness runs both APKs through clean install, in-place upgrade, blocked and below-minimum rejection and allowlisted rollback on the emulator, executes the declared wallet and verifier journeys and provisions and removes the run-scoped transport root and split DNS; every unresolved row whose missing input was a device or emulator is retired by an executed result
+- [ ] #3 The harness materialises the Android qualification lock from the emulator evidence under the DEC-030 input class with a run-scoped receipt authority configured for the client-qualification and finalization ledgers, so an executed row carries a signed receipt rather than a hand-edited PASS; physical-hardware rows such as StrongBox and hardware Keystore stay recorded as unresolved and an emulator result cannot be written against them
+- [ ] #4 The not-executable-at-this-gate rows owned by BGOW-001.28, BGOW-001.48 and BGOW-001.53 that named the emulator as the missing input are removed, and the parser still fails on an unowned, empty or unsupported row
+- [ ] #5 The qualification run is a declared verification command and its evidence is content-addressed; the run records the exact SDK, build-tools, platform-tools, emulator and system-image revisions and digests and the KVM acceleration state
+- [ ] #6 A human executes one full install, upgrade, rollback and journey qualification pass on the emulator in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done

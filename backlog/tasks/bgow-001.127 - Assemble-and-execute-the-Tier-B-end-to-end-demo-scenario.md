@@ -4,7 +4,7 @@ title: Assemble and execute the Tier B end-to-end demo scenario
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - implementation
@@ -21,6 +21,7 @@ dependencies:
   - BGOW-001.122
   - BGOW-001.126
   - BGOW-001.141
+  - BGOW-001.146
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md

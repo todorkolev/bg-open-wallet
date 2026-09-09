@@ -4,7 +4,7 @@ title: Implement the common catalogue service with release-bound immutable snaps
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:06'
 labels:
   - feature
   - implementation
@@ -54,8 +54,9 @@ journey_ids: J-14; J-18
 - [ ] #2 The ingestion worker is the only identity with source egress and reads only allowlisted internal fixture bytes; an unapproved issuer, schema or standard pin is refused as trusted input, and no admin, store, compatibility or read workload inherits the source credential
 - [ ] #3 Supersession, withdrawal, rollback, conflict and staleness are explicit and checked before consumer use: a missing, expired, unknown, conflicting or rolled-back snapshot blocks the affected policy fail-closed and readers never fall back to direct source egress; each of those six outcomes has its own test
 - [ ] #4 A namespaced overlay entry passes a four-eyes local workflow, never impersonates an authoritative entry and creates no authoritative TS11 claim; the G1 unsigned local manifest and its digest binding are unchanged so existing consumers keep working
-- [ ] #5 The delivered SVC-CATALOG component carries its active-component dossier, its reviewed OpenAPI 3.1 interface artefact, its threat-model and data-disposition entries and its verification evidence, and the generated CTR-031 profile is activated by regeneration with the absent-catalogue oracles narrowed only to what stays absent
-- [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the catalogue view an operator browses and the issuer picker a holder uses in the generic attestation UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #5 Catalogue runtime data is bounded exactly as the dossier requires: run metadata and the compatibility cache expire at teardown and within at most 30 days, purge completes within 24 hours, there is no application-domain backup, and no credential value, subject identifier, shared operator datum or external egress enters the admin or read stores. Each bound is asserted by inspection after a run, and a store that outlives teardown or holds a prohibited field fails the drive
+- [ ] #6 The delivered SVC-CATALOG component carries its active-component dossier, its reviewed OpenAPI 3.1 interface artefact, its threat-model and data-disposition entries and its verification evidence. The generated CTR-031 profile is consumed as the accepted output of the contract producer: this task verifies those bytes and their FULL disposition and neither regenerates nor edits them, any further shared-root change needs its own producer handoff, and the absent-catalogue oracles are narrowed only to what stays absent
+- [ ] #7 This task delivers no surface of its own; its result becomes human-visible as the catalogue view an operator browses and the issuer picker a holder uses in the generic attestation UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -68,5 +69,5 @@ journey_ids: J-14; J-18
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement the catalogue over its generated CTR-031 contracts with the ingestion worker, immutable store, release-bound read API and four-eyes overlay workflow the dossier names. Bind every published byte to the existing signed release manifest instead of introducing a signer. Prove the six staleness and conflict outcomes and keep the G1 embedded manifest untouched.
+Implement the catalogue over its generated CTR-031 contracts with the ingestion worker, immutable store, release-bound read API and four-eyes overlay workflow the dossier names. Bind every published byte to the existing signed release manifest instead of introducing a signer. Prove the six staleness and conflict outcomes, the retention, purge, no-backup and prohibited-data bounds, and keep the G1 embedded manifest untouched. Each consumer's admission of a verified snapshot is accepted in that consumer's own task.
 <!-- SECTION:PLAN:END -->

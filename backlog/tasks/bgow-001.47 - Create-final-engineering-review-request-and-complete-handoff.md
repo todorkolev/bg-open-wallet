@@ -4,7 +4,7 @@ title: Create final engineering review request and complete handoff
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-09 01:01'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - controlled-change
@@ -77,6 +77,8 @@ After BGOW-001.46 is accepted and before the horizon, prepare only non-mutating 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.
+
 Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.
 
 Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.

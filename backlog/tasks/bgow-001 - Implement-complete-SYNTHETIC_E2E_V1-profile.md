@@ -4,7 +4,7 @@ title: Implement complete SYNTHETIC_E2E_V1 profile
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:56'
-updated_date: '2026-09-09 01:01'
+updated_date: '2026-09-09 09:07'
 labels:
   - campaign
 milestone: m-0
@@ -24,8 +24,8 @@ Blocking decisions: none
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Every planned non-campaign task of both overlays is independently reviewed, verified, integrated and Done
-- [ ] #2 The exact current documentation and baseline have zero unimplemented SYNTHETIC_E2E_V1 and SYNTHETIC_FULL_V1 obligations, and every obligation DEC-030 defers (J-25, J-26, qualified seal, timestamp and preservation) is recorded as deferred with its promotion gate rather than as implemented
-- [ ] #3 The integrated Docker end-to-end suite, the Tier A and Tier B demo scenarios executed by a human and by their automated smoke drives, the release evidence and the internal final engineering review pass without production, certification or compliance overclaim
+- [ ] #2 The exact current documentation and baseline have zero unimplemented SYNTHETIC_FULL_V1 obligations, and every obligation DEC-030 defers (J-25, J-26, qualified seal, timestamp and preservation) is recorded as deferred with its promotion gate rather than as implemented. Run 1's SYNTHETIC_E2E_V1 result is separate and unchanged: it stays closed BLOCKED on its recorded unresolved external qualification, that record is neither reopened, reinterpreted nor counted as implemented, and no accepted Apple development-signing qualification is required to complete SYNTHETIC_FULL_V1
+- [ ] #3 The integrated Docker end-to-end suite, the Tier A and Tier B demo scenarios executed by a human and by their automated smoke drives, the release evidence over the FULL-applicable input set and the internal final engineering review pass without production, certification or compliance overclaim
 <!-- AC:END -->
 
 ## Definition of Done

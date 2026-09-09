@@ -4,7 +4,7 @@ title: Add the provider registrar module and run provider registration end to en
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:06'
 labels:
   - feature
   - implementation
@@ -53,9 +53,10 @@ journey_ids: J-18
 - [ ] #1 A human completes provider registration with distinct MAKER and CHECKER principals under REGISTRAR scope, sees the TS2 receipt and the catalogue projection update, and sees registration state, transport receipt and simulated publication as three separate results rather than one success
 - [ ] #2 An application for a category outside the four TS2-eligible ones is refused in the portal with the typed reason from the registry, and the selected non-qualified demo issuer is registered for local discovery without being dispatched; both outcomes are visible to the operator
 - [ ] #3 A stale version, a role conflict, a rejected package and an ambiguous receiver outcome never become a provider approval in the portal view
-- [ ] #4 The module keeps the shell's per-module origin, cookie, audience, store and 15-minute session isolation and shares no business object with the other modules
-- [ ] #5 The pinned axe accessibility gate runs over the provider registrar module in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
-- [ ] #6 A human executes the complete J-18 provider registration, approval, notification, receipt and catalogue projection sequence in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #4 SVC-PREG admits the catalogue as a verified, use-independent policy input and nothing more: it reads only the exact provider-role and profile entries of a release-bound snapshot whose signature and embedded digest it verified before parsing, a missing, stale, unknown or rolled-back snapshot blocks the affected decision fail-closed with its typed reason, and a test proves a catalogue entry can never become registration, qualification or certification authority. The registry never fetches the catalogue at registration time on a holder's behalf, and no dependency from the catalogue back onto the registrar workflow is introduced
+- [ ] #5 The module keeps the shell's per-module origin, cookie, audience, store and 15-minute session isolation and shares no business object with the other modules
+- [ ] #6 The pinned axe accessibility gate runs over the provider registrar module in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
+- [ ] #7 A human executes the complete J-18 provider registration, approval, notification, receipt and catalogue projection sequence in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done

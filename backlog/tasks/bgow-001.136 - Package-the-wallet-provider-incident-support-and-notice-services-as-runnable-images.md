@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:06'
 labels:
   - feature
   - implementation
@@ -14,6 +14,7 @@ milestone: m-0
 dependencies:
   - BGOW-001.88
   - BGOW-001.133
+  - BGOW-001.134
   - BGOW-001.11
   - BGOW-001.41
   - BGOW-001.42
@@ -61,7 +62,7 @@ journey_ids: J-07; J-13; J-20; J-21
 - [ ] #1 Each of the four components has a component-local image definition, an entry point, a health endpoint and a routed host, and serves its declared CTR-001, CTR-015, CTR-016, CTR-022, CTR-024 and CTR-034 routes at its .test name
 - [ ] #2 The wallet-provider CTR-015 sender delivers the complete generated envelope - run identifier, destination, one-time reference, expiry, binding digest, attempt number and message identifier - to the running mailbox with a one-time OS-CSPRNG 256-bit challenge; the deterministic truncated-digest reference is removed and a test proves the sender is refused when the challenge is not fresh, not 256-bit or not run-bound
 - [ ] #3 The user notice, provider notice and incident namespaces stay distinct with their own receipts, and a delivery receipt never changes business authority; a test proves a viewer read is not delivery authority and not user comprehension
-- [ ] #4 A smoke drive produces one revocation notice end to end into the mailbox and one incident notice into its own sink; it is part of the declared verification
+- [ ] #4 A smoke drive produces one revocation notice end to end into the mailbox against the already packaged trust and status runtimes - the unit status transitions in the running status service and the signed projection refreshes before the notice counts as terminal - and one incident notice into its own sink; it is part of the declared verification and fails when the status cascade did not complete, rather than reporting the delivered notice alone as the terminal result
 - [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the lost-unit revocation notice arriving in the mailbox in the Android lifecycle task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 

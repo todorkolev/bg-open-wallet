@@ -4,7 +4,7 @@ title: Deliver the synthetic PSP demo page for the four TS12 transaction types
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - implementation

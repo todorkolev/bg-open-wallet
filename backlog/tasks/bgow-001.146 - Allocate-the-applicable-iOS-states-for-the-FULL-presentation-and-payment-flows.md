@@ -1,0 +1,72 @@
+---
+id: BGOW-001.146
+title: Allocate the applicable iOS states for the FULL presentation and payment flows
+status: To Do
+assignee: []
+created_date: '2026-09-09 09:04'
+updated_date: '2026-09-09 09:07'
+labels:
+  - feature
+  - implementation
+milestone: m-0
+dependencies:
+  - BGOW-001.141
+  - BGOW-001.117
+  - BGOW-001.119
+  - BGOW-001.121
+  - BGOW-001.124
+references:
+  - docs/governance/decisions/DEC-030.md
+  - docs/architecture/synthetic-full-v1.md
+  - baseline/test-profiles/synthetic-full-v1.yaml
+  - docs/architecture/release-profiles.md
+  - docs/architecture/journeys.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
+  - docs/components/app-ios.md
+  - docs/components/adp-sca.md
+modified_files:
+  - apps/ios-wallet
+  - integration/mobile/ios-qualification
+parent_task_id: BGOW-001
+type: task
+ordinal: 146000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-21
+Blocking decisions: none
+
+Outcome: the iOS core and its web rendering carry the presentation states the admitted FULL flows add - browser and intermediary presentation, payment SCA with its own wallet-side request verification and its TS12-required local records, blocked cross-border issuance and the predicate-proof request - and every unavailable native capability, including native proof generation, renders as a typed UNSUPPORTED_IN_CURRENT_CONTEXT instead of a fabricated success.
+requirement_ids: WAL-005; WAL-014; WAL-029; WAL-030; WAL-031; WAL-032; WAL-036
+acceptance_ids: ACC-029; ACC-048; ACC-049; ACC-050; ACC-054
+contract_ids: CTR-008; CTR-011; CTR-027; CTR-033; CTR-039
+component_ids: APP-IOS
+journey_ids: J-15; J-17; J-19; J-24
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The iOS core carries and tests the applicable presentation states and the web rendering exercises them: the browser-lane combined presentation showing the final RP and the named intermediary with their separate purposes and attribute scopes before one fresh authorization, the blocked cross-border issuance outcomes with their typed reasons and no merge action, and the predicate-proof request
+- [ ] #2 Payment SCA is verified wallet-side in the iOS core exactly as it is in the Android wallet: the JAR signature, the encryption, the SCA category, the allowed transaction type, the localisation and the embedded disclosure policy are each checked before render, an invalid signature is refused outright and never degrades into an unsigned request, the separate unsigned branch renders an explicit warning and requires a separate confirmation, and the connector's assurance is never accepted as a substitute
+- [ ] #3 The iOS core records the TS12-required local fields for both a successful and a failed payment authorization and nothing more - no account history, no payment telemetry, no factor secret and no PSP settlement state - and an inspection after a run proves both the required fields and the prohibited absences
+- [ ] #4 Every capability that needs an unavailable native platform feature renders a typed UNSUPPORTED_IN_CURRENT_CONTEXT outcome, explicitly including native predicate-proof generation; no fake cryptographic or platform success is produced anywhere and each typed outcome has its own test
+- [ ] #5 The native platform ceiling is retained: no Secure Enclave, VoiceOver, native archive, simulator, device or platform-assurance claim is made and the iOS qualification ledgers and deferrals are unchanged
+- [ ] #6 The pinned axe accessibility gate runs over the iOS web rendering across the newly added presentation and payment states in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
+- [ ] #7 A human executes the browser, intermediary, payment SCA, blocked cross-border and predicate-proof states and their typed unsupported outcomes in the iOS web rendering in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Extend the iOS core state model and its web rendering to cover the presentation lane: browser and intermediary presentation, the wallet-side TS12 request verification with both signature branches and the required local records, blocked cross-border issuance and the predicate-proof request whose native generation is unavailable. Prove each state, both signature branches and each typed unsupported outcome with core tests, the axe gate and a browser smoke drive. This adds no native iOS cryptography and no device qualification.
+<!-- SECTION:PLAN:END -->

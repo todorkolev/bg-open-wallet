@@ -4,12 +4,14 @@ title: Produce the synthetic transport and key-provider locks for the demo domai
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 00:59'
+updated_date: '2026-09-09 09:06'
 labels:
   - implementation
 milestone: m-0
 dependencies:
   - BGOW-001.81
+  - BGOW-001.144
+  - BGOW-001.83
   - BGOW-001.05
   - BGOW-001.22
   - BGOW-001.62
@@ -41,6 +43,7 @@ Work package: WP-10
 Blocking decisions: none
 
 Outcome: the synthetic transport lock and the key-provider lock are written from real digest-pinned edge, DNS and provider artefacts instead of being frozen absent, the admission-order cycle between them is resolved by a documented owner order, and the oracles that asserted their absence assert their validity.
+Ownership: This task follows the emulator lane because both produce inside the shared scripts/platform root and the ledger orders every shared-root writer.
 requirement_ids: SRV-014; SRV-030; SEC-001; OPS-001; SUP-001
 acceptance_ids: ACC-013; ACC-014; ACC-038; ACC-058
 contract_ids: CTR-021; CTR-036

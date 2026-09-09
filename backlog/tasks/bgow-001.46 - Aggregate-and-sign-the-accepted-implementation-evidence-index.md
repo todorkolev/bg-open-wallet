@@ -4,7 +4,7 @@ title: Aggregate and sign the accepted implementation evidence index
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-09 01:01'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - controlled-change
@@ -61,7 +61,7 @@ risk_ids: R-01-R-29
 - [ ] #2 The detached DSSE signs the exact unsigned index bytes and the release-binding DSSE binds the exact source, release manifest, index and index-DSSE digests with verified manager identity. Both signatures use the project evidence-dsse-signer and release-provenance-signer key versions that the accepted run context makes CURRENT; no external institutional keyholder is required, claimed or contacted.
 - [ ] #3 All three and only the three declared files change; stale, missing, duplicate, failed, wrong-profile, wrong-run, wrong-source or self-referential evidence is rejected and no result is fabricated. The index states its selected profile and execution overlay explicitly and never presents a SYNTHETIC_E2E_V1 row as a SYNTHETIC_FULL_V1 result or the reverse.
 - [ ] #4 The accepted RC manifest and artifacts are neither rebuilt nor changed, and a fresh exact-candidate review verifies the schema, the cryptography, the coverage, the lineage and the release binding.
-- [ ] #5 Generate and sign all three evidence-index files strictly before the immutable BGOW-001.50 horizon while the run signers are CURRENT, and verify the accepted BGOW-001.45 candidate-cut record and proof, its manifest, transparency and archive evidence and its six-field identity. No post-teardown signing exception, retry or trusted-time refresh exists; a missed horizon invalidates the run and reopens the context-dependent stages. Under DEC-030 no MobSF result, DSSE qualification result or physical-device evidence is a prerequisite of this index.
+- [ ] #5 Generate and sign all three evidence-index files strictly before the immutable BGOW-001.50 horizon while the run signers are CURRENT, and verify the accepted BGOW-001.45 candidate-cut record and proof, its manifest, transparency and archive evidence and its six-field identity. No post-teardown signing exception, retry or trusted-time refresh exists; a missed horizon invalidates the run and reopens the context-dependent stages. Under DEC-030 no MobSF result, DSSE qualification result, physical-device evidence or accepted Apple development-signing qualification lock is a prerequisite of this index: the index covers the FULL-applicable release input set, records the parent Apple qualification as an unresolved, not-applicable-under-FULL row naming its missing input, and never presents Run 1's BLOCKED SYNTHETIC_E2E_V1 closure over that qualification as resolved.
 - [ ] #6 A human inspects the produced index in the demo environment, follows one control row back to the accepted task evidence and the exact candidate that produced it and confirms that an unresolved row names its missing input; the reviewer repeats that trace independently, and one automated smoke drive verifies both DSSE envelopes and the release binding offline as part of the declared verification.
 <!-- AC:END -->
 
@@ -81,6 +81,8 @@ Before the immutable run horizon, use the accepted evidence tooling and the curr
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.
+
 Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.
 
 Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.

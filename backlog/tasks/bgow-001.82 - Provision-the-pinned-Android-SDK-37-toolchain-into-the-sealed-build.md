@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-09 00:59'
+updated_date: '2026-09-09 09:06'
 labels:
   - implementation
 milestone: m-0
@@ -61,10 +61,11 @@ journey_ids: J-01; J-10
 <!-- AC:BEGIN -->
 - [ ] #1 The toolchains lock, its closed schema, the lock verifier, the licence verifier and the evidence generator grow together to carry the Android SDK platform 37, build-tools, platform-tools, command-line tools, emulator and system-images;android-37;google_apis;x86_64 rows by exact version and digest; every site that froze the six-tool closure is extended in the same candidate and none is left contradicting another
 - [ ] #2 gradle/verification-metadata.xml, gradle/libs.versions.toml and the provisioning manifest carry every AGP 9.2.1, Kotlin 2.4.0, AndroidX, Compose and multipaz-longfellow 0.100.0 coordinate the FULL modules need, mirrored into the offline dependency volume; a coordinate missing from the closure fails the build instead of reaching the network, and that failure is demonstrated
-- [ ] #3 A gate target passes /dev/kvm through to the workload, boots the pinned system image headless to a ready state with adb reachable, and refuses with a typed reason instead of falling back to software emulation when KVM is absent; the KVM device is wired only into that target and does not widen the read-only, capability-dropped posture of the ordinary verify target
-- [ ] #4 A throwaway Android library module and a throwaway Compose application module compile hermetically inside the gate and a probe APK installs and launches on the emulator over adb; both probes are removed or kept only as build-foundation probes and never become product code
-- [ ] #5 Image reproducibility is unchanged (two builds produce the same descriptor), the image-licence check and the evidence generator record the new toolchain rows, and the Kotlin/JDK/AGP matrix is reconciled into one tested combination rather than two competing compiler pins
-- [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the Android wallet activation flow that this toolchain builds and runs in the Android wallet application shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #3 Before the multipaz-longfellow, Longfellow, circuits-v7 and libzk coordinates enter the verified closure, the supply-chain half of the scoped DEC-030 adoption exception is closed for them as required by docs/drafts/third-party-component-adoption.md and the canonical adoption map: the immutable upstream commit, the exact native payload and circuit artefact digests, the transitive licence and SBOM closure and the compatibility evidence are recorded as an accepted adoption record. A coordinate whose commit, payload digest, licence row or SBOM row is missing or unresolved fails the build rather than being admitted as a pin, and that refusal is demonstrated; the security and maintenance review and the negative-suite admission are closed by the Tier B contract producer before the first dependent product build
+- [ ] #4 A gate target passes /dev/kvm through to the workload, boots the pinned system image headless to a ready state with adb reachable, and refuses with a typed reason instead of falling back to software emulation when KVM is absent; the KVM device is wired only into that target and does not widen the read-only, capability-dropped posture of the ordinary verify target
+- [ ] #5 A throwaway Android library module and a throwaway Compose application module compile hermetically inside the gate and a probe APK installs and launches on the emulator over adb; both probes are removed or kept only as build-foundation probes and never become product code
+- [ ] #6 Image reproducibility is unchanged (two builds produce the same descriptor), the image-licence check and the evidence generator record the new toolchain rows, and the Kotlin/JDK/AGP matrix is reconciled into one tested combination rather than two competing compiler pins
+- [ ] #7 This task delivers no surface of its own; its result becomes human-visible as the Android wallet activation flow that this toolchain builds and runs in the Android wallet application shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done

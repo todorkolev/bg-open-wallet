@@ -4,7 +4,7 @@ title: Refresh the Android qualification against the final application source by
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - implementation
@@ -25,8 +25,6 @@ references:
 modified_files:
   - integration/mobile/android-qualification
   - integration/accessibility
-  - apps/android-wallet
-  - apps/verifier
 parent_task_id: BGOW-001
 type: task
 ordinal: 142000
@@ -48,11 +46,12 @@ journey_ids: J-01; J-03; J-04; J-10
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The source-input table and digests for apps/android-wallet and apps/verifier equal the final tracked bytes at the candidate, and a stale digest fails the harness rather than being accepted
-- [ ] #2 The install, upgrade, blocked and below-minimum rejection, allowlisted rollback and declared-journey results are re-executed on the emulator against the final APKs and their receipts replace the earlier ones; physical-hardware rows stay unresolved
-- [ ] #3 The Android accessibility lane is re-executed against the final application so its retired deferral rows still reflect an executed lane
-- [ ] #4 No later task may change apps/android-wallet or apps/verifier without reopening this refresh, and that ordering constraint is stated in the harness and asserted by a check that compares the indexed bytes with the working tree
-- [ ] #5 A human executes one final install, upgrade, rollback and journey qualification pass on the final APKs in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #1 This task produces evidence and writes no application source: it reads the final tracked apps/android-wallet and apps/verifier bytes and re-executes their built APKs. A finding that requires an application change reopens the owning Android task and this refresh is repeated afterwards; a repair made inside this candidate is a scope defect
+- [ ] #2 The source-input table and digests for apps/android-wallet and apps/verifier equal the final tracked bytes at the candidate, and a stale digest fails the harness rather than being accepted
+- [ ] #3 The install, upgrade, blocked and below-minimum rejection, allowlisted rollback and declared-journey results are re-executed on the emulator against the final APKs and their receipts replace the earlier ones; physical-hardware rows stay unresolved
+- [ ] #4 The Android accessibility lane is re-executed against the final application so its retired deferral rows still reflect an executed lane
+- [ ] #5 No later task may change apps/android-wallet or apps/verifier without reopening this refresh, and that ordering constraint is stated in the harness and asserted by a check that compares the indexed bytes with the working tree
+- [ ] #6 A human executes one final install, upgrade, rollback and journey qualification pass on the final APKs in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done

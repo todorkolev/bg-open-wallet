@@ -6,12 +6,13 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-09 00:59'
+updated_date: '2026-09-09 09:06'
 labels:
   - implementation
 milestone: m-0
 dependencies:
   - BGOW-001.129
+  - BGOW-001.144
   - BGOW-001.02
   - BGOW-001.59
   - BGOW-001.80
@@ -71,6 +72,8 @@ modified_files:
   - scripts/platform
   - integration/qes/disabled-capabilities
   - infra/key-management
+  - infra/platform/release
+  - infra/platform/local/client-qualification
   - integration/mobile/android-qualification
   - integration/mobile/ios-qualification
 parent_task_id: BGOW-001
@@ -84,8 +87,8 @@ ordinal: 81000
 Work package: WP-10
 Blocking decisions: none
 
-Outcome: the repository holds exactly one selected manifest set - the 39 SYNTHETIC_FULL_V1 COMPONENT.yaml files, 35 active with profile_id synthetic-full-v1, execution_overlays ["SYNTHETIC_FULL_V1"] and at least one tracked native-lock row, and 4 inactive with empty arrays - the six components the delta adds or activates carry their mandatory active-component dossier files, and every registry, lock-index, disabled-capability, qualification-ledger, IAM and backlog-corpus literal is re-derived to that topology, while the parent SYNTHETIC_E2E_V1 rules stay valid for an E2E-selected set.
-Ownership: The FULL delta admits no intermediate topology (39 total, 35 active, 4 inactive), so the manifests, the registry, the fixed 54-row lock index and every topology oracle move in one candidate.
+Outcome: the repository holds exactly one selected manifest set - the 39 SYNTHETIC_FULL_V1 COMPONENT.yaml files, 35 active with profile_id synthetic-full-v1, execution_overlays ["SYNTHETIC_FULL_V1"] and at least one consumed tracked native-lock row, and 4 inactive with empty arrays - the six components the delta adds or activates carry their mandatory active-component dossier files, every literal and bijection this topology change invalidates is re-derived in the same candidate, and the lock-index formula becomes profile-conditional so the FULL release/index input set is the set FULL can actually accept, while the parent SYNTHETIC_E2E_V1 rules stay valid for an E2E-selected set.
+Ownership: The FULL delta admits no intermediate topology (39 total, 35 active, 4 inactive), so the manifests, the registry, the active-component bijections and every topology oracle move in one candidate. Ledger families this topology change does not invalidate stay with their own component tasks and are named in the acceptance criteria.
 requirement_ids: GOV-002; GOV-003; GOV-004; SRV-015; SRV-030; SUP-001; SEC-001; DAT-001
 acceptance_ids: ACC-035; ACC-040; ACC-041; ACC-042; ACC-058
 contract_ids: CTR-018; CTR-021
@@ -96,12 +99,15 @@ journey_ids: J-18; J-20; J-22
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Exactly one tracked regular RFC 8785 JCS manifest exists at each of the 39 effective registry paths with profile_id synthetic-full-v1: the 35 active carry execution_overlays ["SYNTHETIC_FULL_V1"] and at least one sorted unique consumed tracked native-lock row, the 4 inactive (ADP-NOTIF, ADP-QTSP, ADP-RP-REGCERT-CA, SVC-WUS) carry two empty arrays, and an unknown, missing, duplicate or mixed-profile manifest is refused
-- [ ] #2 The six components the delta adds or activates (APP-OPERATOR, SVC-PREG, SVC-CATALOG, ADP-PROVIDER-NOTIF, ADP-SCA, ADP-MATCH) each carry the mandatory active-component dossier files with content derived from their canonical dossier under docs/components/: owner and backup owner, source/upstream and licence, runtime/toolchain, interfaces, data and retention, secrets/keys/trust, dependencies/consumers, verification, threat model, deployment and deviations. A missing or empty mandatory file fails the component gate
-- [ ] #3 Every literal that froze the previous topology is re-derived from the effective registry and the canon at the candidate rather than retyped: the 38/29/9 cardinalities in the registry script and its tests, the 53-row fixed lock-index formula (now 54: seven owner locks, seven owner-lock schemas, one component-manifest schema and 39 component manifests), the disabled-capability topology oracle, the composition/profile gate, the four-role IAM set, the backlog task-file corpus count and the unresolved-ledger row counts. Each stays an exact literal with a message naming its source, and each is proved to still fail when one manifest or one task file is removed
-- [ ] #4 Every check that asserts an absence asserts only the forbidden set, never a frozen full present-set or total count that a later Run 2 task must change; the candidate demonstrates that adding one new module or one new active route does not break any absence oracle it does not own
-- [ ] #5 The SYNTHETIC_E2E_V1 rules remain valid for an E2E-selected manifest set: the parent profile, its 38/29/9 registry facts and its manifest/overlay rules are scoped to that selection and are not rewritten, and a test proves an E2E-selected set still validates
-- [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the operator portal, provider registry and catalogue surfaces this topology admits in the Tier A demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
-- [ ] #7 The sealed gate (run-target.sh verify, verify-build-foundation, git diff --check) is green on the candidate, the count of test names is not lower than at the base, and no test is deleted or weakened to reach green
+- [ ] #2 Each declared native-lock row names a lock the component actually consumes through a defined build path, not merely a lock that exists: the candidate shows, per active component, the build or runtime path that reads the declared lock, and a manifest that lists a lock no build path of that component consumes is refused with its typed reason
+- [ ] #3 The six components the delta adds or activates (APP-OPERATOR, SVC-PREG, SVC-CATALOG, ADP-PROVIDER-NOTIF, ADP-SCA, ADP-MATCH) each carry the mandatory active-component dossier files with content derived from their canonical dossier under docs/components/: owner and backup owner, source/upstream and licence, runtime/toolchain, interfaces, data and retention, secrets/keys/trust, dependencies/consumers, verification, threat model, deployment and deviations. A missing or empty mandatory file fails the component gate
+- [ ] #4 Exactly these admission-required literals and bijections move in this candidate, each re-derived from the effective registry rather than retyped and each proved to still fail when one manifest is removed: the 38/29/9 registry cardinalities in the registry script and its tests; the disabled-capability topology oracle and its proof line; the composition and component-profile gates; the release-time active-component bijections - the component negative-gate ledger and the component abuse-case applicability map, which must contain exactly the 35 active component identifiers - and the client-qualification and finalization ledger peers that the same active set binds
+- [ ] #5 The lock-index formula becomes profile-conditional and the FULL-applicable release/index input set is defined in code: for an E2E-selected set the inherited seven-owner-lock, 53-row, 38-manifest formula is unchanged; for a FULL-selected set the applicable input set is the six owner locks FULL can accept (key-provider, run-context, run-transport, Android qualification, toolchains and release-trust), their six owner-lock schemas, the one component-manifest schema and the 39 component manifests, plus every recognized tracked native lock. The inherited seven-owner 54-row shape is asserted only where all seven owner locks are accepted inputs; the Apple development-signing qualification row is carried as an explicitly not-applicable-under-FULL input naming its missing input, is never zero-filled, fabricated or reported as accepted, and its absence does not reject a FULL index. baseline/test-profiles/synthetic-full-v1.yaml:289 and docs/governance/decisions/DEC-030.md are the source of that applicability, and a test proves each branch
+- [ ] #6 Every check that asserts an absence asserts only the forbidden set, never a frozen full present-set or total count that a later Run 2 task must change; the candidate demonstrates that adding one new module or one new active route does not break any absence oracle it does not own
+- [ ] #7 The SYNTHETIC_E2E_V1 rules remain valid for an E2E-selected manifest set: the parent profile, its 38/29/9 registry facts, its 53-row index formula and its manifest/overlay rules are scoped to that selection and are not rewritten, and a test proves an E2E-selected set still validates
+- [ ] #8 The ledger families this topology change does not invalidate stay byte-identical here and are named with their later owners rather than promised: the four-to-five workforce role extension and every IAM condition-catalogue, realm, observation-index, fixture-harness and governance peer belong to the Keycloak task; the authentic-source condition catalogue and the wallet-provider condition ledger belong to their component tasks; the accessibility ledger, composition, expected-result and owner peers belong to the Android accessibility lane and the final qualification refresh; and every executed qualification row belongs to the emulator-qualification, qualification-refresh and run-context tasks. A change to any of them inside this candidate is a scope defect
+- [ ] #9 This task delivers no surface of its own; its result becomes human-visible as the operator portal, provider registry and catalogue surfaces this topology admits in the Tier A demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #10 The sealed gate (run-target.sh verify, verify-build-foundation, git diff --check) is green on the candidate, the count of test names is not lower than at the base, and no test is deleted or weakened to reach green
 <!-- AC:END -->
 
 ## Definition of Done
@@ -114,5 +120,5 @@ journey_ids: J-18; J-20; J-22
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Write the 39 FULL manifests as one selected set and materialise the six new active-component dossiers from their canonical dossiers. Then enumerate every site that carries a topology, ledger, registry, role or corpus literal and re-derive it from the effective registry and the canon, making each oracle profile-aware so an E2E-selected set stays valid. Restate every absence assertion as a forbidden-set assertion. Prove each re-derived literal still fails on removal, and prove that adding an unrelated module does not break an unrelated oracle.
+Write the 39 FULL manifests as one selected set and materialise the six new active-component dossiers from their canonical dossiers. Enumerate exactly the literals and active-component bijections that this topology change invalidates and re-derive each from the effective registry, making every oracle profile-aware so an E2E-selected set stays valid. Make the lock-index formula profile-conditional and define the FULL-applicable input set, carrying the Apple development-signing row as an honestly not-applicable input rather than a required one. Restate every absence assertion as a forbidden-set assertion, and leave every ledger family this change does not invalidate to the owner named in the acceptance criteria.
 <!-- SECTION:PLAN:END -->

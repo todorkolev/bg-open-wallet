@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - implementation
@@ -55,11 +55,12 @@ journey_ids: J-14; J-16
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 The two membership RPs are separate registry records with distinct identities, purposes, endpoints and allowed attributes; the exact-two-record rule inherited from E2E continues to apply only to an E2E-selected profile
-- [ ] #2 The verifier stack accepts a demo-membership presentation from each RP with per-item issuer, status and holder-proof validation, and no store, cache or log correlates a holder across the two RPs; a cross-RP correlation probe finds no shared value
-- [ ] #3 A withdrawn or suspended issuer entry, a stale status and a credential outside the RP's allowed attribute set are refused with their typed reasons
-- [ ] #4 A smoke drive presents one membership credential to each RP and is part of the declared verification
-- [ ] #5 The pinned axe accessibility gate runs over the verifier portal screens the two membership RPs add in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
-- [ ] #6 This task delivers no surface of its own; its result becomes human-visible as presenting the demo-membership credential to a registered RP in the generic attestation UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #2 The verifier stack accepts a demo-membership presentation from each RP with per-item issuer, status and holder-proof validation, and neither RP retains a value that could correlate the holder with the other. The correlation probe checks an enumerated prohibited set - stable holder or subject identifier, credential identifier, issuer signature or MSO bytes, holder public key, status-list index, reusable proof or presentation digest, session, device or installation identifier - across both RPs' stores, caches and logs and fails if any of them appears in both; shared credential type, issuer identity and Boolean attribute metadata are expected in both and are not treated as correlating values
+- [ ] #3 SVC-RPREG admits the catalogue as a verified, use-independent input on the FULL branch: the exact synthetic snapshot and the current provider projection are read only after their release signature and embedded digest verify, refresh is use-independent with no holder-, session- or presentation-triggered fetch, and a missing, expired, unknown, conflicting or rolled-back snapshot blocks the affected admission fail-closed with its typed reason. A catalogue entry can neither register an RP nor restore a withdrawn one, and each outcome has its own test
+- [ ] #4 A withdrawn or suspended issuer entry, a stale status and a credential outside the RP's allowed attribute set are refused with their typed reasons
+- [ ] #5 A smoke drive presents one membership credential to each RP and is part of the declared verification
+- [ ] #6 The pinned axe accessibility gate runs over the verifier portal screens the two membership RPs add in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
+- [ ] #7 A human executes presenting a demo-membership credential to each of the two registered RPs at the verifier portal and reading each result, including one refused out-of-scope attribute request in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,5 +73,5 @@ journey_ids: J-14; J-16
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Add the two synthetic membership RP records and the generic presentation consumer to the verifier backend, SDK and portal with per-item validation and no cross-RP store, and prove the two-RP isolation with a correlation probe and the three refusal branches.
+Add the two synthetic membership RP records and the generic presentation consumer to the verifier backend, SDK and portal with per-item validation, verified use-independent catalogue admission and no cross-RP retained correlator. Demonstrate the portal screens this task itself adds as its own human acceptance; the complete wallet journey through the issuer picker remains additional integration acceptance in the generic attestation UI task. Prove the two-RP isolation with the enumerated correlation probe and the three refusal branches.
 <!-- SECTION:PLAN:END -->

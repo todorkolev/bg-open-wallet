@@ -4,7 +4,7 @@ title: Implement the TS10 migration object export and import in the wallet cores
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - implementation
@@ -57,10 +57,12 @@ journey_ids: J-12
 - [ ] #1 Export requires a fresh explicit user authorization and produces a compact JWE with PBES2-HS256+A128KW, A128GCM, p2c=600000, a random 16-octet p2s, a 96-bit IV and a 128-bit tag, standard alg, enc, p2c and p2s headers and no proprietary migration member; the profile, schema and digest are bound by an exact local owner lock outside the wire object
 - [ ] #2 Device-bound items are always metadata-only. For every non-device-bound item the wallet shows a separate choice and both branches are executed: the metadata and reissue default puts only CredentialInfo in listOfCredentials, and the explicit full transfer puts only the original credential bytes plus format in nonDeviceBoundCredentials; no fabricated empty credential, dual entry or silent attribute disclosure is produced, and each branch has its own test
 - [ ] #3 The importer is preconfigured for the exact synthetic profile from verified release configuration and never guesses it from the payload; an unsupported profile, a duplicate or extra field, conflicting entries, an unavailable issuer, an expired credential and a tampered object are refused or left explicitly pending with no automatic downgrade, fabricated completion or identity merge, and each of those six outcomes has its own test
-- [ ] #4 Parsing is bounded at 2 MiB, decryption is authenticated before import, there is no plaintext temporary file or backup, and cancel or failure performs forensic cleanup; a residue inspection after cancel, wrong password and failure proves it
-- [ ] #5 Vanilla TS10 or other-wallet import and export is not silently accepted and no unmodified TS10 interoperability is claimed; the transactionLog carries no private key, factor, status-refresh token or central identity graph
-- [ ] #6 The negative gate that proved migration disabled is replaced by tests of the enabled contract for the FULL profile while the E2E disabled gate stays asserted for an E2E-selected profile
-- [ ] #7 This task delivers no surface of its own; its result becomes human-visible as export on one emulator and import into a fresh unit on another in the migration UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #4 The destination wallet validates every full-transfer entry before it is stored locally: issuer identity and authorization, schema, signature, expiry and status are all checked in the destination core, and an entry that fails any of them is never written to local storage. An unavailable issuer or status source leaves an explicit pending state rather than an automatic downgrade, an accepted-on-arrival result or a silent discard, and each of those outcomes has its own test
+- [ ] #5 The destination inventory carries one explicit per-item disposition - pending, success or failure - for every imported item, held in the destination wallet core where the item lives: a partial import is never presented as complete, a per-item failure never silently rolls back a successful sibling, and the disposition is readable from the core by the rendering surfaces without being recomputed there
+- [ ] #6 Parsing is bounded at 2 MiB, decryption is authenticated before import, there is no plaintext temporary file or backup, and cancel or failure performs forensic cleanup; a residue inspection after cancel, wrong password and failure proves it
+- [ ] #7 Vanilla TS10 or other-wallet import and export is not silently accepted and no unmodified TS10 interoperability is claimed; the transactionLog carries no private key, factor, status-refresh token or central identity graph
+- [ ] #8 The negative gate that proved migration disabled is replaced by tests of the enabled contract for the FULL profile while the E2E disabled gate stays asserted for an E2E-selected profile
+- [ ] #9 This task delivers no surface of its own; its result becomes human-visible as export on one emulator and import into a fresh unit on another in the migration UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done

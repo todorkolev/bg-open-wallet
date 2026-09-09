@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - implementation
@@ -43,7 +43,7 @@ ordinal: 138000
 Work package: WP-40
 Blocking decisions: none
 
-Outcome: SVC-PID and SVC-ATTEST reissue every reissuance-only item into the fresh destination unit with fresh issuer authorization, keys, WIA and KA on their existing CTR-002 and CTR-026 branches, and every imported item carries an explicit per-item pending, success or failure disposition with full validation of full-transfer entries.
+Outcome: SVC-PID and SVC-ATTEST reissue every reissuance-only item into the fresh destination unit with fresh issuer authorization, keys, WIA and KA on their existing CTR-002 and CTR-026 branches, and each reissuance transaction reports one explicit terminal outcome that the destination wallet records as that item's disposition. Local validation of imported entries and the destination inventory itself belong to the wallet cores.
 requirement_ids: SRV-001; SRV-003; SRV-020; SRV-021; WAL-017; WAL-023
 acceptance_ids: ACC-002; ACC-016; ACC-022; ACC-039; ACC-046
 contract_ids: CTR-001; CTR-002; CTR-026
@@ -54,8 +54,8 @@ journey_ids: J-12
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Every reissuance-only entry results in fresh issuer authorization, fresh keys and fresh WIA and KA on the existing issuance branches, and the destination unit completes a fresh activation before any reissuance; no predecessor key is reused
-- [ ] #2 Every imported item ends in exactly one explicit disposition - pending, success or failure - and a partial import is never reported as complete; a per-item failure does not roll back a successful sibling item silently and is visible in the destination inventory
-- [ ] #3 Full-transfer entries pass issuer, schema, signature, expiry and status validation before local storage; an unavailable issuer leaves an explicit pending state rather than an automatic downgrade
+- [ ] #2 Each reissuance transaction returns exactly one explicit terminal outcome - accepted, refused or explicitly pending - that the destination wallet records as that item's disposition; the issuer never reports a partial reissuance as complete and never rolls back a successful sibling item to report a failed one, and each of those three outcomes has its own test
+- [ ] #3 SVC-PID admits the common catalogue as a verified, use-independent policy input for the rulebook, schema and issuer pins it applies to imported and freshly issued items: the release signature and the exact embedded digest are verified before parsing, a missing, expired, unknown, conflicting or rolled-back snapshot blocks the affected decision fail-closed, no presentation-time source fetch or expired-cache fallback exists, and a catalogue entry confers no issuance authority. Each outcome has its own test
 - [ ] #4 Parent PID reissuance, atomic pair activation and Proof-of-Age grant and batch semantics are unchanged and their tests still pass unmodified
 - [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the reissued credentials appearing in the destination wallet after import in the migration UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
@@ -70,5 +70,5 @@ journey_ids: J-12
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Extend the existing PID and attestation reissuance branches to serve imported reissuance-only items after a fresh destination activation, add the per-item disposition model and the full-entry validation, and prove that the parent issuance semantics are untouched.
+Extend the existing PID and attestation reissuance branches to serve imported reissuance-only items after a fresh destination activation, return one explicit terminal outcome per transaction, and admit the catalogue as a verified use-independent policy input. Prove that the parent issuance semantics are untouched. Local validation of imported entries and the destination inventory disposition are owned by the wallet cores.
 <!-- SECTION:PLAN:END -->

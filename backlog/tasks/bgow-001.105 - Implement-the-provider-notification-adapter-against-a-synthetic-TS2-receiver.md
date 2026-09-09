@@ -4,7 +4,7 @@ title: Implement the provider notification adapter against the synthetic TS2 rec
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:06'
 labels:
   - feature
   - implementation
@@ -52,7 +52,7 @@ journey_ids: J-18
 - [ ] #2 A PubEAA package is rejected before submission with its typed reason and its separate 2025/1569 Article 5 and Annex III promotion gate named, and QTSP, QEAA and non-qualified-EAA packages are rejected the same way; none of these four rejections reaches the receiver, and each has its own test
 - [ ] #3 A stale ETag, an unapproved package, a duplicate submission, a receiver rejection, a timeout, a key rollover and a publication drift each have an explicit outcome, and reconciliation never overwrites a newer receiver version; the adapter cannot approve a provider or invent missing authority
 - [ ] #4 The adapter runs with an isolated service identity, bounded outbox and reconciliation store and deny-by-default egress to its sole synthetic receiver; payload TTL is 24 hours, receipt and version metadata end at teardown or at most 30 days, purge within 24 hours and no backup exists, each asserted by inspection after a run
-- [ ] #5 The delivered ADP-PROVIDER-NOTIF component carries its active-component dossier, its interface artefact, its threat-model and data-disposition entries and its verification evidence, and the generated CTR-030 profile is activated by regeneration with the rejected, queued, accepted, superseded and withdrawn states kept distinct
+- [ ] #5 The delivered ADP-PROVIDER-NOTIF component carries its active-component dossier, its interface artefact, its threat-model and data-disposition entries and its verification evidence. The generated CTR-030 profile is consumed as the accepted output of the contract producer: this task verifies those bytes and their FULL disposition and neither regenerates nor edits them, any further shared-root change needs its own producer handoff, and the rejected, queued, accepted, superseded and withdrawn states stay distinct
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the TS2 receipt an operator sees after approving a provider in the operator provider registrar task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 

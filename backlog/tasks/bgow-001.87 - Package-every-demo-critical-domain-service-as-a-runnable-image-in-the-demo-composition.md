@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:06'
 labels:
   - implementation
 milestone: m-0
@@ -19,6 +19,9 @@ dependencies:
   - BGOW-001.105
   - BGOW-001.92
   - BGOW-001.99
+  - BGOW-001.133
+  - BGOW-001.134
+  - BGOW-001.135
   - BGOW-001.136
   - BGOW-001.132
 references:
@@ -58,8 +61,9 @@ journey_ids: J-22
 <!-- AC:BEGIN -->
 - [ ] #1 One documented command starts the whole composition with the edge, DNS, identity and every packaged service and surface, and one documented command stops it and removes every run-scoped artefact; state surviving teardown fails the drive
 - [ ] #2 The all-host smoke drive resolves every host on the exact allowlist, completes a TLS 1.3 handshake and fetches one live response from the owning service; a typed not-deployed response now fails the drive, and so does an unresolved name or a handshake failure
-- [ ] #3 Service configuration comes from the composition with synthetic roots, run identifiers and provisioned databases only, egress stays deny-by-default, and the component profile and composition gates stay green
-- [ ] #4 A human executes bringing up the whole composition and reaching every declared host by name from a browser and from the emulator in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #3 With every required runtime packaged and running together for the first time, one cross-service drive completes the sequences no single packaging task could complete on its own: a live Wallet Unit activation and PID issuance with atomic pair activation, one Proof-of-Age epoch, and one revocation whose status cascade and CTR-015 notice both complete. Each sequence names the exact set of running services it crossed, and a sequence whose predecessor service was unavailable fails the drive instead of being recorded as an unavailable-but-passing step
+- [ ] #4 Service configuration comes from the composition with synthetic roots, run identifiers and provisioned databases only, egress stays deny-by-default, and the component profile and composition gates stay green
+- [ ] #5 A human executes bringing up the whole composition, reaching every declared host by name from a browser and from the emulator, and observing one live issuance and one live revocation cascade across the running services in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,5 +76,5 @@ journey_ids: J-22
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Assemble the composition profiles the component tasks contributed into one bring-up and one teardown, and turn the earlier per-host reachability check into an all-host live-response smoke drive in which a typed not-deployed response is a failure. Journey execution belongs to the demo scenario task.
+Assemble the composition profiles the component tasks contributed into one bring-up and one teardown, and turn the earlier per-host reachability check into an all-host live-response smoke drive in which a typed not-deployed response is a failure. Add the cross-service issuance and revocation drive here, where every required runtime is a dependency, rather than inside a packaging task whose predecessors are not yet running. Journey execution belongs to the demo scenario task.
 <!-- SECTION:PLAN:END -->

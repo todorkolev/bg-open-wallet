@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - implementation
@@ -14,8 +14,9 @@ milestone: m-0
 dependencies:
   - BGOW-001.107
   - BGOW-001.137
-  - BGOW-001.131
+  - BGOW-001.145
   - BGOW-001.104
+  - BGOW-001.102
   - BGOW-001.92
   - BGOW-001.39
   - BGOW-001.37
@@ -31,6 +32,7 @@ references:
   - baseline/versions.lock
 modified_files:
   - adapters/payment-sca
+  - services/rp-registry
   - services/verifier
   - services/validation-service
   - packages/rp-sdk
@@ -46,7 +48,7 @@ ordinal: 119000
 Work package: WP-70
 Blocking decisions: none
 
-Outcome: ADP-SCA validates the separate allowlisted synthetic PSP actor, type and status, carries a JAR-capable signed and encrypted OpenID4VP request through the four pinned TS12 transaction schemas without replacing wallet-side verification, and SVC-VERIFIER and SVC-VAL validate the holder-bound response and its KB-JWT bindings, while the issuer role stays with the separate PKG-TESTKIT ASPSP peer.
+Outcome: ADP-SCA validates the separate allowlisted synthetic PSP actor, type and status against its own SVC-RPREG registry record, carries a JAR-capable signed and encrypted OpenID4VP request through the four pinned TS12 transaction schemas intact without replacing wallet-side verification, and SVC-VERIFIER and SVC-VAL validate the holder-bound response and its KB-JWT bindings, while the issuer role stays with the separate PKG-TESTKIT ASPSP peer.
 requirement_ids: WAL-032; SRV-011; SRV-022; SRV-031; DAT-001; DAT-002; SEC-001
 acceptance_ids: ACC-032; ACC-035; ACC-042; ACC-047; ACC-050
 contract_ids: CTR-033; CTR-039; CTR-011; CTR-027; CTR-028
@@ -58,11 +60,12 @@ journey_ids: J-17
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 The SCA attestation is issued only by the separate synthetic ASPSP Attestation Provider through CTR-039; a test proves SVC-ATTEST and ADP-SCA cannot issue one and acquire no PSP issuer authority, and the attestation's type-separated signed status is refreshed use-independently with unknown or stale status refusing
-- [ ] #2 All four pinned TS12 transaction schemas - payment, login-risk transaction, account access and e-mandate - are exercised positively, resolved from the release-bound catalogue rather than a live URL, and the JAR signature, encryption, category, allowed transaction type, localisation and embedded policy are verified before render; an invalid signature is refused outright and never becomes an unsigned request, and the separate unsigned branch requires an explicit warning and separate confirmation
-- [ ] #3 The verifier-side result accepts only a holder-bound SD-JWT VC presentation whose KB-JWT carries at least two distinct amr categories, a unique jti, the exact response_mode, aud and nonce and the hash of the transaction data; replay, a duplicate category, an altered amount, payee or payload, an expired consent, a missing factor, a cancellation and a PSP outage are each non-success with their own test
-- [ ] #4 Adapter session metadata is bounded at 5 minutes, transient payload and result at 15 minutes and the replay digest at 24 hours, all with no backup; no account or payment history and no factor secret is stored, and a purge inspection after a run proves it
-- [ ] #5 SCA authentication, PSP acknowledgement and payment acceptance or settlement remain three separate idempotent states and none is derived from a successful wallet authentication; no PSD2, financial or platform assurance is claimed
-- [ ] #6 This task delivers no surface of its own; its result becomes human-visible as authorising a synthetic payment from the wallet in the payment SCA wallet task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #2 The TS12 PSP holds its own SVC-RPREG record, separate from the two membership RPs and from the intermediary, with its own identity, purpose, endpoints, allowed attributes and trust bindings, admitted through the same registrar lifecycle and reflected in the signed projection. A payment request from an actor without that record, or one that reaches for a permission held by another record, is refused with its typed reason; no permission is inherited between records, and the inherited E2E exact-two-record rule continues to apply only to an E2E-selected profile
+- [ ] #3 All four pinned TS12 transaction schemas - payment, login-risk transaction, account access and e-mandate - are exercised positively and resolved from the release-bound catalogue rather than a live URL, and the connector carries the JAR signature, encryption, SCA category, allowed transaction type, localisation and embedded disclosure policy through to the wallet intact and unaltered. A test proves the connector can neither substitute, strip nor relax any of them and does not replace wallet-side verification; the render-time checks, the outright invalid-signature refusal that never degrades into an unsigned request, and the separate unsigned warning-and-confirmation branch are accepted in the Android payment task and its iOS successor
+- [ ] #4 The verifier-side result accepts only a holder-bound SD-JWT VC presentation whose KB-JWT carries at least two distinct amr categories, a unique jti, the exact response_mode, aud and nonce and the hash of the transaction data; replay, a duplicate category, an altered amount, payee or payload, an expired consent, a missing factor, a cancellation and a PSP outage are each non-success with their own test
+- [ ] #5 Adapter session metadata is bounded at 5 minutes, transient payload and result at 15 minutes and the replay digest at 24 hours, all with no backup; no account or payment history and no factor secret is stored, and a purge inspection after a run proves it
+- [ ] #6 SCA authentication, PSP acknowledgement and payment acceptance or settlement remain three separate idempotent states and none is derived from a successful wallet authentication; no PSD2, financial or platform assurance is claimed
+- [ ] #7 This task delivers no surface of its own; its result becomes human-visible as authorising a synthetic payment from the wallet in the payment SCA wallet task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done

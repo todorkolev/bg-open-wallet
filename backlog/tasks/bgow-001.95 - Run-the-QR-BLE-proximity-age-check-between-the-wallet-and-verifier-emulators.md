@@ -4,7 +4,7 @@ title: Run the QR/BLE proximity age check between the wallet and verifier emulat
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:06'
 labels:
   - feature
   - implementation

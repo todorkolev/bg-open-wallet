@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:06'
 labels:
   - feature
   - implementation
@@ -14,6 +14,8 @@ milestone: m-0
 dependencies:
   - BGOW-001.90
   - BGOW-001.133
+  - BGOW-001.134
+  - BGOW-001.136
   - BGOW-001.89
   - BGOW-001.17
   - BGOW-001.18

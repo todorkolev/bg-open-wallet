@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - implementation
@@ -48,7 +48,7 @@ journey_ids: J-24
 <!-- AC:BEGIN -->
 - [ ] #1 The drive proves the positive path with the four separate findings and an outer INDETERMINATE, and fails on a wrong circuit, a wrong parameter or version, a stale state, a replayed nonce, an origin, audience or session mix-up, a malformed proof, a revoked or stale input, a resource-limit breach and a cancellation
 - [ ] #2 The drive proves that no birth date, raw attribute, credential identifier, stable issuer signature or MSO, holder public key, status-list index or reusable proof digest appears in any transcript, log, queue, database or browser storage after success, failure or teardown
-- [ ] #3 The drive proves the source, native and circuit provenance and the admission audit trail for the deployed circuits, and that a changed circuit fails startup
+- [ ] #3 The drive verifies the deployed circuits and native payload against the adoption package the Tier B contract producer accepted before the first dependent build: digest equality for every circuit and native artefact and the exact upstream commit that package names, plus the proof that a changed circuit fails startup. The audit itself is not performed here - a deployment that does not equal the accepted package fails the drive
 - [ ] #4 The drive is part of the declared verification and fails when any row's expected outcome is missing
 - [ ] #5 A human executes the complete over-18 journey from the wallet to the portal result in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->

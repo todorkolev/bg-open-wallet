@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:06'
 labels:
   - feature
   - implementation
@@ -59,7 +59,7 @@ journey_ids: J-18
 - [ ] #2 Local-discovery admission and TS2 dispatch eligibility are separate decisions: the four TS2-eligible categories (WRP registrar, Wallet Provider/solution, PID Provider, RP Access-CA) are dispatch-eligible, the selected non-qualified synthetic demo issuer is admitted as a namespaced registry record for local discovery only and never enters the TS2 route, and a QTSP or QEAA record has no positive discovery route; each of those four outcomes has its own test
 - [ ] #3 A single-role change, a stale or conflicting version, an ETag race, a withdrawn discovery entry and a purge past retention are each refused or applied exactly once; provider status is published only in the provider-owned namespace and no owner namespace is reused
 - [ ] #4 Records, queue and receipts contain generated provider metadata only and no wallet subject, credential or presentation data; retention ends at teardown or at most 30 days, payload at 24 hours, purge within 24 hours, with no backup, each asserted by inspection after a run
-- [ ] #5 The delivered SVC-PREG component carries its active-component dossier, its reviewed OpenAPI 3.1 interface artefact, its threat-model and data-disposition entries and its verification evidence, and the generated CTR-040 profile is activated for the FULL overlay by regeneration rather than by editing a flag, with the no-route oracles narrowed only to the routes that stay absent
+- [ ] #5 The delivered SVC-PREG component carries its active-component dossier, its reviewed OpenAPI 3.1 interface artefact, its threat-model and data-disposition entries and its verification evidence. The generated CTR-040 profile is consumed as the accepted output of the contract producer: this task verifies those bytes and their FULL disposition and neither regenerates nor edits them, any further shared-root change needs its own producer handoff, and the no-route oracles are narrowed only to the routes that stay absent
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the provider registration flow driven from the operator portal in the operator provider registrar task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 

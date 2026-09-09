@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - implementation
@@ -59,7 +59,7 @@ journey_ids: J-15
 - [ ] #4 The intermediary forwards one transaction-bound encrypted response without decrypting it and retains nothing: no raw, disclosed, result, consent or handle persistence, queue, dead-letter, browser storage, debug copy or backup; a crash or uncertain forward makes the flow terminal and a retry is a new consented request, and each of those states is asserted by inspecting every layer
 - [ ] #5 Colluding RP and intermediary, origin and audience mix-up, replay, crash, retry and partial failure are each refused or terminated with their typed reason, and replay protection and the final result stay at SVC-VERIFIER within the inherited five-minute session and no-backup boundaries with no issuer or registry phone-home
 - [ ] #6 The pinned axe accessibility gate runs over the browser-lane and intermediary screens the verifier portal adds in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
-- [ ] #7 This task delivers no surface of its own; its result becomes human-visible as the browser-mediated combined presentation through the intermediary in the intermediary wallet task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #7 A human executes starting a browser-lane combined presentation at the verifier portal through the named intermediary and reading the bound minimal result and one terminal partial-failure outcome on the screens this task adds in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,5 +72,5 @@ journey_ids: J-15
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Add the intermediary actor to the registry and the browser lane to the verifier stack over the pinned Digital Credentials API adapter, implement the combined ordered query with per-item validation, and prove zero persistence at every layer plus the collusion, mix-up, replay, crash and partial-failure negatives.
+Add the intermediary actor to the registry and the browser lane to the verifier stack over the pinned Digital Credentials API adapter, implement the combined ordered query with per-item validation, and prove zero persistence at every layer plus the collusion, mix-up, replay, crash and partial-failure negatives. Demonstrate the portal screens this task itself adds as its own human acceptance; the complete wallet-side journey remains additional integration acceptance in the intermediary wallet task.
 <!-- SECTION:PLAN:END -->

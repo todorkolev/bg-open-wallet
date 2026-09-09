@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 01:00'
+updated_date: '2026-09-09 09:07'
 labels:
   - feature
   - implementation
@@ -58,7 +58,8 @@ journey_ids: J-11
 - [ ] #2 There is no provider-issued TS9 verifier attestation, no new TS9 wire field and no WIA or KA in the peer-authentication path; a test proves a WIA or KA offered as peer authentication is refused and that no proprietary field is added to the pinned TS9 profile
 - [ ] #3 A revoked, stale, unknown, run-mismatched or profile-mismatched verifier unit and an invalid ReaderAuth are each refused before disclosure with their typed reason, and there is no fallback to an unauthenticated peer
 - [ ] #4 Only a new isolated synthetic run with new keys and status can reset the fixture; a runtime bypass is refused and that refusal is demonstrated
-- [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the holder wallet authenticating the verifier wallet before disclosure in the wallet-to-wallet Android task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #5 SVC-TRUST admits the common catalogue as a verified, use-independent input: it verifies the release signature and the exact embedded digest of a namespaced snapshot before parsing it, refreshes independently of any presentation, and blocks the affected projection fail-closed with its typed reason on a missing, expired, unknown, conflicting or rolled-back snapshot. A catalogue entry can neither confer nor restore trust, no presentation-time source fetch or expired-cache fallback exists, and each of those outcomes has its own test
+- [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the holder wallet authenticating the verifier wallet before disclosure in the wallet-to-wallet Android task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
