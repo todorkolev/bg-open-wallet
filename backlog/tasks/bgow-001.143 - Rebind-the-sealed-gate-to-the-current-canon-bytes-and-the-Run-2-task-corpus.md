@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.143
 title: Rebind the sealed gate to the current canon bytes and the Run 2 task corpus
-status: To Do
+status: In Progress
 assignee:
   - claude-opus-max
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-09 15:23'
+updated_date: '2026-09-09 16:42'
 labels:
   - implementation
 milestone: m-0
@@ -85,8 +85,8 @@ Start from the exact failures the accepted canon batch left: run the lock verifi
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-143-attempt-3
+Attempt: 4
+Worker branch: codex/bgow-001-143-attempt-4
 Verification commands: PATH=/workspaces/bg-open-wallet/.venv/bin:$PATH make verify (including scripts/build/run-target.sh verify and make verify-build-foundation); git diff --check; git diff --check HEAD^ HEAD; focused passing controls followed by exact-property mutations for every added or changed regression, in external home scratch copies; own-output automated smoke and base/candidate test-name comparison.
 
 Attempt 1 returned BLOCKED without a candidate at fe92aacc364f5462949adb8fc78384f1798e6297: the required sealed gate reaches :adp-reg:conditionTest and its unchanged byte-identity oracle rejects adapters/authentic-sources/condition-catalog.json after the accepted canon changes. The worker was stopped and its 12-file in-scope diff preserved on codex/bgow-001-143-attempt-1. Evidence: /home/vscode/bgow-scratch/run2/evidence-bgow-143-a1/C1-run-target-verify.log and BLOCKER-adp-reg-condition-catalog.log. A bounded manager triage identified a missing early output-only rebinding allocation; this task returns to To Do for committed-plan validation and fresh semantic review before attempt 2. No mandatory gate was waived and no candidate was integrated.
@@ -100,4 +100,6 @@ Attempt 2 returned BLOCKED without a candidate at 20a83c0d09b918e67b47a9680c4bc9
 Attempt 3 activation: exact P7 3ab15568c0a9f90114acb1f380b5e645548fe387 passed clean validation, fresh independent full-current-canon semantic review and dispatch preflight. The reviewed task contract is unchanged. The completed bounded triage after attempt 2 resolved the omitted indirect MobSF fixture-identity consumer allocation; first-gate feasibility remains the prior repeated review area, not a new requirement. Reuse the preserved 14-file A2 patch only after independently checking it against the new assigned base; complete the three recorded identity rebindings and every outstanding candidate gate and regression proof. No previous implementation candidate was accepted or reviewed. Evidence: /home/vscode/bgow-scratch/run2/p7-review-result.md, p7-bounded-triage.md and preflight-P7-dispatch.json. Any deferred descriptive IDP observation must remain explicitly routed to BGOW-001.121 in the final handoff.
 
 Attempt 3 returned BLOCKED without C at bbc21b2adcf622dfdd0de485bfdf44effe1628ab. The three authorized MobSF identities are re-derived and their six prior failures are resolved; the unchanged entire-record mapping test now reports exactly two failures for SECURITY_EXIT_MAPPING_OR_GATE_BYPASS, control and deletion. That last mapping hashes the current record with its own row removed, so it depends finitely on the other 53 rows, including the three changed MobSF identities. Independent serialization reproduces the committed base identity and derives the changed fourth identity; evidence is /home/vscode/bgow-scratch/run2/evidence-bgow-143-a3/E4-bypass-case-id-derivation.log and E5-mapping-test-candidate.log. P7 semantic PASS missed this transitive fixture consumer; the repeated area remains first-gate derived-consumer closure. The worker is stopped; its 15-file patch is preserved at /home/vscode/bgow-scratch/run2/143-a3-preserved.patch, SHA-256 20b2a54bc2a6ea3dacc633d11b25c4e0c2043d18bb99418d7bf1c22ca5738d68, with full result /home/vscode/bgow-scratch/run2/143-a3-blocked-result.md. A3 independently rebuilt and verified the changed MobSF image; no candidate was accepted or integrated and all remaining final gates remain required. The single bounded triage before a fourth attempt is /home/vscode/bgow-scratch/run2/p8-bounded-triage.md. P8 adds only the fourth field to the same declared record allocation, retaining every oracle, every other record byte, canonical source and acceptance requirement. The task returns to To Do for clean validation and fresh full-current-canon semantic PASS/preflight before monotonic attempt 4; no new attempt has been activated.
+
+Attempt 4 activation: exact P8 a9b486bd093453f3f726d67d9b54819ee05642bc passed clean validation, fresh independent full-current-canon semantic review and dispatch preflight. The reviewed task contract is unchanged. The completed bounded triage before attempt 4 resolved the omitted fourth aggregate fixture identity in the same declared security-exit record; first-gate derived-consumer closure remains the repeated review area. Reuse the preserved 15-file A3 patch only after independently checking it against the new assigned base. It already repairs the three direct MobSF identities and has successful unchanged-wrapper image rebuild evidence; complete the fourth recorded identity rebind and every outstanding candidate gate and regression proof. The manager external-input feasibility probe passed all 54 unchanged control/deletion cases and rejected deliberate corruption of only the fourth id in exactly its two comparisons; this is planning evidence, not final candidate acceptance. No previous implementation candidate was accepted or reviewed. Evidence: /home/vscode/bgow-scratch/run2/p8-review-result.md, p8-bounded-triage.md and preflight-P8-dispatch.json. Any deferred descriptive IDP observation must remain explicitly routed to BGOW-001.121 in the final handoff.
 <!-- SECTION:NOTES:END -->
