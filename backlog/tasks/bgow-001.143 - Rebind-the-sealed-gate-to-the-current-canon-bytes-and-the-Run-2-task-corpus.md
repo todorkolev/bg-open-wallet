@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.143
 title: Rebind the sealed gate to the current canon bytes and the Run 2 task corpus
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - claude-opus-max
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-09 10:35'
+updated_date: '2026-09-09 11:17'
 labels:
   - implementation
 milestone: m-0
@@ -73,3 +74,11 @@ journey_ids: J-22
 <!-- SECTION:PLAN:BEGIN -->
 Start from the exact failures the accepted canon batch left: run the lock verifier, the build-foundation checks and the release and platform suites read-only and record every red check. Re-derive the baseline binding in the toolchains lock and move the entry-point, mobile-assessment and semantic-lab bindings with it. Rebuild the repository-owned MobSF assessment image after changing its wrapper, preserving its upstream parent/version and all policy/config/command/rule/schema inputs; bind the new exact derived manifest in the authoritative row and every verifier/release consumer, then close the resulting toolchains-lock digest bindings. Re-derive the run-context baseline oracle and the backlog corpus oracle from the bytes they describe rather than from a retyped constant. Then sweep for every other working-tree canon binding, re-derive it, and prove the whole gate green with the enumeration attached. Contract regeneration and the FULL topology belong to the following tasks.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-143-attempt-1
+Verification commands: PATH=/workspaces/bg-open-wallet/.venv/bin:$PATH make verify (including scripts/build/run-target.sh verify and make verify-build-foundation); git diff --check; git diff --check HEAD^ HEAD; focused passing controls followed by exact-property mutations for every added or changed regression, in external home scratch copies; own-output automated smoke and base/candidate test-name comparison.
+<!-- SECTION:NOTES:END -->
