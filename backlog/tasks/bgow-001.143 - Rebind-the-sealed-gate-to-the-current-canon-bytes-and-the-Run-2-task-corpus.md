@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.143
 title: Rebind the sealed gate to the current canon bytes and the Run 2 task corpus
-status: To Do
+status: In Progress
 assignee:
   - claude-opus-max
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-09 20:35'
+updated_date: '2026-09-09 21:40'
 labels:
   - implementation
 milestone: m-0
@@ -91,8 +91,8 @@ Start from the exact failures the accepted canon batch left: run the lock verifi
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 4
-Worker branch: codex/bgow-001-143-attempt-4
+Attempt: 5
+Worker branch: codex/bgow-001-143-attempt-5
 Verification commands: PATH=/workspaces/bg-open-wallet/.venv/bin:$PATH make verify (including scripts/build/run-target.sh verify and make verify-build-foundation); git diff --check; git diff --check HEAD^ HEAD; focused passing controls followed by exact-property mutations for every added or changed regression, in external home scratch copies; own-output automated smoke and base/candidate test-name comparison.
 
 Attempt 1 returned BLOCKED without a candidate at fe92aacc364f5462949adb8fc78384f1798e6297: the required sealed gate reaches :adp-reg:conditionTest and its unchanged byte-identity oracle rejects adapters/authentic-sources/condition-catalog.json after the accepted canon changes. The worker was stopped and its 12-file in-scope diff preserved on codex/bgow-001-143-attempt-1. Evidence: /home/vscode/bgow-scratch/run2/evidence-bgow-143-a1/C1-run-target-verify.log and BLOCKER-adp-reg-condition-catalog.log. A bounded manager triage identified a missing early output-only rebinding allocation; this task returns to To Do for committed-plan validation and fresh semantic review before attempt 2. No mandatory gate was waived and no candidate was integrated.
@@ -112,4 +112,6 @@ Attempt 4 activation: exact P8 a9b486bd093453f3f726d67d9b54819ee05642bc passed c
 Attempt 4 produced exact candidate 4b5b3fcb8033d655af8a71adba6b418b77838fb9 on base af976f3ceeb0b5236b78c21ee5071c90bea9818c. All exact-C gates and representative mutation controls passed, but fresh independent exact-candidate review returned REWORK with one BLOCKING F1 and zero NON-BLOCKING findings: adapters/rp-access-ca/control-matrix.tsv contains 22 live working-tree canon-line anchors consumed by RpAccessCaTest, yet the path was outside the committed scope and omitted from the AC4 enumeration; the supporting evidence-only exhaustive sweep also failed in its anchor pass. The candidate remains unintegrated. Review result: /home/user/.codex/visualizations/2026/09/08/01a0831d-b680-7fb1-97b1-286d82bc980c/bgow-session-handoff/143-a4-review-result.md.
 
 The required bounded manager triage found the requirement proportionate, the cause a narrow ownership/scope overlap plus an invalid evidence sweep, no canonical-document defect, and the property achievable without runtime or test behavior changes. P9 adds exactly the RP access control-matrix output path, its direct canonical references, ADP-RP-ACCESS-CA component allocation, and narrow AC4/Plan evidence constraints while preserving every current requirement and gate. All 22 current anchors independently resolve to semantically appropriate current controls; a next candidate may retain the file byte-identically if exact re-derivation confirms those same lines. Triage: /home/user/.codex/visualizations/2026/09/08/01a0831d-b680-7fb1-97b1-286d82bc980c/bgow-session-handoff/p9-bounded-triage.md. The task returns to To Do for clean validation, fresh full-current-canon semantic review and dispatch preflight before monotonic attempt 5; no A5 exists.
+
+Attempt 5 activation: exact P9 2a0951952e560be1e9efd3ce6c8686d88b56a3fc passed clean validation, fresh independent full-current-canon Claude Opus 5 max semantic review and dispatch preflight. The reviewed task contract is unchanged. Attempt 4 candidate 4b5b3fcb8033d655af8a71adba6b418b77838fb9 remains unintegrated after REWORK in the repeated first-gate derived-consumer closure area. Completed bounded triage and P9 allocate the omitted RP access control-matrix output and require exact 22-anchor re-derivation plus a functioning exhaustive inventory. Reuse the 15-file C4 patch only after independently checking it against the new assigned base. All 22 matrix anchors presently resolve to intended current controls, so preserve the matrix byte-identically if independently confirmed. Repair and execute the evidence-only digest/anchor/cardinality sweep, prove full AC4 closure, and run all exact-candidate gates and regression controls anew. Previous C4 green evidence is historical only. Evidence: /home/vscode/bgow-scratch/run2/p9-review-result.md, p9-bounded-triage.md, 143-a4-review-result.md and preflight-P9-dispatch.json. IDP descriptive observations remain routed to BGOW-001.121; historical ownership artifacts to BGOW-001.129; protected reads to BGOW-001.132; FULL topology to BGOW-001.81. P9 planning review observations and disposition: preserve the initial REWORK and corrected proof history. The manager accepts independent full exact-C5 repetition of all three inventory passes and actual-consumer classifications; exit-zero helper output alone is never acceptance evidence. N1 evidence mapping: host p9-bounded-triage.md and 143-a4-review-result.md have byte-identical copies in /home/vscode/bgow-scratch/run2/, SHA-256 7780ef410fbeb2d27b467221457dd96126ef3d931cec1a589c7bca7c7926c9fe and 5755815b0fc9959784dc11ff53745aa28f0c64a6371ea4299309bbaeb5f94a2f respectively. N2 shared matrix anchors stay unchanged when semantically correct. N3 ancillary CTR-006 metadata observation is retained as non-blocking traceability hygiene for final task evidence; the source reference is already present and behavior remains with its owner. Record these dispositions in the final handoff; none changes the reviewed task contract.
 <!-- SECTION:NOTES:END -->
