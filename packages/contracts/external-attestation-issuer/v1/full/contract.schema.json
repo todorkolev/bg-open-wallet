@@ -1,0 +1,454 @@
+{
+  "$id": "urn:bgow:contract:ctr-039:wire:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Versioned SYNTHETIC_FULL_V1 request/response contract for this canonical boundary. Every admitted message is one closed object; there is no open extension point and no external conformity claim.",
+  "properties": {
+    "issue_sca_attestation": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "29f07970d8f1ae40906f8da4a13bfd6173cd6b3dece41fd946c87929e9a3f612"
+        },
+        "contract_id": {
+          "const": "CTR-039"
+        },
+        "credential_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "holder_binding_jkt": {
+          "maxLength": 43,
+          "minLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{43}$",
+          "type": "string"
+        },
+        "holder_binding_jwk": {
+          "additionalProperties": false,
+          "properties": {
+            "crv": {
+              "const": "P-256"
+            },
+            "kty": {
+              "const": "EC"
+            },
+            "x": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            },
+            "y": {
+              "maxLength": 43,
+              "minLength": 43,
+              "pattern": "^[A-Za-z0-9_-]{43}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "crv",
+            "kty",
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
+        "issuance_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "issued_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "issuer_key_expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "maximum_validity_seconds": {
+          "type": "integer"
+        },
+        "message_name": {
+          "const": "issue_sca_attestation"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operation": {
+          "const": "ISSUE_SYNTHETIC_SCA_ATTESTATION"
+        },
+        "poa_pool_touched": {
+          "const": false
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-internal-aspsp-issuance-v1"
+        },
+        "run_teardown_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "sca_category": {
+          "enum": [
+            "PAYMENT",
+            "LOGIN_RISK_TRANSACTION",
+            "ACCOUNT_ACCESS",
+            "E_MANDATE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "signing_algorithm": {
+          "enum": [
+            "ES256"
+          ]
+        },
+        "status_namespace": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "synthetic_payer_reference": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "contract_id",
+        "credential_sha256",
+        "execution_overlay",
+        "expires_at",
+        "holder_binding_jkt",
+        "holder_binding_jwk",
+        "issuance_id",
+        "issued_at",
+        "issuer_key_expires_at",
+        "maximum_validity_seconds",
+        "message_name",
+        "message_sequence",
+        "operation",
+        "poa_pool_touched",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "run_teardown_at",
+        "sca_category",
+        "schema_version",
+        "signing_algorithm",
+        "status_namespace",
+        "synthetic_payer_reference"
+      ],
+      "type": "object"
+    },
+    "offer_sca_attestation": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "29f07970d8f1ae40906f8da4a13bfd6173cd6b3dece41fd946c87929e9a3f612"
+        },
+        "contract_id": {
+          "const": "CTR-039"
+        },
+        "credential_format": {
+          "enum": [
+            "SD_JWT_VC"
+          ]
+        },
+        "credential_vct": {
+          "enum": [
+            "urn:bg-open-wallet:synthetic:sca:1"
+          ]
+        },
+        "embedded_disclosure_policy_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "issuance_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "issuer": {
+          "enum": [
+            "PKG_TESTKIT_INTERNAL_SYNTHETIC_ASPSP_ATTESTATION_PROVIDER"
+          ]
+        },
+        "issuer_endpoint": {
+          "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+          "type": "string"
+        },
+        "message_name": {
+          "const": "offer_sca_attestation"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "offered_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "operation": {
+          "const": "OFFER_SYNTHETIC_SCA_ATTESTATION"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-internal-aspsp-issuance-v1"
+        },
+        "qualification_claim": {
+          "const": false
+        },
+        "real_issuer_authority_claim": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "type_metadata_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "contract_id",
+        "credential_format",
+        "credential_vct",
+        "embedded_disclosure_policy_sha256",
+        "execution_overlay",
+        "issuance_id",
+        "issuer",
+        "issuer_endpoint",
+        "message_name",
+        "message_sequence",
+        "offered_at",
+        "operation",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "qualification_claim",
+        "real_issuer_authority_claim",
+        "schema_version",
+        "type_metadata_sha256"
+      ],
+      "type": "object"
+    },
+    "refresh_attestation_status": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "29f07970d8f1ae40906f8da4a13bfd6173cd6b3dece41fd946c87929e9a3f612"
+        },
+        "contract_id": {
+          "const": "CTR-039"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "issuance_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_name": {
+          "const": "refresh_attestation_status"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operation": {
+          "const": "REFRESH_TYPE_SEPARATED_ATTESTATION_STATUS"
+        },
+        "presentation_event_recorded": {
+          "const": false
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-internal-aspsp-issuance-v1"
+        },
+        "refreshed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "status_namespace": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "status_signature_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "status_state": {
+          "enum": [
+            "VALID",
+            "INVALID",
+            "SUSPENDED"
+          ]
+        },
+        "use_independent_refresh": {
+          "const": true
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "contract_id",
+        "execution_overlay",
+        "issuance_id",
+        "message_name",
+        "message_sequence",
+        "operation",
+        "presentation_event_recorded",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "refreshed_at",
+        "schema_version",
+        "status_namespace",
+        "status_signature_sha256",
+        "status_state",
+        "use_independent_refresh"
+      ],
+      "type": "object"
+    },
+    "reject_issuance_attempt": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "29f07970d8f1ae40906f8da4a13bfd6173cd6b3dece41fd946c87929e9a3f612"
+        },
+        "contract_id": {
+          "const": "CTR-039"
+        },
+        "durable_state_created": {
+          "const": false
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "issuance_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_name": {
+          "const": "reject_issuance_attempt"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operation": {
+          "const": "REJECT_SYNTHETIC_ISSUANCE_ATTEMPT"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-internal-aspsp-issuance-v1"
+        },
+        "real_eaa_qeaa_or_psp_authority_asserted": {
+          "const": false
+        },
+        "rejection_reason": {
+          "enum": [
+            "EXTERNAL_ISSUER_UNKNOWN_TYPE",
+            "EXTERNAL_ISSUER_INVALID_PROOF",
+            "EXTERNAL_ISSUER_STALE_STATUS",
+            "EXTERNAL_ISSUER_DUPLICATE_ISSUANCE",
+            "EXTERNAL_ISSUER_AUTHORITY_PROHIBITED"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "usable_credential_returned": {
+          "const": false
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "contract_id",
+        "durable_state_created",
+        "execution_overlay",
+        "issuance_id",
+        "message_name",
+        "message_sequence",
+        "operation",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "real_eaa_qeaa_or_psp_authority_asserted",
+        "rejection_reason",
+        "schema_version",
+        "usable_credential_returned"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "issue_sca_attestation",
+    "offer_sca_attestation",
+    "refresh_attestation_status",
+    "reject_issuance_attempt"
+  ],
+  "title": "CTR-039 SYNTHETIC_FULL_V1 wire contract",
+  "type": "object",
+  "x-bgow-accountable-component": "PKG-CONTRACTS",
+  "x-bgow-canonical-source": "docs/architecture/interfaces.md:188",
+  "x-bgow-domain": "external_attestation_issuer_synthetic_full"
+}

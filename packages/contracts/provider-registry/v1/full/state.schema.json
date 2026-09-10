@@ -1,0 +1,124 @@
+{
+  "$id": "urn:bgow:contract:ctr-040:state:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "contract_id": {
+      "const": "CTR-040"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1"
+    },
+    "machines": {
+      "additionalProperties": false,
+      "properties": {
+        "synthetic_provider_record": {
+          "additionalProperties": false,
+          "properties": {
+            "current_state": {
+              "enum": [
+                "ACTIVE",
+                "APPROVED",
+                "DRAFT",
+                "REJECTED",
+                "SUBMITTED",
+                "SUSPENDED",
+                "WITHDRAWN"
+              ]
+            },
+            "machine": {
+              "const": "synthetic_provider_record"
+            },
+            "previous_state": {
+              "enum": [
+                "ACTIVE",
+                "APPROVED",
+                "DRAFT",
+                "NONE_INITIAL",
+                "REJECTED",
+                "SUBMITTED",
+                "SUSPENDED",
+                "WITHDRAWN"
+              ]
+            },
+            "transition_admitted": {
+              "const": true
+            }
+          },
+          "required": [
+            "current_state",
+            "machine",
+            "previous_state",
+            "transition_admitted"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "synthetic_provider_record"
+      ],
+      "type": "object"
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1"
+    },
+    "profile_sha256": {
+      "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "contract_id",
+    "execution_overlay",
+    "machines",
+    "profile_id",
+    "profile_sha256",
+    "schema_version"
+  ],
+  "title": "CTR-040 SYNTHETIC_FULL_V1 state contract",
+  "type": "object",
+  "x-bgow-admitted-transitions": [
+    {
+      "from": "DRAFT",
+      "machine": "synthetic_provider_record",
+      "to": "SUBMITTED"
+    },
+    {
+      "from": "SUBMITTED",
+      "machine": "synthetic_provider_record",
+      "to": "APPROVED"
+    },
+    {
+      "from": "SUBMITTED",
+      "machine": "synthetic_provider_record",
+      "to": "REJECTED"
+    },
+    {
+      "from": "APPROVED",
+      "machine": "synthetic_provider_record",
+      "to": "ACTIVE"
+    },
+    {
+      "from": "ACTIVE",
+      "machine": "synthetic_provider_record",
+      "to": "SUSPENDED"
+    },
+    {
+      "from": "SUSPENDED",
+      "machine": "synthetic_provider_record",
+      "to": "ACTIVE"
+    },
+    {
+      "from": "ACTIVE",
+      "machine": "synthetic_provider_record",
+      "to": "WITHDRAWN"
+    },
+    {
+      "from": "SUSPENDED",
+      "machine": "synthetic_provider_record",
+      "to": "WITHDRAWN"
+    }
+  ]
+}

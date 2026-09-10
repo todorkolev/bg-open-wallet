@@ -1,0 +1,122 @@
+{
+  "$id": "urn:bgow:contract:ctr-032:state:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "contract_id": {
+      "const": "CTR-032"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1"
+    },
+    "machines": {
+      "additionalProperties": false,
+      "properties": {
+        "synthetic_matching_transaction": {
+          "additionalProperties": false,
+          "properties": {
+            "current_state": {
+              "enum": [
+                "AMBIGUOUS",
+                "INSUFFICIENT",
+                "MATCH",
+                "NO_MATCH",
+                "PURGED",
+                "REQUESTED"
+              ]
+            },
+            "machine": {
+              "const": "synthetic_matching_transaction"
+            },
+            "previous_state": {
+              "enum": [
+                "AMBIGUOUS",
+                "INSUFFICIENT",
+                "MATCH",
+                "NONE_INITIAL",
+                "NO_MATCH",
+                "PURGED",
+                "REQUESTED"
+              ]
+            },
+            "transition_admitted": {
+              "const": true
+            }
+          },
+          "required": [
+            "current_state",
+            "machine",
+            "previous_state",
+            "transition_admitted"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "synthetic_matching_transaction"
+      ],
+      "type": "object"
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1"
+    },
+    "profile_sha256": {
+      "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "contract_id",
+    "execution_overlay",
+    "machines",
+    "profile_id",
+    "profile_sha256",
+    "schema_version"
+  ],
+  "title": "CTR-032 SYNTHETIC_FULL_V1 state contract",
+  "type": "object",
+  "x-bgow-admitted-transitions": [
+    {
+      "from": "REQUESTED",
+      "machine": "synthetic_matching_transaction",
+      "to": "MATCH"
+    },
+    {
+      "from": "REQUESTED",
+      "machine": "synthetic_matching_transaction",
+      "to": "NO_MATCH"
+    },
+    {
+      "from": "REQUESTED",
+      "machine": "synthetic_matching_transaction",
+      "to": "AMBIGUOUS"
+    },
+    {
+      "from": "REQUESTED",
+      "machine": "synthetic_matching_transaction",
+      "to": "INSUFFICIENT"
+    },
+    {
+      "from": "MATCH",
+      "machine": "synthetic_matching_transaction",
+      "to": "PURGED"
+    },
+    {
+      "from": "NO_MATCH",
+      "machine": "synthetic_matching_transaction",
+      "to": "PURGED"
+    },
+    {
+      "from": "AMBIGUOUS",
+      "machine": "synthetic_matching_transaction",
+      "to": "PURGED"
+    },
+    {
+      "from": "INSUFFICIENT",
+      "machine": "synthetic_matching_transaction",
+      "to": "PURGED"
+    }
+  ]
+}

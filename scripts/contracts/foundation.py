@@ -92,8 +92,19 @@ except ModuleNotFoundError:  # Direct ``python scripts/contracts/foundation.py``
 
 
 PROFILE_ID = "onboarding-synthetic-v1"
-PROFILE_SHA256 = "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98"
+PROFILE_SHA256 = "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0"
 OVERLAY = "SYNTHETIC_E2E_V1"
+# The SYNTHETIC_FULL_V1 selection. It is a DELTA over the parent profile above,
+# never a replacement: baseline/test-profiles/synthetic-full-v1.yaml declares
+# `inherit: ALL_PARENT_RULES_EXCEPT_EXPLICIT_DELTA` and
+# `select_at: BUILD_AND_DEPLOYMENT` with `runtime_fallback: PROHIBITED`, so a
+# profile is chosen once per generated instance and never negotiated at run
+# time. Every FULL artifact this generator emits carries the FULL profile id,
+# digest and overlay; nothing reads a profile from its own input.
+FULL_PROFILE_ID = "synthetic-full-v1"
+FULL_PROFILE_PATH = "baseline/test-profiles/synthetic-full-v1.yaml"
+FULL_PROFILE_SHA256 = "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+FULL_OVERLAY = "SYNTHETIC_FULL_V1"
 # The commit that last changed a canonical input: anything under docs/ or
 # baseline/, .gitmodules, or an upstream gitlink. It is NOT the attempt
 # checkpoint.
@@ -110,8 +121,8 @@ OVERLAY = "SYNTHETIC_E2E_V1"
 #
 # Recompute with:
 #   git log -1 --format=%H -- docs baseline .gitmodules upstream
-SOURCE_BASE_COMMIT = "a07edf279119508028c878bcc6a599f2724eeeba"
-CANONICAL_SNAPSHOT_SHA256 = "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078"
+SOURCE_BASE_COMMIT = "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660"
+CANONICAL_SNAPSHOT_SHA256 = "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3"
 # The files inside the shared component roots that another task owns are no
 # longer listed here; they are declared in ownership_specs and validated by
 # _declared_component_root_ownership, which sits with DETECTION_ROOTS because
@@ -343,6 +354,16 @@ class ContractSource:
     version_profile_gate: str
     data_boundary: str
     errors_and_events: str
+    # The SYNTHETIC_FULL_V1 execution disposition of the same canonical row.
+    # It is DERIVED in _contract_sources from three independent canonical
+    # cells and cross-checked against the FULL machine profile; nothing here
+    # is a flag an editor can set.
+    full_disposition: str
+    # The trailing profile qualifier of the canonical status cell, e.g.
+    # "— FULL synthetic materialisation; E2E `BLOCKED`, real actor/profile
+    # promotion-only". Empty when the row states one profile-independent
+    # status.
+    canonical_status_qualifier: str
 
 
 def _repo_from(start: Path) -> Path:
@@ -887,6 +908,59 @@ def _choose_accountable_component(contract_id: str, cell: str) -> str:
     return candidates[0]
 
 
+CANONICAL_STATUS_VALUES = ("PLANNED", "BLOCKED", "PENDING PIN", "PENDING AUTHORITY", "READY")
+CANONICAL_STATUS_CELL_RE = re.compile(
+    r"\A`(?P<status>" + "|".join(CANONICAL_STATUS_VALUES) + r")`(?P<qualifier>(?:\s+—\s+\S.*)?)\Z"
+)
+# A canonical direction cell declares a SYNTHETIC_FULL_V1 route as its own
+# segment, e.g. "E2E: no route; FULL DEC-030: SVC-PREG ↔ ...". The anchor is
+# deliberate: `FULL` inside a longer token, as in
+# "EXT-RP/registrar clients/FULL APP-OPERATOR", is not a route declaration.
+FULL_ROUTE_SEGMENT_RE = re.compile(r"(?:\A|;\s*)FULL\b")
+
+
+def _full_contract_disposition(
+    contract_id: str,
+    parent_disposition: str,
+    direction: str,
+    status_qualifier: str,
+) -> str:
+    """Derive one canonical row's SYNTHETIC_FULL_V1 execution disposition.
+
+    baseline/test-profiles/synthetic-full-v1.yaml inherits ALL parent rules
+    except its explicit delta and overrides an inactive gate only for the
+    capabilities it admits, so a row that the parent registry already runs
+    stays READY and a row the parent disables moves only when the canonical
+    register declares a FULL route for it.
+
+    Two INDEPENDENT canonical cells state that, and disagreement is refused
+    rather than resolved: the direction cell carries the FULL route
+    ("E2E: no route; FULL DEC-030: ..."), and the status cell carries the FULL
+    qualifier ("`PLANNED` — FULL synthetic materialisation; E2E `BLOCKED`").
+    A third check, against the FULL machine profile's own effective component
+    activation, runs over the whole register in _contract_sources.
+    """
+    if parent_disposition not in CONTRACT_DISPOSITIONS:
+        raise FoundationError(f"unknown parent disposition for {contract_id}")
+    full_route = bool(FULL_ROUTE_SEGMENT_RE.search(direction))
+    qualified = bool(status_qualifier)
+    if parent_disposition == "READY":
+        # An inherited active row cannot acquire a profile-split status: FULL
+        # keeps it, so a qualifier here would mean the register disagrees with
+        # itself about a row the parent already runs.
+        if qualified:
+            raise FoundationError(
+                f"canonical status of active row {contract_id} carries a profile qualifier"
+            )
+        return "READY"
+    if full_route != qualified:
+        raise FoundationError(
+            f"canonical FULL route and status qualifier disagree for {contract_id}: "
+            f"direction={full_route} status={qualified}"
+        )
+    return "READY" if full_route else "DISABLED_GATE"
+
+
 def _contract_sources(repo: Path) -> list[ContractSource]:
     registry = _parse_contract_profile(repo)
     lines = _read(repo, INTERFACES_PATH).decode("utf-8").splitlines()
@@ -902,13 +976,20 @@ def _contract_sources(repo: Path) -> list[ContractSource]:
         if contract_id != f"CTR-{match.group(1)}":
             raise FoundationError(f"contract anchor mismatch at line {line_number}")
         artifact_dir, disposition = registry[contract_id]
+        status_match = CANONICAL_STATUS_CELL_RE.match(parts[8])
+        if not status_match:
+            raise FoundationError(
+                f"canonical status cell of {contract_id} is not a fenced status "
+                f"with an optional profile qualifier: {parts[8]!r}"
+            )
+        qualifier = status_match.group("qualifier").strip()
         rows[contract_id] = ContractSource(
             contract_id=contract_id,
             artifact_dir=artifact_dir,
             disposition=disposition,
             line_number=line_number,
             raw_row=line,
-            canonical_status=parts[8].strip("`"),
+            canonical_status=status_match.group("status"),
             canonical_owner_cell=parts[3],
             accountable_component=_choose_accountable_component(contract_id, parts[3]),
             direction=parts[2],
@@ -916,11 +997,78 @@ def _contract_sources(repo: Path) -> list[ContractSource]:
             version_profile_gate=parts[5],
             data_boundary=parts[6],
             errors_and_events=parts[7],
+            full_disposition=_full_contract_disposition(
+                contract_id, disposition, parts[2], qualifier
+            ),
+            canonical_status_qualifier=qualifier,
         )
     expected = [f"CTR-{number:03d}" for number in range(1, 45)]
     if sorted(rows) != expected:
         raise FoundationError("canonical interface register does not contain CTR-001..CTR-044")
-    return [rows[contract_id] for contract_id in expected]
+    sources = [rows[contract_id] for contract_id in expected]
+    _assert_full_registry_agreement(repo, sources)
+    return sources
+
+
+def _full_effective_activation(repo: Path) -> dict[str, frozenset[str]]:
+    """Parse the FULL machine profile's exact effective component activation."""
+    text = _read(repo, FULL_PROFILE_PATH).decode("utf-8")
+    match = re.search(
+        r"^  effective_activation:\n(?P<body>(?:    (?:ACTIVE|INACTIVE):\n(?:      - [A-Z][A-Z0-9-]*\n)+)+)",
+        text,
+        re.MULTILINE,
+    )
+    if not match:
+        raise FoundationError("FULL machine profile has no effective component activation")
+    result: dict[str, set[str]] = {}
+    current: str | None = None
+    for raw in match.group("body").splitlines():
+        if raw.startswith("    ") and raw.endswith(":") and not raw.startswith("      "):
+            current = raw.strip().removesuffix(":")
+            if current in result:
+                raise FoundationError(f"FULL effective activation repeats {current}")
+            result[current] = set()
+            continue
+        if current is None:
+            raise FoundationError("FULL effective activation lists a component before its state")
+        component = raw.strip().removeprefix("- ")
+        if component in result[current]:
+            raise FoundationError(f"FULL effective activation repeats {component}")
+        result[current].add(component)
+    if set(result) != {"ACTIVE", "INACTIVE"} or result["ACTIVE"] & result["INACTIVE"]:
+        raise FoundationError("FULL effective activation is not two disjoint component sets")
+    return {name: frozenset(values) for name, values in result.items()}
+
+
+def _assert_full_registry_agreement(repo: Path, sources: list[ContractSource]) -> None:
+    """Cross-check the derived FULL dispositions against the FULL profile.
+
+    The dispositions come from docs/architecture/interfaces.md. The component
+    activation comes from baseline/test-profiles/synthetic-full-v1.yaml. They
+    are separate canonical files with separate authors, so requiring every
+    FULL-admitted boundary to have an ACTIVE accountable component turns a
+    disagreement between them into a generation failure instead of a
+    plausible-looking artifact.
+
+    The implication is deliberately one-way. An ACTIVE component may still own
+    a boundary FULL does not route -- SVC-WP is ACTIVE and CTR-025 stays
+    disabled, because the FULL delta withdraws the SVC-WUS route rather than
+    the wallet-provider component.
+    """
+    activation = _full_effective_activation(repo)
+    known = activation["ACTIVE"] | activation["INACTIVE"]
+    for source in sources:
+        component = source.accountable_component
+        if component not in known:
+            raise FoundationError(
+                f"accountable component of {source.contract_id} is absent from the "
+                f"FULL effective registry: {component}"
+            )
+        if source.full_disposition == "READY" and component not in activation["ACTIVE"]:
+            raise FoundationError(
+                f"{source.contract_id} is FULL-admitted but its accountable component "
+                f"{component} is INACTIVE in the FULL effective registry"
+            )
 
 
 def _admission_schema(source: ContractSource, profile_sha: str) -> dict[str, Any]:
@@ -1806,10 +1954,29 @@ def _contract_spec(source: ContractSource) -> dict[str, Any]:
     except KeyError as exc:
         raise FoundationError(f"missing contract-specific domain vocabulary: {source.contract_id}") from exc
     required = {
-        "domain", "protocol", "messages", "state_machines", "errors", "invariants", "future",
+        "domain", "protocol", "messages", "state_machines", "errors", "invariants",
+        "future", "full",
     }
     if set(spec) != required:
         raise FoundationError(f"contract vocabulary keys differ for {source.contract_id}")
+    # A materialised FULL branch may exist ONLY where the FULL selection routes
+    # a boundary the parent overlay disables. Anywhere else the two profiles
+    # share one vocabulary, and a second one would be an unreviewed fork of the
+    # same canonical row rather than a delta.
+    if spec["full"] is not None and (
+        source.disposition != "DISABLED_GATE" or source.full_disposition != "READY"
+    ):
+        raise FoundationError(
+            f"contract carries a FULL vocabulary without a FULL-only route: {source.contract_id}"
+        )
+    if (
+        spec["full"] is None
+        and source.disposition == "DISABLED_GATE"
+        and source.full_disposition == "READY"
+    ):
+        raise FoundationError(
+            f"FULL-admitted boundary has no materialised FULL vocabulary: {source.contract_id}"
+        )
     messages = spec["messages"]
     machines = spec["state_machines"]
     errors = spec["errors"]
@@ -8979,6 +9146,37 @@ def _contract_profile_schema() -> dict[str, Any]:
         "execution_disposition": {"enum": sorted(CONTRACT_DISPOSITIONS)},
         "execution_overlay": {"const": OVERLAY},
         "failure_policy": {"enum": ["REJECT_UNBOUND_UNKNOWN_STALE_OR_INCOMPATIBLE_INPUT", "REJECT_BEFORE_CALL_QUEUE_RETRY_OR_DURABLE_STATE"]},
+        # The SYNTHETIC_FULL_V1 branch of the same canonical boundary. It sits
+        # BESIDE the parent fields and never rewrites one: the profile above
+        # keeps stating what SYNTHETIC_E2E_V1 does with this contract, and this
+        # block states what the FULL selection does with it. Both are produced
+        # by the same derivation from the same canonical row, so neither can be
+        # edited into agreement with the other after the fact.
+        "full_execution": {
+            "additionalProperties": False,
+            "properties": {
+                "active_profile_invoked": {"type": "boolean"},
+                "execution_disposition": {"enum": sorted(CONTRACT_DISPOSITIONS)},
+                "execution_overlay": {"const": FULL_OVERLAY},
+                "failure_policy": {"enum": ["REJECT_UNBOUND_UNKNOWN_STALE_OR_INCOMPATIBLE_INPUT", "REJECT_BEFORE_CALL_QUEUE_RETRY_OR_DURABLE_STATE"]},
+                "parent_execution_disposition": {"enum": sorted(CONTRACT_DISPOSITIONS)},
+                "parent_execution_overlay": {"const": OVERLAY},
+                "parent_profile_id": {"const": PROFILE_ID},
+                "production_or_conformity_claim": {"const": "PROHIBITED"},
+                "profile_id": {"const": FULL_PROFILE_ID},
+                "profile_path": {"const": FULL_PROFILE_PATH},
+                "profile_sha256": {"const": FULL_PROFILE_SHA256},
+                "selection": {"const": "BUILD_AND_DEPLOYMENT_SELECTED_PROFILE_RUNTIME_FALLBACK_PROHIBITED"},
+            },
+            "required": [
+                "active_profile_invoked", "execution_disposition", "execution_overlay",
+                "failure_policy", "parent_execution_disposition",
+                "parent_execution_overlay", "parent_profile_id",
+                "production_or_conformity_claim", "profile_id", "profile_path",
+                "profile_sha256", "selection",
+            ],
+            "type": "object",
+        },
         "profile_id": {"const": PROFILE_ID},
         "profile_sha256": digest,
         "production_or_conformity_claim": {"const": "PROHIBITED"},
@@ -8994,6 +9192,14 @@ def _contract_profile_schema() -> dict[str, Any]:
         "title": "BGOW immutable contract profile binding",
         "type": "object",
     }
+
+
+def _contract_failure_policy(disposition: str) -> str:
+    if disposition == "READY":
+        return "REJECT_UNBOUND_UNKNOWN_STALE_OR_INCOMPATIBLE_INPUT"
+    if disposition == "DISABLED_GATE":
+        return "REJECT_BEFORE_CALL_QUEUE_RETRY_OR_DURABLE_STATE"
+    raise FoundationError(f"no failure policy for contract disposition {disposition}")
 
 
 def _contract_profile(
@@ -9041,11 +9247,21 @@ def _contract_profile(
         "contract_id": source.contract_id,
         "execution_disposition": source.disposition,
         "execution_overlay": OVERLAY,
-        "failure_policy": (
-            "REJECT_UNBOUND_UNKNOWN_STALE_OR_INCOMPATIBLE_INPUT"
-            if source.disposition == "READY"
-            else "REJECT_BEFORE_CALL_QUEUE_RETRY_OR_DURABLE_STATE"
-        ),
+        "failure_policy": _contract_failure_policy(source.disposition),
+        "full_execution": {
+            "active_profile_invoked": source.full_disposition == "READY",
+            "execution_disposition": source.full_disposition,
+            "execution_overlay": FULL_OVERLAY,
+            "failure_policy": _contract_failure_policy(source.full_disposition),
+            "parent_execution_disposition": source.disposition,
+            "parent_execution_overlay": OVERLAY,
+            "parent_profile_id": PROFILE_ID,
+            "production_or_conformity_claim": "PROHIBITED",
+            "profile_id": FULL_PROFILE_ID,
+            "profile_path": FULL_PROFILE_PATH,
+            "profile_sha256": FULL_PROFILE_SHA256,
+            "selection": "BUILD_AND_DEPLOYMENT_SELECTED_PROFILE_RUNTIME_FALLBACK_PROHIBITED",
+        },
         "profile_id": PROFILE_ID,
         "profile_sha256": profile_sha,
         "production_or_conformity_claim": "PROHIBITED",
@@ -9088,6 +9304,7 @@ def _contract_material(
     paths = {
         "admission_schema": f"{base}/admission.schema.json",
         "compatibility_evidence": f"{base}/compatibility.json",
+        "full_admission_schema": f"{base}/full-admission.schema.json",
         "error_schema": f"{base}/error.schema.json",
         "fixture_bundle": f"{base}/contract-fixtures.json",
         "model": f"{base}/contract-model.json",
@@ -9098,6 +9315,7 @@ def _contract_material(
     }
     files: dict[str, bytes] = {
         paths["admission_schema"]: _pretty(_admission_schema(source, profile_sha)),
+        paths["full_admission_schema"]: _pretty(_full_admission_schema(source)),
         paths["error_schema"]: _pretty(_contract_error_schema(source, profile_sha)),
         paths["model"]: _jcs(_contract_model(source, profile_sha)),
         paths["state_schema"]: _pretty(_contract_state_schema(source, profile_sha)),
@@ -9173,6 +9391,14 @@ def _contract_material(
     _validate_schema_instance(profile, profile_schema)
     files[paths["profile"]] = _jcs(profile)
 
+    full_vector, full_result = _execute_full_admission_cases(
+        source,
+        profile_sha,
+        paths["full_admission_schema"],
+        files[paths["full_admission_schema"]],
+        files[paths["profile"]],
+    )
+
     vector_cases = [
         {key: value for key, value in case.items() if key != "fixture_jcs"}
         for case in fixture_bundle["cases"]
@@ -9211,6 +9437,8 @@ def _contract_material(
         "compatibility": compatibility,
         "execution_result": execution_result,
         "files": files,
+        "full_execution_result": full_result,
+        "full_vector": full_vector,
         "paths": paths,
         "profile": profile,
         "vector": vector,
@@ -9644,7 +9872,9 @@ def _control_oracle_regression_bundle(
         "source_base_commit": SOURCE_BASE_COMMIT,
     }
 
-def _control_plan_schema(profile_sha: str, traceability_sha: str) -> dict[str, Any]:
+def _control_plan_schema(
+    profile_sha: str, traceability_sha: str, record_count: int
+) -> dict[str, Any]:
     digest = {"pattern": "^[0-9a-f]{64}$", "type": "string"}
     source = {
         "additionalProperties": False,
@@ -9831,7 +10061,7 @@ def _control_plan_schema(profile_sha: str, traceability_sha: str) -> dict[str, A
         "type": "object",
     }
     plan_properties = {
-        "canonical_input_record_count": {"const": 252},
+        "canonical_input_record_count": {"const": record_count},
         "canonical_input_set_digest": {"const": CANONICAL_SNAPSHOT_SHA256},
         "canonical_input_set_version": {"const": CANONICAL_VERSION},
         "controls": {
@@ -9857,7 +10087,11 @@ def _control_plan_schema(profile_sha: str, traceability_sha: str) -> dict[str, A
         "type": "object",
     }
 
-def _readiness_schema(profile_sha: str) -> dict[str, Any]:
+def _readiness_schema(profile_sha: str, standard_count: int) -> dict[str, Any]:
+    # standard_count is the size of the SELECTED profile's standard set, not a
+    # repository-wide constant: docs/architecture/interfaces.md scopes
+    # external_standard_dispositions to the standards the selected machine
+    # profile or an active canonical contract references.
     digest = {"pattern": "^[0-9a-f]{64}$", "type": "string"}
     contract_properties: dict[str, Any] = {
         "active_profile_invoked": {"type": "boolean"},
@@ -10015,7 +10249,7 @@ def _readiness_schema(profile_sha: str) -> dict[str, Any]:
             "canonical_input_set_version": {"const": CANONICAL_VERSION},
             "contracts": {"items": contract, "maxItems": 44, "minItems": 44, "type": "array", "uniqueItems": True},
             "execution_overlay": {"const": OVERLAY},
-            "external_standard_dispositions": {"items": standard, "maxItems": 16, "minItems": 16, "type": "array", "uniqueItems": True},
+            "external_standard_dispositions": {"items": standard, "maxItems": standard_count, "minItems": standard_count, "type": "array", "uniqueItems": True},
             "profile_id": {"const": PROFILE_ID},
             "profile_sha256": {"const": profile_sha},
             "schema_version": {"const": "1.0.0"},
@@ -10147,43 +10381,168 @@ STANDARD_IMPACTS: dict[str, list[str]] = {
     "c2sp-signed-note": ["CTR-013", "CTR-014", "CTR-021"],
     "c2sp-tlog-checkpoint": ["CTR-013", "CTR-014", "CTR-021"],
     "c2sp-tlog-cosignature": ["CTR-013", "CTR-014", "CTR-021"],
+    # The four standards the SYNTHETIC_FULL_V1 delta pins. Each impact set is
+    # the exact contract home the canonical FULL sources name; none of them is
+    # a judgement about a contract the canon does not mention.
+    #
+    # draft-google-cfrg-libzk-02 -- AgeAtLeast18V1. Both canonical statements
+    # give the same five: the "Versioned profile и contract allocation" table
+    # of docs/architecture/synthetic-full-v1.md, and the "Experimental age
+    # proof produced/verified/rejected" transition of
+    # docs/architecture/data-and-events.md, which reads
+    # "DEC-030 CTR-008/CTR-027/CTR-028/CTR-011/CTR-031".
+    "draft-google-cfrg-libzk-02": [
+        "CTR-008", "CTR-011", "CTR-027", "CTR-028", "CTR-031",
+    ],
+    # eudi-ts9 -- DEC-026 wallet-to-wallet. The CTR-008 row of
+    # docs/architecture/interfaces.md names the branch and states that the
+    # verifier-unit genuineness/status inputs are "the wallet-side CTR-009 /
+    # CTR-010 reads, never CTR-028"; the W2W transition row of
+    # docs/architecture/data-and-events.md repeats exactly those three.
+    "eudi-ts9": ["CTR-008", "CTR-009", "CTR-010"],
+    # eudi-ts10 -- DEC-027 migration. The "Migration exported/imported/
+    # rejected" transition of docs/architecture/data-and-events.md states that
+    # TS10 "defines the wallet-local TS10 package, not a new central event/API;
+    # fresh activation and issuer reissuance use their existing CTR-001 /
+    # CTR-002 / CTR-026 branches".
+    "eudi-ts10": ["CTR-001", "CTR-002", "CTR-026"],
+    # eudi-ts12 -- synthetic-ts12-sca-v1. The SCA transition row of
+    # docs/architecture/data-and-events.md is "DEC-030 CTR-033/CTR-039"; the
+    # FULL cells of the CTR-008 and CTR-027 rows of interfaces.md additionally
+    # carry the TS12 presentation sessions ("TS12 sessions", "TS12 and remote
+    # AgeAtLeast18V1 contracts").
+    "eudi-ts12": ["CTR-008", "CTR-027", "CTR-033", "CTR-039"],
 }
+# Standard identifiers whose route is absent and machine-enforced in EVERY
+# profile this generator emits. csc-api gates CTR-012/CTR-041, which stay
+# DISABLED_GATE under FULL as well; iso-18013-7 is the mdoc-over-web standard,
+# and the FULL browser lane of docs/architecture/synthetic-full-v1.md is
+# explicitly "existing pinned OpenID4VP request/response semantics през
+# versioned browser Digital Credentials API adapter", so FULL pins no
+# 18013-7 artefact -- pinned_toolchain_additions does not list it.
+NO_ROUTE_STANDARD_IDS = frozenset({"iso-18013-7", "csc-api"})
 
 
-def _standard_dispositions(repo: Path, profile_sha: str) -> list[dict[str, Any]]:
+def _full_profile_standard_ids(repo: Path, lock_ids: frozenset[str]) -> frozenset[str]:
+    """Return the standard ids the FULL machine profile adds to its parent.
+
+    ``pinned_toolchain_additions.ids`` of
+    baseline/test-profiles/synthetic-full-v1.yaml is the exhaustive FULL delta
+    over ``baseline/versions.lock``. Most of its rows are toolchains rather
+    than standards, so the additions are the intersection with the lock's
+    ``[[standard]]`` identifiers. Deriving the split rather than enumerating it
+    means a later canonical standard addition lands in the profile that
+    references it instead of silently widening the parent.
+    """
+    text = _read(repo, FULL_PROFILE_PATH).decode("utf-8")
+    match = re.search(
+        r"^pinned_toolchain_additions:\n(?:  [^\n]*\n)*?  ids:\n"
+        r"(?P<body>(?:    - [^\n]+\n)+)",
+        text,
+        re.MULTILINE,
+    )
+    if not match:
+        raise FoundationError("FULL machine profile has no pinned toolchain additions")
+    declared = [line.strip().removeprefix("- ") for line in match.group("body").splitlines()]
+    if len(declared) != len(set(declared)):
+        raise FoundationError("FULL machine profile repeats a pinned toolchain addition")
+    additions = frozenset(declared) & lock_ids
+    if not additions:
+        raise FoundationError("FULL machine profile pins no standard from versions.lock")
+    return additions
+
+
+def _selected_standard_ids(repo: Path, overlay: str) -> frozenset[str]:
+    """The standards referenced by ONE selected machine profile.
+
+    docs/architecture/interfaces.md requires exactly one
+    ``external_standard_dispositions`` entry per standard referenced by the
+    SELECTED machine profile or an active canonical contract. The parent
+    selection is therefore the lock minus the FULL-only additions, and the
+    FULL selection is the whole lock, because FULL inherits every parent rule
+    and adds its own pins. Growing the parent to twenty rows would have made
+    the FULL-only TS9/TS10/TS12 pins assert LOCKED_PROJECT_PROFILE and READY
+    inside an overlay that references none of them.
+    """
     lock = tomllib.loads(_read(repo, VERSIONS_PATH).decode("utf-8"))
     standards = lock.get("standard", [])
-    ids = [row["id"] for row in standards]
-    if set(ids) != set(STANDARD_IMPACTS) or len(ids) != 16:
+    lock_ids = frozenset(row["id"] for row in standards)
+    if len(lock_ids) != len(standards):
+        raise FoundationError("versions.lock repeats a standard id")
+    if lock_ids != frozenset(STANDARD_IMPACTS):
         raise FoundationError("versions.lock standard set and impact registry differ")
+    full_only = _full_profile_standard_ids(repo, lock_ids)
+    if overlay == FULL_OVERLAY:
+        return lock_ids
+    if overlay != OVERLAY:
+        raise FoundationError(f"no standard selection for overlay {overlay}")
+    parent = lock_ids - full_only
+    if not parent or parent == lock_ids:
+        raise FoundationError("parent standard selection is empty or undelta'd")
+    return parent
+
+
+def _standard_dispositions(
+    repo: Path, profile_sha: str, overlay: str = OVERLAY
+) -> list[dict[str, Any]]:
+    lock = tomllib.loads(_read(repo, VERSIONS_PATH).decode("utf-8"))
+    standards = lock.get("standard", [])
+    selected = _selected_standard_ids(repo, overlay)
     result: list[dict[str, Any]] = []
     for standard in sorted(standards, key=lambda row: row["id"].encode("utf-8")):
         standard_id = standard["id"]
-        disabled = standard_id in {"iso-18013-7", "csc-api"}
-        adopted = standard.get("assessment_status") == "ADOPTED_SYNTHETIC_PROFILE"
+        if standard_id not in selected:
+            continue
+        disabled = standard_id in NO_ROUTE_STANDARD_IDS
+        status = standard.get("assessment_status")
+        adopted = status == "ADOPTED_SYNTHETIC_PROFILE"
+        # A standard the profile SELECTS as an input without an assessed
+        # normative artefact has a missing execution input, which
+        # interfaces.md calls SPEC_FROZEN. It is not LOCKED_PROJECT_PROFILE:
+        # the FULL delta itself makes the exact native wire/transcript,
+        # circuit and build digest vectors a precondition of the first
+        # dependent feature build, so the profile does not yet specify every
+        # invoked option exhaustively.
+        selected_input = status == "SELECTED_SYNTHETIC_INPUT_NOT_ASSESSED"
+        if disabled:
+            implementation = "DISABLED_GATE"
+        elif selected_input:
+            implementation = "SPEC_FROZEN"
+        else:
+            implementation = "LOCKED_PROJECT_PROFILE"
         result.append(
             {
                 "artifact_checksum": standard["artifact_checksum"],
                 "controlled_artifact_status": standard["assessment_status"],
                 "designation": standard["designation"],
                 "impacted_contract_ids": sorted(STANDARD_IMPACTS[standard_id]),
-                "implementation_disposition": "DISABLED_GATE" if disabled else "LOCKED_PROJECT_PROFILE",
+                "implementation_disposition": implementation,
                 "profile_sha256": profile_sha,
                 "promotion_disposition": "NOT_APPLICABLE" if disabled else ("READY" if adopted else "PROMOTION_BLOCKED"),
                 "reason": (
                     "standard-dependent route is absent and machine-enforced in the adopted overlay"
                     if disabled
-                    else "the exact project profile is executable without an external conformity claim"
+                    else (
+                        "the selected synthetic input is not an assessed normative artefact and its exact executable vectors precede the first dependent build"
+                        if selected_input
+                        else "the exact project profile is executable without an external conformity claim"
+                    )
                 ),
                 "required_evidence": (
                     "NO_ROUTE_AND_NO_DEPENDENCY_TEST"
                     if disabled
-                    else ("PINNED_PROJECT_PORTABLE_SUITE" if adopted else "CONTROLLED_ARTEFACT_AND_INDEPENDENT_COMPATIBILITY_REVIEW_BEFORE_PROMOTION")
+                    else (
+                        "EXACT_NATIVE_WIRE_TRANSCRIPT_CIRCUIT_AND_BUILD_DIGEST_VECTORS_BEFORE_DEPENDENT_BUILD"
+                        if selected_input
+                        else ("PINNED_PROJECT_PORTABLE_SUITE" if adopted else "CONTROLLED_ARTEFACT_AND_INDEPENDENT_COMPATIBILITY_REVIEW_BEFORE_PROMOTION")
+                    )
                 ),
                 "required_reviewer_role": "INDEPENDENT_TECHNICAL_REVIEWER",
                 "standard_id": standard_id,
             }
         )
+    if [row["standard_id"] for row in result] != sorted(selected):
+        raise FoundationError(f"selected standard registry is incomplete or unsorted for {overlay}")
     return result
 
 
@@ -13061,7 +13420,7 @@ def _canonical_active_local_profile_generated_resources(
 ) -> tuple[tuple[str, bytes], ...]:
     """Rebuild the seven generated ALPM members from canonical source inputs."""
     repo = Path(repo_path)
-    _descriptor, snapshot_digest = _canonical_snapshot(repo)
+    descriptor, snapshot_digest = _canonical_snapshot(repo)
     sources = _contract_sources(repo)
     schema_rows: list[dict[str, Any]] = []
     for source in sources:
@@ -13078,6 +13437,7 @@ def _canonical_active_local_profile_generated_resources(
                             _control_plan_schema(
                                 profile_sha,
                                 _sha256(_read(repo, TRACEABILITY_PATH)),
+                                len(descriptor["records"]),
                             )
                         )
                     )
@@ -19226,11 +19586,11 @@ import re
 import stat
 from typing import Any
 
-PROFILE_ID = "onboarding-synthetic-v1"
-PROFILE_SHA256 = "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98"
-OVERLAY = "SYNTHETIC_E2E_V1"
-CANONICAL_SNAPSHOT_SHA256 = "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078"
-SOURCE_BASE_COMMIT = "a07edf279119508028c878bcc6a599f2724eeeba"
+PROFILE_ID = "__PROFILE_ID__"
+PROFILE_SHA256 = "__PROFILE_SHA256__"
+OVERLAY = "__OVERLAY__"
+CANONICAL_SNAPSHOT_SHA256 = "__CANONICAL_SNAPSHOT_SHA256__"
+SOURCE_BASE_COMMIT = "__SOURCE_BASE_COMMIT__"
 MEMBER_SPECS = __MEMBER_SPECS__
 FUTURE_FIXTURE = json.loads(r"""__FUTURE_FIXTURE__""")
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -19538,6 +19898,23 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 '''
+    # The emitted helper carries the same five identity constants this module
+    # holds. They used to be typed twice, and a source-base advance that
+    # updated only this module would have shipped a helper still asserting the
+    # previous canonical input set. Substituting them removes that divergence
+    # by construction rather than adding a check that the two copies agree.
+    for placeholder, value in (
+        ("__PROFILE_ID__", PROFILE_ID),
+        ("__PROFILE_SHA256__", PROFILE_SHA256),
+        ("__OVERLAY__", OVERLAY),
+        ("__CANONICAL_SNAPSHOT_SHA256__", CANONICAL_SNAPSHOT_SHA256),
+        ("__SOURCE_BASE_COMMIT__", SOURCE_BASE_COMMIT),
+    ):
+        if placeholder not in template:
+            raise FoundationError(
+                f"policy compatibility runtime template lost {placeholder}"
+            )
+        template = template.replace(placeholder, value)
     return (
         template.replace(
             "__MEMBER_SPECS__",
@@ -21853,7 +22230,7 @@ def _shared_asyncapi() -> dict[str, Any]:
     }
 
 
-def _canonical_schema() -> dict[str, Any]:
+def _canonical_schema(record_count: int) -> dict[str, Any]:
     record_properties = {
         "content_sha256": {"pattern": "^[0-9a-f]{64}$", "type": "string"},
         "git_object_id": {"pattern": "^[0-9a-f]{40}$", "type": "string"},
@@ -21872,8 +22249,8 @@ def _canonical_schema() -> dict[str, Any]:
                 "required": ["kind", "path"],
                 "type": "object",
             },
-            "maxItems": 252,
-            "minItems": 252,
+            "maxItems": record_count,
+            "minItems": record_count,
             "type": "array",
             "uniqueItems": True,
         },
@@ -21891,7 +22268,7 @@ def _canonical_schema() -> dict[str, Any]:
                 "type": "object",
             },
             "descriptor_sha256": {"pattern": "^[0-9a-f]{64}$", "type": "string"},
-            "record_count": {"const": 252},
+            "record_count": {"const": record_count},
             "schema_version": {"const": CANONICAL_VERSION},
         },
         "required": ["descriptor", "descriptor_sha256", "record_count", "schema_version"],
@@ -22077,8 +22454,12 @@ def _execute_ctr020_control_plan(
     if source.contract_id != "CTR-020":
         raise FoundationError("CTR020_CONTROL_PLAN_EXECUTOR_WRONG_CONTRACT")
     traceability_sha = _sha256(_read(repo, TRACEABILITY_PATH))
+    # Re-measured here rather than taken from the caller: this step exists to
+    # prove the passed schema bytes are the derivation, so every input to that
+    # derivation is read again from the source base.
+    descriptor, _ = _canonical_snapshot(repo)
     expected_schema_bytes = _pretty(
-        _control_plan_schema(profile_sha, traceability_sha)
+        _control_plan_schema(profile_sha, traceability_sha, len(descriptor["records"]))
     )
     if control_plan_schema_bytes != expected_schema_bytes:
         raise FoundationError("CTR020_CONTROL_PLAN_SCHEMA_SUBSTITUTED")
@@ -22598,14 +22979,25 @@ def _validate_contract_schema_set(
             raise FoundationError("ACTIVE_CONTRACT_SCHEMA_SET_DIGEST_MISMATCH")
 
 
-def _source_lock_schema(profile_sha: str, versions_sha: str, gitlink_sha: str) -> dict[str, Any]:
+def _source_lock_schema(
+    profile_sha: str,
+    versions_sha: str,
+    gitlink_sha: str,
+    canonical_file_count: int,
+    record_count: int,
+    gitlink_count: int,
+) -> dict[str, Any]:
+    # These three cardinalities are DERIVED from the descriptor this run
+    # measured, not typed here. They were three literals that had to be
+    # rewritten by hand on every source-base advance, and a stale one would
+    # have failed as a const mismatch far from its cause.
     properties = {
-        "canonical_file_count": {"const": 134},
-        "canonical_input_record_count": {"const": 252},
+        "canonical_file_count": {"const": canonical_file_count},
+        "canonical_input_record_count": {"const": record_count},
         "canonical_input_set_digest": {"const": CANONICAL_SNAPSHOT_SHA256},
         "canonical_input_set_version": {"const": CANONICAL_VERSION},
         "execution_overlay": {"const": OVERLAY},
-        "gitlink_count": {"const": 115},
+        "gitlink_count": {"const": gitlink_count},
         "gitlink_set_sha256": {"const": gitlink_sha},
         "profile_id": {"const": PROFILE_ID},
         "profile_path": {"const": PROFILE_PATH},
@@ -28301,11 +28693,1777 @@ def _generated_canonical_delta_outputs() -> dict[str, bytes]:
     return outputs
 
 
+# ---------------------------------------------------------------------------
+# SYNTHETIC_FULL_V1 selected-profile instances.
+#
+# Everything below emits a SECOND, separately selected profile. It never
+# rewrites a parent artifact: the SYNTHETIC_E2E_V1 readiness ledger, control
+# plan, schemas, fixtures and refusal oracles above keep saying exactly what
+# they said, and these functions say what the FULL selection says instead.
+# baseline/test-profiles/synthetic-full-v1.yaml fixes the relationship --
+# `select_at: BUILD_AND_DEPLOYMENT`, `runtime_fallback: PROHIBITED` -- so each
+# instance carries ONE profile id, digest and overlay, and a consumer that
+# reaches for the other profile's bytes is refused by a const, not by a
+# convention.
+# ---------------------------------------------------------------------------
+
+FULL_READINESS_PATH = "packages/contracts/readiness/synthetic-full-v1.json"
+FULL_READINESS_SCHEMA_PATH = (
+    "packages/contracts/readiness/contract-readiness/v1/synthetic-full-v1.schema.json"
+)
+FULL_CONTROL_PLAN_PATH = "packages/testkit/control-plans/synthetic-full-v1.json"
+FULL_CONTROL_PLAN_SCHEMA_PATH = (
+    "packages/contracts/evidence/implementation-control-plan/v1/synthetic-full-v1.schema.json"
+)
+FULL_ADMISSION_TRACE_PATH = (
+    "packages/testkit/onboarding/reference-traces/full-contract-admission-v1.json"
+)
+FULL_ADMISSION_TRACE_SCHEMA_PATH = (
+    "packages/testkit/onboarding/reference-traces/full-contract-admission-v1.schema.json"
+)
+FULL_ADMISSION_MEDIA_TYPE = (
+    "application/vnd.bg-open-wallet.full-contract-admission-result.v1+jcs"
+)
+FULL_CONTROL_PLAN_MEDIA_TYPE = (
+    "application/vnd.bg-open-wallet.implementation-control-plan.v1+jcs"
+)
+FULL_ADMISSION_EVIDENCE_SCOPE = (
+    "FULL_PROFILE_SELECTION_ADMISSION_AND_EXECUTED_DOMAIN_CONTRACT_CASES"
+)
+# The canonical applicability sentences docs/evidence/traceability.csv uses to
+# scope an atomic control to one overlay. They are matched as exact prefixes of
+# the `applicability` cell, never as substrings anywhere in the row, because
+# the whole point is that the CSV -- not this file -- decides which controls a
+# FULL plan may carry.
+FULL_ONLY_APPLICABILITY_PREFIX = "SYNTHETIC_FULL_V1 only"
+PARENT_ONLY_APPLICABILITY_MARKER = "FULL synthetic subset admitted separately"
+PARENT_ONLY_APPLICABILITY_PREFIX = "SYNTHETIC_E2E_V1 "
+
+
+def _full_admission_schema(source: ContractSource) -> dict[str, Any]:
+    """The FULL execution-admission lock for one canonical boundary.
+
+    Same shape as the parent admission schema and the same two branches, but
+    every profile const is the FULL selection and the branch is chosen by the
+    row's FULL disposition. That is what makes the parent's own admission
+    fixture -- including its no-route evidence -- inadmissible here: a
+    SYNTHETIC_E2E_V1 fixture fails on profile_id, execution_overlay and
+    profile_sha256 before anything else is looked at.
+    """
+    properties: dict[str, Any] = {
+        "canonical_contract_row_digest_algorithm": {"const": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR"},
+        "canonical_contract_row_sha256": {"const": _sha256(source.raw_row.encode("utf-8"))},
+        "contract_id": {"const": source.contract_id},
+        "execution_overlay": {"const": FULL_OVERLAY},
+        "parent_execution_overlay": {"const": OVERLAY},
+        "production_claim": {"const": False},
+        "profile_id": {"const": FULL_PROFILE_ID},
+        "profile_sha256": {"const": FULL_PROFILE_SHA256},
+        "schema_version": {"const": "1.0.0"},
+    }
+    if source.full_disposition == "READY":
+        properties.update(
+            {
+                "intent": {"enum": ["EXECUTE_CONTRACT", "VALIDATE_PROFILE_BINDING"]},
+                "route_state": {"const": "ACTIVE_SYNTHETIC_ONLY"},
+            }
+        )
+    else:
+        properties.update(
+            {
+                "durable_state_created": {"const": False},
+                "external_call_made": {"const": False},
+                "intent": {"const": "VERIFY_DISABLED_GATE"},
+                "queue_or_retry_created": {"const": False},
+                "route_state": {"const": "ABSENT"},
+            }
+        )
+    return {
+        "$id": f"urn:bgow:contract:{source.contract_id.lower()}:admission:synthetic-full-v1:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "description": (
+            "Strict SYNTHETIC_FULL_V1 execution-admission and immutable profile binding for this "
+            "canonical boundary. It does not redefine incorporated protocol wire formats, does not "
+            "restate the parent overlay's admission, and makes no external conformity claim."
+        ),
+        "properties": properties,
+        "required": sorted(properties),
+        "title": f"{source.contract_id} SYNTHETIC_FULL_V1 execution lock",
+        "type": "object",
+        "x-bgow-accountable-component": source.accountable_component,
+        "x-bgow-canonical-source": f"{INTERFACES_PATH}:{source.line_number}",
+        "x-bgow-execution-disposition": source.full_disposition,
+        "x-bgow-parent-execution-disposition": source.disposition,
+    }
+
+
+def _full_admission_fixture(source: ContractSource) -> dict[str, Any]:
+    fixture: dict[str, Any] = {
+        "canonical_contract_row_digest_algorithm": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR",
+        "canonical_contract_row_sha256": _sha256(source.raw_row.encode("utf-8")),
+        "contract_id": source.contract_id,
+        "execution_overlay": FULL_OVERLAY,
+        "intent": "EXECUTE_CONTRACT" if source.full_disposition == "READY" else "VERIFY_DISABLED_GATE",
+        "parent_execution_overlay": OVERLAY,
+        "production_claim": False,
+        "profile_id": FULL_PROFILE_ID,
+        "profile_sha256": FULL_PROFILE_SHA256,
+        "route_state": "ACTIVE_SYNTHETIC_ONLY" if source.full_disposition == "READY" else "ABSENT",
+        "schema_version": "1.0.0",
+    }
+    if source.full_disposition == "DISABLED_GATE":
+        fixture.update(
+            {
+                "durable_state_created": False,
+                "external_call_made": False,
+                "queue_or_retry_created": False,
+            }
+        )
+    return fixture
+
+
+# The parent overlay's own admission fixture, offered to the FULL schema
+# verbatim. Reusing an E2E result under FULL is the exact failure AC8 names,
+# so it is executed as a case rather than argued about in a comment.
+def _parent_admission_fixture_for_full(source: ContractSource, profile_sha: str) -> dict[str, Any]:
+    return _contract_admission_fixture(source, profile_sha)
+
+
+def _full_admission_mutations(source: ContractSource) -> list[str]:
+    common = [
+        "NONE",
+        "PARENT_PROFILE_EVIDENCE",
+        "PARENT_PROFILE_ID",
+        "PARENT_PROFILE_SHA256",
+        "PARENT_EXECUTION_OVERLAY",
+        "STALE_CANONICAL_ROW_BINDING",
+        "SCHEMA_VERSION_DRIFT",
+        "PRODUCTION_OVERCLAIM",
+        "UNEXPECTED_CLAIM",
+        "WRONG_CONTRACT_ID",
+    ]
+    if source.full_disposition == "READY":
+        # A FULL-admitted boundary must not be admissible with the parent's
+        # no-route shape: that is precisely reusing an E2E no-route result.
+        return common + ["PARENT_NO_ROUTE_SHAPE"]
+    # A boundary FULL still disables must not be invocable, and none of the
+    # three effect surfaces may be asserted.
+    return common + [
+        "DISABLED_CONTRACT_INVOKED",
+        "ENABLE_EXTERNAL_CALL",
+        "ENABLE_DURABLE_STATE",
+        "ENABLE_QUEUE_OR_RETRY",
+    ]
+
+
+def _mutate_full_admission_fixture(
+    fixture: dict[str, Any],
+    mutation: str,
+    source: ContractSource,
+    profile_sha: str,
+) -> dict[str, Any]:
+    changed = deepcopy(fixture)
+    if mutation == "NONE":
+        return changed
+    if mutation == "PARENT_PROFILE_EVIDENCE":
+        return _parent_admission_fixture_for_full(source, profile_sha)
+    if mutation == "PARENT_PROFILE_ID":
+        changed["profile_id"] = PROFILE_ID
+        return changed
+    if mutation == "PARENT_PROFILE_SHA256":
+        changed["profile_sha256"] = profile_sha
+        return changed
+    if mutation == "PARENT_EXECUTION_OVERLAY":
+        changed["execution_overlay"] = OVERLAY
+        return changed
+    if mutation == "STALE_CANONICAL_ROW_BINDING":
+        changed["canonical_contract_row_sha256"] = _sha256(b"stale canonical contract row")
+        return changed
+    if mutation == "SCHEMA_VERSION_DRIFT":
+        changed["schema_version"] = "1.1.0"
+        return changed
+    if mutation == "PRODUCTION_OVERCLAIM":
+        changed["production_claim"] = True
+        return changed
+    if mutation == "UNEXPECTED_CLAIM":
+        changed["conformity_claim"] = "CONFORMANT"
+        return changed
+    if mutation == "WRONG_CONTRACT_ID":
+        number = int(source.contract_id.removeprefix("CTR-"))
+        changed["contract_id"] = f"CTR-{(number % 44) + 1:03d}"
+        return changed
+    if mutation == "PARENT_NO_ROUTE_SHAPE":
+        changed.update(
+            {
+                "durable_state_created": False,
+                "external_call_made": False,
+                "intent": "VERIFY_DISABLED_GATE",
+                "queue_or_retry_created": False,
+                "route_state": "ABSENT",
+            }
+        )
+        return changed
+    if mutation == "DISABLED_CONTRACT_INVOKED":
+        for key in ("durable_state_created", "external_call_made", "queue_or_retry_created"):
+            changed.pop(key, None)
+        changed.update({"intent": "EXECUTE_CONTRACT", "route_state": "ACTIVE_SYNTHETIC_ONLY"})
+        return changed
+    if mutation == "ENABLE_EXTERNAL_CALL":
+        changed["external_call_made"] = True
+        return changed
+    if mutation == "ENABLE_DURABLE_STATE":
+        changed["durable_state_created"] = True
+        return changed
+    if mutation == "ENABLE_QUEUE_OR_RETRY":
+        changed["queue_or_retry_created"] = True
+        return changed
+    raise FoundationError(f"unknown FULL admission mutation: {mutation}")
+
+
+def _execute_full_admission_cases(
+    source: ContractSource,
+    profile_sha: str,
+    schema_path: str,
+    schema_bytes: bytes,
+    profile_binding_bytes: bytes,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Execute the FULL admission oracle for one boundary and record it.
+
+    The positive control comes first and must be ACCEPTed; every other case
+    must be REJECTed. A disagreement raises rather than being written down as
+    an observation, so a schema that stopped refusing something cannot reach
+    the committed trace.
+    """
+    schema = _strict_load_json(schema_bytes, "pretty", f"{source.contract_id} FULL admission schema")
+    _validate_schema_definition(schema)
+    base_fixture = _full_admission_fixture(source)
+    cases: list[dict[str, Any]] = []
+    for mutation in _full_admission_mutations(source):
+        fixture = _mutate_full_admission_fixture(base_fixture, mutation, source, profile_sha)
+        expected = "ACCEPT" if mutation == "NONE" else "REJECT"
+        try:
+            _validate_schema_instance(fixture, schema)
+        except FoundationError:
+            observed = "REJECT"
+        else:
+            observed = "ACCEPT"
+        if observed != expected:
+            raise FoundationError(
+                f"FULL admission oracle mismatch for {source.contract_id}/{mutation}: "
+                f"expected {expected}, observed {observed}"
+            )
+        cases.append(
+            {
+                "case_id": f"{source.contract_id.lower()}-full-{mutation.lower().replace('_', '-')}",
+                "expected_validation": expected,
+                "fixture_sha256": _sha256(_jcs(fixture)),
+                "mutation": mutation,
+                "observed_validation": observed,
+            }
+        )
+    accepted = sum(case["observed_validation"] == "ACCEPT" for case in cases)
+    if accepted != 1:
+        raise FoundationError(
+            f"FULL admission evidence for {source.contract_id} has {accepted} positive controls"
+        )
+    vector = {
+        "base_fixture_sha256": _sha256(_jcs(base_fixture)),
+        "cases": cases,
+        "contract_id": source.contract_id,
+        "execution_disposition": source.full_disposition,
+        "execution_engine": "BGOW_REPOSITORY_JSON_SCHEMA_2020_12_SUBSET_V1",
+        "parent_execution_disposition": source.disposition,
+        "profile_binding_sha256": _sha256(profile_binding_bytes),
+        "schema_path": schema_path,
+        "schema_sha256": _sha256(schema_bytes),
+        "selector": f"contract/{source.contract_id}/full-profile-admission-cases",
+    }
+    result = {
+        "accepted_case_count": accepted,
+        "case_results_sha256": _sha256(_jcs(cases)),
+        "contract_id": source.contract_id,
+        "execution_disposition": source.full_disposition,
+        "executed_case_count": len(cases),
+        "outcome": "PASS",
+        "parent_execution_disposition": source.disposition,
+        "rejection_case_count": len(cases) - accepted,
+        "selector": vector["selector"],
+    }
+    return vector, result
+
+
+def _full_admission_trace_schema(vector_count: int) -> dict[str, Any]:
+    digest = {"pattern": "^[0-9a-f]{64}$", "type": "string"}
+    case_properties = {
+        "case_id": {"pattern": "^ctr-[0-9]{3}-full-[a-z0-9-]+$", "type": "string"},
+        "expected_validation": {"enum": ["ACCEPT", "REJECT"]},
+        "fixture_sha256": digest,
+        "mutation": {"pattern": "^[A-Z][A-Z0-9_]+$", "type": "string"},
+        "observed_validation": {"enum": ["ACCEPT", "REJECT"]},
+    }
+    case = {
+        "additionalProperties": False,
+        "properties": case_properties,
+        "required": sorted(case_properties),
+        "type": "object",
+    }
+    vector_properties = {
+        "base_fixture_sha256": digest,
+        "cases": {"items": case, "minItems": 2, "type": "array", "uniqueItems": True},
+        "contract_id": {"pattern": "^CTR-[0-9]{3}$", "type": "string"},
+        "execution_disposition": {"enum": sorted(CONTRACT_DISPOSITIONS)},
+        "execution_engine": {"const": "BGOW_REPOSITORY_JSON_SCHEMA_2020_12_SUBSET_V1"},
+        "parent_execution_disposition": {"enum": sorted(CONTRACT_DISPOSITIONS)},
+        "profile_binding_sha256": digest,
+        "schema_path": {
+            "pattern": "^packages/(contracts|policy-model)/.+/full-admission\\.schema\\.json$",
+            "type": "string",
+        },
+        "schema_sha256": digest,
+        "selector": {"pattern": "^contract/CTR-[0-9]{3}/full-profile-admission-cases$", "type": "string"},
+    }
+    vector = {
+        "additionalProperties": False,
+        "properties": vector_properties,
+        "required": sorted(vector_properties),
+        "type": "object",
+    }
+    result_properties = {
+        "accepted_case_count": {"const": 1},
+        "case_results_sha256": digest,
+        "contract_id": {"pattern": "^CTR-[0-9]{3}$", "type": "string"},
+        "execution_disposition": {"enum": sorted(CONTRACT_DISPOSITIONS)},
+        "executed_case_count": {"minimum": 2, "type": "integer"},
+        "outcome": {"const": "PASS"},
+        "parent_execution_disposition": {"enum": sorted(CONTRACT_DISPOSITIONS)},
+        "rejection_case_count": {"minimum": 1, "type": "integer"},
+        "selector": {"pattern": "^contract/CTR-[0-9]{3}/full-profile-admission-cases$", "type": "string"},
+    }
+    result = {
+        "additionalProperties": False,
+        "properties": result_properties,
+        "required": sorted(result_properties),
+        "type": "object",
+    }
+    properties = {
+        "canonical_input_set_digest": {"const": CANONICAL_SNAPSHOT_SHA256},
+        "execution_overlay": {"const": FULL_OVERLAY},
+        "parent_execution_overlay": {"const": OVERLAY},
+        "profile_id": {"const": FULL_PROFILE_ID},
+        "profile_sha256": {"const": FULL_PROFILE_SHA256},
+        "results": {
+            "items": result,
+            "maxItems": vector_count,
+            "minItems": vector_count,
+            "type": "array",
+            "uniqueItems": True,
+        },
+        "schema_version": {"const": "1.0.0"},
+        "source_base_commit": {"const": SOURCE_BASE_COMMIT},
+        "test_scope": {
+            "const": "DETERMINISTIC_G1_FULL_PROFILE_SELECTION_ADMISSION_POSITIVE_NEGATIVE"
+        },
+        "vectors": {
+            "items": vector,
+            "maxItems": vector_count,
+            "minItems": vector_count,
+            "type": "array",
+            "uniqueItems": True,
+        },
+    }
+    return {
+        "$id": "urn:bgow:trace:full-contract-admission:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": sorted(properties),
+        "title": "BGOW SYNTHETIC_FULL_V1 executed contract-admission evidence",
+        "type": "object",
+    }
+
+
+def _full_readiness_schema(standard_count: int) -> dict[str, Any]:
+    digest = {"pattern": "^[0-9a-f]{64}$", "type": "string"}
+    contract_properties: dict[str, Any] = {
+        "active_profile_invoked": {"type": "boolean"},
+        "admission_schema_sha256": digest,
+        "admission_schema_uri": {
+            "pattern": "^repo:packages/(contracts|policy-model)/.+/full-admission\\.schema\\.json$",
+            "type": "string",
+        },
+        "artifact_media_type": {"minLength": 1, "type": "string"},
+        "artifact_schema_sha256": digest,
+        "artifact_schema_uri": {"pattern": "^repo:", "type": "string"},
+        "artifact_sha256": digest,
+        "artifact_uri": {"pattern": "^repo:", "type": "string"},
+        "canonical_contract_row_digest_algorithm": {"const": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR"},
+        "canonical_contract_row_sha256": digest,
+        "canonical_input_set_digest": {"const": CANONICAL_SNAPSHOT_SHA256},
+        "compatibility_baseline": {"const": "NONE_INITIAL_VERSION"},
+        "compatibility_evidence_sha256": digest,
+        "compatibility_evidence_uri": {"pattern": "^repo:packages/(contracts|policy-model)/.+/compatibility\\.json$", "type": "string"},
+        "compatibility_result": {"const": "PASS_INITIAL_MAJOR"},
+        "contract_id": {
+            "enum": [f"CTR-{number:03d}" for number in range(1, 45) if number != 20]
+        },
+        "execution_disposition": {"enum": sorted(CONTRACT_DISPOSITIONS)},
+        "execution_profile": {"const": FULL_PROFILE_ID},
+        "execution_profile_sha256": {"const": FULL_PROFILE_SHA256},
+        "owning_component": {"pattern": "^(APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$", "type": "string"},
+        "parent_execution_disposition": {"enum": sorted(CONTRACT_DISPOSITIONS)},
+        "parent_execution_profile": {"const": PROFILE_ID},
+        # TWO independent bodies of evidence, never one standing in for the
+        # other. The admission half proves the boundary admits exactly this
+        # profile selection and refuses the parent's; the domain half is the
+        # executed valid/invalid/downgrade/replay/provider-consumer case set
+        # over the released message, state and coarse-error schemas. A row
+        # whose domain schemas are materialised here points at the FULL case
+        # trace; a row the FULL selection inherits unchanged points at the
+        # parent's executed cases for the same canonical boundary, which is
+        # what "inherit" means and is not the same as having no case evidence.
+        "portable_test_evidence": {
+            "additionalProperties": False,
+            "properties": {
+                "admission_fixture_sha256": digest,
+                "admission_media_type": {"const": FULL_ADMISSION_MEDIA_TYPE},
+                "admission_report_sha256": digest,
+                "admission_result_row_sha256": digest,
+                "admission_selector": {"pattern": "^contract/CTR-[0-9]{3}/full-profile-admission-cases$", "type": "string"},
+                "admission_uri": {
+                    "pattern": (
+                        "^repo:packages/testkit/onboarding/reference-traces/"
+                        "full-contract-admission-v1\\.json#CTR-[0-9]{3}$"
+                    ),
+                    "type": "string",
+                },
+                "admission_vector_sha256": digest,
+                "candidate_outcome": {"const": "PASS"},
+                "domain_case_source": {"enum": ["MATERIALISED_FULL_CONTRACT", "INHERITED_PARENT_CONTRACT"]},
+                "domain_executed_case_count": {"minimum": 1, "type": "integer"},
+                "domain_fixture_sha256": digest,
+                "domain_media_type": {"minLength": 1, "type": "string"},
+                "domain_report_sha256": digest,
+                "domain_result_row_sha256": digest,
+                "domain_selector": {"pattern": "^contract/CTR-[0-9]{3}/", "type": "string"},
+                "domain_uri": {"pattern": "^repo:packages/testkit/onboarding/reference-traces/", "type": "string"},
+                "domain_vector_sha256": digest,
+                "evidence_scope": {"const": FULL_ADMISSION_EVIDENCE_SCOPE},
+                "implementation_evidence_count": {"const": 0},
+                "implementation_execution_count": {"const": 0},
+                "implementation_state": {"const": "NOT_EXECUTED_G1"},
+            },
+            "required": [
+                "admission_fixture_sha256", "admission_media_type", "admission_report_sha256",
+                "admission_result_row_sha256", "admission_selector", "admission_uri",
+                "admission_vector_sha256", "candidate_outcome", "domain_case_source",
+                "domain_executed_case_count", "domain_fixture_sha256", "domain_media_type",
+                "domain_report_sha256", "domain_result_row_sha256", "domain_selector",
+                "domain_uri", "domain_vector_sha256", "evidence_scope",
+                "implementation_evidence_count", "implementation_execution_count",
+                "implementation_state",
+            ],
+            "type": "object",
+        },
+        "required_reviewer_role": {"const": "INDEPENDENT_TECHNICAL_REVIEWER"},
+        "schema_version": {"const": "1.0.0"},
+    }
+    generic_contract = {
+        "additionalProperties": False,
+        "properties": contract_properties,
+        "required": sorted(contract_properties),
+        "type": "object",
+    }
+    ctr020_properties = deepcopy(contract_properties)
+    ctr020_properties.update(
+        {
+            "active_profile_invoked": {"const": True},
+            "artifact_media_type": {"const": FULL_CONTROL_PLAN_MEDIA_TYPE},
+            "artifact_schema_uri": {"const": f"repo:{FULL_CONTROL_PLAN_SCHEMA_PATH}"},
+            "artifact_uri": {"const": f"repo:{FULL_CONTROL_PLAN_PATH}"},
+            "contract_id": {"const": "CTR-020"},
+            "execution_disposition": {"const": "READY"},
+        }
+    )
+    ctr020_contract = {
+        "additionalProperties": False,
+        "properties": ctr020_properties,
+        "required": sorted(ctr020_properties),
+        "type": "object",
+    }
+    standard_properties: dict[str, Any] = {
+        "artifact_checksum": {"pattern": "^(PENDING|sha256:[0-9a-f]{64})$", "type": "string"},
+        "controlled_artifact_status": {"minLength": 1, "type": "string"},
+        "designation": {"minLength": 1, "type": "string"},
+        "impacted_contract_ids": {"items": {"pattern": "^CTR-[0-9]{3}$", "type": "string"}, "minItems": 1, "type": "array", "uniqueItems": True},
+        "implementation_disposition": {"enum": ["LOCKED_PROJECT_PROFILE", "SPEC_FROZEN", "DISABLED_GATE"]},
+        "profile_sha256": {"const": FULL_PROFILE_SHA256},
+        "promotion_disposition": {"enum": ["READY", "PROMOTION_BLOCKED", "NOT_APPLICABLE"]},
+        "reason": {"minLength": 1, "type": "string"},
+        "required_evidence": {"minLength": 1, "type": "string"},
+        "required_reviewer_role": {"const": "INDEPENDENT_TECHNICAL_REVIEWER"},
+        "standard_id": {"minLength": 1, "type": "string"},
+    }
+    standard = {
+        "additionalProperties": False,
+        "properties": standard_properties,
+        "required": sorted(standard_properties),
+        "type": "object",
+    }
+    properties = {
+        "canonical_input_set_digest": {"const": CANONICAL_SNAPSHOT_SHA256},
+        "canonical_input_set_version": {"const": CANONICAL_VERSION},
+        "contract_admission_evidence_uri": {"const": f"repo:{FULL_ADMISSION_TRACE_PATH}"},
+        "contract_admission_evidence_sha256": digest,
+        "contract_case_evidence_uri": {"const": f"repo:{FULL_CONTRACT_CASE_TRACE_PATH}"},
+        "contract_case_evidence_sha256": digest,
+        "parent_contract_case_evidence_uri": {
+            "const": (
+                "repo:packages/testkit/onboarding/reference-traces/"
+                "contract-readiness-candidate-results-v1.json"
+            )
+        },
+        "parent_contract_case_evidence_sha256": digest,
+        "contracts": {
+            "items": {"oneOf": [generic_contract, ctr020_contract]},
+            "maxItems": 44,
+            "minItems": 44,
+            "type": "array",
+            "uniqueItems": True,
+        },
+        "effective_readiness_rule": {
+            "const": (
+                "GENERATED_READY_IS_CANDIDATE_ONLY_EFFECTIVE_READY_REQUIRES_FRESH_INDEPENDENT_"
+                "PASS_ON_THIS_EXACT_CANDIDATE_AND_THE_EVIDENCE_BEARING_DONE_COMMIT"
+            )
+        },
+        "execution_overlay": {"const": FULL_OVERLAY},
+        "external_standard_dispositions": {
+            "items": standard,
+            "maxItems": standard_count,
+            "minItems": standard_count,
+            "type": "array",
+            "uniqueItems": True,
+        },
+        "parent_execution_overlay": {"const": OVERLAY},
+        "parent_profile_id": {"const": PROFILE_ID},
+        "parent_readiness_uri": {"const": "repo:packages/contracts/readiness/synthetic-e2e-v1.json"},
+        "profile_id": {"const": FULL_PROFILE_ID},
+        "profile_path": {"const": FULL_PROFILE_PATH},
+        "profile_selection": {"const": "BUILD_AND_DEPLOYMENT_SELECTED_PROFILE_RUNTIME_FALLBACK_PROHIBITED"},
+        "profile_sha256": {"const": FULL_PROFILE_SHA256},
+        "production_or_conformity_claim": {"const": "PROHIBITED"},
+        "schema_version": {"const": "1.0.0"},
+        "source_base_commit": {"const": SOURCE_BASE_COMMIT},
+    }
+    return {
+        "$id": "urn:bgow:readiness:contract-readiness:synthetic-full-v1:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": sorted(properties),
+        "title": "BGOW SYNTHETIC_FULL_V1 candidate contract-readiness ledger",
+        "type": "object",
+    }
+
+
+def _control_profile_applicability(row: dict[str, str]) -> str:
+    """Classify one canonical control row by the overlay its applicability names.
+
+    docs/evidence/traceability.csv states this per control, so the FULL plan
+    does not need a second hand-maintained audit set and cannot disagree with
+    the register it is derived from. Three exact classes:
+
+    * ``FULL_ONLY`` -- "SYNTHETIC_FULL_V1 only; ...". The control exists
+      because the FULL selection admits the behaviour; under the parent it is
+      future-only and therefore PROMOTION_BLOCKED.
+    * ``PARENT_ONLY`` -- "SYNTHETIC_E2E_V1 <x> no-route control; FULL synthetic
+      subset admitted separately by ...". The assertion this control makes is
+      the PARENT's no-route gate. Under FULL that assertion is false, so the
+      control is superseded rather than restated with a different disposition.
+    * ``INHERITED`` -- neither; the control means the same thing in both.
+    """
+    applicability = row["applicability"]
+    if applicability.startswith(FULL_ONLY_APPLICABILITY_PREFIX):
+        return "FULL_ONLY"
+    if (
+        applicability.startswith(PARENT_ONLY_APPLICABILITY_PREFIX)
+        and PARENT_ONLY_APPLICABILITY_MARKER in applicability
+    ):
+        return "PARENT_ONLY"
+    if FULL_OVERLAY in applicability or PARENT_ONLY_APPLICABILITY_MARKER in applicability:
+        raise FoundationError(
+            f"canonical applicability of {row['control_id']} names a profile split "
+            "in a form this derivation does not recognise"
+        )
+    return "INHERITED"
+
+
+def _canonical_control_applicability(repo: Path) -> dict[str, str]:
+    raw = _read(repo, TRACEABILITY_PATH)
+    result: dict[str, str] = {}
+    for row in csv.DictReader(io.StringIO(raw.decode("utf-8"))):
+        control_id = row.get("control_id", "")
+        if not CONTROL_RE.fullmatch(control_id):
+            continue
+        if control_id in result:
+            raise FoundationError(f"duplicate canonical control row: {control_id}")
+        result[control_id] = _control_profile_applicability(row)
+    return result
+
+
+FULL_CONTROL_DISPOSITION_REASON = {
+    "IMPLEMENT": CONTROL_DISPOSITION_REASON["IMPLEMENT"],
+    "DISABLED_GATE": CONTROL_DISPOSITION_REASON["DISABLED_GATE"],
+    "PROMOTION_BLOCKED": CONTROL_DISPOSITION_REASON["PROMOTION_BLOCKED"],
+}
+FULL_ONLY_CONTROL_DISPOSITION_REASON = (
+    "exact profile audit: admitted only by the selected SYNTHETIC_FULL_V1 profile; "
+    "real actor, authority and profile promotion gates are unchanged"
+)
+
+
+def _full_controls(
+    repo: Path, controls: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Project the canonical control set onto the FULL selection.
+
+    Returns the applicable controls and the parent-only controls this
+    selection supersedes. The superseded rows are RETURNED, not dropped
+    silently: an absent row and a deliberately withdrawn row read the same in
+    a manifest, and only one of them is a decision.
+    """
+    applicability = _canonical_control_applicability(repo)
+    if set(applicability) != {control["control_id"] for control in controls}:
+        raise FoundationError("canonical control applicability set is stale")
+    applicable: list[dict[str, Any]] = []
+    superseded: list[dict[str, Any]] = []
+    for control in controls:
+        control_id = control["control_id"]
+        kind = applicability[control_id]
+        template = CONTROL_ORACLE_REGISTRY[control_id]["template"]
+        if kind == "PARENT_ONLY":
+            if control["disposition"] != "DISABLED_GATE" or template != "AG":
+                raise FoundationError(
+                    f"parent-only control {control_id} is not a parent no-route gate"
+                )
+            superseded.append(
+                {
+                    "canonical_row_sha256": control["canonical_row_sha256"],
+                    "control_id": control_id,
+                    "parent_disposition": control["disposition"],
+                    "reason": (
+                        "the canonical register scopes this no-route assertion to "
+                        "SYNTHETIC_E2E_V1 and admits the FULL synthetic subset separately"
+                    ),
+                    "superseded_by_profile_id": FULL_PROFILE_ID,
+                }
+            )
+            continue
+        row = deepcopy(control)
+        if kind == "FULL_ONLY":
+            if control["disposition"] != "PROMOTION_BLOCKED" or template != "PG":
+                raise FoundationError(
+                    f"FULL-only control {control_id} is not a parent promotion gate"
+                )
+            row["disposition"] = "IMPLEMENT"
+            row["disposition_reason"] = FULL_ONLY_CONTROL_DISPOSITION_REASON
+        row["parent_disposition"] = control["disposition"]
+        row["profile_applicability"] = kind
+        row["expected_evidence"] = {
+            **control["expected_evidence"],
+            "uri_template": (
+                f"urn:bgow:evidence:{FULL_OVERLAY.lower()}:{control_id.lower()}:{{candidate_sha256}}"
+            ),
+        }
+        applicable.append(row)
+    if not superseded:
+        raise FoundationError("FULL selection supersedes no parent no-route control")
+    _assert_full_control_template_closure(applicable)
+    return applicable, superseded
+
+
+def _assert_full_control_template_closure(controls: list[dict[str, Any]]) -> None:
+    """The FULL counterpart of the parent AG/PG closure rules.
+
+    Under the parent overlay every PG-templated control is PROMOTION_BLOCKED,
+    because a promotion-admission gate is exactly what a future-only control
+    proves there. Under FULL the admitted synthetic subset keeps its PG proof
+    template while its disposition becomes IMPLEMENT, so the closure is stated
+    against the canonical FULL-only class rather than relaxed: a PG control may
+    be IMPLEMENT here ONLY when the canonical register scopes it to
+    SYNTHETIC_FULL_V1, and AG stays exactly the disabled set.
+    """
+    disabled = {row["control_id"] for row in controls if row["disposition"] == "DISABLED_GATE"}
+    ag = {
+        row["control_id"]
+        for row in controls
+        if CONTROL_ORACLE_REGISTRY[row["control_id"]]["template"] == "AG"
+    }
+    if disabled != ag:
+        raise FoundationError("FULL DISABLED_GATE controls must be exactly the AG registry")
+    for row in controls:
+        control_id = row["control_id"]
+        template = CONTROL_ORACLE_REGISTRY[control_id]["template"]
+        if row["disposition"] == "PROMOTION_BLOCKED" and template != "PG":
+            raise FoundationError(f"every FULL PROMOTION_BLOCKED control must use PG: {control_id}")
+        if template == "PG" and row["disposition"] != "PROMOTION_BLOCKED":
+            if row["profile_applicability"] != "FULL_ONLY" and control_id != "SRV-029-C05":
+                raise FoundationError(
+                    f"PG control {control_id} is IMPLEMENT under FULL without a canonical "
+                    "SYNTHETIC_FULL_V1-only applicability"
+                )
+
+
+def _full_control_plan_schema(
+    traceability_sha: str, record_count: int, control_count: int, superseded_count: int
+) -> dict[str, Any]:
+    parent_schema = _control_plan_schema(FULL_PROFILE_SHA256, traceability_sha, record_count)
+    control_v1 = deepcopy(parent_schema["properties"]["controls"]["items"])
+    control_v1["properties"]["parent_disposition"] = {"enum": sorted(DISPOSITIONS)}
+    control_v1["properties"]["profile_applicability"] = {"enum": ["FULL_ONLY", "INHERITED"]}
+    control_v1["properties"]["expected_evidence"]["properties"]["uri_template"] = {
+        "pattern": (
+            "^urn:bgow:evidence:synthetic_full_v1:"
+            "(?:wal|srv|inc|gov|dat|sec|sup|ops)-[0-9]{3}-c[0-9]{2}:\\{candidate_sha256\\}$"
+        ),
+        "type": "string",
+    }
+    control_v1["required"] = sorted(control_v1["properties"])
+    superseded_properties = {
+        "canonical_row_sha256": {"pattern": "^[0-9a-f]{64}$", "type": "string"},
+        "control_id": {"pattern": "^(?:WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS)-[0-9]{3}-C[0-9]{2}$", "type": "string"},
+        "parent_disposition": {"const": "DISABLED_GATE"},
+        "reason": {"minLength": 1, "type": "string"},
+        "superseded_by_profile_id": {"const": FULL_PROFILE_ID},
+    }
+    superseded = {
+        "additionalProperties": False,
+        "properties": superseded_properties,
+        "required": sorted(superseded_properties),
+        "type": "object",
+    }
+    properties = {
+        "canonical_input_record_count": {"const": record_count},
+        "canonical_input_set_digest": {"const": CANONICAL_SNAPSHOT_SHA256},
+        "canonical_input_set_version": {"const": CANONICAL_VERSION},
+        "controls": {
+            "items": control_v1,
+            "maxItems": control_count,
+            "minItems": control_count,
+            "type": "array",
+            "uniqueItems": True,
+        },
+        "execution_overlay": {"const": FULL_OVERLAY},
+        "parent_control_plan_uri": {"const": "repo:packages/testkit/control-plans/synthetic-e2e-v1.json"},
+        "parent_execution_overlay": {"const": OVERLAY},
+        "parent_profile_id": {"const": PROFILE_ID},
+        "profile_id": {"const": FULL_PROFILE_ID},
+        "profile_path": {"const": FULL_PROFILE_PATH},
+        "profile_selection": {"const": "BUILD_AND_DEPLOYMENT_SELECTED_PROFILE_RUNTIME_FALLBACK_PROHIBITED"},
+        "profile_sha256": {"const": FULL_PROFILE_SHA256},
+        "schema_version": {"const": "1.0.0"},
+        "source_base_commit": {"const": SOURCE_BASE_COMMIT},
+        "superseded_parent_controls": {
+            "items": superseded,
+            "maxItems": superseded_count,
+            "minItems": superseded_count,
+            "type": "array",
+            "uniqueItems": True,
+        },
+        "traceability_sha256": {"const": traceability_sha},
+    }
+    return {
+        "$id": "urn:bgow:evidence:implementation-control-plan:synthetic-full-v1:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": sorted(properties),
+        "title": "BGOW SYNTHETIC_FULL_V1 implementation control plan",
+        "type": "object",
+    }
+
+
+def validate_full_control_plan_semantics(repo: Path, plan: dict[str, Any]) -> None:
+    """Independent semantic check of a committed FULL control plan."""
+    descriptor, snapshot_digest = _canonical_snapshot(repo)
+    traceability_sha = _sha256(_read(repo, TRACEABILITY_PATH))
+    controls = _traceability_controls(repo, snapshot_digest)
+    applicable, superseded = _full_controls(repo, controls)
+    schema = _full_control_plan_schema(
+        traceability_sha, len(descriptor["records"]), len(applicable), len(superseded)
+    )
+    _validate_schema_definition(schema)
+    _validate_schema_instance(plan, schema)
+    if plan["profile_id"] != FULL_PROFILE_ID or plan["execution_overlay"] != FULL_OVERLAY:
+        raise FoundationError("FULL control plan does not select the FULL profile")
+    if plan["canonical_input_set_digest"] != snapshot_digest:
+        raise FoundationError("FULL control plan is not bound to the canonical input set")
+    expected_ids = [row["control_id"] for row in applicable]
+    observed_ids = [row["control_id"] for row in plan["controls"]]
+    if observed_ids != expected_ids:
+        raise FoundationError("FULL control plan control set is incomplete, reordered or stale")
+    if [row["control_id"] for row in plan["superseded_parent_controls"]] != [
+        row["control_id"] for row in superseded
+    ]:
+        raise FoundationError("FULL control plan superseded set is incomplete or stale")
+    if set(observed_ids) & {row["control_id"] for row in superseded}:
+        raise FoundationError("FULL control plan carries a superseded parent control")
+    for row in plan["controls"]:
+        _validate_control_oracle_definition(row, {})
+    _assert_full_control_template_closure(plan["controls"])
+
+
+# --- Materialised SYNTHETIC_FULL_V1 domain contracts ------------------------
+#
+# Only the boundaries the FULL selection routes and the parent overlay does not
+# get one of these. For every other row the two profiles share one canonical
+# domain vocabulary, and the parent material above IS the FULL material; there
+# is nothing to fork and forking it would create two sources of truth for one
+# canonical row.
+#
+# This builder is deliberately separate from the parent contract material
+# rather than a re-parameterisation of it. The parent path emits bytes that a
+# passing gate, six other consumers and an adapter fixture set already depend
+# on; threading a profile through it to reach six rows would put all 44 at
+# risk of a byte change for no canonical reason.
+
+FULL_MATERIAL_SUBDIR = "full"
+FULL_CONTRACT_CASE_TRACE_PATH = (
+    "packages/testkit/onboarding/reference-traces/full-contract-case-results-v1.json"
+)
+FULL_CONTRACT_CASE_TRACE_SCHEMA_PATH = (
+    "packages/testkit/onboarding/reference-traces/full-contract-case-results-v1.schema.json"
+)
+FULL_DOMAIN_MEDIA_TYPE = (
+    "application/vnd.bg-open-wallet.full-contract-case-result.v1+jcs"
+)
+# CAP-PKG-CONTRACTS-005 names the fixture classes a G1 contract verification
+# run must exercise against the released schema: valid, invalid, downgrade,
+# replay and consumer/provider. Each is one executed case below, over one of
+# the three released schemas, with the verdict AND the layer that must produce
+# it declared before execution.
+#
+# The layer matters more than the count. A "replay" case that a closed schema
+# rejects for a type error has not exercised replay at all, so every case whose
+# declared layer is SEMANTIC is additionally required to be ACCEPTED by the
+# schema first: if the schema starts refusing it, the case stops proving what
+# its name says and generation fails rather than recording a green row.
+#
+# (case_class, target_schema, expected_validation, expected_rejection_layer, semantic_rule_id)
+FULL_CONTRACT_CASE_CLASSES: tuple[tuple[str, str, str, str, str], ...] = (
+    ("VALID_PROVIDER", "WIRE", "ACCEPT", "NONE", "NONE"),
+    ("VALID_CONSUMER_ROUND_TRIP", "WIRE", "ACCEPT", "NONE", "NONE"),
+    ("INVALID_UNKNOWN_FIELD", "WIRE", "REJECT", "SCHEMA", "NONE"),
+    ("INVALID_MISSING_REQUIRED_FIELD", "WIRE", "REJECT", "SCHEMA", "NONE"),
+    ("INVALID_FIELD_TYPE", "WIRE", "REJECT", "SCHEMA", "NONE"),
+    ("DOWNGRADE_PARENT_OVERLAY", "WIRE", "REJECT", "SCHEMA", "NONE"),
+    ("DOWNGRADE_SCHEMA_VERSION", "WIRE", "REJECT", "SCHEMA", "NONE"),
+    ("DOWNGRADE_DISABLED_PROTOCOL", "WIRE", "REJECT", "SCHEMA", "NONE"),
+    ("REPLAY_STALE_CANONICAL_ROW_BINDING", "WIRE", "REJECT", "SCHEMA", "NONE"),
+    ("REPLAY_DUPLICATE_MESSAGE_SEQUENCE", "WIRE", "REJECT", "SEMANTIC", "FULL.WIRE.SEQUENCE_IS_AN_EXACT_PERMUTATION"),
+    ("REPLAY_REORDERED_MESSAGE_SEQUENCE", "WIRE", "REJECT", "SEMANTIC", "FULL.WIRE.SEQUENCE_IS_AN_EXACT_PERMUTATION"),
+    ("PRODUCTION_OVERCLAIM", "WIRE", "REJECT", "SCHEMA", "NONE"),
+    ("STATE_VALID_ADMITTED_TRANSITION", "STATE", "ACCEPT", "NONE", "NONE"),
+    ("STATE_INADMISSIBLE_TRANSITION", "STATE", "REJECT", "SEMANTIC", "FULL.STATE.TRANSITION_IS_ADMITTED"),
+    ("STATE_SELF_TRANSITION", "STATE", "REJECT", "SEMANTIC", "FULL.STATE.TRANSITION_IS_ADMITTED"),
+    ("STATE_UNKNOWN_STATE", "STATE", "REJECT", "SCHEMA", "NONE"),
+    ("ERROR_VALID_COARSE_REFUSAL", "ERROR", "ACCEPT", "NONE", "NONE"),
+    ("ERROR_UNKNOWN_CODE", "ERROR", "REJECT", "SCHEMA", "NONE"),
+    ("ERROR_PARTIAL_SUCCESS", "ERROR", "REJECT", "SCHEMA", "NONE"),
+)
+FULL_CONTRACT_SEMANTIC_RULE_IDS = frozenset(
+    {
+        "FULL.WIRE.MESSAGE_SET_IS_EXACT",
+        "FULL.WIRE.MESSAGE_NAME_BINDS_ITS_KEY",
+        "FULL.WIRE.OPERATION_BINDS_ITS_MESSAGE",
+        "FULL.WIRE.SEQUENCE_IS_AN_EXACT_PERMUTATION",
+        "FULL.WIRE.PROFILE_SELECTION_IS_EXACT",
+        "FULL.STATE.MACHINE_SET_IS_EXACT",
+        "FULL.STATE.TRANSITION_IS_ADMITTED",
+        "FULL.ERROR.CODE_SET_IS_CLOSED",
+    }
+)
+
+
+def _full_message_schema(
+    source: ContractSource, branch: dict[str, Any], message: dict[str, Any]
+) -> dict[str, Any]:
+    properties: dict[str, Any] = {
+        "canonical_contract_row_sha256": {"const": _sha256(source.raw_row.encode("utf-8"))},
+        "contract_id": {"const": source.contract_id},
+        "execution_overlay": {"const": FULL_OVERLAY},
+        "message_name": {"const": message["name"]},
+        "message_sequence": {"minimum": 1, "type": "integer"},
+        "operation": {"const": message["operation"]},
+        "production_claim": {"const": False},
+        "profile_id": {"const": FULL_PROFILE_ID},
+        "profile_sha256": {"const": FULL_PROFILE_SHA256},
+        "protocol": {"const": branch["protocol"]},
+        "schema_version": {"const": "1.0.0"},
+    }
+    for name, kind in message["fields"]:
+        if name in properties:
+            raise FoundationError(
+                f"FULL message field collides with an envelope field: "
+                f"{source.contract_id}/{message['name']}/{name}"
+            )
+        properties[name] = _field_schema(kind)
+    return {
+        "additionalProperties": False,
+        "properties": properties,
+        "required": sorted(properties),
+        "type": "object",
+    }
+
+
+def _full_wire_schema(source: ContractSource, branch: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "$id": f"urn:bgow:contract:{source.contract_id.lower()}:wire:synthetic-full-v1:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "description": (
+            "Versioned SYNTHETIC_FULL_V1 request/response contract for this canonical boundary. "
+            "Every admitted message is one closed object; there is no open extension point and no "
+            "external conformity claim."
+        ),
+        "properties": {
+            message["name"]: _full_message_schema(source, branch, message)
+            for message in branch["messages"]
+        },
+        "required": sorted(message["name"] for message in branch["messages"]),
+        "title": f"{source.contract_id} SYNTHETIC_FULL_V1 wire contract",
+        "type": "object",
+        "x-bgow-accountable-component": source.accountable_component,
+        "x-bgow-canonical-source": f"{INTERFACES_PATH}:{source.line_number}",
+        "x-bgow-domain": branch["domain"],
+    }
+
+
+def _full_state_schema(source: ContractSource, branch: dict[str, Any]) -> dict[str, Any]:
+    machines: dict[str, Any] = {}
+    for machine in branch["state_machines"]:
+        properties = {
+            "current_state": {"enum": sorted(machine["states"])},
+            "machine": {"const": machine["name"]},
+            "previous_state": {"enum": sorted(set(machine["states"]) | {"NONE_INITIAL"})},
+            "transition_admitted": {"const": True},
+        }
+        machines[machine["name"]] = {
+            "additionalProperties": False,
+            "properties": properties,
+            "required": sorted(properties),
+            "type": "object",
+        }
+    properties = {
+        "contract_id": {"const": source.contract_id},
+        "execution_overlay": {"const": FULL_OVERLAY},
+        "machines": {
+            "additionalProperties": False,
+            "properties": machines,
+            "required": sorted(machines),
+            "type": "object",
+        },
+        "profile_id": {"const": FULL_PROFILE_ID},
+        "profile_sha256": {"const": FULL_PROFILE_SHA256},
+        "schema_version": {"const": "1.0.0"},
+    }
+    return {
+        "$id": f"urn:bgow:contract:{source.contract_id.lower()}:state:synthetic-full-v1:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": sorted(properties),
+        "title": f"{source.contract_id} SYNTHETIC_FULL_V1 state contract",
+        "type": "object",
+        # Informational only. The rule this publishes is ENFORCED by
+        # _validate_full_contract_semantics's FULL.STATE.TRANSITION_IS_ADMITTED
+        # rule, which the STATE_INADMISSIBLE_TRANSITION and
+        # STATE_SELF_TRANSITION cases drive with instances this schema has
+        # already accepted; a closed schema cannot express a relation between
+        # previous_state and current_state, so an annotation alone would be a
+        # claim rather than a check.
+        "x-bgow-admitted-transitions": [
+            {"from": left, "machine": machine["name"], "to": right}
+            for machine in branch["state_machines"]
+            for left, right in machine["transitions"]
+        ],
+    }
+
+
+def _full_error_schema(source: ContractSource, branch: dict[str, Any]) -> dict[str, Any]:
+    properties = {
+        "code": {"enum": sorted(branch["errors"])},
+        "contract_id": {"const": source.contract_id},
+        "durable_state_created": {"const": False},
+        "execution_overlay": {"const": FULL_OVERLAY},
+        "partial_success": {"const": False},
+        "profile_id": {"const": FULL_PROFILE_ID},
+        "profile_sha256": {"const": FULL_PROFILE_SHA256},
+        "retryable": {"type": "boolean"},
+        "schema_version": {"const": "1.0.0"},
+    }
+    return {
+        "$id": f"urn:bgow:contract:{source.contract_id.lower()}:error:synthetic-full-v1:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "description": (
+            "Coarse SYNTHETIC_FULL_V1 failure contract. The code set is closed, no partial success "
+            "is representable, and a refusal never carries a payload or a durable-state claim."
+        ),
+        "properties": properties,
+        "required": sorted(properties),
+        "title": f"{source.contract_id} SYNTHETIC_FULL_V1 coarse-error contract",
+        "type": "object",
+    }
+
+
+def _full_message_fixture(
+    source: ContractSource, branch: dict[str, Any], message: dict[str, Any], sequence: int
+) -> dict[str, Any]:
+    fixture: dict[str, Any] = {
+        "canonical_contract_row_sha256": _sha256(source.raw_row.encode("utf-8")),
+        "contract_id": source.contract_id,
+        "execution_overlay": FULL_OVERLAY,
+        "message_name": message["name"],
+        "message_sequence": sequence,
+        "operation": message["operation"],
+        "production_claim": False,
+        "profile_id": FULL_PROFILE_ID,
+        "profile_sha256": FULL_PROFILE_SHA256,
+        "protocol": branch["protocol"],
+        "schema_version": "1.0.0",
+    }
+    for name, kind in message["fields"]:
+        fixture[name] = _field_example(source.contract_id, name, kind)
+    return fixture
+
+
+def _full_wire_fixture(source: ContractSource, branch: dict[str, Any]) -> dict[str, Any]:
+    return {
+        message["name"]: _full_message_fixture(source, branch, message, index)
+        for index, message in enumerate(branch["messages"], 1)
+    }
+
+
+def _full_state_fixture(source: ContractSource, branch: dict[str, Any]) -> dict[str, Any]:
+    machines: dict[str, Any] = {}
+    for machine in branch["state_machines"]:
+        first, second = machine["transitions"][0]
+        machines[machine["name"]] = {
+            "current_state": second,
+            "machine": machine["name"],
+            "previous_state": first,
+            "transition_admitted": True,
+        }
+    return {
+        "contract_id": source.contract_id,
+        "execution_overlay": FULL_OVERLAY,
+        "machines": machines,
+        "profile_id": FULL_PROFILE_ID,
+        "profile_sha256": FULL_PROFILE_SHA256,
+        "schema_version": "1.0.0",
+    }
+
+
+def _full_error_fixture(source: ContractSource, branch: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "code": sorted(branch["errors"])[0],
+        "contract_id": source.contract_id,
+        "durable_state_created": False,
+        "execution_overlay": FULL_OVERLAY,
+        "partial_success": False,
+        "profile_id": FULL_PROFILE_ID,
+        "profile_sha256": FULL_PROFILE_SHA256,
+        "retryable": False,
+        "schema_version": "1.0.0",
+    }
+
+
+class FullContractSemanticError(FoundationError):
+    """A FULL contract instance is schema-valid but semantically inadmissible."""
+
+    def __init__(self, rule_id: str, detail: str) -> None:
+        if rule_id not in FULL_CONTRACT_SEMANTIC_RULE_IDS:
+            raise FoundationError(f"unknown FULL contract semantic rule: {rule_id}")
+        super().__init__(f"{rule_id}:{detail}")
+        self.rule_id = rule_id
+
+
+def _full_state_entry_states(machine: dict[str, Any]) -> set[str]:
+    """States a machine may be observed in with no predecessor."""
+    return {left for left, _ in machine["transitions"]} - {
+        right for _, right in machine["transitions"]
+    }
+
+
+def _validate_full_contract_semantics(
+    source: ContractSource, branch: dict[str, Any], target: str, value: Any
+) -> None:
+    """Execute the FULL contract rules a closed schema cannot express.
+
+    A JSON Schema can pin every field of every message and still admit a
+    replayed message identity, a reordered exchange or a transition the
+    canonical state machine never allows: those are relations BETWEEN members,
+    and the schema validates members. This function is where those rules are
+    enforced, and the case set above drives it with instances the schema has
+    already accepted.
+    """
+    if target == "WIRE":
+        expected_names = [message["name"] for message in branch["messages"]]
+        if sorted(value) != sorted(expected_names):
+            raise FullContractSemanticError(
+                "FULL.WIRE.MESSAGE_SET_IS_EXACT",
+                f"{source.contract_id}:{sorted(value)}",
+            )
+        operations = {message["name"]: message["operation"] for message in branch["messages"]}
+        sequences: list[int] = []
+        for name, message in value.items():
+            if message["message_name"] != name:
+                raise FullContractSemanticError(
+                    "FULL.WIRE.MESSAGE_NAME_BINDS_ITS_KEY", f"{source.contract_id}:{name}"
+                )
+            if message["operation"] != operations[name]:
+                raise FullContractSemanticError(
+                    "FULL.WIRE.OPERATION_BINDS_ITS_MESSAGE", f"{source.contract_id}:{name}"
+                )
+            if (
+                message["contract_id"] != source.contract_id
+                or message["execution_overlay"] != FULL_OVERLAY
+                or message["profile_id"] != FULL_PROFILE_ID
+                or message["profile_sha256"] != FULL_PROFILE_SHA256
+                or message["protocol"] != branch["protocol"]
+                or message["production_claim"] is not False
+            ):
+                raise FullContractSemanticError(
+                    "FULL.WIRE.PROFILE_SELECTION_IS_EXACT", f"{source.contract_id}:{name}"
+                )
+            sequences.append(message["message_sequence"])
+        # One exchange, each message once, in the canonical order. A repeated
+        # sequence is a replayed message identity and a shifted or gapped one
+        # is a reordered exchange; both are schema-valid integers.
+        if sorted(sequences) != list(range(1, len(expected_names) + 1)):
+            raise FullContractSemanticError(
+                "FULL.WIRE.SEQUENCE_IS_AN_EXACT_PERMUTATION",
+                f"{source.contract_id}:{sorted(sequences)}",
+            )
+        return
+    if target == "STATE":
+        machines = {machine["name"]: machine for machine in branch["state_machines"]}
+        if sorted(value["machines"]) != sorted(machines):
+            raise FullContractSemanticError(
+                "FULL.STATE.MACHINE_SET_IS_EXACT",
+                f"{source.contract_id}:{sorted(value['machines'])}",
+            )
+        for name, observed in value["machines"].items():
+            machine = machines[name]
+            admitted = {tuple(pair) for pair in machine["transitions"]}
+            previous = observed["previous_state"]
+            current = observed["current_state"]
+            if previous == "NONE_INITIAL":
+                if current not in _full_state_entry_states(machine):
+                    raise FullContractSemanticError(
+                        "FULL.STATE.TRANSITION_IS_ADMITTED",
+                        f"{source.contract_id}:{name}:NONE_INITIAL->{current}",
+                    )
+                continue
+            if (previous, current) not in admitted:
+                raise FullContractSemanticError(
+                    "FULL.STATE.TRANSITION_IS_ADMITTED",
+                    f"{source.contract_id}:{name}:{previous}->{current}",
+                )
+        return
+    if target == "ERROR":
+        if value["code"] not in set(branch["errors"]):
+            raise FullContractSemanticError(
+                "FULL.ERROR.CODE_SET_IS_CLOSED", f"{source.contract_id}:{value['code']}"
+            )
+        return
+    raise FoundationError(f"unknown FULL contract validation target: {target}")
+
+
+def _full_inadmissible_transition(machine: dict[str, Any]) -> tuple[str, str]:
+    """A pair of KNOWN states the canonical machine never admits."""
+    admitted = {tuple(pair) for pair in machine["transitions"]}
+    for previous in machine["states"]:
+        for current in machine["states"]:
+            if previous != current and (previous, current) not in admitted:
+                return previous, current
+    raise FoundationError(
+        f"state machine {machine['name']} admits every ordered pair, so no "
+        "inadmissible transition can be exercised"
+    )
+
+
+def _mutate_full_contract_fixture(
+    fixtures: dict[str, Any],
+    case_class: str,
+    source: ContractSource,
+    branch: dict[str, Any],
+    profile_sha: str,
+) -> Any:
+    """Return the instance one case class submits, for its target schema."""
+    wire = deepcopy(fixtures["WIRE"])
+    state = deepcopy(fixtures["STATE"])
+    error = deepcopy(fixtures["ERROR"])
+    first = branch["messages"][0]["name"]
+    last = branch["messages"][-1]["name"]
+    if case_class == "VALID_PROVIDER":
+        return wire
+    if case_class == "VALID_CONSUMER_ROUND_TRIP":
+        # The consumer half of the same released contract: the provider's
+        # published canonical bytes, parsed back with the strict reader and
+        # revalidated. If producer and consumer views ever diverge this is the
+        # case that fails.
+        return _strict_load_json(
+            _jcs(fixtures["WIRE"]), "jcs", f"{source.contract_id} FULL consumer read"
+        )
+    if case_class == "INVALID_UNKNOWN_FIELD":
+        wire[first]["unreviewed_extension"] = "present"
+        return wire
+    if case_class == "INVALID_MISSING_REQUIRED_FIELD":
+        wire[first].pop(sorted(name for name, _ in branch["messages"][0]["fields"])[0])
+        return wire
+    if case_class == "INVALID_FIELD_TYPE":
+        wire[first]["message_sequence"] = "1"
+        return wire
+    if case_class == "DOWNGRADE_PARENT_OVERLAY":
+        wire[first]["execution_overlay"] = OVERLAY
+        wire[first]["profile_id"] = PROFILE_ID
+        wire[first]["profile_sha256"] = profile_sha
+        return wire
+    if case_class == "DOWNGRADE_SCHEMA_VERSION":
+        wire[first]["schema_version"] = "0.9.0"
+        return wire
+    if case_class == "DOWNGRADE_DISABLED_PROTOCOL":
+        wire[first]["protocol"] = "synthetic-disabled-gate-v1"
+        return wire
+    if case_class == "REPLAY_STALE_CANONICAL_ROW_BINDING":
+        wire[first]["canonical_contract_row_sha256"] = _sha256(b"stale canonical contract row")
+        return wire
+    if case_class == "REPLAY_DUPLICATE_MESSAGE_SEQUENCE":
+        # Every field stays exactly what the schema requires; only the last
+        # message's position in the exchange is replayed onto the first's.
+        wire[last]["message_sequence"] = wire[first]["message_sequence"]
+        return wire
+    if case_class == "REPLAY_REORDERED_MESSAGE_SEQUENCE":
+        offset = len(branch["messages"])
+        for name in wire:
+            wire[name]["message_sequence"] = wire[name]["message_sequence"] + offset
+        return wire
+    if case_class == "PRODUCTION_OVERCLAIM":
+        wire[first]["production_claim"] = True
+        return wire
+    if case_class == "STATE_VALID_ADMITTED_TRANSITION":
+        return state
+    if case_class == "STATE_INADMISSIBLE_TRANSITION":
+        machine = branch["state_machines"][0]
+        previous, current = _full_inadmissible_transition(machine)
+        state["machines"][machine["name"]]["previous_state"] = previous
+        state["machines"][machine["name"]]["current_state"] = current
+        return state
+    if case_class == "STATE_SELF_TRANSITION":
+        machine = branch["state_machines"][0]
+        observed = state["machines"][machine["name"]]
+        observed["previous_state"] = observed["current_state"]
+        return state
+    if case_class == "STATE_UNKNOWN_STATE":
+        machine = branch["state_machines"][0]
+        state["machines"][machine["name"]]["current_state"] = "UNDECLARED_STATE"
+        return state
+    if case_class == "ERROR_VALID_COARSE_REFUSAL":
+        return error
+    if case_class == "ERROR_UNKNOWN_CODE":
+        error["code"] = "UNDECLARED_ERROR_CODE"
+        return error
+    if case_class == "ERROR_PARTIAL_SUCCESS":
+        error["partial_success"] = True
+        return error
+    raise FoundationError(f"unknown FULL contract case class: {case_class}")
+
+
+def _execute_full_contract_cases(
+    source: ContractSource,
+    branch: dict[str, Any],
+    profile_sha: str,
+    schema_paths: dict[str, str],
+    schemas: dict[str, dict[str, Any]],
+    fixtures: dict[str, Any],
+) -> list[dict[str, Any]]:
+    cases: list[dict[str, Any]] = []
+    for case_class, target, expected, expected_layer, rule_id in FULL_CONTRACT_CASE_CLASSES:
+        instance = _mutate_full_contract_fixture(
+            fixtures, case_class, source, branch, profile_sha
+        )
+        observed_layer = "NONE"
+        observed_rule = "NONE"
+        try:
+            _validate_schema_instance(instance, schemas[target])
+        except FoundationError:
+            observed_layer = "SCHEMA"
+        else:
+            try:
+                _validate_full_contract_semantics(source, branch, target, instance)
+            except FullContractSemanticError as semantic:
+                observed_layer = "SEMANTIC"
+                observed_rule = semantic.rule_id
+        observed = "ACCEPT" if observed_layer == "NONE" else "REJECT"
+        if observed != expected or observed_layer != expected_layer or observed_rule != rule_id:
+            raise FoundationError(
+                f"FULL contract oracle mismatch for {source.contract_id}/{case_class}: "
+                f"expected {expected}/{expected_layer}/{rule_id}, "
+                f"observed {observed}/{observed_layer}/{observed_rule}"
+            )
+        cases.append(
+            {
+                "case_class": case_class,
+                "case_id": f"{source.contract_id.lower()}-full-{case_class.lower().replace('_', '-')}",
+                "expected_rejection_layer": expected_layer,
+                "expected_validation": expected,
+                # The published bytes, not only their digest: a consumer that
+                # only receives a hash cannot replay the case, and a fixture
+                # nobody can replay is a claim rather than a fixture.
+                "fixture_jcs": _jcs(instance).decode("utf-8"),
+                "fixture_sha256": _sha256(_jcs(instance)),
+                "observed_rejection_layer": observed_layer,
+                "observed_validation": observed,
+                "semantic_rule_id": rule_id,
+                "target_schema": target,
+                "target_schema_path": schema_paths[target],
+            }
+        )
+    return cases
+
+
+def _full_contract_material(
+    source: ContractSource, profile_sha: str, snapshot_digest: str
+) -> dict[str, Any]:
+    """Build and execute the materialised FULL contract for one boundary."""
+    branch = _contract_spec(source)["full"]
+    if branch is None:
+        raise FoundationError(
+            f"no materialised FULL vocabulary for {source.contract_id}"
+        )
+    if source.full_disposition != "READY":
+        raise FoundationError(
+            f"FULL material requested for a non-admitted boundary: {source.contract_id}"
+        )
+    base = f"{_contract_artifact_dir(source)}/{FULL_MATERIAL_SUBDIR}"
+    paths = {
+        "compatibility_evidence": f"{base}/compatibility.json",
+        "error_schema": f"{base}/error.schema.json",
+        "fixture_bundle": f"{base}/contract-fixtures.json",
+        "model": f"{base}/contract-model.json",
+        "profile": f"{base}/contract-profile.json",
+        "state_schema": f"{base}/state.schema.json",
+        "valid_example": f"{base}/valid-example.json",
+        "wire_schema": f"{base}/contract.schema.json",
+    }
+    wire_schema = _full_wire_schema(source, branch)
+    state_schema = _full_state_schema(source, branch)
+    error_schema = _full_error_schema(source, branch)
+    for schema in (wire_schema, state_schema, error_schema):
+        _validate_schema_definition(schema)
+    files: dict[str, bytes] = {
+        paths["error_schema"]: _pretty(error_schema),
+        paths["state_schema"]: _pretty(state_schema),
+        paths["wire_schema"]: _pretty(wire_schema),
+    }
+    fixtures = {
+        "ERROR": _full_error_fixture(source, branch),
+        "STATE": _full_state_fixture(source, branch),
+        "WIRE": _full_wire_fixture(source, branch),
+    }
+    schemas = {"ERROR": error_schema, "STATE": state_schema, "WIRE": wire_schema}
+    schema_paths = {
+        "ERROR": paths["error_schema"],
+        "STATE": paths["state_schema"],
+        "WIRE": paths["wire_schema"],
+    }
+    # Positive controls first, through BOTH layers. Without them a red result
+    # from the negatives below would prove nothing about either layer.
+    for target, instance in fixtures.items():
+        _validate_schema_instance(instance, schemas[target])
+        _validate_full_contract_semantics(source, branch, target, instance)
+    files[paths["valid_example"]] = _jcs(fixtures["WIRE"])
+
+    cases = _execute_full_contract_cases(
+        source, branch, profile_sha, schema_paths, schemas, fixtures
+    )
+    fixture_bundle = {
+        "canonical_input_set_digest": snapshot_digest,
+        "cases": cases,
+        "contract_id": source.contract_id,
+        "error_example": fixtures["ERROR"],
+        "error_schema_sha256": _sha256(files[paths["error_schema"]]),
+        "execution_overlay": FULL_OVERLAY,
+        "profile_id": FULL_PROFILE_ID,
+        "profile_sha256": FULL_PROFILE_SHA256,
+        "schema_version": "1.0.0",
+        "semantic_rule_ids": sorted(FULL_CONTRACT_SEMANTIC_RULE_IDS),
+        "source_base_commit": SOURCE_BASE_COMMIT,
+        "state_example": fixtures["STATE"],
+        "state_schema_sha256": _sha256(files[paths["state_schema"]]),
+        "wire_example_sha256": _sha256(_jcs(fixtures["WIRE"])),
+        "wire_schema_sha256": _sha256(files[paths["wire_schema"]]),
+    }
+    files[paths["fixture_bundle"]] = _jcs(fixture_bundle)
+
+    model = {
+        "canonical_input_set_digest": snapshot_digest,
+        "canonical_source": {"line": str(source.line_number), "path": INTERFACES_PATH},
+        "contract_id": source.contract_id,
+        "domain": branch["domain"],
+        "errors": sorted(branch["errors"]),
+        "execution_overlay": FULL_OVERLAY,
+        "invariants": sorted(branch["invariants"]),
+        "messages": [
+            {
+                "fields": [
+                    {"kind": kind, "name": name} for name, kind in message["fields"]
+                ],
+                "name": message["name"],
+                "operation": message["operation"],
+            }
+            for message in branch["messages"]
+        ],
+        "profile_id": FULL_PROFILE_ID,
+        "profile_sha256": FULL_PROFILE_SHA256,
+        "protocol": branch["protocol"],
+        "schema_version": "1.0.0",
+        "state_machines": [
+            {
+                "name": machine["name"],
+                "states": sorted(machine["states"]),
+                "transitions": [
+                    {"from": left, "to": right} for left, right in machine["transitions"]
+                ],
+            }
+            for machine in branch["state_machines"]
+        ],
+    }
+    files[paths["model"]] = _jcs(model)
+
+    compatibility = {
+        "baseline_version": "NONE_INITIAL_VERSION",
+        "classification": "INITIAL_MAJOR",
+        "contract_id": source.contract_id,
+        "executed_case_count": len(cases),
+        "execution_overlay": FULL_OVERLAY,
+        "generation_round_trip": "PASS",
+        "parent_execution_disposition": source.disposition,
+        "parent_execution_overlay": OVERLAY,
+        "profile_id": FULL_PROFILE_ID,
+        "profile_sha256": FULL_PROFILE_SHA256,
+        "rejected_case_count": sum(case["observed_validation"] == "REJECT" for case in cases),
+        "result": "PASS_INITIAL_MAJOR",
+        "schema_version": "1.0.0",
+        "source_artifacts": {
+            "contract_fixtures_sha256": _sha256(files[paths["fixture_bundle"]]),
+            "contract_model_sha256": _sha256(files[paths["model"]]),
+            "contract_schema_sha256": _sha256(files[paths["wire_schema"]]),
+            "error_schema_sha256": _sha256(files[paths["error_schema"]]),
+            "state_schema_sha256": _sha256(files[paths["state_schema"]]),
+            "valid_example_sha256": _sha256(files[paths["valid_example"]]),
+        },
+    }
+    files[paths["compatibility_evidence"]] = _jcs(compatibility)
+
+    artifacts = {
+        key: {
+            "media_type": (
+                "application/schema+json"
+                if paths[key].endswith(".schema.json")
+                else f"application/vnd.bg-open-wallet.full-{key.replace('_', '-')}.v1+jcs"
+            ),
+            "path": paths[key],
+            "sha256": _sha256(files[paths[key]]),
+        }
+        for key in (
+            "compatibility_evidence", "error_schema", "fixture_bundle", "model",
+            "state_schema", "valid_example", "wire_schema",
+        )
+    }
+    profile = {
+        "accountable_component": source.accountable_component,
+        "active_profile_invoked": True,
+        "artifacts": artifacts,
+        "canonical_contract_row_digest_algorithm": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR",
+        "canonical_contract_row_sha256": _sha256(source.raw_row.encode("utf-8")),
+        "canonical_contract_status": source.canonical_status,
+        "canonical_input_set_digest": snapshot_digest,
+        "canonical_input_set_version": CANONICAL_VERSION,
+        "canonical_source": {"line": str(source.line_number), "path": INTERFACES_PATH},
+        "compatibility": {
+            "evidence_sha256": artifacts["compatibility_evidence"]["sha256"],
+            "executed_case_count": len(cases),
+            "generation_round_trip": "PASS",
+            "result": "PASS_INITIAL_MAJOR",
+        },
+        "contract_id": source.contract_id,
+        "domain": branch["domain"],
+        "execution_disposition": source.full_disposition,
+        "execution_overlay": FULL_OVERLAY,
+        "failure_policy": _contract_failure_policy(source.full_disposition),
+        "parent_execution_disposition": source.disposition,
+        "parent_execution_overlay": OVERLAY,
+        "parent_profile_id": PROFILE_ID,
+        "production_or_conformity_claim": "PROHIBITED",
+        "profile_id": FULL_PROFILE_ID,
+        "profile_path": FULL_PROFILE_PATH,
+        "profile_sha256": FULL_PROFILE_SHA256,
+        "protocol": branch["protocol"],
+        "schema_version": "1.0.0",
+        "source_base_commit": SOURCE_BASE_COMMIT,
+    }
+    files[paths["profile"]] = _jcs(profile)
+
+    # The vector is the result projection: the same rows without the published
+    # fixture bytes, which live in the bundle a consumer replays from.
+    vector_cases = [
+        {key: value for key, value in case.items() if key != "fixture_jcs"}
+        for case in cases
+    ]
+    vector = {
+        "cases": vector_cases,
+        "contract_id": source.contract_id,
+        "error_schema_sha256": artifacts["error_schema"]["sha256"],
+        "execution_engine": (
+            "BGOW_REPOSITORY_JSON_SCHEMA_2020_12_SUBSET_V1_AND_FULL_CONTRACT_SEMANTIC_VALIDATOR"
+        ),
+        "fixture_bundle_sha256": artifacts["fixture_bundle"]["sha256"],
+        "profile_binding_sha256": _sha256(files[paths["profile"]]),
+        "selector": f"contract/{source.contract_id}/full-materialised-domain-cases",
+        "state_schema_sha256": artifacts["state_schema"]["sha256"],
+        "wire_example_sha256": _sha256(_jcs(fixtures["WIRE"])),
+        "wire_schema_sha256": artifacts["wire_schema"]["sha256"],
+    }
+    result = {
+        "accepted_case_count": sum(case["observed_validation"] == "ACCEPT" for case in cases),
+        "case_results_sha256": _sha256(_jcs(vector_cases)),
+        "contract_id": source.contract_id,
+        "executed_case_count": len(cases),
+        "outcome": "PASS",
+        "schema_rejection_case_count": sum(
+            case["observed_rejection_layer"] == "SCHEMA" for case in cases
+        ),
+        "selector": vector["selector"],
+        "semantic_rejection_case_count": sum(
+            case["observed_rejection_layer"] == "SEMANTIC" for case in cases
+        ),
+    }
+    return {
+        "artifacts": artifacts,
+        "execution_result": result,
+        "files": files,
+        "paths": paths,
+        "vector": vector,
+    }
+
+
+def _full_contract_profile_schema() -> dict[str, Any]:
+    digest = {"pattern": "^[0-9a-f]{64}$", "type": "string"}
+    artifact_binding = {
+        "additionalProperties": False,
+        "properties": {
+            "media_type": {"minLength": 1, "type": "string"},
+            "path": {"pattern": "^packages/contracts/.+/full/.+\\.json$", "type": "string"},
+            "sha256": digest,
+        },
+        "required": ["media_type", "path", "sha256"],
+        "type": "object",
+    }
+    artifact_keys = [
+        "compatibility_evidence", "error_schema", "fixture_bundle", "model",
+        "state_schema", "valid_example", "wire_schema",
+    ]
+    properties: dict[str, Any] = {
+        "accountable_component": {"pattern": "^(APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$", "type": "string"},
+        "active_profile_invoked": {"const": True},
+        "artifacts": {
+            "additionalProperties": False,
+            "properties": {key: artifact_binding for key in artifact_keys},
+            "required": artifact_keys,
+            "type": "object",
+        },
+        "canonical_contract_row_digest_algorithm": {"const": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR"},
+        "canonical_contract_row_sha256": digest,
+        "canonical_contract_status": {"enum": list(CANONICAL_STATUS_VALUES)},
+        "canonical_input_set_digest": digest,
+        "canonical_input_set_version": {"const": CANONICAL_VERSION},
+        "canonical_source": {
+            "additionalProperties": False,
+            "properties": {
+                "line": {"pattern": "^[1-9][0-9]*$", "type": "string"},
+                "path": {"const": INTERFACES_PATH},
+            },
+            "required": ["line", "path"],
+            "type": "object",
+        },
+        "compatibility": {
+            "additionalProperties": False,
+            "properties": {
+                "evidence_sha256": digest,
+                "executed_case_count": {"minimum": len(FULL_CONTRACT_CASE_CLASSES), "type": "integer"},
+                "generation_round_trip": {"const": "PASS"},
+                "result": {"const": "PASS_INITIAL_MAJOR"},
+            },
+            "required": ["evidence_sha256", "executed_case_count", "generation_round_trip", "result"],
+            "type": "object",
+        },
+        "contract_id": {"pattern": "^CTR-[0-9]{3}$", "type": "string"},
+        "domain": {"pattern": "^[a-z][a-z0-9_]+$", "type": "string"},
+        "execution_disposition": {"const": "READY"},
+        "execution_overlay": {"const": FULL_OVERLAY},
+        "failure_policy": {"const": "REJECT_UNBOUND_UNKNOWN_STALE_OR_INCOMPATIBLE_INPUT"},
+        "parent_execution_disposition": {"const": "DISABLED_GATE"},
+        "parent_execution_overlay": {"const": OVERLAY},
+        "parent_profile_id": {"const": PROFILE_ID},
+        "production_or_conformity_claim": {"const": "PROHIBITED"},
+        "profile_id": {"const": FULL_PROFILE_ID},
+        "profile_path": {"const": FULL_PROFILE_PATH},
+        "profile_sha256": {"const": FULL_PROFILE_SHA256},
+        "protocol": {"pattern": "^synthetic-[a-z0-9-]+-v1$", "type": "string"},
+        "schema_version": {"const": "1.0.0"},
+        "source_base_commit": {"const": SOURCE_BASE_COMMIT},
+    }
+    return {
+        "$id": "urn:bgow:contract-profile:synthetic-full-v1:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": sorted(properties),
+        "title": "BGOW immutable materialised SYNTHETIC_FULL_V1 contract profile binding",
+        "type": "object",
+    }
+
+
+def _full_contract_case_trace_schema(row_count: int) -> dict[str, Any]:
+    digest = {"pattern": "^[0-9a-f]{64}$", "type": "string"}
+    case_properties = {
+        "case_class": {"enum": sorted(row[0] for row in FULL_CONTRACT_CASE_CLASSES)},
+        "case_id": {"pattern": "^ctr-[0-9]{3}-full-[a-z0-9-]+$", "type": "string"},
+        "expected_rejection_layer": {"enum": ["NONE", "SCHEMA", "SEMANTIC"]},
+        "expected_validation": {"enum": ["ACCEPT", "REJECT"]},
+        "fixture_sha256": digest,
+        "observed_rejection_layer": {"enum": ["NONE", "SCHEMA", "SEMANTIC"]},
+        "observed_validation": {"enum": ["ACCEPT", "REJECT"]},
+        "semantic_rule_id": {"enum": sorted({"NONE", *FULL_CONTRACT_SEMANTIC_RULE_IDS})},
+        "target_schema": {"enum": ["ERROR", "STATE", "WIRE"]},
+        "target_schema_path": {
+            "pattern": "^packages/contracts/.+/full/(contract|state|error)\\.schema\\.json$",
+            "type": "string",
+        },
+    }
+    case = {
+        "additionalProperties": False,
+        "properties": case_properties,
+        "required": sorted(case_properties),
+        "type": "object",
+    }
+    vector_properties = {
+        "cases": {
+            "items": case,
+            "maxItems": len(FULL_CONTRACT_CASE_CLASSES),
+            "minItems": len(FULL_CONTRACT_CASE_CLASSES),
+            "type": "array",
+            "uniqueItems": True,
+        },
+        "contract_id": {"pattern": "^CTR-[0-9]{3}$", "type": "string"},
+        "error_schema_sha256": digest,
+        "execution_engine": {
+            "const": (
+                "BGOW_REPOSITORY_JSON_SCHEMA_2020_12_SUBSET_V1_AND_FULL_CONTRACT_SEMANTIC_VALIDATOR"
+            )
+        },
+        "fixture_bundle_sha256": digest,
+        "profile_binding_sha256": digest,
+        "selector": {"pattern": "^contract/CTR-[0-9]{3}/full-materialised-domain-cases$", "type": "string"},
+        "state_schema_sha256": digest,
+        "wire_example_sha256": digest,
+        "wire_schema_sha256": digest,
+    }
+    vector = {
+        "additionalProperties": False,
+        "properties": vector_properties,
+        "required": sorted(vector_properties),
+        "type": "object",
+    }
+    result_properties = {
+        "accepted_case_count": {
+            "const": sum(1 for row in FULL_CONTRACT_CASE_CLASSES if row[2] == "ACCEPT")
+        },
+        "case_results_sha256": digest,
+        "contract_id": {"pattern": "^CTR-[0-9]{3}$", "type": "string"},
+        "executed_case_count": {"const": len(FULL_CONTRACT_CASE_CLASSES)},
+        "outcome": {"const": "PASS"},
+        # Both refusal layers must actually have refused something. A run in
+        # which every negative was caught by the schema would mean the semantic
+        # validator never ran, and is refused here rather than reported.
+        "schema_rejection_case_count": {
+            "const": sum(1 for row in FULL_CONTRACT_CASE_CLASSES if row[3] == "SCHEMA")
+        },
+        "selector": {"pattern": "^contract/CTR-[0-9]{3}/full-materialised-domain-cases$", "type": "string"},
+        "semantic_rejection_case_count": {
+            "const": sum(1 for row in FULL_CONTRACT_CASE_CLASSES if row[3] == "SEMANTIC")
+        },
+    }
+    result = {
+        "additionalProperties": False,
+        "properties": result_properties,
+        "required": sorted(result_properties),
+        "type": "object",
+    }
+    properties = {
+        "canonical_input_set_digest": {"const": CANONICAL_SNAPSHOT_SHA256},
+        "execution_overlay": {"const": FULL_OVERLAY},
+        "parent_execution_overlay": {"const": OVERLAY},
+        "profile_id": {"const": FULL_PROFILE_ID},
+        "profile_sha256": {"const": FULL_PROFILE_SHA256},
+        "results": {
+            "items": result,
+            "maxItems": row_count,
+            "minItems": row_count,
+            "type": "array",
+            "uniqueItems": True,
+        },
+        "schema_version": {"const": "1.0.0"},
+        "source_base_commit": {"const": SOURCE_BASE_COMMIT},
+        "test_scope": {
+            "const": (
+                "DETERMINISTIC_G1_FULL_MATERIALISED_CONTRACT_VALID_INVALID_DOWNGRADE_REPLAY_"
+                "AND_PROVIDER_CONSUMER_CASES"
+            )
+        },
+        "vectors": {
+            "items": vector,
+            "maxItems": row_count,
+            "minItems": row_count,
+            "type": "array",
+            "uniqueItems": True,
+        },
+    }
+    return {
+        "$id": "urn:bgow:trace:full-contract-case-results:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": sorted(properties),
+        "title": "BGOW SYNTHETIC_FULL_V1 executed materialised-contract evidence",
+        "type": "object",
+    }
+
+
 def build_outputs(repo: Path) -> dict[str, bytes]:
     descriptor, snapshot_digest = _canonical_snapshot(repo)
     profile_sha = _sha256(_read(repo, PROFILE_PATH))
     if profile_sha != PROFILE_SHA256:
         raise FoundationError(f"source-base machine profile drift: expected {PROFILE_SHA256}, got {profile_sha}")
+    full_profile_sha = _sha256(_read(repo, FULL_PROFILE_PATH))
+    if full_profile_sha != FULL_PROFILE_SHA256:
+        raise FoundationError(
+            f"source-base FULL machine profile drift: expected {FULL_PROFILE_SHA256}, got {full_profile_sha}"
+        )
     _assert_active_local_profile_source_projection(repo)
     versions_sha = _sha256(_read(repo, VERSIONS_PATH))
     traceability_sha = _sha256(_read(repo, TRACEABILITY_PATH))
@@ -28328,7 +30486,9 @@ def build_outputs(repo: Path) -> dict[str, bytes]:
     }
     control_plan_schema_path = "packages/contracts/evidence/implementation-control-plan/v1/schema.json"
     control_plan_path = "packages/testkit/control-plans/synthetic-e2e-v1.json"
-    outputs[control_plan_schema_path] = _pretty(_control_plan_schema(profile_sha, traceability_sha))
+    outputs[control_plan_schema_path] = _pretty(
+        _control_plan_schema(profile_sha, traceability_sha, len(descriptor["records"]))
+    )
     outputs[control_plan_path] = _jcs(control_plan)
     contract_profile_schema_path = "packages/contracts/meta/v1/contract-profile.schema.json"
     outputs[contract_profile_schema_path] = _pretty(_contract_profile_schema())
@@ -28353,11 +30513,23 @@ def build_outputs(repo: Path) -> dict[str, bytes]:
     contract_material_vectors: list[dict[str, Any]] = []
     contract_execution_results: list[dict[str, Any]] = []
     schema_set_rows: list[dict[str, Any]] = []
+    full_admission_vectors: list[dict[str, Any]] = []
+    full_admission_results: list[dict[str, Any]] = []
+    contract_artifact_bindings: list[dict[str, str]] = []
     for source in sources:
         material = _contract_material(source, profile_sha, snapshot_digest)
         outputs.update(material["files"])
         material_vector = material["vector"]
         contract_material_vectors.append(material_vector)
+        full_admission_vectors.append(material["full_vector"])
+        full_admission_results.append(material["full_execution_result"])
+        contract_artifact_bindings.append(
+            {
+                "compatibility_path": material["paths"]["compatibility_evidence"],
+                "full_admission_schema_path": material["paths"]["full_admission_schema"],
+                "profile_path": material["paths"]["profile"],
+            }
+        )
         profile_path = material["paths"]["profile"]
         profile_bytes = material["files"][profile_path]
         compatibility_path = material["paths"]["compatibility_evidence"]
@@ -28522,21 +30694,292 @@ def build_outputs(repo: Path) -> dict[str, bytes]:
         record["portable_test_evidence"]["immutable_report_sha256"] = report_digest
         record["portable_test_evidence"]["immutable_result_row_sha256"] = _sha256(_jcs(result_row))
 
+    standard_dispositions = _standard_dispositions(repo, profile_sha)
     readiness = {
         "canonical_input_set_digest": snapshot_digest,
         "canonical_input_set_version": CANONICAL_VERSION,
         "contracts": contract_records,
         "execution_overlay": OVERLAY,
-        "external_standard_dispositions": _standard_dispositions(repo, profile_sha),
+        "external_standard_dispositions": standard_dispositions,
         "profile_id": PROFILE_ID,
         "profile_sha256": profile_sha,
         "schema_version": "1.0.0",
         "source_base_commit": SOURCE_BASE_COMMIT,
     }
 
-    outputs["packages/contracts/readiness/contract-readiness/v1/schema.json"] = _pretty(_readiness_schema(profile_sha))
+    outputs["packages/contracts/readiness/contract-readiness/v1/schema.json"] = _pretty(
+        _readiness_schema(profile_sha, len(standard_dispositions))
+    )
     outputs["packages/contracts/readiness/contract-readiness/v1/candidate-results.schema.json"] = _pretty(_candidate_results_schema(profile_sha))
     outputs["packages/contracts/readiness/synthetic-e2e-v1.json"] = _jcs(readiness)
+
+    # ---- SYNTHETIC_FULL_V1 selected-profile instances -------------------
+    # Materialised FULL domain contracts, for the boundaries the FULL
+    # selection routes and the parent overlay disables. Every other row shares
+    # the parent material above.
+    full_contract_profile_schema_path = (
+        "packages/contracts/meta/v1/full-contract-profile.schema.json"
+    )
+    full_contract_profile_schema = _full_contract_profile_schema()
+    _validate_schema_definition(full_contract_profile_schema)
+    outputs[full_contract_profile_schema_path] = _pretty(full_contract_profile_schema)
+    full_materials: dict[str, dict[str, Any]] = {}
+    full_case_vectors: list[dict[str, Any]] = []
+    full_case_results: list[dict[str, Any]] = []
+    for source in sources:
+        if source.disposition == "READY" or source.full_disposition != "READY":
+            continue
+        material = _full_contract_material(source, profile_sha, snapshot_digest)
+        _validate_schema_instance(
+            _strict_load_json(
+                material["files"][material["paths"]["profile"]],
+                "jcs",
+                f"{source.contract_id} FULL contract profile",
+            ),
+            full_contract_profile_schema,
+        )
+        outputs.update(material["files"])
+        full_materials[source.contract_id] = material
+        full_case_vectors.append(material["vector"])
+        full_case_results.append(material["execution_result"])
+    if not full_materials:
+        raise FoundationError("no boundary is materialised for the FULL selection")
+    full_case_trace = {
+        "canonical_input_set_digest": snapshot_digest,
+        "execution_overlay": FULL_OVERLAY,
+        "parent_execution_overlay": OVERLAY,
+        "profile_id": FULL_PROFILE_ID,
+        "profile_sha256": full_profile_sha,
+        "results": full_case_results,
+        "schema_version": "1.0.0",
+        "source_base_commit": SOURCE_BASE_COMMIT,
+        "test_scope": (
+            "DETERMINISTIC_G1_FULL_MATERIALISED_CONTRACT_VALID_INVALID_DOWNGRADE_REPLAY_"
+            "AND_PROVIDER_CONSUMER_CASES"
+        ),
+        "vectors": full_case_vectors,
+    }
+    full_case_trace_schema = _full_contract_case_trace_schema(len(full_case_vectors))
+    _validate_schema_definition(full_case_trace_schema)
+    _validate_schema_instance(full_case_trace, full_case_trace_schema)
+    full_case_trace_bytes = _jcs(full_case_trace)
+    outputs[FULL_CONTRACT_CASE_TRACE_SCHEMA_PATH] = _pretty(full_case_trace_schema)
+    outputs[FULL_CONTRACT_CASE_TRACE_PATH] = full_case_trace_bytes
+    full_case_report_digest = _sha256(full_case_trace_bytes)
+
+    # Nothing above is re-read or rewritten here. The parent ledger, plan,
+    # fixtures and refusal oracles are already final; these are a second
+    # selection of the same canonical inputs.
+    full_applicable_controls, full_superseded_controls = _full_controls(repo, controls)
+    full_control_plan = {
+        "canonical_input_record_count": len(descriptor["records"]),
+        "canonical_input_set_digest": snapshot_digest,
+        "canonical_input_set_version": CANONICAL_VERSION,
+        "controls": full_applicable_controls,
+        "execution_overlay": FULL_OVERLAY,
+        "parent_control_plan_uri": f"repo:{control_plan_path}",
+        "parent_execution_overlay": OVERLAY,
+        "parent_profile_id": PROFILE_ID,
+        "profile_id": FULL_PROFILE_ID,
+        "profile_path": FULL_PROFILE_PATH,
+        "profile_selection": "BUILD_AND_DEPLOYMENT_SELECTED_PROFILE_RUNTIME_FALLBACK_PROHIBITED",
+        "profile_sha256": full_profile_sha,
+        "schema_version": "1.0.0",
+        "source_base_commit": SOURCE_BASE_COMMIT,
+        "superseded_parent_controls": full_superseded_controls,
+        "traceability_sha256": traceability_sha,
+    }
+    full_control_plan_schema = _full_control_plan_schema(
+        traceability_sha,
+        len(descriptor["records"]),
+        len(full_applicable_controls),
+        len(full_superseded_controls),
+    )
+    _validate_schema_definition(full_control_plan_schema)
+    _validate_schema_instance(full_control_plan, full_control_plan_schema)
+    outputs[FULL_CONTROL_PLAN_SCHEMA_PATH] = _pretty(full_control_plan_schema)
+    outputs[FULL_CONTROL_PLAN_PATH] = _jcs(full_control_plan)
+
+    full_admission_trace = {
+        "canonical_input_set_digest": snapshot_digest,
+        "execution_overlay": FULL_OVERLAY,
+        "parent_execution_overlay": OVERLAY,
+        "profile_id": FULL_PROFILE_ID,
+        "profile_sha256": full_profile_sha,
+        "results": full_admission_results,
+        "schema_version": "1.0.0",
+        "source_base_commit": SOURCE_BASE_COMMIT,
+        "test_scope": "DETERMINISTIC_G1_FULL_PROFILE_SELECTION_ADMISSION_POSITIVE_NEGATIVE",
+        "vectors": full_admission_vectors,
+    }
+    full_admission_trace_schema = _full_admission_trace_schema(len(full_admission_vectors))
+    _validate_schema_definition(full_admission_trace_schema)
+    _validate_schema_instance(full_admission_trace, full_admission_trace_schema)
+    full_admission_trace_bytes = _jcs(full_admission_trace)
+    outputs[FULL_ADMISSION_TRACE_SCHEMA_PATH] = _pretty(full_admission_trace_schema)
+    outputs[FULL_ADMISSION_TRACE_PATH] = full_admission_trace_bytes
+    full_report_digest = _sha256(full_admission_trace_bytes)
+
+    full_contract_records: list[dict[str, Any]] = []
+    for source, full_vector, full_result, bindings, parent_result in zip(
+        sources,
+        full_admission_vectors,
+        full_admission_results,
+        contract_artifact_bindings,
+        candidate_result_rows,
+        strict=True,
+    ):
+        materialised = full_materials.get(source.contract_id)
+        if source.contract_id == "CTR-020":
+            artifact_media_type = FULL_CONTROL_PLAN_MEDIA_TYPE
+            artifact_schema_path = FULL_CONTROL_PLAN_SCHEMA_PATH
+            artifact_path = FULL_CONTROL_PLAN_PATH
+            compatibility_path = bindings["compatibility_path"]
+        elif materialised is not None:
+            artifact_media_type = "application/vnd.bg-open-wallet.full-contract-profile.v1+jcs"
+            artifact_schema_path = full_contract_profile_schema_path
+            artifact_path = materialised["paths"]["profile"]
+            compatibility_path = materialised["paths"]["compatibility_evidence"]
+        else:
+            artifact_media_type = "application/vnd.bg-open-wallet.contract-profile.v1+jcs"
+            artifact_schema_path = contract_profile_schema_path
+            artifact_path = bindings["profile_path"]
+            compatibility_path = bindings["compatibility_path"]
+        if materialised is not None:
+            domain_vector = materialised["vector"]
+            domain_result = materialised["execution_result"]
+            domain_evidence = {
+                "domain_case_source": "MATERIALISED_FULL_CONTRACT",
+                "domain_executed_case_count": domain_result["executed_case_count"],
+                "domain_fixture_sha256": domain_vector["fixture_bundle_sha256"],
+                "domain_media_type": FULL_DOMAIN_MEDIA_TYPE,
+                "domain_report_sha256": full_case_report_digest,
+                "domain_result_row_sha256": _sha256(_jcs(domain_result)),
+                "domain_selector": domain_vector["selector"],
+                "domain_uri": f"repo:{FULL_CONTRACT_CASE_TRACE_PATH}#{source.contract_id}",
+                "domain_vector_sha256": _sha256(_jcs(domain_vector)),
+            }
+        else:
+            # The FULL selection inherits this boundary unchanged, so its
+            # domain evidence IS the parent's executed case set for the same
+            # canonical row. Pointing at it is a statement about which bytes
+            # were executed, not a second copy of them.
+            parent_vector = next(
+                vector for vector in contract_vectors
+                if vector["contract_id"] == source.contract_id
+            )
+            domain_evidence = {
+                "domain_case_source": "INHERITED_PARENT_CONTRACT",
+                "domain_executed_case_count": (
+                    parent_result["validated_plan_row_count"]
+                    if source.contract_id == "CTR-020"
+                    else parent_result["executed_case_count"]
+                ),
+                "domain_fixture_sha256": parent_vector["fixture_bundle_sha256"],
+                "domain_media_type": (
+                    "application/vnd.bg-open-wallet.control-plan-readiness-result.v1+jcs"
+                    if source.contract_id == "CTR-020"
+                    else "application/vnd.bg-open-wallet.contract-test-result.v1+jcs"
+                ),
+                "domain_report_sha256": report_digest,
+                "domain_result_row_sha256": _sha256(_jcs(parent_result)),
+                "domain_selector": parent_vector["selector"],
+                "domain_uri": (
+                    "repo:packages/testkit/onboarding/reference-traces/"
+                    f"contract-readiness-candidate-results-v1.json#{source.contract_id}"
+                ),
+                "domain_vector_sha256": _sha256(_jcs(parent_vector)),
+            }
+        full_contract_records.append(
+            {
+                "active_profile_invoked": source.full_disposition == "READY",
+                "admission_schema_sha256": _sha256(outputs[bindings["full_admission_schema_path"]]),
+                "admission_schema_uri": f"repo:{bindings['full_admission_schema_path']}",
+                "artifact_media_type": artifact_media_type,
+                "artifact_schema_sha256": _sha256(outputs[artifact_schema_path]),
+                "artifact_schema_uri": f"repo:{artifact_schema_path}",
+                "artifact_sha256": _sha256(outputs[artifact_path]),
+                "artifact_uri": f"repo:{artifact_path}",
+                "canonical_contract_row_digest_algorithm": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR",
+                "canonical_contract_row_sha256": _sha256(source.raw_row.encode("utf-8")),
+                "canonical_input_set_digest": snapshot_digest,
+                "compatibility_baseline": "NONE_INITIAL_VERSION",
+                "compatibility_evidence_sha256": _sha256(outputs[compatibility_path]),
+                "compatibility_evidence_uri": f"repo:{compatibility_path}",
+                "compatibility_result": "PASS_INITIAL_MAJOR",
+                "contract_id": source.contract_id,
+                "execution_disposition": source.full_disposition,
+                "execution_profile": FULL_PROFILE_ID,
+                "execution_profile_sha256": full_profile_sha,
+                "owning_component": source.accountable_component,
+                "parent_execution_disposition": source.disposition,
+                "parent_execution_profile": PROFILE_ID,
+                "portable_test_evidence": {
+                    "admission_fixture_sha256": full_vector["base_fixture_sha256"],
+                    "admission_media_type": FULL_ADMISSION_MEDIA_TYPE,
+                    "admission_report_sha256": full_report_digest,
+                    "admission_result_row_sha256": _sha256(_jcs(full_result)),
+                    "admission_selector": full_vector["selector"],
+                    "admission_uri": f"repo:{FULL_ADMISSION_TRACE_PATH}#{source.contract_id}",
+                    "admission_vector_sha256": _sha256(_jcs(full_vector)),
+                    "candidate_outcome": "PASS",
+                    **domain_evidence,
+                    # Exactly what was executed, named rather than implied:
+                    # the FULL profile-selection admission oracle and the
+                    # domain contract cases over the released schemas. The
+                    # FULL runtime behaviour of each boundary belongs to its
+                    # own component task and stays NOT_EXECUTED_G1 here.
+                    "evidence_scope": FULL_ADMISSION_EVIDENCE_SCOPE,
+                    "implementation_evidence_count": 0,
+                    "implementation_execution_count": 0,
+                    "implementation_state": "NOT_EXECUTED_G1",
+                },
+                "required_reviewer_role": "INDEPENDENT_TECHNICAL_REVIEWER",
+                "schema_version": "1.0.0",
+            }
+        )
+
+    full_standard_dispositions = _standard_dispositions(repo, full_profile_sha, FULL_OVERLAY)
+    full_readiness = {
+        "canonical_input_set_digest": snapshot_digest,
+        "canonical_input_set_version": CANONICAL_VERSION,
+        "contract_admission_evidence_sha256": full_report_digest,
+        "contract_admission_evidence_uri": f"repo:{FULL_ADMISSION_TRACE_PATH}",
+        "contract_case_evidence_sha256": full_case_report_digest,
+        "contract_case_evidence_uri": f"repo:{FULL_CONTRACT_CASE_TRACE_PATH}",
+        "contracts": full_contract_records,
+        # A generated manifest cannot contain the future review of its own
+        # commit. This states that in the artifact instead of leaving READY to
+        # be read as an issued verdict.
+        "effective_readiness_rule": (
+            "GENERATED_READY_IS_CANDIDATE_ONLY_EFFECTIVE_READY_REQUIRES_FRESH_INDEPENDENT_"
+            "PASS_ON_THIS_EXACT_CANDIDATE_AND_THE_EVIDENCE_BEARING_DONE_COMMIT"
+        ),
+        "execution_overlay": FULL_OVERLAY,
+        "external_standard_dispositions": full_standard_dispositions,
+        "parent_execution_overlay": OVERLAY,
+        "parent_profile_id": PROFILE_ID,
+        "parent_contract_case_evidence_sha256": report_digest,
+        "parent_contract_case_evidence_uri": (
+            "repo:packages/testkit/onboarding/reference-traces/"
+            "contract-readiness-candidate-results-v1.json"
+        ),
+        "parent_readiness_uri": "repo:packages/contracts/readiness/synthetic-e2e-v1.json",
+        "profile_id": FULL_PROFILE_ID,
+        "profile_path": FULL_PROFILE_PATH,
+        "profile_selection": "BUILD_AND_DEPLOYMENT_SELECTED_PROFILE_RUNTIME_FALLBACK_PROHIBITED",
+        "profile_sha256": full_profile_sha,
+        "production_or_conformity_claim": "PROHIBITED",
+        "schema_version": "1.0.0",
+        "source_base_commit": SOURCE_BASE_COMMIT,
+    }
+    full_readiness_schema = _full_readiness_schema(len(full_standard_dispositions))
+    _validate_schema_definition(full_readiness_schema)
+    _validate_schema_instance(full_readiness, full_readiness_schema)
+    outputs[FULL_READINESS_SCHEMA_PATH] = _pretty(full_readiness_schema)
+    outputs[FULL_READINESS_PATH] = _jcs(full_readiness)
+    # ---------------------------------------------------------------------
+
     outputs["packages/contracts/meta/v1/shared-components.openapi.json"] = _pretty(_shared_openapi())
     outputs["packages/contracts/meta/v1/privacy-events.asyncapi.json"] = _pretty(_shared_asyncapi())
 
@@ -28593,7 +31036,9 @@ def build_outputs(repo: Path) -> dict[str, bytes]:
         "record_count": len(descriptor["records"]),
         "schema_version": CANONICAL_VERSION,
     }
-    outputs["packages/testkit/onboarding/manifests/canonical-input-set-v1.schema.json"] = _pretty(_canonical_schema())
+    outputs["packages/testkit/onboarding/manifests/canonical-input-set-v1.schema.json"] = _pretty(
+        _canonical_schema(len(descriptor["records"]))
+    )
     outputs["packages/testkit/onboarding/manifests/canonical-input-set-v1.json"] = _jcs(canonical_lock)
     schema_set = {
         "contracts": schema_set_rows,
@@ -28697,7 +31142,14 @@ def build_outputs(repo: Path) -> dict[str, bytes]:
         "versions_lock_sha256": versions_sha,
     }
     outputs["packages/testkit/onboarding/manifests/foundation-source-lock-v1.schema.json"] = _pretty(
-        _source_lock_schema(profile_sha, versions_sha, gitlink_sha)
+        _source_lock_schema(
+            profile_sha,
+            versions_sha,
+            gitlink_sha,
+            len(canonical_blobs),
+            len(descriptor["records"]),
+            len(gitlinks),
+        )
     )
     outputs["packages/testkit/onboarding/manifests/foundation-source-lock-v1.json"] = _jcs(source_lock)
 
@@ -28841,7 +31293,18 @@ DETECTION_ROOTS = _detection_roots()
 # exist yet is simply not reported, which is the ordinary state before its
 # owner has run.
 COMPONENT_MANIFEST_BASENAMES = ("COMPONENT.yaml", "compose.yaml")
-OWNER_TASK_RE = re.compile(r"BGOW-\d{3}\.\d{2}\Z")
+# The only basenames claimable directly AT a shared component root. It is an
+# enumerated allowlist, not a pattern: every other top-level file stays
+# unclaimable and therefore still fails the drift walk. `package.json` is the
+# npm workspace member manifest BGOW-001.130 must place at packages/testkit to
+# register that module in the root build; it is a build-registration file at
+# the registry level, not one task's implementation bytes, which is the same
+# reason the two component-manifest basenames are admitted here.
+COMPONENT_ROOT_TOP_LEVEL_BASENAMES = COMPONENT_MANIFEST_BASENAMES + ("package.json",)
+# Backlog.md minor task numbers are two OR three digits: Run 1 stopped at .99
+# and Run 2 allocates .100 upward, so the two-digit-only form silently refused
+# every Run 2 owner. The major/minor shape stays exact; only the width moves.
+OWNER_TASK_RE = re.compile(r"BGOW-\d{3}\.\d{2,3}\Z")
 
 
 def _declared_component_root_ownership(
@@ -28861,11 +31324,13 @@ def _declared_component_root_ownership(
       contradict this generator's delete authority. Every generated output
       lies inside exactly one deletion root, which is what makes it impossible
       for a claim to shadow a generated file and hide its drift.
-    * At the top level of a shared component root only the two component
-      manifest basenames may be claimed. An arbitrary file dropped directly at
-      a component root stays unclaimable and therefore still fails, which is
-      the property the six inline filenames used to carry by exhausting that
-      level.
+    * At the top level of a shared component root only the enumerated
+      COMPONENT_ROOT_TOP_LEVEL_BASENAMES may be claimed. An arbitrary file
+      dropped directly at a component root stays unclaimable and therefore
+      still fails, which is the property the six inline filenames used to carry
+      by exhausting that level. The set is an allowlist of exact basenames, so
+      admitting the npm workspace manifest widened it by one reviewed name
+      rather than by a spelling rule a future claim could satisfy on its own.
 
     The declaration is deliberately absent from _generator_sha256. Nothing in
     build_outputs reads it, so hashing it into the reproducibility manifest
@@ -28921,11 +31386,12 @@ def _declared_component_root_ownership(
             )
         if (
             len(segments) == len(root.split("/")) + 1
-            and segments[-1] not in COMPONENT_MANIFEST_BASENAMES
+            and segments[-1] not in COMPONENT_ROOT_TOP_LEVEL_BASENAMES
         ):
             raise FoundationError(
                 "ownership declaration claims a file that is not a component "
-                f"manifest at the top level of component root {root}: {relative!r}"
+                "manifest or workspace manifest at the top level of component "
+                f"root {root}: {relative!r}"
             )
         if relative <= previous:
             raise FoundationError(
@@ -29306,11 +31772,122 @@ def _artifact_data(repo: Path, artifact_bytes: dict[str, bytes] | None, path: st
         os.close(repo_fd)
 
 
+def _validate_full_readiness_against_canonical(
+    repo: Path, readiness: dict[str, Any], check_fd: int
+) -> None:
+    """Re-join a committed FULL readiness ledger to the canonical register.
+
+    Everything asserted here is re-derived from docs/ and baseline/ at the
+    source base or read back from the tree; nothing is taken from the ledger
+    and compared with itself.
+    """
+    descriptor, snapshot_digest = _canonical_snapshot(repo)
+    full_profile_sha = _sha256(_read(repo, FULL_PROFILE_PATH))
+    if (
+        readiness["profile_id"] != FULL_PROFILE_ID
+        or readiness["execution_overlay"] != FULL_OVERLAY
+        or readiness["profile_sha256"] != full_profile_sha
+        or readiness["parent_profile_id"] != PROFILE_ID
+        or readiness["parent_execution_overlay"] != OVERLAY
+    ):
+        raise FoundationError("FULL readiness does not select the FULL profile")
+    if readiness["canonical_input_set_digest"] != snapshot_digest:
+        raise FoundationError("FULL readiness is not bound to the canonical input set")
+    sources = _contract_sources(repo)
+    expected_ids = [source.contract_id for source in sources]
+    rows = readiness["contracts"]
+    if [row["contract_id"] for row in rows] != expected_ids:
+        raise FoundationError("FULL readiness is not exact CTR-001..CTR-044 order")
+    by_id = {source.contract_id: source for source in sources}
+    materialised = {
+        source.contract_id
+        for source in sources
+        if source.disposition == "DISABLED_GATE" and source.full_disposition == "READY"
+    }
+    for row in rows:
+        source = by_id[row["contract_id"]]
+        if row["execution_disposition"] != source.full_disposition:
+            raise FoundationError(
+                f"FULL readiness disposition differs from the canonical register: {source.contract_id}"
+            )
+        if row["parent_execution_disposition"] != source.disposition:
+            raise FoundationError(
+                f"FULL readiness parent disposition is stale: {source.contract_id}"
+            )
+        if row["active_profile_invoked"] != (row["execution_disposition"] == "READY"):
+            raise FoundationError(
+                f"FULL invocation/disposition mismatch: {source.contract_id}"
+            )
+        if row["canonical_contract_row_sha256"] != _sha256(source.raw_row.encode("utf-8")):
+            raise FoundationError(
+                f"FULL readiness canonical row binding is stale: {source.contract_id}"
+            )
+        if row["owning_component"] != source.accountable_component:
+            raise FoundationError(
+                f"FULL readiness owner differs from the canonical register: {source.contract_id}"
+            )
+        if row["execution_profile_sha256"] != readiness["profile_sha256"]:
+            raise FoundationError(f"FULL profile digest mismatch: {source.contract_id}")
+        for uri_key, digest_key in (
+            ("artifact_uri", "artifact_sha256"),
+            ("artifact_schema_uri", "artifact_schema_sha256"),
+            ("admission_schema_uri", "admission_schema_sha256"),
+            ("compatibility_evidence_uri", "compatibility_evidence_sha256"),
+        ):
+            uri = row[uri_key]
+            if not uri.startswith("repo:"):
+                raise FoundationError(
+                    f"FULL readiness {uri_key} is not a repository reference: {source.contract_id}"
+                )
+            if _sha256(_anchored_read(check_fd, uri.removeprefix("repo:"))) != row[digest_key]:
+                raise FoundationError(
+                    f"FULL readiness {uri_key} digest mismatch: {source.contract_id}"
+                )
+        evidence = row["portable_test_evidence"]
+        expected_source = (
+            "MATERIALISED_FULL_CONTRACT"
+            if source.contract_id in materialised
+            else "INHERITED_PARENT_CONTRACT"
+        )
+        if evidence["domain_case_source"] != expected_source:
+            raise FoundationError(
+                f"FULL readiness domain evidence class is wrong for {source.contract_id}: "
+                f"expected {expected_source}"
+            )
+        if evidence["implementation_state"] != "NOT_EXECUTED_G1" or (
+            evidence["implementation_evidence_count"],
+            evidence["implementation_execution_count"],
+        ) != (0, 0):
+            raise FoundationError(
+                f"FULL readiness claims implementation execution: {source.contract_id}"
+            )
+    if [row["standard_id"] for row in readiness["external_standard_dispositions"]] != sorted(
+        _selected_standard_ids(repo, FULL_OVERLAY)
+    ):
+        raise FoundationError("FULL external standard registry is incomplete or unsorted")
+    for uri_key, digest_key in (
+        ("contract_admission_evidence_uri", "contract_admission_evidence_sha256"),
+        ("contract_case_evidence_uri", "contract_case_evidence_sha256"),
+        ("parent_contract_case_evidence_uri", "parent_contract_case_evidence_sha256"),
+        ("parent_readiness_uri", None),
+    ):
+        uri = readiness[uri_key]
+        if not uri.startswith("repo:"):
+            raise FoundationError(f"FULL readiness {uri_key} is not a repository reference")
+        raw = _anchored_read(check_fd, uri.removeprefix("repo:"))
+        if digest_key is not None and _sha256(raw) != readiness[digest_key]:
+            raise FoundationError(f"FULL readiness {uri_key} digest mismatch")
+    _reject_synthetic_overclaims(readiness)
+    _reject_placeholder_digests({"contracts": readiness["contracts"]})
+
+
 def validate_control_plan_semantics(repo: Path, plan: dict[str, Any]) -> None:
     descriptor, snapshot_digest = _canonical_snapshot(repo)
     profile_sha = _sha256(_read(repo, PROFILE_PATH))
     traceability_sha = _sha256(_read(repo, TRACEABILITY_PATH))
-    control_schema = _control_plan_schema(profile_sha, traceability_sha)
+    control_schema = _control_plan_schema(
+        profile_sha, traceability_sha, len(descriptor["records"])
+    )
     _validate_schema_definition(control_schema)
     _validate_schema_instance(plan, control_schema)
     _assert_exact_keys(
@@ -29898,6 +32475,10 @@ def _validate_foundation_outputs_against_canonical(
         instance_schema_pairs = {
             "packages/testkit/control-plans/synthetic-e2e-v1.json": "packages/contracts/evidence/implementation-control-plan/v1/schema.json",
             "packages/contracts/readiness/synthetic-e2e-v1.json": "packages/contracts/readiness/contract-readiness/v1/schema.json",
+            FULL_READINESS_PATH: FULL_READINESS_SCHEMA_PATH,
+            FULL_CONTROL_PLAN_PATH: FULL_CONTROL_PLAN_SCHEMA_PATH,
+            FULL_ADMISSION_TRACE_PATH: FULL_ADMISSION_TRACE_SCHEMA_PATH,
+            FULL_CONTRACT_CASE_TRACE_PATH: FULL_CONTRACT_CASE_TRACE_SCHEMA_PATH,
             "packages/testkit/onboarding/reference-traces/contract-readiness-candidate-results-v1.json": "packages/contracts/readiness/contract-readiness/v1/candidate-results.schema.json",
             "packages/policy-model/onboarding/v1/policy.json": "packages/policy-model/onboarding/v1/policy.schema.json",
             POLICY_SET_MANIFEST_PATH: POLICY_SET_MANIFEST_SCHEMA_PATH,
@@ -29989,15 +32570,43 @@ def _validate_foundation_outputs_against_canonical(
         profile_paths = sorted(
             path for path in expected
             if path.endswith("/contract-profile.json")
+            and not path.endswith(f"/{FULL_MATERIAL_SUBDIR}/contract-profile.json")
         )
         if len(profile_paths) != 44:
             raise FoundationError(f"expected 44 contract profile artifacts, got {len(profile_paths)}")
         for path in profile_paths:
             _validate_schema_instance(_strict_load_json(expected[path], "jcs", path), profile_schema, path)
+        # The materialised FULL profiles are a separate, smaller set with their
+        # own schema. They are counted against the canonical register rather
+        # than a literal, so a boundary the canon later admits or withdraws
+        # moves this number with it.
+        full_profile_schema = _strict_load_json(
+            _anchored_read(
+                check_fd, "packages/contracts/meta/v1/full-contract-profile.schema.json"
+            ),
+            "pretty",
+            "FULL contract profile schema",
+        )
+        full_profile_paths = sorted(
+            path for path in expected
+            if path.endswith(f"/{FULL_MATERIAL_SUBDIR}/contract-profile.json")
+        )
+        expected_full_profiles = sorted(
+            f"{_contract_artifact_dir(source)}/{FULL_MATERIAL_SUBDIR}/contract-profile.json"
+            for source in _contract_sources(repo)
+            if source.disposition == "DISABLED_GATE" and source.full_disposition == "READY"
+        )
+        if full_profile_paths != expected_full_profiles:
+            raise FoundationError(
+                "materialised FULL contract profiles differ from the canonical register: "
+                f"{full_profile_paths}"
+            )
+        for path in full_profile_paths:
+            _validate_schema_instance(
+                _strict_load_json(expected[path], "jcs", path), full_profile_schema, path
+            )
 
         descriptor, snapshot_digest = _canonical_snapshot(repo)
-        if len(descriptor["records"]) != 252:
-            raise FoundationError("canonical record count is not 252")
         lock = _strict_load_json(
             _anchored_read(check_fd, "packages/testkit/onboarding/manifests/canonical-input-set-v1.json"),
             "jcs",
@@ -30006,7 +32615,7 @@ def _validate_foundation_outputs_against_canonical(
         expected_lock = {
             "descriptor": descriptor,
             "descriptor_sha256": snapshot_digest,
-            "record_count": 252,
+            "record_count": len(descriptor["records"]),
             "schema_version": CANONICAL_VERSION,
         }
         if lock != expected_lock or _sha256(_jcs(lock["descriptor"])) != snapshot_digest:
@@ -30052,6 +32661,28 @@ def _validate_foundation_outputs_against_canonical(
         _validate_readiness_semantics_against_canonical(
             repo, readiness, expected, expected
         )
+        # The FULL selection is checked from the committed tree with the same
+        # authority as the parent: its plan is re-derived from the canonical
+        # register and its readiness ledger is re-joined to the bytes on disk,
+        # so a hand-edited FULL instance fails here and not only in the
+        # generator that produced it.
+        validate_full_control_plan_semantics(
+            repo,
+            _strict_load_json(
+                _anchored_read(check_fd, FULL_CONTROL_PLAN_PATH),
+                "jcs",
+                "FULL implementation control plan",
+            ),
+        )
+        _validate_full_readiness_against_canonical(
+            repo,
+            _strict_load_json(
+                _anchored_read(check_fd, FULL_READINESS_PATH),
+                "jcs",
+                "FULL contract readiness",
+            ),
+            check_fd,
+        )
         contracts = readiness["contracts"]
         expected_contract_ids = [f"CTR-{number:03d}" for number in range(1, 45)]
         if [row["contract_id"] for row in contracts] != expected_contract_ids:
@@ -30069,7 +32700,9 @@ def _validate_foundation_outputs_against_canonical(
             if row["compatibility_result"] != "PASS_INITIAL_MAJOR":
                 raise FoundationError(f"compatibility is not passing initial major: {row['contract_id']}")
         standards = readiness["external_standard_dispositions"]
-        if [row["standard_id"] for row in standards] != sorted(STANDARD_IMPACTS):
+        if [row["standard_id"] for row in standards] != sorted(
+            _selected_standard_ids(repo, readiness["execution_overlay"])
+        ):
             raise FoundationError("external standard registry is incomplete or unsorted")
         for row in standards:
             if row["impacted_contract_ids"] != sorted(set(row["impacted_contract_ids"])):

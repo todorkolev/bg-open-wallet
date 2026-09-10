@@ -1,0 +1,333 @@
+{
+  "$id": "urn:bgow:contract-profile:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "accountable_component": {
+      "pattern": "^(APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$",
+      "type": "string"
+    },
+    "active_profile_invoked": {
+      "const": true
+    },
+    "artifacts": {
+      "additionalProperties": false,
+      "properties": {
+        "compatibility_evidence": {
+          "additionalProperties": false,
+          "properties": {
+            "media_type": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "path": {
+              "pattern": "^packages/contracts/.+/full/.+\\.json$",
+              "type": "string"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "media_type",
+            "path",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        "error_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "media_type": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "path": {
+              "pattern": "^packages/contracts/.+/full/.+\\.json$",
+              "type": "string"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "media_type",
+            "path",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        "fixture_bundle": {
+          "additionalProperties": false,
+          "properties": {
+            "media_type": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "path": {
+              "pattern": "^packages/contracts/.+/full/.+\\.json$",
+              "type": "string"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "media_type",
+            "path",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        "model": {
+          "additionalProperties": false,
+          "properties": {
+            "media_type": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "path": {
+              "pattern": "^packages/contracts/.+/full/.+\\.json$",
+              "type": "string"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "media_type",
+            "path",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        "state_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "media_type": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "path": {
+              "pattern": "^packages/contracts/.+/full/.+\\.json$",
+              "type": "string"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "media_type",
+            "path",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        "valid_example": {
+          "additionalProperties": false,
+          "properties": {
+            "media_type": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "path": {
+              "pattern": "^packages/contracts/.+/full/.+\\.json$",
+              "type": "string"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "media_type",
+            "path",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        "wire_schema": {
+          "additionalProperties": false,
+          "properties": {
+            "media_type": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "path": {
+              "pattern": "^packages/contracts/.+/full/.+\\.json$",
+              "type": "string"
+            },
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "media_type",
+            "path",
+            "sha256"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "compatibility_evidence",
+        "error_schema",
+        "fixture_bundle",
+        "model",
+        "state_schema",
+        "valid_example",
+        "wire_schema"
+      ],
+      "type": "object"
+    },
+    "canonical_contract_row_digest_algorithm": {
+      "const": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR"
+    },
+    "canonical_contract_row_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "canonical_contract_status": {
+      "enum": [
+        "PLANNED",
+        "BLOCKED",
+        "PENDING PIN",
+        "PENDING AUTHORITY",
+        "READY"
+      ]
+    },
+    "canonical_input_set_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "canonical_input_set_version": {
+      "const": "bgow-canonical-input-set-v1"
+    },
+    "canonical_source": {
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string"
+        },
+        "path": {
+          "const": "docs/architecture/interfaces.md"
+        }
+      },
+      "required": [
+        "line",
+        "path"
+      ],
+      "type": "object"
+    },
+    "compatibility": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "executed_case_count": {
+          "minimum": 19,
+          "type": "integer"
+        },
+        "generation_round_trip": {
+          "const": "PASS"
+        },
+        "result": {
+          "const": "PASS_INITIAL_MAJOR"
+        }
+      },
+      "required": [
+        "evidence_sha256",
+        "executed_case_count",
+        "generation_round_trip",
+        "result"
+      ],
+      "type": "object"
+    },
+    "contract_id": {
+      "pattern": "^CTR-[0-9]{3}$",
+      "type": "string"
+    },
+    "domain": {
+      "pattern": "^[a-z][a-z0-9_]+$",
+      "type": "string"
+    },
+    "execution_disposition": {
+      "const": "READY"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1"
+    },
+    "failure_policy": {
+      "const": "REJECT_UNBOUND_UNKNOWN_STALE_OR_INCOMPATIBLE_INPUT"
+    },
+    "parent_execution_disposition": {
+      "const": "DISABLED_GATE"
+    },
+    "parent_execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "parent_profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "production_or_conformity_claim": {
+      "const": "PROHIBITED"
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1"
+    },
+    "profile_path": {
+      "const": "baseline/test-profiles/synthetic-full-v1.yaml"
+    },
+    "profile_sha256": {
+      "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+    },
+    "protocol": {
+      "pattern": "^synthetic-[a-z0-9-]+-v1$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_base_commit": {
+      "const": "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660"
+    }
+  },
+  "required": [
+    "accountable_component",
+    "active_profile_invoked",
+    "artifacts",
+    "canonical_contract_row_digest_algorithm",
+    "canonical_contract_row_sha256",
+    "canonical_contract_status",
+    "canonical_input_set_digest",
+    "canonical_input_set_version",
+    "canonical_source",
+    "compatibility",
+    "contract_id",
+    "domain",
+    "execution_disposition",
+    "execution_overlay",
+    "failure_policy",
+    "parent_execution_disposition",
+    "parent_execution_overlay",
+    "parent_profile_id",
+    "production_or_conformity_claim",
+    "profile_id",
+    "profile_path",
+    "profile_sha256",
+    "protocol",
+    "schema_version",
+    "source_base_commit"
+  ],
+  "title": "BGOW immutable materialised SYNTHETIC_FULL_V1 contract profile binding",
+  "type": "object"
+}

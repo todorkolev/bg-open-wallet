@@ -15,6 +15,8 @@ import sys
 import tempfile
 import unittest
 from copy import deepcopy
+from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -29,6 +31,107 @@ REPO = foundation._repo_from(Path.cwd())
 READY_PATH = "packages/contracts/readiness/synthetic-e2e-v1.json"
 VECTOR_PATH = "packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.json"
 REPORT_PATH = "packages/testkit/onboarding/reference-traces/contract-readiness-candidate-results-v1.json"
+CTR002_CHAINS = (
+    ("mdoc", foundation.PID_MDOC_IACA_DER, foundation.PID_MDOC_DOCUMENT_SIGNER_DER),
+    ("sd-jwt", foundation.PID_SD_JWT_ROOT_DER, foundation.PID_SD_JWT_SIGNER_DER),
+)
+# The CTR-002 PID chains are frozen fixtures with fixed validity windows, and the
+# generator validates them at the scenario signing instant rather than at the wall
+# clock: _validate_direct_x509_chain is called with signing_epoch 1784721600 for the
+# mdoc issuer chain and with the SD-JWT issuer "iat" (the same second) for the
+# SD-JWT chain. The independent OpenSSL corroboration below evaluates the same
+# frozen chains at that same instant, so it checks what the generator actually
+# claims instead of drifting into a wall-clock assertion the fixtures never made.
+CTR002_CHAIN_VERIFICATION_AT = foundation.PID_MDOC_CREDENTIAL_ISSUED_AT
+
+
+def _instant_epoch(instant: str) -> int:
+    return int(
+        datetime.strptime(instant, "%Y-%m-%dT%H:%M:%SZ")
+        .replace(tzinfo=timezone.utc)
+        .timestamp()
+    )
+
+
+def _epoch_instant(epoch: int) -> str:
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _write_ctr002_chain_pems(
+    openssl: str, directory: Path, label: str, root_der: bytes, leaf_der: bytes
+) -> tuple[Path, Path]:
+    written: list[Path] = []
+    for role, der in (("root", root_der), ("leaf", leaf_der)):
+        der_path = directory / f"{label}-{role}.der"
+        pem_path = directory / f"{label}-{role}.pem"
+        der_path.write_bytes(der)
+        subprocess.run(
+            [
+                openssl,
+                "x509",
+                "-inform",
+                "DER",
+                "-in",
+                str(der_path),
+                "-out",
+                str(pem_path),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        written.append(pem_path)
+    return written[0], written[1]
+
+
+def _ctr002_chain_window(openssl: str, *pem_paths: Path) -> tuple[int, int]:
+    """Return the epoch window in which every certificate of a chain is valid."""
+    not_before = 0
+    not_after = 1 << 62
+    for pem_path in pem_paths:
+        dates = subprocess.run(
+            [
+                openssl,
+                "x509",
+                "-in",
+                str(pem_path),
+                "-noout",
+                "-startdate",
+                "-enddate",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        bounds: dict[str, int] = {}
+        for line in dates.splitlines():
+            field, _, value = line.partition("=")
+            bounds[field.strip()] = int(
+                datetime.strptime(value.strip(), "%b %d %H:%M:%S %Y GMT")
+                .replace(tzinfo=timezone.utc)
+                .timestamp()
+            )
+        not_before = max(not_before, bounds["notBefore"])
+        not_after = min(not_after, bounds["notAfter"])
+    return not_before, not_after
+
+
+def _ctr002_verify_at(
+    openssl: str, root_pem: Path, leaf_pem: Path, epoch: int
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            openssl,
+            "verify",
+            "-attime",
+            str(epoch),
+            "-CAfile",
+            str(root_pem),
+            str(leaf_pem),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
 
 
 def _rebind_vectors_report_and_readiness(
@@ -175,9 +278,16 @@ class FoundationTests(unittest.TestCase):
 
     def test_canonical_snapshot_is_exact(self) -> None:
         descriptor, digest = foundation._canonical_snapshot(REPO)
-        self.assertEqual(252, len(descriptor["records"]))
-        self.assertEqual("bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078", digest)
+        self.assertEqual(261, len(descriptor["records"]))
+        self.assertEqual("14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3", digest)
         self.assertEqual(115, sum(row["kind"] == "upstream_gitlink" for row in descriptor["records"]))
+        self.assertEqual(143, sum(row["kind"] == "canonical_blob" for row in descriptor["records"]))
+        # The accepted FULL canon is IN the source base, not merely referenced
+        # by it: these two files are what the FULL profile selection and the
+        # twenty-standard registry are derived from.
+        paths = {row["path"] for row in descriptor["records"]}
+        self.assertIn("baseline/test-profiles/synthetic-full-v1.yaml", paths)
+        self.assertIn("baseline/versions.lock", paths)
 
     def test_uncommitted_canonical_change_cannot_change_generation(self) -> None:
         with tempfile.TemporaryDirectory(prefix="bgow-foundation-source-lock-") as temp:
@@ -557,26 +667,14 @@ class FoundationTests(unittest.TestCase):
             self.skipTest("OpenSSL is unavailable")
         with tempfile.TemporaryDirectory(prefix="bgow-ctr002-x509-") as temp:
             directory = Path(temp)
-            pairs = (
-                (
-                    "mdoc",
-                    foundation.PID_MDOC_IACA_DER,
-                    foundation.PID_MDOC_DOCUMENT_SIGNER_DER,
-                ),
-                (
-                    "sd-jwt",
-                    foundation.PID_SD_JWT_ROOT_DER,
-                    foundation.PID_SD_JWT_SIGNER_DER,
-                ),
-            )
-            for label, root_der, leaf_der in pairs:
+            scenario_epoch = _instant_epoch(CTR002_CHAIN_VERIFICATION_AT)
+            for label, root_der, leaf_der in CTR002_CHAINS:
                 with self.subTest(label=label):
                     root_path = directory / f"{label}-root.der"
                     leaf_path = directory / f"{label}-leaf.der"
-                    root_pem = directory / f"{label}-root.pem"
-                    leaf_pem = directory / f"{label}-leaf.pem"
-                    root_path.write_bytes(root_der)
-                    leaf_path.write_bytes(leaf_der)
+                    root_pem, leaf_pem = _write_ctr002_chain_pems(
+                        openssl, directory, label, root_der, leaf_der
+                    )
                     root_text = subprocess.run(
                         [
                             openssl,
@@ -615,28 +713,29 @@ class FoundationTests(unittest.TestCase):
                     self.assertIn("Digital Signature", leaf_text)
                     self.assertIn("Subject Key Identifier", leaf_text)
                     self.assertIn("Authority Key Identifier", leaf_text)
-                    for input_path, output_path in (
-                        (root_path, root_pem),
-                        (leaf_path, leaf_pem),
-                    ):
-                        subprocess.run(
-                            [
-                                openssl,
-                                "x509",
-                                "-inform",
-                                "DER",
-                                "-in",
-                                str(input_path),
-                                "-out",
-                                str(output_path),
-                            ],
-                            check=True,
-                            capture_output=True,
-                        )
+                    not_before, not_after = _ctr002_chain_window(
+                        openssl, root_pem, leaf_pem
+                    )
+                    self.assertLessEqual(
+                        not_before,
+                        scenario_epoch,
+                        f"CTR-002 {label} chain is not yet valid at the scenario "
+                        f"signing instant {CTR002_CHAIN_VERIFICATION_AT}; the chain "
+                        f"becomes valid at {_epoch_instant(not_before)}",
+                    )
+                    self.assertLess(
+                        scenario_epoch,
+                        not_after,
+                        f"CTR-002 {label} chain has expired at the scenario signing "
+                        f"instant {CTR002_CHAIN_VERIFICATION_AT}; the chain expires "
+                        f"at {_epoch_instant(not_after)}",
+                    )
                     verified = subprocess.run(
                         [
                             openssl,
                             "verify",
+                            "-attime",
+                            str(scenario_epoch),
                             "-CAfile",
                             str(root_pem),
                             str(leaf_pem),
@@ -682,6 +781,52 @@ class FoundationTests(unittest.TestCase):
                 check=True,
                 capture_output=True,
             )
+
+    def test_ctr002_chain_verification_is_pinned_to_the_scenario_instant(self) -> None:
+        openssl = shutil.which("openssl")
+        if openssl is None:
+            self.skipTest("OpenSSL is unavailable")
+        scenario_epoch = _instant_epoch(CTR002_CHAIN_VERIFICATION_AT)
+        with tempfile.TemporaryDirectory(prefix="bgow-ctr002-attime-") as temp:
+            directory = Path(temp)
+            for label, root_der, leaf_der in CTR002_CHAINS:
+                with self.subTest(label=label):
+                    root_pem, leaf_pem = _write_ctr002_chain_pems(
+                        openssl, directory, label, root_der, leaf_der
+                    )
+                    not_before, not_after = _ctr002_chain_window(
+                        openssl, root_pem, leaf_pem
+                    )
+                    control = _ctr002_verify_at(
+                        openssl, root_pem, leaf_pem, scenario_epoch
+                    )
+                    self.assertEqual(
+                        control.returncode,
+                        0,
+                        f"CTR-002 {label} chain must verify at the scenario signing "
+                        f"instant {CTR002_CHAIN_VERIFICATION_AT}: {control.stderr}",
+                    )
+                    self.assertIn("OK", control.stdout)
+                    too_early = _ctr002_verify_at(
+                        openssl, root_pem, leaf_pem, not_before - 1
+                    )
+                    self.assertNotEqual(
+                        too_early.returncode,
+                        0,
+                        f"CTR-002 {label} chain must be refused one second before "
+                        f"{_epoch_instant(not_before)}: {too_early.stdout}",
+                    )
+                    self.assertIn("certificate is not yet valid", too_early.stderr)
+                    too_late = _ctr002_verify_at(
+                        openssl, root_pem, leaf_pem, not_after + 1
+                    )
+                    self.assertNotEqual(
+                        too_late.returncode,
+                        0,
+                        f"CTR-002 {label} chain must be refused one second after "
+                        f"{_epoch_instant(not_after)}: {too_late.stdout}",
+                    )
+                    self.assertIn("certificate has expired", too_late.stderr)
 
     def test_ctr020_readiness_executes_only_the_exact_control_plan(self) -> None:
         plan_path = "packages/testkit/control-plans/synthetic-e2e-v1.json"
@@ -2762,6 +2907,655 @@ class FoundationTests(unittest.TestCase):
             with self.subTest(maximum_path=path):
                 self.assertEqual(maximum, schemas[path]["x-bgow-maximum-bytes"])
 
+    # --- SYNTHETIC_FULL_V1 selected-profile instances -----------------------
+
+    def test_full_readiness_covers_every_contract_once_with_two_evidence_bodies(
+        self,
+    ) -> None:
+        readiness = json.loads(self.outputs[foundation.FULL_READINESS_PATH])
+        self.assertEqual(foundation.FULL_PROFILE_ID, readiness["profile_id"])
+        self.assertEqual(foundation.FULL_OVERLAY, readiness["execution_overlay"])
+        self.assertEqual(
+            [f"CTR-{number:03d}" for number in range(1, 45)],
+            [row["contract_id"] for row in readiness["contracts"]],
+        )
+        self.assertEqual(
+            40, sum(row["execution_disposition"] == "READY" for row in readiness["contracts"])
+        )
+        self.assertEqual(
+            4,
+            sum(
+                row["execution_disposition"] == "DISABLED_GATE"
+                for row in readiness["contracts"]
+            ),
+        )
+        self.assertEqual(20, len(readiness["external_standard_dispositions"]))
+        materialised = {
+            row["contract_id"]
+            for row in readiness["contracts"]
+            if row["portable_test_evidence"]["domain_case_source"]
+            == "MATERIALISED_FULL_CONTRACT"
+        }
+        self.assertEqual(
+            {"CTR-030", "CTR-031", "CTR-032", "CTR-033", "CTR-039", "CTR-040"},
+            materialised,
+        )
+        for row in readiness["contracts"]:
+            with self.subTest(contract_id=row["contract_id"]):
+                evidence = row["portable_test_evidence"]
+                # Two independent bodies, neither standing in for the other.
+                self.assertNotEqual(
+                    evidence["admission_vector_sha256"], evidence["domain_vector_sha256"]
+                )
+                self.assertGreaterEqual(evidence["domain_executed_case_count"], 1)
+                # Generated READY is candidate readiness only.
+                self.assertEqual("NOT_EXECUTED_G1", evidence["implementation_state"])
+                self.assertEqual(0, evidence["implementation_execution_count"])
+                self.assertEqual(0, evidence["implementation_evidence_count"])
+                for digest_key in (
+                    "artifact_sha256",
+                    "artifact_schema_sha256",
+                    "admission_schema_sha256",
+                    "compatibility_evidence_sha256",
+                ):
+                    uri_key = digest_key.replace("_sha256", "_uri")
+                    path = row[uri_key].removeprefix("repo:")
+                    self.assertEqual(
+                        foundation._sha256(self.outputs[path]), row[digest_key]
+                    )
+        self.assertIn("EFFECTIVE_READY_REQUIRES_FRESH_INDEPENDENT", readiness["effective_readiness_rule"])
+        # The parent ledger is untouched by the FULL selection.
+        parent = json.loads(
+            self.outputs["packages/contracts/readiness/synthetic-e2e-v1.json"]
+        )
+        self.assertEqual(foundation.PROFILE_ID, parent["profile_id"])
+        self.assertEqual(16, len(parent["external_standard_dispositions"]))
+        self.assertEqual(
+            34, sum(row["execution_disposition"] == "READY" for row in parent["contracts"])
+        )
+
+    def test_each_profile_instance_is_refused_by_the_other_profile_schema(self) -> None:
+        """A selected profile is a const, so the wrong instance cannot pass.
+
+        Runtime fallback is prohibited by the FULL machine profile, and this is
+        the executable form of that: neither ledger validates against the
+        other's schema, in either direction.
+        """
+        parent_schema = json.loads(
+            self.outputs["packages/contracts/readiness/contract-readiness/v1/schema.json"]
+        )
+        full_schema = json.loads(self.outputs[foundation.FULL_READINESS_SCHEMA_PATH])
+        parent = json.loads(
+            self.outputs["packages/contracts/readiness/synthetic-e2e-v1.json"]
+        )
+        full = json.loads(self.outputs[foundation.FULL_READINESS_PATH])
+        # Positive controls first.
+        foundation._validate_schema_instance(parent, parent_schema)
+        foundation._validate_schema_instance(full, full_schema)
+        with self.assertRaises(foundation.FoundationError):
+            foundation._validate_schema_instance(full, parent_schema)
+        with self.assertRaises(foundation.FoundationError):
+            foundation._validate_schema_instance(parent, full_schema)
+        parent_plan_schema = json.loads(
+            self.outputs[
+                "packages/contracts/evidence/implementation-control-plan/v1/schema.json"
+            ]
+        )
+        full_plan_schema = json.loads(self.outputs[foundation.FULL_CONTROL_PLAN_SCHEMA_PATH])
+        parent_plan = json.loads(
+            self.outputs["packages/testkit/control-plans/synthetic-e2e-v1.json"]
+        )
+        full_plan = json.loads(self.outputs[foundation.FULL_CONTROL_PLAN_PATH])
+        foundation._validate_schema_instance(parent_plan, parent_plan_schema)
+        foundation._validate_schema_instance(full_plan, full_plan_schema)
+        with self.assertRaises(foundation.FoundationError):
+            foundation._validate_schema_instance(full_plan, parent_plan_schema)
+        with self.assertRaises(foundation.FoundationError):
+            foundation._validate_schema_instance(parent_plan, full_plan_schema)
+        # A FULL admission fixture is refused by the parent admission schema of
+        # the same boundary, and the parent's is refused by the FULL one.
+        source = next(
+            row for row in foundation._contract_sources(REPO) if row.contract_id == "CTR-003"
+        )
+        parent_admission = json.loads(
+            self.outputs["packages/contracts/authentic-source/v1/admission.schema.json"]
+        )
+        full_admission = json.loads(
+            self.outputs["packages/contracts/authentic-source/v1/full-admission.schema.json"]
+        )
+        parent_fixture = foundation._contract_admission_fixture(
+            source, foundation.PROFILE_SHA256
+        )
+        full_fixture = foundation._full_admission_fixture(source)
+        foundation._validate_schema_instance(parent_fixture, parent_admission)
+        foundation._validate_schema_instance(full_fixture, full_admission)
+        with self.assertRaises(foundation.FoundationError):
+            foundation._validate_schema_instance(parent_fixture, full_admission)
+        with self.assertRaises(foundation.FoundationError):
+            foundation._validate_schema_instance(full_fixture, parent_admission)
+
+    def test_full_contract_semantics_refuse_schema_valid_replay_and_transitions(
+        self,
+    ) -> None:
+        """The rules a closed schema cannot express are actually executed.
+
+        Each negative below is submitted to the schema FIRST and must be
+        accepted there; only then is it offered to the semantic validator. A
+        case the schema rejects would prove nothing about replay or state.
+        """
+        source = next(
+            row
+            for row in foundation._contract_sources(REPO)
+            if row.contract_id == "CTR-030"
+        )
+        branch = foundation._contract_spec(source)["full"]
+        wire_schema = json.loads(
+            self.outputs["packages/contracts/provider-notification/v1/full/contract.schema.json"]
+        )
+        state_schema = json.loads(
+            self.outputs["packages/contracts/provider-notification/v1/full/state.schema.json"]
+        )
+        wire = foundation._full_wire_fixture(source, branch)
+        state = foundation._full_state_fixture(source, branch)
+        # Unmutated controls through both layers.
+        foundation._validate_schema_instance(wire, wire_schema)
+        foundation._validate_full_contract_semantics(source, branch, "WIRE", wire)
+        foundation._validate_schema_instance(state, state_schema)
+        foundation._validate_full_contract_semantics(source, branch, "STATE", state)
+
+        first = branch["messages"][0]["name"]
+        last = branch["messages"][-1]["name"]
+        replayed = deepcopy(wire)
+        replayed[last]["message_sequence"] = replayed[first]["message_sequence"]
+        foundation._validate_schema_instance(replayed, wire_schema)
+        with self.assertRaises(foundation.FullContractSemanticError) as replay:
+            foundation._validate_full_contract_semantics(source, branch, "WIRE", replayed)
+        self.assertEqual("FULL.WIRE.SEQUENCE_IS_AN_EXACT_PERMUTATION", replay.exception.rule_id)
+
+        reordered = deepcopy(wire)
+        for name in reordered:
+            reordered[name]["message_sequence"] += len(branch["messages"])
+        foundation._validate_schema_instance(reordered, wire_schema)
+        with self.assertRaises(foundation.FullContractSemanticError) as order:
+            foundation._validate_full_contract_semantics(source, branch, "WIRE", reordered)
+        self.assertEqual("FULL.WIRE.SEQUENCE_IS_AN_EXACT_PERMUTATION", order.exception.rule_id)
+
+        machine = branch["state_machines"][0]
+        previous, current = foundation._full_inadmissible_transition(machine)
+        inadmissible = deepcopy(state)
+        inadmissible["machines"][machine["name"]]["previous_state"] = previous
+        inadmissible["machines"][machine["name"]]["current_state"] = current
+        foundation._validate_schema_instance(inadmissible, state_schema)
+        with self.assertRaises(foundation.FullContractSemanticError) as transition:
+            foundation._validate_full_contract_semantics(
+                source, branch, "STATE", inadmissible
+            )
+        self.assertEqual(
+            "FULL.STATE.TRANSITION_IS_ADMITTED", transition.exception.rule_id
+        )
+
+        self_transition = deepcopy(state)
+        observed = self_transition["machines"][machine["name"]]
+        observed["previous_state"] = observed["current_state"]
+        foundation._validate_schema_instance(self_transition, state_schema)
+        with self.assertRaises(foundation.FullContractSemanticError) as loop:
+            foundation._validate_full_contract_semantics(
+                source, branch, "STATE", self_transition
+            )
+        self.assertEqual("FULL.STATE.TRANSITION_IS_ADMITTED", loop.exception.rule_id)
+
+        # An operation swapped between two schema-valid messages is a semantic
+        # refusal too, not a schema one.
+        swapped = deepcopy(wire)
+        swapped[first]["operation"] = wire[last]["operation"]
+        with self.assertRaises(foundation.FoundationError):
+            foundation._validate_schema_instance(swapped, wire_schema)
+
+    def test_full_materialised_contracts_publish_replayable_fixture_bytes(self) -> None:
+        """A consumer that only receives a digest cannot replay the case."""
+        materialised = {
+            "CTR-030": "packages/contracts/provider-notification/v1",
+            "CTR-031": "packages/contracts/catalogue/v1",
+            "CTR-032": "packages/contracts/identity-matching/v1",
+            "CTR-033": "packages/contracts/payment-sca/v1",
+            "CTR-039": "packages/contracts/external-attestation-issuer/v1",
+            "CTR-040": "packages/contracts/provider-registry/v1",
+        }
+        trace = json.loads(self.outputs[foundation.FULL_CONTRACT_CASE_TRACE_PATH])
+        self.assertEqual(
+            sorted(materialised), sorted(row["contract_id"] for row in trace["results"])
+        )
+        for contract_id, base in materialised.items():
+            with self.subTest(contract_id=contract_id):
+                bundle = json.loads(self.outputs[f"{base}/full/contract-fixtures.json"])
+                schemas = {
+                    "WIRE": json.loads(self.outputs[f"{base}/full/contract.schema.json"]),
+                    "STATE": json.loads(self.outputs[f"{base}/full/state.schema.json"]),
+                    "ERROR": json.loads(self.outputs[f"{base}/full/error.schema.json"]),
+                }
+                source = next(
+                    row
+                    for row in foundation._contract_sources(REPO)
+                    if row.contract_id == contract_id
+                )
+                branch = foundation._contract_spec(source)["full"]
+                self.assertEqual(
+                    len(foundation.FULL_CONTRACT_CASE_CLASSES), len(bundle["cases"])
+                )
+                layers = set()
+                for case in bundle["cases"]:
+                    # The published bytes are the case: re-executing them from
+                    # the bundle alone must reproduce the recorded verdict.
+                    raw = case["fixture_jcs"].encode("utf-8")
+                    self.assertEqual(foundation._sha256(raw), case["fixture_sha256"])
+                    instance = foundation._strict_load_json(raw, "jcs", case["case_id"])
+                    layer = _replayed_rejection_layer(
+                        source, branch, case["target_schema"], schemas, instance
+                    )
+                    self.assertEqual(case["observed_rejection_layer"], layer)
+                    self.assertEqual(case["expected_rejection_layer"], layer)
+                    self.assertEqual(
+                        case["observed_validation"],
+                        "ACCEPT" if layer == "NONE" else "REJECT",
+                    )
+                    layers.add(layer)
+                # Both refusal layers must have refused something, or the
+                # semantic validator never ran.
+                self.assertEqual({"NONE", "SCHEMA", "SEMANTIC"}, layers)
+
+    def test_full_control_plan_is_the_applicable_canonical_projection(self) -> None:
+        """Applicability comes from the traceability register, not a second audit."""
+        plan = json.loads(self.outputs[foundation.FULL_CONTROL_PLAN_PATH])
+        parent = json.loads(
+            self.outputs["packages/testkit/control-plans/synthetic-e2e-v1.json"]
+        )
+        self.assertEqual(146, len(parent["controls"]))
+        self.assertEqual(136, len(plan["controls"]))
+        self.assertEqual(10, len(plan["superseded_parent_controls"]))
+        superseded = {row["control_id"] for row in plan["superseded_parent_controls"]}
+        carried = {row["control_id"] for row in plan["controls"]}
+        self.assertEqual(set(), superseded & carried)
+        self.assertEqual(
+            {row["control_id"] for row in parent["controls"]}, superseded | carried
+        )
+        observed = {
+            disposition: {
+                row["control_id"] for row in plan["controls"] if row["disposition"] == disposition
+            }
+            for disposition in foundation.DISPOSITIONS
+        }
+        self.assertEqual(
+            {"IMPLEMENT": 114, "DISABLED_GATE": 5, "PROMOTION_BLOCKED": 17},
+            {name: len(values) for name, values in observed.items()},
+        )
+        applicability = foundation._canonical_control_applicability(REPO)
+        full_only = {
+            control_id
+            for control_id, kind in applicability.items()
+            if kind == "FULL_ONLY"
+        }
+        parent_only = {
+            control_id
+            for control_id, kind in applicability.items()
+            if kind == "PARENT_ONLY"
+        }
+        self.assertEqual(26, len(full_only))
+        self.assertEqual(superseded, parent_only)
+        parent_dispositions = {
+            row["control_id"]: row["disposition"] for row in parent["controls"]
+        }
+        for control_id in full_only:
+            with self.subTest(control_id=control_id):
+                # PROMOTION_BLOCKED under the parent, IMPLEMENT under the
+                # selection that admits it. The parent plan does not move.
+                self.assertEqual("PROMOTION_BLOCKED", parent_dispositions[control_id])
+                self.assertIn(control_id, observed["IMPLEMENT"])
+        for control_id in parent_only:
+            with self.subTest(control_id=control_id):
+                self.assertEqual("DISABLED_GATE", parent_dispositions[control_id])
+        for row in plan["controls"]:
+            with self.subTest(control_id=row["control_id"]):
+                self.assertTrue(
+                    row["expected_evidence"]["uri_template"].startswith(
+                        "urn:bgow:evidence:synthetic_full_v1:"
+                    )
+                )
+                self.assertEqual(
+                    "NOT_EXECUTED_G1",
+                    row["expected_evidence"]["implementation_evidence_state"],
+                )
+        # An applicability sentence this derivation does not recognise is
+        # refused rather than silently classified as inherited.
+        with self.assertRaises(foundation.FoundationError) as unknown:
+            foundation._control_profile_applicability(
+                {
+                    "applicability": "partly SYNTHETIC_FULL_V1 when convenient",
+                    "control_id": "WAL-001-C01",
+                }
+            )
+        self.assertIn("profile split", str(unknown.exception))
+        self.assertEqual(
+            "INHERITED",
+            foundation._control_profile_applicability(
+                {"applicability": "pilot and production project policy", "control_id": "X"}
+            ),
+        )
+
+    def test_the_parent_overlay_keeps_its_own_dispositions_and_refusals(self) -> None:
+        """The FULL selection adds an instance; it never edits the parent's."""
+        for base, contract_id in (
+            ("packages/contracts/provider-notification/v1", "CTR-030"),
+            ("packages/contracts/catalogue/v1", "CTR-031"),
+        ):
+            with self.subTest(contract_id=contract_id):
+                profile = json.loads(self.outputs[f"{base}/contract-profile.json"])
+                self.assertEqual("SYNTHETIC_E2E_V1", profile["execution_overlay"])
+                self.assertEqual("DISABLED_GATE", profile["execution_disposition"])
+                self.assertFalse(profile["active_profile_invoked"])
+                self.assertEqual(
+                    "REJECT_BEFORE_CALL_QUEUE_RETRY_OR_DURABLE_STATE",
+                    profile["failure_policy"],
+                )
+                full = profile["full_execution"]
+                self.assertEqual("SYNTHETIC_FULL_V1", full["execution_overlay"])
+                self.assertEqual("READY", full["execution_disposition"])
+                self.assertEqual("DISABLED_GATE", full["parent_execution_disposition"])
+                self.assertTrue(full["active_profile_invoked"])
+                self.assertEqual("PROHIBITED", full["production_or_conformity_claim"])
+                model = json.loads(self.outputs[f"{base}/contract-model.json"])
+                self.assertEqual("SYNTHETIC_E2E_V1", model["execution_overlay"])
+        # A boundary neither profile routes carries the same disposition twice
+        # and gains no FULL material.
+        profile = json.loads(
+            self.outputs["packages/contracts/wallet-unit-service/v1/contract-profile.json"]
+        )
+        self.assertEqual("DISABLED_GATE", profile["execution_disposition"])
+        self.assertEqual("DISABLED_GATE", profile["full_execution"]["execution_disposition"])
+        self.assertNotIn(
+            "packages/contracts/wallet-unit-service/v1/full/contract.schema.json",
+            self.outputs,
+        )
+
+
+def _replayed_rejection_layer(source, branch, target, schemas, instance):
+    """Classify which layer refuses one published FULL contract fixture.
+
+    This is a module helper rather than inline handlers because the classifier
+    must OBSERVE a refusal rather than let one pass. The caller asserts the
+    returned layer against the recorded one, so a refusal that stops happening
+    changes the return value and fails the test instead of vanishing into an
+    except branch.
+    """
+    try:
+        foundation._validate_schema_instance(instance, schemas[target])
+    except foundation.FoundationError as schema_error:
+        assert str(schema_error)
+        return "SCHEMA"
+    try:
+        foundation._validate_full_contract_semantics(source, branch, target, instance)
+    except foundation.FullContractSemanticError as semantic_error:
+        assert semantic_error.rule_id in foundation.FULL_CONTRACT_SEMANTIC_RULE_IDS
+        return "SEMANTIC"
+    return "NONE"
+
+class FullProfileSelectionTests(unittest.TestCase):
+    """Derivations that read the canonical sources directly.
+
+    A separate class on purpose: none of these needs the generated output
+    map, so none of them should pay for building it. That is also what
+    makes an individual mutation proof over one of these properties a
+    seconds-long run rather than a full generation.
+    """
+
+    def test_generation_refuses_a_descriptor_its_declared_digest_does_not_cover(
+        self,
+    ) -> None:
+        """The declared snapshot digest is a gate, not a label.
+
+        Two directions, because only one of them was ever exercised. Declaring
+        a digest the measured descriptor does not produce must refuse, and a
+        canonical byte that changes under an unchanged declared digest must
+        refuse as well -- that second case is the one that would let a
+        canonical edit through with stale generated bytes.
+        """
+        descriptor, digest = foundation._canonical_snapshot(REPO)
+        with patch.object(
+            foundation, "CANONICAL_SNAPSHOT_SHA256", "0" * 63 + "1"
+        ):
+            with self.assertRaises(foundation.FoundationError) as declared:
+                foundation._canonical_snapshot(REPO)
+        self.assertIn("canonical snapshot drift", str(declared.exception))
+
+        mutated = deepcopy(descriptor)
+        mutated["records"][0]["content_sha256"] = "f" * 64
+        self.assertNotEqual(digest, foundation._sha256(foundation._jcs(mutated)))
+        with patch.object(
+            foundation, "canonical_descriptor", return_value=mutated
+        ):
+            with self.assertRaises(foundation.FoundationError) as measured:
+                foundation._canonical_snapshot(REPO)
+        self.assertIn("canonical snapshot drift", str(measured.exception))
+
+    def test_full_dispositions_are_derived_from_the_canonical_register(self) -> None:
+        """The FULL split is read out of docs/, never typed here.
+
+        Two canonical cells must agree before a parent-disabled boundary moves,
+        and the FULL machine profile's own component activation is a third,
+        independent source. The negatives below break each agreement in turn.
+        """
+        sources = foundation._contract_sources(REPO)
+        full_ready = {
+            source.contract_id for source in sources if source.full_disposition == "READY"
+        }
+        parent_ready = {
+            source.contract_id for source in sources if source.disposition == "READY"
+        }
+        self.assertEqual(40, len(full_ready))
+        self.assertEqual(
+            {"CTR-007", "CTR-012", "CTR-025", "CTR-041"},
+            {source.contract_id for source in sources} - full_ready,
+        )
+        self.assertEqual(
+            {"CTR-030", "CTR-031", "CTR-032", "CTR-033", "CTR-039", "CTR-040"},
+            full_ready - parent_ready,
+        )
+        self.assertEqual(set(), parent_ready - full_ready, "FULL never withdraws a parent route")
+        # docs/architecture/synthetic-full-v1.md names twenty contracts whose
+        # FULL execution disposition this task must carry.
+        for contract_id in (
+            "CTR-005", "CTR-008", "CTR-009", "CTR-010", "CTR-011", "CTR-015",
+            "CTR-024", "CTR-026", "CTR-027", "CTR-028", "CTR-030", "CTR-031",
+            "CTR-032", "CTR-033", "CTR-034", "CTR-035", "CTR-037", "CTR-038",
+            "CTR-039", "CTR-040",
+        ):
+            with self.subTest(contract_id=contract_id):
+                self.assertIn(contract_id, full_ready)
+
+        # A FULL route with no status qualifier, and a status qualifier with no
+        # FULL route, are both refusals rather than a resolved disagreement.
+        with self.assertRaises(foundation.FoundationError) as route_only:
+            foundation._full_contract_disposition(
+                "CTR-030", "DISABLED_GATE", "E2E: no route; FULL DEC-030: x", ""
+            )
+        self.assertIn("disagree", str(route_only.exception))
+        with self.assertRaises(foundation.FoundationError) as status_only:
+            foundation._full_contract_disposition(
+                "CTR-030", "DISABLED_GATE", "active: no route; future x", "— FULL synthetic"
+            )
+        self.assertIn("disagree", str(status_only.exception))
+        with self.assertRaises(foundation.FoundationError) as active_row:
+            foundation._full_contract_disposition(
+                "CTR-001", "READY", "`SVC-WP`", "— FULL synthetic"
+            )
+        self.assertIn("profile qualifier", str(active_row.exception))
+        # Positive controls: both cells present, and both absent.
+        self.assertEqual(
+            "READY",
+            foundation._full_contract_disposition(
+                "CTR-030", "DISABLED_GATE", "E2E: no route; FULL DEC-030: x", "— FULL synthetic"
+            ),
+        )
+        self.assertEqual(
+            "DISABLED_GATE",
+            foundation._full_contract_disposition(
+                "CTR-025", "DISABLED_GATE", "active: no route; future x", ""
+            ),
+        )
+        # `FULL` inside a longer token is not a route declaration.
+        self.assertEqual(
+            "DISABLED_GATE",
+            foundation._full_contract_disposition(
+                "CTR-025", "DISABLED_GATE", "`EXT-RP/registrar clients/FULL APP-OPERATOR`", ""
+            ),
+        )
+
+    def test_full_admitted_boundaries_need_an_active_component_in_the_full_profile(
+        self,
+    ) -> None:
+        """The interface register and the machine profile must agree.
+
+        The implication is one-way on purpose: SVC-WP is ACTIVE while CTR-025
+        stays disabled, because the FULL delta withdraws the SVC-WUS route and
+        not the wallet-provider component.
+        """
+        activation = foundation._full_effective_activation(REPO)
+        self.assertEqual(35, len(activation["ACTIVE"]))
+        self.assertEqual(
+            {"ADP-NOTIF", "ADP-QTSP", "ADP-RP-REGCERT-CA", "SVC-WUS"},
+            activation["INACTIVE"],
+        )
+        sources = foundation._contract_sources(REPO)
+        for source in sources:
+            if source.full_disposition == "READY":
+                with self.subTest(contract_id=source.contract_id):
+                    self.assertIn(source.accountable_component, activation["ACTIVE"])
+        self.assertIn("SVC-WP", activation["ACTIVE"])
+        self.assertEqual(
+            "DISABLED_GATE",
+            next(s for s in sources if s.contract_id == "CTR-025").full_disposition,
+        )
+        # Break the agreement: a FULL-admitted row whose component the profile
+        # marks INACTIVE must fail generation.
+        broken = [
+            replace(source, accountable_component="ADP-QTSP")
+            if source.contract_id == "CTR-030"
+            else source
+            for source in sources
+        ]
+        with self.assertRaises(foundation.FoundationError) as caught:
+            foundation._assert_full_registry_agreement(REPO, broken)
+        self.assertIn("INACTIVE in the FULL effective registry", str(caught.exception))
+        # Unmutated control.
+        foundation._assert_full_registry_agreement(REPO, sources)
+
+    def test_standard_dispositions_are_scoped_to_the_selected_profile(self) -> None:
+        """Sixteen for the parent, twenty for FULL, from the same lock.
+
+        docs/architecture/interfaces.md scopes external_standard_dispositions to
+        the standards the SELECTED machine profile or an active canonical
+        contract references. Growing the parent to twenty would have made the
+        FULL-only TS9/TS10/TS12 pins assert LOCKED_PROJECT_PROFILE and READY
+        inside an overlay that references none of them.
+        """
+        parent = foundation._standard_dispositions(
+            REPO, foundation.PROFILE_SHA256, foundation.OVERLAY
+        )
+        full = foundation._standard_dispositions(
+            REPO, foundation.FULL_PROFILE_SHA256, foundation.FULL_OVERLAY
+        )
+        self.assertEqual(16, len(parent))
+        self.assertEqual(20, len(full))
+        parent_ids = {row["standard_id"] for row in parent}
+        full_ids = {row["standard_id"] for row in full}
+        self.assertEqual(
+            {"draft-google-cfrg-libzk-02", "eudi-ts9", "eudi-ts10", "eudi-ts12"},
+            full_ids - parent_ids,
+        )
+        self.assertEqual(set(), parent_ids - full_ids)
+        for standard_id in ("eudi-ts9", "eudi-ts10", "eudi-ts12"):
+            with self.subTest(standard_id=standard_id):
+                self.assertNotIn(standard_id, parent_ids)
+        rows = {row["standard_id"]: row for row in full}
+        # A selected input with no assessed normative artefact is SPEC_FROZEN,
+        # not a locked project profile: the FULL delta itself makes the exact
+        # native wire, transcript, circuit and build digest vectors a
+        # precondition of the first dependent feature build.
+        self.assertEqual(
+            "SPEC_FROZEN", rows["draft-google-cfrg-libzk-02"]["implementation_disposition"]
+        )
+        self.assertEqual(
+            "PROMOTION_BLOCKED", rows["draft-google-cfrg-libzk-02"]["promotion_disposition"]
+        )
+        for standard_id in ("eudi-ts9", "eudi-ts10", "eudi-ts12"):
+            with self.subTest(standard_id=standard_id):
+                self.assertEqual(
+                    "LOCKED_PROJECT_PROFILE", rows[standard_id]["implementation_disposition"]
+                )
+        # The two standards whose route is absent stay absent under FULL as
+        # well: the FULL delta pins no artefact for either.
+        for standard_id in ("iso-18013-7", "csc-api"):
+            with self.subTest(standard_id=standard_id):
+                self.assertEqual("DISABLED_GATE", rows[standard_id]["implementation_disposition"])
+                self.assertEqual("NOT_APPLICABLE", rows[standard_id]["promotion_disposition"])
+        # Every impacted contract the four FULL pins name is a real canonical
+        # row, and each set is sorted and unique.
+        known = {f"CTR-{number:03d}" for number in range(1, 45)}
+        for row in full:
+            with self.subTest(standard_id=row["standard_id"]):
+                impacted = row["impacted_contract_ids"]
+                self.assertEqual(sorted(set(impacted)), impacted)
+                self.assertTrue(set(impacted) <= known)
+        with self.assertRaises(foundation.FoundationError) as unknown:
+            foundation._standard_dispositions(
+                REPO, foundation.FULL_PROFILE_SHA256, "SYNTHETIC_OTHER_V1"
+            )
+        self.assertIn("no standard selection", str(unknown.exception))
+
+    def test_a_full_vocabulary_may_exist_only_for_a_full_only_route(self) -> None:
+        """Both directions, so neither a fork nor a gap can pass.
+
+        A boundary both profiles run shares one canonical vocabulary; forking
+        it would create two sources of truth for one canonical row. A boundary
+        FULL admits and the parent disables must have one, or its FULL
+        readiness row would carry admission evidence and no domain contract.
+        """
+        sources = {row.contract_id: row for row in foundation._contract_sources(REPO)}
+        for contract_id in ("CTR-030", "CTR-031", "CTR-032", "CTR-033", "CTR-039", "CTR-040"):
+            with self.subTest(contract_id=contract_id):
+                branch = foundation._contract_spec(sources[contract_id])["full"]
+                self.assertIsNotNone(branch)
+                self.assertGreaterEqual(len(branch["messages"]), 3)
+                self.assertGreaterEqual(len(branch["state_machines"]), 1)
+                self.assertGreaterEqual(len(branch["errors"]), 3)
+                self.assertGreaterEqual(len(branch["invariants"]), 3)
+                for message in branch["messages"]:
+                    self.assertGreaterEqual(
+                        len(message["fields"]),
+                        3,
+                        f"{contract_id}/{message['name']} is an envelope, not a contract",
+                    )
+        for contract_id in ("CTR-001", "CTR-025"):
+            with self.subTest(contract_id=contract_id):
+                self.assertIsNone(
+                    foundation._contract_spec(sources[contract_id])["full"]
+                )
+        # A FULL vocabulary on a row both profiles already run is refused.
+        with patch.dict(
+            foundation.CONTRACT_SPECS,
+            {"CTR-001": {**foundation.CONTRACT_SPECS["CTR-001"], "full": {"x": 1}}},
+        ):
+            with self.assertRaises(foundation.FoundationError) as fork:
+                foundation._contract_spec(sources["CTR-001"])
+        self.assertIn("without a FULL-only route", str(fork.exception))
+        # A FULL-admitted row with no vocabulary is refused.
+        with patch.dict(
+            foundation.CONTRACT_SPECS,
+            {"CTR-030": {**foundation.CONTRACT_SPECS["CTR-030"], "full": None}},
+        ):
+            with self.assertRaises(foundation.FoundationError) as gap:
+                foundation._contract_spec(sources["CTR-030"])
+        self.assertIn("no materialised FULL vocabulary", str(gap.exception))
+
 
 class Ctr001WebAuthnIdentityTests(unittest.TestCase):
     def test_ctr001_webauthn_identity_matches_canon_and_ctr024(self) -> None:
@@ -2999,8 +3793,44 @@ class ExternallyOwnedPathTests(unittest.TestCase):
             "packages/testkit/onboarding/simulators/pid-activation/simulator.mjs",
             "packages/testkit/onboarding/simulators/runtime.mjs",
         }
+        # BGOW-001.52's portable presentation conformance suite. Seventeen
+        # already-committed files that no owner could declare while
+        # OWNER_TASK_RE refused three-digit Run 2 minors and while nothing
+        # under conformance/ was claimable; `foundation.py check` reported all
+        # seventeen as drift. They are enumerated one exact path at a time on
+        # purpose: a directory or prefix claim would have silenced every future
+        # file added beside them as well.
+        run2_conformance_suite = {
+            "packages/testkit/conformance/README.md",
+            "packages/testkit/conformance/disabled-profiles.json",
+            "packages/testkit/conformance/fixtures/proximity-downgrade.json",
+            "packages/testkit/conformance/fixtures/proximity-malformed.json",
+            "packages/testkit/conformance/fixtures/proximity-negative.json",
+            "packages/testkit/conformance/fixtures/proximity-positive.json",
+            "packages/testkit/conformance/fixtures/proximity-replay.json",
+            "packages/testkit/conformance/fixtures/proximity-version-skew.json",
+            "packages/testkit/conformance/fixtures/remote-downgrade.json",
+            "packages/testkit/conformance/fixtures/remote-malformed.json",
+            "packages/testkit/conformance/fixtures/remote-negative.json",
+            "packages/testkit/conformance/fixtures/remote-positive.json",
+            "packages/testkit/conformance/fixtures/remote-replay.json",
+            "packages/testkit/conformance/fixtures/remote-version-skew.json",
+            "packages/testkit/conformance/obligations.json",
+            "packages/testkit/conformance/src/suite.mjs",
+            "packages/testkit/conformance/test/conformance.test.mjs",
+        }
+        # BGOW-001.130's npm workspace member manifest, the one planned file at
+        # the top level of a shared component root that is not a component
+        # manifest. It does not exist yet, which is the ordinary state of a
+        # claim before its owner has run.
+        run2_workspace_registration = {
+            "packages/testkit/package.json",
+        }
         self.assertEqual(
-            b10_component_manifests | g2_semantic_lab,
+            b10_component_manifests
+            | g2_semantic_lab
+            | run2_conformance_suite
+            | run2_workspace_registration,
             set(foundation.DECLARED_NON_GENERATED_PATHS),
         )
         # One pair for every component root this generator writes into. A
@@ -3027,6 +3857,25 @@ class ExternallyOwnedPathTests(unittest.TestCase):
             with self.subTest(relative=relative):
                 self.assertEqual(
                     "BGOW-001.03",
+                    foundation.DECLARED_COMPONENT_ROOT_OWNERSHIP[relative],
+                )
+        for relative in run2_conformance_suite:
+            with self.subTest(relative=relative):
+                self.assertEqual(
+                    "BGOW-001.52",
+                    foundation.DECLARED_COMPONENT_ROOT_OWNERSHIP[relative],
+                )
+        # The one admitted top-level name that is not a component manifest is
+        # still a top-level name at a detection root, and it is still claimed
+        # from the enumerated allowlist rather than by a spelling rule.
+        for relative in run2_workspace_registration:
+            with self.subTest(relative=relative):
+                parent, _, name = relative.rpartition("/")
+                self.assertIn(parent, foundation.DETECTION_ROOTS)
+                self.assertIn(name, foundation.COMPONENT_ROOT_TOP_LEVEL_BASENAMES)
+                self.assertNotIn(name, foundation.COMPONENT_MANIFEST_BASENAMES)
+                self.assertEqual(
+                    "BGOW-001.130",
                     foundation.DECLARED_COMPONENT_ROOT_OWNERSHIP[relative],
                 )
 
@@ -3087,7 +3936,7 @@ class ExternallyOwnedPathTests(unittest.TestCase):
         self.assertTrue(declared, "the declaration must not be empty")
         for relative, owner in declared.items():
             with self.subTest(relative=relative):
-                self.assertRegex(owner, r"\ABGOW-\d{3}\.\d{2}\Z")
+                self.assertRegex(owner, r"\ABGOW-\d{3}\.\d{2,3}\Z")
                 self.assertEqual(
                     1,
                     len(
@@ -3134,6 +3983,28 @@ class ExternallyOwnedPathTests(unittest.TestCase):
                         ((relative, "BGOW-001.02"),)
                     ),
                 )
+        # The top-level admission is an enumerated allowlist. The npm workspace
+        # manifest BGOW-001.130 must place at a shared root is on it; every
+        # other top-level name, including near-misses of the admitted ones,
+        # stays unclaimable at that level.
+        self.assertEqual(
+            {"packages/testkit/package.json": "BGOW-001.130"},
+            foundation._declared_component_root_ownership(
+                (("packages/testkit/package.json", "BGOW-001.130"),)
+            ),
+        )
+        for relative in (
+            "packages/testkit/package-lock.json",
+            "packages/testkit/tsconfig.json",
+            "packages/policy-model/package.yaml",
+            "packages/contracts/COMPONENT.yml",
+        ):
+            with self.subTest(relative=relative):
+                with self.assertRaises(foundation.FoundationError) as refused:
+                    foundation._declared_component_root_ownership(
+                        ((relative, "BGOW-001.130"),)
+                    )
+                self.assertIn("component root", str(refused.exception))
 
     def test_a_claim_inside_a_deletion_root_is_refused(self) -> None:
         """A claim may not contradict this generator's delete authority.
@@ -3283,13 +4154,36 @@ class ExternallyOwnedPathTests(unittest.TestCase):
     def test_a_claim_without_a_well_formed_owning_task_is_refused(self) -> None:
         """An unattributed claim is not a claim; it is the old tolerance."""
         relative = "packages/testkit/onboarding/oracle/a.mjs"
-        for owner in ("", "BGOW-001", "bgow-001.03", "BGOW-001.03 ", "PKG-TESTKIT"):
+        for owner in (
+            "",
+            "BGOW-001",
+            "bgow-001.03",
+            "BGOW-001.03 ",
+            "PKG-TESTKIT",
+            # Run 2 widened the minor number to three digits. The major/minor
+            # shape did not move with it: one digit, four digits, a missing
+            # major and a non-numeric minor are still refused.
+            "BGOW-001.3",
+            "BGOW-001.0130",
+            "BGOW-01.130",
+            "BGOW-001.13a",
+        ):
             with self.subTest(owner=owner):
                 with self.assertRaises(foundation.FoundationError) as caught:
                     foundation._declared_component_root_ownership(
                         ((relative, owner),)
                     )
                 self.assertIn("owning task", str(caught.exception))
+        # A two-digit Run 1 minor and a three-digit Run 2 minor are both
+        # accepted, so the widened width is exercised rather than assumed.
+        for owner in ("BGOW-001.03", "BGOW-001.130"):
+            with self.subTest(owner=owner):
+                self.assertEqual(
+                    {relative: owner},
+                    foundation._declared_component_root_ownership(
+                        ((relative, owner),)
+                    ),
+                )
 
     def test_a_malformed_declaration_entry_is_refused(self) -> None:
         relative = "packages/testkit/onboarding/oracle/a.mjs"
@@ -3930,6 +4824,28 @@ PLAN_OBLIGATIONS = {
         "test_compiled_policy_resources_are_manifest_bound_and_not_resolved",
         "test_policy_is_minimised_and_never_promotes_itself",
         "test_synthetic_assurance_labels_do_not_create_real_assurance_claims",
+    ),
+    # The SYNTHETIC_FULL_V1 selection: derivation, evidence, refusals.
+    "O13": (
+        "test_full_dispositions_are_derived_from_the_canonical_register",
+        "test_full_admitted_boundaries_need_an_active_component_in_the_full_profile",
+        "test_a_full_vocabulary_may_exist_only_for_a_full_only_route",
+        "test_the_parent_overlay_keeps_its_own_dispositions_and_refusals",
+    ),
+    "O14": (
+        "test_full_readiness_covers_every_contract_once_with_two_evidence_bodies",
+        "test_full_control_plan_is_the_applicable_canonical_projection",
+        "test_standard_dispositions_are_scoped_to_the_selected_profile",
+    ),
+    "O15": (
+        "test_each_profile_instance_is_refused_by_the_other_profile_schema",
+        "test_full_contract_semantics_refuse_schema_valid_replay_and_transitions",
+        "test_full_materialised_contracts_publish_replayable_fixture_bytes",
+    ),
+    "O16": (
+        "test_canonical_snapshot_is_exact",
+        "test_generation_refuses_a_descriptor_its_declared_digest_does_not_cover",
+        "test_uncommitted_canonical_change_cannot_change_generation",
     ),
     "O3": (
         "test_no_non_generated_path_is_inside_any_deletion_root",

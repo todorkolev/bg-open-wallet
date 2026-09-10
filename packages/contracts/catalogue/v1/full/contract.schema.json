@@ -1,0 +1,433 @@
+{
+  "$id": "urn:bgow:contract:ctr-031:wire:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Versioned SYNTHETIC_FULL_V1 request/response contract for this canonical boundary. Every admitted message is one closed object; there is no open extension point and no external conformity claim.",
+  "properties": {
+    "admit_definition_snapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "d47bb64e5e88eec16f687df00f76dff43db0bdecaaad77d65fc5419436449351"
+        },
+        "contract_id": {
+          "const": "CTR-031"
+        },
+        "definition_id": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "definition_jcs": {
+          "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+          "type": "string"
+        },
+        "definition_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "effective_from": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "effective_until": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "external_fetch_made": {
+          "const": false
+        },
+        "message_name": {
+          "const": "admit_definition_snapshot"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "namespace": {
+          "enum": [
+            "urn:bg-open-wallet:synthetic:catalogue:1"
+          ]
+        },
+        "operation": {
+          "const": "ADMIT_SYNTHETIC_CATALOGUE_DEFINITION_SNAPSHOT"
+        },
+        "previous_snapshot_reference": {
+          "pattern": "^(?:NONE_INITIAL|[A-Za-z0-9_-]{22})$",
+          "type": "string"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-common-catalogue-v1"
+        },
+        "release_manifest_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "snapshot_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "snapshot_version": {
+          "type": "integer"
+        },
+        "source": {
+          "enum": [
+            "RELEASE_BOUND_PINNED_SYNTHETIC_FIXTURE"
+          ]
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "contract_id",
+        "definition_id",
+        "definition_jcs",
+        "definition_sha256",
+        "effective_from",
+        "effective_until",
+        "execution_overlay",
+        "external_fetch_made",
+        "message_name",
+        "message_sequence",
+        "namespace",
+        "operation",
+        "previous_snapshot_reference",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "release_manifest_sha256",
+        "schema_version",
+        "snapshot_id",
+        "snapshot_version",
+        "source"
+      ],
+      "type": "object"
+    },
+    "admit_state_snapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "d47bb64e5e88eec16f687df00f76dff43db0bdecaaad77d65fc5419436449351"
+        },
+        "contract_id": {
+          "const": "CTR-031"
+        },
+        "definition_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "effective_from": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "effective_until": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "message_name": {
+          "const": "admit_state_snapshot"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operation": {
+          "const": "ADMIT_SYNTHETIC_CATALOGUE_STATE_SNAPSHOT"
+        },
+        "previous_state_reference": {
+          "pattern": "^(?:NONE_INITIAL|[A-Za-z0-9_-]{22})$",
+          "type": "string"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "profile_state": {
+          "enum": [
+            "EXPERIMENTAL",
+            "DEPRECATED",
+            "BLOCKED"
+          ]
+        },
+        "protocol": {
+          "const": "synthetic-common-catalogue-v1"
+        },
+        "release_manifest_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "review_reference": {
+          "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "snapshot_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "state_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "contract_id",
+        "definition_sha256",
+        "effective_from",
+        "effective_until",
+        "execution_overlay",
+        "message_name",
+        "message_sequence",
+        "operation",
+        "previous_state_reference",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "profile_state",
+        "protocol",
+        "release_manifest_sha256",
+        "review_reference",
+        "schema_version",
+        "snapshot_id",
+        "state_sha256"
+      ],
+      "type": "object"
+    },
+    "read_snapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "d47bb64e5e88eec16f687df00f76dff43db0bdecaaad77d65fc5419436449351"
+        },
+        "consumer_component": {
+          "enum": [
+            "ADP-REG",
+            "APP-AND",
+            "APP-IOS",
+            "APP-VERIFIER",
+            "SVC-PID",
+            "SVC-ATTEST",
+            "SVC-PREG",
+            "SVC-RPREG",
+            "SVC-TRUST",
+            "SVC-VAL",
+            "SVC-VERIFIER"
+          ]
+        },
+        "contract_id": {
+          "const": "CTR-031"
+        },
+        "credential_lifecycle_payload_received": {
+          "const": false
+        },
+        "definition_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "external_fetch_made": {
+          "const": false
+        },
+        "message_name": {
+          "const": "read_snapshot"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operation": {
+          "const": "READ_RELEASE_BOUND_CATALOGUE_SNAPSHOT"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-common-catalogue-v1"
+        },
+        "read_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "read_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "snapshot_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "state_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "use_independent_refresh": {
+          "const": true
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "consumer_component",
+        "contract_id",
+        "credential_lifecycle_payload_received",
+        "definition_sha256",
+        "execution_overlay",
+        "external_fetch_made",
+        "message_name",
+        "message_sequence",
+        "operation",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "read_at",
+        "read_id",
+        "schema_version",
+        "snapshot_id",
+        "state_sha256",
+        "use_independent_refresh"
+      ],
+      "type": "object"
+    },
+    "reject_unusable_snapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "d47bb64e5e88eec16f687df00f76dff43db0bdecaaad77d65fc5419436449351"
+        },
+        "contract_id": {
+          "const": "CTR-031"
+        },
+        "definition_returned": {
+          "const": false
+        },
+        "durable_state_created": {
+          "const": false
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "expected_minimum_version": {
+          "type": "integer"
+        },
+        "message_name": {
+          "const": "reject_unusable_snapshot"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "observed_snapshot_version": {
+          "type": "integer"
+        },
+        "operation": {
+          "const": "REJECT_UNUSABLE_CATALOGUE_SNAPSHOT"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-common-catalogue-v1"
+        },
+        "read_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "rejection_reason": {
+          "enum": [
+            "CATALOGUE_SNAPSHOT_DIGEST_MISMATCH",
+            "CATALOGUE_SNAPSHOT_ROLLBACK",
+            "CATALOGUE_SNAPSHOT_STALE",
+            "CATALOGUE_SNAPSHOT_BLOCKED",
+            "CATALOGUE_UNKNOWN_NAMESPACE"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "contract_id",
+        "definition_returned",
+        "durable_state_created",
+        "execution_overlay",
+        "expected_minimum_version",
+        "message_name",
+        "message_sequence",
+        "observed_snapshot_version",
+        "operation",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "read_id",
+        "rejection_reason",
+        "schema_version"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "admit_definition_snapshot",
+    "admit_state_snapshot",
+    "read_snapshot",
+    "reject_unusable_snapshot"
+  ],
+  "title": "CTR-031 SYNTHETIC_FULL_V1 wire contract",
+  "type": "object",
+  "x-bgow-accountable-component": "SVC-CATALOG",
+  "x-bgow-canonical-source": "docs/architecture/interfaces.md:180",
+  "x-bgow-domain": "catalogue_synthetic_full"
+}

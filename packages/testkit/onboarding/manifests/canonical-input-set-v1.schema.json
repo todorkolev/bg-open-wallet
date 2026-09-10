@@ -46,8 +46,8 @@
             ],
             "type": "object"
           },
-          "maxItems": 252,
-          "minItems": 252,
+          "maxItems": 261,
+          "minItems": 261,
           "type": "array",
           "uniqueItems": true
         },
@@ -67,7 +67,7 @@
       "type": "string"
     },
     "record_count": {
-      "const": 252
+      "const": 261
     },
     "schema_version": {
       "const": "bgow-canonical-input-set-v1"

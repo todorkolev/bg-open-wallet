@@ -41,10 +41,13 @@ convention:
   next ``generate``, so such a claim would be a lie.  Every generated output
   lies inside exactly one deletion root, which is why a claim also cannot
   shadow a generated file and hide its drift.
-* At the TOP LEVEL of a shared component root only the two component-manifest
-  basenames may be claimed, because that level belongs to the component
-  registry rather than to any task's implementation.  An arbitrary file dropped
-  directly at ``packages/contracts/`` is therefore unclaimable and still fails.
+* At the TOP LEVEL of a shared component root only the basenames in
+  ``foundation.COMPONENT_ROOT_TOP_LEVEL_BASENAMES`` may be claimed, because
+  that level belongs to the component registry and to the repository's own
+  build registration rather than to any task's implementation.  An arbitrary
+  file dropped directly at ``packages/contracts/`` is therefore unclaimable and
+  still fails.  That allowlist is enumerated, never a pattern: widening it is a
+  reviewed edit to a named set, not a spelling a claim can choose for itself.
 
 A claimed path that does not exist yet is not reported, which is the ordinary
 state before its owner has run.  A claim tolerates nothing while nothing is
@@ -74,6 +77,31 @@ COMPONENT_ROOT_OWNERSHIP: tuple[tuple[str, str], ...] = (
     ("packages/policy-model/compose.yaml", "BGOW-001.02"),
     ("packages/testkit/COMPONENT.yaml", "BGOW-001.02"),
     ("packages/testkit/compose.yaml", "BGOW-001.02"),
+    # BGOW-001.52's portable presentation conformance suite: its README, the
+    # disabled-profile ledger, the twelve proximity/remote fixtures, the
+    # obligation map, the suite module and its runner. These files were already
+    # committed and already exercised by their own runner when this generator
+    # first walked packages/testkit IN FULL, so `foundation.py check` reported
+    # all seventeen as drift with no way for their owner to claim them. They are
+    # declared here unchanged, one exact path each: no directory claim and no
+    # prefix, so a file added beside them under conformance/ is still drift.
+    ("packages/testkit/conformance/README.md", "BGOW-001.52"),
+    ("packages/testkit/conformance/disabled-profiles.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/proximity-downgrade.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/proximity-malformed.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/proximity-negative.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/proximity-positive.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/proximity-replay.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/proximity-version-skew.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/remote-downgrade.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/remote-malformed.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/remote-negative.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/remote-positive.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/remote-replay.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/fixtures/remote-version-skew.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/obligations.json", "BGOW-001.52"),
+    ("packages/testkit/conformance/src/suite.mjs", "BGOW-001.52"),
+    ("packages/testkit/conformance/test/conformance.test.mjs", "BGOW-001.52"),
     # G2 onboarding lab: non-security persona and content fixtures. Committed
     # bytes with no generator and no seed, which is what makes them
     # reproducible without a deterministic cryptographic provider.
@@ -138,4 +166,11 @@ COMPONENT_ROOT_OWNERSHIP: tuple[tuple[str, str], ...] = (
     ("packages/testkit/onboarding/simulators/identity-proofing/simulator.mjs", "BGOW-001.03"),
     ("packages/testkit/onboarding/simulators/pid-activation/simulator.mjs", "BGOW-001.03"),
     ("packages/testkit/onboarding/simulators/runtime.mjs", "BGOW-001.03"),
+    # BGOW-001.130 registers every Run 2 module in the root build: the npm
+    # workspace member manifest for packages/testkit. It sits at the top level
+    # of a shared component root, which is why COMPONENT_ROOT_TOP_LEVEL_BASENAMES
+    # names `package.json` beside the two component-manifest basenames. The file
+    # does not exist yet; a claim that names a path nobody has written is simply
+    # quiet, and stays quiet only for that one exact path.
+    ("packages/testkit/package.json", "BGOW-001.130"),
 )

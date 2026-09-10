@@ -8,7 +8,7 @@
       "const": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR"
     },
     "canonical_contract_row_sha256": {
-      "const": "9ffdf2ca2e72b53191807473dd1867cd16b0499cc6af1b3b3fe86c003699e7e2"
+      "const": "8f4ba0826a3c90e28788983545efe87ec6e9a87249330d3d753d80dc7127218c"
     },
     "contract_id": {
       "const": "CTR-026"
@@ -29,7 +29,7 @@
       "const": "onboarding-synthetic-v1"
     },
     "profile_sha256": {
-      "const": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98"
+      "const": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0"
     },
     "route_state": {
       "const": "ACTIVE_SYNTHETIC_ONLY"

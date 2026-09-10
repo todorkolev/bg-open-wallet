@@ -58,7 +58,7 @@ const SCHEMA_PATH = 'packages/testkit/onboarding/oracle/result/semantic-lab-resu
 const REPRODUCIBILITY_PATH =
   'packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json';
 const REPRODUCIBILITY_SHA256 =
-  '410036b63f7448ec04297c827f37facf5eaf3c49ce781debbe997a62f4543d72';
+  '694bbb3ff39e221a2c55ace6a21b6525e304944f9acc08e699ceb3599dd8eca6';
 const SOURCE_LOCK_PATH = 'packages/testkit/onboarding/manifests/foundation-source-lock-v1.json';
 const VECTORS_PATH =
   'packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.json';

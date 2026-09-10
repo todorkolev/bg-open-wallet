@@ -1,0 +1,55 @@
+{
+  "$id": "urn:bgow:contract:ctr-033:error:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Coarse SYNTHETIC_FULL_V1 failure contract. The code set is closed, no partial success is representable, and a refusal never carries a payload or a durable-state claim.",
+  "properties": {
+    "code": {
+      "enum": [
+        "SCA_ALTERED_TRANSACTION_DATA",
+        "SCA_DUPLICATE_FACTOR_CATEGORY",
+        "SCA_EXPIRED_CONSENT",
+        "SCA_MISSING_DISTINCT_FACTOR",
+        "SCA_REPLAYED_JTI",
+        "SCA_UNSIGNED_REQUEST_NOT_CONFIRMED"
+      ]
+    },
+    "contract_id": {
+      "const": "CTR-033"
+    },
+    "durable_state_created": {
+      "const": false
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1"
+    },
+    "partial_success": {
+      "const": false
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1"
+    },
+    "profile_sha256": {
+      "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+    },
+    "retryable": {
+      "type": "boolean"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "code",
+    "contract_id",
+    "durable_state_created",
+    "execution_overlay",
+    "partial_success",
+    "profile_id",
+    "profile_sha256",
+    "retryable",
+    "schema_version"
+  ],
+  "title": "CTR-033 SYNTHETIC_FULL_V1 coarse-error contract",
+  "type": "object"
+}

@@ -1,0 +1,211 @@
+{
+  "$id": "urn:bgow:trace:full-contract-admission:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_digest": {
+      "const": "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1"
+    },
+    "parent_execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1"
+    },
+    "profile_sha256": {
+      "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+    },
+    "results": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_case_count": {
+            "const": 1
+          },
+          "case_results_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "contract_id": {
+            "pattern": "^CTR-[0-9]{3}$",
+            "type": "string"
+          },
+          "executed_case_count": {
+            "minimum": 2,
+            "type": "integer"
+          },
+          "execution_disposition": {
+            "enum": [
+              "DISABLED_GATE",
+              "READY"
+            ]
+          },
+          "outcome": {
+            "const": "PASS"
+          },
+          "parent_execution_disposition": {
+            "enum": [
+              "DISABLED_GATE",
+              "READY"
+            ]
+          },
+          "rejection_case_count": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "selector": {
+            "pattern": "^contract/CTR-[0-9]{3}/full-profile-admission-cases$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted_case_count",
+          "case_results_sha256",
+          "contract_id",
+          "executed_case_count",
+          "execution_disposition",
+          "outcome",
+          "parent_execution_disposition",
+          "rejection_case_count",
+          "selector"
+        ],
+        "type": "object"
+      },
+      "maxItems": 44,
+      "minItems": 44,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_base_commit": {
+      "const": "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660"
+    },
+    "test_scope": {
+      "const": "DETERMINISTIC_G1_FULL_PROFILE_SELECTION_ADMISSION_POSITIVE_NEGATIVE"
+    },
+    "vectors": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "base_fixture_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "cases": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "case_id": {
+                  "pattern": "^ctr-[0-9]{3}-full-[a-z0-9-]+$",
+                  "type": "string"
+                },
+                "expected_validation": {
+                  "enum": [
+                    "ACCEPT",
+                    "REJECT"
+                  ]
+                },
+                "fixture_sha256": {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "mutation": {
+                  "pattern": "^[A-Z][A-Z0-9_]+$",
+                  "type": "string"
+                },
+                "observed_validation": {
+                  "enum": [
+                    "ACCEPT",
+                    "REJECT"
+                  ]
+                }
+              },
+              "required": [
+                "case_id",
+                "expected_validation",
+                "fixture_sha256",
+                "mutation",
+                "observed_validation"
+              ],
+              "type": "object"
+            },
+            "minItems": 2,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "contract_id": {
+            "pattern": "^CTR-[0-9]{3}$",
+            "type": "string"
+          },
+          "execution_disposition": {
+            "enum": [
+              "DISABLED_GATE",
+              "READY"
+            ]
+          },
+          "execution_engine": {
+            "const": "BGOW_REPOSITORY_JSON_SCHEMA_2020_12_SUBSET_V1"
+          },
+          "parent_execution_disposition": {
+            "enum": [
+              "DISABLED_GATE",
+              "READY"
+            ]
+          },
+          "profile_binding_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "schema_path": {
+            "pattern": "^packages/(contracts|policy-model)/.+/full-admission\\.schema\\.json$",
+            "type": "string"
+          },
+          "schema_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "selector": {
+            "pattern": "^contract/CTR-[0-9]{3}/full-profile-admission-cases$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_fixture_sha256",
+          "cases",
+          "contract_id",
+          "execution_disposition",
+          "execution_engine",
+          "parent_execution_disposition",
+          "profile_binding_sha256",
+          "schema_path",
+          "schema_sha256",
+          "selector"
+        ],
+        "type": "object"
+      },
+      "maxItems": 44,
+      "minItems": 44,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "canonical_input_set_digest",
+    "execution_overlay",
+    "parent_execution_overlay",
+    "profile_id",
+    "profile_sha256",
+    "results",
+    "schema_version",
+    "source_base_commit",
+    "test_scope",
+    "vectors"
+  ],
+  "title": "BGOW SYNTHETIC_FULL_V1 executed contract-admission evidence",
+  "type": "object"
+}

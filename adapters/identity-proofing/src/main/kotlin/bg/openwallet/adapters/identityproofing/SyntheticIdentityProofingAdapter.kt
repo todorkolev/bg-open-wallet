@@ -195,21 +195,21 @@ data class ProviderIdentity(
 
 data class ContractBinding(
     val canonicalContractRowSha256: String = "6835662101c1c4e15bf2390b3861731a348ad764b8f199def525efe92d00588a",
-    val canonicalInputSetDigest: String = "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078",
+    val canonicalInputSetDigest: String = "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3",
     val executionOverlay: String = "SYNTHETIC_E2E_V1",
     val profileId: String = "onboarding-synthetic-v1",
-    val profileSha256: String = "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+    val profileSha256: String = "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
     val requestId: String,
     val runId: String,
-    val sourceBaseCommit: String = "a07edf279119508028c878bcc6a599f2724eeeba",
+    val sourceBaseCommit: String = "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660",
 ) {
     fun isValid(): Boolean = canonicalContractRowSha256 == "6835662101c1c4e15bf2390b3861731a348ad764b8f199def525efe92d00588a" &&
-        canonicalInputSetDigest == "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078" &&
+        canonicalInputSetDigest == "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3" &&
         executionOverlay == "SYNTHETIC_E2E_V1" && profileId == "onboarding-synthetic-v1" &&
-        profileSha256 == "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98" &&
+        profileSha256 == "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0" &&
         requestId.matches(SyntheticIdentityProofingAdapter.OPAQUE_22) &&
         runId.matches(SyntheticIdentityProofingAdapter.OPAQUE_22) &&
-        sourceBaseCommit == "a07edf279119508028c878bcc6a599f2724eeeba"
+        sourceBaseCommit == "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660"
 }
 
 data class ProofingRequest(

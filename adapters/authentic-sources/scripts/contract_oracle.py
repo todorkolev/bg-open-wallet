@@ -42,14 +42,14 @@ def contract_schema() -> dict[str, Any]:
 def lookup_envelope() -> dict[str, Any]:
     return {
         "binding": {
-            "canonical_contract_row_sha256": "97a8fb088d73ad78c1dbe1edd456420ad69342b8776a6fd99bb0cd07ed72b74b",
-            "canonical_input_set_digest": "bc88a3f97c20083158240a909a8e53f570ceb11c7c91b381645d6444273e1078",
+            "canonical_contract_row_sha256": "63e855f8354019e3dd39ba07419c2ed2eed3ff4c2c66a2dc7e245c18ab02c9e6",
+            "canonical_input_set_digest": "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3",
             "execution_overlay": "SYNTHETIC_E2E_V1",
             "profile_id": "onboarding-synthetic-v1",
-            "profile_sha256": "88287bc3309648589b06f9f9e486a2c019bd923fa7805b28fe858d1378fb6a98",
+            "profile_sha256": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
             "request_id": "REQUEST______________1",
             "run_id": "RUN__________________1",
-            "source_base_commit": "a07edf279119508028c878bcc6a599f2724eeeba",
+            "source_base_commit": "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660",
         },
         "contract_id": "CTR-003",
         "message_id": "MESSAGE______________1",

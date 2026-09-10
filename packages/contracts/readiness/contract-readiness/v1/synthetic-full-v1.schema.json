@@ -1,0 +1,684 @@
+{
+  "$id": "urn:bgow:readiness:contract-readiness:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_digest": {
+      "const": "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3"
+    },
+    "canonical_input_set_version": {
+      "const": "bgow-canonical-input-set-v1"
+    },
+    "contract_admission_evidence_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "contract_admission_evidence_uri": {
+      "const": "repo:packages/testkit/onboarding/reference-traces/full-contract-admission-v1.json"
+    },
+    "contract_case_evidence_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "contract_case_evidence_uri": {
+      "const": "repo:packages/testkit/onboarding/reference-traces/full-contract-case-results-v1.json"
+    },
+    "contracts": {
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "type": "boolean"
+              },
+              "admission_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "admission_schema_uri": {
+                "pattern": "^repo:packages/(contracts|policy-model)/.+/full-admission\\.schema\\.json$",
+                "type": "string"
+              },
+              "artifact_media_type": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "artifact_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "artifact_schema_uri": {
+                "pattern": "^repo:",
+                "type": "string"
+              },
+              "artifact_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "artifact_uri": {
+                "pattern": "^repo:",
+                "type": "string"
+              },
+              "canonical_contract_row_digest_algorithm": {
+                "const": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR"
+              },
+              "canonical_contract_row_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "canonical_input_set_digest": {
+                "const": "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3"
+              },
+              "compatibility_baseline": {
+                "const": "NONE_INITIAL_VERSION"
+              },
+              "compatibility_evidence_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "compatibility_evidence_uri": {
+                "pattern": "^repo:packages/(contracts|policy-model)/.+/compatibility\\.json$",
+                "type": "string"
+              },
+              "compatibility_result": {
+                "const": "PASS_INITIAL_MAJOR"
+              },
+              "contract_id": {
+                "enum": [
+                  "CTR-001",
+                  "CTR-002",
+                  "CTR-003",
+                  "CTR-004",
+                  "CTR-005",
+                  "CTR-006",
+                  "CTR-007",
+                  "CTR-008",
+                  "CTR-009",
+                  "CTR-010",
+                  "CTR-011",
+                  "CTR-012",
+                  "CTR-013",
+                  "CTR-014",
+                  "CTR-015",
+                  "CTR-016",
+                  "CTR-017",
+                  "CTR-018",
+                  "CTR-019",
+                  "CTR-021",
+                  "CTR-022",
+                  "CTR-023",
+                  "CTR-024",
+                  "CTR-025",
+                  "CTR-026",
+                  "CTR-027",
+                  "CTR-028",
+                  "CTR-029",
+                  "CTR-030",
+                  "CTR-031",
+                  "CTR-032",
+                  "CTR-033",
+                  "CTR-034",
+                  "CTR-035",
+                  "CTR-036",
+                  "CTR-037",
+                  "CTR-038",
+                  "CTR-039",
+                  "CTR-040",
+                  "CTR-041",
+                  "CTR-042",
+                  "CTR-043",
+                  "CTR-044"
+                ]
+              },
+              "execution_disposition": {
+                "enum": [
+                  "DISABLED_GATE",
+                  "READY"
+                ]
+              },
+              "execution_profile": {
+                "const": "synthetic-full-v1"
+              },
+              "execution_profile_sha256": {
+                "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+              },
+              "owning_component": {
+                "pattern": "^(APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$",
+                "type": "string"
+              },
+              "parent_execution_disposition": {
+                "enum": [
+                  "DISABLED_GATE",
+                  "READY"
+                ]
+              },
+              "parent_execution_profile": {
+                "const": "onboarding-synthetic-v1"
+              },
+              "portable_test_evidence": {
+                "additionalProperties": false,
+                "properties": {
+                  "admission_fixture_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "admission_media_type": {
+                    "const": "application/vnd.bg-open-wallet.full-contract-admission-result.v1+jcs"
+                  },
+                  "admission_report_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "admission_result_row_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "admission_selector": {
+                    "pattern": "^contract/CTR-[0-9]{3}/full-profile-admission-cases$",
+                    "type": "string"
+                  },
+                  "admission_uri": {
+                    "pattern": "^repo:packages/testkit/onboarding/reference-traces/full-contract-admission-v1\\.json#CTR-[0-9]{3}$",
+                    "type": "string"
+                  },
+                  "admission_vector_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "candidate_outcome": {
+                    "const": "PASS"
+                  },
+                  "domain_case_source": {
+                    "enum": [
+                      "MATERIALISED_FULL_CONTRACT",
+                      "INHERITED_PARENT_CONTRACT"
+                    ]
+                  },
+                  "domain_executed_case_count": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "domain_fixture_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "domain_media_type": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "domain_report_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "domain_result_row_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "domain_selector": {
+                    "pattern": "^contract/CTR-[0-9]{3}/",
+                    "type": "string"
+                  },
+                  "domain_uri": {
+                    "pattern": "^repo:packages/testkit/onboarding/reference-traces/",
+                    "type": "string"
+                  },
+                  "domain_vector_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "evidence_scope": {
+                    "const": "FULL_PROFILE_SELECTION_ADMISSION_AND_EXECUTED_DOMAIN_CONTRACT_CASES"
+                  },
+                  "implementation_evidence_count": {
+                    "const": 0
+                  },
+                  "implementation_execution_count": {
+                    "const": 0
+                  },
+                  "implementation_state": {
+                    "const": "NOT_EXECUTED_G1"
+                  }
+                },
+                "required": [
+                  "admission_fixture_sha256",
+                  "admission_media_type",
+                  "admission_report_sha256",
+                  "admission_result_row_sha256",
+                  "admission_selector",
+                  "admission_uri",
+                  "admission_vector_sha256",
+                  "candidate_outcome",
+                  "domain_case_source",
+                  "domain_executed_case_count",
+                  "domain_fixture_sha256",
+                  "domain_media_type",
+                  "domain_report_sha256",
+                  "domain_result_row_sha256",
+                  "domain_selector",
+                  "domain_uri",
+                  "domain_vector_sha256",
+                  "evidence_scope",
+                  "implementation_evidence_count",
+                  "implementation_execution_count",
+                  "implementation_state"
+                ],
+                "type": "object"
+              },
+              "required_reviewer_role": {
+                "const": "INDEPENDENT_TECHNICAL_REVIEWER"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "admission_schema_sha256",
+              "admission_schema_uri",
+              "artifact_media_type",
+              "artifact_schema_sha256",
+              "artifact_schema_uri",
+              "artifact_sha256",
+              "artifact_uri",
+              "canonical_contract_row_digest_algorithm",
+              "canonical_contract_row_sha256",
+              "canonical_input_set_digest",
+              "compatibility_baseline",
+              "compatibility_evidence_sha256",
+              "compatibility_evidence_uri",
+              "compatibility_result",
+              "contract_id",
+              "execution_disposition",
+              "execution_profile",
+              "execution_profile_sha256",
+              "owning_component",
+              "parent_execution_disposition",
+              "parent_execution_profile",
+              "portable_test_evidence",
+              "required_reviewer_role",
+              "schema_version"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "active_profile_invoked": {
+                "const": true
+              },
+              "admission_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "admission_schema_uri": {
+                "pattern": "^repo:packages/(contracts|policy-model)/.+/full-admission\\.schema\\.json$",
+                "type": "string"
+              },
+              "artifact_media_type": {
+                "const": "application/vnd.bg-open-wallet.implementation-control-plan.v1+jcs"
+              },
+              "artifact_schema_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "artifact_schema_uri": {
+                "const": "repo:packages/contracts/evidence/implementation-control-plan/v1/synthetic-full-v1.schema.json"
+              },
+              "artifact_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "artifact_uri": {
+                "const": "repo:packages/testkit/control-plans/synthetic-full-v1.json"
+              },
+              "canonical_contract_row_digest_algorithm": {
+                "const": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR"
+              },
+              "canonical_contract_row_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "canonical_input_set_digest": {
+                "const": "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3"
+              },
+              "compatibility_baseline": {
+                "const": "NONE_INITIAL_VERSION"
+              },
+              "compatibility_evidence_sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "compatibility_evidence_uri": {
+                "pattern": "^repo:packages/(contracts|policy-model)/.+/compatibility\\.json$",
+                "type": "string"
+              },
+              "compatibility_result": {
+                "const": "PASS_INITIAL_MAJOR"
+              },
+              "contract_id": {
+                "const": "CTR-020"
+              },
+              "execution_disposition": {
+                "const": "READY"
+              },
+              "execution_profile": {
+                "const": "synthetic-full-v1"
+              },
+              "execution_profile_sha256": {
+                "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+              },
+              "owning_component": {
+                "pattern": "^(APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$",
+                "type": "string"
+              },
+              "parent_execution_disposition": {
+                "enum": [
+                  "DISABLED_GATE",
+                  "READY"
+                ]
+              },
+              "parent_execution_profile": {
+                "const": "onboarding-synthetic-v1"
+              },
+              "portable_test_evidence": {
+                "additionalProperties": false,
+                "properties": {
+                  "admission_fixture_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "admission_media_type": {
+                    "const": "application/vnd.bg-open-wallet.full-contract-admission-result.v1+jcs"
+                  },
+                  "admission_report_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "admission_result_row_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "admission_selector": {
+                    "pattern": "^contract/CTR-[0-9]{3}/full-profile-admission-cases$",
+                    "type": "string"
+                  },
+                  "admission_uri": {
+                    "pattern": "^repo:packages/testkit/onboarding/reference-traces/full-contract-admission-v1\\.json#CTR-[0-9]{3}$",
+                    "type": "string"
+                  },
+                  "admission_vector_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "candidate_outcome": {
+                    "const": "PASS"
+                  },
+                  "domain_case_source": {
+                    "enum": [
+                      "MATERIALISED_FULL_CONTRACT",
+                      "INHERITED_PARENT_CONTRACT"
+                    ]
+                  },
+                  "domain_executed_case_count": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "domain_fixture_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "domain_media_type": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "domain_report_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "domain_result_row_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "domain_selector": {
+                    "pattern": "^contract/CTR-[0-9]{3}/",
+                    "type": "string"
+                  },
+                  "domain_uri": {
+                    "pattern": "^repo:packages/testkit/onboarding/reference-traces/",
+                    "type": "string"
+                  },
+                  "domain_vector_sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "evidence_scope": {
+                    "const": "FULL_PROFILE_SELECTION_ADMISSION_AND_EXECUTED_DOMAIN_CONTRACT_CASES"
+                  },
+                  "implementation_evidence_count": {
+                    "const": 0
+                  },
+                  "implementation_execution_count": {
+                    "const": 0
+                  },
+                  "implementation_state": {
+                    "const": "NOT_EXECUTED_G1"
+                  }
+                },
+                "required": [
+                  "admission_fixture_sha256",
+                  "admission_media_type",
+                  "admission_report_sha256",
+                  "admission_result_row_sha256",
+                  "admission_selector",
+                  "admission_uri",
+                  "admission_vector_sha256",
+                  "candidate_outcome",
+                  "domain_case_source",
+                  "domain_executed_case_count",
+                  "domain_fixture_sha256",
+                  "domain_media_type",
+                  "domain_report_sha256",
+                  "domain_result_row_sha256",
+                  "domain_selector",
+                  "domain_uri",
+                  "domain_vector_sha256",
+                  "evidence_scope",
+                  "implementation_evidence_count",
+                  "implementation_execution_count",
+                  "implementation_state"
+                ],
+                "type": "object"
+              },
+              "required_reviewer_role": {
+                "const": "INDEPENDENT_TECHNICAL_REVIEWER"
+              },
+              "schema_version": {
+                "const": "1.0.0"
+              }
+            },
+            "required": [
+              "active_profile_invoked",
+              "admission_schema_sha256",
+              "admission_schema_uri",
+              "artifact_media_type",
+              "artifact_schema_sha256",
+              "artifact_schema_uri",
+              "artifact_sha256",
+              "artifact_uri",
+              "canonical_contract_row_digest_algorithm",
+              "canonical_contract_row_sha256",
+              "canonical_input_set_digest",
+              "compatibility_baseline",
+              "compatibility_evidence_sha256",
+              "compatibility_evidence_uri",
+              "compatibility_result",
+              "contract_id",
+              "execution_disposition",
+              "execution_profile",
+              "execution_profile_sha256",
+              "owning_component",
+              "parent_execution_disposition",
+              "parent_execution_profile",
+              "portable_test_evidence",
+              "required_reviewer_role",
+              "schema_version"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 44,
+      "minItems": 44,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "effective_readiness_rule": {
+      "const": "GENERATED_READY_IS_CANDIDATE_ONLY_EFFECTIVE_READY_REQUIRES_FRESH_INDEPENDENT_PASS_ON_THIS_EXACT_CANDIDATE_AND_THE_EVIDENCE_BEARING_DONE_COMMIT"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1"
+    },
+    "external_standard_dispositions": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_checksum": {
+            "pattern": "^(PENDING|sha256:[0-9a-f]{64})$",
+            "type": "string"
+          },
+          "controlled_artifact_status": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "designation": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "impacted_contract_ids": {
+            "items": {
+              "pattern": "^CTR-[0-9]{3}$",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "implementation_disposition": {
+            "enum": [
+              "LOCKED_PROJECT_PROFILE",
+              "SPEC_FROZEN",
+              "DISABLED_GATE"
+            ]
+          },
+          "profile_sha256": {
+            "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+          },
+          "promotion_disposition": {
+            "enum": [
+              "READY",
+              "PROMOTION_BLOCKED",
+              "NOT_APPLICABLE"
+            ]
+          },
+          "reason": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "required_evidence": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "required_reviewer_role": {
+            "const": "INDEPENDENT_TECHNICAL_REVIEWER"
+          },
+          "standard_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_checksum",
+          "controlled_artifact_status",
+          "designation",
+          "impacted_contract_ids",
+          "implementation_disposition",
+          "profile_sha256",
+          "promotion_disposition",
+          "reason",
+          "required_evidence",
+          "required_reviewer_role",
+          "standard_id"
+        ],
+        "type": "object"
+      },
+      "maxItems": 20,
+      "minItems": 20,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "parent_contract_case_evidence_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "parent_contract_case_evidence_uri": {
+      "const": "repo:packages/testkit/onboarding/reference-traces/contract-readiness-candidate-results-v1.json"
+    },
+    "parent_execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "parent_profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "parent_readiness_uri": {
+      "const": "repo:packages/contracts/readiness/synthetic-e2e-v1.json"
+    },
+    "production_or_conformity_claim": {
+      "const": "PROHIBITED"
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1"
+    },
+    "profile_path": {
+      "const": "baseline/test-profiles/synthetic-full-v1.yaml"
+    },
+    "profile_selection": {
+      "const": "BUILD_AND_DEPLOYMENT_SELECTED_PROFILE_RUNTIME_FALLBACK_PROHIBITED"
+    },
+    "profile_sha256": {
+      "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_base_commit": {
+      "const": "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660"
+    }
+  },
+  "required": [
+    "canonical_input_set_digest",
+    "canonical_input_set_version",
+    "contract_admission_evidence_sha256",
+    "contract_admission_evidence_uri",
+    "contract_case_evidence_sha256",
+    "contract_case_evidence_uri",
+    "contracts",
+    "effective_readiness_rule",
+    "execution_overlay",
+    "external_standard_dispositions",
+    "parent_contract_case_evidence_sha256",
+    "parent_contract_case_evidence_uri",
+    "parent_execution_overlay",
+    "parent_profile_id",
+    "parent_readiness_uri",
+    "production_or_conformity_claim",
+    "profile_id",
+    "profile_path",
+    "profile_selection",
+    "profile_sha256",
+    "schema_version",
+    "source_base_commit"
+  ],
+  "title": "BGOW SYNTHETIC_FULL_V1 candidate contract-readiness ledger",
+  "type": "object"
+}

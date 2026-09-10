@@ -1,0 +1,115 @@
+{
+  "$id": "urn:bgow:contract:ctr-039:state:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "contract_id": {
+      "const": "CTR-039"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1"
+    },
+    "machines": {
+      "additionalProperties": false,
+      "properties": {
+        "synthetic_issuer_credential": {
+          "additionalProperties": false,
+          "properties": {
+            "current_state": {
+              "enum": [
+                "EXPIRED",
+                "INVALIDATED",
+                "ISSUED",
+                "OFFERED",
+                "SUSPENDED"
+              ]
+            },
+            "machine": {
+              "const": "synthetic_issuer_credential"
+            },
+            "previous_state": {
+              "enum": [
+                "EXPIRED",
+                "INVALIDATED",
+                "ISSUED",
+                "NONE_INITIAL",
+                "OFFERED",
+                "SUSPENDED"
+              ]
+            },
+            "transition_admitted": {
+              "const": true
+            }
+          },
+          "required": [
+            "current_state",
+            "machine",
+            "previous_state",
+            "transition_admitted"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "synthetic_issuer_credential"
+      ],
+      "type": "object"
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1"
+    },
+    "profile_sha256": {
+      "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "contract_id",
+    "execution_overlay",
+    "machines",
+    "profile_id",
+    "profile_sha256",
+    "schema_version"
+  ],
+  "title": "CTR-039 SYNTHETIC_FULL_V1 state contract",
+  "type": "object",
+  "x-bgow-admitted-transitions": [
+    {
+      "from": "OFFERED",
+      "machine": "synthetic_issuer_credential",
+      "to": "ISSUED"
+    },
+    {
+      "from": "OFFERED",
+      "machine": "synthetic_issuer_credential",
+      "to": "EXPIRED"
+    },
+    {
+      "from": "ISSUED",
+      "machine": "synthetic_issuer_credential",
+      "to": "SUSPENDED"
+    },
+    {
+      "from": "ISSUED",
+      "machine": "synthetic_issuer_credential",
+      "to": "INVALIDATED"
+    },
+    {
+      "from": "ISSUED",
+      "machine": "synthetic_issuer_credential",
+      "to": "EXPIRED"
+    },
+    {
+      "from": "SUSPENDED",
+      "machine": "synthetic_issuer_credential",
+      "to": "ISSUED"
+    },
+    {
+      "from": "SUSPENDED",
+      "machine": "synthetic_issuer_credential",
+      "to": "INVALIDATED"
+    }
+  ]
+}

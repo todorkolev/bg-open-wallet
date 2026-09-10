@@ -29,6 +29,7 @@ def spec(
     invariants: tuple[str, ...],
     *,
     future: dict[str, object] | None = None,
+    full: dict[str, object] | None = None,
 ) -> dict[str, object]:
     # A one-element tuple is easy to omit accidentally in the declarative
     # table.  Normalize it here while the executable validator still checks
@@ -43,6 +44,35 @@ def spec(
         "errors": errors,
         "invariants": invariants,
         "future": future,
+        # The SYNTHETIC_FULL_V1 branch of the SAME canonical boundary, present
+        # only where the FULL selection routes a boundary the parent overlay
+        # disables. It is a materialised domain vocabulary, not a promotion
+        # note: `future` stays what it was and keeps its NOT_ADMITTED state,
+        # because a real external actor is still gated.
+        "full": full,
+    }
+
+
+def full_branch(
+    domain: str,
+    protocol: str,
+    messages: tuple[dict[str, object], ...],
+    machines: tuple[dict[str, object], ...],
+    errors: tuple[str, ...],
+    invariants: tuple[str, ...],
+) -> dict[str, object]:
+    """A materialised SYNTHETIC_FULL_V1 domain vocabulary for one boundary."""
+    if isinstance(machines, dict):
+        machines = (machines,)
+    return {
+        "domain": domain,
+        "protocol": protocol,
+        "messages": messages,
+        "state_machines": machines,
+        "errors": errors,
+        "invariants": invariants,
+        "future": None,
+        "full": None,
     }
 
 
@@ -54,6 +84,7 @@ def disabled(
     future_messages: tuple[str, ...],
     future_states: tuple[str, ...],
     invariants: tuple[str, ...],
+    full: dict[str, object] | None = None,
 ) -> dict[str, object]:
     return spec(
         domain,
@@ -73,6 +104,7 @@ def disabled(
             "states": future_states,
             "promotion_state": "NOT_ADMITTED",
         },
+        full=full,
     )
 
 
@@ -404,10 +436,85 @@ CONTRACT_SPECS: dict[str, dict[str, object]] = {
         ("PROVIDER_CALLBACK_REPLAY", "PROVIDER_RESULT_AMBIGUOUS", "PROVIDER_DOWNGRADED", "PROVIDER_EXPIRED", "PROVIDER_REMEDIATION_REQUIRED", "PROOFING_PROVIDER_UNAVAILABLE"),
         ("ONLY_SYN_AND_SYNTHETIC_ONLY_PROFILES_ARE_ADMITTED", "PROVIDER_PURPOSE_AUDIENCE_STATE_PROFILE_TIMES_TRANSACTION_REFERENCES_AND_ASSURANCE_ARE_EXACT", "RAW_PROVIDER_SECRETS_AND_UNNECESSARY_ARTIFACTS_ARE_PROHIBITED"),
     ),
-    "CTR-030": disabled("provider_notification_disabled", "future-ts2-provider-notification-v1", "PROVIDER_NOTIFICATION", "ts2_provider_notification_future", ("provider_package", "authority_approval", "four_eyes_approval", "etag_version", "submission_receipt"), ("DRAFT", "APPROVED", "QUEUED", "ACCEPTED", "SUPERSEDED", "WITHDRAWN", "REJECTED"), ("FUTURE_ADAPTER_NEVER_APPROVES_OR_QUALIFIES_A_PROVIDER",)),
-    "CTR-031": disabled("catalogue_runtime_disabled", "future-ts11-catalogue-v1", "CATALOGUE", "ts11_catalogue_future", ("signed_catalogue_snapshot", "catalogue_provenance", "catalogue_read"), ("CANDIDATE", "APPROVED", "ACTIVE", "SUPERSEDED", "REVOKED"), ("ACTIVE_LOCAL_RELEASE_MANIFESTS_ARE_NOT_A_RUNTIME_CATALOGUE", "FUTURE_MODEL_REQUIRES_PROVENANCE_SIGNATURE_EFFECTIVE_INTERVAL_VERSION_BASELINE_AND_HARD_ROLLBACK_CONFLICT_STALE_SCHEMA_ERRORS")),
-    "CTR-032": disabled("identity_matching_disabled", "future-cross-border-matching-v1", "MATCHING", "cross_border_identity_matching_future", ("matching_request", "matching_decision", "remediation"), ("REQUESTED", "MATCH", "NO_MATCH", "AMBIGUOUS", "INSUFFICIENT", "REMEDIATION_REQUIRED", "EXPIRED"), ("FUTURE_MODEL_BINDS_COUNTRY_PROFILE_ATTRIBUTES_PROVENANCE_RULES_VERSION_REASON_AND_EVIDENCE", "SILENT_MERGE_IS_PROHIBITED")),
-    "CTR-033": disabled("payment_sca_disabled", "future-ts12-payment-sca-v1", "PAYMENT_SCA", "payment_sca_future", ("sca_authorization_request", "sca_acknowledgement", "sca_result"), ("REQUESTED", "ACKNOWLEDGED", "AUTHORIZED", "REJECTED", "EXPIRED"), ("FUTURE_MODEL_REQUIRES_RULEBOOK_JAR_SD_JWT_KB_JWT_FRESH_JTI_AUDIENCE_NONCE_TRANSACTION_HASH_AND_TWO_DISTINCT_AMR_FACTORS", "ACTIVE_INVOCATION_REJECTS_BEFORE_WALLET_AUTHORIZATION")),
+    "CTR-030": disabled("provider_notification_disabled", "future-ts2-provider-notification-v1", "PROVIDER_NOTIFICATION", "ts2_provider_notification_future", ("provider_package", "authority_approval", "four_eyes_approval", "etag_version", "submission_receipt"), ("DRAFT", "APPROVED", "QUEUED", "ACCEPTED", "SUPERSEDED", "WITHDRAWN", "REJECTED"), ("FUTURE_ADAPTER_NEVER_APPROVES_OR_QUALIFIES_A_PROVIDER",), full=full_branch(
+                "provider_notification_synthetic_full", "synthetic-ts2-provider-notification-v1",
+                (
+                    msg("submit_provider_package", "SUBMIT_SYNTHETIC_TS2_PROVIDER_PACKAGE", ("submission_id", "id128"), ("provider_record_id", "id128"), ("provider_category", "enum:WRP registrar,Wallet Provider/solution,PID Provider,RP Access-CA"), ("receiver", "enum:PKG_TESTKIT_INTERNAL_SYNTHETIC_TS2_RECEIVER"), ("receiver_endpoint", "uri"), ("package_jcs", "base64url"), ("package_sha256", "digest"), ("package_version", "integer"), ("idempotency_key", "id128"), ("submitted_at", "timestamp"), ("commission_route", "false"), ("official_publication_claim", "false"), ("qualification_claim", "false")),
+                    msg("receipt_provider_package", "RECEIPT_SYNTHETIC_TS2_SUBMISSION", ("submission_id", "id128"), ("receipt_id", "id128"), ("receipt_sha256", "digest"), ("package_sha256", "digest"), ("package_version", "integer"), ("receipt_state", "enum:ACCEPTED,REJECTED"), ("received_at", "timestamp"), ("official_publication_claim", "false"), ("qualification_claim", "false")),
+                    msg("reject_non_admitted_category", "REJECT_NON_ADMITTED_CATEGORY_BEFORE_SUBMISSION", ("submission_id", "id128"), ("requested_category", "enum:PubEAA,QTSP,QEAA,NON_QUALIFIED_EAA"), ("rejection_reason", "enum:PROVIDER_NOTIFICATION_CATEGORY_NOT_ADMITTED"), ("promotion_gate", "enum:REGULATION_2025_1569_ARTICLE_5_ANNEX_III_REAL_ACTOR"), ("receiver_call_made", "false"), ("durable_state_created", "false"), ("queue_or_retry_created", "false")),
+                    msg("simulate_publication", "SIMULATE_SYNTHETIC_PUBLICATION", ("receipt_id", "id128"), ("publication_id", "id128"), ("publication_sha256", "digest"), ("publication_state", "enum:SIMULATED"), ("commission_route", "false"), ("official_publication_claim", "false")),
+                ),
+                (
+                    sm("synthetic_ts2_submission", ("DRAFT", "SUBMITTED", "RECEIPTED", "PUBLISHED_SIMULATED", "REJECTED", "SUPERSEDED", "WITHDRAWN"), ("DRAFT", "SUBMITTED"), ("DRAFT", "REJECTED"), ("SUBMITTED", "RECEIPTED"), ("SUBMITTED", "REJECTED"), ("RECEIPTED", "PUBLISHED_SIMULATED"), ("RECEIPTED", "SUPERSEDED"), ("PUBLISHED_SIMULATED", "SUPERSEDED"), ("RECEIPTED", "WITHDRAWN"), ("PUBLISHED_SIMULATED", "WITHDRAWN")),
+                ),
+                ("PROVIDER_NOTIFICATION_CATEGORY_NOT_ADMITTED", "PROVIDER_NOTIFICATION_RECEIPT_BINDING_MISMATCH", "PROVIDER_NOTIFICATION_REPLAYED_SUBMISSION", "PROVIDER_NOTIFICATION_VERSION_CONFLICT", "PROVIDER_NOTIFICATION_OFFICIAL_ROUTE_PROHIBITED"),
+                (
+                    "EXACTLY_FOUR_ADMITTED_CATEGORIES_DISPATCH_TO_THE_INTERNAL_SYNTHETIC_RECEIVER_AND_PUBEAA_IS_A_NEGATIVE_ROUTE_BEFORE_SUBMISSION",
+                    "SUBMISSION_RECEIPT_AND_SIMULATED_PUBLICATION_ARE_DISTINCT_STATES_AND_NONE_IS_AN_OFFICIAL_DISPATCH_PUBLICATION_OR_QUALIFICATION_CLAIM",
+                    "PER_RECIPIENT_AND_VERSION_IDEMPOTENCY_MAKES_A_REPLAYED_SUBMISSION_THE_SAME_RECEIPT_AND_NEVER_A_SECOND_DISPATCH",
+                    "NO_COMMISSION_OR_REAL_TS2_ROUTE_EXISTS_AND_THE_ADAPTER_NEVER_APPROVES_OR_QUALIFIES_A_PROVIDER",
+                ),
+            )),
+    "CTR-031": disabled("catalogue_runtime_disabled", "future-ts11-catalogue-v1", "CATALOGUE", "ts11_catalogue_future", ("signed_catalogue_snapshot", "catalogue_provenance", "catalogue_read"), ("CANDIDATE", "APPROVED", "ACTIVE", "SUPERSEDED", "REVOKED"), ("ACTIVE_LOCAL_RELEASE_MANIFESTS_ARE_NOT_A_RUNTIME_CATALOGUE", "FUTURE_MODEL_REQUIRES_PROVENANCE_SIGNATURE_EFFECTIVE_INTERVAL_VERSION_BASELINE_AND_HARD_ROLLBACK_CONFLICT_STALE_SCHEMA_ERRORS"), full=full_branch(
+                "catalogue_synthetic_full", "synthetic-common-catalogue-v1",
+                (
+                    msg("admit_definition_snapshot", "ADMIT_SYNTHETIC_CATALOGUE_DEFINITION_SNAPSHOT", ("snapshot_id", "id128"), ("namespace", "enum:urn:bg-open-wallet:synthetic:catalogue:1"), ("definition_id", "opaque"), ("definition_jcs", "base64url"), ("definition_sha256", "digest"), ("snapshot_version", "integer"), ("previous_snapshot_reference", "predecessor_reference"), ("release_manifest_sha256", "digest"), ("source", "enum:RELEASE_BOUND_PINNED_SYNTHETIC_FIXTURE"), ("external_fetch_made", "false"), ("effective_from", "timestamp"), ("effective_until", "timestamp")),
+                    msg("admit_state_snapshot", "ADMIT_SYNTHETIC_CATALOGUE_STATE_SNAPSHOT", ("snapshot_id", "id128"), ("definition_sha256", "digest"), ("profile_state", "enum:EXPERIMENTAL,DEPRECATED,BLOCKED"), ("state_sha256", "digest"), ("previous_state_reference", "predecessor_reference"), ("review_reference", "uri"), ("effective_from", "timestamp"), ("effective_until", "timestamp"), ("release_manifest_sha256", "digest")),
+                    msg("read_snapshot", "READ_RELEASE_BOUND_CATALOGUE_SNAPSHOT", ("read_id", "id128"), ("consumer_component", "enum:ADP-REG,APP-AND,APP-IOS,APP-VERIFIER,SVC-PID,SVC-ATTEST,SVC-PREG,SVC-RPREG,SVC-TRUST,SVC-VAL,SVC-VERIFIER"), ("snapshot_id", "id128"), ("definition_sha256", "digest"), ("state_sha256", "digest"), ("read_at", "timestamp"), ("use_independent_refresh", "true"), ("credential_lifecycle_payload_received", "false"), ("external_fetch_made", "false")),
+                    msg("reject_unusable_snapshot", "REJECT_UNUSABLE_CATALOGUE_SNAPSHOT", ("read_id", "id128"), ("rejection_reason", "enum:CATALOGUE_SNAPSHOT_DIGEST_MISMATCH,CATALOGUE_SNAPSHOT_ROLLBACK,CATALOGUE_SNAPSHOT_STALE,CATALOGUE_SNAPSHOT_BLOCKED,CATALOGUE_UNKNOWN_NAMESPACE"), ("observed_snapshot_version", "integer"), ("expected_minimum_version", "integer"), ("definition_returned", "false"), ("durable_state_created", "false")),
+                ),
+                (
+                    sm("catalogue_snapshot", ("CANDIDATE", "ACTIVE", "SUPERSEDED", "BLOCKED", "REJECTED"), ("CANDIDATE", "ACTIVE"), ("CANDIDATE", "REJECTED"), ("ACTIVE", "SUPERSEDED"), ("ACTIVE", "BLOCKED"), ("BLOCKED", "SUPERSEDED")),
+                ),
+                ("CATALOGUE_SNAPSHOT_DIGEST_MISMATCH", "CATALOGUE_SNAPSHOT_ROLLBACK", "CATALOGUE_SNAPSHOT_STALE", "CATALOGUE_SNAPSHOT_BLOCKED", "CATALOGUE_UNKNOWN_NAMESPACE"),
+                (
+                    "DEFINITION_AND_STATE_SNAPSHOT_BYTES_ARE_EXACT_JCS_WITH_SHA256_BOUND_BY_THE_EXISTING_SIGNED_RELEASE_MANIFEST_AND_ARE_NEVER_LIVE_DOWNLOADED",
+                    "A_MISSING_EXPIRED_BLOCKED_OR_ROLLED_BACK_STATE_REFUSES_THE_READ_AND_RETURNS_NO_DEFINITION",
+                    "CONSUMERS_REFRESH_USE_INDEPENDENTLY_AND_THE_CATALOGUE_IS_A_POLICY_INPUT_THAT_NEVER_RECEIVES_A_CREDENTIAL_LIFECYCLE_PAYLOAD",
+                    "A_STATE_CHANGE_REQUIRES_A_NEW_VERIFIED_RELEASE_BOUND_SNAPSHOT_AND_NEVER_AN_IN_SESSION_REINTERPRETATION",
+                ),
+            )),
+    "CTR-032": disabled("identity_matching_disabled", "future-cross-border-matching-v1", "MATCHING", "cross_border_identity_matching_future", ("matching_request", "matching_decision", "remediation"), ("REQUESTED", "MATCH", "NO_MATCH", "AMBIGUOUS", "INSUFFICIENT", "REMEDIATION_REQUIRED", "EXPIRED"), ("FUTURE_MODEL_BINDS_COUNTRY_PROFILE_ATTRIBUTES_PROVENANCE_RULES_VERSION_REASON_AND_EVIDENCE", "SILENT_MERGE_IS_PROHIBITED"), full=full_branch(
+                "identity_matching_synthetic_full", "synthetic-cross-border-match-v1",
+                (
+                    msg("submit_matching_request", "SUBMIT_SYNTHETIC_CROSS_BORDER_MATCH", ("transaction_reference", "id128"), ("issuer_transaction_binding_digest", "digest"), ("country_pair", "opaque"), ("applied_profile", "enum:synthetic-cross-border-match-v1"), ("applied_profile_version", "integer"), ("source_provenance", "uri"), ("minimum_attribute_set_digest", "digest"), ("original_attribute_digest", "digest"), ("normalised_attribute_digest", "digest"), ("transliteration_applied", "true"), ("submitted_at", "timestamp"), ("raw_input_deletion_deadline", "timestamp")),
+                    msg("return_matching_outcome", "RETURN_SYNTHETIC_MATCH_OUTCOME", ("transaction_reference", "id128"), ("issuer_transaction_binding_digest", "digest"), ("applied_profile", "enum:synthetic-cross-border-match-v1"), ("applied_profile_version", "integer"), ("outcome", "enum:MATCH,NO_MATCH,AMBIGUOUS,INSUFFICIENT"), ("issuance_continuation_permitted", "false"), ("confidence_threshold_used", "false"), ("reusable_subject_hash_emitted", "false"), ("replay_marker_digest", "digest"), ("replay_marker_expires_at", "timestamp"), ("decided_at", "timestamp")),
+                    msg("block_issuance_continuation", "BLOCK_ISSUANCE_CONTINUATION", ("transaction_reference", "id128"), ("outcome", "enum:NO_MATCH,AMBIGUOUS,INSUFFICIENT"), ("rejection_reason", "enum:MATCHING_OUTCOME_BLOCKS_CONTINUATION"), ("manual_merge_offered", "false"), ("silent_merge_performed", "false"), ("new_proofing_entry_point_requires_separate_authentication", "true")),
+                    msg("purge_matching_inputs", "PURGE_SYNTHETIC_MATCHING_INPUTS", ("transaction_reference", "id128"), ("raw_input_digest", "digest"), ("deletion_receipt_digest", "digest"), ("deleted_at", "timestamp"), ("population_cache_retained", "false"), ("backup_created", "false"), ("central_dossier_created", "false")),
+                ),
+                (
+                    sm("synthetic_matching_transaction", ("REQUESTED", "MATCH", "NO_MATCH", "AMBIGUOUS", "INSUFFICIENT", "PURGED"), ("REQUESTED", "MATCH"), ("REQUESTED", "NO_MATCH"), ("REQUESTED", "AMBIGUOUS"), ("REQUESTED", "INSUFFICIENT"), ("MATCH", "PURGED"), ("NO_MATCH", "PURGED"), ("AMBIGUOUS", "PURGED"), ("INSUFFICIENT", "PURGED")),
+                ),
+                ("MATCHING_OUTCOME_BLOCKS_CONTINUATION", "MATCHING_SOURCE_NOT_ALLOWLISTED", "MATCHING_TRANSACTION_BINDING_MISMATCH", "MATCHING_REPLAY_MARKER_CONFLICT", "MATCHING_MANUAL_MERGE_PROHIBITED"),
+                (
+                    "ONLY_AN_EXACT_MATCH_MAY_CONTINUE_ISSUANCE_AND_NO_MATCH_AMBIGUOUS_AND_INSUFFICIENT_ARE_SEPARATE_BLOCKING_OUTCOMES",
+                    "NO_FUZZY_CONFIDENCE_THRESHOLD_IS_EQUATED_WITH_EXACT_IDENTITY_AND_NO_MANUAL_OR_SILENT_MERGE_CONTROL_EXISTS",
+                    "THE_IDENTIFIER_IS_A_SINGLE_USE_TRANSACTION_REFERENCE_AND_NEVER_A_REUSABLE_SUBJECT_HASH_STABLE_RP_VISIBLE_ID_OR_CENTRAL_DOSSIER",
+                    "RAW_INPUTS_ARE_DELETED_AT_TERMINAL_RESULT_OR_WITHIN_FIFTEEN_MINUTES_AND_THE_OPAQUE_REPLAY_MARKER_EXPIRES_WITHIN_TWENTY_FOUR_HOURS_WITHOUT_BACKUP",
+                ),
+            )),
+    "CTR-033": disabled("payment_sca_disabled", "future-ts12-payment-sca-v1", "PAYMENT_SCA", "payment_sca_future", ("sca_authorization_request", "sca_acknowledgement", "sca_result"), ("REQUESTED", "ACKNOWLEDGED", "AUTHORIZED", "REJECTED", "EXPIRED"), ("FUTURE_MODEL_REQUIRES_RULEBOOK_JAR_SD_JWT_KB_JWT_FRESH_JTI_AUDIENCE_NONCE_TRANSACTION_HASH_AND_TWO_DISTINCT_AMR_FACTORS", "ACTIVE_INVOCATION_REJECTS_BEFORE_WALLET_AUTHORIZATION"), full=full_branch(
+                "payment_sca_synthetic_full", "synthetic-ts12-sca-v1",
+                (
+                    msg("request_sca_authorization", "REQUEST_SYNTHETIC_TS12_SCA_AUTHORIZATION", ("sca_session_id", "id128"), ("payment_rp", "enum:PKG_TESTKIT_INTERNAL_SYNTHETIC_PAYMENT_RP"), ("transaction_type", "enum:PAYMENT,LOGIN_RISK_TRANSACTION,ACCOUNT_ACCESS,E_MANDATE"), ("transaction_schema_sha256", "digest"), ("transaction_data_sha256", "digest"), ("signed_request_jar", "compact_jws"), ("signed_request_sha256", "digest"), ("response_mode", "enum:direct_post.jwt"), ("audience", "uri"), ("nonce", "challenge256"), ("request_encrypted", "true"), ("embedded_disclosure_policy_sha256", "digest"), ("localisation_verified", "true"), ("unsigned_branch_used", "false"), ("expires_at", "timestamp")),
+                    msg("present_sca_attestation", "PRESENT_SYNTHETIC_SCA_ATTESTATION", ("sca_session_id", "id128"), ("attestation_vct", "enum:urn:bg-open-wallet:synthetic:sca:1"), ("attestation_sha256", "digest"), ("holder_binding_digest", "digest"), ("kb_jwt", "compact_jws"), ("kb_jwt_jti", "id128"), ("kb_jwt_nonce", "challenge256"), ("kb_jwt_audience", "uri"), ("kb_jwt_response_mode", "enum:direct_post.jwt"), ("kb_jwt_transaction_data_hash", "digest"), ("amr_possession_category", "enum:POSSESSION_DEDICATED_NON_EXPORTABLE_TEST_KEY"), ("amr_knowledge_category", "enum:KNOWLEDGE_LOCAL_SYNTHETIC_PIN"), ("distinct_factor_category_count", "integer"), ("fresh_user_action_performed", "true"), ("status_state", "enum:VALID"), ("factor_secret_disclosed", "false")),
+                    msg("return_sca_result", "RETURN_SYNTHETIC_SCA_RESULT", ("sca_session_id", "id128"), ("result", "enum:AUTHENTICATED,REJECTED"), ("request_binding_digest", "digest"), ("holder_binding_digest", "digest"), ("transaction_binding_digest", "digest"), ("psp_acceptance_derived_from_result", "false"), ("psp_settlement_derived_from_result", "false"), ("exemption_derived_from_result", "false"), ("account_or_payment_history_aggregated", "false"), ("session_metadata_expires_at", "timestamp"), ("transient_payload_expires_at", "timestamp"), ("replay_digest_expires_at", "timestamp")),
+                    msg("reject_sca_attempt", "REJECT_SYNTHETIC_SCA_ATTEMPT", ("sca_session_id", "id128"), ("rejection_reason", "enum:SCA_REPLAYED_JTI,SCA_DUPLICATE_FACTOR_CATEGORY,SCA_ALTERED_TRANSACTION_DATA,SCA_EXPIRED_CONSENT,SCA_MISSING_DISTINCT_FACTOR,SCA_CANCELLED,SCA_PSP_OUTAGE,SCA_UNSIGNED_REQUEST_NOT_CONFIRMED"), ("wallet_authorization_reached", "false"), ("provider_downgrade_performed", "false"), ("silent_trust_upgrade_performed", "false"), ("durable_state_created", "false")),
+                    msg("simulate_psp_outcome", "SIMULATE_SEPARATE_PSP_OUTCOME", ("sca_session_id", "id128"), ("psp_outcome", "enum:ACCEPTED,DECLINED,SETTLED,OUTAGE"), ("psp_outcome_sha256", "digest"), ("derived_from_wallet_authentication", "false"), ("financial_sector_approval_claim", "false")),
+                ),
+                (
+                    sm("synthetic_sca_session", ("REQUESTED", "PRESENTED", "AUTHENTICATED", "REJECTED", "EXPIRED", "PURGED"), ("REQUESTED", "PRESENTED"), ("REQUESTED", "REJECTED"), ("REQUESTED", "EXPIRED"), ("PRESENTED", "AUTHENTICATED"), ("PRESENTED", "REJECTED"), ("AUTHENTICATED", "PURGED"), ("REJECTED", "PURGED"), ("EXPIRED", "PURGED")),
+                    sm("simulated_psp_outcome", ("PENDING", "ACCEPTED", "DECLINED", "SETTLED", "OUTAGE"), ("PENDING", "ACCEPTED"), ("PENDING", "DECLINED"), ("PENDING", "OUTAGE"), ("ACCEPTED", "SETTLED"), ("ACCEPTED", "DECLINED")),
+                ),
+                ("SCA_REPLAYED_JTI", "SCA_DUPLICATE_FACTOR_CATEGORY", "SCA_ALTERED_TRANSACTION_DATA", "SCA_EXPIRED_CONSENT", "SCA_MISSING_DISTINCT_FACTOR", "SCA_UNSIGNED_REQUEST_NOT_CONFIRMED"),
+                (
+                    "THE_FOUR_PINNED_TS12_TRANSACTION_SCHEMAS_ARE_RESOLVED_FROM_THE_RELEASE_BOUND_CATALOGUE_AND_NEVER_BY_LIVE_URL_FETCH",
+                    "TWO_DISTINCT_AMR_FACTOR_CATEGORIES_A_UNIQUE_JTI_AND_EXACT_RESPONSE_MODE_AUDIENCE_NONCE_AND_TRANSACTION_DATA_HASH_ARE_REQUIRED_BEFORE_ANY_SUCCESS",
+                    "AN_INVALID_SIGNATURE_NEVER_BECOMES_AN_UNSIGNED_REQUEST_AND_THE_UNSIGNED_BRANCH_REQUIRES_A_WARNING_AND_SEPARATE_CONFIRMATION",
+                    "PSP_ACCEPTANCE_EXEMPTION_AND_SETTLEMENT_ARE_SEPARATE_SIMULATED_OUTCOMES_AND_ARE_NEVER_DERIVED_FROM_A_SUCCESSFUL_WALLET_AUTHENTICATION",
+                    "NO_SECRET_PIN_ACCOUNT_CREDENTIAL_OR_PAYMENT_HISTORY_ENTERS_THE_API_LOGS_OR_PROOF_RESULT_AND_NOTHING_IS_BACKED_UP",
+                ),
+            )),
     "CTR-034": spec(
         "incident_finding_decision_and_action", "incident-orchestration-v1",
         (
@@ -471,8 +578,45 @@ CONTRACT_SPECS: dict[str, dict[str, object]] = {
         ("EVIDENCE_DIGEST_MISMATCH", "EVIDENCE_PROVENANCE_INVALID", "EVIDENCE_SCHEMA_INVALID", "EVIDENCE_REVIEWER_INVALID", "EVIDENCE_PRIVACY_REJECTED", "EVIDENCE_RETENTION_INVALID", "EVIDENCE_OVERWRITE_PROHIBITED"),
         ("BOUNDED_SYNTHETIC_AND_INDEFINITE_PUBLIC_NONIDENTITY_EVIDENCE_ARE_DISTINCT", "REVIEWER_ROLE_IS_AUDITOR", "PROVENANCE_SUPERSESSION_PURPOSE_BASIS_ACCESS_RETENTION_AND_BACKUP_ARE_EXACT", "EVIDENCE_IS_CONTENT_ADDRESSED_AND_NEVER_OVERWRITTEN", "WALLET_PRIVATE_DATA_AND_IDENTITY_SEARCH_INDEX_ARE_PROHIBITED"),
     ),
-    "CTR-039": disabled("external_attestation_issuer_disabled", "future-openid4vci-attestation-v1", "EXTERNAL_ISSUER", "generic_external_attestation_issuer_future", ("issuer_metadata", "authorization", "credential_request", "deferred_result", "status_binding"), ("OFFERED", "AUTHORIZED", "ISSUED", "DEFERRED", "EXPIRED", "REVOKED"), ("NARROW_POA_CTR_026_IS_SEPARATE_AND_MAKES_NO_EXTERNAL_ISSUER_OR_CATALOGUE_CALL",)),
-    "CTR-040": disabled("provider_registry_disabled", "future-provider-registry-v1", "PROVIDER_REGISTRY", "provider_registry_future", ("provider_application", "registrar_decision", "provider_projection", "constrained_discovery"), ("DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "ACTIVE", "SUSPENDED", "WITHDRAWN"), ("FUTURE_MODEL_BINDS_REGISTRAR_PROVIDER_TYPE_ENDPOINT_AUTHORITY_EVIDENCE_VERSION_RETENTION_AND_PROJECTION", "REGISTRY_NEVER_INFERS_QUALIFICATION_OR_CERTIFICATION")),
+    "CTR-039": disabled("external_attestation_issuer_disabled", "future-openid4vci-attestation-v1", "EXTERNAL_ISSUER", "generic_external_attestation_issuer_future", ("issuer_metadata", "authorization", "credential_request", "deferred_result", "status_binding"), ("OFFERED", "AUTHORIZED", "ISSUED", "DEFERRED", "EXPIRED", "REVOKED"), ("NARROW_POA_CTR_026_IS_SEPARATE_AND_MAKES_NO_EXTERNAL_ISSUER_OR_CATALOGUE_CALL",), full=full_branch(
+                "external_attestation_issuer_synthetic_full", "synthetic-internal-aspsp-issuance-v1",
+                (
+                    msg("offer_sca_attestation", "OFFER_SYNTHETIC_SCA_ATTESTATION", ("issuance_id", "id128"), ("issuer", "enum:PKG_TESTKIT_INTERNAL_SYNTHETIC_ASPSP_ATTESTATION_PROVIDER"), ("issuer_endpoint", "uri"), ("credential_vct", "enum:urn:bg-open-wallet:synthetic:sca:1"), ("credential_format", "enum:SD_JWT_VC"), ("type_metadata_sha256", "digest"), ("embedded_disclosure_policy_sha256", "digest"), ("offered_at", "timestamp"), ("real_issuer_authority_claim", "false"), ("qualification_claim", "false")),
+                    msg("issue_sca_attestation", "ISSUE_SYNTHETIC_SCA_ATTESTATION", ("issuance_id", "id128"), ("credential_sha256", "digest"), ("holder_binding_jwk", "p256_jwk"), ("holder_binding_jkt", "challenge256"), ("signing_algorithm", "enum:ES256"), ("synthetic_payer_reference", "opaque"), ("sca_category", "enum:PAYMENT,LOGIN_RISK_TRANSACTION,ACCOUNT_ACCESS,E_MANDATE"), ("issued_at", "timestamp"), ("expires_at", "timestamp"), ("maximum_validity_seconds", "integer"), ("run_teardown_at", "timestamp"), ("issuer_key_expires_at", "timestamp"), ("status_namespace", "opaque"), ("poa_pool_touched", "false")),
+                    msg("refresh_attestation_status", "REFRESH_TYPE_SEPARATED_ATTESTATION_STATUS", ("issuance_id", "id128"), ("status_namespace", "opaque"), ("status_state", "enum:VALID,INVALID,SUSPENDED"), ("status_signature_sha256", "digest"), ("refreshed_at", "timestamp"), ("use_independent_refresh", "true"), ("presentation_event_recorded", "false")),
+                    msg("reject_issuance_attempt", "REJECT_SYNTHETIC_ISSUANCE_ATTEMPT", ("issuance_id", "id128"), ("rejection_reason", "enum:EXTERNAL_ISSUER_UNKNOWN_TYPE,EXTERNAL_ISSUER_INVALID_PROOF,EXTERNAL_ISSUER_STALE_STATUS,EXTERNAL_ISSUER_DUPLICATE_ISSUANCE,EXTERNAL_ISSUER_AUTHORITY_PROHIBITED"), ("usable_credential_returned", "false"), ("real_eaa_qeaa_or_psp_authority_asserted", "false"), ("durable_state_created", "false")),
+                ),
+                (
+                    sm("synthetic_issuer_credential", ("OFFERED", "ISSUED", "SUSPENDED", "INVALIDATED", "EXPIRED"), ("OFFERED", "ISSUED"), ("OFFERED", "EXPIRED"), ("ISSUED", "SUSPENDED"), ("ISSUED", "INVALIDATED"), ("ISSUED", "EXPIRED"), ("SUSPENDED", "ISSUED"), ("SUSPENDED", "INVALIDATED")),
+                ),
+                ("EXTERNAL_ISSUER_UNKNOWN_TYPE", "EXTERNAL_ISSUER_INVALID_PROOF", "EXTERNAL_ISSUER_STALE_STATUS", "EXTERNAL_ISSUER_DUPLICATE_ISSUANCE", "EXTERNAL_ISSUER_AUTHORITY_PROHIBITED"),
+                (
+                    "ONLY_THE_INTERNAL_SYNTHETIC_ASPSP_ISSUER_ISSUES_THE_HOLDER_BOUND_ES256_SD_JWT_VC_AND_IT_ACQUIRES_NO_REAL_EAA_QEAA_OR_PSP_ISSUER_AUTHORITY",
+                    "TYPE_KEY_STATUS_AND_LIFECYCLE_ARE_SEPARATE_FROM_THE_DEC_022_MEMBERSHIP_PATH_WHICH_REMAINS_SVC_ATTEST_THROUGH_CTR_026",
+                    "VALIDITY_IS_AT_MOST_TWENTY_FOUR_HOURS_AND_IS_FURTHER_BOUNDED_BY_RUN_TEARDOWN_AND_ISSUER_KEY_VALIDITY",
+                    "STATUS_IS_TYPE_SEPARATED_SIGNED_AND_REFRESHED_USE_INDEPENDENTLY_AND_AN_UNKNOWN_OR_STALE_STATUS_REFUSES",
+                ),
+            )),
+    "CTR-040": disabled("provider_registry_disabled", "future-provider-registry-v1", "PROVIDER_REGISTRY", "provider_registry_future", ("provider_application", "registrar_decision", "provider_projection", "constrained_discovery"), ("DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "ACTIVE", "SUSPENDED", "WITHDRAWN"), ("FUTURE_MODEL_BINDS_REGISTRAR_PROVIDER_TYPE_ENDPOINT_AUTHORITY_EVIDENCE_VERSION_RETENTION_AND_PROJECTION", "REGISTRY_NEVER_INFERS_QUALIFICATION_OR_CERTIFICATION"), full=full_branch(
+                "provider_registry_synthetic_full", "synthetic-provider-registry-v1",
+                (
+                    msg("submit_provider_application", "SUBMIT_SYNTHETIC_PROVIDER_APPLICATION", ("application_id", "id128"), ("provider_record_id", "id128"), ("provider_category", "enum:WRP registrar,Wallet Provider/solution,PID Provider,RP Access-CA"), ("maker_principal", "id128"), ("maker_key_digest", "digest"), ("application_jcs", "base64url"), ("application_sha256", "digest"), ("submitted_at", "timestamp"), ("qualification_inferred", "false"), ("certification_inferred", "false")),
+                    msg("decide_provider_application", "DECIDE_SYNTHETIC_PROVIDER_APPLICATION", ("application_id", "id128"), ("decision", "enum:APPROVED,REJECTED"), ("registrar_scope", "enum:REGISTRAR"), ("maker_principal", "id128"), ("checker_principal", "id128"), ("maker_key_digest", "digest"), ("checker_key_digest", "digest"), ("distinct_principals_and_keys", "true"), ("decision_sha256", "digest"), ("decided_at", "timestamp"), ("qualification_inferred", "false")),
+                    msg("publish_registry_projection", "PUBLISH_VERSIONED_LEAST_DATA_PROJECTION", ("projection_id", "id128"), ("provider_record_id", "id128"), ("projection_version", "integer"), ("previous_projection_reference", "predecessor_reference"), ("projection_jcs", "base64url"), ("projection_sha256", "digest"), ("projection_signature", "compact_jws"), ("consumer_authentication_required", "true"), ("business_data_included", "false"), ("published_at", "timestamp")),
+                    msg("reject_registry_operation", "REJECT_SYNTHETIC_REGISTRY_OPERATION", ("operation_id", "id128"), ("rejection_reason", "enum:PROVIDER_REGISTRY_UNAUTHORISED,PROVIDER_REGISTRY_DUPLICATE_RECORD,PROVIDER_REGISTRY_CONFLICTING_ROLE,PROVIDER_REGISTRY_STALE_VERSION,PROVIDER_REGISTRY_WITHDRAWN_RECORD"), ("projection_emitted", "false"), ("qualification_inferred", "false"), ("durable_state_created", "false")),
+                    msg("suspend_relying_party_admission", "SUSPEND_RELYING_PARTY_ADMISSION", ("provider_record_id", "id128"), ("admission_state", "enum:RP_REVOKED"), ("suspension_reason", "enum:PROVIDER_REGISTRY_SUSPENDED_ADMISSION_IS_REVOKED"), ("projection_version", "integer"), ("effective_at", "timestamp")),
+                ),
+                (
+                    sm("synthetic_provider_record", ("DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "ACTIVE", "SUSPENDED", "WITHDRAWN"), ("DRAFT", "SUBMITTED"), ("SUBMITTED", "APPROVED"), ("SUBMITTED", "REJECTED"), ("APPROVED", "ACTIVE"), ("ACTIVE", "SUSPENDED"), ("SUSPENDED", "ACTIVE"), ("ACTIVE", "WITHDRAWN"), ("SUSPENDED", "WITHDRAWN")),
+                ),
+                ("PROVIDER_REGISTRY_UNAUTHORISED", "PROVIDER_REGISTRY_DUPLICATE_RECORD", "PROVIDER_REGISTRY_CONFLICTING_ROLE", "PROVIDER_REGISTRY_STALE_VERSION", "PROVIDER_REGISTRY_WITHDRAWN_RECORD"),
+                (
+                    "A_REGISTRAR_DECISION_REQUIRES_DISTINCT_MAKER_AND_CHECKER_PRINCIPALS_AND_KEYS_AND_THE_REGISTRAR_SCOPE_IS_NOT_A_SUPERADMIN_ROLE",
+                    "DISCOVERY_IS_A_VERSIONED_SIGNED_LEAST_DATA_PROJECTION_TO_AUTHENTICATED_CONSUMERS_AND_CARRIES_NO_MODULE_BUSINESS_DATA",
+                    "A_SUSPENDED_PROVIDER_ADMITS_ITS_RELYING_PARTIES_AS_RP_REVOKED_AND_A_STALE_OR_ROLLED_BACK_VERSION_IS_REFUSED",
+                    "THE_REGISTRY_NEVER_INFERS_QUALIFICATION_OR_CERTIFICATION_AND_THE_REGISTRAR_IS_NOT_A_QTSP",
+                ),
+            )),
     "CTR-041": disabled("qualified_preservation_disabled", "future-qualified-preservation-v1", "PRESERVATION", "qualified_preservation_future", ("preservation_submission", "renewal", "proof_status", "independent_revalidation", "export"), ("SUBMITTED", "PRESERVED", "RENEWAL_PENDING", "RENEWED", "EXPORTED", "FAILED"), ("FUTURE_MODEL_BINDS_DOCUMENT_SIGNATURE_VALIDATION_QUALIFICATION_TRUST_PROOF_STATUS_RENEWAL_REVALIDATION_AND_EXPORT", "ORDINARY_EVIDENCE_IS_NOT_QUALIFIED_PRESERVATION")),
     "CTR-042": spec(
         "controller_scoped_rights_and_handoff", "controller-rights-v1",

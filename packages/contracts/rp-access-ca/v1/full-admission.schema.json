@@ -1,0 +1,63 @@
+{
+  "$id": "urn:bgow:contract:ctr-006:admission:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Strict SYNTHETIC_FULL_V1 execution-admission and immutable profile binding for this canonical boundary. It does not redefine incorporated protocol wire formats, does not restate the parent overlay's admission, and makes no external conformity claim.",
+  "properties": {
+    "canonical_contract_row_digest_algorithm": {
+      "const": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR"
+    },
+    "canonical_contract_row_sha256": {
+      "const": "096cf374d0e4c17a43a9e25455b4cac06143b5401a35ff3a2bf3926ce59d45c4"
+    },
+    "contract_id": {
+      "const": "CTR-006"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1"
+    },
+    "intent": {
+      "enum": [
+        "EXECUTE_CONTRACT",
+        "VALIDATE_PROFILE_BINDING"
+      ]
+    },
+    "parent_execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "production_claim": {
+      "const": false
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1"
+    },
+    "profile_sha256": {
+      "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+    },
+    "route_state": {
+      "const": "ACTIVE_SYNTHETIC_ONLY"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "canonical_contract_row_digest_algorithm",
+    "canonical_contract_row_sha256",
+    "contract_id",
+    "execution_overlay",
+    "intent",
+    "parent_execution_overlay",
+    "production_claim",
+    "profile_id",
+    "profile_sha256",
+    "route_state",
+    "schema_version"
+  ],
+  "title": "CTR-006 SYNTHETIC_FULL_V1 execution lock",
+  "type": "object",
+  "x-bgow-accountable-component": "ADP-RP-ACCESS-CA",
+  "x-bgow-canonical-source": "docs/architecture/interfaces.md:155",
+  "x-bgow-execution-disposition": "READY",
+  "x-bgow-parent-execution-disposition": "READY"
+}

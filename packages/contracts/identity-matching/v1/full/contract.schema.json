@@ -1,0 +1,417 @@
+{
+  "$id": "urn:bgow:contract:ctr-032:wire:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Versioned SYNTHETIC_FULL_V1 request/response contract for this canonical boundary. Every admitted message is one closed object; there is no open extension point and no external conformity claim.",
+  "properties": {
+    "block_issuance_continuation": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "c655bd9e7a6188b47c23f47e4374de849728c2194d62fdeac5b8bd49b6a5a613"
+        },
+        "contract_id": {
+          "const": "CTR-032"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "manual_merge_offered": {
+          "const": false
+        },
+        "message_name": {
+          "const": "block_issuance_continuation"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "new_proofing_entry_point_requires_separate_authentication": {
+          "const": true
+        },
+        "operation": {
+          "const": "BLOCK_ISSUANCE_CONTINUATION"
+        },
+        "outcome": {
+          "enum": [
+            "NO_MATCH",
+            "AMBIGUOUS",
+            "INSUFFICIENT"
+          ]
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-cross-border-match-v1"
+        },
+        "rejection_reason": {
+          "enum": [
+            "MATCHING_OUTCOME_BLOCKS_CONTINUATION"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "silent_merge_performed": {
+          "const": false
+        },
+        "transaction_reference": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "contract_id",
+        "execution_overlay",
+        "manual_merge_offered",
+        "message_name",
+        "message_sequence",
+        "new_proofing_entry_point_requires_separate_authentication",
+        "operation",
+        "outcome",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "rejection_reason",
+        "schema_version",
+        "silent_merge_performed",
+        "transaction_reference"
+      ],
+      "type": "object"
+    },
+    "purge_matching_inputs": {
+      "additionalProperties": false,
+      "properties": {
+        "backup_created": {
+          "const": false
+        },
+        "canonical_contract_row_sha256": {
+          "const": "c655bd9e7a6188b47c23f47e4374de849728c2194d62fdeac5b8bd49b6a5a613"
+        },
+        "central_dossier_created": {
+          "const": false
+        },
+        "contract_id": {
+          "const": "CTR-032"
+        },
+        "deleted_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "deletion_receipt_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "message_name": {
+          "const": "purge_matching_inputs"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operation": {
+          "const": "PURGE_SYNTHETIC_MATCHING_INPUTS"
+        },
+        "population_cache_retained": {
+          "const": false
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-cross-border-match-v1"
+        },
+        "raw_input_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "transaction_reference": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backup_created",
+        "canonical_contract_row_sha256",
+        "central_dossier_created",
+        "contract_id",
+        "deleted_at",
+        "deletion_receipt_digest",
+        "execution_overlay",
+        "message_name",
+        "message_sequence",
+        "operation",
+        "population_cache_retained",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "raw_input_digest",
+        "schema_version",
+        "transaction_reference"
+      ],
+      "type": "object"
+    },
+    "return_matching_outcome": {
+      "additionalProperties": false,
+      "properties": {
+        "applied_profile": {
+          "enum": [
+            "synthetic-cross-border-match-v1"
+          ]
+        },
+        "applied_profile_version": {
+          "type": "integer"
+        },
+        "canonical_contract_row_sha256": {
+          "const": "c655bd9e7a6188b47c23f47e4374de849728c2194d62fdeac5b8bd49b6a5a613"
+        },
+        "confidence_threshold_used": {
+          "const": false
+        },
+        "contract_id": {
+          "const": "CTR-032"
+        },
+        "decided_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "issuance_continuation_permitted": {
+          "const": false
+        },
+        "issuer_transaction_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "message_name": {
+          "const": "return_matching_outcome"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operation": {
+          "const": "RETURN_SYNTHETIC_MATCH_OUTCOME"
+        },
+        "outcome": {
+          "enum": [
+            "MATCH",
+            "NO_MATCH",
+            "AMBIGUOUS",
+            "INSUFFICIENT"
+          ]
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-cross-border-match-v1"
+        },
+        "replay_marker_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "replay_marker_expires_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "reusable_subject_hash_emitted": {
+          "const": false
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "transaction_reference": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "applied_profile",
+        "applied_profile_version",
+        "canonical_contract_row_sha256",
+        "confidence_threshold_used",
+        "contract_id",
+        "decided_at",
+        "execution_overlay",
+        "issuance_continuation_permitted",
+        "issuer_transaction_binding_digest",
+        "message_name",
+        "message_sequence",
+        "operation",
+        "outcome",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "replay_marker_digest",
+        "replay_marker_expires_at",
+        "reusable_subject_hash_emitted",
+        "schema_version",
+        "transaction_reference"
+      ],
+      "type": "object"
+    },
+    "submit_matching_request": {
+      "additionalProperties": false,
+      "properties": {
+        "applied_profile": {
+          "enum": [
+            "synthetic-cross-border-match-v1"
+          ]
+        },
+        "applied_profile_version": {
+          "type": "integer"
+        },
+        "canonical_contract_row_sha256": {
+          "const": "c655bd9e7a6188b47c23f47e4374de849728c2194d62fdeac5b8bd49b6a5a613"
+        },
+        "contract_id": {
+          "const": "CTR-032"
+        },
+        "country_pair": {
+          "pattern": "^[A-Za-z0-9_-]{16,128}$",
+          "type": "string"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "issuer_transaction_binding_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "message_name": {
+          "const": "submit_matching_request"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "minimum_attribute_set_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "normalised_attribute_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "operation": {
+          "const": "SUBMIT_SYNTHETIC_CROSS_BORDER_MATCH"
+        },
+        "original_attribute_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-cross-border-match-v1"
+        },
+        "raw_input_deletion_deadline": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "source_provenance": {
+          "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+          "type": "string"
+        },
+        "submitted_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "transaction_reference": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "transliteration_applied": {
+          "const": true
+        }
+      },
+      "required": [
+        "applied_profile",
+        "applied_profile_version",
+        "canonical_contract_row_sha256",
+        "contract_id",
+        "country_pair",
+        "execution_overlay",
+        "issuer_transaction_binding_digest",
+        "message_name",
+        "message_sequence",
+        "minimum_attribute_set_digest",
+        "normalised_attribute_digest",
+        "operation",
+        "original_attribute_digest",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "raw_input_deletion_deadline",
+        "schema_version",
+        "source_provenance",
+        "submitted_at",
+        "transaction_reference",
+        "transliteration_applied"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "block_issuance_continuation",
+    "purge_matching_inputs",
+    "return_matching_outcome",
+    "submit_matching_request"
+  ],
+  "title": "CTR-032 SYNTHETIC_FULL_V1 wire contract",
+  "type": "object",
+  "x-bgow-accountable-component": "ADP-MATCH",
+  "x-bgow-canonical-source": "docs/architecture/interfaces.md:181",
+  "x-bgow-domain": "identity_matching_synthetic_full"
+}

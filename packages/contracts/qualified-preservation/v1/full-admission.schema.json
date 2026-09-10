@@ -1,0 +1,72 @@
+{
+  "$id": "urn:bgow:contract:ctr-041:admission:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Strict SYNTHETIC_FULL_V1 execution-admission and immutable profile binding for this canonical boundary. It does not redefine incorporated protocol wire formats, does not restate the parent overlay's admission, and makes no external conformity claim.",
+  "properties": {
+    "canonical_contract_row_digest_algorithm": {
+      "const": "SHA256_UTF8_EXACT_MARKDOWN_TABLE_ROW_WITHOUT_LINE_TERMINATOR"
+    },
+    "canonical_contract_row_sha256": {
+      "const": "4c0ec1a751d35e4a4abbba0cc81029cbc831b8a852d6333b41a2cbcb3bd097c2"
+    },
+    "contract_id": {
+      "const": "CTR-041"
+    },
+    "durable_state_created": {
+      "const": false
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1"
+    },
+    "external_call_made": {
+      "const": false
+    },
+    "intent": {
+      "const": "VERIFY_DISABLED_GATE"
+    },
+    "parent_execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "production_claim": {
+      "const": false
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1"
+    },
+    "profile_sha256": {
+      "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+    },
+    "queue_or_retry_created": {
+      "const": false
+    },
+    "route_state": {
+      "const": "ABSENT"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    }
+  },
+  "required": [
+    "canonical_contract_row_digest_algorithm",
+    "canonical_contract_row_sha256",
+    "contract_id",
+    "durable_state_created",
+    "execution_overlay",
+    "external_call_made",
+    "intent",
+    "parent_execution_overlay",
+    "production_claim",
+    "profile_id",
+    "profile_sha256",
+    "queue_or_retry_created",
+    "route_state",
+    "schema_version"
+  ],
+  "title": "CTR-041 SYNTHETIC_FULL_V1 execution lock",
+  "type": "object",
+  "x-bgow-accountable-component": "ADP-QTSP",
+  "x-bgow-canonical-source": "docs/architecture/interfaces.md:190",
+  "x-bgow-execution-disposition": "DISABLED_GATE",
+  "x-bgow-parent-execution-disposition": "DISABLED_GATE"
+}

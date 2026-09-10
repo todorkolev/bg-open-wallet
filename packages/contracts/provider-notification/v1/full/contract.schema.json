@@ -1,0 +1,424 @@
+{
+  "$id": "urn:bgow:contract:ctr-030:wire:synthetic-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Versioned SYNTHETIC_FULL_V1 request/response contract for this canonical boundary. Every admitted message is one closed object; there is no open extension point and no external conformity claim.",
+  "properties": {
+    "receipt_provider_package": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "ee7f098e7495336f8f5533f8ed174e1eb1d7fc0d7f6c83a5832a434796cf30dc"
+        },
+        "contract_id": {
+          "const": "CTR-030"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "message_name": {
+          "const": "receipt_provider_package"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "official_publication_claim": {
+          "const": false
+        },
+        "operation": {
+          "const": "RECEIPT_SYNTHETIC_TS2_SUBMISSION"
+        },
+        "package_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "package_version": {
+          "type": "integer"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-ts2-provider-notification-v1"
+        },
+        "qualification_claim": {
+          "const": false
+        },
+        "receipt_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "receipt_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "receipt_state": {
+          "enum": [
+            "ACCEPTED",
+            "REJECTED"
+          ]
+        },
+        "received_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "submission_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "contract_id",
+        "execution_overlay",
+        "message_name",
+        "message_sequence",
+        "official_publication_claim",
+        "operation",
+        "package_sha256",
+        "package_version",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "qualification_claim",
+        "receipt_id",
+        "receipt_sha256",
+        "receipt_state",
+        "received_at",
+        "schema_version",
+        "submission_id"
+      ],
+      "type": "object"
+    },
+    "reject_non_admitted_category": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "ee7f098e7495336f8f5533f8ed174e1eb1d7fc0d7f6c83a5832a434796cf30dc"
+        },
+        "contract_id": {
+          "const": "CTR-030"
+        },
+        "durable_state_created": {
+          "const": false
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "message_name": {
+          "const": "reject_non_admitted_category"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operation": {
+          "const": "REJECT_NON_ADMITTED_CATEGORY_BEFORE_SUBMISSION"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "promotion_gate": {
+          "enum": [
+            "REGULATION_2025_1569_ARTICLE_5_ANNEX_III_REAL_ACTOR"
+          ]
+        },
+        "protocol": {
+          "const": "synthetic-ts2-provider-notification-v1"
+        },
+        "queue_or_retry_created": {
+          "const": false
+        },
+        "receiver_call_made": {
+          "const": false
+        },
+        "rejection_reason": {
+          "enum": [
+            "PROVIDER_NOTIFICATION_CATEGORY_NOT_ADMITTED"
+          ]
+        },
+        "requested_category": {
+          "enum": [
+            "PubEAA",
+            "QTSP",
+            "QEAA",
+            "NON_QUALIFIED_EAA"
+          ]
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "submission_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "contract_id",
+        "durable_state_created",
+        "execution_overlay",
+        "message_name",
+        "message_sequence",
+        "operation",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "promotion_gate",
+        "protocol",
+        "queue_or_retry_created",
+        "receiver_call_made",
+        "rejection_reason",
+        "requested_category",
+        "schema_version",
+        "submission_id"
+      ],
+      "type": "object"
+    },
+    "simulate_publication": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "ee7f098e7495336f8f5533f8ed174e1eb1d7fc0d7f6c83a5832a434796cf30dc"
+        },
+        "commission_route": {
+          "const": false
+        },
+        "contract_id": {
+          "const": "CTR-030"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "message_name": {
+          "const": "simulate_publication"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "official_publication_claim": {
+          "const": false
+        },
+        "operation": {
+          "const": "SIMULATE_SYNTHETIC_PUBLICATION"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-ts2-provider-notification-v1"
+        },
+        "publication_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "publication_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "publication_state": {
+          "enum": [
+            "SIMULATED"
+          ]
+        },
+        "receipt_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "commission_route",
+        "contract_id",
+        "execution_overlay",
+        "message_name",
+        "message_sequence",
+        "official_publication_claim",
+        "operation",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "publication_id",
+        "publication_sha256",
+        "publication_state",
+        "receipt_id",
+        "schema_version"
+      ],
+      "type": "object"
+    },
+    "submit_provider_package": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_contract_row_sha256": {
+          "const": "ee7f098e7495336f8f5533f8ed174e1eb1d7fc0d7f6c83a5832a434796cf30dc"
+        },
+        "commission_route": {
+          "const": false
+        },
+        "contract_id": {
+          "const": "CTR-030"
+        },
+        "execution_overlay": {
+          "const": "SYNTHETIC_FULL_V1"
+        },
+        "idempotency_key": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "message_name": {
+          "const": "submit_provider_package"
+        },
+        "message_sequence": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "official_publication_claim": {
+          "const": false
+        },
+        "operation": {
+          "const": "SUBMIT_SYNTHETIC_TS2_PROVIDER_PACKAGE"
+        },
+        "package_jcs": {
+          "pattern": "^[A-Za-z0-9_-]{22,65536}$",
+          "type": "string"
+        },
+        "package_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "package_version": {
+          "type": "integer"
+        },
+        "production_claim": {
+          "const": false
+        },
+        "profile_id": {
+          "const": "synthetic-full-v1"
+        },
+        "profile_sha256": {
+          "const": "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+        },
+        "protocol": {
+          "const": "synthetic-ts2-provider-notification-v1"
+        },
+        "provider_category": {
+          "enum": [
+            "WRP registrar",
+            "Wallet Provider/solution",
+            "PID Provider",
+            "RP Access-CA"
+          ]
+        },
+        "provider_record_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "qualification_claim": {
+          "const": false
+        },
+        "receiver": {
+          "enum": [
+            "PKG_TESTKIT_INTERNAL_SYNTHETIC_TS2_RECEIVER"
+          ]
+        },
+        "receiver_endpoint": {
+          "pattern": "^https://[a-z0-9.-]+\\.test(?:/[A-Za-z0-9_./?=-]+)?$",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "submission_id": {
+          "maxLength": 22,
+          "minLength": 22,
+          "pattern": "^[A-Za-z0-9_-]{22}$",
+          "type": "string"
+        },
+        "submitted_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canonical_contract_row_sha256",
+        "commission_route",
+        "contract_id",
+        "execution_overlay",
+        "idempotency_key",
+        "message_name",
+        "message_sequence",
+        "official_publication_claim",
+        "operation",
+        "package_jcs",
+        "package_sha256",
+        "package_version",
+        "production_claim",
+        "profile_id",
+        "profile_sha256",
+        "protocol",
+        "provider_category",
+        "provider_record_id",
+        "qualification_claim",
+        "receiver",
+        "receiver_endpoint",
+        "schema_version",
+        "submission_id",
+        "submitted_at"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "receipt_provider_package",
+    "reject_non_admitted_category",
+    "simulate_publication",
+    "submit_provider_package"
+  ],
+  "title": "CTR-030 SYNTHETIC_FULL_V1 wire contract",
+  "type": "object",
+  "x-bgow-accountable-component": "ADP-PROVIDER-NOTIF",
+  "x-bgow-canonical-source": "docs/architecture/interfaces.md:179",
+  "x-bgow-domain": "provider_notification_synthetic_full"
+}
