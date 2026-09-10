@@ -4,7 +4,7 @@ title: Aggregate and sign the accepted implementation evidence index
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 08:06'
 labels:
   - feature
   - controlled-change
@@ -57,7 +57,7 @@ risk_ids: R-01-R-29
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The unsigned index maps every applicable canonical atomic control and ACC-001 through ACC-070 to exact accepted immutable evidence, the canonical input-set version, digest and count and the prior task lineage of both overlays. Each row records the exact candidate, inputs, command and result of the accepted task that produced it, and a control whose only evidence is an unexecuted flow is recorded as unresolved with its honest missing input rather than as a pass.
+- [ ] #1 The unsigned index maps every applicable canonical atomic control and ACC-001 through ACC-070 to exact accepted immutable evidence, the canonical input-set version, digest and count and the prior task lineage of both overlays. Each row records the exact candidate, inputs, command and result of the accepted task that produced it, and a control whose only evidence is an unexecuted flow is recorded as unresolved with its honest missing input rather than as a pass. For the selected FULL overlay the index binds the exact accepted FULL control-plan and contract-readiness instance digests produced by BGOW-001.129 and verifies their canonical row/snapshot/profile bindings, immutable contract-test evidence and fresh exact-candidate PASS plus Done lineage. The canonical-control to control-plan to contract-readiness to result-index to immutable-evidence join is complete for the selected profile; an E2E instance or a merely generated candidate-READY row cannot stand in for effective FULL readiness.
 - [ ] #2 The detached DSSE signs the exact unsigned index bytes and the release-binding DSSE binds the exact source, release manifest, index and index-DSSE digests with verified manager identity. Both signatures use the project evidence-dsse-signer and release-provenance-signer key versions that the accepted run context makes CURRENT; no external institutional keyholder is required, claimed or contacted.
 - [ ] #3 All three and only the three declared files change; stale, missing, duplicate, failed, wrong-profile, wrong-run, wrong-source or self-referential evidence is rejected and no result is fabricated. The index states its selected profile and execution overlay explicitly and never presents a SYNTHETIC_E2E_V1 row as a SYNTHETIC_FULL_V1 result or the reverse.
 - [ ] #4 The accepted RC manifest and artifacts are neither rebuilt nor changed, and a fresh exact-candidate review verifies the schema, the cryptography, the coverage, the lineage and the release binding.
@@ -75,7 +75,7 @@ risk_ids: R-01-R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Before the immutable run horizon, use the accepted evidence tooling and the current project run signers to validate every prior task and RC record of both overlays, the candidate-cut record and proof and the external artifact, transparency, witness and archive evidence, then generate exactly the unsigned index and its two DSSE siblings. Record each row against the exact accepted candidate, inputs, command and result, and record an unresolved control with its honest missing input instead of a fabricated pass. Trace one row back to its producing task as a human and let the reviewer repeat it. Finish the fresh review and Done before the automatic teardown. Change no other file; a missed deadline or binding mismatch invalidates the run rather than enabling post-teardown signing. No external keyholder, MobSF result or DSSE qualification result is a prerequisite.
+Before the immutable run horizon, use the accepted evidence tooling and the current project run signers to validate every prior task and RC record of both overlays, the candidate-cut record and proof and the external artifact, transparency, witness and archive evidence, then generate exactly the unsigned index and its two DSSE siblings. Record each row against the exact accepted candidate, inputs, command and result, and record an unresolved control with its honest missing input instead of a fabricated pass. Trace one row back to its producing task as a human and let the reviewer repeat it. Finish the fresh review and Done before the automatic teardown. Change no other file; a missed deadline or binding mismatch invalidates the run rather than enabling post-teardown signing. No external keyholder, MobSF result or DSSE qualification result is a prerequisite. Consume and verify the accepted FULL readiness/control-plan instances and their exact producing-candidate, fresh-review and Done lineage, bind their digests in the selected-profile index and reject a missing, stale, cross-profile or incomplete join. Preserve the separate E2E lineage when indexing its historical evidence; produce no missing upstream readiness evidence in this task.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -119,6 +119,8 @@ be fabrication, so the honest state is Blocked.
 Missing producers, exactly: the accepted BGOW-001.50 run context lock; a CURRENT
 evidence-dsse-signer key version; a CURRENT release-provenance-signer key version;
 an accepted BGOW-001.45 candidate-cut record and trusted-time proof.
+
+P16 F7 consumer handoff: BGOW-001.129 produces the separate FULL instances and in-scope selection validators. This manager-owned three-file aggregation only consumes accepted exact digests and lineage; it cannot repair or manufacture upstream contract/control evidence. Existing scopes, run timing and signing constraints are unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
