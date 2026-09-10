@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 05:03'
 labels:
   - feature
   - implementation
@@ -27,6 +27,7 @@ references:
   - docs/delivery/quality-gates.md
   - docs/components/adp-match.md
   - docs/components/svc-pid.md
+  - docs/governance/risks.md
 modified_files:
   - adapters/identity-matching
   - services/pid-provider
@@ -50,6 +51,7 @@ contract_ids: CTR-032; CTR-004; CTR-002; CTR-003
 component_ids: ADP-MATCH; SVC-PID; ADP-IDPROOF; ADP-REG
 integration_ids: EXT-AUTH-SOURCE; EXT-IDPROOF
 journey_ids: J-19
+risk_ids: R-20
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

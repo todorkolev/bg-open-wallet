@@ -4,7 +4,7 @@ title: Materialize and verify the exact SYNTHETIC_E2E_V1 release candidate
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 05:03'
 labels:
   - feature
   - implementation
@@ -151,6 +151,7 @@ dependencies:
   - BGOW-001.144
   - BGOW-001.145
   - BGOW-001.146
+  - BGOW-001.147
 references:
   - baseline/change-watch.md
   - baseline/conformance-profile.md
@@ -202,7 +203,7 @@ risk_ids: R-01-R-29
 - [ ] #2 From exact C deterministically rebuild every reproducible target and perform one bounded signing pass. Emit the raw apksigner verification report for each signed APK and publish every distributable, SBOM, licence report, provenance, manifest, lock index, baseline, indexed schema and lock bytes, the candidate-cut record and its proof and the complete supply-chain image, feed and time-proof closure content-addressed outside tree C. The manifest binds the six-field identity with source_commit=C and its provenance contains exactly two ordered descriptors: source-C first and the complete-index descriptor second. Under DEC-030 the FULL candidate requires no MobSF assessment, no Android or iOS DSSE qualification result, no native iOS archive, simulator or device lane, no physical IPA handling and no accepted Apple development-signing qualification lock; the Android evidence is the accepted emulator qualification and the iOS evidence is the core plus web rendering, each labelled with assurance_claim NONE.
 - [ ] #3 While the accepted control plane, transport and run signers are live, exercise the exact Rekor-v2 project and external binding and the durable two-of-three witness quorum within 15 minutes, capture immutable ACC-014 evidence, atomically export the complete public D0 archive including the candidate-cut record and proof outside the composition and verify a second full read. BGOW-001.45 finishes before the immutable horizon and performs no accepted-run teardown: BGOW-001.46 signs the evidence index while the run signers are current and BGOW-001.47 owns the terminal observation and the internal final review after the automatic cutover.
 - [ ] #4 A fresh exact-C review verifies per-row feed freshness, the pinned vulnerability-schema and literal OCI contracts, the preactivation and transition history, the signed closure, the complete 39-manifest component and owner-schema and native-lock discovery over the FULL-applicable release input set - the six owner locks FULL admits with their schemas, the component-manifest schema, the 39 manifests and every recognized tracked native lock - the complete index, baseline, schema and lock bytes for that set, the BGOW-001.50 context, trigger, controller and handoff readiness, the immutable emulator-qualification inputs, the exact sealed FULL teardown inventory and its seal receipt, and the six-field successor/rollback/retention rules on one profile, run, source and digest set. The parent Apple development-signing qualification stays an explicitly not-applicable-under-FULL input that names its missing input: it is never written, zero-filled or reported as accepted, its absence rejects no FULL candidate, and Run 1's SYNTHETIC_E2E_V1 BLOCKED closure over it is neither reopened nor counted as passed. Missing, stale, placeholder, post-index, mismatched, expired, unsealed or lost state within the applicable set fails closed and reopens the affected stage; no certification or production claim is made.
-- [ ] #5 Before RC completion reconcile every deployed route, capability, signing branch, artefact and claim label against the canonical capability and signing-overlay matrices, the FULL delta profile and an approved change log. Undeclared, disabled-but-present or unapproved drift rejects the candidate, and a no-entry-point negative runs for the exact FULL inactive set (CAP-032, CAP-034, CAP-038, CAP-050, CAP-053, the unselected CAP-024 and the CAP-035 qualified-seal and qualified-timestamp branches with CTR-041).
+- [ ] #5 Before RC completion reconcile every deployed route, capability, signing branch, artefact and claim label against the canonical capability and signing-overlay matrices, the FULL delta profile and an approved change log. Undeclared, disabled-but-present or unapproved drift rejects the candidate, and a no-entry-point negative runs for the exact FULL inactive set (CAP-032, CAP-034, CAP-038, CAP-050, CAP-053, the unselected CAP-024, the conditional CAP-037 qualified-timestamp branch (while its inherited synthetic trusted-time support branch stays active), and the CAP-035 qualified-seal and qualified-timestamp branches with CTR-041).
 - [ ] #6 The candidate carries the evidence DEC-030 requires for the whole overlay: every accepted Run 2 task records its exact candidate, inputs, command, result and human execution, and no unexecuted flow is recorded as PASS. A task whose demo or smoke drive was not executed blocks the candidate instead of being aggregated as a pass.
 - [ ] #7 A human brings the release candidate composition up from the runbook, executes the Tier A and Tier B demo scenarios against the exact candidate bytes and confirms every observation in the demo environment; the reviewer repeats it independently, and one automated smoke drive over both scenarios is part of the declared verification.
 <!-- AC:END -->
@@ -249,6 +250,8 @@ approval refs.
 Run 1 outcome for this task remains REJECTED_UNRESOLVED_QUALIFICATION; its superseded attempt, base,
 candidate, review verdict and integration commit are recorded in the Final Summary and stay
 immutable. The historical content-addressed evidence is unchanged.
+
+P14 planning disposition: .147 supplies the FULL ACC-036 portable producer/consumer suite before RC, and AC5 now explicitly preserves the CAP-037 qualified-timestamp no-route boundary separately from its active inherited synthetic trusted-time support. Other P13/P12 advisory metadata hygiene remains deferred and does not alter release acceptance.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

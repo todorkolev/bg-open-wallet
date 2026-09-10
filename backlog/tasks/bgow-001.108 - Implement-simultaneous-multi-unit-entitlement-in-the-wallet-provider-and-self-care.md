@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 05:03'
 labels:
   - feature
   - implementation
@@ -28,6 +28,7 @@ references:
   - docs/governance/decisions/DEC-013.md
   - docs/components/svc-wp.md
   - docs/components/app-selfcare.md
+  - docs/governance/risks.md
 modified_files:
   - services/wallet-provider
   - apps/selfcare-portal
@@ -49,6 +50,7 @@ acceptance_ids: ACC-001; ACC-008; ACC-038; ACC-039; ACC-055
 contract_ids: CTR-001; CTR-010; CTR-024
 component_ids: SVC-WP; APP-SELFCARE; SVC-STATUS
 journey_ids: J-09; J-21
+risk_ids: R-15
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

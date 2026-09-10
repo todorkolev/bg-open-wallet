@@ -4,7 +4,7 @@ title: Assemble and execute the Tier B end-to-end demo scenario
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 05:03'
 labels:
   - feature
   - implementation
@@ -22,6 +22,7 @@ dependencies:
   - BGOW-001.126
   - BGOW-001.141
   - BGOW-001.146
+  - BGOW-001.147
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -59,6 +60,7 @@ journey_ids: J-09; J-11; J-12; J-14; J-15; J-17; J-19; J-24
 - [ ] #3 The automated smoke drive performs the eight steps end to end and is part of the declared verification; it fails when any expected outcome is missing
 - [ ] #4 The deferred and disabled set still has no entry point: a no-entry-point negative runs for the qualified seal, qualified timestamp, qualified preservation, representation and pseudonym-selection capabilities, and for every other capability the FULL delta leaves disabled
 - [ ] #5 A human executes all eight Tier B scenario steps from the runbook in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 The Tier B runbook includes execution of the accepted BGOW-001.147 FULL portable producer/consumer suite and its exact suite/profile/implementation evidence. The human and reviewer execute it in the demo environment; a missing, unexecuted, mismatched or unsuccessful applicable suite result blocks aggregate acceptance and cannot be replaced by the integration smoke drive.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -71,5 +73,5 @@ journey_ids: J-09; J-11; J-12; J-14; J-15; J-17; J-19; J-24
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Extend the demo composition and runbook with the eight admitted Tier B journeys, automate them, execute them as a human and as the reviewer, and run the no-entry-point negatives for the exact inactive set alongside the positive steps.
+Extend the demo composition and runbook with the eight admitted Tier B journeys, automate them, execute them as a human and as the reviewer, and run the no-entry-point negatives for the exact inactive set alongside the positive steps. Before aggregate Tier B acceptance, consume the exact accepted FULL portable-suite evidence from BGOW-001.147, keep it distinct from the demo smoke evidence and include the runbook command and truthful project-only verdict in the human/reviewer execution. No unexecuted, incomplete or wrong-profile suite result is reported as accepted.
 <!-- SECTION:PLAN:END -->
