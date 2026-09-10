@@ -4,7 +4,7 @@ title: Deliver the two-factor payment SCA presentation in the Android app
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 22:26'
+updated_date: '2026-09-10 23:44'
 labels:
   - feature
   - implementation
@@ -56,6 +56,7 @@ journey_ids: J-17
 - [ ] #5 A changed amount, payee or payload after rendering, a single factor, a duplicate category, a replayed response, an expired consent and a cancellation are each refused with their typed reason
 - [ ] #6 An integration drive covers all four transaction types end to end, both signature branches and the local-history outcomes, and is part of the declared verification
 - [ ] #7 A human executes authorising one synthetic payment with both factor categories, one refused altered-amount attempt, one refused invalid-signature request and one unsigned request that requires the separate warning and confirmation in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #8 For exactly these selected FULL controls - WAL-032-C02, WAL-032-C03, WAL-032-C04, WAL-032-C05, WAL-032-C06 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.120/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -71,4 +72,6 @@ journey_ids: J-17
 Add the wallet-side request verification, the SCA screens over the pinned TS12 rendering and the two independent factor categories with the separate PIN verifier and its five-attempt ten-minute limit, plus the TS12-required local success and failure records. Prove all four transaction types, both signature branches and the six refusal branches with an integration drive and the runbook.
 
 Consume the wallet-core catalogue admission accepted in BGOW-001.113; payment rendering and authorization never trigger a catalogue refresh or bypass a missing, stale or invalid admitted snapshot.
+
+Execute and retain the BGOW-001.144 FULL control evidence for WAL-032-C02, WAL-032-C03, WAL-032-C04, WAL-032-C05, WAL-032-C06 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->

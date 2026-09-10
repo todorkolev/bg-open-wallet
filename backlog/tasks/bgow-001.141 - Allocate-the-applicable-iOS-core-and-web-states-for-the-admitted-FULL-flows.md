@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-10 22:26'
+updated_date: '2026-09-10 23:44'
 labels:
   - feature
   - implementation
@@ -16,6 +16,7 @@ dependencies:
   - BGOW-001.108
   - BGOW-001.138
   - BGOW-001.115
+  - BGOW-001.139
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -57,6 +58,7 @@ journey_ids: J-09; J-12; J-13; J-14; J-27
 - [ ] #5 A human executes the multi-unit, migration, generic membership, recovery, rights and support states and their typed unsupported outcomes in the iOS web rendering in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #6 Before a membership presentation, the iOS core retrieves and stores the embedded disclosure policy, evaluates both authorised-RP and specific-root restrictions against the exact RP request and access certificate, exposes the result for an explicit allow or deny action, and releases no attestation on policy mismatch or denied consent.
 - [ ] #7 The iOS core records the required minimised local-history entries for migration export, import and reissuance and for membership issuance, reissuance and deletion, including explicit pending and failure outcomes and the declared user controls. The web rendering exercises those records without adding credential values, stable subjects or platform-assurance claims.
+- [ ] #8 The iOS core and web rendering execute the complete membership Credential Offer lifecycle as separate states: immediate issuance, deferred completion within 15 minutes, a batch of two credentials over two fresh holder keys with one credential used per membership RP, explicit user-triggered reissuance and issuer-triggered reissuance. Deferred state is encrypted with no backup, binds the response-key lifecycle, decrypts only after authenticated completion and zeroizes keys and plaintext at every terminal outcome; no native-platform success or plaintext/immediate downgrade is fabricated. Cross-platform fixtures and the human runbook plus smoke drive exercise every branch.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,4 +74,6 @@ journey_ids: J-09; J-12; J-13; J-14; J-27
 Extend the iOS core state model and its web rendering to cover the applicable account and credential lifecycle states, including the destination validation outcome and the per-item disposition the wallet cores own, add the typed unsupported outcome wherever a native capability is unavailable, and prove each state and each typed outcome with core tests, the axe gate and a browser smoke drive. The presentation-lane states are delivered by the following task. This adds no native iOS cryptography and no device qualification.
 
 Consume the shared wallet-core catalogue admission, add the iOS embedded-policy allow/deny state and the migration and membership local-history records, and exercise their success, pending, failure and refusal states in the web rendering within the existing native-platform ceiling.
+
+Run every WAL-034 membership mode in the iOS core/web state model after the .139 RP producer, including deferred response-key handling, batch-backed two-RP unlinkability and both reissuance triggers within the existing native-platform ceiling.
 <!-- SECTION:PLAN:END -->

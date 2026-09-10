@@ -4,7 +4,7 @@ title: Deliver the Android predicate-proof presentation for AgeAtLeast18V1
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 22:26'
+updated_date: '2026-09-10 23:43'
 labels:
   - feature
   - implementation
@@ -52,6 +52,8 @@ journey_ids: J-24
 - [ ] #4 The credential moves to CONSUMING before the first response byte, an ambiguous send or crash consumes it, and no retry of that credential is possible; local storage, logs, queues and browser storage are clean after success, failure and teardown, proved by inspection
 - [ ] #5 An Espresso smoke drive generates and presents one proof and exercises the required, preferred and disabled negotiation modes, and is part of the declared verification
 - [ ] #6 A human executes the over-18 presentation from the wallet app, showing only the predicate in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #7 Every successful, refused, failed, cancelled or resource-limited AgeAtLeast18V1 presentation creates the required minimised local Presentation history record with the declared user controls and outcome. It retains no birth value, witness, credential identifier, holder key, status index, proof bytes or reusable digest, and terminal cleanup remains unchanged.
+- [ ] #8 For exactly these selected FULL controls - WAL-031-C02 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.125/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -67,4 +69,8 @@ journey_ids: J-24
 Integrate the Multipaz prover as a local ProofEngine adapter over the age-only mdoc, implement the three negotiation modes and the prover ceilings, and prove the local-only witness handling, the coarse outward errors, the terminal consumption and the storage cleanliness.
 
 Consume the wallet-core catalogue admission accepted in BGOW-001.113 before resolving any proof profile or alternative; proof negotiation never triggers refresh or turns an invalid snapshot into a downgrade.
+
+Write and inspect the predicate-proof local-history record for every terminal outcome alongside the existing witness and storage cleanup checks.
+
+Execute and retain the BGOW-001.144 FULL control evidence for WAL-031-C02 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->

@@ -4,7 +4,7 @@ title: Deliver the Android verifier application for proximity presentations
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 23:44'
 labels:
   - feature
   - implementation
@@ -57,6 +57,7 @@ journey_ids: J-04; J-16
 - [ ] #3 The Android qualification source inputs for apps/verifier are regenerated for the new application module, and the qualification lock still refuses an unknown source root
 - [ ] #4 A smoke drive exercises engagement parsing, session establishment and result rendering against the recorded proximity fixtures and is part of the declared verification
 - [ ] #5 A human executes scanning a wallet engagement and reading the age check result on the verifier emulator in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 For exactly these selected FULL controls - SRV-022-C02 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.94/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -70,4 +71,6 @@ journey_ids: J-04; J-16
 
 <!-- SECTION:PLAN:BEGIN -->
 Create the verifier application module over the existing verifier and proximity code, reusing the reader-side session code proven in Run 1 and the registrations the build producer created. Regenerate the qualification source inputs and prove the flow with an emulator smoke drive. The two-emulator transport drive belongs to the proximity task.
+
+Execute and retain the BGOW-001.144 FULL control evidence for SRV-022-C02 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->

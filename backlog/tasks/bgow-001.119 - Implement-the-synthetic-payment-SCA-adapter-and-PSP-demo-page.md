@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 22:26'
+updated_date: '2026-09-10 23:43'
 labels:
   - feature
   - implementation
@@ -39,6 +39,7 @@ modified_files:
   - packages/rp-sdk
   - integration/payment-sca
   - services/status-service
+  - services/trust-publication
 parent_task_id: BGOW-001
 type: task
 ordinal: 119000
@@ -69,6 +70,9 @@ journey_ids: J-17
 - [ ] #6 SCA authentication, PSP acknowledgement and payment acceptance or settlement remain three separate idempotent states and none is derived from a successful wallet authentication; no PSD2, financial or platform assurance is claimed
 - [ ] #7 This task delivers no surface of its own; its result becomes human-visible as authorising a synthetic payment from the wallet in the payment SCA wallet task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #8 The verifier and validation-service consume the accepted catalogue and provider projection admission from BGOW-001.139 before payment policy evaluation. SVC-STATUS accepts and distributes the PSP lifecycle only as the original signed internal PSP status input in its separate type, owner, namespace and key; it never re-signs that input as project issuer authority, and missing, stale, unknown, wrong-owner, wrong-type or rollback input blocks use with its typed reason.
+- [ ] #9 A DAT-002-C05 colluding-observer probe covers the enabled TS12 SD-JWT VC/OpenID4VP channel across the ASPSP issuer, payment RP, PSP, verifier, validation service, status service, adapter, stores, caches and logs. It fails if the synthetic payer reference or any reusable subject, credential, issuer-signature, holder-key, status-index, proof, presentation, transaction, session, device or installation correlator survives across independently authorised payments; only the exact per-transaction TS12 history fields may remain.
+- [ ] #10 For exactly these selected FULL controls - SRV-031-C02, SRV-031-C03, SRV-031-C04, SRV-031-C05 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.119/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #11 The TS12 payment request is signed only by the accepted OPS-KEYS JAR leaf registered for the payment RP; the payment-RP .test identity key authenticates that fixture peer and never signs the request object. The ASPSP credential issuer and provider-status keys remain test-only, separately owned and purpose-bound. Trust publication exposes their accepted access/status chains without adding a root, and wrong-key, wrong-purpose, unpublished-chain and fixture-key substitution cases are refused.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -84,4 +88,10 @@ journey_ids: J-17
 Implement the actor and rulebook verifier, the request connector and the result verifier bridge over the pinned TS12 contracts and the separate ASPSP peer, keep the outcome separator between authentication, acknowledgement and settlement, and prove all four schemas, the signature branches, the KB-JWT bindings, the eight non-success cases and the retention bounds.
 
 Build on the verifier and validation admission accepted in BGOW-001.139 and add the status-service distribution of the original-signed PSP lifecycle input, preserving its owner signature and rejecting every freshness, owner, type and rollback mismatch without project re-signing.
+
+Add the payment-channel residual-linkability probe to the end-to-end adapter drive and enumerate the payer reference and every prohibited cross-payment correlator across all colluding service and storage boundaries.
+
+Execute and retain the BGOW-001.144 FULL control evidence for SRV-031-C02, SRV-031-C03, SRV-031-C04, SRV-031-C05 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
+
+Consume the accepted actor-specific payment-RP JAR leaf and published access chain for request signing, while keeping peer identity, ASPSP issuance and provider-status signing in their separate fixture-only purposes. Exercise the wrong-key and unpublished-chain refusals end to end.
 <!-- SECTION:PLAN:END -->

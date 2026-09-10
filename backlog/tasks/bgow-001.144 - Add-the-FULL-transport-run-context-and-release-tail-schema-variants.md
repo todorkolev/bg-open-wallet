@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.144
-title: Add FULL runtime schema variants and the selected-profile component schema
+title: Add the FULL runtime schemas and control-execution contracts
 status: To Do
 assignee: []
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-10 22:25'
+updated_date: '2026-09-10 23:44'
 labels:
   - implementation
 milestone: m-0
@@ -42,6 +42,15 @@ modified_files:
     packages/testkit/onboarding/reference-traces/canonical-delta-contract-vectors-v1.schema.json
   - scripts/build/component_registry.py
   - scripts/build/test_component_registry.py
+  - packages/testkit/control-plans/synthetic-full-v1.json
+  - packages/testkit/onboarding/reference-traces/control-plan-vectors-v1.json
+  - >-
+    packages/testkit/onboarding/reference-traces/control-plan-vectors-v1.schema.json
+  - >-
+    packages/testkit/onboarding/reference-traces/control-oracle-regression-v1.json
+  - >-
+    packages/testkit/onboarding/reference-traces/control-oracle-regression-v1.schema.json
+  - packages/testkit/control-execution
 parent_task_id: BGOW-001
 type: task
 ordinal: 144000
@@ -71,6 +80,10 @@ journey_ids: J-22
 - [ ] #4 Every one of these four schemas stays closed and still rejects unknown, missing, duplicate and wrong-typed members, proved by a negative fixture per schema, and the SYNTHETIC_E2E_V1 variants of the same schemas are byte-identical to their bytes at the base
 - [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the demo-domain edge, the emulator qualification lane and the release-tail observation these schemas admit in the Tier A demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #6 The generated component-manifest schema at packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json supports the exact build/deployment-selected E2E or FULL profile and its matching overlay with the same five closed fields. Valid FULL active/inactive and E2E-selected controls pass; unknown, missing, duplicate, wrong-typed, wrong-profile and mismatched-overlay inputs are refused at their intended constraints, with no runtime fallback or global profile relaxation. The existing schema-validation and digest consumers are coherent in this candidate; the committed 38/29/9 E2E topology, manifests and selected E2E behavior remain unchanged. BGOW-001.81 remains the owner of the later 39/35/4 FULL topology and component-manifest activation.
+- [ ] #7 The 136-row synthetic-full-v1 control plan is re-derived as a selected-FULL instance. Its schema accepts exact owner task IDs matching ^BGOW-001\.[0-9]{2,3}$, every row has the owner and selector declared by the accepted outstanding task graph, all 51 inherited IMPLEMENT rows add selected-FULL preconditions, and the 26 FULL_ONLY rows prove their admitted positive behaviour plus a canonical refusal mutation, absence of real or promotion capability and absence of a production claim instead of copying the parent disabled predicate. The 88 inherited IMPLEMENT and 26 FULL_ONLY rows have disposition IMPLEMENT; the 5 DISABLED_GATE and 17 PROMOTION_BLOCKED rows remain honest absence controls. The E2E control plan and its schema bytes remain identical to the base.
+- [ ] #8 The exact FULL_ONLY owner allocation is: BGOW-001.103 owns SRV-024-C02; .105 owns SRV-024-C03 and C04; .104 owns SRV-025-C02 and C03; .121 owns SRV-027-C02 and C03; .119 owns SRV-031-C02 through C05; .118 owns WAL-029-C02, C03 and WAL-030-C02 through C04; .125 owns WAL-031-C02; .137 owns WAL-031-C03; .120 owns WAL-032-C02 through C06; and .116 owns WAL-034-C02 through C04. Every selector is task/<exact-three-digit-owner>/control/<lowercase-control-id>/oracle-v1 and a two-digit inherited owner, stale selector or copied E2E-disabled predicate fails generation.
+- [ ] #9 A shared FULL control-execution kit reads the accepted FULL control plan and readiness record, resolves and captures every declared source slot from the producing task's real candidate execution, runs a pinned FULL predicate evaluator, exercises the canonical mutation as a can-fail proof and emits one immutable typed result with all eleven declared bindings to the exact candidate. Missing or invented slots, unexecuted predicates, a false positive, wrong candidate/run/profile/plan/evaluator/manifest binding or E2E result substitution fail closed. Separate FULL predicate definitions and an execution adapter preserve scripts/contracts/control_domain_specs.py, control_evaluator.py and control_selftest.py byte-identically at the base.
+- [ ] #10 The FULL control-plan vectors and oracle-regression corpus cover owner IDs, selectors, selected-FULL preconditions, all 26 admitted predicates, all 22 absence predicates, slot capture, mutation failure and result binding. The FULL readiness CTR-038 digest, foundation reproducibility manifest and every digest/provenance consumer are regenerated from the new bytes; a stale digest or candidate-READY row without actual accepted task evidence remains ineffective. BGOW-001.45, .46 and .47 consume this accepted instance and the E2E evidence lab remains unchanged.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -88,4 +101,6 @@ Extend the four schema generators over the FULL canon the contract producer admi
 Carry the accepted .129 provenance handoff: regenerated FULL additions are covered by the existing foundation reproducibility manifest and its exact output cardinality. That reproducibility handoff covers packages/testkit/onboarding/manifests/foundation-reproducibility-v1.schema.json, packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json and the corresponding REPRODUCIBILITY_SHA256 binding in packages/testkit/onboarding/oracle/result/run-result.mjs. Preserve that consumer's validation behavior and all four E2E schema bytes; no canonical input, source-base, profile selection, production assurance or later runtime-lock obligation changes.
 
 Produce the common five-field component-manifest schema with exact selected-profile/overlay constraints alongside the four runtime variants, using the current FULL component delta and preserving E2E-selected validation. Close its six declared canonical-delta registry/fixture/vector files and existing provenance outputs in the same producer commit. The two declared scripts/build component-registry files permit only the schema selection/validation compatibility, corresponding digest and required regression tests; the component registry membership, activation, manifest bytes, native-lock attribution, topology and existing E2E-selected behavior remain unchanged. Record the exact accepted schema and selection/validation handoff for BGOW-001.81, which performs the consumer topology change in its later commit. No consumer bypass or relaxation of an incompatible pinned schema; actual-root regeneration equality remains required. Keep scripts/contracts/control_domain_specs.py, scripts/contracts/control_evaluator.py and scripts/contracts/control_selftest.py byte-identical to the assigned base: their embedded source-digest consumers are outside this schema allocation.
+
+Re-derive the complete selected-FULL control plan from the current canonical rows and accepted task allocation, including profile-aware inherited predicates, positive FULL-only predicates and honest disabled or promotion-blocked predicates. Add a separate FULL execution contract and vectors that collect real task source slots, execute the pinned predicate and mutation and emit the eleven-bound immutable result. Keep the original E2E plan, schema, evaluator, domain specifications and self-test bytes unchanged by putting FULL-specific definitions and adaptation in separate sources. Regenerate the FULL readiness, vectors, regression and reproducibility digest closure together, and prove stale, two-digit-owner, cross-profile, missing-slot, unexecuted and mutation-insensitive inputs fail before recording the handoff to every producer and final consumer.
 <!-- SECTION:PLAN:END -->

@@ -4,7 +4,7 @@ title: Produce the synthetic transport and key-provider locks for the demo domai
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 23:44'
 labels:
   - implementation
 milestone: m-0
@@ -57,6 +57,7 @@ journey_ids: J-22
 - [ ] #2 The admission-order cycle between the transport lock and the key-provider lock is resolved by an explicit documented owner order recorded in the runtime README, not by an unchecked file; reversing that order is refused
 - [ ] #3 The tests and runtime README that froze both locks as absent now assert them present and valid and reject a tampered or foreign-input lock; a negative check demonstrates the rejection
 - [ ] #4 This task delivers no surface of its own; its result becomes human-visible as TLS termination and name resolution at every demo host in the demo domain edge task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #5 For exactly these selected FULL controls - OPS-001-C02, SEC-001-C02 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.85/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -70,4 +71,6 @@ journey_ids: J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Decide and document the lock admission order, produce both locks from the real digest-pinned artefacts using the CoreDNS field the contract producer added, and invert the absence oracles into validity oracles with a tamper negative. This task owns the locks; the running edge belongs to the demo-domain task.
+
+Execute and retain the BGOW-001.144 FULL control evidence for OPS-001-C02, SEC-001-C02 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->

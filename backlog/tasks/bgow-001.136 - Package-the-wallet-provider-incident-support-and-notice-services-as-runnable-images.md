@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 23:44'
 labels:
   - feature
   - implementation
@@ -64,6 +64,7 @@ journey_ids: J-07; J-13; J-20; J-21
 - [ ] #3 The user notice, provider notice and incident namespaces stay distinct with their own receipts, and a delivery receipt never changes business authority; a test proves a viewer read is not delivery authority and not user comprehension
 - [ ] #4 A smoke drive produces one revocation notice end to end into the mailbox against the already packaged trust and status runtimes - the unit status transitions in the running status service and the signed projection refreshes before the notice counts as terminal - and one incident notice into its own sink; it is part of the declared verification and fails when the status cascade did not complete, rather than reporting the delivered notice alone as the terminal result
 - [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the lost-unit revocation notice arriving in the mailbox in the Android lifecycle task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #6 For exactly these selected FULL controls - SRV-029-C04, SRV-033-C05, WAL-001-C01, SRV-028-C01, SRV-028-C02, SRV-028-C03, WAL-024-C01 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.136/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -77,4 +78,6 @@ journey_ids: J-07; J-13; J-20; J-21
 
 <!-- SECTION:PLAN:BEGIN -->
 Add the missing images, entry points and health endpoints, route each host through the edge, and replace the truncated-digest delivery reference with the full generated CTR-015 envelope and a 256-bit one-time challenge against the running mailbox. Prove the distinct namespaces and the delivery-is-not-authority property with negatives.
+
+Execute and retain the BGOW-001.144 FULL control evidence for SRV-029-C04, SRV-033-C05, WAL-001-C01, SRV-028-C01, SRV-028-C02, SRV-028-C03, WAL-024-C01 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->

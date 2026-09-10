@@ -4,7 +4,7 @@ title: 'Deliver Android lost-device, recovery, rights, support and upgrade flows
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 23:44'
 labels:
   - feature
   - implementation
@@ -55,6 +55,7 @@ journey_ids: J-07; J-08; J-10; J-13; J-21; J-27
 - [ ] #3 An in-place upgrade on the emulator migrates local data transactionally and blocks downgrade, and a failed upgrade leaves no partially migrated state
 - [ ] #4 An Espresso smoke drive covering revocation, recovery, one rights request and one upgrade is part of the declared verification
 - [ ] #5 A human executes the lost-device, mailbox notice, recovery, rights and support sequence in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 For exactly these selected FULL controls - WAL-024-C02, WAL-028-C01, WAL-028-C02, WAL-028-C03, WAL-028-C04, WAL-036-C01, WAL-036-C02, WAL-036-C03, WAL-036-C04, WAL-036-C05, WAL-013-C01, WAL-013-C02 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.96/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -68,4 +69,6 @@ journey_ids: J-07; J-08; J-10; J-13; J-21; J-27
 
 <!-- SECTION:PLAN:BEGIN -->
 Expose the existing core lifecycle, rights and support flows through screens bound to self-care, the running mailbox and the support adapter, and prove them plus the truthful hand-off semantics with an emulator smoke drive and the runbook.
+
+Execute and retain the BGOW-001.144 FULL control evidence for WAL-024-C02, WAL-028-C01, WAL-028-C02, WAL-028-C03, WAL-028-C04, WAL-036-C01, WAL-036-C02, WAL-036-C03, WAL-036-C04, WAL-036-C05, WAL-013-C01, WAL-013-C02 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->

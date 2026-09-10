@@ -4,7 +4,7 @@ title: Allocate the applicable iOS states for the FULL presentation and payment 
 status: To Do
 assignee: []
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-10 22:26'
+updated_date: '2026-09-10 23:44'
 labels:
   - feature
   - implementation
@@ -57,6 +57,7 @@ journey_ids: J-15; J-17; J-19; J-24
 - [ ] #6 The pinned axe accessibility gate runs over the iOS web rendering across the newly added presentation and payment states in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #7 A human executes the browser, intermediary, payment SCA, blocked cross-border and predicate-proof states and their typed unsupported outcomes in the iOS web rendering in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #8 The iOS core writes and the web rendering exercises the required minimised Presentation history record for successful and failed intermediary flows, including the intermediary flag and the final RP and intermediary identifier, display name and contact fields. No disclosed value, raw presentation, reusable proof or hidden cross-actor correlator is retained.
+- [ ] #9 Every successful, refused, failed, cancelled or unsupported AgeAtLeast18V1 presentation state creates the required minimised local Presentation history record with its outcome and user controls. The iOS core/web rendering retains no birth value, witness, credential identifier, holder key, status index, proof bytes or reusable digest and makes no native-proof success claim.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,4 +73,6 @@ journey_ids: J-15; J-17; J-19; J-24
 Extend the iOS core state model and its web rendering to cover the presentation lane: browser and intermediary presentation, the wallet-side TS12 request verification with both signature branches and the required local records, blocked cross-border issuance and the predicate-proof request whose native generation is unavailable. Prove each state, both signature branches and each typed unsupported outcome with core tests, the axe gate and a browser smoke drive. This adds no native iOS cryptography and no device qualification.
 
 Add and inspect the intermediary-aware local Presentation history records for positive and refused iOS states while preserving the existing TS12 history and native-platform ceiling.
+
+Add and inspect the predicate Presentation history records for all iOS web outcomes while preserving the typed unsupported result and the native-platform ceiling.
 <!-- SECTION:PLAN:END -->

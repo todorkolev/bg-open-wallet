@@ -4,7 +4,7 @@ title: Add the provider registrar module and run provider registration end to en
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 23:43'
 labels:
   - feature
   - implementation
@@ -57,6 +57,7 @@ journey_ids: J-18
 - [ ] #5 The module keeps the shell's per-module origin, cookie, audience, store and 15-minute session isolation and shares no business object with the other modules
 - [ ] #6 The pinned axe accessibility gate runs over the provider registrar module in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #7 A human executes the complete J-18 provider registration, approval, notification, receipt and catalogue projection sequence in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #8 The provider registrar module obtains separate key-signed approvals from the named MAKER and CHECKER over the exact command and digest and submits both unchanged to SVC-PREG. The BFF cannot sign, substitute a principal, reuse a key or replay an approval; each refusal is visible with its typed reason and no provider state advances.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -70,4 +71,6 @@ journey_ids: J-18
 
 <!-- SECTION:PLAN:BEGIN -->
 Build the last portal module over the running registry, catalogue and adapter, keep the three result states visibly separate, and prove journey J-18 plus the ineligible-category and local-discovery-only outcomes with a smoke drive and the runbook.
+
+Drive the two-principal provider approval ceremony end to end with separate keys and immutable command bindings, keeping all signing outside the BFF and exposing every service-side refusal without converting it into approval.
 <!-- SECTION:PLAN:END -->

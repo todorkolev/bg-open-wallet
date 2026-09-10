@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 23:44'
 labels:
   - implementation
 milestone: m-0
@@ -58,6 +58,7 @@ journey_ids: J-14; J-18
 - [ ] #3 The pinned TS2 schema wire values and the pinned catalogue snapshot bytes are served from the release-bound catalogue fixture rather than fetched from a live URL, and a schema or snapshot resolved by live fetch is refused
 - [ ] #4 These peers confer no authority on the components that read them: a catalogue fixture entry cannot become registration, qualification or certification authority, and a test proves it
 - [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the provider registration and generic attestation flows these peers serve in the Tier B demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #6 For exactly these selected FULL controls - SEC-001-C01 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.131/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -71,4 +72,6 @@ journey_ids: J-14; J-18
 
 <!-- SECTION:PLAN:BEGIN -->
 Build the three isolated peers inside the PKG-TESTKIT shared root over their generated contracts, each with its own identity, endpoint allowlist and deny-by-default egress. Pin the TS2 wire values and the catalogue snapshot bytes into the release-bound fixture. Prove the no-authority property and the non-.test endpoint refusal with negatives. The payment and matching peers are produced by the following task.
+
+Execute and retain the BGOW-001.144 FULL control evidence for SEC-001-C01 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->

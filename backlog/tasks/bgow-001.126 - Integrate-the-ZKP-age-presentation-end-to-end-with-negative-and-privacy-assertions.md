@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 23:43'
 labels:
   - feature
   - implementation
@@ -51,6 +51,7 @@ journey_ids: J-24
 - [ ] #3 The drive verifies the deployed circuits and native payload against the adoption package the Tier B contract producer accepted before the first dependent build: digest equality for every circuit and native artefact and the exact upstream commit that package names, plus the proof that a changed circuit fails startup. The audit itself is not performed here - a deployment that does not equal the accepted package fails the drive
 - [ ] #4 The drive is part of the declared verification and fails when any row's expected outcome is missing
 - [ ] #5 A human executes the complete over-18 journey from the wallet to the portal result in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 The integration drive verifies the Android wallet's minimised predicate Presentation history after both a successful proof and every failed terminal branch, including the required outcome and user controls and the absence of witness, raw attribute, credential, holder-key, status and proof correlators.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -64,4 +65,6 @@ journey_ids: J-24
 
 <!-- SECTION:PLAN:BEGIN -->
 Assemble the drive from the acceptance-evidence rows of the accepted execution contract rather than from the draft as a whole, and make every negative, privacy, resource and provenance row explicit.
+
+Include the local-history record and prohibited-field inspection in the positive and negative predicate matrix rather than treating transcript cleanup as the history proof.
 <!-- SECTION:PLAN:END -->

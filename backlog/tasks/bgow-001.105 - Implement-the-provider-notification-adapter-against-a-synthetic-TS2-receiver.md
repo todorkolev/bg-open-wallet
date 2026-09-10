@@ -4,7 +4,7 @@ title: Implement the provider notification adapter against the synthetic TS2 rec
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 23:44'
 labels:
   - feature
   - implementation
@@ -54,6 +54,7 @@ journey_ids: J-18
 - [ ] #4 The adapter runs with an isolated service identity, bounded outbox and reconciliation store and deny-by-default egress to its sole synthetic receiver; payload TTL is 24 hours, receipt and version metadata end at teardown or at most 30 days, purge within 24 hours and no backup exists, each asserted by inspection after a run
 - [ ] #5 The delivered ADP-PROVIDER-NOTIF component carries its active-component dossier, its interface artefact, its threat-model and data-disposition entries and its verification evidence. The generated CTR-030 profile is consumed as the accepted output of the contract producer: this task verifies those bytes and their FULL disposition and neither regenerates nor edits them, any further shared-root change needs its own producer handoff, and the rejected, queued, accepted, superseded and withdrawn states stay distinct
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the TS2 receipt an operator sees after approving a provider in the operator provider registrar task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #7 For exactly these selected FULL controls - SRV-024-C03, SRV-024-C04 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.105/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -67,4 +68,6 @@ journey_ids: J-18
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the package builder, four-eyes submission client and reconciliation read model over the generated CTR-030 contracts against the isolated synthetic receiver. Drive one positive dispatch per admitted category and one rejection per ineligible category, and prove the concurrency, rollover and drift outcomes.
+
+Execute and retain the BGOW-001.144 FULL control evidence for SRV-024-C03, SRV-024-C04 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->

@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 23:44'
 labels:
   - implementation
 milestone: m-0
@@ -61,6 +61,7 @@ journey_ids: J-11; J-12; J-15; J-17; J-24
 - [ ] #4 The exact JCS definition, state and deployment bytes are digest-bound by the existing signed release manifest with no new catalogue or profile signer, no mutable unsigned approval and no new OPS-KEYS key role; a state change requires a new verified release-bound snapshot rather than an in-session reinterpretation
 - [ ] #5 The scoped DEC-030 third-party adoption exception is closed and independently accepted here, before the first dependent product build of the prover or the verifier: on top of the exact sources, native payload and circuit digests and the transitive licence and SBOM closure the toolchain task admitted, this candidate records the compatibility evidence, the security and maintenance review and the admitted crypto, privacy and resource negative suite as one accepted adoption package bound by digest to the circuit and native artefacts it describes. A dependent build whose deployed artefacts do not equal that accepted package is blocked, the package is never marked complete for an audit that was not performed, and the acceptance names the exact upstream commit it reviewed
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the wallet-to-wallet, migration, browser, payment and predicate-proof flows these contracts govern in the Tier B demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #7 For exactly these selected FULL controls - DAT-001-C01, DAT-001-C03, DAT-001-C06, DAT-002-C05, WAL-006-C01, WAL-006-C02, WAL-031-C03 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.137/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -74,4 +75,6 @@ journey_ids: J-11; J-12; J-15; J-17; J-24
 
 <!-- SECTION:PLAN:BEGIN -->
 Materialise each Tier B wire, transcript and circuit contract from its pinned standards or library artefact, with vectors derived from those artefacts rather than from the project encoder, and parser rejection for extra, duplicate and reordered fields. Bind the AgeAtLeast18V1 definition, state and deployment bytes by digest to the existing signed release manifest. Close and independently accept the scoped adoption package for the Longfellow and Multipaz slice here, before any dependent prover or verifier build, and bind it by digest to the circuit and native artefacts. Prove the oracle by corrupting one expected constant.
+
+Execute and retain the BGOW-001.144 FULL control evidence for DAT-001-C01, DAT-001-C03, DAT-001-C06, DAT-002-C05, WAL-006-C01, WAL-006-C02, WAL-031-C03 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->

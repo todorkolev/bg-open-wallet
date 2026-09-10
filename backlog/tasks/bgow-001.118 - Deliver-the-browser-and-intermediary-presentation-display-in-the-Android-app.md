@@ -4,7 +4,7 @@ title: Deliver the browser and intermediary presentation display in the Android 
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 22:26'
+updated_date: '2026-09-10 23:44'
 labels:
   - feature
   - implementation
@@ -53,6 +53,7 @@ journey_ids: J-15
 - [ ] #3 An integration drive covers the positive combined lane and each negative end to end and is part of the declared verification
 - [ ] #4 A human executes one browser-mediated combined presentation through the named intermediary in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #5 The Android wallet writes the required minimised Presentation history record for both successful and failed intermediary flows, including the intermediary flag and the final RP and intermediary identifier, display name and contact fields, with the declared user controls. No disclosed value, raw presentation, reusable proof or hidden cross-actor correlator is retained.
+- [ ] #6 For exactly these selected FULL controls - WAL-029-C02, WAL-029-C03, WAL-030-C02, WAL-030-C03, WAL-030-C04 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.118/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -68,4 +69,6 @@ journey_ids: J-15
 Add the separate-actor authorization screen over the browser lane, drive the positive combined PID and membership request, and prove the four refusal branches with an integration drive and the runbook.
 
 Write and inspect the intermediary-aware local Presentation history records for positive and refused flows as part of the wallet integration drive.
+
+Execute and retain the BGOW-001.144 FULL control evidence for WAL-029-C02, WAL-029-C03, WAL-030-C02, WAL-030-C03, WAL-030-C04 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->
