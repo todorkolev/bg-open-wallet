@@ -954,7 +954,14 @@ object OwnerLockWriter {
         return parsed
     }
 
-    private const val BASELINE_SHA256 = "78590d6cb7c5666290ec3550ab96dea02beda4bd99a851c4145ed9cc5f19a252"
+    /**
+     * Exact SHA-256 of the tracked `baseline/versions.lock` this run context is
+     * accepted against. It stays a frozen binding on purpose: deriving it from
+     * the same file the activation reads would make the check tautological and
+     * would silently accept an unaccepted canon change. It is re-derived from
+     * the tracked bytes whenever canon is accepted, never widened.
+     */
+    private const val BASELINE_SHA256 = "7caa8ae51fcfd3608a782658cfad9735526a40e4a65bf6e7aeba5c44e10594c8"
 }
 
 class QualifiedOwnerLock internal constructor(

@@ -426,10 +426,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2448,
+        "end_line": 2462,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2448,
-        "phrase": "      digest: SHA256_CANONICAL_JSON_LOWERCASE_HEX"
+        "line": 2462,
+        "phrase": "      domain: BGOW_PID_SOURCE_PROFILE_SNAPSHOT_V1"
       },
       "identifier": "S-02",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -441,10 +441,10 @@
     {
       "block": "S",
       "canon": {
-        "end_line": 2449,
+        "end_line": 2463,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2449,
-        "phrase": "    proof_of_age_target_key_set:"
+        "line": 2463,
+        "phrase": "      serialization: RFC8785_JCS_UTF8"
       },
       "identifier": "S-03-RFC8785",
       "isolated_failing_case": "mutate only whole document bytes",
@@ -463,10 +463,10 @@
     {
       "block": "S",
       "canon": {
-        "end_line": 2449,
+        "end_line": 2463,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2449,
-        "phrase": "    proof_of_age_target_key_set:"
+        "line": 2463,
+        "phrase": "      serialization: RFC8785_JCS_UTF8"
       },
       "identifier": "S-03-UTF8",
       "isolated_failing_case": "mutate only whole document bytes",
@@ -486,10 +486,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2451,
+        "end_line": 2465,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2451,
-        "phrase": "      serialization: RFC8785_JCS_UTF8"
+        "line": 2465,
+        "phrase": "        - domain"
       },
       "identifier": "S-04",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -502,10 +502,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2452,
+        "end_line": 2466,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2452,
-        "phrase": "      object_fields:"
+        "line": 2466,
+        "phrase": "        - source_profile"
       },
       "identifier": "S-05",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -518,10 +518,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2453,
+        "end_line": 2467,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2453,
-        "phrase": "        - domain"
+        "line": 2467,
+        "phrase": "        - source_record_version"
       },
       "identifier": "S-06",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -534,10 +534,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2454,
+        "end_line": 2468,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2454,
-        "phrase": "        - keys"
+        "line": 2468,
+        "phrase": "        - canonical_pid_record"
       },
       "identifier": "S-07",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -550,10 +550,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2456,
+        "end_line": 2470,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2456,
-        "phrase": "      key_order: CREDENTIAL_ORDINAL_ASCENDING_ZERO_TO_29"
+        "line": 2470,
+        "phrase": "        - source_id"
       },
       "identifier": "S-08",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -566,10 +566,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2457,
+        "end_line": 2471,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2457,
-        "phrase": "      key_fields:"
+        "line": 2471,
+        "phrase": "        - retrieved_at"
       },
       "identifier": "S-09",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -582,10 +582,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2458,
+        "end_line": 2472,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2458,
-        "phrase": "        - credential_ordinal"
+        "line": 2472,
+        "phrase": "        - valid_from"
       },
       "identifier": "S-10",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -598,10 +598,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2459,
+        "end_line": 2473,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2459,
-        "phrase": "        - rfc7638_jkt"
+        "line": 2473,
+        "phrase": "        - valid_until"
       },
       "identifier": "S-11",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -614,10 +614,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2460,
+        "end_line": 2474,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2460,
-        "phrase": "      digest: SHA256_CANONICAL_JSON_LOWERCASE_HEX"
+        "line": 2474,
+        "phrase": "        - match_result"
       },
       "identifier": "S-12",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -630,10 +630,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2461,
+        "end_line": 2475,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2461,
-        "phrase": "    pid_source_profile_snapshot:"
+        "line": 2475,
+        "phrase": "        - claims"
       },
       "identifier": "S-13",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -646,10 +646,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2462,
+        "end_line": 2476,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2462,
-        "phrase": "      domain: BGOW_PID_SOURCE_PROFILE_SNAPSHOT_V1"
+        "line": 2476,
+        "phrase": "        - provenance"
       },
       "identifier": "S-14",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -662,10 +662,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2464,
+        "end_line": 2478,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2464,
-        "phrase": "      object_fields:"
+        "line": 2478,
+        "phrase": "        - family_name"
       },
       "identifier": "S-15",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -678,10 +678,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2465,
+        "end_line": 2479,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2465,
-        "phrase": "        - domain"
+        "line": 2479,
+        "phrase": "        - given_name"
       },
       "identifier": "S-16",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -694,10 +694,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2466,
+        "end_line": 2480,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2466,
-        "phrase": "        - source_profile"
+        "line": 2480,
+        "phrase": "        - birth_date"
       },
       "identifier": "S-17",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -710,10 +710,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2467,
+        "end_line": 2481,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2467,
-        "phrase": "        - source_record_version"
+        "line": 2481,
+        "phrase": "        - birth_place"
       },
       "identifier": "S-18",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -726,10 +726,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2468,
+        "end_line": 2482,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2468,
-        "phrase": "        - canonical_pid_record"
+        "line": 2482,
+        "phrase": "        - nationality"
       },
       "identifier": "S-19",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -742,10 +742,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2469,
+        "end_line": 2483,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2469,
-        "phrase": "      canonical_pid_record_fields:"
+        "line": 2483,
+        "phrase": "        - issuing_authority"
       },
       "identifier": "S-20",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -758,10 +758,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2470,
+        "end_line": 2484,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2470,
-        "phrase": "        - source_id"
+        "line": 2484,
+        "phrase": "        - issuing_country"
       },
       "identifier": "S-21",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -774,10 +774,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2471,
+        "end_line": 2485,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2471,
-        "phrase": "        - retrieved_at"
+        "line": 2485,
+        "phrase": "        - portrait"
       },
       "identifier": "S-22",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -790,10 +790,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2472,
+        "end_line": 2486,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2472,
-        "phrase": "        - valid_from"
+        "line": 2486,
+        "phrase": "        - personal_administrative_number"
       },
       "identifier": "S-23",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -806,10 +806,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2473,
+        "end_line": 2487,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2473,
-        "phrase": "        - valid_until"
+        "line": 2487,
+        "phrase": "      absent_optional_claim_encoding: MEMBER_ABSENT_NEVER_NULL"
       },
       "identifier": "S-24",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -822,10 +822,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2474,
+        "end_line": 2488,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2474,
-        "phrase": "        - match_result"
+        "line": 2488,
+        "phrase": "      provenance_map_keys: EXACTLY_PRESENT_CLAIMS_FIELDS"
       },
       "identifier": "S-25",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -838,10 +838,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2476,
+        "end_line": 2490,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2476,
-        "phrase": "        - provenance"
+        "line": 2490,
+        "phrase": "        - source_field"
       },
       "identifier": "S-26",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -854,10 +854,10 @@
       "artefact_description": "SVC-PID-consumed source snapshot under a published snapshot schema",
       "block": "S",
       "canon": {
-        "end_line": 2477,
+        "end_line": 2491,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2477,
-        "phrase": "      claims_fields:"
+        "line": 2491,
+        "phrase": "        - source_record_version"
       },
       "identifier": "S-27",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -869,10 +869,10 @@
     {
       "block": "S",
       "canon": {
-        "end_line": 2478,
+        "end_line": 2492,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2478,
-        "phrase": "        - family_name"
+        "line": 2492,
+        "phrase": "      digest: SHA256_CANONICAL_JSON_LOWERCASE_HEX"
       },
       "identifier": "S-28-SHA256",
       "isolated_failing_case": "mutate only /payload/source_snapshot_digest",
@@ -891,10 +891,10 @@
     {
       "block": "S",
       "canon": {
-        "end_line": 2478,
+        "end_line": 2492,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2478,
-        "phrase": "        - family_name"
+        "line": 2492,
+        "phrase": "      digest: SHA256_CANONICAL_JSON_LOWERCASE_HEX"
       },
       "identifier": "S-28-CANONICAL-JSON",
       "isolated_failing_case": "mutate only snapshot_jcs exact digest input bytes",
@@ -913,10 +913,10 @@
     {
       "block": "S",
       "canon": {
-        "end_line": 2478,
+        "end_line": 2492,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2478,
-        "phrase": "        - family_name"
+        "line": 2492,
+        "phrase": "      digest: SHA256_CANONICAL_JSON_LOWERCASE_HEX"
       },
       "identifier": "S-28-LOWERCASE-HEX",
       "isolated_failing_case": "mutate only /payload/source_snapshot_digest",
@@ -936,10 +936,10 @@
       "artefact_description": "SVC-PID payload and route inventory",
       "block": "S",
       "canon": {
-        "end_line": 2479,
+        "end_line": 2493,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2479,
-        "phrase": "        - given_name"
+        "line": 2493,
+        "phrase": "      use_scope: SVC_PID_PROTECTED_INTERNAL_EVIDENCE_ONLY_NEVER_GRANT_OR_CROSS_SERVICE"
       },
       "identifier": "S-29-SVC-PID",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -952,10 +952,10 @@
       "artefact_description": "protected evidence-store access transcript",
       "block": "S",
       "canon": {
-        "end_line": 2479,
+        "end_line": 2493,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2479,
-        "phrase": "        - given_name"
+        "line": 2493,
+        "phrase": "      use_scope: SVC_PID_PROTECTED_INTERNAL_EVIDENCE_ONLY_NEVER_GRANT_OR_CROSS_SERVICE"
       },
       "identifier": "S-29-PROTECTED",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -968,10 +968,10 @@
       "artefact_description": "evidence route and payload inventory",
       "block": "S",
       "canon": {
-        "end_line": 2479,
+        "end_line": 2493,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2479,
-        "phrase": "        - given_name"
+        "line": 2493,
+        "phrase": "      use_scope: SVC_PID_PROTECTED_INTERNAL_EVIDENCE_ONLY_NEVER_GRANT_OR_CROSS_SERVICE"
       },
       "identifier": "S-29-INTERNAL-EVIDENCE",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -984,10 +984,10 @@
       "artefact_description": "PoA grant payload under its published schema",
       "block": "S",
       "canon": {
-        "end_line": 2479,
+        "end_line": 2493,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2479,
-        "phrase": "        - given_name"
+        "line": 2493,
+        "phrase": "      use_scope: SVC_PID_PROTECTED_INTERNAL_EVIDENCE_ONLY_NEVER_GRANT_OR_CROSS_SERVICE"
       },
       "identifier": "S-29-NO-GRANT",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -1000,10 +1000,10 @@
       "artefact_description": "cross-service payload inventory",
       "block": "S",
       "canon": {
-        "end_line": 2479,
+        "end_line": 2493,
         "file": "baseline/test-profiles/onboarding-synthetic-v1.yaml",
-        "line": 2479,
-        "phrase": "        - given_name"
+        "line": 2493,
+        "phrase": "      use_scope: SVC_PID_PROTECTED_INTERNAL_EVIDENCE_ONLY_NEVER_GRANT_OR_CROSS_SERVICE"
       },
       "identifier": "S-29-NO-CROSS-SERVICE",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2141,7 +2141,7 @@
         "end_line": 180,
         "file": "docs/architecture/interfaces.md",
         "line": 180,
-        "phrase": "| <a id=\"ctr-031\"></a>CTR-031 | active: no route; future: `EXT-TS11/EXT-EU-TRUST/national catalogues ↔ SVC-CATALOG → approved consumers` | `SVC-CATALOG` | Active `SYNTHETIC_E2E_V1` accepts only release-bound local PID/RP manifests and contains no catalogue resolver, external fetch, cache, service deployment or catalogue state; future TS11 attribute/attestation/schema/rulebook snapshots and read API are `planned: packages/contracts/catalogue/v1/` | active exact `SRV-025-C01`/`ACC-053` no-route gate; future pinned TS11 + approved publisher/trust roots | active: none; future D1–D2 catalogue metadata and signatures | active invocation rejects before call/state; future invalid-signature/rollback/conflict/stale/unknown-schema and exact-snapshot pin | `PENDING PIN` |"
+        "phrase": "| <a id=\"ctr-031\"></a>CTR-031 | E2E: no route; FULL DEC-022/DEC-030: pinned synthetic fixture source ↔ SVC-CATALOG → approved consumers; future: `EXT-TS11/EXT-EU-TRUST/national catalogues ↔ SVC-CATALOG → approved consumers` | `SVC-CATALOG` | Active `SYNTHETIC_E2E_V1` accepts only release-bound local PID/RP manifests and contains no catalogue resolver, external fetch, cache, service deployment or catalogue state; future TS11 attribute/attestation/schema/rulebook snapshots and read API are `planned: packages/contracts/catalogue/v1/` | E2E exact `SRV-025-C01`/`ACC-053` no-route gate; future pinned TS11 + approved publisher/trust roots | FULL: namespaced synthetic metadata/version/digest only; E2E: none; future D1–D2 catalogue metadata and signatures | E2E invocation rejects before call/state; future invalid-signature/rollback/conflict/stale/unknown-schema and exact-snapshot pin | `PLANNED` — FULL exact synthetic snapshot/contract materialisation; E2E and authoritative TS11 `PENDING PIN` |"
       },
       "identifier": "B-26",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2157,7 +2157,7 @@
         "end_line": 180,
         "file": "docs/architecture/interfaces.md",
         "line": 180,
-        "phrase": "| <a id=\"ctr-031\"></a>CTR-031 | active: no route; future: `EXT-TS11/EXT-EU-TRUST/national catalogues ↔ SVC-CATALOG → approved consumers` | `SVC-CATALOG` | Active `SYNTHETIC_E2E_V1` accepts only release-bound local PID/RP manifests and contains no catalogue resolver, external fetch, cache, service deployment or catalogue state; future TS11 attribute/attestation/schema/rulebook snapshots and read API are `planned: packages/contracts/catalogue/v1/` | active exact `SRV-025-C01`/`ACC-053` no-route gate; future pinned TS11 + approved publisher/trust roots | active: none; future D1–D2 catalogue metadata and signatures | active invocation rejects before call/state; future invalid-signature/rollback/conflict/stale/unknown-schema and exact-snapshot pin | `PENDING PIN` |"
+        "phrase": "| <a id=\"ctr-031\"></a>CTR-031 | E2E: no route; FULL DEC-022/DEC-030: pinned synthetic fixture source ↔ SVC-CATALOG → approved consumers; future: `EXT-TS11/EXT-EU-TRUST/national catalogues ↔ SVC-CATALOG → approved consumers` | `SVC-CATALOG` | Active `SYNTHETIC_E2E_V1` accepts only release-bound local PID/RP manifests and contains no catalogue resolver, external fetch, cache, service deployment or catalogue state; future TS11 attribute/attestation/schema/rulebook snapshots and read API are `planned: packages/contracts/catalogue/v1/` | E2E exact `SRV-025-C01`/`ACC-053` no-route gate; future pinned TS11 + approved publisher/trust roots | FULL: namespaced synthetic metadata/version/digest only; E2E: none; future D1–D2 catalogue metadata and signatures | E2E invocation rejects before call/state; future invalid-signature/rollback/conflict/stale/unknown-schema and exact-snapshot pin | `PLANNED` — FULL exact synthetic snapshot/contract materialisation; E2E and authoritative TS11 `PENDING PIN` |"
       },
       "identifier": "B-27",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2173,7 +2173,7 @@
         "end_line": 180,
         "file": "docs/architecture/interfaces.md",
         "line": 180,
-        "phrase": "| <a id=\"ctr-031\"></a>CTR-031 | active: no route; future: `EXT-TS11/EXT-EU-TRUST/national catalogues ↔ SVC-CATALOG → approved consumers` | `SVC-CATALOG` | Active `SYNTHETIC_E2E_V1` accepts only release-bound local PID/RP manifests and contains no catalogue resolver, external fetch, cache, service deployment or catalogue state; future TS11 attribute/attestation/schema/rulebook snapshots and read API are `planned: packages/contracts/catalogue/v1/` | active exact `SRV-025-C01`/`ACC-053` no-route gate; future pinned TS11 + approved publisher/trust roots | active: none; future D1–D2 catalogue metadata and signatures | active invocation rejects before call/state; future invalid-signature/rollback/conflict/stale/unknown-schema and exact-snapshot pin | `PENDING PIN` |"
+        "phrase": "| <a id=\"ctr-031\"></a>CTR-031 | E2E: no route; FULL DEC-022/DEC-030: pinned synthetic fixture source ↔ SVC-CATALOG → approved consumers; future: `EXT-TS11/EXT-EU-TRUST/national catalogues ↔ SVC-CATALOG → approved consumers` | `SVC-CATALOG` | Active `SYNTHETIC_E2E_V1` accepts only release-bound local PID/RP manifests and contains no catalogue resolver, external fetch, cache, service deployment or catalogue state; future TS11 attribute/attestation/schema/rulebook snapshots and read API are `planned: packages/contracts/catalogue/v1/` | E2E exact `SRV-025-C01`/`ACC-053` no-route gate; future pinned TS11 + approved publisher/trust roots | FULL: namespaced synthetic metadata/version/digest only; E2E: none; future D1–D2 catalogue metadata and signatures | E2E invocation rejects before call/state; future invalid-signature/rollback/conflict/stale/unknown-schema and exact-snapshot pin | `PLANNED` — FULL exact synthetic snapshot/contract materialisation; E2E and authoritative TS11 `PENDING PIN` |"
       },
       "identifier": "B-28",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2189,7 +2189,7 @@
         "end_line": 180,
         "file": "docs/architecture/interfaces.md",
         "line": 180,
-        "phrase": "| <a id=\"ctr-031\"></a>CTR-031 | active: no route; future: `EXT-TS11/EXT-EU-TRUST/national catalogues ↔ SVC-CATALOG → approved consumers` | `SVC-CATALOG` | Active `SYNTHETIC_E2E_V1` accepts only release-bound local PID/RP manifests and contains no catalogue resolver, external fetch, cache, service deployment or catalogue state; future TS11 attribute/attestation/schema/rulebook snapshots and read API are `planned: packages/contracts/catalogue/v1/` | active exact `SRV-025-C01`/`ACC-053` no-route gate; future pinned TS11 + approved publisher/trust roots | active: none; future D1–D2 catalogue metadata and signatures | active invocation rejects before call/state; future invalid-signature/rollback/conflict/stale/unknown-schema and exact-snapshot pin | `PENDING PIN` |"
+        "phrase": "| <a id=\"ctr-031\"></a>CTR-031 | E2E: no route; FULL DEC-022/DEC-030: pinned synthetic fixture source ↔ SVC-CATALOG → approved consumers; future: `EXT-TS11/EXT-EU-TRUST/national catalogues ↔ SVC-CATALOG → approved consumers` | `SVC-CATALOG` | Active `SYNTHETIC_E2E_V1` accepts only release-bound local PID/RP manifests and contains no catalogue resolver, external fetch, cache, service deployment or catalogue state; future TS11 attribute/attestation/schema/rulebook snapshots and read API are `planned: packages/contracts/catalogue/v1/` | E2E exact `SRV-025-C01`/`ACC-053` no-route gate; future pinned TS11 + approved publisher/trust roots | FULL: namespaced synthetic metadata/version/digest only; E2E: none; future D1–D2 catalogue metadata and signatures | E2E invocation rejects before call/state; future invalid-signature/rollback/conflict/stale/unknown-schema and exact-snapshot pin | `PLANNED` — FULL exact synthetic snapshot/contract materialisation; E2E and authoritative TS11 `PENDING PIN` |"
       },
       "identifier": "B-29",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2205,7 +2205,7 @@
         "end_line": 180,
         "file": "docs/architecture/interfaces.md",
         "line": 180,
-        "phrase": "| <a id=\"ctr-031\"></a>CTR-031 | active: no route; future: `EXT-TS11/EXT-EU-TRUST/national catalogues ↔ SVC-CATALOG → approved consumers` | `SVC-CATALOG` | Active `SYNTHETIC_E2E_V1` accepts only release-bound local PID/RP manifests and contains no catalogue resolver, external fetch, cache, service deployment or catalogue state; future TS11 attribute/attestation/schema/rulebook snapshots and read API are `planned: packages/contracts/catalogue/v1/` | active exact `SRV-025-C01`/`ACC-053` no-route gate; future pinned TS11 + approved publisher/trust roots | active: none; future D1–D2 catalogue metadata and signatures | active invocation rejects before call/state; future invalid-signature/rollback/conflict/stale/unknown-schema and exact-snapshot pin | `PENDING PIN` |"
+        "phrase": "| <a id=\"ctr-031\"></a>CTR-031 | E2E: no route; FULL DEC-022/DEC-030: pinned synthetic fixture source ↔ SVC-CATALOG → approved consumers; future: `EXT-TS11/EXT-EU-TRUST/national catalogues ↔ SVC-CATALOG → approved consumers` | `SVC-CATALOG` | Active `SYNTHETIC_E2E_V1` accepts only release-bound local PID/RP manifests and contains no catalogue resolver, external fetch, cache, service deployment or catalogue state; future TS11 attribute/attestation/schema/rulebook snapshots and read API are `planned: packages/contracts/catalogue/v1/` | E2E exact `SRV-025-C01`/`ACC-053` no-route gate; future pinned TS11 + approved publisher/trust roots | FULL: namespaced synthetic metadata/version/digest only; E2E: none; future D1–D2 catalogue metadata and signatures | E2E invocation rejects before call/state; future invalid-signature/rollback/conflict/stale/unknown-schema and exact-snapshot pin | `PLANNED` — FULL exact synthetic snapshot/contract materialisation; E2E and authoritative TS11 `PENDING PIN` |"
       },
       "identifier": "B-30",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2221,7 +2221,7 @@
         "end_line": 46,
         "file": "docs/requirements/services.md",
         "line": 46,
-        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В active profile TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: При бъдещо активиране catalogue service валидира, version-ва и кешира approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. |"
+        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В `SYNTHETIC_E2E_V1` TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: В FULL catalogue service валидира, version-ва и кешира namespaced synthetic snapshots; след real-authority promotion — approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. FULL DEC-022/DEC-030 допуска общ runtime SVC-CATALOG за namespaced synthetic generic/age/proof/SCA definitions, immutable exact JCS/digest-bound release snapshots и authenticated provider projection; no new catalogue signer, authoritative TS11 claim или presentation-time fetch. C01 no-runtime gate остава parent E2E. |"
       },
       "identifier": "B-31",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2237,7 +2237,7 @@
         "end_line": 46,
         "file": "docs/requirements/services.md",
         "line": 46,
-        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В active profile TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: При бъдещо активиране catalogue service валидира, version-ва и кешира approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. |"
+        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В `SYNTHETIC_E2E_V1` TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: В FULL catalogue service валидира, version-ва и кешира namespaced synthetic snapshots; след real-authority promotion — approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. FULL DEC-022/DEC-030 допуска общ runtime SVC-CATALOG за namespaced synthetic generic/age/proof/SCA definitions, immutable exact JCS/digest-bound release snapshots и authenticated provider projection; no new catalogue signer, authoritative TS11 claim или presentation-time fetch. C01 no-runtime gate остава parent E2E. |"
       },
       "identifier": "B-32",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2253,7 +2253,7 @@
         "end_line": 46,
         "file": "docs/requirements/services.md",
         "line": 46,
-        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В active profile TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: При бъдещо активиране catalogue service валидира, version-ва и кешира approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. |"
+        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В `SYNTHETIC_E2E_V1` TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: В FULL catalogue service валидира, version-ва и кешира namespaced synthetic snapshots; след real-authority promotion — approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. FULL DEC-022/DEC-030 допуска общ runtime SVC-CATALOG за namespaced synthetic generic/age/proof/SCA definitions, immutable exact JCS/digest-bound release snapshots и authenticated provider projection; no new catalogue signer, authoritative TS11 claim или presentation-time fetch. C01 no-runtime gate остава parent E2E. |"
       },
       "identifier": "B-33",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2269,7 +2269,7 @@
         "end_line": 46,
         "file": "docs/requirements/services.md",
         "line": 46,
-        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В active profile TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: При бъдещо активиране catalogue service валидира, version-ва и кешира approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. |"
+        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В `SYNTHETIC_E2E_V1` TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: В FULL catalogue service валидира, version-ва и кешира namespaced synthetic snapshots; след real-authority promotion — approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. FULL DEC-022/DEC-030 допуска общ runtime SVC-CATALOG за namespaced synthetic generic/age/proof/SCA definitions, immutable exact JCS/digest-bound release snapshots и authenticated provider projection; no new catalogue signer, authoritative TS11 claim или presentation-time fetch. C01 no-runtime gate остава parent E2E. |"
       },
       "identifier": "B-34",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2285,7 +2285,7 @@
         "end_line": 46,
         "file": "docs/requirements/services.md",
         "line": 46,
-        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В active profile TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: При бъдещо активиране catalogue service валидира, version-ва и кешира approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. |"
+        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В `SYNTHETIC_E2E_V1` TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: В FULL catalogue service валидира, version-ва и кешира namespaced synthetic snapshots; след real-authority promotion — approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. FULL DEC-022/DEC-030 допуска общ runtime SVC-CATALOG за namespaced synthetic generic/age/proof/SCA definitions, immutable exact JCS/digest-bound release snapshots и authenticated provider projection; no new catalogue signer, authoritative TS11 claim или presentation-time fetch. C01 no-runtime gate остава parent E2E. |"
       },
       "identifier": "B-35",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2301,7 +2301,7 @@
         "end_line": 46,
         "file": "docs/requirements/services.md",
         "line": 46,
-        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В active profile TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: При бъдещо активиране catalogue service валидира, version-ва и кешира approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. |"
+        "phrase": "| <a id=\"srv-025\"></a>SRV-025 | SVC-CATALOG | `EU + EUDI-TS + PROJECT` | `SRV-025-C01`: В `SYNTHETIC_E2E_V1` TS11 runtime ingestion/resolution, external fetch и catalogue state са executable-disabled; само exact locally pinned PID/RP synthetic manifests се приемат и TS11 invocation се отхвърля без external call. `SRV-025-C02`: В FULL catalogue service валидира, version-ва и кешира namespaced synthetic snapshots; след real-authority promotion — approved TS11 catalogues за attributes, attestation types, schemas и rulebooks с provenance, signature, effective interval и rollback protection. `SRV-025-C03`: Consumer pin-ва exact reproducible catalogue snapshot, а missing, stale, rollback, invalid-signature, conflicting или unknown entry блокира issuance/presentation policy вместо best effort. FULL DEC-022/DEC-030 допуска общ runtime SVC-CATALOG за namespaced synthetic generic/age/proof/SCA definitions, immutable exact JCS/digest-bound release snapshots и authenticated provider projection; no new catalogue signer, authoritative TS11 claim или presentation-time fetch. C01 no-runtime gate остава parent E2E. |"
       },
       "identifier": "B-36",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2317,7 +2317,7 @@
         "end_line": 44,
         "file": "docs/components/adp-reg.md",
         "line": 44,
-        "phrase": "| `CTR-031` | no active route; future promoted catalogue consumers only | future dependency only | Active invocation rejects before call/state: the adapter consumes only the release-bound local PID source/schema manifest through `CTR-003` and contains no `SVC-CATALOG` client, resolver or cache. A future promoted catalogue profile must be separately pinned and cannot be bypassed. |"
+        "phrase": "| `CTR-031` | SYNTHETIC_FULL_V1 synthetic catalogue consumer; SYNTHETIC_E2E_V1 no-route | FULL `001`–`005`; E2E negative gate | E2E consumes only the release-bound local PID source/schema manifest through `CTR-003`, with no runtime resolver/cache. FULL DEC-022/DEC-030 additionally consumes exact namespaced SVC-CATALOG snapshots bound to the existing signed release manifest, with authenticated provider projection where required; stale/unknown/rollback/type conflict rejects and never mutates inherited PID source semantics. No source fetch at presentation, new catalogue signer or real authoritative-source route; production remains promotion-gated |"
       },
       "identifier": "B-37",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2333,7 +2333,7 @@
         "end_line": 1029,
         "file": "docs/architecture/journeys.md",
         "line": 1025,
-        "phrase": "Този целеви flow е изцяло **future/conditional**. В active\n`SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`\nи `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic\nnegative no-route result преди process/endpoint call, credential/egress,\nqueue/cache или durable state. Диаграмата по-долу не е active runtime path."
+        "phrase": "Следващата generic diagram е **future production target**; FULL synthetic actors и изпълнимият subset са в [FULL contracts](synthetic-full-v1.md). В active\n`SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`\nи `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic\nnegative no-route result преди process/endpoint call, credential/egress,\nqueue/cache или durable state. Диаграмата по-долу е real-authority target, не SYNTHETIC_E2E_V1 runtime; FULL internal actors follow DEC-022/DEC-030."
       },
       "identifier": "B-38",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2349,7 +2349,7 @@
         "end_line": 1029,
         "file": "docs/architecture/journeys.md",
         "line": 1025,
-        "phrase": "Този целеви flow е изцяло **future/conditional**. В active\n`SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`\nи `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic\nnegative no-route result преди process/endpoint call, credential/egress,\nqueue/cache или durable state. Диаграмата по-долу не е active runtime path."
+        "phrase": "Следващата generic diagram е **future production target**; FULL synthetic actors и изпълнимият subset са в [FULL contracts](synthetic-full-v1.md). В active\n`SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`\nи `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic\nnegative no-route result преди process/endpoint call, credential/egress,\nqueue/cache или durable state. Диаграмата по-долу е real-authority target, не SYNTHETIC_E2E_V1 runtime; FULL internal actors follow DEC-022/DEC-030."
       },
       "identifier": "B-39",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2365,7 +2365,7 @@
         "end_line": 1029,
         "file": "docs/architecture/journeys.md",
         "line": 1025,
-        "phrase": "Този целеви flow е изцяло **future/conditional**. В active\n`SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`\nи `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic\nnegative no-route result преди process/endpoint call, credential/egress,\nqueue/cache или durable state. Диаграмата по-долу не е active runtime path."
+        "phrase": "Следващата generic diagram е **future production target**; FULL synthetic actors и изпълнимият subset са в [FULL contracts](synthetic-full-v1.md). В active\n`SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`\nи `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic\nnegative no-route result преди process/endpoint call, credential/egress,\nqueue/cache или durable state. Диаграмата по-долу е real-authority target, не SYNTHETIC_E2E_V1 runtime; FULL internal actors follow DEC-022/DEC-030."
       },
       "identifier": "B-40",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2381,7 +2381,7 @@
         "end_line": 1029,
         "file": "docs/architecture/journeys.md",
         "line": 1025,
-        "phrase": "Този целеви flow е изцяло **future/conditional**. В active\n`SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`\nи `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic\nnegative no-route result преди process/endpoint call, credential/egress,\nqueue/cache или durable state. Диаграмата по-долу не е active runtime path."
+        "phrase": "Следващата generic diagram е **future production target**; FULL synthetic actors и изпълнимият subset са в [FULL contracts](synthetic-full-v1.md). В active\n`SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`\nи `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic\nnegative no-route result преди process/endpoint call, credential/egress,\nqueue/cache или durable state. Диаграмата по-долу е real-authority target, не SYNTHETIC_E2E_V1 runtime; FULL internal actors follow DEC-022/DEC-030."
       },
       "identifier": "B-41",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2397,7 +2397,7 @@
         "end_line": 1029,
         "file": "docs/architecture/journeys.md",
         "line": 1025,
-        "phrase": "Този целеви flow е изцяло **future/conditional**. В active\n`SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`\nи `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic\nnegative no-route result преди process/endpoint call, credential/egress,\nqueue/cache или durable state. Диаграмата по-долу не е active runtime path."
+        "phrase": "Следващата generic diagram е **future production target**; FULL synthetic actors и изпълнимият subset са в [FULL contracts](synthetic-full-v1.md). В active\n`SYNTHETIC_E2E_V1` generic `CAP-010`–`CAP-015`, provider `CAP-039`/`CAP-040`\nи `CTR-030`/`CTR-031`/`CTR-039`/`CTR-040` се прекратяват с deterministic\nnegative no-route result преди process/endpoint call, credential/egress,\nqueue/cache или durable state. Диаграмата по-долу е real-authority target, не SYNTHETIC_E2E_V1 runtime; FULL internal actors follow DEC-022/DEC-030."
       },
       "identifier": "B-42",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2525,7 +2525,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-50",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2541,7 +2541,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-51",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2557,7 +2557,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-52",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2573,7 +2573,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-53",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2589,7 +2589,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-54",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2605,7 +2605,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-55",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2621,7 +2621,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-56",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2637,7 +2637,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-57",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2653,7 +2653,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-58",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2669,7 +2669,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-59",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2685,7 +2685,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-60",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2701,7 +2701,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-61",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2717,7 +2717,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-62",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2733,7 +2733,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-63",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2749,7 +2749,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "B-64",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -2829,7 +2829,7 @@
         "end_line": 75,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 75,
-        "phrase": "| <a id=\"acc-053\"></a>ACC-053 | TS11 catalogue and rulebook resolution matrix | signed/versioned attribute, attestation, schema and rulebook snapshots resolve reproducibly; stale, rollback, signature-invalid, conflicting or unknown entries block issuance/presentation policy and an exact snapshot can be reconstructed from evidence. In the active profile TS11 runtime ingestion/resolution is absent; only exact locally pinned PID and RP synthetic manifests are accepted, and a TS11 request rejects without external fetch or catalogue state. |"
+        "phrase": "| <a id=\"acc-053\"></a>ACC-053 | TS11 catalogue and rulebook resolution matrix | signed/versioned attribute, attestation, schema and rulebook snapshots resolve reproducibly; stale, rollback, signature-invalid, conflicting or unknown entries block issuance/presentation policy and an exact snapshot can be reconstructed from evidence. In the parent E2E profile TS11 runtime ingestion/resolution is absent; only exact locally pinned PID and RP synthetic manifests are accepted, and a TS11 request rejects without external fetch or catalogue state. FULL DEC-022/DEC-030 executes common synthetic catalogue reads with release-bound exact definition/state digests and provider projection, rollback/stale/unknown failures and no new signer or authoritative TS11 claim. |"
       },
       "identifier": "B-69",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3117,7 +3117,7 @@
         "end_line": 19,
         "file": "docs/integrations/ext-ts11.md",
         "line": 18,
-        "phrase": "embedded release input, not a TS11 mirror. There is no catalogue process/image,\nsource worker, endpoint, credential, egress, cache or state. Only after separate"
+        "phrase": "embedded release input, not a TS11 mirror. There is no catalogue process/image,\nsource worker, endpoint, credential, egress, cache or state in SYNTHETIC_E2E_V1. Only after separate real-authority"
       },
       "identifier": "G-14",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3133,7 +3133,7 @@
         "end_line": 19,
         "file": "docs/integrations/ext-ts11.md",
         "line": 18,
-        "phrase": "embedded release input, not a TS11 mirror. There is no catalogue process/image,\nsource worker, endpoint, credential, egress, cache or state. Only after separate"
+        "phrase": "embedded release input, not a TS11 mirror. There is no catalogue process/image,\nsource worker, endpoint, credential, egress, cache or state in SYNTHETIC_E2E_V1. Only after separate real-authority"
       },
       "identifier": "G-15",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3149,7 +3149,7 @@
         "end_line": 19,
         "file": "docs/integrations/ext-ts11.md",
         "line": 18,
-        "phrase": "embedded release input, not a TS11 mirror. There is no catalogue process/image,\nsource worker, endpoint, credential, egress, cache or state. Only after separate"
+        "phrase": "embedded release input, not a TS11 mirror. There is no catalogue process/image,\nsource worker, endpoint, credential, egress, cache or state in SYNTHETIC_E2E_V1. Only after separate real-authority"
       },
       "identifier": "G-16",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3165,7 +3165,7 @@
         "end_line": 19,
         "file": "docs/integrations/ext-ts11.md",
         "line": 18,
-        "phrase": "embedded release input, not a TS11 mirror. There is no catalogue process/image,\nsource worker, endpoint, credential, egress, cache or state. Only after separate"
+        "phrase": "embedded release input, not a TS11 mirror. There is no catalogue process/image,\nsource worker, endpoint, credential, egress, cache or state in SYNTHETIC_E2E_V1. Only after separate real-authority"
       },
       "identifier": "G-17",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3469,7 +3469,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-36",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3485,7 +3485,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-37",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3501,7 +3501,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-38",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3517,7 +3517,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-39",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3533,7 +3533,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-40",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3549,7 +3549,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-41",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3565,7 +3565,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-42",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3581,7 +3581,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-43",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3597,7 +3597,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-44",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3613,7 +3613,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-45",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3629,7 +3629,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-46",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3645,7 +3645,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-47",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3661,7 +3661,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-48",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3677,7 +3677,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-49",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3693,7 +3693,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-50",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3709,7 +3709,7 @@
         "end_line": 63,
         "file": "docs/requirements/acceptance-criteria.md",
         "line": 63,
-        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. Separately, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. |"
+        "phrase": "| <a id=\"acc-041\"></a>ACC-041 | component repository and release-manifest completeness | every active component repository dossier contains all GOV-003 ownership, interface, data, key, trust, dependency, verification, threat-model, deployment and deviation information and all referenced artefacts exist. Inactive component repositories require no runtime/build dossier until activation. In `SYNTHETIC_E2E_V1`, every one of the exact 38 registry paths contains one regular tracked RFC 8785 JCS JSON/YAML-1.2-subset `COMPONENT.yaml` with exactly schema version, component ID, profile ID, execution overlays and sorted unique native implementation-lock rows; it validates against the one indexed no-remote-ref common schema, matches registry ID/path/activation, and all 38 manifests—not only the 29 active ones—plus that schema are in the release lock index. `SYNTHETIC_E2E_V1`: 38 total / 29 active / 9 inactive. `SYNTHETIC_FULL_V1`: 39 total / 35 active / 4 inactive. `APP-OPERATOR` is added active; `ADP-MATCH`, `ADP-PROVIDER-NOTIF`, `ADP-SCA`, `SVC-CATALOG` and `SVC-PREG` change to active; `ADP-RP-REGCERT-CA`, `ADP-QTSP`, `ADP-NOTIF` and `SVC-WUS` stay inactive. FULL applies the exact component-registry delta in `baseline/test-profiles/synthetic-full-v1.yaml`: every manifest has `profile_id=synthetic-full-v1`; active overlays are exactly `[SYNTHETIC_FULL_V1]` with at least one native lock, inactive overlay/lock lists are empty. One tracked regular manifest per effective path, the same closed five-field schema, exact ID/path/activation equality and rejection of unknown, missing, duplicate or mixed-profile manifests are mandatory. The FULL component closure does not reintroduce the parent evidence-index or qualification tail as a UI/final prerequisite. |"
       },
       "identifier": "G-51",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3741,7 +3741,7 @@
         "end_line": 152,
         "file": "docs/architecture/interfaces.md",
         "line": 152,
-        "phrase": "| <a id=\"ctr-003\"></a>CTR-003 | `SVC-PID/SVC-ATTEST ↔ ADP-REG ↔ EXT-AUTH-SOURCE` | `ADP-REG` | issuer-domain canonical authentic-source lookup; `planned: packages/contracts/authentic-source/v1/`; [adapter model](#authentic-source-adapter) | `synthetic-registry-v1` under [Q-05](../governance/decision-register.md#q-05); Q-22 only for disabled generic attestations | D3 minimised and transient; opaque issuance-transaction binding; no generic source dump | match/provenance/authority/freshness/transaction-binding errors; no public event and no credential issuance on partial source result | `PLANNED` |"
+        "phrase": "| <a id=\"ctr-003\"></a>CTR-003 | `SVC-PID/SVC-ATTEST ↔ ADP-REG ↔ EXT-AUTH-SOURCE` | `ADP-REG` | issuer-domain canonical authentic-source lookup; `planned: packages/contracts/authentic-source/v1/`; [adapter model](#authentic-source-adapter) | `synthetic-registry-v1` under [Q-05](../governance/decision-register.md#q-05); Q-22 real generic authentic-source routes remain promotion-gated; FULL DEC-022 membership uses its separate internal fixture/CTR-026 branch | D3 minimised and transient; opaque issuance-transaction binding; no generic source dump | match/provenance/authority/freshness/transaction-binding errors; no public event and no credential issuance on partial source result | `PLANNED` |"
       },
       "identifier": "G-53",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3757,7 +3757,7 @@
         "end_line": 152,
         "file": "docs/architecture/interfaces.md",
         "line": 152,
-        "phrase": "| <a id=\"ctr-003\"></a>CTR-003 | `SVC-PID/SVC-ATTEST ↔ ADP-REG ↔ EXT-AUTH-SOURCE` | `ADP-REG` | issuer-domain canonical authentic-source lookup; `planned: packages/contracts/authentic-source/v1/`; [adapter model](#authentic-source-adapter) | `synthetic-registry-v1` under [Q-05](../governance/decision-register.md#q-05); Q-22 only for disabled generic attestations | D3 minimised and transient; opaque issuance-transaction binding; no generic source dump | match/provenance/authority/freshness/transaction-binding errors; no public event and no credential issuance on partial source result | `PLANNED` |"
+        "phrase": "| <a id=\"ctr-003\"></a>CTR-003 | `SVC-PID/SVC-ATTEST ↔ ADP-REG ↔ EXT-AUTH-SOURCE` | `ADP-REG` | issuer-domain canonical authentic-source lookup; `planned: packages/contracts/authentic-source/v1/`; [adapter model](#authentic-source-adapter) | `synthetic-registry-v1` under [Q-05](../governance/decision-register.md#q-05); Q-22 real generic authentic-source routes remain promotion-gated; FULL DEC-022 membership uses its separate internal fixture/CTR-026 branch | D3 minimised and transient; opaque issuance-transaction binding; no generic source dump | match/provenance/authority/freshness/transaction-binding errors; no public event and no credential issuance on partial source result | `PLANNED` |"
       },
       "identifier": "G-54",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",
@@ -3965,7 +3965,7 @@
         "end_line": 26,
         "file": "docs/architecture/journeys.md",
         "line": 26,
-        "phrase": "| <a id=\"j-18\"></a>J-18 | Provider registration, TS2 и TS11 | **Future/disabled in active:** `CTR-030`/`CTR-031`/`CTR-040` reject before call/state and no registry/catalogue/adapter process exists. After promotion, only a TS2-allowlisted actor gets an authority-approved package/receipt and an authoritative TS11 snapshot is mirrored without transferring authority to the adapter. |"
+        "phrase": "| <a id=\"j-18\"></a>J-18 | Provider registration, TS2 и TS11 | **Active-synthetic в FULL (`DEC-030`/`DEC-022`):** APP-OPERATOR registrar → SVC-PREG → ADP-PROVIDER-NOTIF → synthetic TS2 receiver; общият SVC-CATALOG служи namespaced synthetic metadata и exact provider projection. Submission/receipt/simulated publication са отделни; няма Commission/authoritative TS11 claim. E2E остава no-route за CTR-030/CTR-031/CTR-040; real authority е promotion gate. |"
       },
       "identifier": "G-67",
       "isolated_failing_case": "point only this row at a nonexistent or self owner",

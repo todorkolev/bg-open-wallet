@@ -22,7 +22,7 @@ case " $required_targets " in
   *) fail "unknown target '$target'" ;;
 esac
 
-for command_name in docker mktemp python3 realpath sha256sum; do
+for command_name in docker git mktemp python3 realpath sha256sum; do
   command -v "$command_name" >/dev/null 2>&1 || fail "required command is missing: $command_name"
 done
 "$script_dir/check-manager-runtime.sh"
@@ -62,6 +62,12 @@ web_dependency_manifest_digest="$(
 web_dependency_volume="${BGOW_WEB_DEPENDENCY_VOLUME:-bgow-b10-web-${web_dependency_manifest_digest:0:24}}"
 output_dir="$(mktemp -d /tmp/bgow-b10-output.XXXXXXXX)"
 metadata_file="$output_dir/build-metadata.json"
+# The workspace is bound read-only, but a linked worktree's .git is a file
+# pointing at a common Git directory outside it, so nothing inside the sealed
+# lane can tell a tracked file from a stray one. Derive the tracked inventory
+# here, where Git resolves that indirection, and hand it in as its own
+# read-only input. NUL separated because tracked paths may contain spaces.
+tracked_paths_file="$output_dir/tracked-paths"
 
 cleanup() {
   if [[ "$output_dir" =~ ^/tmp/bgow-b10-output\.[A-Za-z0-9]{8}$ ]]; then
@@ -79,6 +85,10 @@ trap cleanup EXIT
 [[ "$web_dependency_volume" =~ ^bgow-b10-web-[a-z0-9][a-z0-9_.-]*$ ]] \
   || fail "unsafe web dependency volume name: $web_dependency_volume"
 [[ "$(realpath --canonicalize-existing "$output_dir/..")" == "/tmp" ]] || fail "output path is outside /tmp"
+
+git -C "$repository_root" ls-files -z >"$tracked_paths_file" \
+  || fail "cannot derive the tracked path inventory"
+[[ -s "$tracked_paths_file" ]] || fail "tracked path inventory is empty"
 
 build_arguments=(
   --build-arg "BUILD_INPUT_SHA256=$image_input_digest"
@@ -142,6 +152,7 @@ docker run \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=1073741824 \
   --tmpfs /work:rw,exec,nosuid,nodev,mode=0700,uid=1000,gid=1000,size=1073741824 \
   --mount "type=bind,src=$repository_root,dst=/workspace,readonly" \
+  --mount "type=bind,src=$tracked_paths_file,dst=/workspace-tracked-paths,readonly" \
   --mount "type=volume,src=$cache_name,dst=/cache" \
   "${dependency_mount[@]}" \
   "${web_dependency_mount[@]}" \

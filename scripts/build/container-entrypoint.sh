@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly expected_lock_sha256="5bf1a77bbab335854da1dae401c49d347266f94f26c610f36a0a217b56742bfd"
+readonly expected_lock_sha256="38daeae05d48f7cb6fc2aad0b3eb9e203eba04c9daa78b837c0f1ad50cc112fd"
 readonly dependency_verification_mode="strict"
 readonly required_targets="bootstrap dependency-probe web-dependency-probe npm-additivity-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
 readonly target="${1:-}"
@@ -19,6 +19,12 @@ esac
 [[ ! -e /var/run/docker.sock ]] || fail "candidate workload received /var/run/docker.sock"
 [[ ! -e /run/docker.sock ]] || fail "candidate workload received /run/docker.sock"
 [[ -r /workspace/scripts/build/toolchains.lock.json ]] || fail "workspace toolchain lock is missing"
+# The read-only workspace cannot say which of its files are tracked: in a linked
+# worktree .git is a file pointing outside the bind. The runner derives that
+# inventory and supplies it here, so an oracle over a tracked corpus fails
+# closed instead of falling back to a physical directory scan.
+[[ -r /workspace-tracked-paths && -s /workspace-tracked-paths ]] \
+  || fail "workspace tracked path inventory is missing"
 
 workspace_lock_sha256="$(sha256sum /workspace/scripts/build/toolchains.lock.json | awk '{print $1}')"
 image_lock_sha256="$(sha256sum /opt/bgow/toolchains.lock.json | awk '{print $1}')"

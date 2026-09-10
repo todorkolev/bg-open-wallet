@@ -153,7 +153,8 @@ for required in \
   '--user 1000:1000' \
   '--tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=1073741824' \
   '--tmpfs /work:rw,exec,nosuid,nodev,mode=0700,uid=1000,gid=1000,size=1073741824' \
-  'dst=/workspace,readonly'; do
+  'dst=/workspace,readonly' \
+  'dst=/workspace-tracked-paths,readonly'; do
   grep -F -- "$required" "$runner" >/dev/null || fail "workload isolation control is missing: $required"
 done
 grep -F -- 'dst=/dependencies/maven,readonly' "$runner" >/dev/null \

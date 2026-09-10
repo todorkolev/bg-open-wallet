@@ -43,6 +43,16 @@ import java.time.Instant
 import kotlin.concurrent.thread
 
 private val root: Path = Path.of(requireNotNull(System.getProperty("bgow.run-context.repository-root")))
+
+/**
+ * Digest of the tracked canon baseline, re-derived from the bytes it describes.
+ * Fixtures use this so an accepted canon change never has to be retyped into a
+ * fixture; the accepted binding itself stays a frozen pin in production code and
+ * in the independent oracle below, which is what makes drift fail loudly.
+ */
+private fun trackedBaselineSha256(): String =
+    Digests.sha256(Files.readAllBytes(root.resolve("baseline/versions.lock")))
+
 private const val RUN_ID = "AxQlNkdYYXpLXI2er8DR4g"
 private const val EXACT_CONTEXT_RULE_FOR_TEST =
     "CONTEXT_BINDS_EXACT_BOOTSTRAP_SEQUENCE_ZERO_TRANSPORT_KEY_PROVIDER_REVIEWER_HANDOFF_CONTROLLER_AND_TRIGGER_BYTES"
@@ -490,14 +500,14 @@ private fun ownerMaterial(c: Ceremony, installed: ByteArray): OwnerMaterial {
     val transportFixture = referenceArtifact("packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json")
     val transportLock = Jcs.bytes(withMembers(
         transportFixture,
-        "baseline_versions_lock_sha256" to JsonString("78590d6cb7c5666290ec3550ab96dea02beda4bd99a851c4145ed9cc5f19a252"),
+        "baseline_versions_lock_sha256" to JsonString(trackedBaselineSha256()),
         "transport_root_der_sha256" to JsonString(transportRoot.derSha256),
         "transport_root_spki_sha256" to JsonString(transportRoot.spkiSha256),
     ))
     val providerFixture = referenceArtifact("packages/contracts/generated/implementation-locks/synthetic-key-provider-v1.schema.json")
     val providerLock = Jcs.bytes(withMembers(
         providerFixture,
-        "baseline_versions_lock_sha256" to JsonString("78590d6cb7c5666290ec3550ab96dea02beda4bd99a851c4145ed9cc5f19a252"),
+        "baseline_versions_lock_sha256" to JsonString(trackedBaselineSha256()),
         "transport_lock_sha256" to JsonString(Digests.sha256(transportLock)),
     ))
     return OwnerMaterial(
@@ -1015,8 +1025,40 @@ private fun testOwnerLockWriterRealRoundTrip() {
         checkThat(parsed.members.size == 19, "owner lock has exactly 19 members")
         checkThat(Jcs.bytes(parsed).contentEquals(result.ownerLock.bytes), "owner lock is exact JCS")
         checkThat(Digests.sha256(result.ownerLock.bytes) == result.ownerLock.sha256, "written-byte digest rechecks")
-        checkThat((parsed.members["baseline_versions_lock_sha256"] as JsonString).value == "78590d6cb7c5666290ec3550ab96dea02beda4bd99a851c4145ed9cc5f19a252", "real baseline digest")
+        checkThat((parsed.members["baseline_versions_lock_sha256"] as JsonString).value == trackedBaselineSha256(), "real baseline digest")
         checkThat((parsed.members["teardown_controller_artifact_sha256"] as JsonString).value == ControllerClosure.ACCEPTED_SHA256, "real closure digest")
+    }
+}
+
+/**
+ * The accepted baseline binding is a pin, not a derivation, so it has to fail
+ * when the tracked canon file and that binding disagree. Staging a baseline the
+ * activation actually reads is the only way to prove the pin is still load
+ * bearing after it is re-derived.
+ */
+private fun testBaselineLockBindingMismatchRejected() {
+    val c = ceremony()
+    val material = ownerMaterial(c, trigger(c.horizon).receipt).inputs
+    checkThat(
+        Digests.sha256(material.baselineVersionsLock) == trackedBaselineSha256(),
+        "control stages the tracked baseline bytes",
+    )
+    val drifted = material.baselineVersionsLock + "\n# unaccepted canon change\n".toByteArray()
+    checkThat(Digests.sha256(drifted) != trackedBaselineSha256(), "drifted baseline has a different digest")
+    ActivationFixture(material.copy(baselineVersionsLock = drifted)).use { fixture ->
+        expectReasonDetail(
+            RunContextRejectionReason.BASELINE_LOCK_BINDING_MISMATCH,
+            "baseline versions lock digest",
+        ) {
+            ActivationCoordinator.activate(
+                material.transaction,
+                DurableNonceLedger(fixture.ownerRoot.resolve("ledger")),
+                timeline(),
+                fixture.environment,
+                fixture.ownerRoot,
+                ownerSchemas(),
+            )
+        }
     }
 }
 
@@ -1306,7 +1348,7 @@ private fun testAtomicActivationWritesContext() {
 }
 
 private fun testOracleReadsCanonAndObligations() {
-    checkThat(Digests.sha256(Files.readAllBytes(root.resolve("baseline/versions.lock"))) == "78590d6cb7c5666290ec3550ab96dea02beda4bd99a851c4145ed9cc5f19a252", "baseline oracle")
+    checkThat(Digests.sha256(Files.readAllBytes(root.resolve("baseline/versions.lock"))) == "7caa8ae51fcfd3608a782658cfad9735526a40e4a65bf6e7aeba5c44e10594c8", "baseline oracle")
     val canonClosureDigest = MessageDigest.getInstance("SHA-256").digest(closureBytes()).joinToString("") { "%02x".format(it) }
     checkThat(ControllerClosure.ACCEPTED_SHA256 == canonClosureDigest, "implementation closure pin equals independently recomputed canon digest")
     val obligationPath = root.resolve("integration/release/run-context/release-run-context-obligations.tsv")
@@ -1372,6 +1414,7 @@ private val tests: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "lost-seal-or-export-still-tears-down" to { testOneLostInputStillTearsDown(LostActivationInput.SEAL_OR_EXPORT) },
     "lost-context-still-tears-down" to { testOneLostInputStillTearsDown(LostActivationInput.CONTEXT) },
     "owner-lock-writer-real-round-trip" to ::testOwnerLockWriterRealRoundTrip,
+    "baseline-lock-binding-mismatch-rejected" to ::testBaselineLockBindingMismatchRejected,
     "direct-writer-reverifies-hand-assembled-inputs" to ::testDirectWriterReverifiesHandAssembledInputs,
     "owner-writer-absent-inputs-named" to ::testOwnerWriterAbsentInputsNamed,
     "opaque-random-bootstrap-compact-jws-refused" to ::testOpaqueRandomBootstrapCompactJwsRefused,

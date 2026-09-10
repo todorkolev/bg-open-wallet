@@ -1502,7 +1502,7 @@ class G2ContainerWiringTests(unittest.TestCase):
         """scripts/build/verify_lock.py requires this exact line."""
         self.assertIn(
             'readonly expected_lock_sha256="'
-            '5bf1a77bbab335854da1dae401c49d347266f94f26c610f36a0a217b56742bfd"',
+            '38daeae05d48f7cb6fc2aad0b3eb9e203eba04c9daa78b837c0f1ad50cc112fd"',
             self.entrypoint,
         )
 

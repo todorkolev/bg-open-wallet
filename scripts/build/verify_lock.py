@@ -38,7 +38,7 @@ BUILD_IMAGES = {
     "docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d",
     "docker.io/library/swift@sha256:5660a92e47b0ab41a432952c08914998c5efa22eed74bb5025c3ddd9dd7ed9de",
 }
-EXPECTED_MOBSF_MANIFEST = "c3d13ab88f1dff3be11fc44892d2705e85074e4ed9d0e198dc500d345ef4d2c0"
+EXPECTED_MOBSF_MANIFEST = "7ed04b28cfae64ea7f13876520c8f80800ec4cd920a639316917d44389337f45"
 
 
 def fail(message: str) -> None:

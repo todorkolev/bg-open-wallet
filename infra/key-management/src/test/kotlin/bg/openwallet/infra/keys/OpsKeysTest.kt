@@ -455,16 +455,155 @@ private fun differentialFields(task: BacklogTask): String = buildList {
     dischargeFieldLabels.forEach { add(differentialToken(task.summaryFields[it])) }
 }.joinToString("\t")
 
-private fun testCurrentFrontMatterDifferentialCorpus() {
-    val taskFiles = Files.list(repositoryRoot.resolve("backlog/tasks")).use { stream ->
-        stream.filter { Files.isRegularFile(it) && Files.size(it) > 0 }.sorted().toList()
-    }
-    checkThat(taskFiles.size == 81, "81 current backlog tasks form the YAML differential corpus")
-    taskFiles.forEach { path ->
+private class BacklogCorpus(
+    val files: List<Path>,
+    val tasks: List<BacklogTask>,
+    val resolvedFields: Int,
+)
+
+private const val backlogTasksPrefix = "backlog/tasks/"
+
+/**
+ * Tracked paths of the sealed workspace, as derived by scripts/build/run-target.sh.
+ *
+ * The workspace is bound read-only and a linked worktree's `.git` is a file
+ * pointing at a common Git directory outside that bind, so nothing running in
+ * the lane can tell a tracked file from a stray one. The runner derives the
+ * inventory where Git resolves that indirection and supplies it as its own
+ * read-only input. It is required rather than optional on purpose: an optional
+ * inventory degrades silently to a physical directory scan, which is exactly the
+ * provenance this exists to establish.
+ */
+private fun trackedWorkspacePaths(): Set<String> {
+    val inventory = Path.of("/workspace-tracked-paths")
+    checkThat(Files.isRegularFile(inventory), "sealed lane supplies the tracked path inventory")
+    val entries = Files.readString(inventory).split('\u0000').filter { it.isNotEmpty() }
+    checkThat(entries.isNotEmpty(), "tracked path inventory is not empty")
+    return entries.toSet()
+}
+
+/** Names of the tracked backlog task files, taken from the tracked inventory. */
+private fun trackedBacklogTaskNames(): Set<String> = trackedWorkspacePaths()
+    .filter { it.startsWith(backlogTasksPrefix) && it.endsWith(".md") }
+    .map { it.removePrefix(backlogTasksPrefix) }
+    .filterNot { it.contains('/') }
+    .toSet()
+
+/**
+ * Read one backlog task corpus and assert what a corpus must always satisfy.
+ *
+ * The corpus is [trackedNames], the tracked task files of [directory]; a
+ * `.gitkeep` placeholder is not a task and an untracked `.md` is not admitted
+ * silently - the present and tracked sets have to agree. How many tasks exist is
+ * deliberately not asserted: every ledger commit adds or retires task files, so
+ * a retyped cardinality is invalidated by the next commit and states nothing
+ * about the corpus. What is asserted is that every task file is nonempty,
+ * parses, resolves every admitted differential field and declares an id no other
+ * file declares. The observed size is reported so a reader still sees what was
+ * covered.
+ */
+private fun backlogTaskCorpus(directory: Path, trackedNames: Set<String>): BacklogCorpus {
+    checkThat(trackedNames.isNotEmpty(), "backlog task corpus has at least one tracked task file")
+    val present = Files.list(directory).use { stream ->
+        stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".md") }
+            .map { path -> path.fileName.toString() }
+            .toList()
+    }.toSet()
+    checkThat(present == trackedNames, "backlog task files present are exactly the tracked task files")
+    val files = trackedNames.sorted().map { directory.resolve(it) }
+    val tasks = mutableListOf<BacklogTask>()
+    var resolvedFields = 0
+    files.forEach { path ->
+        checkThat(Files.size(path) > 0L, "backlog task file is not empty: ${path.fileName}")
         val task = parseBacklogTask(Files.readString(path))
+        resolvedFields += differentialFields(task).split('\t').count { it != "-" }
+        tasks.add(task)
+    }
+    val identifiers = tasks.map { it.id }
+    checkThat(identifiers.toSet().size == identifiers.size, "backlog task ids are unique across the corpus")
+    return BacklogCorpus(files, tasks, resolvedFields)
+}
+
+private fun testCurrentFrontMatterDifferentialCorpus() {
+    val corpus = backlogTaskCorpus(repositoryRoot.resolve("backlog/tasks"), trackedBacklogTaskNames())
+    corpus.files.zip(corpus.tasks).forEach { (path, task) ->
         println("YAML_CURRENT\t${differentialToken(path.fileName.toString())}\t${differentialFields(task)}")
     }
-    println("PROOF YAML current corpus emitted 74 admitted files and 740 resolved fields")
+    println(
+        "PROOF YAML current corpus emitted ${corpus.files.size} admitted files " +
+            "and ${corpus.resolvedFields} resolved fields",
+    )
+    testCorruptedCorpusStillFails()
+}
+
+/**
+ * An unparsable, empty, duplicated or untracked task file has to fail the corpus
+ * rather than be filtered out of it. The live corpus is read-only under the
+ * sealed mount, so the demonstration runs over a staged copy of the same bytes
+ * with its own tracked-name set: an unmutated control passes first, then each
+ * defect is introduced on its own and reverted.
+ */
+private fun testCorruptedCorpusStillFails() {
+    val staged = moduleRoot.resolve("build/backlog-corpus-negative")
+    staged.toFile().deleteRecursively()
+    Files.createDirectories(staged)
+    try {
+        val trackedNames = trackedBacklogTaskNames()
+        val live = backlogTaskCorpus(repositoryRoot.resolve("backlog/tasks"), trackedNames)
+        live.files.forEach { source ->
+            Files.copy(source, staged.resolve(source.fileName.toString()), StandardCopyOption.REPLACE_EXISTING)
+        }
+        val control = backlogTaskCorpus(staged, trackedNames)
+        checkThat(control.files.size == live.files.size, "staged control corpus equals the live corpus")
+
+        val victimName = live.files.first().fileName.toString()
+        val victim = staged.resolve(victimName)
+        val original = Files.readString(victim)
+
+        Files.writeString(victim, original.replaceFirst("---", "id: [unterminated"))
+        expectAssertionFailure("unparsable task file accepted", "backlog task front matter starts") {
+            backlogTaskCorpus(staged, trackedNames)
+        }
+
+        Files.writeString(victim, "")
+        expectAssertionFailure("empty task file accepted", "backlog task file is not empty") {
+            backlogTaskCorpus(staged, trackedNames)
+        }
+        Files.writeString(victim, original)
+
+        val stray = staged.resolve("zz-untracked-stray.md")
+        Files.writeString(stray, original)
+        expectAssertionFailure(
+            "untracked task file accepted",
+            "backlog task files present are exactly the tracked task files",
+        ) {
+            backlogTaskCorpus(staged, trackedNames)
+        }
+        expectAssertionFailure(
+            "duplicate task id accepted",
+            "backlog task ids are unique across the corpus",
+        ) {
+            backlogTaskCorpus(staged, trackedNames + stray.fileName.toString())
+        }
+        Files.delete(stray)
+
+        Files.delete(victim)
+        expectAssertionFailure(
+            "missing tracked task file accepted",
+            "backlog task files present are exactly the tracked task files",
+        ) {
+            backlogTaskCorpus(staged, trackedNames)
+        }
+        Files.writeString(victim, original)
+
+        backlogTaskCorpus(staged, trackedNames)
+        println(
+            "PROOF unparsable, empty, untracked, duplicated and missing task files each fail " +
+                "the corpus after a passing control",
+        )
+    } finally {
+        staged.toFile().deleteRecursively()
+    }
 }
 
 private data class SyntheticYamlCase(
@@ -641,11 +780,9 @@ private fun testConditionLedgerAndDeferrals() {
     val deferralIds = deferrals.map { it.identifier }.toSet()
     checkThat(deferrals.size == 763 && deferralIds == rows.map { it[0] }.toSet(), "763 named deferrals")
 
-    val taskFiles = Files.list(repositoryRoot.resolve("backlog/tasks")).use { stream ->
-        stream.filter { Files.isRegularFile(it) && Files.size(it) > 0 }
-            .toList()
-    }
-    val tasks = taskFiles.map { path -> parseBacklogTask(Files.readString(path)) }
+    val corpus = backlogTaskCorpus(repositoryRoot.resolve("backlog/tasks"), trackedBacklogTaskNames())
+    val taskFiles = corpus.files
+    val tasks = corpus.tasks
     checkThat(tasks.size == taskFiles.size, "every nonempty backlog task front matter parses")
     testFoldedModifiedFiles()
     validateDeferrals(deferrals, tasks)

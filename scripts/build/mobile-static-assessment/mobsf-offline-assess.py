@@ -27,6 +27,12 @@ from typing import BinaryIO, Iterable
 
 PROFILE_ID = "onboarding-synthetic-v1"
 OVERLAY = "SYNTHETIC_E2E_V1"
+# Exact SHA-256 of the tracked baseline/versions.lock this image was built for.
+# The image carries no copy of that file, so this stays a frozen binding: it is
+# re-derived whenever the tracked canon bytes change, never widened.
+ACCEPTED_BASELINE_VERSIONS_LOCK_SHA256 = (
+    "7caa8ae51fcfd3608a782658cfad9735526a40e4a65bf6e7aeba5c44e10594c8"
+)
 WORK_ROOT = Path("/work/bgow-mobsf")
 MOBSF_ROOT = Path("/home/mobsf/Mobile-Security-Framework-MobSF")
 EMBEDDED_COMMAND = Path("/opt/bgow/contracts/mobsf-command-v1.jcs.json")
@@ -408,8 +414,8 @@ def validate_lock_and_inputs(
     if toolchains.get("schema_version") != 1 or toolchains.get("profile_id") != PROFILE_ID or toolchains.get("execution_overlay") != OVERLAY or toolchains.get("owner_task") != "BGOW-001.02" or toolchains.get("status") != "ACCEPTED_FOUNDATION_INPUT":
         raise AssessmentError("toolchains lock common owner header drift")
     require_digest(toolchains.get("baseline_versions_lock_sha256"), "toolchains baseline digest")
-    if toolchains.get("baseline_versions_lock_sha256") != "78590d6cb7c5666290ec3550ab96dea02beda4bd99a851c4145ed9cc5f19a252":
-        raise AssessmentError("toolchains baseline digest differs from the accepted G1 baseline")
+    if toolchains.get("baseline_versions_lock_sha256") != ACCEPTED_BASELINE_VERSIONS_LOCK_SHA256:
+        raise AssessmentError("toolchains baseline digest differs from the accepted baseline/versions.lock")
     if toolchains.get("toolchains") != EXPECTED_TOOLCHAINS:
         raise AssessmentError("toolchains lock rows differ from the exact accepted G1 toolchain set")
     static_tool = validate_static_tool(toolchains.get("mobile_static_assessment"), "toolchains mobile_static_assessment")
