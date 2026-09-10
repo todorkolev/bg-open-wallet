@@ -4,7 +4,7 @@ title: Implement the common catalogue service with release-bound immutable snaps
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 22:25'
 labels:
   - feature
   - implementation
@@ -57,6 +57,7 @@ journey_ids: J-14; J-18
 - [ ] #5 Catalogue runtime data is bounded exactly as the dossier requires: run metadata and the compatibility cache expire at teardown and within at most 30 days, purge completes within 24 hours, there is no application-domain backup, and no credential value, subject identifier, shared operator datum or external egress enters the admin or read stores. Each bound is asserted by inspection after a run, and a store that outlives teardown or holds a prohibited field fails the drive
 - [ ] #6 The delivered SVC-CATALOG component carries its active-component dossier, its reviewed OpenAPI 3.1 interface artefact, its threat-model and data-disposition entries and its verification evidence. The generated CTR-031 profile is consumed as the accepted output of the contract producer: this task verifies those bytes and their FULL disposition and neither regenerates nor edits them, any further shared-root change needs its own producer handoff, and the absent-catalogue oracles are narrowed only to what stays absent
 - [ ] #7 This task delivers no surface of its own; its result becomes human-visible as the catalogue view an operator browses and the issuer picker a holder uses in the generic attestation UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #8 SVC-CATALOG consumes the current SVC-PREG CTR-040 projection only over the authenticated workload channel and commits it only after the projection version and provider lifecycle state validate. A missing, stale, withdrawn, rolled-back or role-conflicting projection prevents exposure with its typed reason; no provider record implies qualification, issuer authority or TS2 dispatch eligibility.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -70,4 +71,6 @@ journey_ids: J-14; J-18
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the catalogue over its generated CTR-031 contracts with the ingestion worker, immutable store, release-bound read API and four-eyes overlay workflow the dossier names. Bind every published byte to the existing signed release manifest instead of introducing a signer. Prove the six staleness and conflict outcomes, the retention, purge, no-backup and prohibited-data bounds, and keep the G1 embedded manifest untouched. Each consumer's admission of a verified snapshot is accepted in that consumer's own task.
+
+Make the provider projection an authenticated, versioned catalogue input with explicit missing, stale, withdrawn, rollback and role-conflict refusals, while preserving the separation between discovery exposure, qualification and dispatch eligibility.
 <!-- SECTION:PLAN:END -->

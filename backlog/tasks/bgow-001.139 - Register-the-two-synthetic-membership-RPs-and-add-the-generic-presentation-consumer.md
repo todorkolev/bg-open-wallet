@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 22:26'
 labels:
   - feature
   - implementation
@@ -61,6 +61,8 @@ journey_ids: J-14; J-16
 - [ ] #5 A smoke drive presents one membership credential to each RP and is part of the declared verification
 - [ ] #6 The pinned axe accessibility gate runs over the verifier portal screens the two membership RPs add in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #7 A human executes presenting a demo-membership credential to each of the two registered RPs at the verifier portal and reading each result, including one refused out-of-scope attribute request in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #8 APP-VERIFIER, SVC-VERIFIER and SVC-VAL each admit the catalogue independently: they verify the existing release signature and exact embedded digest before parsing, refresh independently of holder, session or presentation use, and atomically commit only a complete matching version. Missing, expired, unknown, conflicting or rolled-back input blocks the affected decision with its typed reason, with no presentation-triggered fetch, expired fallback, new signer or authority inferred from a catalogue row.
+- [ ] #9 SVC-VAL validates the current authenticated SVC-PREG provider-status projection as a separate owner-, type-, namespace- and key-bound input before accepting a provider-backed result. Missing, stale, withdrawn, conflicting, wrong-owner, wrong-type or rolled-back status blocks validation and never implies qualification or TS2 delivery.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -74,4 +76,6 @@ journey_ids: J-14; J-16
 
 <!-- SECTION:PLAN:BEGIN -->
 Add the two synthetic membership RP records and the generic presentation consumer to the verifier backend, SDK and portal with per-item validation, verified use-independent catalogue admission and no cross-RP retained correlator. Demonstrate the portal screens this task itself adds as its own human acceptance; the complete wallet journey through the issuer picker remains additional integration acceptance in the generic attestation UI task. Prove the two-RP isolation with the enumerated correlation probe and the three refusal branches.
+
+Make catalogue admission explicit and independently tested in APP-VERIFIER, SVC-VERIFIER and SVC-VAL, then add SVC-VAL's separate provider-status projection check with typed fail-closed outcomes. Reuse neither another consumer's cache nor a presentation-triggered refresh.
 <!-- SECTION:PLAN:END -->

@@ -4,7 +4,7 @@ title: Implement the TS10 migration object export and import in the wallet cores
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 22:26'
 labels:
   - feature
   - implementation
@@ -63,6 +63,8 @@ journey_ids: J-12
 - [ ] #7 Vanilla TS10 or other-wallet import and export is not silently accepted and no unmodified TS10 interoperability is claimed; the transactionLog carries no private key, factor, status-refresh token or central identity graph
 - [ ] #8 The negative gate that proved migration disabled is replaced by tests of the enabled contract for the FULL profile while the E2E disabled gate stays asserted for an E2E-selected profile
 - [ ] #9 This task delivers no surface of its own; its result becomes human-visible as export on one emulator and import into a fresh unit on another in the migration UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #10 The Android and iOS wallet cores admit a catalogue snapshot only after verifying the existing release signature and exact embedded digest before parsing, refresh independently of holder, session, presentation or proof use, and atomically commit only a complete matching version. Missing, expired, unknown, conflicting or rolled-back input blocks the affected policy with its typed reason; there is no use-triggered fetch, expired fallback, new signer or authority inferred from a catalogue row.
+- [ ] #11 For every FULL migration export, import and destination reissuance, the wallet core writes the required synthetic-ts10-migration-v1 local-history record with its terminal or explicit pending outcome, the same minimisation and user controls as other wallet history, and the encrypted-export boundary. Failures and partial outcomes are recorded rather than omitted, while credential values, private keys, factors and central identity links never enter history.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -76,4 +78,6 @@ journey_ids: J-12
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement export and import in both wallet cores over the pinned TS10 contract and the DEC-027 representability decision, with the per-item choice, the bounded authenticated parse and forensic cleanup. Prove both non-device-bound branches, all six rejection outcomes and the residue inspection. Issuer reissuance belongs to the following task.
+
+Implement the shared APP-AND and APP-IOS catalogue-admission boundary in the wallet cores before catalogue-dependent UI, payment or predicate flows consume it, with exact signature/digest verification, atomic refresh and the five fail-closed input states. Add the FULL migration history records at the same core boundary so export, import and reissuance outcomes cannot diverge between rendering surfaces.
 <!-- SECTION:PLAN:END -->

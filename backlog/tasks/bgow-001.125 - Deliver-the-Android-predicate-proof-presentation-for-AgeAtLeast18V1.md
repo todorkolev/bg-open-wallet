@@ -4,7 +4,7 @@ title: Deliver the Android predicate-proof presentation for AgeAtLeast18V1
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 22:26'
 labels:
   - feature
   - implementation
@@ -12,6 +12,7 @@ milestone: m-0
 dependencies:
   - BGOW-001.124
   - BGOW-001.93
+  - BGOW-001.113
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -64,4 +65,6 @@ journey_ids: J-24
 
 <!-- SECTION:PLAN:BEGIN -->
 Integrate the Multipaz prover as a local ProofEngine adapter over the age-only mdoc, implement the three negotiation modes and the prover ceilings, and prove the local-only witness handling, the coarse outward errors, the terminal consumption and the storage cleanliness.
+
+Consume the wallet-core catalogue admission accepted in BGOW-001.113 before resolving any proof profile or alternative; proof negotiation never triggers refresh or turns an invalid snapshot into a downgrade.
 <!-- SECTION:PLAN:END -->

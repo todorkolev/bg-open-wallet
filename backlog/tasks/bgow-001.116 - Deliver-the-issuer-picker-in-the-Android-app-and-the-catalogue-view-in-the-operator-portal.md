@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 22:26'
 labels:
   - feature
   - implementation
@@ -16,6 +16,7 @@ dependencies:
   - BGOW-001.139
   - BGOW-001.93
   - BGOW-001.100
+  - BGOW-001.113
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -58,6 +59,8 @@ journey_ids: J-14
 - [ ] #4 A smoke drive covers pick, issue, present to both RPs, delete and catalogue browse and is part of the declared verification
 - [ ] #5 The pinned axe accessibility gate runs over the operator catalogue view in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #6 A human executes picking an issuer, obtaining a demo-membership credential, presenting it to both RPs and deleting it in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #7 Before a membership presentation, the Android wallet retrieves and stores the embedded disclosure policy, evaluates both authorised-RP and specific-root restrictions against the exact RP request and access certificate, shows the result and obtains an explicit allow or deny action. A policy mismatch or denied consent releases no attestation, and each refusal is tested.
+- [ ] #8 Membership issuance, explicit or issuer-triggered reissuance and local deletion each create the required minimised local-history record with the correct outcome and user controls. Local deletion remains distinct from issuer revocation, and no credential value, stable subject or status index enters history.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -71,4 +74,6 @@ journey_ids: J-14
 
 <!-- SECTION:PLAN:BEGIN -->
 Add the picker and the catalogue view over the running issuer, catalogue and RP consumers, show provenance, status and the local-delete semantics honestly, and prove the flow plus the substitution refusal with a smoke drive and the runbook.
+
+Consume the wallet-core catalogue admission from BGOW-001.113, add wallet-side embedded-policy evaluation and explicit allow/deny before release, and write and render the membership issuance, reissuance and deletion history records while preserving the local-delete/status distinction.
 <!-- SECTION:PLAN:END -->

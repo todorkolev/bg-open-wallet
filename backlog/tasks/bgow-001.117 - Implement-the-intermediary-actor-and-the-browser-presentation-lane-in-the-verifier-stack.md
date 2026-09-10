@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 22:26'
 labels:
   - feature
   - implementation
@@ -60,6 +60,7 @@ journey_ids: J-15
 - [ ] #5 Colluding RP and intermediary, origin and audience mix-up, replay, crash, retry and partial failure are each refused or terminated with their typed reason, and replay protection and the final result stay at SVC-VERIFIER within the inherited five-minute session and no-backup boundaries with no issuer or registry phone-home
 - [ ] #6 The pinned axe accessibility gate runs over the browser-lane and intermediary screens the verifier portal adds in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #7 A human executes starting a browser-lane combined presentation at the verifier portal through the named intermediary and reading the bound minimal result and one terminal partial-failure outcome on the screens this task adds in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #8 A residual-linkability probe compares RP, intermediary and verifier stores, caches, logs, browser state and retained history across transactions and fails if any reusable subject, credential, holder-key, status, proof, presentation, session, device or installation correlator crosses actors; the final RP and intermediary identity fields explicitly required in the wallet's minimised local-history record are the only retained actor metadata allowed.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -73,4 +74,6 @@ journey_ids: J-15
 
 <!-- SECTION:PLAN:BEGIN -->
 Add the intermediary actor to the registry and the browser lane to the verifier stack over the pinned Digital Credentials API adapter, implement the combined ordered query with per-item validation, and prove zero persistence at every layer plus the collusion, mix-up, replay, crash and partial-failure negatives. Demonstrate the portal screens this task itself adds as its own human acceptance; the complete wallet-side journey remains additional integration acceptance in the intermediary wallet task.
+
+Add an explicit cross-actor residual-linkability probe with an enumerated prohibited set and distinguish it from the narrowly allowed wallet-history actor metadata.
 <!-- SECTION:PLAN:END -->

@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 22:26'
 labels:
   - feature
   - implementation
@@ -55,6 +55,8 @@ journey_ids: J-09; J-12; J-13; J-14; J-27
 - [ ] #3 The native platform ceiling is retained: no Secure Enclave, VoiceOver, native archive, simulator, device or platform-assurance claim is made and the iOS qualification ledgers and deferrals are unchanged
 - [ ] #4 The pinned axe accessibility gate runs over the iOS web rendering across the newly added lifecycle states in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #5 A human executes the multi-unit, migration, generic membership, recovery, rights and support states and their typed unsupported outcomes in the iOS web rendering in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 Before a membership presentation, the iOS core retrieves and stores the embedded disclosure policy, evaluates both authorised-RP and specific-root restrictions against the exact RP request and access certificate, exposes the result for an explicit allow or deny action, and releases no attestation on policy mismatch or denied consent.
+- [ ] #7 The iOS core records the required minimised local-history entries for migration export, import and reissuance and for membership issuance, reissuance and deletion, including explicit pending and failure outcomes and the declared user controls. The web rendering exercises those records without adding credential values, stable subjects or platform-assurance claims.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -68,4 +70,6 @@ journey_ids: J-09; J-12; J-13; J-14; J-27
 
 <!-- SECTION:PLAN:BEGIN -->
 Extend the iOS core state model and its web rendering to cover the applicable account and credential lifecycle states, including the destination validation outcome and the per-item disposition the wallet cores own, add the typed unsupported outcome wherever a native capability is unavailable, and prove each state and each typed outcome with core tests, the axe gate and a browser smoke drive. The presentation-lane states are delivered by the following task. This adds no native iOS cryptography and no device qualification.
+
+Consume the shared wallet-core catalogue admission, add the iOS embedded-policy allow/deny state and the migration and membership local-history records, and exercise their success, pending, failure and refusal states in the web rendering within the existing native-platform ceiling.
 <!-- SECTION:PLAN:END -->

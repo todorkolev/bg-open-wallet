@@ -4,7 +4,7 @@ title: Create the operator portal behind Keycloak with the audit viewer module
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 22:25'
 labels:
   - feature
   - implementation
@@ -59,6 +59,7 @@ journey_ids: J-22
 - [ ] #5 The delivered APP-OPERATOR component carries its active-component dossier, its kind-specific interface artefact, its threat-model and data-disposition entries and its verification evidence, and the component gate is green with APP-OPERATOR active
 - [ ] #6 The pinned axe accessibility gate runs over the operator portal shell and the audit viewer module in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #7 A human executes logging in as each of the five roles and running one audit query as AUDITOR in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #8 Every FULL operator module verifies fresh phishing-resistant MFA evidence bound to that module's audience and scope before loading data or invoking a backend route. Missing, failed, expired, stale or cross-module-replayed MFA evidence is refused with a typed result, and each refusal is exercised through the portal and backend.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,4 +73,6 @@ journey_ids: J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Build the portal shell with role-scoped module loading over Keycloak and per-module origin, cookie, audience and store isolation, then implement the audit viewer as the first module over the protected read model. Deliver the component dossier and interface artefact, and prove isolation, TTL, purge, AUDITOR write denial and the axe gate.
+
+Consume the realm's fresh phishing-resistant MFA result per isolated module and enforce it at both the portal and backend boundary, including the missing, failed, expired, stale and cross-module-replay negatives.
 <!-- SECTION:PLAN:END -->

@@ -4,7 +4,7 @@ title: Integrate wallet-to-wallet presentation end to end across two emulators
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 22:25'
 labels:
   - feature
   - implementation
@@ -49,6 +49,7 @@ journey_ids: J-11
 - [ ] #2 The drive fails when the peer ReaderAuth is replaced by a foreign one, when the unit status is stale or revoked, when the window is exceeded, when the ledger is rolled back, or when a history entry leaks a value, a peer stable identifier or WIA or KA material
 - [ ] #3 If the pinned BLE mechanism cannot execute between emulators the drive records an honest unavailable result naming the exact missing input and does not report the journey as completed
 - [ ] #4 A human executes the complete wallet-to-wallet journey across two emulators in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #5 The residual-linkability probe for the wallet-to-wallet channel compares both peers' stores, caches, logs and history and fails if a reusable subject, credential, holder-key, WIA, KA, status reference, proof or presentation/session correlator survives across transactions; only the minimum user-visible history fields declared by the local-history contract may remain.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -62,4 +63,6 @@ journey_ids: J-11
 
 <!-- SECTION:PLAN:BEGIN -->
 Assemble the two-emulator drive over the delivered modes, make every negative explicit, and keep the unavailable-transport outcome honest rather than substituting a bridge.
+
+Add the explicit residual-linkability probe to the two-emulator drive and enumerate the prohibited cross-transaction correlators rather than treating value minimisation alone as proof.
 <!-- SECTION:PLAN:END -->

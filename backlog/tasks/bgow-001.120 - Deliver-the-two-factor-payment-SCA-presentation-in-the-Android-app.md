@@ -4,7 +4,7 @@ title: Deliver the two-factor payment SCA presentation in the Android app
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 22:26'
 labels:
   - feature
   - implementation
@@ -13,6 +13,7 @@ milestone: m-0
 dependencies:
   - BGOW-001.140
   - BGOW-001.93
+  - BGOW-001.113
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -68,4 +69,6 @@ journey_ids: J-17
 
 <!-- SECTION:PLAN:BEGIN -->
 Add the wallet-side request verification, the SCA screens over the pinned TS12 rendering and the two independent factor categories with the separate PIN verifier and its five-attempt ten-minute limit, plus the TS12-required local success and failure records. Prove all four transaction types, both signature branches and the six refusal branches with an integration drive and the runbook.
+
+Consume the wallet-core catalogue admission accepted in BGOW-001.113; payment rendering and authorization never trigger a catalogue refresh or bypass a missing, stale or invalid admitted snapshot.
 <!-- SECTION:PLAN:END -->

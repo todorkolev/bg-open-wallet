@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 22:26'
 labels:
   - feature
   - implementation
@@ -20,6 +20,7 @@ dependencies:
   - BGOW-001.92
   - BGOW-001.39
   - BGOW-001.37
+  - BGOW-001.139
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -37,6 +38,7 @@ modified_files:
   - services/validation-service
   - packages/rp-sdk
   - integration/payment-sca
+  - services/status-service
 parent_task_id: BGOW-001
 type: task
 ordinal: 119000
@@ -66,6 +68,7 @@ journey_ids: J-17
 - [ ] #5 Adapter session metadata is bounded at 5 minutes, transient payload and result at 15 minutes and the replay digest at 24 hours, all with no backup; no account or payment history and no factor secret is stored, and a purge inspection after a run proves it
 - [ ] #6 SCA authentication, PSP acknowledgement and payment acceptance or settlement remain three separate idempotent states and none is derived from a successful wallet authentication; no PSD2, financial or platform assurance is claimed
 - [ ] #7 This task delivers no surface of its own; its result becomes human-visible as authorising a synthetic payment from the wallet in the payment SCA wallet task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #8 The verifier and validation-service consume the accepted catalogue and provider projection admission from BGOW-001.139 before payment policy evaluation. SVC-STATUS accepts and distributes the PSP lifecycle only as the original signed internal PSP status input in its separate type, owner, namespace and key; it never re-signs that input as project issuer authority, and missing, stale, unknown, wrong-owner, wrong-type or rollback input blocks use with its typed reason.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -79,4 +82,6 @@ journey_ids: J-17
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the actor and rulebook verifier, the request connector and the result verifier bridge over the pinned TS12 contracts and the separate ASPSP peer, keep the outcome separator between authentication, acknowledgement and settlement, and prove all four schemas, the signature branches, the KB-JWT bindings, the eight non-success cases and the retention bounds.
+
+Build on the verifier and validation admission accepted in BGOW-001.139 and add the status-service distribution of the original-signed PSP lifecycle input, preserving its owner signature and rejecting every freshness, owner, type and rollback mismatch without project re-signing.
 <!-- SECTION:PLAN:END -->

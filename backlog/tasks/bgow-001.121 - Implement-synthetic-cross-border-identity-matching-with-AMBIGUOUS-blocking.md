@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 05:03'
+updated_date: '2026-09-10 22:26'
 labels:
   - feature
   - implementation
@@ -62,6 +62,7 @@ risk_ids: R-20
 - [ ] #4 A wrong-purpose request, a stale result, a replayed or duplicate request and a source outage are each refused with their typed reason, and the remediation broker can only display the refusal and start a new independently authenticated proofing after a separate user action - there is no manual outcome, merge control or best-match shortcut anywhere
 - [ ] #5 Egress goes only to the allowlisted synthetic source under the declared adapter identity, and the negative no-route gate is replaced by contract tests of the enabled path for the FULL profile while the E2E no-route gate stays asserted for an E2E-selected profile
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the blocked issuance a holder sees for an ambiguous persona in the cross-border wallet task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #7 The deterministic country-pair fixture and matcher exercise diacritics and transliteration, multiple names, date and place variations, homonyms and missing fields as separate fixture classes across MATCH, NO_MATCH, AMBIGUOUS and INSUFFICIENT; no class is collapsed into a fuzzy best-match threshold and each expected outcome is asserted.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -75,4 +76,6 @@ risk_ids: R-20
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the router, comparison engine and remediation broker over the generated CTR-032 contracts and the country-pair fixture source, wire SVC-PID as the continuation consumer, and prove all four outcomes, the original-value preservation, the applied profile and transaction binding, both TTLs and the four failure cases.
+
+Enumerate the six required fixture classes in the generated source and matcher tests so the four outcomes are proved across the canonical variation and ambiguity cases.
 <!-- SECTION:PLAN:END -->

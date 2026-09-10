@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 22:26'
 labels:
   - feature
   - implementation
@@ -57,6 +57,7 @@ journey_ids: J-12
 - [ ] #4 A two-emulator smoke drive covers export, both item choices, import and receipt and is part of the declared verification
 - [ ] #5 The pinned axe accessibility gate runs over the self-care migration route and receipt screens in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #6 A human executes export on one emulator and import into a fresh unit on another, exercising both per-item choices in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #7 The Android and self-care migration surfaces render the core-owned local-history records for export, import and reissuance with their pending, success and failure outcomes and the declared user controls, without reconstructing outcomes or exposing credential values; the encrypted-export boundary remains explicit.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -70,4 +71,6 @@ journey_ids: J-12
 
 <!-- SECTION:PLAN:BEGIN -->
 Add the migration screens and the self-care route over the core export and import and the destination reissuance, prove both per-item choices and the four refusal branches in the UI, and keep the route hidden outside the FULL profile.
+
+Render and exercise the core-owned migration history records and controls alongside the per-item dispositions, including pending and failure, without recomputing or enriching their data.
 <!-- SECTION:PLAN:END -->

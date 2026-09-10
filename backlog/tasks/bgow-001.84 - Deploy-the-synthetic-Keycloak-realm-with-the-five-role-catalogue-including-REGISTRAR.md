@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 22:25'
 labels:
   - feature
   - implementation
@@ -57,6 +57,7 @@ journey_ids: J-22
 - [ ] #3 Every module session issued for the operator portal has its own audience and scope and a TTL of at most 15 minutes; a token replayed across module audiences is refused
 - [ ] #4 The pinned axe accessibility gate runs over the Keycloak login and consent pages a demo operator sees in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #5 A human executes logging in as each of the five synthetic roles at the identity host in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 Under the FULL profile, the materialized Keycloak realm requires fresh phishing-resistant MFA before issuing a privileged module session; password-only, missing, failed, expired or stale MFA state is denied with a typed result and each branch is tested. The E2E-selected realm still admits exactly its original four roles, rejects REGISTRAR and preserves its existing authentication behavior.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -70,4 +71,6 @@ journey_ids: J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Turn the Keycloak Compose refusal scaffold into a pinned deployment that loads the existing realm fixture behind the demo edge, extend the closed role catalogue to five with REGISTRAR under the OPS-IAM mapping rules, and prove it with a per-role token smoke drive. Keep every negative IAM property the Run 1 tests assert and add the new REGISTRAR negatives.
+
+Materialize and test the FULL phishing-resistant MFA flow in the realm rather than relying on password-only login, including fresh-state enforcement and the missing, failed, expired and stale refusals. Keep the original four-role E2E realm profile-scoped and byte-compatible in behavior.
 <!-- SECTION:PLAN:END -->

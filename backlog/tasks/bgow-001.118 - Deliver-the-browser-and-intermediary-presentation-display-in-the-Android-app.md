@@ -4,7 +4,7 @@ title: Deliver the browser and intermediary presentation display in the Android 
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-10 22:26'
 labels:
   - feature
   - implementation
@@ -52,6 +52,7 @@ journey_ids: J-15
 - [ ] #2 A downgrade to the direct lane, a mismatch between the shown and the bound requester, an over-requesting actor and a partially failing multi-credential response are each refused with their typed reason
 - [ ] #3 An integration drive covers the positive combined lane and each negative end to end and is part of the declared verification
 - [ ] #4 A human executes one browser-mediated combined presentation through the named intermediary in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #5 The Android wallet writes the required minimised Presentation history record for both successful and failed intermediary flows, including the intermediary flag and the final RP and intermediary identifier, display name and contact fields, with the declared user controls. No disclosed value, raw presentation, reusable proof or hidden cross-actor correlator is retained.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -65,4 +66,6 @@ journey_ids: J-15
 
 <!-- SECTION:PLAN:BEGIN -->
 Add the separate-actor authorization screen over the browser lane, drive the positive combined PID and membership request, and prove the four refusal branches with an integration drive and the runbook.
+
+Write and inspect the intermediary-aware local Presentation history records for positive and refused flows as part of the wallet integration drive.
 <!-- SECTION:PLAN:END -->
