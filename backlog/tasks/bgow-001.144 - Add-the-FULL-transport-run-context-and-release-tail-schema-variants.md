@@ -4,7 +4,7 @@ title: 'Add the FULL transport, run-context and release-tail schema variants'
 status: To Do
 assignee: []
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-10 21:35'
 labels:
   - implementation
 milestone: m-0
@@ -24,6 +24,10 @@ references:
 modified_files:
   - packages/contracts
   - scripts/contracts
+  - >-
+    packages/testkit/onboarding/manifests/foundation-reproducibility-v1.schema.json
+  - packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json
+  - packages/testkit/onboarding/oracle/result/run-result.mjs
 parent_task_id: BGOW-001
 type: task
 ordinal: 144000
@@ -64,4 +68,6 @@ journey_ids: J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Extend the four schema generators over the FULL canon the contract producer admitted, regenerate, and prove each schema still closed with its own negative fixture. Keep every E2E variant byte-identical and prove the emulator input class cannot be written against a physical-hardware row. The locks themselves belong to the transport-lock, emulator-qualification and run-context tasks.
+
+Carry the accepted .129 provenance handoff: regenerated FULL additions are covered by the existing foundation reproducibility manifest and its exact output cardinality. The only testkit changes allocated here are packages/testkit/onboarding/manifests/foundation-reproducibility-v1.schema.json, packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json and the corresponding REPRODUCIBILITY_SHA256 binding in packages/testkit/onboarding/oracle/result/run-result.mjs. Preserve that consumer's validation behavior and all four E2E schema bytes; no canonical input, source-base, profile selection, production assurance or later runtime-lock obligation changes.
 <!-- SECTION:PLAN:END -->
