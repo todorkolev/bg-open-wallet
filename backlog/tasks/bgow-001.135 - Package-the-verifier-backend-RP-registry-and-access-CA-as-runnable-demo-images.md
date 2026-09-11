@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-11 01:52'
+updated_date: '2026-09-11 06:37'
 labels:
   - feature
   - implementation
@@ -55,7 +55,7 @@ journey_ids: J-03; J-16
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The verifier backend exposes its request, response and result contracts as a running service with a health endpoint and a routed host; the RP registry and the access CA run the same way and serve their signed projection, admission and certificate lifecycle routes at their .test names
+- [ ] #1 The verifier backend exposes its request, response and result contracts as a running service with a health endpoint and a routed host; the RP registry and the access CA run the same way and serve their signed projection, admission and certificate lifecycle routes at their .test names. SVC-VERIFIER runs in the verifier-service image with the APP-VERIFIER SPA, SVC-RPREG as a registry-service profile and ADP-RP-ACCESS-CA as an adapter-worker profile; each keeps its own Dockerfile and bounded Compose profile with its own process profile, identity, credentials and egress, and the images follow the BGOW-001.81 AC11 execution-unit rule. Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
 - [ ] #2 The active channel and result-state sets stay exactly the frozen ones and the routes that remain absent stay absent; the no-route oracle is narrowed to the routes that stay absent rather than being deleted, and that narrowing is proved by a negative for each still-absent route
 - [ ] #3 A smoke drive creates one presentation request through the running backend, submits one recorded response and reads the typed result and one admission decision; it is part of the declared verification
 - [ ] #4 This task delivers no surface of its own; its result becomes human-visible as the presentation request and typed result rendered at the verifier host in the verifier portal live task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification

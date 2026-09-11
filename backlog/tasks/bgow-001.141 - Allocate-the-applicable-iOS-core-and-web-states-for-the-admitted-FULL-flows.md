@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-10 23:44'
+updated_date: '2026-09-11 06:37'
 labels:
   - feature
   - implementation
@@ -57,7 +57,7 @@ journey_ids: J-09; J-12; J-13; J-14; J-27
 - [ ] #4 The pinned axe accessibility gate runs over the iOS web rendering across the newly added lifecycle states in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #5 A human executes the multi-unit, migration, generic membership, recovery, rights and support states and their typed unsupported outcomes in the iOS web rendering in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #6 Before a membership presentation, the iOS core retrieves and stores the embedded disclosure policy, evaluates both authorised-RP and specific-root restrictions against the exact RP request and access certificate, exposes the result for an explicit allow or deny action, and releases no attestation on policy mismatch or denied consent.
-- [ ] #7 The iOS core records the required minimised local-history entries for migration export, import and reissuance and for membership issuance, reissuance and deletion, including explicit pending and failure outcomes and the declared user controls. The web rendering exercises those records without adding credential values, stable subjects or platform-assurance claims.
+- [ ] #7 The iOS core records the required minimised local-history entries for migration export, import and reissuance and for membership issuance, reissuance and deletion, including explicit pending and failure outcomes and the declared user controls. The web rendering exercises those records without adding credential values, stable subjects or platform-assurance claims. Each record carries the common envelope transactionIdentifier, time, transactionType and transactionResult. Issuance and reissuance are CredentialIssuance and CredentialReissuance with the full canonical minimum (provider identifiers, type, name and contact, requested and issued counts and credential types, the user-triggered flag, the registrar URL and the non-completion reason), deletion is CredentialDeletion with the credential type and the issuer identifier and name, and migration export and import use the pinned synthetic-ts10-migration-v1 types, otherwise OtherTransaction with only approved fields; inspection proves the full set.
 - [ ] #8 The iOS core and web rendering execute the complete membership Credential Offer lifecycle as separate states: immediate issuance, deferred completion within 15 minutes, a batch of two credentials over two fresh holder keys with one credential used per membership RP, explicit user-triggered reissuance and issuer-triggered reissuance. Deferred state is encrypted with no backup, binds the response-key lifecycle, decrypts only after authenticated completion and zeroizes keys and plaintext at every terminal outcome; no native-platform success or plaintext/immediate downgrade is fabricated. Cross-platform fixtures and the human runbook plus smoke drive exercise every branch.
 <!-- AC:END -->
 

@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-11 01:52'
+updated_date: '2026-09-11 06:37'
 labels:
   - implementation
 milestone: m-0
@@ -57,7 +57,7 @@ journey_ids: J-14; J-18
 - [ ] #2 No peer routes to the Commission, a real provider or an authoritative national registry, egress stays deny-by-default to its own endpoint, and every response is labelled SYNTHETIC TEST / NOT CERTIFIED; an attempt to configure a non-.test endpoint is refused
 - [ ] #3 The pinned TS2 schema wire values and the pinned catalogue snapshot bytes are served from the release-bound catalogue fixture rather than fetched from a live URL, and a schema or snapshot resolved by live fetch is refused
 - [ ] #4 These peers confer no authority on the components that read them: a catalogue fixture entry cannot become registration, qualification or certification authority, and a test proves it
-- [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the provider registration and generic attestation flows these peers serve in the Tier B demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the provider registration flow these peers serve in the Tier A demo scenario task (BGOW-001.107) and the generic attestation flow they serve in the Tier B demo scenario task (BGOW-001.127), where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #6 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
 <!-- AC:END -->
 

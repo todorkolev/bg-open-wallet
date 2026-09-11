@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-11 06:37'
 labels:
   - feature
   - implementation
@@ -58,6 +58,7 @@ journey_ids: J-12
 - [ ] #3 SVC-PID admits the common catalogue as a verified, use-independent policy input for the rulebook, schema and issuer pins it applies to imported and freshly issued items: the release signature and the exact embedded digest are verified before parsing, a missing, expired, unknown, conflicting or rolled-back snapshot blocks the affected decision fail-closed, no presentation-time source fetch or expired-cache fallback exists, and a catalogue entry confers no issuance authority. Each outcome has its own test
 - [ ] #4 Parent PID reissuance, atomic pair activation and Proof-of-Age grant and batch semantics are unchanged and their tests still pass unmodified
 - [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the reissued credentials appearing in the destination wallet after import in the migration UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #6 Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
 <!-- AC:END -->
 
 ## Definition of Done

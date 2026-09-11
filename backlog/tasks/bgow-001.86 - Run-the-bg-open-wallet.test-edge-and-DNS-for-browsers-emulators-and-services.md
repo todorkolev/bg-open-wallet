@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 04:34'
+updated_date: '2026-09-11 06:36'
 labels:
   - implementation
 milestone: m-0
@@ -52,7 +52,7 @@ journey_ids: J-22
 <!-- AC:BEGIN -->
 - [ ] #1 CoreDNS serves the run zone with addresses that route to the composition rather than the documentation address, and the nginx edge terminates TLS 1.3 with the synthetic root, proxies every declared host of the exact host allowlist and returns a typed NOT_DEPLOYED response for a declared host whose service is not yet packaged, distinguishable from a routing or TLS failure
 - [ ] #2 Resolver and trust-anchor installation for every applicable FULL client lane - Compose service resolution, backend and CLI read-only CA bundles, host split resolution, a fresh browser profile or NSS store importing the exact root as serverAuth only, and the Android emulator - reuses the accepted BGOW-001.54 lane mechanisms, is scoped to the exact BGOW-001.85 transport root, reaches only the exact in-zone host allowlist and is removed at teardown; a foreign host, another root or surviving state fails.
-- [ ] #3 A smoke drive resolves every declared host, completes a TLS 1.3 handshake and fetches one response per host; it is part of the declared verification and fails on an unresolved name, a handshake failure or an untyped error Per lane the drive also proves the BGOW-001.54 negatives: a mismatched root or edge digest, extra anchor, another root, unknown in-zone name answered other than authoritative NXDOMAIN and any user bypass are each refused at their intended boundary before HTTP. This is the accepted FULL evidence for the client-qualification COMPOSE, HOST_SPLIT_RESOLVER, ANDROID, BROWSER, BACKEND and CLI resolution rows; the E2E ledger stays byte-identical and no pre-.128 run receipt is claimed.
+- [ ] #3 A smoke drive resolves every declared host, completes a TLS 1.3 handshake and fetches one response per host; it is part of the declared verification and fails on an unresolved name, a handshake failure or an untyped error. Per lane the drive also proves the BGOW-001.54 negatives: a mismatched root or edge digest, extra anchor, another root, unknown in-zone name answered other than authoritative NXDOMAIN and any user bypass are each refused at their intended boundary before HTTP. This is the accepted FULL evidence for the client-qualification COMPOSE, HOST_SPLIT_RESOLVER, ANDROID, BROWSER, BACKEND and CLI resolution rows; the E2E ledger stays byte-identical and no pre-.128 run receipt is claimed.
 - [ ] #4 A human executes name resolution and TLS termination for every declared host from a browser and from the emulator in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 

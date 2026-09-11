@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-10 08:06'
+updated_date: '2026-09-11 06:37'
 labels:
   - implementation
 milestone: m-0
@@ -50,6 +50,11 @@ modified_files:
   - apps/selfcare-portal/test/selfcare.unit.test.ts
   - integration/mobile/android-qualification
   - integration/mobile/ios-qualification
+  - go.work
+  - infra/iam/spire-keymanager/go.mod
+  - infra/iam/spire-keymanager/go.sum
+  - infra/iam/keycloak-ops-keys-provider/build.gradle.kts
+  - services/pid-provider/abca-extension/build.gradle.kts
 parent_task_id: BGOW-001
 type: task
 ordinal: 130000
@@ -61,7 +66,7 @@ ordinal: 130000
 Work package: WP-10
 Blocking decisions: none
 
-Outcome: every module and workspace Run 2 adds is registered in the root build with a minimal buildable descriptor and a verified offline dependency closure - the provider registry, catalogue, provider-notification, payment-SCA and identity-matching Gradle projects, the Android wallet and Android verifier application modules, the Kotlin/WebFlux operator-portal backend-for-frontend, and the operator-portal frontend, mailbox-viewer and iOS web-rendering npm workspaces - and every site that froze the singleton workspace set moves with them, so each later component task can declare a verification command that the sealed gate actually executes.
+Outcome: every module and workspace Run 2 adds is registered in the root build with a minimal buildable descriptor and a verified offline dependency closure - the provider registry, catalogue, provider-notification, payment-SCA and identity-matching Gradle projects, the Android wallet and Android verifier application modules, the Kotlin/WebFlux operator-portal backend-for-frontend, the operator-portal frontend, mailbox-viewer and iOS web-rendering npm workspaces, the SPIRE KeyManager Go module in the root Go workspace and the bounded JDK 21 / Kotlin 2.3.10 Keycloak-extension builds for the OPS-KEYS provider and ABCA JARs - and every site that froze the singleton workspace set moves with them, so each later component task can declare a verification command that the sealed gate actually executes.
 Ownership: Producer for the WP-00-owned shared roots, executed under WP-10 because the ledger admits WP-00 only for the G1/G2 gates. The minimal module descriptor is workspace configuration: a Gradle or npm registration is not buildable without it, so this task also owns each new module's own descriptor file and the existing package tests that froze the previous workspace set. It never carries component implementation.
 requirement_ids: SUP-001; GOV-003; GOV-004; OPS-001
 acceptance_ids: ACC-014; ACC-026; ACC-041
@@ -78,6 +83,7 @@ journey_ids: J-14; J-15; J-17; J-18; J-19; J-24
 - [ ] #4 Every dependency the new modules need is in the verified offline closure with an exact version and digest; a coordinate missing from the closure fails the build instead of reaching the network
 - [ ] #5 Every module this task registers has its buildable configuration inside this task's declared paths. The wallet core stays at its existing root; no additional core child project is introduced. Android child manifests contain only the minimal application declaration needed to build the empty modules, with no flow permissions, activities or domain implementation; the actual wallet and verifier shells remain BGOW-001.90 and BGOW-001.94. Adding the configuration regenerates the source-input digests of every qualified mobile root it touches. Any further required configuration path outside the declared scope blocks this task with the exact path named before a write; no registration is left unbuildable for a later task to repair
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the provider-registry, catalogue, operator-portal and Android flows these registrations make buildable in the Tier A demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #7 The SPIRE KeyManager Go module is registered at infra/iam/spire-keymanager in the root go.work with its own go.mod and go.sum, and the bounded JDK 21 / Kotlin 2.3.10 Keycloak-extension build is registered in the root build, separate from the JDK 25 application toolchain line, for the OPS-KEYS provider at infra/iam/keycloak-ops-keys-provider and for the ABCA extension at services/pid-provider/abca-extension. The go-spiffe, java-spiffe and Keycloak 26.6.2 SPI dependency closures are in the verified offline closure with exact versions and digests, and a missing coordinate fails without reaching the network, which is demonstrated. These registrations are buildable empty modules; the plugin and extension implementations remain with BGOW-001.152, BGOW-001.84 and BGOW-001.154.
 <!-- AC:END -->
 
 ## Definition of Done

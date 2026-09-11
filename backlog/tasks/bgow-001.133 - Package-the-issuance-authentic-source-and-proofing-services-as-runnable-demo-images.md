@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-11 02:45'
+updated_date: '2026-09-11 06:37'
 labels:
   - feature
   - implementation
@@ -18,6 +18,8 @@ dependencies:
   - BGOW-001.16
   - BGOW-001.13
   - BGOW-001.12
+  - BGOW-001.152
+  - BGOW-001.154
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -58,7 +60,7 @@ journey_ids: J-02
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the four components has a component-local image definition built from the sealed toolchain, a start command, a health endpoint and a routed host, and serves its declared CTR-002, CTR-003, CTR-004, CTR-026 and CTR-029 routes over HTTPS at its .test name; a compose declaration without a buildable image no longer counts as deployable
+- [ ] #1 Each of the four components keeps its own Dockerfile and bounded Compose profile, runs from its canonical deduplicated execution-unit image built from the sealed toolchain (SVC-PID and SVC-ATTEST as profiles of the one issuer-service image, ADP-REG and ADP-IDPROOF as adapter-worker profiles, each with its own process profile, identity, credentials and egress), has a start command, a health endpoint and a routed host, and serves its declared CTR-002, CTR-003, CTR-004, CTR-026 and CTR-029 routes over HTTPS at its .test name; a compose declaration without a buildable image no longer counts as deployable. Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
 - [ ] #2 A smoke drive calls each service's health endpoint through the edge and exercises, per service, one route this task owns end to end against the running boundary - the authorization and nonce steps of the PID and attestation issuance branches, one authentic-source read and one proofing callback - and is part of the declared verification, failing on an unroutable host, an unhealthy service or an unowned route. It performs no cross-service issuance whose predecessors are not yet packaged: a complete live PID issuance and Proof-of-Age epoch need the trust, status and wallet-provider runtimes and are accepted in the composition task, which lists every required runtime as a dependency
 - [ ] #3 Configuration comes from the composition with synthetic roots, run identifiers and provisioned databases only; no production endpoint, real root or secret is present, and the component profile gate stays green
 - [ ] #4 This task delivers no surface of its own; its result becomes human-visible as PID issuance and Proof-of-Age issuance against these running services in the Android activation and issuance task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification

@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-11 01:52'
+updated_date: '2026-09-11 06:37'
 labels:
   - feature
   - implementation
@@ -16,6 +16,7 @@ dependencies:
   - BGOW-001.07
   - BGOW-001.23
   - BGOW-001.67
+  - BGOW-001.153
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -52,7 +53,7 @@ journey_ids: J-20; J-22
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A running read API answers module-scoped audit and evidence queries with the versioned field allowlist only, returns hop- or transaction-scoped identifiers and no business payload, and has no global-subject query; a query for a payload field, a stable subject identifier or a cross-domain join is refused with a typed reason
+- [ ] #1 A running read API answers module-scoped audit and evidence queries with the versioned field allowlist only, returns hop- or transaction-scoped identifiers and no business payload, and has no global-subject query; a query for a payload field, a stable subject identifier or a cross-domain join is refused with a typed reason. The read API is served by the running BGOW-001.153 evidence-service (CTR-038) and the operations-service audit profile (CTR-037).
 - [ ] #2 The backend, not the caller, enforces AUDITOR read-only access: every write, update and delete is denied for an AUDITOR token and that denial is proved for each mutating route
 - [ ] #3 Retention, access and deletion policy is enforced for each allowed field, and teardown purges the read model; state surviving teardown fails the drive
 - [ ] #4 This task delivers no surface of its own; its result becomes human-visible as the AUDITOR audit-viewer module reading this model in the operator portal shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification

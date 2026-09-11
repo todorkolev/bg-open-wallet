@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 02:45'
+updated_date: '2026-09-11 06:36'
 labels:
   - feature
   - implementation
@@ -17,6 +17,7 @@ dependencies:
   - BGOW-001.42
   - BGOW-001.22
   - BGOW-001.09
+  - BGOW-001.153
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -54,7 +55,7 @@ journey_ids: J-20; J-22
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A human records a finding, assessment and containment decision with a second reviewer's approval, and approves a privileged key action as MAKER then CHECKER; both leave immutable audit entries, and finding, named decision, approval, execution and dispatch remain visibly different states
+- [ ] #1 A human records a finding, assessment and containment decision with a second reviewer's approval, and approves a privileged key action as MAKER then CHECKER; both leave immutable audit entries, and finding, named decision, approval, execution and dispatch remain visibly different states. The approval is decided by the running BGOW-001.153 iam-controller unit, and the key action executes in the running BGOW-001.151 key-broker only after the second distinct principal approves.
 - [ ] #2 One-person approval, same-role approval, an expired break-glass session, a missing authority and a backend timeout are refused or left pending with the typed reason; delivery status is never shown as an authority decision and a UI receipt never resets a deadline
 - [ ] #3 The two modules keep the shell's per-module origin, cookie, audience, store and 15-minute session isolation, and neither shares a case, audit or key object with the audit viewer
 - [ ] #4 The pinned axe accessibility gate runs over the incident reviewer and privileged approval modules in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run

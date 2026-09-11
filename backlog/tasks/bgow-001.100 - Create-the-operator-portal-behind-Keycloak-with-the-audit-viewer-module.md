@@ -4,7 +4,7 @@ title: Create the operator portal behind Keycloak with the audit viewer module
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 22:25'
+updated_date: '2026-09-11 06:36'
 labels:
   - feature
   - implementation
@@ -60,6 +60,7 @@ journey_ids: J-22
 - [ ] #6 The pinned axe accessibility gate runs over the operator portal shell and the audit viewer module in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #7 A human executes logging in as each of the five roles and running one audit query as AUDITOR in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #8 Every FULL operator module verifies fresh phishing-resistant MFA evidence bound to that module's audience and scope before loading data or invoking a backend route. Missing, failed, expired, stale or cross-module-replayed MFA evidence is refused with a typed result, and each refusal is exercised through the portal and backend.
+- [ ] #9 Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
 <!-- AC:END -->
 
 ## Definition of Done

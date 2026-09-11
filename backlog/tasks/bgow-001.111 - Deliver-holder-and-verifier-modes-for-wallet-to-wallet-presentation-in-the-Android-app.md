@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-11 06:37'
 labels:
   - feature
   - implementation
@@ -51,7 +51,7 @@ journey_ids: J-11
 - [ ] #1 Both users explicitly choose the W2W role; the holder sees the peer role, purpose and exact attributes and confirms before disclosure, and the request never exceeds the TS9 PresentationOffer subset rules
 - [ ] #2 The quota ledger is wallet-local, encrypted and timestamp-only with no holder identity: the sliding 5-per-hour, 20-per-day and 50-per-week windows are enforced per verifier unit, quota is reserved atomically before the wire send, a failed or ambiguous delivery consumes the reservation rather than returning it, the ledger survives restart, and loss, rollback or corruption blocks verifier mode until a trustworthy window is restored instead of resetting the quota; each of these six behaviours has its own test
 - [ ] #3 Retention is seven days or teardown, whichever comes first, and the ledger has no backup; a purge test proves both
-- [ ] #4 Each unit records only a TS10 1.2 type-specific local result with attribute identifiers and never values, a peer stable identifier or WIA or KA material; a request above the offer, deny, cancel, an expired session, a replay and received data with intentToRetain=false each have explicit no-retention outcomes
+- [ ] #4 Each unit records only a TS10 1.2 type-specific local result with attribute identifiers and never values, a peer stable identifier or WIA or KA material; a request above the offer, deny, cancel, an expired session, a replay and received data with intentToRetain=false each have explicit no-retention outcomes. The records are W2WPresentationRequest or W2WPresentation with the common envelope transactionIdentifier, time, transactionType and transactionResult and exactly the canonical minimum: the local role (Verifier or Holder), credential types, separate requested and presented claim-identifier lists and the non-completion reason; inspection proves the full set and every prohibited absence.
 - [ ] #5 A human executes one wallet-to-wallet presentation between two emulators, including a refused over-quota attempt in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 

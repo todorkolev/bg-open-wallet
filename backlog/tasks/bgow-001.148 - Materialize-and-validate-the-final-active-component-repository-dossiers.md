@@ -4,16 +4,16 @@ title: Materialize and validate the final active-component repository dossiers
 status: To Do
 assignee: []
 created_date: '2026-09-11 01:53'
-updated_date: '2026-09-11 04:34'
+updated_date: '2026-09-11 06:38'
 labels:
   - implementation
-  - feature
 milestone: m-0
 dependencies:
   - BGOW-001.127
   - BGOW-001.98
   - BGOW-001.144
   - BGOW-001.150
+  - BGOW-001.156
 references:
   - docs/delivery/work-packages.md
   - docs/requirements/cross-cutting.md
@@ -86,6 +86,9 @@ modified_files:
   - packages/testkit/tests
   - scripts/build
   - Makefile
+  - scripts/contracts/ownership_specs.py
+  - scripts/contracts/foundation.py
+  - packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 148000
@@ -94,10 +97,11 @@ ordinal: 148000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Work package: WP-90
+Work package: WP-10
 Blocking decisions: none
 
 Outcome: materialise the final repository dossier for every one of the 35 SYNTHETIC_FULL_V1-active components after all component implementation writers and before final Android qualification, validate the complete set against the selected registry and shared data-inventory contract, and hand exact current data inventories to the topology seal. The four inactive components remain manifest-only and no product behaviour or canonical document is changed.
+Ownership: Producer for the WP-10 root verification files (the scripts/build strict gate, the Makefile wiring and the scripts/contracts ownership allowlist) and for the WP-00 package dossiers, executed under WP-10 because the ledger admits WP-00 only for the G1/G2 gates; the component-root dossiers only document accepted implementations and carry no component behaviour.
 requirement_ids: GOV-003; SUP-001; SEC-001; DAT-001; DAT-003
 acceptance_ids: ACC-014; ACC-026; ACC-035; ACC-041; ACC-058
 contract_ids: CTR-018; CTR-019; CTR-020; CTR-038
@@ -111,9 +115,9 @@ journey_ids: J-22; J-27
 - [ ] #2 Each dossier derives current facts from the implemented component and references the canonical docs/components dossier rather than copying normative text. It records owner and backup owner, source/upstream and licence, runtime/toolchain, dependencies/consumers, verification commands and evidence, threat model including multi-observer/collusion exposure, secrets/keys/trust, and every deployment area named by the canonical checklist: Activation, Identity, Artefact, Network, Compute, State, Keys/secrets, Resilience, Telemetry, Security/privacy and Verification. It contains no unresolved placeholder. Its Artefact entry references the external release manifest by component ID and never embeds a self-referential digest of an artefact later built from RC.
 - [ ] #3 Every component has the kind-specific interface/source artefact required by the component contract, or an explicit none-with-reason only when no network or event interface exists. Every project-owned HTTP service or adapter has reviewed OpenAPI 3.1 whose paths and methods match the real route registration one-to-one and whose models reference the frozen shared schemas rather than copying them. Every declared CTR and dossier link names an exact versioned artefact that exists, and validation rejects a missing, dangling, wrong-kind, empty, route-inconsistent or version-inconsistent reference.
 - [ ] #4 Every active data-inventory.yaml validates against the closed BGOW-001.144 schema and describes the actual final component stores, backups, identifiers/linkability, roles/transfers, retention, deletion verification, legal hold, rights route and teardown surfaces. The set is exactly 35, and an undeclared store, unbounded retention, wrong profile, missing teardown surface or canonical-doc fallback fails.
-- [ ] #5 A --require-complete-active selected-profile component gate in scripts/build is wired into make verify and passes over the real repository roots. It proves missing, empty or placeholder file, missing area, dangling interface, nonexistent contract version, route mismatch, schema-invalid inventory, wrong active/inactive set and any non-COMPONENT.yaml file under an inactive root all fail. It also verifies every dossier and referenced artefact is tracked and regular and that COMPONENT.yaml bytes and activation remain unchanged from the accepted topology handoff.
+- [ ] #5 A --require-complete-active selected-profile component gate in scripts/build is wired into make verify and passes over the real repository roots. It proves missing, empty or placeholder file, missing area, dangling interface, nonexistent contract version, route mismatch, schema-invalid inventory, wrong active/inactive set and any non-COMPONENT.yaml file under an inactive root all fail. It also verifies every dossier and referenced artefact is tracked and regular and that COMPONENT.yaml bytes and activation remain unchanged from the accepted topology handoff. To admit the dossiers, scripts/contracts/foundation.py widens COMPONENT_ROOT_TOP_LEVEL_BASENAMES by exactly the canonical dossier basenames README.md, CHANGELOG.md, LICENSE, NOTICE, SECURITY.md, THREAT_MODEL.md, data-inventory.yaml and VERIFICATION.md, keeping its existing entries, and scripts/contracts/ownership_specs.py gains an exact-path claim naming BGOW-001.148 for every package dossier file. These are the only shared-control edits this task makes, and an unclaimed dossier file still fails.
 - [ ] #6 This candidate changes only dossier files, their kind-specific interface/source artefacts and dossier-local tests/ADR material within the 35 declared roots. It does not change product runtime behaviour, COMPONENT.yaml, canonical docs/baseline, shared control/evidence paths or inactive roots; any implementation mismatch discovered here reopens its owning producer instead of being papered over in a dossier.
-- [ ] #7 The accepted BGOW-001.144 control plan, schemas, predicate specifications, evaluator anchors, vectors and execution/result contract and the BGOW-001.137 final readiness record remain byte-identical in this candidate; the three package dossiers reference their frozen package artefacts without rewriting them. The accepted handoff records the exact 35-root inventory set and data-inventory digests for BGOW-001.128. One automated full-set gate is part of declared verification, and a human reviewer samples at least one app, service, adapter, package and operations dossier against the actual implementation.
+- [ ] #7 The accepted BGOW-001.144 control plan, schemas, predicate specifications, evaluator anchors, vectors and execution/result contract and the BGOW-001.137 final readiness record remain byte-identical in this candidate; the three package dossiers reference their frozen package artefacts without rewriting them. The accepted handoff records the exact 35-root inventory set and data-inventory digests for BGOW-001.128. One automated full-set gate is part of declared verification, and a human reviewer samples at least one app, service, adapter, package and operations dossier against the actual implementation. The foundation reproducibility manifest packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json stays byte-identical except its generator_sha256, which changes only because foundation.py is part of the generator hash and the AC5 widening changed it.
 - [ ] #8 This task delivers no product surface of its own; its result becomes human-visible in the final integrated demo and release verification. A human runs the strict dossier gate and inspects at least one app, service, adapter, package and operations dossier against the actual implementation, and the reviewer confirms the result. One automated smoke drive runs the complete 35-active/4-inactive dossier gate and is part of the declared verification.
 <!-- AC:END -->
 

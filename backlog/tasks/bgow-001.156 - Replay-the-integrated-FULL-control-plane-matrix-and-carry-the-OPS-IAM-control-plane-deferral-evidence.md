@@ -1,0 +1,72 @@
+---
+id: BGOW-001.156
+title: >-
+  Replay the integrated FULL control-plane matrix and carry the OPS-IAM
+  control-plane deferral evidence
+status: To Do
+assignee: []
+created_date: '2026-09-11 06:36'
+updated_date: '2026-09-11 06:36'
+labels:
+  - feature
+  - implementation
+  - integration
+  - security
+milestone: m-0
+dependencies:
+  - BGOW-001.127
+  - BGOW-001.150
+  - BGOW-001.153
+references:
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/components/ops-iam.md
+  - docs/components/ops-keys.md
+  - docs/components/ops-platform.md
+  - docs/requirements/services.md
+  - docs/requirements/cross-cutting.md
+  - docs/delivery/work-packages.md
+  - baseline/test-profiles/synthetic-full-v1.yaml
+  - docs/governance/decisions/DEC-030.md
+modified_files:
+  - integration/control-plane/synthetic-control-plane
+parent_task_id: BGOW-001
+type: task
+ordinal: 147500
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-90
+Blocking decisions: none
+
+Outcome: the inherited parent component-runtime and integrated-runtime key and control-plane obligations are replayed against the running FULL composition, and the 299 OPS-IAM deferred rows of the control-plane categories settle through one verbatim, non-circularly validated carrier record per category.
+Carried OPS-IAM deferral categories, quoted verbatim from the materialized artefact_needed values: "OPS-KEYS broker/provider PKCS#11 component-test report"; "real SPIRE registration, SVID, upstream-CA, and OPS-KEYS component-test report"; "real broker/provider/edge/SPIRE component-test report"; "OPS-KEYS inventory and key-custody component-test report"; "integrated startup/failure/partition/teardown trace"; "provider key-custody and randomness component-test report"; "integrated control-plane resilience, audit, and separation evidence"; "composed privileged-operation audit/evidence and integration trace"; "Keycloak-backed integrated control-plane authorization trace"; "real SPIRE SVID and OPS-KEYS component-test report"; "provider key-custody and secret-delivery component-test report"; "real SPIRE SVID, upstream-CA, registration, and OPS-KEYS component-test report"; "rendered integrated edge route and failure trace"; "OPS-KEYS inventory and SPIRE component-test report"; "real OPS-KEYS OpenBao and edge secret-mount custody component-test report"; "composed control-plane profile and authorization trace".
+requirement_ids: SRV-030; GOV-002; OPS-001; SEC-001
+acceptance_ids: ACC-013; ACC-033; ACC-041; ACC-058
+contract_ids: CTR-035; CTR-036; CTR-037; CTR-038
+component_ids: OPS-IAM; OPS-KEYS; OPS-EVIDENCE; OPS-OBS; OPS-PLATFORM
+journey_ids: J-22
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Against the running FULL composition the task replays the inherited BGOW-001.22 component-runtime obligation (real provider, broker, bootstrap, edge and partition tests) and the BGOW-001.09 integrated-runtime obligation (the complete startup, exact direct-PKCS11 allowlist, partition, fallback and teardown matrix) from baseline/test-profiles/onboarding-synthetic-v1.yaml, together with SPIRE registration and SVID issuance, Keycloak-backed iam-controller authorization, the privileged-operation audit/evidence composition and the edge SPIFFE route and failure traces.
+- [ ] #2 For exactly the 299 rows BGOW-001.150 assigns to this task, across the 16 categories quoted verbatim in the description, the worker hands the manager one BGOW-001.150 carrier record per category - the single line IAM deferral settlement: urn:sha256:<hex> <single-line RFC 8785 JCS> with the bgow.iam-deferral-settlement.v1 members - whose evidence entries name this replay's in-tree tests, content-addressed reports or accepted control results.
+- [ ] #3 Before acceptance the task evaluates its exact carrier lines with the accepted BGOW-001.150 simulated-Done validator, with this task's status and Reviewed candidate substituted in memory and no file written, and the evaluation passes. The manager records the lines verbatim in the append-only Done Final Summary, and the first real gate after the Done commit re-evaluates the same bytes.
+- [ ] #4 No row is relabelled as a limitation: a row the running composition cannot honestly produce blocks this task with the exact row named. All prior test names and oracles are retained, and the count of test names is not lower than at the base; a deleted or weakened test is a lost regression.
+- [ ] #5 A human executes the integrated control-plane replay and traces one carrier record per category back to its evidence in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Replay the parent component-runtime and integrated-runtime key and control-plane matrices against the running FULL composition with the real broker, SPIRE, Keycloak, iam-controller, evidence and operations units, collect content-addressed results per deferred-condition category, and hand one carrier record per category for the exact 299 rows. Self-validate with the accepted BGOW-001.150 simulated-Done validator before acceptance, and block rather than relabel any unproducible row.
+<!-- SECTION:PLAN:END -->

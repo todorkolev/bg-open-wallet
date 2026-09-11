@@ -4,7 +4,7 @@ title: Aggregate and sign the accepted implementation evidence index
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-11 04:35'
+updated_date: '2026-09-11 06:36'
 labels:
   - feature
   - controlled-change
@@ -86,10 +86,11 @@ Use the accepted BGOW-001.144 FULL plan as the sole row set and join exactly one
 <!-- SECTION:NOTES:BEGIN -->
 Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.
 
-Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.
+### Historical Run 1 SYNTHETIC_E2E_V1 analysis — superseded, not current acceptance
 
-Planning state (Run 2). Re-planned under DEC-030 after the SYNTHETIC_FULL_V1 canon batch; the Run 1 blocked-state analysis below is historical and its missing producers are addressed by the Run 2 tasks this task depends on.
+The block below is the Run 1 blocked-state analysis of this task, kept verbatim as history. Its BGOW-001.50 run-context, physical-device qualification and external-lock prerequisites are superseded for SYNTHETIC_FULL_V1 by DEC-030, BGOW-001.128 and BGOW-001.142; it is not current acceptance.
 
+```text
 Status: Blocked. Not attempted; blocked on inputs that cannot exist in this
 sealed offline environment, verified rather than assumed.
 
@@ -122,6 +123,7 @@ be fabrication, so the honest state is Blocked.
 Missing producers, exactly: the accepted BGOW-001.50 run context lock; a CURRENT
 evidence-dsse-signer key version; a CURRENT release-provenance-signer key version;
 an accepted BGOW-001.45 candidate-cut record and trusted-time proof.
+```
 
 P16 F7 consumer handoff: BGOW-001.129 produces the separate FULL instances and in-scope selection validators. This manager-owned three-file aggregation only consumes accepted exact digests and lineage; it cannot repair or manufacture upstream contract/control evidence. Existing scopes, run timing and signing constraints are unchanged.
 

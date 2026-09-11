@@ -4,7 +4,7 @@ title: Implement the catalogue-driven synthetic generic attestation issuer
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-11 06:37'
 labels:
   - feature
   - implementation
@@ -59,6 +59,7 @@ journey_ids: J-14
 - [ ] #6 Generic status is a separate type-separated two-bit VALID, INVALID and SUSPENDED lifecycle with random indices, its own signer and namespace and the inherited scheduled use-independent refresh; stale or unknown status blocks use, and local deletion in the wallet is not issuer revocation
 - [ ] #7 The catalogue-driven policy and the embedded disclosure policy intersect fail-closed and a conflict never yields more data; the narrow Proof-of-Age path, its grant, pool and thirty-item batch semantics are untouched and their tests pass unchanged
 - [ ] #8 This task delivers no surface of its own; its result becomes human-visible as obtaining a demo-membership credential through the issuer picker in the generic attestation UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #9 Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
 <!-- AC:END -->
 
 ## Definition of Done

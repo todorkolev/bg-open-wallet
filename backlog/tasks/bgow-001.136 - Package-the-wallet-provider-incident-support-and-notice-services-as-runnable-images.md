@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-11 02:45'
+updated_date: '2026-09-11 06:37'
 labels:
   - feature
   - implementation
@@ -19,6 +19,8 @@ dependencies:
   - BGOW-001.41
   - BGOW-001.42
   - BGOW-001.43
+  - BGOW-001.153
+  - BGOW-001.155
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -59,7 +61,7 @@ journey_ids: J-07; J-13; J-20; J-21
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the four components has a component-local image definition, an entry point, a health endpoint and a routed host, and serves its declared CTR-001, CTR-015, CTR-016, CTR-022, CTR-024 and CTR-034 routes at its .test name
+- [ ] #1 Each of the four components keeps its own Dockerfile and bounded Compose profile, runs from its canonical deduplicated execution-unit image (SVC-WP in the wallet-provider image, SVC-INCIDENT as a profile in the BGOW-001.153 operations-service image, and ADP-SUPPORT and ADP-INCIDENT-NOTIF as adapter-worker profiles, each with its own process profile, identity, credentials and egress), has an entry point, a health endpoint and a routed host, and serves its declared CTR-001, CTR-015, CTR-016, CTR-022, CTR-024 and CTR-034 routes at its .test name. Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
 - [ ] #2 The wallet-provider CTR-015 sender delivers the complete generated envelope - run identifier, destination, one-time reference, expiry, binding digest, attempt number and message identifier - to the running mailbox with a one-time OS-CSPRNG 256-bit challenge; the deterministic truncated-digest reference is removed and a test proves the sender is refused when the challenge is not fresh, not 256-bit or not run-bound
 - [ ] #3 The user notice, provider notice and incident namespaces stay distinct with their own receipts, and a delivery receipt never changes business authority; a test proves a viewer read is not delivery authority and not user comprehension
 - [ ] #4 A smoke drive produces one revocation notice end to end into the mailbox against the already packaged trust and status runtimes - the unit status transitions in the running status service and the signed projection refreshes before the notice counts as terminal - and one incident notice into its own sink; it is part of the declared verification and fails when the status cascade did not complete, rather than reporting the delivered notice alone as the terminal result

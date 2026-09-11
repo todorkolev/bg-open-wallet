@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-11 04:34'
+updated_date: '2026-09-11 06:36'
 labels:
   - feature
   - implementation
@@ -17,6 +17,7 @@ dependencies:
   - BGOW-001.06
   - BGOW-001.56
   - BGOW-001.09
+  - BGOW-001.152
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -52,12 +53,13 @@ journey_ids: J-22
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Keycloak 26.6.2 is pinned by image digest, starts from the composition with the realm fixture loaded and is reachable at its demo host through the edge; a smoke drive obtains a token for each of the five roles through the deployed realm and is part of the declared verification The SPIRE and Apache Guacamole references in infra/iam/compose.yaml are also pinned by exact image digests resolved into the offline closure before FULL starts them, or the selected composition refuses the service with a typed missing-pin reason; no floating, placeholder or zero digest reaches FULL. This accepted evidence resolves the FULL KEYCLOAK_IMAGE_PULL_RUN, SPIRE_IMAGE_PULL_RUN and GUACAMOLE_IMAGE_PULL_RUN release-disposition rows, but no Guacamole pin or bare marker resolves any infra/iam unresolved row; that ledger and infra/iam/qualification stay unchanged.
+- [ ] #1 Keycloak 26.6.2 is pinned by image digest and runs from the composition as a derived workforce image that carries the OPS-KEYS provider JAR of AC7, loads the realm fixture, is reachable at its demo host through the edge and signs realm tokens only through the running BGOW-001.151 broker with the workforce-realm-signer key, with no database, JKS or file-held signing key; a smoke drive obtains a token for each of the five roles through the deployed realm and is part of the declared verification. The Apache Guacamole reference in infra/iam/compose.yaml is pinned by exact image digest and pulled into the offline closure with a pull receipt that binds the registry manifest, config and layer digests; a refusal, floating, placeholder or zero digest is not admitted. This accepted evidence resolves the FULL KEYCLOAK_IMAGE_PULL_RUN and GUACAMOLE_IMAGE_PULL_RUN release-disposition rows; SPIRE_IMAGE_PULL_RUN belongs to BGOW-001.152, which pins, pulls and runs SPIRE. No Guacamole pin, receipt or marker resolves any infra/iam unresolved row; that ledger and infra/iam/qualification stay unchanged.
 - [ ] #2 The realm, condition catalogue, Kotlin role model and IAM tests admit exactly the five roles; REGISTRAR grants registrar scope only, maps to exactly one approval side, and cannot approve or execute a lifecycle mutation on its own. Dual-side mapping, same-person approval, cross-module audience, role or key reuse and any superadmin role fail closed, each with its own test
 - [ ] #3 Every module session issued for the operator portal has its own audience and scope and a TTL of at most 15 minutes; a token replayed across module audiences is refused
 - [ ] #4 The pinned axe accessibility gate runs over the Keycloak login and consent pages a demo operator sees in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #5 A human executes logging in as each of the five synthetic roles at the identity host in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #6 Under the FULL profile, the materialized Keycloak realm requires fresh phishing-resistant MFA before issuing a privileged module session; password-only, missing, failed, expired or stale MFA state is denied with a typed result and each branch is tested. The E2E-selected realm still admits exactly its original four roles, rejects REGISTRAR and preserves its existing authentication behavior.
+- [ ] #7 The extension-keycloak-ops-keys-provider KeyProvider/SignatureProvider JAR (release artifact extension-keycloak-ops-keys-provider-jar) is built by the bounded JDK 21 / Kotlin 2.3.10 extension build with source, SBOM and provenance inputs. It keeps only the public JWKS and a bounded result cache and does no batching; a broker outage drops issuance readiness while pinned-cache verification continues, old and new JWKS overlap on rotation, and the no-export, outage, overlap and rollback negatives are each tested.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -73,4 +75,6 @@ journey_ids: J-22
 Turn the Keycloak Compose refusal scaffold into a pinned deployment that loads the existing realm fixture behind the demo edge, extend the closed role catalogue to five with REGISTRAR under the OPS-IAM mapping rules, and prove it with a per-role token smoke drive. Keep every negative IAM property the Run 1 tests assert and add the new REGISTRAR negatives.
 
 Materialize and test the FULL phishing-resistant MFA flow in the realm rather than relying on password-only login, including fresh-state enforcement and the missing, failed, expired and stale refusals. Keep the original four-role E2E realm profile-scoped and byte-compatible in behavior.
+
+Build the OPS-KEYS Keycloak provider extension in the bounded extension build and derive the workforce Keycloak image from it, so realm tokens are signed only through the running BGOW-001.151 broker. Pin and pull Apache Guacamole with a complete pull receipt; SPIRE is pinned, pulled and run by BGOW-001.152, and no refusal branch substitutes for a pull.
 <!-- SECTION:PLAN:END -->

@@ -4,7 +4,7 @@ title: Add the WebAuthn enrollment path to the self-care portal for demo identit
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 02:45'
+updated_date: '2026-09-11 06:36'
 labels:
   - feature
   - implementation
@@ -55,6 +55,7 @@ journey_ids: J-07; J-21; J-27
 - [ ] #5 The pinned axe accessibility gate runs over the self-care enrollment and post-enrollment screens in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #6 A human executes enrolling a WebAuthn credential for a synthetic account, authenticating with the credential, completing one governed lifecycle action and reading the admitted lifecycle notice that action produces in the mailbox in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #7 For exactly these selected FULL controls - SRV-033-C01, SRV-033-C03 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.89/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #8 APP-SELFCARE runs as the selfcare-service execution unit (release artifact oci-selfcare-service) with the bundled SPA and BFF, keeping its own Dockerfile and bounded Compose profile; its host is routed by BGOW-001.87.
 <!-- AC:END -->
 
 ## Definition of Done

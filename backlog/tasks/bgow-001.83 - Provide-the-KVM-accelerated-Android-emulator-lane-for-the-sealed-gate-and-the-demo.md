@@ -4,7 +4,7 @@ title: Run the KVM Android emulator lane and admit it as a qualification input c
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-11 06:36'
 labels:
   - implementation
 milestone: m-0
@@ -49,6 +49,7 @@ journey_ids: J-01; J-04; J-10
 - [ ] #2 The qualification harness accepts the DEC-030 emulator input class as a named input class with assurance_claim NONE, keeps the physical-device input class and its rows distinct, and still refuses to record a physical-hardware row from an emulator result; that refusal is demonstrated
 - [ ] #3 Run-scoped resolver and trust-anchor installation reaches the emulator and is removed at teardown; state surviving teardown fails the drive
 - [ ] #4 This task delivers no surface of its own; its result becomes human-visible as the Android wallet activation flow executed on this emulator in the Android wallet application shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #5 With two emulator instances running, the lane probes the emulated Bluetooth stack on the pinned system image - BLE advertise, scan and GATT connect between the two instances - and records the capability with the exact emulator and system-image digests. An unavailable capability is recorded as the exact named blocker for BGOW-001.95 and BGOW-001.112, and no substitute transport is ever enabled.
 <!-- AC:END -->
 
 ## Definition of Done

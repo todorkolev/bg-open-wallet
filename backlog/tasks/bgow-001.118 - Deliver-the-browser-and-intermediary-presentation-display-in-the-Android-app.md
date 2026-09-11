@@ -4,7 +4,7 @@ title: Deliver the browser and intermediary presentation display in the Android 
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 02:45'
+updated_date: '2026-09-11 06:37'
 labels:
   - feature
   - implementation
@@ -52,7 +52,7 @@ journey_ids: J-15
 - [ ] #2 A downgrade to the direct lane, a mismatch between the shown and the bound requester, an over-requesting actor and a partially failing multi-credential response are each refused with their typed reason
 - [ ] #3 An integration drive covers the positive combined lane and each negative end to end and is part of the declared verification
 - [ ] #4 A human executes one browser-mediated combined presentation through the named intermediary in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
-- [ ] #5 The Android wallet writes the required minimised Presentation history record for both successful and failed intermediary flows, including the intermediary flag and the final RP and intermediary identifier, display name and contact fields, with the declared user controls. No disclosed value, raw presentation, reusable proof or hidden cross-actor correlator is retained.
+- [ ] #5 The Android wallet writes the required minimised Presentation history record for both successful and failed intermediary flows, including the intermediary flag and the final RP and intermediary identifier, display name and contact fields, with the declared user controls. No disclosed value, raw presentation, reusable proof or hidden cross-actor correlator is retained. The record carries the common envelope transactionIdentifier, time, transactionType and transactionResult and the full canonical Presentation minimum, not only the intermediary fields: RP identifiers, type, name and contact/country; the intermediary flag and, when present, the intermediary identifier, name and contact; the registrar URL; intended purposes and privacy-policy references; the supervising DPA name, country and contact; credential types; separate requested and presented claim-identifier lists; and the non-completion reason.
 - [ ] #6 For exactly these selected FULL controls - WAL-029-C02, WAL-029-C03, WAL-030-C02, WAL-030-C03, WAL-030-C04 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.118/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 

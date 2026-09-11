@@ -1,0 +1,77 @@
+---
+id: BGOW-001.153
+title: >-
+  Run the iam-controller, evidence-service and operations-service execution
+  units
+status: To Do
+assignee: []
+created_date: '2026-09-11 06:36'
+updated_date: '2026-09-11 06:36'
+labels:
+  - feature
+  - implementation
+  - security
+milestone: m-0
+dependencies:
+  - BGOW-001.84
+  - BGOW-001.152
+  - BGOW-001.06
+  - BGOW-001.07
+  - BGOW-001.09
+  - BGOW-001.23
+  - BGOW-001.70
+references:
+  - docs/components/ops-iam.md
+  - docs/components/ops-evidence.md
+  - docs/components/ops-obs.md
+  - docs/architecture/implementation-technology-stack.md
+  - docs/delivery/work-packages.md
+  - baseline/test-profiles/synthetic-full-v1.yaml
+  - docs/governance/decisions/DEC-030.md
+modified_files:
+  - infra/iam/src
+  - infra/iam/build.gradle.kts
+  - infra/iam/Dockerfile
+  - infra/iam/compose.yaml
+  - infra/evidence
+  - infra/observability
+parent_task_id: BGOW-001
+type: task
+ordinal: 86200
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-90
+Blocking decisions: none
+
+Outcome: the iam-controller, evidence-service and operations-service execution units run in the demo composition behind Keycloak and SVID mTLS, so privileged approvals, protected evidence and allowlisted audit signals are decided and recorded by running units that sign only through the broker.
+requirement_ids: GOV-002; GOV-003; SRV-012; SRV-013; SRV-030; DAT-001; DAT-003
+acceptance_ids: ACC-013; ACC-033; ACC-042; ACC-058; ACC-065
+contract_ids: CTR-035; CTR-036; CTR-037; CTR-038
+component_ids: OPS-IAM; OPS-EVIDENCE; OPS-OBS
+journey_ids: J-20; J-22
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The iam-controller OCI unit (release artifact oci-iam-controller) runs the accepted separation-of-duties, four-eyes, certification and break-glass governance over PostgreSQL behind the BGOW-001.84 Keycloak and SVID mTLS. An approval authorizes but never bypasses broker purpose, quorum or provider policy (CTR-036).
+- [ ] #2 The evidence-service unit (release artifact oci-evidence-service) runs the accepted synthetic-evidence-v1 runtime and the two protected object classes accepted in BGOW-001.23 and BGOW-001.70 with a PostgreSQL index. It accepts CTR-038 submissions only from SPIFFE-authenticated producers, and its DSSE batches are signed through the broker.
+- [ ] #3 The operations-service unit (release artifact oci-operations-service) runs the audit-ingest, detection-router and obs-lifecycle profiles for the allowlisted CTR-037 signals. It keeps the 30-day operational and 180-day security-audit expiry, the protected audit journal and the DSSE closure into OPS-EVIDENCE, and pins by digest any third-party collector it needs. BGOW-001.136 adds the SVC-INCIDENT profile to this same unit rather than a second image.
+- [ ] #4 A static credential, an unknown SVID, a payload field, a mutation by AUDITOR and a cross-domain join are each refused with a typed reason, each with its own test. Each unit declares its stores and teardown surfaces for the BGOW-001.148 inventory. All prior test names and oracles are retained, and the count of test names is not lower than at the base; a deleted or weakened test is a lost regression.
+- [ ] #5 A human executes one MAKER then CHECKER privileged approval decided by the running iam-controller, following its evidence record in the evidence-service and its audit event in the operations-service, in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Package the accepted IAM governance, evidence runtime and observability profiles as their three canonical execution units, each with its own PostgreSQL store, SVID identity and bounded Compose profile, and route every privileged decision, evidence submission and audit signal through them with the broker as the only signer. Prove every refusal and teardown surface against the running units.
+<!-- SECTION:PLAN:END -->

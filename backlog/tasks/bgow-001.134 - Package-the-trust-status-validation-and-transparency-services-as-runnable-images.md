@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-11 02:45'
+updated_date: '2026-09-11 06:37'
 labels:
   - feature
   - implementation
@@ -18,6 +18,7 @@ dependencies:
   - BGOW-001.20
   - BGOW-001.37
   - BGOW-001.08
+  - BGOW-001.152
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -58,7 +59,7 @@ journey_ids: J-03; J-04; J-16
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each of the five components has a component-local image definition, a start command, a health endpoint and a routed host, and serves its declared CTR-009, CTR-010, CTR-011, CTR-013 and CTR-014 routes over HTTPS at its .test name
+- [ ] #1 Each of the five components keeps its own Dockerfile and bounded Compose profile, runs from its canonical deduplicated execution-unit image (SVC-TRUST and SVC-VAL in the assurance-service image with the separately minimized validation-worker image, SVC-STATUS as a registry-service profile, and SVC-TLOG and SVC-WIT in the transparency-log and transparency-witness Go images, whose crypto.Signer adapter reaches their own broker domains), each with its own process profile, identity, credentials and egress, has a start command, a health endpoint and a routed host, and serves its declared CTR-009, CTR-010, CTR-011, CTR-013 and CTR-014 routes over HTTPS at its .test name. Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
 - [ ] #2 Trust, status and time projections publish immediate changes and the unchanged heartbeat within their pinned intervals from the running services, consumers refresh use-independently, and a stale or unknown projection fails closed; the no-phone-home property is asserted against the running composition
 - [ ] #3 A smoke drive calls each health endpoint through the edge, reads one signed trust projection, one status list and one typed validation result, and is part of the declared verification
 - [ ] #4 This task delivers no surface of its own; its result becomes human-visible as the typed verifier result and the offline freshness decision these services produce in the verifier portal live task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification

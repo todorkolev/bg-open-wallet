@@ -4,7 +4,7 @@ title: Issue the age-only mdoc and publish the AgeAtLeast18V1 profile registry
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-11 06:37'
 labels:
   - feature
   - implementation
@@ -55,6 +55,7 @@ journey_ids: J-24
 - [ ] #4 The published bytes are exact JCS digest-bound by the existing signed release manifest: there is no new catalogue or profile signer, no independent registry envelope, no mutable unsigned approval and no new OPS-KEYS key role, and a profile whose circuit digest, version or parameter set differs from the registry is refused
 - [ ] #5 The issuer learns neither where nor when a proof is used, and issuer key and cohort metadata is declared as a public input and recorded as an explicit linkability limitation rather than an anonymity claim
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the over-18 presentation that consumes this credential in the ZKP Android prover task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #7 Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
 <!-- AC:END -->
 
 ## Definition of Done
