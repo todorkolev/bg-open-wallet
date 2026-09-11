@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-11 09:55'
 labels:
   - feature
   - implementation
@@ -59,6 +59,7 @@ journey_ids: J-16; J-22
 - [ ] #3 Admission derives the decision from the current service-side projection rather than from portal state, refresh and invalidation stay use-independent, and no holder, session or presentation-triggered registry fetch or joined audit exists
 - [ ] #4 The pinned axe accessibility gate runs over the RP registrar module in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #5 A human executes registering, suspending and reinstating a synthetic RP and observing the refused and admitted presentation in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 Authority ownership: this task is the sole owner of rp-registrar.operator.bg-open-wallet.test on the SYNTHETIC_FULL_V1 exact HTTPS DNS authority list. The operator-portal unit, serving the RP registrar module, declares it in its own bounded Compose profile, BGOW-001.86 routes it from that declaration, and this task's smoke drive resolves each by name, completes TLS 1.3 at the edge and receives a live response from that unit. No other task serves it; a later task adds behaviour only inside that unit.
 <!-- AC:END -->
 
 ## Definition of Done

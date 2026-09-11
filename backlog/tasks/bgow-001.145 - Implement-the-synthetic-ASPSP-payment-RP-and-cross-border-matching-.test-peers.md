@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-11 08:22'
+updated_date: '2026-09-11 09:55'
 labels:
   - implementation
 milestone: m-0
@@ -59,6 +59,7 @@ journey_ids: J-17; J-19
 - [ ] #7 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
 - [ ] #8 Every nongenerated file this task adds under packages/testkit gets an exact-path ownership claim naming BGOW-001.145 in scripts/contracts/ownership_specs.py, and scripts/contracts/test_foundation.py extends its exact expected declared-path set by exactly those claims, keeping every existing test name, within this candidate; python3 -B -m unittest scripts.contracts.test_foundation passes and an unclaimed file fails the foundation drift check.
 - [ ] #9 The ASPSP, payment-RP and matching peers join the demo composition only through the PKG-TESTKIT bounded Compose profile in packages/testkit, which the BGOW-001.86 bring-up starts; this task writes no infra/platform path, and each peer's .test authority comes from the selected profile's exact authority list served by BGOW-001.86.
+- [ ] #10 Authority ownership: this task is the sole owner of aspsp.bg-open-wallet.test, matching.source.bg-open-wallet.test and payment.rp.bg-open-wallet.test on the SYNTHETIC_FULL_V1 exact HTTPS DNS authority list. The PKG-TESTKIT peer unit, serving the ASPSP Attestation Provider, the foreign matching source and the payment-RP identity, declares them in its own bounded Compose profile, BGOW-001.86 routes them from that declaration, and this task's smoke drive resolves each by name, completes TLS 1.3 at the edge and receives a live response from that unit. No other task serves them; a later task adds behaviour only inside that unit.
 <!-- AC:END -->
 
 ## Definition of Done

@@ -4,7 +4,7 @@ title: Deploy the holder/recovery Keycloak realm in the SVC-WP boundary
 status: To Do
 assignee: []
 created_date: '2026-09-11 06:36'
-updated_date: '2026-09-11 08:22'
+updated_date: '2026-09-11 09:55'
 labels:
   - feature
   - implementation
@@ -55,6 +55,7 @@ journey_ids: J-07
 - [ ] #2 The DEC-029 semantics are preserved exactly: the opaque 128-bit account, the WebAuthn RP ID and origin, required user verification and a one-use challenge, a 30-minute lockout after 5 failed assertions within 15 minutes, and no PID or account graph. Every Run 1 self-care and account regression is retained. All prior test names and oracles are retained, and the count of test names is not lower than at the base; a deleted or weakened test is a lost regression.
 - [ ] #3 If DEC-029 exactness cannot hold through the Keycloak boundary, the task stops BLOCKED with evidence instead of changing the account or recovery contract.
 - [ ] #4 A human executes holder sign-in and lost-unit recovery through the holder Keycloak realm with a WebAuthn credential in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #5 The pinned axe accessibility gate runs over the holder/recovery Keycloak sign-in, WebAuthn assertion and lost-unit recovery pages in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 <!-- AC:END -->
 
 ## Definition of Done

@@ -4,7 +4,7 @@ title: Add the provider registrar module and run provider registration end to en
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 23:43'
+updated_date: '2026-09-11 09:55'
 labels:
   - feature
   - implementation
@@ -58,6 +58,7 @@ journey_ids: J-18
 - [ ] #6 The pinned axe accessibility gate runs over the provider registrar module in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #7 A human executes the complete J-18 provider registration, approval, notification, receipt and catalogue projection sequence in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #8 The provider registrar module obtains separate key-signed approvals from the named MAKER and CHECKER over the exact command and digest and submits both unchanged to SVC-PREG. The BFF cannot sign, substitute a principal, reuse a key or replay an approval; each refusal is visible with its typed reason and no provider state advances.
+- [ ] #9 Authority ownership: this task is the sole owner of provider-registrar.operator.bg-open-wallet.test on the SYNTHETIC_FULL_V1 exact HTTPS DNS authority list. The operator-portal unit, serving the provider registrar module, declares it in its own bounded Compose profile, BGOW-001.86 routes it from that declaration, and this task's smoke drive resolves each by name, completes TLS 1.3 at the edge and receives a live response from that unit. No other task serves it; a later task adds behaviour only inside that unit.
 <!-- AC:END -->
 
 ## Definition of Done

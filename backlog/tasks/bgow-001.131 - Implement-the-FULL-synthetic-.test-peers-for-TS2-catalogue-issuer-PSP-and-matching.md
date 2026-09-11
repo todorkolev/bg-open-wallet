@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-11 06:37'
+updated_date: '2026-09-11 09:55'
 labels:
   - implementation
 milestone: m-0
@@ -59,6 +59,7 @@ journey_ids: J-14; J-18
 - [ ] #4 These peers confer no authority on the components that read them: a catalogue fixture entry cannot become registration, qualification or certification authority, and a test proves it
 - [ ] #5 This task delivers no surface of its own; its result becomes human-visible as the provider registration flow these peers serve in the Tier A demo scenario task (BGOW-001.107) and the generic attestation flow they serve in the Tier B demo scenario task (BGOW-001.127), where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #6 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
+- [ ] #7 Authority ownership: this task is the sole owner of ts2.receiver.bg-open-wallet.test, catalogue.fixture.bg-open-wallet.test and membership.issuer.bg-open-wallet.test on the SYNTHETIC_FULL_V1 exact HTTPS DNS authority list. The PKG-TESTKIT peer unit, serving the TS2 receiver, the catalogue fixture source and the generic demo-membership issuer source, declares them in its own bounded Compose profile, BGOW-001.86 routes them from that declaration, and this task's smoke drive resolves each by name, completes TLS 1.3 at the edge and receives a live response from that unit. No other task serves them; a later task adds behaviour only inside that unit.
 <!-- AC:END -->
 
 ## Definition of Done

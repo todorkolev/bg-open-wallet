@@ -4,7 +4,7 @@ title: Create the operator portal behind Keycloak with the audit viewer module
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 06:36'
+updated_date: '2026-09-11 09:55'
 labels:
   - feature
   - implementation
@@ -61,6 +61,7 @@ journey_ids: J-22
 - [ ] #7 A human executes logging in as each of the five roles and running one audit query as AUDITOR in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #8 Every FULL operator module verifies fresh phishing-resistant MFA evidence bound to that module's audience and scope before loading data or invoking a backend route. Missing, failed, expired, stale or cross-module-replayed MFA evidence is refused with a typed result, and each refusal is exercised through the portal and backend.
 - [ ] #9 Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
+- [ ] #10 Authority ownership: this task is the sole owner of audit.operator.bg-open-wallet.test on the SYNTHETIC_FULL_V1 exact HTTPS DNS authority list. The operator-portal unit, serving the shell and the audit viewer module, declares it in its own bounded Compose profile, BGOW-001.86 routes it from that declaration, and this task's smoke drive resolves each by name, completes TLS 1.3 at the edge and receives a live response from that unit. No other task serves it; a later task adds behaviour only inside that unit.
 <!-- AC:END -->
 
 ## Definition of Done

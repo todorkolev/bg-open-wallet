@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 08:21'
+updated_date: '2026-09-11 09:55'
 labels:
   - implementation
 milestone: m-0
@@ -24,6 +24,10 @@ dependencies:
   - BGOW-001.135
   - BGOW-001.136
   - BGOW-001.132
+  - BGOW-001.101
+  - BGOW-001.102
+  - BGOW-001.106
+  - BGOW-001.145
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -60,10 +64,10 @@ journey_ids: J-22
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 One documented command starts the whole composition with the edge, DNS, identity and every packaged service and surface, and one documented command stops it and removes every run-scoped artefact; state surviving teardown fails the drive. This is the BGOW-001.86 bring-up: the units that BGOW-001.89, BGOW-001.153 and the other runtime tasks contribute only as bounded Compose profiles in their own component roots start through it like every other unit.
-- [ ] #2 The all-host smoke drive resolves every host on the exact allowlist, completes a TLS 1.3 handshake and fetches one live response from the owning service; a typed not-deployed response now fails the drive, and so does an unresolved name or a handshake failure. Every live response arrives over an edge-to-upstream SPIFFE mTLS hop authorized to the exact upstream SPIFFE ID, and a plaintext, static-credential or wrong-ID hop fails the drive. During the drive one SPIRE rotation rolls every running workload's SVID and trust bundle live, and a workload given a stale bundle or a failed reload leaves readiness until it recovers.
+- [ ] #2 The all-host smoke drive resolves every host on the selected profile's exact allowlist, completes a TLS 1.3 handshake and fetches one live response from the owning service; a typed not-deployed response now fails the drive, and so does an unresolved name or a handshake failure. Under SYNTHETIC_FULL_V1 the one exception at this task is membership.rp.bg-open-wallet.test, whose owner BGOW-001.139 runs after it: while no unit declares that authority it must return exactly the typed not-deployed response, and once a unit declares it the drive requires its live response like every other host; BGOW-001.127 runs the complete live drive over all 37 authorities. Every live response arrives over an edge-to-upstream SPIFFE mTLS hop authorized to the exact upstream SPIFFE ID, and a plaintext, static-credential or wrong-ID hop fails the drive. During the drive one SPIRE rotation rolls every running workload's SVID and trust bundle live, and a workload given a stale bundle or a failed reload leaves readiness until it recovers.
 - [ ] #3 With every required runtime packaged and running together for the first time, one cross-service drive completes the sequences no single packaging task could complete on its own: a live Wallet Unit activation and PID issuance with atomic pair activation, one Proof-of-Age epoch, and one revocation whose status cascade and CTR-015 notice both complete. Each sequence names the exact set of running services it crossed, and a sequence whose predecessor service was unavailable fails the drive instead of being recorded as an unavailable-but-passing step
 - [ ] #4 Service configuration comes from the composition with synthetic roots, run identifiers and provisioned databases only, egress stays deny-by-default, and the component profile and composition gates stay green. Every sign, MAC, decrypt and key-agreement operation in the drive goes through the running key-broker over SPIFFE mTLS; each running image is inspected, and a PKCS#11 module, private key, JKS or private JWK, static credential or in-process key material fails the drive. The images follow the BGOW-001.81 AC11 execution-unit rule: one image per deduplicated unit, with a distinct process profile, identity, credentials and egress per component. The in-process key-material implementation (at c1cf4ea9, bg.openwallet.infra.keys.TypedKeyBroker) is contained in no running image and reachable from no deployable entry point: a guard added here to the existing make verify path fails if the main sources or compiled main classes of any registered component other than OPS-KEYS reference, construct or reflectively load it, keeps failing for components registered after this task, and within OPS-KEYS relies on the BGOW-001.151 proof that the key-broker entry point cannot reach it. A consumer that still reaches it blocks this task with its exact path named rather than being edited here.
-- [ ] #5 A human executes bringing up the whole composition, reaching every declared host by name from a browser and from the emulator, and observing one live issuance and one live revocation cascade across the running services in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #5 A human executes bringing up the whole composition, reaching every declared host by name from a browser and from the emulator (membership.rp.bg-open-wallet.test showing its typed not-deployed response), and observing one live issuance and one live revocation cascade across the running services in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done

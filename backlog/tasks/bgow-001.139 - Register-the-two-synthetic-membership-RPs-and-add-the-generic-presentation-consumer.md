@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-11 00:24'
+updated_date: '2026-09-11 09:55'
 labels:
   - feature
   - implementation
@@ -65,6 +65,7 @@ journey_ids: J-14; J-16
 - [ ] #9 SVC-VAL validates the current authenticated SVC-PREG provider-status projection as a separate owner-, type-, namespace- and key-bound input before accepting a provider-backed result. Missing, stale, withdrawn, conflicting, wrong-owner, wrong-type or rolled-back status blocks validation and never implies qualification or TS2 delivery.
 - [ ] #10 Each membership RP signs its request object with its own distinct accepted BGOW-001.81 FULL access/JAR leaf. Cross-RP leaf reuse, the E2E verifier-request-signer, the intermediary or payment leaf, wrong purpose and an unpublished chain are refused before presentation processing.
 - [ ] #11 The residual-linkability evidence includes the colluding public edge observer and compares wire metadata across independent transactions: request and response sizes and padding class, timing and retry/failure behaviour, TLS or access-certificate chain, response-encryption key binding and holder-proof binding. A reusable cross-transaction value or stable distinguishable wire pattern outside the canonical minimised history fails the channel; the probe retains no payload or secret.
+- [ ] #12 Authority ownership: this task is the sole owner of membership.rp.bg-open-wallet.test on the SYNTHETIC_FULL_V1 exact HTTPS DNS authority list. The verifier-service unit, serving RP-SYN-DEMO-MEMBERSHIP-A and RP-SYN-DEMO-MEMBERSHIP-B, declares it in its own bounded Compose profile, BGOW-001.86 routes it from that declaration, and this task's smoke drive resolves each by name, completes TLS 1.3 at the edge and receives a live response from that unit. No other task serves it; a later task adds behaviour only inside that unit.
 <!-- AC:END -->
 
 ## Definition of Done

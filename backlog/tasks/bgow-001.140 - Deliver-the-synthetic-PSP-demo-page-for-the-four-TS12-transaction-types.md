@@ -4,7 +4,7 @@ title: Deliver the synthetic PSP demo page for the four TS12 transaction types
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-11 08:22'
+updated_date: '2026-09-11 09:55'
 labels:
   - feature
   - implementation
@@ -25,6 +25,9 @@ modified_files:
   - apps/verifier
   - integration/payment-sca
   - integration/mobile/android-qualification
+  - packages/testkit
+  - scripts/contracts/ownership_specs.py
+  - scripts/contracts/test_foundation.py
 parent_task_id: BGOW-001
 type: task
 ordinal: 140000
@@ -49,9 +52,10 @@ journey_ids: J-17
 <!-- AC:BEGIN -->
 - [ ] #1 The page starts each of the four pinned transaction types with its amount or scope, payee and transaction identifier and shows the exact authorized payload it will bind; a request without dynamic-linking data or outside the TS12 profile is refused before creation
 - [ ] #2 The page shows the wallet authentication result, the PSP acknowledgement and the payment acceptance or settlement as three separate states, and a successful authentication never advances the payment state on its own
-- [ ] #3 Every page is labelled SYNTHETIC TEST / NOT CERTIFIED, no real PSP, ASPSP or payment rail is contacted, and a cancellation and a PSP outage are shown as distinct non-success outcomes. The page is part of the APP-VERIFIER SPA served by the verifier-service execution unit that the BGOW-001.86 bring-up already starts; this task adds no execution unit and writes no infra/platform path.
+- [ ] #3 Every page is labelled SYNTHETIC TEST / NOT CERTIFIED, no real PSP, ASPSP or payment rail is contacted, and a cancellation and a PSP outage are shown as distinct non-success outcomes. The page is served at payment.rp.bg-open-wallet.test by the BGOW-001.145 payment-RP peer, the sole owner of that authority, inside that peer's existing PKG-TESTKIT bounded Compose profile, which the BGOW-001.86 bring-up already starts; this task adds no execution unit or authority and writes no infra/platform path.
 - [ ] #4 The pinned axe accessibility gate runs over the synthetic PSP demo page across its four transaction types and its refusal states in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #5 A human executes starting a synthetic payment and reading the three separate outcome states in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 Every nongenerated file this task adds under packages/testkit gets an exact-path ownership claim naming BGOW-001.140 in scripts/contracts/ownership_specs.py, and scripts/contracts/test_foundation.py extends its exact expected declared-path set by exactly those claims, keeping every existing test name, within this candidate; python3 -B -m unittest scripts.contracts.test_foundation passes and an unclaimed file fails the foundation drift check.
 <!-- AC:END -->
 
 ## Definition of Done
