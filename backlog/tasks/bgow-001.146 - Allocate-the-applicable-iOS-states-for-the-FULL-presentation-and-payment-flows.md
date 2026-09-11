@@ -4,7 +4,7 @@ title: Allocate the applicable iOS states for the FULL presentation and payment 
 status: To Do
 assignee: []
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-10 23:44'
+updated_date: '2026-09-11 01:53'
 labels:
   - feature
   - implementation
@@ -58,6 +58,7 @@ journey_ids: J-15; J-17; J-19; J-24
 - [ ] #7 A human executes the browser, intermediary, payment SCA, blocked cross-border and predicate-proof states and their typed unsupported outcomes in the iOS web rendering in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #8 The iOS core writes and the web rendering exercises the required minimised Presentation history record for successful and failed intermediary flows, including the intermediary flag and the final RP and intermediary identifier, display name and contact fields. No disclosed value, raw presentation, reusable proof or hidden cross-actor correlator is retained.
 - [ ] #9 Every successful, refused, failed, cancelled or unsupported AgeAtLeast18V1 presentation state creates the required minimised local Presentation history record with its outcome and user controls. The iOS core/web rendering retains no birth value, witness, credential identifier, holder key, status index, proof bytes or reusable digest and makes no native-proof success claim.
+- [ ] #10 For exactly these selected FULL controls - WAL-017-C02 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.146/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -75,4 +76,6 @@ Extend the iOS core state model and its web rendering to cover the presentation 
 Add and inspect the intermediary-aware local Presentation history records for positive and refused iOS states while preserving the existing TS12 history and native-platform ceiling.
 
 Add and inspect the predicate Presentation history records for all iOS web outcomes while preserving the typed unsupported result and the native-platform ceiling.
+
+Execute the accepted BGOW-001.144 FULL controls for WAL-017-C02 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->

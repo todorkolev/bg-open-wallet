@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-10 23:44'
+updated_date: '2026-09-11 01:52'
 labels:
   - feature
   - implementation
@@ -56,7 +56,6 @@ journey_ids: J-20; J-22
 - [ ] #2 The backend, not the caller, enforces AUDITOR read-only access: every write, update and delete is denied for an AUDITOR token and that denial is proved for each mutating route
 - [ ] #3 Retention, access and deletion policy is enforced for each allowed field, and teardown purges the read model; state surviving teardown fails the drive
 - [ ] #4 This task delivers no surface of its own; its result becomes human-visible as the AUDITOR audit-viewer module reading this model in the operator portal shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
-- [ ] #5 For exactly these selected FULL controls - DAT-003-C01, DAT-003-C02, DAT-003-C03, DAT-003-C04, DAT-003-C05, SRV-012-C01, SRV-012-C02, SRV-012-C03, SRV-012-C04 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.132/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -70,6 +69,4 @@ journey_ids: J-20; J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Give the observability and evidence components the queryable protected read model their CTR-037 and CTR-038 rows describe, with backend-side field allowlisting, redaction, AUDITOR write denial and no cross-domain join. Prove each denial and the teardown purge; the viewer module belongs to the operator portal task.
-
-Execute and retain the BGOW-001.144 FULL control evidence for DAT-003-C01, DAT-003-C02, DAT-003-C03, DAT-003-C04, DAT-003-C05, SRV-012-C01, SRV-012-C02, SRV-012-C03, SRV-012-C04 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->

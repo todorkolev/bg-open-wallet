@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 23:43'
+updated_date: '2026-09-11 01:51'
 labels:
   - feature
   - implementation
@@ -62,7 +62,7 @@ journey_ids: J-14
 - [ ] #7 Before a membership presentation, the Android wallet retrieves and stores the embedded disclosure policy, evaluates both authorised-RP and specific-root restrictions against the exact RP request and access certificate, shows the result and obtains an explicit allow or deny action. A policy mismatch or denied consent releases no attestation, and each refusal is tested.
 - [ ] #8 Membership issuance, explicit or issuer-triggered reissuance and local deletion each create the required minimised local-history record with the correct outcome and user controls. Local deletion remains distinct from issuer revocation, and no credential value, stable subject or status index enters history.
 - [ ] #9 The Android wallet executes the complete membership Credential Offer lifecycle as distinct branches: immediate issuance, deferred completion within 15 minutes, a batch of two credentials over two fresh holder keys with one credential used per membership RP, explicit user-triggered reissuance and issuer-triggered reissuance. Deferred state is encrypted, has no backup, binds the response-key lifecycle, decrypts only after authenticated completion and zeroizes keys and plaintext at terminal success, refusal, expiry or cancellation; it never downgrades to plaintext or immediate issuance. Cross-platform fixtures and the human runbook plus smoke drive exercise every branch.
-- [ ] #10 For exactly these selected FULL controls - WAL-034-C02, WAL-034-C03, WAL-034-C04 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.116/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #10 For exactly these selected FULL controls - WAL-034-C02, WAL-034-C03, WAL-034-C04 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.116/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -81,5 +81,5 @@ Consume the wallet-core catalogue admission from BGOW-001.113, add wallet-side e
 
 Extend the picker from the immediate path to every WAL-034 membership mode, including deferred response-key handling, batch-backed two-RP unlinkability and both reissuance triggers, with terminal zeroization and no plaintext downgrade.
 
-Execute and retain the BGOW-001.144 FULL control evidence for WAL-034-C02, WAL-034-C03, WAL-034-C04 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
+Execute the accepted BGOW-001.144 FULL controls for WAL-034-C02, WAL-034-C03, WAL-034-C04 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->

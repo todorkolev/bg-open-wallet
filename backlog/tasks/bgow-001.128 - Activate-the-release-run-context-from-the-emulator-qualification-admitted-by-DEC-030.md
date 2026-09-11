@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-11 01:53'
 labels:
   - implementation
 milestone: m-0
@@ -16,6 +16,7 @@ dependencies:
   - BGOW-001.85
   - BGOW-001.50
   - BGOW-001.44
+  - BGOW-001.148
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -59,6 +60,8 @@ journey_ids: J-22
 - [ ] #4 The FULL release/index input set the assessment resolves is the applicable one the topology task defined - the six owner locks FULL can accept with their schemas, the component-manifest schema, the 39 component manifests and the recognized tracked native locks - and the Apple development-signing qualification stays an explicitly not-applicable-under-FULL input naming its missing input. It is never written, zero-filled, fabricated or reported as accepted, and its absence does not block this context or the release tail; a test proves the FULL branch resolves without it and the E2E branch still requires the inherited seven
 - [ ] #5 The tests that asserted the run-context lock absent are inverted to assert it valid, and the finalization ledger row counts are re-derived to the FULL topology rather than retyped
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the release-candidate assessment reporting no RUN_CONTEXT block for the demo composition in the release-candidate task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #7 For FULL only, the teardown purge-surface inventory is derived from exactly the 35 active-component data-inventory.yaml files accepted by BGOW-001.148 and maps every declared logical surface ID and kind one-to-one to the actually deployed Compose resource and controller adapter; no canonical-doc fallback supplies a missing repository inventory. The inherited E2E derivation and sealed bytes remain unchanged. Because this candidate changes OPS-PLATFORM and OPS-KEYS, it refreshes those two dossiers and their referenced deployment, verification, threat-model and data-inventory artefacts in the same candidate, records task BGOW-001.128 rather than a commit SHA in their changelogs, and reruns the full gate. A missing, extra, duplicate or schema-invalid row, an active component without an inventory, an omitted deployed store, stale dossier reference or 34/35 inventory set fails.
+- [ ] #8 For exactly these selected FULL controls - DAT-001-C01, DAT-001-C03, DAT-001-C04, DAT-001-C06, DAT-001-C07, OPS-001-C01, OPS-001-C02, SEC-001-C01, SEC-001-C02, SRV-033-C05 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.128/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,4 +75,6 @@ journey_ids: J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Seal the FULL runtime topology inventory and controller closure over the completed composition, extend the closed lock writer with the emulator input class, produce the run-context lock from the real accepted inputs, and let the release assessment recompute its blocks. No unresolved row is zero-filled; whatever remains unresolved is listed as such.
+
+Execute the accepted BGOW-001.144 FULL controls for DAT-001-C01, DAT-001-C03, DAT-001-C04, DAT-001-C06, DAT-001-C07, OPS-001-C01, OPS-001-C02, SEC-001-C01, SEC-001-C02, SRV-033-C05 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->

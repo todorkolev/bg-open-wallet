@@ -4,7 +4,7 @@ title: Implement the common catalogue service with release-bound immutable snaps
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 23:44'
+updated_date: '2026-09-11 01:51'
 labels:
   - feature
   - implementation
@@ -58,7 +58,7 @@ journey_ids: J-14; J-18
 - [ ] #6 The delivered SVC-CATALOG component carries its active-component dossier, its reviewed OpenAPI 3.1 interface artefact, its threat-model and data-disposition entries and its verification evidence. The generated CTR-031 profile is consumed as the accepted output of the contract producer: this task verifies those bytes and their FULL disposition and neither regenerates nor edits them, any further shared-root change needs its own producer handoff, and the absent-catalogue oracles are narrowed only to what stays absent
 - [ ] #7 This task delivers no surface of its own; its result becomes human-visible as the catalogue view an operator browses and the issuer picker a holder uses in the generic attestation UI task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #8 SVC-CATALOG consumes the current SVC-PREG CTR-040 projection only over the authenticated workload channel and commits it only after the projection version and provider lifecycle state validate. A missing, stale, withdrawn, rolled-back or role-conflicting projection prevents exposure with its typed reason; no provider record implies qualification, issuer authority or TS2 dispatch eligibility.
-- [ ] #9 For exactly these selected FULL controls - SRV-025-C02, SRV-025-C03 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.104/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #9 For exactly these selected FULL controls - SRV-025-C02 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.104/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -75,5 +75,5 @@ Implement the catalogue over its generated CTR-031 contracts with the ingestion 
 
 Make the provider projection an authenticated, versioned catalogue input with explicit missing, stale, withdrawn, rollback and role-conflict refusals, while preserving the separation between discovery exposure, qualification and dispatch eligibility.
 
-Execute and retain the BGOW-001.144 FULL control evidence for SRV-025-C02, SRV-025-C03 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
+Execute the accepted BGOW-001.144 FULL controls for SRV-025-C02 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->

@@ -4,7 +4,7 @@ title: Materialize and verify the exact SYNTHETIC_FULL_V1 release candidate
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-11 00:24'
+updated_date: '2026-09-11 01:53'
 labels:
   - feature
   - implementation
@@ -152,6 +152,7 @@ dependencies:
   - BGOW-001.145
   - BGOW-001.146
   - BGOW-001.147
+  - BGOW-001.148
 references:
   - baseline/change-watch.md
   - baseline/conformance-profile.md
@@ -207,7 +208,8 @@ risk_ids: R-01-R-29
 - [ ] #5 Before RC completion reconcile every deployed route, capability, signing branch, artefact and claim label against the canonical capability and signing-overlay matrices, the FULL delta profile and an approved change log. Undeclared, disabled-but-present or unapproved drift rejects the candidate, and a no-entry-point negative runs for the exact FULL inactive set (CAP-032, CAP-034, CAP-038, CAP-050, CAP-053, the unselected CAP-024, the conditional CAP-037 qualified-timestamp branch (while its inherited synthetic trusted-time support branch stays active), and the CAP-035 qualified-seal and qualified-timestamp branches with CTR-041).
 - [ ] #6 The candidate carries the evidence DEC-030 requires for the whole overlay: every accepted Run 2 task records its exact candidate, inputs, command, result and human execution, and no unexecuted flow is recorded as PASS. A task whose demo or smoke drive was not executed blocks the candidate instead of being aggregated as a pass.
 - [ ] #7 A human brings the release candidate composition up from the runbook, executes the Tier A and Tier B demo scenarios against the exact candidate bytes and confirms every observation in the demo environment; the reviewer repeats it independently, and one automated smoke drive over both scenarios is part of the declared verification.
-- [ ] #8 Against the exact accepted release candidate, execute the BGOW-001.144 FULL absence predicates for DISABLED_GATE controls SRV-023-C01, SRV-030-C05, SRV-032-C01, WAL-033-C01 and WAL-035-C01 and PROMOTION_BLOCKED controls DAT-001-C02, SRV-023-C02, SRV-026-C04, SRV-030-C01 through C04, SRV-032-C02 through C04, WAL-007-C01, WAL-007-C02, WAL-013-C03, WAL-033-C02, WAL-033-C03, WAL-035-C02 and WAL-035-C03. For each row use selector task/BGOW-001.45/control/<lowercase-control-id>/oracle-v1, capture every declared source slot, prove each mutation can fail, and publish one external content-addressed result per control with all eleven bindings; a missing row, enabled forbidden capability, production claim or E2E result substitution rejects the release candidate.
+- [ ] #8 Against the exact accepted release candidate, execute the BGOW-001.144 FULL absence predicates for DISABLED_GATE controls SRV-023-C01, SRV-030-C05, SRV-032-C01, WAL-033-C01 and WAL-035-C01 and PROMOTION_BLOCKED controls DAT-001-C02, SRV-023-C02, SRV-026-C04, SRV-030-C01 through C04, SRV-032-C02 through C04, WAL-007-C01, WAL-007-C02, WAL-013-C03, WAL-033-C02, WAL-033-C03, WAL-035-C02 and WAL-035-C03. For each row use selector task/BGOW-001.45/control/<lowercase-control-id>/oracle-v1, capture every declared source slot, prove each mutation can fail, and publish one external content-addressed result per control with all eleven bindings; a missing row, enabled forbidden capability, production claim or E2E result substitution rejects the release candidate. The worker hands each exact JCS result byte string, selector, urn:sha256 digest and candidate to the manager, and the manager records it verbatim in the append-only BGOW-001.45 Done Final Summary.
+- [ ] #9 Before accepting exact C, run the BGOW-001.148 strict component gate over the effective FULL registry: all and only the 35 active roots have complete current dossiers validating against the BGOW-001.144 data-inventory schema, every referenced kind-specific interface/deployment/verification artefact exists and matches its implementation, and the four inactive roots have no runtime/build dossier. A missing file, empty directory, dangling reference, stale OPS-PLATFORM/OPS-KEYS dossier, 34/35 active set or inactive dossier rejects C.
 <!-- AC:END -->
 
 ## Definition of Done

@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-11 01:53'
 labels:
   - feature
   - implementation
@@ -60,6 +60,7 @@ journey_ids: J-24
 - [ ] #5 Malformed CBOR, a wrong circuit, a wrong parameter or version, a stale state, a session, origin, audience or nonce mix-up, a replay, a revoked or stale input and a cancellation are each refused before disclosure with their own test
 - [ ] #6 The pinned axe accessibility gate runs over the verifier portal over-18 request and result screens in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #7 A human executes requesting an over-18 predicate at the verifier portal and reading the INDETERMINATE result with its four findings in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #8 For the ZKP verifier lane, a bounded edge-observer probe records and compares visible endpoint/actor labels, request and response sizes and padding, timing buckets, certificate/issuer chains, transport encryption, holder-binding markers and terminal failure classes. It proves that no credential, holder, proof or cross-RP stable correlator is exposed beyond the documented public-output allowlist; a deliberately reintroduced stable marker is detected.
 <!-- AC:END -->
 
 ## Definition of Done

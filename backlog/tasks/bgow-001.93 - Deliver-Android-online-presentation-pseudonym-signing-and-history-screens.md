@@ -4,7 +4,7 @@ title: 'Deliver Android online presentation, signing and history screens'
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 23:44'
+updated_date: '2026-09-11 01:51'
 labels:
   - feature
   - implementation
@@ -57,7 +57,7 @@ journey_ids: J-03; J-06; J-16
 - [ ] #4 A request outside the registered purpose or attribute set, a downgraded request object and an unencrypted response are each refused with their typed reason
 - [ ] #5 An Espresso smoke drive completes one presentation and one signing end to end and is part of the declared verification
 - [ ] #6 A human executes one same-device online presentation to the verifier portal and one PDF signing in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
-- [ ] #7 For exactly these selected FULL controls - WAL-005-C01, WAL-005-C02, WAL-005-C03, DAT-002-C01, DAT-002-C02, DAT-002-C03, WAL-009-C01, WAL-009-C02, WAL-009-C03, WAL-035-C04 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.93/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #7 For exactly these selected FULL controls - WAL-035-C04 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.93/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,5 +72,5 @@ journey_ids: J-03; J-06; J-16
 <!-- SECTION:PLAN:BEGIN -->
 Expose the core presentation, signing and history flows through Compose screens bound to the running verifier and validation services, keep the pseudonym capability without any entry point, and prove the flows plus the three refusal branches with an emulator smoke drive and a runbook.
 
-Execute and retain the BGOW-001.144 FULL control evidence for WAL-005-C01, WAL-005-C02, WAL-005-C03, DAT-002-C01, DAT-002-C02, DAT-002-C03, WAL-009-C01, WAL-009-C02, WAL-009-C03, WAL-035-C04 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
+Execute the accepted BGOW-001.144 FULL controls for WAL-035-C04 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->

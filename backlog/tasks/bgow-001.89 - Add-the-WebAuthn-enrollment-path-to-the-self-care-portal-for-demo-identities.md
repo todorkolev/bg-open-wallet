@@ -4,7 +4,7 @@ title: Add the WebAuthn enrollment path to the self-care portal for demo identit
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 23:44'
+updated_date: '2026-09-11 01:50'
 labels:
   - feature
   - implementation
@@ -54,7 +54,7 @@ journey_ids: J-07; J-21; J-27
 - [ ] #4 Enrollment introduces no new notification class: the only notice this path can cause is the admitted lifecycle notice the selected template set already carries, produced by a governed lifecycle action rather than by enrollment itself. A test proves that completing enrollment sends no notice, and that the notice a governed revocation produces is the admitted template with its existing envelope
 - [ ] #5 The pinned axe accessibility gate runs over the self-care enrollment and post-enrollment screens in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #6 A human executes enrolling a WebAuthn credential for a synthetic account, authenticating with the credential, completing one governed lifecycle action and reading the admitted lifecycle notice that action produces in the mailbox in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
-- [ ] #7 For exactly these selected FULL controls - DAT-001-C05, SRV-029-C01, SRV-029-C02, SRV-029-C03, SRV-029-C05, SRV-033-C01, SRV-033-C02, SRV-033-C03, SRV-033-C04 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.89/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #7 For exactly these selected FULL controls - SRV-029-C02, SRV-029-C05, SRV-033-C01, SRV-033-C03 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.89/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -69,5 +69,5 @@ journey_ids: J-07; J-21; J-27
 <!-- SECTION:PLAN:BEGIN -->
 Add the FULL-only enrollment ceremony to the portal and provider under the DEC-029 WebAuthn parameters and the CTR-024 owner, keeping every security property already tested. Prove the four failure branches, the profile absence and the independent-passkey property. Demonstrate the flow as enrollment, assertion and one governed lifecycle action whose admitted notice is then read in the mailbox; do not invent an enrollment or activation notification class the selected template set does not carry.
 
-Execute and retain the BGOW-001.144 FULL control evidence for DAT-001-C05, SRV-029-C01, SRV-029-C02, SRV-029-C03, SRV-029-C05, SRV-033-C01, SRV-033-C02, SRV-033-C03, SRV-033-C04 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
+Execute the accepted BGOW-001.144 FULL controls for SRV-029-C02, SRV-029-C05, SRV-033-C01, SRV-033-C03 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->

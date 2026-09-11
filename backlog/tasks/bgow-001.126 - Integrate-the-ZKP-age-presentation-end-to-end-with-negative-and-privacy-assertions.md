@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 23:43'
+updated_date: '2026-09-11 01:53'
 labels:
   - feature
   - implementation
@@ -52,6 +52,8 @@ journey_ids: J-24
 - [ ] #4 The drive is part of the declared verification and fails when any row's expected outcome is missing
 - [ ] #5 A human executes the complete over-18 journey from the wallet to the portal result in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #6 The integration drive verifies the Android wallet's minimised predicate Presentation history after both a successful proof and every failed terminal branch, including the required outcome and user controls and the absence of witness, raw attribute, credential, holder-key, status and proof correlators.
+- [ ] #7 For exactly these selected FULL controls - WAL-031-C03 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.126/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #8 The end-to-end predicate-proof drive joins wallet, browser and verifier observations and compares size/padding, timing, chain, encryption, holder-binding and failure dimensions across two RPs and repeated success/refusal runs. It demonstrates the documented residual linkability without inventing unlinkability and fails when an undeclared stable credential, holder, proof or device marker crosses the wire.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -67,4 +69,6 @@ journey_ids: J-24
 Assemble the drive from the acceptance-evidence rows of the accepted execution contract rather than from the draft as a whole, and make every negative, privacy, resource and provenance row explicit.
 
 Include the local-history record and prohibited-field inspection in the positive and negative predicate matrix rather than treating transcript cleanup as the history proof.
+
+Execute the accepted BGOW-001.144 FULL controls for WAL-031-C03 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->

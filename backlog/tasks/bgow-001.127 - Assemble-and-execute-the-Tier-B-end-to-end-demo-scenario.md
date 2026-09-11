@@ -4,7 +4,7 @@ title: Assemble and execute the Tier B end-to-end demo scenario
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 05:03'
+updated_date: '2026-09-11 01:52'
 labels:
   - feature
   - implementation
@@ -61,6 +61,7 @@ journey_ids: J-09; J-11; J-12; J-14; J-15; J-17; J-19; J-24
 - [ ] #4 The deferred and disabled set still has no entry point: a no-entry-point negative runs for the qualified seal, qualified timestamp, qualified preservation, representation and pseudonym-selection capabilities, and for every other capability the FULL delta leaves disabled
 - [ ] #5 A human executes all eight Tier B scenario steps from the runbook in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #6 The Tier B runbook includes execution of the accepted BGOW-001.147 FULL portable producer/consumer suite and its exact suite/profile/implementation evidence. The human and reviewer execute it in the demo environment; a missing, unexecuted, mismatched or unsuccessful applicable suite result blocks aggregate acceptance and cannot be replaced by the integration smoke drive.
+- [ ] #7 For exactly these selected FULL controls - DAT-002-C01, DAT-002-C02, DAT-002-C03, DAT-002-C04, DAT-002-C05, DAT-003-C01, DAT-003-C02, DAT-003-C03, DAT-003-C04, DAT-003-C05, SRV-001-C01, SRV-010-C01, SRV-010-C02, SRV-010-C03, SRV-010-C04, SRV-010-C05, SRV-010-C06, SRV-012-C01, SRV-012-C02, SRV-012-C03, SRV-012-C04, SRV-021-C07, SRV-022-C02, SRV-024-C02, SRV-025-C03, SRV-029-C04, WAL-001-C01, WAL-006-C01, WAL-006-C02 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.127/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -74,4 +75,6 @@ journey_ids: J-09; J-11; J-12; J-14; J-15; J-17; J-19; J-24
 
 <!-- SECTION:PLAN:BEGIN -->
 Extend the demo composition and runbook with the eight admitted Tier B journeys, automate them, execute them as a human and as the reviewer, and run the no-entry-point negatives for the exact inactive set alongside the positive steps. Before aggregate Tier B acceptance, consume the exact accepted FULL portable-suite evidence from BGOW-001.147, keep it distinct from the demo smoke evidence and include the runbook command and truthful project-only verdict in the human/reviewer execution. No unexecuted, incomplete or wrong-profile suite result is reported as accepted.
+
+Execute the accepted BGOW-001.144 FULL controls for DAT-002-C01, DAT-002-C02, DAT-002-C03, DAT-002-C04, DAT-002-C05, DAT-003-C01, DAT-003-C02, DAT-003-C03, DAT-003-C04, DAT-003-C05, SRV-001-C01, SRV-010-C01, SRV-010-C02, SRV-010-C03, SRV-010-C04, SRV-010-C05, SRV-010-C06, SRV-012-C01, SRV-012-C02, SRV-012-C03, SRV-012-C04, SRV-021-C07, SRV-022-C02, SRV-024-C02, SRV-025-C03, SRV-029-C04, WAL-001-C01, WAL-006-C01, WAL-006-C02 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->

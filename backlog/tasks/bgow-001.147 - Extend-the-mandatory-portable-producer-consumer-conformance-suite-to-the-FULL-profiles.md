@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-10 05:03'
-updated_date: '2026-09-10 05:03'
+updated_date: '2026-09-11 01:53'
 labels:
   - feature
   - implementation
@@ -73,6 +73,7 @@ journey_ids: J-11; J-12; J-15; J-24
 - [ ] #5 The scoped AgeAtLeast18V1 cases exercise the admitted Android-local producer and JVM remote verification boundary with actual pinned proof/circuit bytes and honest typed results. They preserve unresolved holder/status and non-production findings and demonstrate that a synthetic proof result cannot become business acceptance. The iOS core/web ceiling and unavailable native proof remain explicitly unsupported; the suite cannot manufacture native success, add a cloud prover or claim an unapproved platform/crypto profile to fill a test cell.
 - [ ] #6 The separate portable suite is executed through the existing mandatory repository verification path and retains all prior test names and oracles. All added nongenerated shared-root files have exact .129 ownership declarations; an unregistered file or skipped suite blocks verification. Full sealed verification and git diff --check pass on the exact candidate.
 - [ ] #7 This task delivers no UI surface of its own. Its project-only suite command and truthful verdict are included in the Tier B demo runbook through BGOW-001.127; a human and the independent reviewer execute it in the demo environment. One automated smoke drive over this task's own suite outputs is part of its declared verification. Project PASS asserts no external independence, interoperability, certification, legal conformance or production qualification; separately selected external suites remain promotion evidence.
+- [ ] #8 For exactly these selected FULL controls - SRV-022-C01, SRV-022-C03, SRV-022-C04, SRV-022-C05, SRV-022-C06, SRV-022-C07 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.147/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -86,6 +87,8 @@ journey_ids: J-11; J-12; J-15; J-24
 
 <!-- SECTION:PLAN:BEGIN -->
 Extend the accepted .52 portable suite as a distinct versioned producer/consumer artifact for the four FULL families named by ACC-036. Read its accepted evidence and the completed contract/component providers; exercise their actual behavior against independently implemented targets and independently derived pinned vectors, preserving each profile's permitted platform and claim boundary. Keep the required six fixture classes complete and prove every changed oracle fails at its intended property. Record exact suite/profile/implementation/environment/evidence/review bindings from execution, retain E2E behavior and disabled gates, and feed the accepted suite evidence to the Tier B aggregate and RC. The existing conformance Gradle module already participates in root verification; use its declared suite roots without an unrelated build or product change. Shared-root file additions require .129's exact ownership declarations; an unforeseen missing allocation is returned to the manager rather than repaired outside scope. No new native adoption, product implementation, canonical change or replacement of this suite by integration-test labels is authorized.
+
+Execute the accepted BGOW-001.144 FULL controls for SRV-022-C01, SRV-022-C03, SRV-022-C04, SRV-022-C05, SRV-022-C06, SRV-022-C07 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

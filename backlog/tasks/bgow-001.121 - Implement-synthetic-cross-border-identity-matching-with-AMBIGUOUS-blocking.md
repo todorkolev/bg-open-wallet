@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 23:44'
+updated_date: '2026-09-11 01:52'
 labels:
   - feature
   - implementation
@@ -63,7 +63,7 @@ risk_ids: R-20
 - [ ] #5 Egress goes only to the allowlisted synthetic source under the declared adapter identity, and the negative no-route gate is replaced by contract tests of the enabled path for the FULL profile while the E2E no-route gate stays asserted for an E2E-selected profile
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the blocked issuance a holder sees for an ambiguous persona in the cross-border wallet task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #7 The deterministic country-pair fixture and matcher exercise diacritics and transliteration, multiple names, date and place variations, homonyms and missing fields as separate fixture classes across MATCH, NO_MATCH, AMBIGUOUS and INSUFFICIENT; no class is collapsed into a fuzzy best-match threshold and each expected outcome is asserted.
-- [ ] #8 For exactly these selected FULL controls - SRV-027-C02, SRV-027-C03 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.121/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #8 For exactly these selected FULL controls - SRV-026-C01, SRV-026-C02, SRV-026-C03, SRV-027-C02, SRV-027-C03 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.121/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -80,5 +80,5 @@ Implement the router, comparison engine and remediation broker over the generate
 
 Enumerate the five required fixture classes in the generated source and matcher tests so the four outcomes are proved across the canonical variation and ambiguity cases.
 
-Execute and retain the BGOW-001.144 FULL control evidence for SRV-027-C02, SRV-027-C03 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
+Execute the accepted BGOW-001.144 FULL controls for SRV-026-C01, SRV-026-C02, SRV-026-C03, SRV-027-C02, SRV-027-C03 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->

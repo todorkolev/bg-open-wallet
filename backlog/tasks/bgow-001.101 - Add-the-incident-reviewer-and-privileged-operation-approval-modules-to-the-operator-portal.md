@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-11 01:51'
 labels:
   - feature
   - implementation
@@ -59,6 +59,7 @@ journey_ids: J-20; J-22
 - [ ] #3 The two modules keep the shell's per-module origin, cookie, audience, store and 15-minute session isolation, and neither shares a case, audit or key object with the audit viewer
 - [ ] #4 The pinned axe accessibility gate runs over the incident reviewer and privileged approval modules in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #5 A human executes recording one four-eyes incident decision and one MAKER then CHECKER privileged approval in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 For exactly these selected FULL controls - SRV-028-C01, SRV-028-C02, SRV-028-C03 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.101/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,4 +73,6 @@ journey_ids: J-20; J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Add two isolated modules over the running incident orchestration and privileged governance services, keep every negative property Run 1 proved, add the missing-authority, deadline-continuity and partial-action cases, and prove the flows with a smoke drive and the runbook.
+
+Execute the accepted BGOW-001.144 FULL controls for SRV-028-C01, SRV-028-C02, SRV-028-C03 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->

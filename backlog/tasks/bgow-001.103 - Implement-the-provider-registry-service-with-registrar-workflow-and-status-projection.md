@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 23:43'
+updated_date: '2026-09-11 01:51'
 labels:
   - feature
   - implementation
@@ -62,7 +62,6 @@ journey_ids: J-18
 - [ ] #5 The delivered SVC-PREG component carries its active-component dossier, its reviewed OpenAPI 3.1 interface artefact, its threat-model and data-disposition entries and its verification evidence. The generated CTR-040 profile is consumed as the accepted output of the contract producer: this task verifies those bytes and their FULL disposition and neither regenerates nor edits them, any further shared-root change needs its own producer handoff, and the no-route oracles are narrowed only to the routes that stay absent
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the provider registration flow driven from the operator portal in the operator provider registrar task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #7 Every provider lifecycle mutation carries two separate JWS approvals over the exact command, record version and digest, produced by distinct named MAKER and CHECKER principals with distinct keys. SVC-PREG verifies both signatures, roles, audiences, expiries and replay state before mutation; same-person, same-key, wrong-role, wrong-audience, changed-digest, expired or replayed approvals are refused, and the operator BFF has no signing authority.
-- [ ] #8 For exactly these selected FULL controls - SRV-024-C02 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.103/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -78,6 +77,4 @@ journey_ids: J-18
 Implement the service over the generated CTR-040 suite and the patterns proven for the RP registry, with the registrar workflow, record versioning, discovery projection and provider status. Separate local-discovery admission from TS2 dispatch eligibility and prove all four category outcomes plus the concurrency, withdrawal and retention negatives. Deliver the component dossier and interface artefact.
 
 Apply the same principal-key approval contract as the RP registrar to provider changes: verify two independently signed commands at SVC-PREG and prove every identity, key, binding, expiry and replay refusal before committing lifecycle state.
-
-Execute and retain the BGOW-001.144 FULL control evidence for SRV-024-C02 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 <!-- SECTION:PLAN:END -->
