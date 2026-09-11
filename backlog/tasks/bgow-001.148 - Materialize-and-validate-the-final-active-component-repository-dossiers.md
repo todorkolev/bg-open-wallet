@@ -4,7 +4,7 @@ title: Materialize and validate the final active-component repository dossiers
 status: To Do
 assignee: []
 created_date: '2026-09-11 01:53'
-updated_date: '2026-09-11 02:45'
+updated_date: '2026-09-11 04:34'
 labels:
   - implementation
   - feature
@@ -13,6 +13,7 @@ dependencies:
   - BGOW-001.127
   - BGOW-001.98
   - BGOW-001.144
+  - BGOW-001.150
 references:
   - docs/delivery/work-packages.md
   - docs/requirements/cross-cutting.md

@@ -4,7 +4,7 @@ title: Allocate the applicable iOS states for the FULL presentation and payment 
 status: To Do
 assignee: []
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-11 02:45'
+updated_date: '2026-09-11 04:35'
 labels:
   - feature
   - implementation
@@ -51,7 +51,7 @@ journey_ids: J-15; J-17; J-19; J-24
 <!-- AC:BEGIN -->
 - [ ] #1 The iOS core carries and tests the applicable presentation states and the web rendering exercises them: the browser-lane combined presentation showing the final RP and the named intermediary with their separate purposes and attribute scopes before one fresh authorization, the blocked cross-border issuance outcomes with their typed reasons and no merge action, and the predicate-proof request
 - [ ] #2 Payment SCA is verified wallet-side in the iOS core exactly as it is in the Android wallet: the JAR signature, the encryption, the SCA category, the allowed transaction type, the localisation and the embedded disclosure policy are each checked before render, an invalid signature is refused outright and never degrades into an unsigned request, the separate unsigned branch renders an explicit warning and requires a separate confirmation, and the connector's assurance is never accepted as a substitute
-- [ ] #3 The iOS core records the TS12-required local fields for both a successful and a failed payment authorization and nothing more - no account history, no payment telemetry, no factor secret and no PSP settlement state - and an inspection after a run proves both the required fields and the prohibited absences
+- [ ] #3 For both a successful and failed payment authorization, the iOS core records one Presentation history record with the common envelope transactionIdentifier, time, transactionType and transactionResult and the complete canonical minimum: RP identifiers/type/name/contact/country; intermediary flag and optional identifier/name/contact; registrar URL; intended purposes/privacy-policy references; supervising DPA name/country/contact; credential types; separate requested/presented claim identifiers; and failed-attempt non-completion reason. TS12 adds exactly transaction_data.payload.transaction_id, transaction-type name and the applicable payee.name/optional pisp.legal_name, optional service, optional aisp.legal_name or nested e-mandate payment fields. No attribute value, amount, scope, other transaction value, account history, payment telemetry, factor secret or PSP settlement is stored. Inspection proves the full set for each type/outcome and every prohibited absence.
 - [ ] #4 Every capability that needs an unavailable native platform feature renders a typed UNSUPPORTED_IN_CURRENT_CONTEXT outcome, explicitly including native predicate-proof generation; no fake cryptographic or platform success is produced anywhere and each typed outcome has its own test
 - [ ] #5 The native platform ceiling is retained: no Secure Enclave, VoiceOver, native archive, simulator, device or platform-assurance claim is made and the iOS qualification ledgers and deferrals are unchanged
 - [ ] #6 The pinned axe accessibility gate runs over the iOS web rendering across the newly added presentation and payment states in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run

@@ -4,7 +4,7 @@ title: Implement complete SYNTHETIC_E2E_V1 profile
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:56'
-updated_date: '2026-09-09 09:07'
+updated_date: '2026-09-11 04:35'
 labels:
   - campaign
 milestone: m-0
@@ -38,7 +38,7 @@ Blocking decisions: none
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Manage the exact reviewed task graph serially. For each task, commit its activation checkpoint, implement one candidate in an isolated branch or worktree, verify it and obtain an independent exact-commit review, fast-forward only PASS candidates, record a task-only Done checkpoint and push the completed functionality. Run 1 (SYNTHETIC_E2E_V1) is closed BLOCKED in the m-0 Run 1 section. Run 2 (SYNTHETIC_FULL_V1) proceeds in the m-0 Run 2 section in the charter order: shared contract and topology admission, build and toolchain producers, platform enablers, runnable service boundaries, identity and operator portal, provider registry, catalogue and TS2, the Android and iOS surfaces, the deferred emulator lanes, demo A, the nine admitted Tier B journeys, demo B, then the release tail (final qualification refresh, FULL inventory seal and emulator-derived run context, RC, INDEX, internal FINAL review), a fresh whole-system completion review and the repository completion gate.
+Manage the exact reviewed task graph serially. For each task, commit its activation checkpoint, implement one candidate in an isolated branch or worktree, verify it and obtain an independent exact-commit review, fast-forward only PASS candidates, record a task-only Done checkpoint and push the completed functionality. Run 1 (SYNTHETIC_E2E_V1) is closed BLOCKED in the m-0 Run 1 section. Run 2 (SYNTHETIC_FULL_V1) proceeds in the m-0 Run 2 section in the charter order: shared contract and topology admission, build and toolchain producers, platform enablers, runnable service boundaries, identity and operator portal, provider registry, catalogue and TS2, the Android and iOS surfaces, the deferred emulator lanes, demo A, the nine admitted Tier B journeys, demo B, then the release tail (final qualification refresh, OPS-IAM terminal deferral closure, FULL inventory seal and emulator-derived run context, fresh FULL vulnerability feeds and accepted release-trust lock, RC, INDEX, internal FINAL review), a fresh whole-system completion review and the repository completion gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

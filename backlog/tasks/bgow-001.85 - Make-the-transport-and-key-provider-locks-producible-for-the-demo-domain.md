@@ -4,7 +4,7 @@ title: Produce the synthetic transport and key-provider locks for the demo domai
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 01:50'
+updated_date: '2026-09-11 04:34'
 labels:
   - implementation
 milestone: m-0
@@ -53,7 +53,7 @@ journey_ids: J-22
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The synthetic transport lock and the key-provider lock exist, validate against their generated schemas, bind the digest-pinned CoreDNS, nginx and provider images and the PKCS#11 edge signer, and a lock whose CoreDNS or provider digest does not match the pinned image is refused
+- [ ] #1 The synthetic transport and key-provider locks exist and validate against the inherited synthetic-run-transport-v1 schema carrying BGOW-001.144's CoreDNS member and the byte-identical synthetic-key-provider-v1 schema with their unchanged profile, overlay and owner constants, which BGOW-001.81 pairs with them for FULL. They bind the exact pulled CoreDNS, nginx edge, OpenBao and provider image digests and the PKCS#11 edge signer; a missing pull receipt or a lock whose CoreDNS, nginx, OpenBao or provider digest differs from the pinned image is refused. This evidence resolves OWNER_LOCK_1, OWNER_LOCK_3, NGINX_EDGE_IMAGE_PULL_RUN and OPENBAO_IMAGE_PULL_RUN in the FULL disposition contract.
 - [ ] #2 The admission-order cycle between the transport lock and the key-provider lock is resolved by an explicit documented owner order recorded in the runtime README, not by an unchecked file; reversing that order is refused
 - [ ] #3 The tests and runtime README that froze both locks as absent now assert them present and valid and reject a tampered or foreign-input lock; a negative check demonstrates the rejection
 - [ ] #4 This task delivers no surface of its own; its result becomes human-visible as TLS termination and name resolution at every demo host in the demo domain edge task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification

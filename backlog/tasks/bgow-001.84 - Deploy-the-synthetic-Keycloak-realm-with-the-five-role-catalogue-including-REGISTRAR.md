@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-10 22:25'
+updated_date: '2026-09-11 04:34'
 labels:
   - feature
   - implementation
@@ -52,7 +52,7 @@ journey_ids: J-22
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Keycloak 26.6.2 is pinned by image digest, starts from the composition with the realm fixture loaded and is reachable at its demo host through the edge; a smoke drive obtains a token for each of the five roles through the deployed realm and is part of the declared verification
+- [ ] #1 Keycloak 26.6.2 is pinned by image digest, starts from the composition with the realm fixture loaded and is reachable at its demo host through the edge; a smoke drive obtains a token for each of the five roles through the deployed realm and is part of the declared verification The SPIRE and Apache Guacamole references in infra/iam/compose.yaml are also pinned by exact image digests resolved into the offline closure before FULL starts them, or the selected composition refuses the service with a typed missing-pin reason; no floating, placeholder or zero digest reaches FULL. This accepted evidence resolves the FULL KEYCLOAK_IMAGE_PULL_RUN, SPIRE_IMAGE_PULL_RUN and GUACAMOLE_IMAGE_PULL_RUN release-disposition rows, but no Guacamole pin or bare marker resolves any infra/iam unresolved row; that ledger and infra/iam/qualification stay unchanged.
 - [ ] #2 The realm, condition catalogue, Kotlin role model and IAM tests admit exactly the five roles; REGISTRAR grants registrar scope only, maps to exactly one approval side, and cannot approve or execute a lifecycle mutation on its own. Dual-side mapping, same-person approval, cross-module audience, role or key reuse and any superadmin role fail closed, each with its own test
 - [ ] #3 Every module session issued for the operator portal has its own audience and scope and a TTL of at most 15 minutes; a token replayed across module audiences is refused
 - [ ] #4 The pinned axe accessibility gate runs over the Keycloak login and consent pages a demo operator sees in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run

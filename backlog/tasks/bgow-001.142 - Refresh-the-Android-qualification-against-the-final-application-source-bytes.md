@@ -4,7 +4,7 @@ title: Refresh the Android qualification against the final application source by
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-11 02:45'
+updated_date: '2026-09-11 04:34'
 labels:
   - feature
   - implementation
@@ -49,11 +49,12 @@ journey_ids: J-01; J-03; J-04; J-10
 <!-- AC:BEGIN -->
 - [ ] #1 This task produces evidence and writes no application source: it reads the final tracked apps/android-wallet and apps/verifier bytes and re-executes their built APKs. A finding that requires an application change reopens the owning Android task and this refresh is repeated afterwards; a repair made inside this candidate is a scope defect
 - [ ] #2 The source-input table and digests for apps/android-wallet and apps/verifier equal the final tracked bytes at the candidate, and a stale digest fails the harness rather than being accepted
-- [ ] #3 The install, upgrade, blocked and below-minimum rejection, allowlisted rollback and declared-journey results are re-executed on the emulator against the final APKs and their receipts replace the earlier ones; physical-hardware rows stay unresolved
+- [ ] #3 The install, upgrade, blocked and below-minimum rejection, allowlisted rollback and declared-journey results are re-executed on the emulator against the final APKs and replace the earlier evidence, together with split-DNS/Private-DNS-disabled, OS claimed-HTTPS/App Links and teardown-removal results. The upgrade proves transactional credential-data schema migration, crash-safe rollback after injection, no non-exportable key material export and prohibited-downgrade rejection. Physical-hardware rows stay unresolved.
 - [ ] #4 The Android accessibility lane is re-executed against the final application so its retired deferral rows still reflect an executed lane
 - [ ] #5 No later task may change apps/android-wallet or apps/verifier without reopening this refresh, and that ordering constraint is stated in the harness and asserted by a check that compares the indexed bytes with the working tree
 - [ ] #6 A human executes one final install, upgrade, rollback and journey qualification pass on the final APKs in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #7 For exactly these selected FULL controls - SRV-021-C05, SRV-021-C06, WAL-005-C01, WAL-005-C02, WAL-005-C03, WAL-006-C03, WAL-009-C01, WAL-009-C02, WAL-009-C03, WAL-013-C01, WAL-013-C02, WAL-017-C01, WAL-024-C02, WAL-028-C01, WAL-028-C02, WAL-028-C03, WAL-028-C04, WAL-036-C01, WAL-036-C02, WAL-036-C03, WAL-036-C04, WAL-036-C05 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.142/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #8 This task is the sole writer of the accepted FULL Android qualification owner lock at integration/mobile/android-qualification/locks/android-qualification-v1.lock.json. It validates against BGOW-001.144's android-qualification-full-v1 schema; source-input digests equal the final wallet/verifier bytes; it records the exact SDK, build-tools, platform-tools, emulator and system-image revisions/digests and KVM state; and it binds the accepted toolchains lock. It has no run, run-context, signer or MobSF member, so BGOW-001.128 consumes it and it never references that context. It resolves OWNER_LOCK_4, ANDROID_DIAGNOSTICS_RUN and ANDROID_UPGRADE_ROLLBACK_RUN; a stale, physical-class, run-bound or invalid lock fails. The E2E Android ledger remains byte-identical and its 16 rows are interpreted only by the BGOW-001.128 combined FULL disposition contract.
 <!-- AC:END -->
 
 ## Definition of Done
