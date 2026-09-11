@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-10 22:26'
+updated_date: '2026-09-11 00:24'
 labels:
   - feature
   - implementation
@@ -63,6 +63,8 @@ journey_ids: J-14; J-16
 - [ ] #7 A human executes presenting a demo-membership credential to each of the two registered RPs at the verifier portal and reading each result, including one refused out-of-scope attribute request in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #8 APP-VERIFIER, SVC-VERIFIER and SVC-VAL each admit the catalogue independently: they verify the existing release signature and exact embedded digest before parsing, refresh independently of holder, session or presentation use, and atomically commit only a complete matching version. Missing, expired, unknown, conflicting or rolled-back input blocks the affected decision with its typed reason, with no presentation-triggered fetch, expired fallback, new signer or authority inferred from a catalogue row.
 - [ ] #9 SVC-VAL validates the current authenticated SVC-PREG provider-status projection as a separate owner-, type-, namespace- and key-bound input before accepting a provider-backed result. Missing, stale, withdrawn, conflicting, wrong-owner, wrong-type or rolled-back status blocks validation and never implies qualification or TS2 delivery.
+- [ ] #10 Each membership RP signs its request object with its own distinct accepted BGOW-001.81 FULL access/JAR leaf. Cross-RP leaf reuse, the E2E verifier-request-signer, the intermediary or payment leaf, wrong purpose and an unpublished chain are refused before presentation processing.
+- [ ] #11 The residual-linkability evidence includes the colluding public edge observer and compares wire metadata across independent transactions: request and response sizes and padding class, timing and retry/failure behaviour, TLS or access-certificate chain, response-encryption key binding and holder-proof binding. A reusable cross-transaction value or stable distinguishable wire pattern outside the canonical minimised history fails the channel; the probe retains no payload or secret.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -78,4 +80,8 @@ journey_ids: J-14; J-16
 Add the two synthetic membership RP records and the generic presentation consumer to the verifier backend, SDK and portal with per-item validation, verified use-independent catalogue admission and no cross-RP retained correlator. Demonstrate the portal screens this task itself adds as its own human acceptance; the complete wallet journey through the issuer picker remains additional integration acceptance in the generic attestation UI task. Prove the two-RP isolation with the enumerated correlation probe and the three refusal branches.
 
 Make catalogue admission explicit and independently tested in APP-VERIFIER, SVC-VERIFIER and SVC-VAL, then add SVC-VAL's separate provider-status projection check with typed fail-closed outcomes. Reuse neither another consumer's cache nor a presentation-triggered refresh.
+
+Consume the actor-specific FULL access/JAR leaf and published chain from BGOW-001.81 for each request, and exercise E2E-signer, cross-actor, wrong-purpose and unpublished-chain refusals before any wallet or verifier state advances.
+
+Extend the channel linkability drive to the public edge and the canonical size, timing, certificate-chain, response-encryption, holder-binding and failure dimensions, using payload-free captures and independent transactions.
 <!-- SECTION:PLAN:END -->

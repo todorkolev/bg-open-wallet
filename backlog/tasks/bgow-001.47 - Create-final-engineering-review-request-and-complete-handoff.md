@@ -4,7 +4,7 @@ title: Create final engineering review request and complete handoff
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-10 23:45'
+updated_date: '2026-09-11 00:24'
 labels:
   - feature
   - controlled-change
@@ -71,7 +71,7 @@ risk_ids: R-01-R-29
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-After BGOW-001.46 is accepted and before the horizon, prepare only non-mutating observation inputs and recheck the preflight receipts and the controller handoff readiness. Let the automatic exact-horizon cutover run. From a fresh public client generate the static and GONE roots only through the frozen edge of the demo domain. Retrieve and digest-check the self-contained BGOW-001.50 controller purge root, verify it offline against the candidate controller closure, the sealed FULL inventory, the complete receipts, the deadlines, non-resurrection and destroyed internal access, and reverify the archive fully offline. Never reuse clone fixture bytes. Read back and reverify every observer-produced root, destroy the upload capability and record its receipt, and record the immutable URI and digest of every root. Commit exactly the FULL-profile real-teardown observation plus the FULL-profile final-review request bound to those digests and to the accepted RC and index digests. Then hand the committed request digest and the exact candidate SHA to three fresh native reviewer contexts for the ordered TECHNICAL, SECURITY and PRIVACY scopes and record their written assessments, each naming the exact candidate SHA it reviewed and labelled synthetic engineering only. Generate no reviewer key, no verdict envelope and no post-teardown runtime signature or trusted-time refresh. An unavailable handoff, a missed or partial teardown, an inventory or controller mismatch, an undestroyed capability, a purge failure or an assessment bound to a different candidate returns Rework or a new run. In the final exact-candidate assessment reverify the complete canonical-control/control-plan/contract-readiness/result-index/immutable-evidence join for the selected FULL profile using the accepted .144 FULL control-plan instance and .46 bindings, including actual independent review and Done lineage. Record missing or misbound upstream evidence as an unresolved producer item; do not create it in the two-file final candidate.
+After BGOW-001.46 is accepted and before the horizon, prepare only non-mutating observation inputs and recheck the preflight receipts and the controller handoff readiness. Let the automatic exact-horizon cutover run. From a fresh public client generate the static and GONE roots only through the frozen edge of the demo domain. Retrieve and digest-check the self-contained BGOW-001.50 controller purge root, verify it offline against the candidate controller closure, the sealed FULL inventory, the complete receipts, the deadlines, non-resurrection and destroyed internal access, and reverify the archive fully offline. Never reuse clone fixture bytes. Read back and reverify every observer-produced root, destroy the upload capability and record its receipt, and record the immutable URI and digest of every root. Commit exactly the FULL-profile real-teardown observation plus the FULL-profile final-review request bound to those digests and to the accepted RC and index digests. Then hand the committed request digest and the exact candidate SHA to three fresh native reviewer contexts for the ordered TECHNICAL, SECURITY and PRIVACY scopes and record their written assessments, each naming the exact candidate SHA it reviewed and labelled synthetic engineering only. Generate no reviewer key, no verdict envelope and no post-teardown runtime signature or trusted-time refresh. An unavailable handoff, a missed or partial teardown, an inventory or controller mismatch, an undestroyed capability, a purge failure or an assessment bound to a different candidate returns Rework or a new run. In the final exact-candidate assessment reverify the complete canonical-control/control-plan/contract-readiness/result-index/immutable-evidence join for the selected FULL profile using the frozen accepted .144 FULL control-plan instance, the final accepted FULL readiness lineage and .46 bindings, including actual independent review and Done lineage. Record missing or misbound upstream evidence as an unresolved producer item; do not create it in the two-file final candidate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -125,6 +125,8 @@ PRIVACY, SECURITY and TECHNICAL verdict envelopes.
 P16 F7 final-consumer handoff: verify the canonical final-completion join over accepted FULL readiness/control-plan evidence and .46 index bindings. The final candidate remains exactly its two declared observation/request files, with no upstream evidence fabrication or new external keyholder requirement.
 
 P19 final-consumer handoff supersedes the P16 control-plan producer reference: verify the accepted BGOW-001.144 FULL control-plan and execution evidence through the BGOW-001.46 index.
+
+P20 final join verifies the frozen BGOW-001.144 control plan and the final BGOW-001.137 readiness lineage through the exact BGOW-001.46 index bindings.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

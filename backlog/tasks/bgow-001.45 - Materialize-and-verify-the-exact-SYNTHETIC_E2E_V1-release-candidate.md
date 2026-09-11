@@ -4,7 +4,7 @@ title: Materialize and verify the exact SYNTHETIC_FULL_V1 release candidate
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-10 23:44'
+updated_date: '2026-09-11 00:24'
 labels:
   - feature
   - implementation
@@ -207,7 +207,7 @@ risk_ids: R-01-R-29
 - [ ] #5 Before RC completion reconcile every deployed route, capability, signing branch, artefact and claim label against the canonical capability and signing-overlay matrices, the FULL delta profile and an approved change log. Undeclared, disabled-but-present or unapproved drift rejects the candidate, and a no-entry-point negative runs for the exact FULL inactive set (CAP-032, CAP-034, CAP-038, CAP-050, CAP-053, the unselected CAP-024, the conditional CAP-037 qualified-timestamp branch (while its inherited synthetic trusted-time support branch stays active), and the CAP-035 qualified-seal and qualified-timestamp branches with CTR-041).
 - [ ] #6 The candidate carries the evidence DEC-030 requires for the whole overlay: every accepted Run 2 task records its exact candidate, inputs, command, result and human execution, and no unexecuted flow is recorded as PASS. A task whose demo or smoke drive was not executed blocks the candidate instead of being aggregated as a pass.
 - [ ] #7 A human brings the release candidate composition up from the runbook, executes the Tier A and Tier B demo scenarios against the exact candidate bytes and confirms every observation in the demo environment; the reviewer repeats it independently, and one automated smoke drive over both scenarios is part of the declared verification.
-- [ ] #8 Against the exact accepted release candidate, execute the BGOW-001.144 FULL absence predicates for DISABLED_GATE controls SRV-023-C01, SRV-030-C05, SRV-032-C01, WAL-033-C01 and WAL-035-C01 and PROMOTION_BLOCKED controls DAT-001-C02, SRV-023-C02, SRV-026-C04, SRV-030-C01 through C04, SRV-032-C02 through C04, WAL-007-C01, WAL-007-C02, WAL-013-C03, WAL-033-C02, WAL-033-C03, WAL-035-C02 and WAL-035-C03. Capture every declared source slot, prove each mutation can fail, and publish one external content-addressed result per control with all eleven bindings; a missing row, enabled forbidden capability, production claim or E2E result substitution rejects the release candidate.
+- [ ] #8 Against the exact accepted release candidate, execute the BGOW-001.144 FULL absence predicates for DISABLED_GATE controls SRV-023-C01, SRV-030-C05, SRV-032-C01, WAL-033-C01 and WAL-035-C01 and PROMOTION_BLOCKED controls DAT-001-C02, SRV-023-C02, SRV-026-C04, SRV-030-C01 through C04, SRV-032-C02 through C04, WAL-007-C01, WAL-007-C02, WAL-013-C03, WAL-033-C02, WAL-033-C03, WAL-035-C02 and WAL-035-C03. For each row use selector task/BGOW-001.45/control/<lowercase-control-id>/oracle-v1, capture every declared source slot, prove each mutation can fail, and publish one external content-addressed result per control with all eleven bindings; a missing row, enabled forbidden capability, production claim or E2E result substitution rejects the release candidate.
 <!-- AC:END -->
 
 ## Definition of Done

@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-11 00:24'
 labels:
   - implementation
 milestone: m-0
@@ -57,6 +57,7 @@ journey_ids: J-07; J-21
 - [ ] #4 A short-lived view does not mint a reusable mailbox access token and does not complete recovery, and unit keys, credentials, PID, RP identities and history never appear in a payload
 - [ ] #5 The pinned axe accessibility gate runs over the mailbox viewer in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #6 A human executes reading a lifecycle notice in the mailbox viewer through its one-time challenge link in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #7 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -70,4 +71,6 @@ journey_ids: J-07; J-21
 
 <!-- SECTION:PLAN:BEGIN -->
 Promote the test-sink contract into a running receiver plus a bilingual accessible viewer page inside the PKG-TESTKIT shared root, using the 256-bit one-time challenge canon fixes and the payload/receipt TTLs of the FULL aggregate table. Keep every isolation property Run 1 asserted, and prove the five refusal cases, the leakage absences and the axe gate. CTR-015 senders are wired by their own component tasks.
+
+Before freezing the candidate, compare every BGOW-001.144 selected-FULL control-plan and execution-contract byte with the assigned base and fail on drift. Keep task-owned implementation results outside the frozen plan and preserve their exact plan binding.
 <!-- SECTION:PLAN:END -->

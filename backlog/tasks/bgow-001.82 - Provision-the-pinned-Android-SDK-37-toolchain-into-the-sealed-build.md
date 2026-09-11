@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-10 05:03'
+updated_date: '2026-09-11 00:24'
 labels:
   - implementation
 milestone: m-0
@@ -68,6 +68,7 @@ journey_ids: J-01; J-10
 - [ ] #6 Image reproducibility is unchanged (two builds produce the same descriptor), the image-licence check and the evidence generator record the new toolchain rows, and the Kotlin/JDK/AGP matrix is reconciled into one tested combination rather than two competing compiler pins
 - [ ] #7 This task delivers no surface of its own; its result becomes human-visible as the Android wallet activation flow that this toolchain builds and runs in the Android wallet application shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #8 Re-derive the two existing BouncyCastle and SVC-PID descriptive source-line anchors in gradle/libs.versions.toml against the current referenced canonical rows, closing .143 F1. These are comment-only traceability bindings; preserve the corresponding dependency values except for the separately required FULL coordinate updates, and verify the normal dependency-cache and build closure after the whole-file digest changes. No comment is treated as an executable policy oracle.
+- [ ] #9 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -81,6 +82,8 @@ journey_ids: J-01; J-10
 
 <!-- SECTION:PLAN:BEGIN -->
 Follow the Swift and PostgreSQL provisioning precedent: pin every SDK, emulator and system-image archive with its digest and licence, stage it outside the network-disabled step, mount it read-only, and extend the lock, licence and evidence descriptors together. Add the FULL Maven coordinates to the verified closure. Add one gate target with an explicit checked /dev/kvm pass-through and a narrowly writable AVD directory. Prove hermetic use with a throwaway library module, a throwaway Compose module and an adb install/launch probe.
+
+Before freezing the candidate, compare every BGOW-001.144 selected-FULL control-plan and execution-contract byte with the assigned base and fail on drift. Keep task-owned implementation results outside the frozen plan and preserve their exact plan binding.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

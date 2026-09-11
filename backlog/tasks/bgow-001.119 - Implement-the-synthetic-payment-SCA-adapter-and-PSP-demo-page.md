@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 23:43'
+updated_date: '2026-09-11 00:24'
 labels:
   - feature
   - implementation
@@ -73,6 +73,7 @@ journey_ids: J-17
 - [ ] #9 A DAT-002-C05 colluding-observer probe covers the enabled TS12 SD-JWT VC/OpenID4VP channel across the ASPSP issuer, payment RP, PSP, verifier, validation service, status service, adapter, stores, caches and logs. It fails if the synthetic payer reference or any reusable subject, credential, issuer-signature, holder-key, status-index, proof, presentation, transaction, session, device or installation correlator survives across independently authorised payments; only the exact per-transaction TS12 history fields may remain.
 - [ ] #10 For exactly these selected FULL controls - SRV-031-C02, SRV-031-C03, SRV-031-C04, SRV-031-C05 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.119/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. Missing slots, stale or cross-profile inputs, an unproven mutation or E2E evidence substitution fail the task.
 - [ ] #11 The TS12 payment request is signed only by the accepted OPS-KEYS JAR leaf registered for the payment RP; the payment-RP .test identity key authenticates that fixture peer and never signs the request object. The ASPSP credential issuer and provider-status keys remain test-only, separately owned and purpose-bound. Trust publication exposes their accepted access/status chains without adding a root, and wrong-key, wrong-purpose, unpublished-chain and fixture-key substitution cases are refused.
+- [ ] #12 The residual-linkability evidence includes the colluding public edge observer and compares wire metadata across independent transactions: request and response sizes and padding class, timing and retry/failure behaviour, TLS or access-certificate chain, response-encryption key binding and holder-proof binding. A reusable cross-transaction value or stable distinguishable wire pattern outside the canonical minimised history fails the channel; the probe retains no payload or secret.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -94,4 +95,6 @@ Add the payment-channel residual-linkability probe to the end-to-end adapter dri
 Execute and retain the BGOW-001.144 FULL control evidence for SRV-031-C02, SRV-031-C03, SRV-031-C04, SRV-031-C05 from this task's real candidate outputs. Capture every declared slot, run both the accepted predicate and its mutation, and hand the exact-candidate bound results to the release index without manufacturing a source or reusing E2E evidence.
 
 Consume the accepted actor-specific payment-RP JAR leaf and published access chain for request signing, while keeping peer identity, ASPSP issuance and provider-status signing in their separate fixture-only purposes. Exercise the wrong-key and unpublished-chain refusals end to end.
+
+Extend the channel linkability drive to the public edge and the canonical size, timing, certificate-chain, response-encryption, holder-binding and failure dimensions, using payload-free captures and independent transactions.
 <!-- SECTION:PLAN:END -->

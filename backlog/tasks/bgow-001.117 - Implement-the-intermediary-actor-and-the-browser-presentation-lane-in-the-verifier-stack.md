@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-10 22:26'
+updated_date: '2026-09-11 00:24'
 labels:
   - feature
   - implementation
@@ -61,6 +61,8 @@ journey_ids: J-15
 - [ ] #6 The pinned axe accessibility gate runs over the browser-lane and intermediary screens the verifier portal adds in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #7 A human executes starting a browser-lane combined presentation at the verifier portal through the named intermediary and reading the bound minimal result and one terminal partial-failure outcome on the screens this task adds in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #8 A residual-linkability probe compares RP, intermediary and verifier stores, caches, logs, browser state and retained history across transactions and fails if any reusable subject, credential, holder-key, status, proof, presentation, session, device or installation correlator crosses actors; the final RP and intermediary identity fields explicitly required in the wallet's minimised local-history record are the only retained actor metadata allowed.
+- [ ] #9 The intermediary request object is signed by the intermediary's own accepted BGOW-001.81 FULL access/JAR leaf. The verifier refuses the E2E verifier-request-signer, either membership-RP leaf, the payment-RP leaf and any wrong-purpose or unpublished chain for that intermediary request.
+- [ ] #10 The residual-linkability evidence includes the colluding public edge observer and compares wire metadata across independent transactions: request and response sizes and padding class, timing and retry/failure behaviour, TLS or access-certificate chain, response-encryption key binding and holder-proof binding. A reusable cross-transaction value or stable distinguishable wire pattern outside the canonical minimised history fails the channel; the probe retains no payload or secret.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -76,4 +78,8 @@ journey_ids: J-15
 Add the intermediary actor to the registry and the browser lane to the verifier stack over the pinned Digital Credentials API adapter, implement the combined ordered query with per-item validation, and prove zero persistence at every layer plus the collusion, mix-up, replay, crash and partial-failure negatives. Demonstrate the portal screens this task itself adds as its own human acceptance; the complete wallet-side journey remains additional integration acceptance in the intermediary wallet task.
 
 Add an explicit cross-actor residual-linkability probe with an enumerated prohibited set and distinguish it from the narrowly allowed wallet-history actor metadata.
+
+Consume the actor-specific FULL access/JAR leaf and published chain from BGOW-001.81 for each request, and exercise E2E-signer, cross-actor, wrong-purpose and unpublished-chain refusals before any wallet or verifier state advances.
+
+Extend the channel linkability drive to the public edge and the canonical size, timing, certificate-chain, response-encryption, holder-binding and failure dimensions, using payload-free captures and independent transactions.
 <!-- SECTION:PLAN:END -->

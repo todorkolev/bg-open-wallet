@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-11 00:24'
 labels:
   - implementation
 milestone: m-0
@@ -54,6 +54,7 @@ journey_ids: J-17; J-19
 - [ ] #4 SVC-ATTEST and ADP-SCA acquire no PSP issuer authority from these peers: the ASPSP issuer identity, key and status namespace are separate, and a test proves neither component can issue an SCA attestation
 - [ ] #5 The country-pair foreign matching source is generated, deterministic and isolated: it returns the fixture rows for each admitted country pair, routes to no real payment rail and no authoritative national registry, keeps egress deny-by-default to its own endpoint, and labels every response SYNTHETIC TEST / NOT CERTIFIED
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the payment SCA and cross-border flows these peers serve in the Tier B demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #7 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -67,4 +68,6 @@ journey_ids: J-17; J-19
 
 <!-- SECTION:PLAN:BEGIN -->
 Build the ASPSP attestation provider, the separate payment-RP identity and the country-pair matching source inside the PKG-TESTKIT shared root over their generated CTR-039, CTR-033 and CTR-032 contracts. Issue the complete rulebook metadata and clip validity to the tighter of 24 hours, teardown and issuer-key expiry. Pin the four TS12 schemas from one standards commit into the release-bound fixture. Prove the issuer-authority separation, the metadata refusals and the deterministic matching results with negatives.
+
+Before freezing the candidate, compare every BGOW-001.144 selected-FULL control-plan and execution-contract byte with the assigned base and fail on drift. Keep task-owned implementation results outside the frozen plan and preserve their exact plan binding.
 <!-- SECTION:PLAN:END -->

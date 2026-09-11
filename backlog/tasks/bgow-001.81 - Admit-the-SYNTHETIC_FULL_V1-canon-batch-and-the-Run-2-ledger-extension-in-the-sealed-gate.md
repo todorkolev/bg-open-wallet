@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-10 23:44'
+updated_date: '2026-09-11 00:24'
 labels:
   - implementation
 milestone: m-0
@@ -82,6 +82,7 @@ modified_files:
   - integration/mobile/ios-qualification
   - settings.gradle.kts
   - services/trust-publication
+  - adapters/rp-access-ca
 parent_task_id: BGOW-001
 type: task
 ordinal: 81000
@@ -117,7 +118,8 @@ journey_ids: J-18; J-20; J-22
 - [ ] #11 The release artifact-set tooling supports an explicit FULL-selected inventory derived from the canonical active execution-unit rows and applicable owner locks, including the internal catalog-source worker, operator portal and the admitted IOSWalletCore plus web-rendering deliverable. Profile, overlay and release-profile bindings, artifact identifiers, families, channel/media-type and project-signature bindings describe the selected admitted outputs; row and family counts are derived consequences, not the inherited E2E ceiling or an invented fixed FULL count. The iOS core/web output remains represented without native IPA, simulator, Apple qualification or platform-assurance claims; its packaging does not constrain the bridge choice owned by the iOS tasks. An independent oracle re-derives the inventory and bindings from their inputs, and a valid control plus intended-site negatives prove refusal of missing, duplicate, unexpected, inactive, wrong-profile and misbound rows. Source, SBOM, provenance, byte identity and applicable signing/retention constraints stay enforced. E2E selection retains its exact existing bindings, 21 ordered rows, 20 families and channel/signature rules. This task implements and tests the inventory tooling; producing tasks supply real outputs and BGOW-001.45 verifies their complete exact-C artifact set before acceptance.
 - [ ] #12 The FULL-selected OPS-KEYS catalogue and artefact-binding allowlist gain the separately owned implementation-lock rows required for the demo-membership issuer, generic-membership status and provider-status signers, plus the membership trust-anchor publication where the accepted chain requires it. Every key stays type-, purpose-, owner- and namespace-separated; an absent, extra, unknown, mismatched or cross-purpose-reused row is refused. The E2E-selected 45-key catalogue and nine roots remain exact and unchanged, and BGOW-001.103 and BGOW-001.115 consume the accepted FULL handoff rather than generating a key on demand.
 - [ ] #13 The selected FULL OPS-KEYS catalogue carries four distinct online RP request-object/JAR signing leaves for membership RP A, membership RP B, the named intermediary and the TS12 PSP/payment-RP registry record. Each leaf has a separate logical ID, owner, purpose and namespace and is distinct from the E2E verifier-request-signer; missing, extra, cross-purpose or cross-actor reuse is refused.
-- [ ] #14 The FULL trust-publication output publishes the membership issuer chain and the four RP leaf chains through the accepted ADP-RP-ACCESS-CA under the existing selected nine-root trust set. It adds no root, preserves every E2E root and selected E2E byte, and proves that an untrusted, wrong-purpose, wrong-actor or unpublished leaf is refused before an online request is accepted.
+- [ ] #14 The FULL trust-publication output publishes the membership issuer chain under its accepted issuer trust chain and, separately, the four RP access-leaf chains issued by ADP-RP-ACCESS-CA, all under the existing selected nine-root trust set. It adds no root, preserves every E2E root and selected E2E byte, and proves that an untrusted, wrong-purpose, wrong-actor or unpublished leaf is refused before an online request is accepted.
+- [ ] #15 ADP-RP-ACCESS-CA admits a profile-conditional FULL branch for exactly the four actor-specific online leaves declared in AC13, while the E2E-selected single verifier-request-signer branch and its fixtures retain their exact behavior. Issuance and validation bind actor, key ID, purpose, namespace, domain and chain; an unknown actor, an E2E signer on a FULL actor, another FULL actor's leaf, wrong purpose/namespace/domain or an unpublished chain is refused at the adapter boundary.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -137,6 +139,8 @@ Consume the selected-profile component-manifest schema and its schema-validation
 Extend the selected FULL OPS-KEYS implementation lock and its exact artefact bindings for the provider and generic-membership branches before their consumers run. Treat the new logical IDs as implementation-lock values governed by the FULL own-signer and distinct-key requirements, enumerate the complete selected catalogue in OpsKeysTest, and prove missing, extra, wrong-owner, wrong-purpose, wrong-namespace and cross-purpose-reuse refusals while preserving every E2E-selected catalogue and root byte.
 
 Extend the selected FULL key catalogue and trust publication with four actor-specific online RP request-object signers and their access-CA leaf chains. Keep these leaves separate from verifier signing and every fixture-only identity, issuer and status key, preserve the nine selected trust roots and prove actor, purpose, namespace, chain and publication refusal cases.
+
+Extend the ADP-RP-ACCESS-CA issuing and validation boundary with the same selected-profile split as the FULL key catalogue: admit exactly the four actor-specific leaves on FULL, preserve the E2E single-leaf behavior, and prove actor, key, purpose, namespace, domain, chain and publication separation at the actual hard-coded boundary.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
