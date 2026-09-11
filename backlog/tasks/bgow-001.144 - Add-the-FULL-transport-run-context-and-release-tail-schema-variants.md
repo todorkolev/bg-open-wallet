@@ -4,7 +4,7 @@ title: Add the FULL runtime schemas and control-execution contracts
 status: To Do
 assignee: []
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-11 06:37'
+updated_date: '2026-09-11 08:22'
 labels:
   - implementation
 milestone: m-0
@@ -52,6 +52,11 @@ modified_files:
     packages/testkit/onboarding/reference-traces/full-control-oracle-regression-v1.json
   - >-
     packages/testkit/onboarding/reference-traces/full-control-oracle-regression-v1.schema.json
+  - adapters/authentic-sources/scripts/contract_oracle.py
+  - >-
+    adapters/authentic-sources/src/main/kotlin/bg/openwallet/adapters/authenticsources/SyntheticAuthenticSourceAdapter.kt
+  - >-
+    adapters/identity-proofing/src/main/kotlin/bg/openwallet/adapters/identityproofing/SyntheticIdentityProofingAdapter.kt
 parent_task_id: BGOW-001
 type: task
 ordinal: 144000
@@ -88,6 +93,7 @@ journey_ids: J-22
 - [ ] #10 Separate FULL-profile control-plan vectors and an oracle-regression corpus cover owner IDs, selectors, selected-FULL preconditions, all 26 admitted predicates, all 22 absence predicates, slot capture, mutation failure, content addressing and result binding; the E2E-bound vector and regression files remain byte-identical. The coherent FULL readiness CTR-038 digest, foundation reproducibility manifest and every digest/provenance consumer are regenerated from the new bytes; this is an initial contract-producer handoff, and BGOW-001.137 regenerates the final readiness instance after all later contract artefacts while preserving this control-plan byte-for-byte. A stale digest or candidate-READY row without actual accepted task evidence remains ineffective. BGOW-001.45, .46 and .47 consume the frozen control plan and final accepted readiness lineage, and the E2E evidence lab remains unchanged.
 - [ ] #11 A closed versioned data-inventory schema defines the machine-readable component identity, selected profile, data-governance controller/processor and transfer roles, data classes and identifiers, purpose/lawful-basis category, recipients, logical surface IDs and kinds, stores and backups, retention trigger/period, deletion and verification method, legal hold, subject-rights route, teardown surfaces and referenced artefacts. It contains no deployment controller-adapter or final resource binding; BGOW-001.128 joins each declared surface to the deployed resource and adapter. Valid active-component inventories pass; unknown, missing, duplicate, wrong-profile, dangling-reference, undeclared-store, unbounded-retention and inactive-component runtime inventories fail, with deterministic positive and negative fixtures.
 - [ ] #12 A separate FULL variant of the android-qualification owner-lock schema is generated at packages/contracts/generated/implementation-locks/android-qualification-full-v1.schema.json for the unchanged owner path integration/mobile/android-qualification/locks/android-qualification-v1.lock.json, with profile_id synthetic-full-v1, execution_overlay SYNTHETIC_FULL_V1, owner_task BGOW-001.142, status ACCEPTED_QUALIFICATION_INPUT and assurance_claim NONE. It keeps baseline_versions_lock_sha256, toolchains_lock_sha256, source_inputs, native_locks, android_toolchain and android_sdk with their inherited rules; verifier_tools is exactly ADB and APKSIGNER whose binary digests equal BGOW-001.82 platform-tools and build-tools rows, while BUNDLETOOL remains only in the prohibited promotion AAB/Play flow. It removes run_id, release_run_context_lock_sha256, signer and static_assessment_tool; adds exact emulator and system-images;android-37;google_apis;x86_64 revision/package digests with abi x86_64; and constrains the runner to HARDWARE_ACCELERATED_KVM_EMULATOR on LINUX/AMD64 with KVM REQUIRED. No member references a run context. A run-bound, physical-class, MobSF, signer, hardware-assurance, missing-digest or post-build member is refused.
+- [ ] #13 The three authored sites that pin the canonical input-set digest and source-base commit outside the generator - adapters/authentic-sources/scripts/contract_oracle.py, adapters/authentic-sources/src/main/kotlin/bg/openwallet/adapters/authenticsources/SyntheticAuthenticSourceAdapter.kt and adapters/identity-proofing/src/main/kotlin/bg/openwallet/adapters/identityproofing/SyntheticIdentityProofingAdapter.kt - equal the canonical input-set digest and source-base commit this candidate generates. If the canonical inputs changed after they were written, this task rebinds exactly those two constants in each file and changes nothing else there, and all prior test names and oracles of both adapters are retained.
 <!-- AC:END -->
 
 ## Definition of Done

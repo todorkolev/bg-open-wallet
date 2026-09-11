@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-11 06:36'
-updated_date: '2026-09-11 06:36'
+updated_date: '2026-09-11 08:22'
 labels:
   - feature
   - implementation
@@ -59,6 +59,7 @@ journey_ids: J-02
 - [ ] #3 The exact CTR-002 and CTR-026 wire contracts, including the WP-40 padded Proof-of-Age body sizes and timing, stay byte-identical at the edge, and every Run 1 regression is retained. All prior test names and oracles are retained, and the count of test names is not lower than at the base; a deleted or weakened test is a lost regression.
 - [ ] #4 If any wire leg cannot be served byte-identically through the Keycloak boundary, the task stops BLOCKED naming the leg, with evidence, instead of changing a wire contract.
 - [ ] #5 A human executes PID and Proof-of-Age issuance from the emulator wallet through the issuer-authorization Keycloak with attestation-based client authentication in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 The issuer-authorization Keycloak has its own database, keys, administrators and recovery domain on the same Keycloak 26.6.2 product line, separate from the BGOW-001.84 workforce deployment; a database, key, administrator or recovery path shared with it is refused, each with its own test.
 <!-- AC:END -->
 
 ## Definition of Done

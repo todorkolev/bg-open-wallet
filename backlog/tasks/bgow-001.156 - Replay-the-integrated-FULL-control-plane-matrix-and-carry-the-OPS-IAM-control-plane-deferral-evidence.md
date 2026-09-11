@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-11 06:36'
-updated_date: '2026-09-11 06:36'
+updated_date: '2026-09-11 08:22'
 labels:
   - feature
   - implementation
@@ -52,7 +52,7 @@ journey_ids: J-22
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 Against the running FULL composition the task replays the inherited BGOW-001.22 component-runtime obligation (real provider, broker, bootstrap, edge and partition tests) and the BGOW-001.09 integrated-runtime obligation (the complete startup, exact direct-PKCS11 allowlist, partition, fallback and teardown matrix) from baseline/test-profiles/onboarding-synthetic-v1.yaml, together with SPIRE registration and SVID issuance, Keycloak-backed iam-controller authorization, the privileged-operation audit/evidence composition and the edge SPIFFE route and failure traces.
-- [ ] #2 For exactly the 299 rows BGOW-001.150 assigns to this task, across the 16 categories quoted verbatim in the description, the worker hands the manager one BGOW-001.150 carrier record per category - the single line IAM deferral settlement: urn:sha256:<hex> <single-line RFC 8785 JCS> with the bgow.iam-deferral-settlement.v1 members - whose evidence entries name this replay's in-tree tests, content-addressed reports or accepted control results.
+- [ ] #2 For exactly the 299 rows BGOW-001.150 assigns to this task, across the 16 categories quoted verbatim in the description, the worker hands the manager one BGOW-001.150 carrier record per category - the single line IAM deferral settlement: urn:sha256:<hex> <single-line RFC 8785 JCS> with the bgow.iam-deferral-settlement.v1 members - whose evidence entries use only the BGOW-001.150 kinds: IN_TREE_TEST selectors of tests present at this task's candidate that exercise the row's obligation, including accepted earlier G1/G2 foundation, release-gate and other components' randomness tests that the gate runs unchanged; ACCEPTED_CONTROL_RESULT entries equal to a result recorded verbatim in an earlier task's append-only Done Final Summary; and CONTENT_ADDRESSED_REPORT entries only for reports this replay itself produces and binds to its candidate. No entry cites this task's own carrier lines or a task that runs after it, and an earlier result is never presented as produced by this replay.
 - [ ] #3 Before acceptance the task evaluates its exact carrier lines with the accepted BGOW-001.150 simulated-Done validator, with this task's status and Reviewed candidate substituted in memory and no file written, and the evaluation passes. The manager records the lines verbatim in the append-only Done Final Summary, and the first real gate after the Done commit re-evaluates the same bytes.
 - [ ] #4 No row is relabelled as a limitation: a row the running composition cannot honestly produce blocks this task with the exact row named. All prior test names and oracles are retained, and the count of test names is not lower than at the base; a deleted or weakened test is a lost regression.
 - [ ] #5 A human executes the integrated control-plane replay and traces one carrier record per category back to its evidence in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification

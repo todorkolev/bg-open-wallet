@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 00:24'
+updated_date: '2026-09-11 08:21'
 labels:
   - implementation
 milestone: m-0
@@ -29,6 +29,8 @@ references:
   - docs/architecture/interfaces.md
 modified_files:
   - packages/testkit
+  - scripts/contracts/ownership_specs.py
+  - scripts/contracts/test_foundation.py
 parent_task_id: BGOW-001
 type: task
 ordinal: 88000
@@ -58,6 +60,7 @@ journey_ids: J-07; J-21
 - [ ] #5 The pinned axe accessibility gate runs over the mailbox viewer in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #6 A human executes reading a lifecycle notice in the mailbox viewer through its one-time challenge link in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #7 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
+- [ ] #8 Every nongenerated file this task adds under packages/testkit gets an exact-path ownership claim naming BGOW-001.88 in scripts/contracts/ownership_specs.py, and scripts/contracts/test_foundation.py extends its exact expected declared-path set by exactly those claims, keeping every existing test name, within this candidate; python3 -B -m unittest scripts.contracts.test_foundation passes and an unclaimed file fails the foundation drift check.
 <!-- AC:END -->
 
 ## Definition of Done

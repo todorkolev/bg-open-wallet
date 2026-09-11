@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-10 05:03'
-updated_date: '2026-09-11 06:37'
+updated_date: '2026-09-11 08:22'
 labels:
   - implementation
   - integration
@@ -20,6 +20,7 @@ dependencies:
   - BGOW-001.118
   - BGOW-001.126
   - BGOW-001.146
+  - BGOW-001.120
 references:
   - docs/requirements/cross-cutting.md
   - docs/requirements/acceptance-criteria.md
@@ -44,6 +45,7 @@ modified_files:
   - packages/testkit/conformance
   - integration/presentation/conformance
   - scripts/contracts/ownership_specs.py
+  - scripts/contracts/test_foundation.py
 parent_task_id: BGOW-001
 type: task
 ordinal: 147000
@@ -72,7 +74,7 @@ journey_ids: J-11; J-12; J-15; J-24
 - [ ] #3 The browser/intermediary, W2W, migration and proof-family producer/consumer oracles exercise the exact accepted wire, transcript, actor/session, replay and failure semantics from their pinned contracts and independently derived vectors. Inputs that change the named property fail for its intended reason; a valid unmutated control and targeted mutation demonstrate every added or changed regression. Project encoder output alone is not an independent expected vector.
 - [ ] #4 The accepted E2E same-device and proximity suites remain valid and profile-scoped. FULL retains the original proximity transport exclusions and admits no generic remote-mdoc, arbitrary cross-device, ZKP proximity or unselected-profile fallback; every applicable disabled/no-entry boundary has an executable refusal. Existing E2E no-route outcomes are not globally flipped to enable FULL.
 - [ ] #5 The scoped AgeAtLeast18V1 cases exercise the admitted Android-local producer and JVM remote verification boundary with actual pinned proof/circuit bytes and honest typed results. They preserve unresolved holder/status and non-production findings and demonstrate that a synthetic proof result cannot become business acceptance. The iOS core/web ceiling and unavailable native proof remain explicitly unsupported; the suite cannot manufacture native success, add a cloud prover or claim an unapproved platform/crypto profile to fill a test cell.
-- [ ] #6 The separate portable suite is executed through the existing mandatory repository verification path and retains all prior test names and oracles. All added nongenerated shared-root files get exact-path ownership declarations naming BGOW-001.147 in scripts/contracts/ownership_specs.py within this candidate; an unregistered file or skipped suite blocks verification. Full sealed verification and git diff --check pass on the exact candidate.
+- [ ] #6 The separate portable suite is executed through the existing mandatory repository verification path and retains all prior test names and oracles. All added nongenerated shared-root files get exact-path ownership declarations naming BGOW-001.147 in scripts/contracts/ownership_specs.py within this candidate; an unregistered file or skipped suite blocks verification. Full sealed verification and git diff --check pass on the exact candidate. scripts/contracts/test_foundation.py extends its exact expected declared-path set by exactly those claims, keeping every existing test name, and python3 -B -m unittest scripts.contracts.test_foundation passes.
 - [ ] #7 This task delivers no UI surface of its own. Its project-only suite command and truthful verdict are included in the Tier B demo runbook through BGOW-001.127; a human and the independent reviewer execute it in the demo environment. One automated smoke drive over this task's own suite outputs is part of its declared verification. Project PASS asserts no external independence, interoperability, certification, legal conformance or production qualification; separately selected external suites remain promotion evidence.
 - [ ] #8 For exactly these selected FULL controls - SRV-022-C01, SRV-022-C03, SRV-022-C04, SRV-022-C05, SRV-022-C06, SRV-022-C07 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.147/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->

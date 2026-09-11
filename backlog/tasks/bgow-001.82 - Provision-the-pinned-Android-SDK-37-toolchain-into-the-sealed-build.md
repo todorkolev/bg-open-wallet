@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-11 06:36'
+updated_date: '2026-09-11 08:21'
 labels:
   - implementation
 milestone: m-0
@@ -38,6 +38,8 @@ modified_files:
   - settings.gradle.kts
   - .dockerignore
   - .github
+  - packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json
+  - packages/testkit/onboarding/oracle/result/run-result.mjs
 parent_task_id: BGOW-001
 type: task
 ordinal: 82000
@@ -69,6 +71,7 @@ journey_ids: J-01; J-10
 - [ ] #7 This task delivers no surface of its own; its result becomes human-visible as the Android wallet activation flow that this toolchain builds and runs in the Android wallet application shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #8 Re-derive the two existing BouncyCastle and SVC-PID descriptive source-line anchors in gradle/libs.versions.toml against the current referenced canonical rows, closing .143 F1. These are comment-only traceability bindings; preserve the corresponding dependency values except for the separately required FULL coordinate updates, and verify the normal dependency-cache and build closure after the whole-file digest changes. No comment is treated as an executable policy oracle.
 - [ ] #9 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
+- [ ] #10 If this candidate changes any foundation generator input or generated output, packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json is regenerated and the REPRODUCIBILITY_SHA256 pin in packages/testkit/onboarding/oracle/result/run-result.mjs is set to its raw SHA-256 with no other byte of run-result.mjs changed; otherwise both stay byte-identical. The sealed-lane generated-output drift check passes on the exact candidate.
 <!-- AC:END -->
 
 ## Definition of Done

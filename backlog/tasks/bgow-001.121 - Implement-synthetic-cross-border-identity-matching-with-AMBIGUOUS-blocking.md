@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 06:37'
+updated_date: '2026-09-11 08:21'
 labels:
   - feature
   - implementation
@@ -64,7 +64,7 @@ risk_ids: R-20
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the blocked issuance a holder sees for an ambiguous persona in the cross-border wallet task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #7 The deterministic country-pair fixture and matcher exercise diacritics and transliteration, multiple names, date and place variations, homonyms and missing fields as separate fixture classes across MATCH, NO_MATCH, AMBIGUOUS and INSUFFICIENT; no class is collapsed into a fuzzy best-match threshold and each expected outcome is asserted.
 - [ ] #8 For exactly these selected FULL controls - SRV-026-C01, SRV-026-C02, SRV-026-C03, SRV-027-C02, SRV-027-C03 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.121/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
-- [ ] #9 Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
+- [ ] #9 Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal. Execution unit: ADP-MATCH runs as a module profile of the canonical deduplicated issuer-service execution-unit image shared with SVC-PID and SVC-ATTEST under the BGOW-001.81 AC11 execution-unit rule, keeping its own Dockerfile and bounded Compose profile with its own process profile, identity, credentials and egress; a second image for the same unit or a per-component image row is refused. It joins the demo composition only through its bounded Compose profile in adapters/identity-matching, which the BGOW-001.86 bring-up starts; this task writes no infra/platform path.
 <!-- AC:END -->
 
 ## Definition of Done

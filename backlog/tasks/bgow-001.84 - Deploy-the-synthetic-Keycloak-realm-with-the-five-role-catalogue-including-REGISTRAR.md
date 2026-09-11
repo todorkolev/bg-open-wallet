@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-11 06:36'
+updated_date: '2026-09-11 08:21'
 labels:
   - feature
   - implementation
@@ -53,7 +53,7 @@ journey_ids: J-22
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Keycloak 26.6.2 is pinned by image digest and runs from the composition as a derived workforce image that carries the OPS-KEYS provider JAR of AC7, loads the realm fixture, is reachable at its demo host through the edge and signs realm tokens only through the running BGOW-001.151 broker with the workforce-realm-signer key, with no database, JKS or file-held signing key; a smoke drive obtains a token for each of the five roles through the deployed realm and is part of the declared verification. The Apache Guacamole reference in infra/iam/compose.yaml is pinned by exact image digest and pulled into the offline closure with a pull receipt that binds the registry manifest, config and layer digests; a refusal, floating, placeholder or zero digest is not admitted. This accepted evidence resolves the FULL KEYCLOAK_IMAGE_PULL_RUN and GUACAMOLE_IMAGE_PULL_RUN release-disposition rows; SPIRE_IMAGE_PULL_RUN belongs to BGOW-001.152, which pins, pulls and runs SPIRE. No Guacamole pin, receipt or marker resolves any infra/iam unresolved row; that ledger and infra/iam/qualification stay unchanged.
+- [ ] #1 Keycloak 26.6.2 is pinned by image digest and runs from the composition as a derived workforce image that carries the OPS-KEYS provider JAR of AC7, loads the realm fixture, is reachable at its demo host through the edge and signs realm tokens only through the running BGOW-001.151 broker with the workforce-realm-signer key, with no database, JKS or file-held signing key; a smoke drive obtains a token for each of the five roles through the deployed realm and is part of the declared verification. The Apache Guacamole reference in infra/iam/compose.yaml is pinned by exact image digest and pulled into the offline closure with a pull receipt that binds the registry manifest, config and layer digests; a refusal, floating, placeholder or zero digest is not admitted. This accepted evidence resolves the FULL KEYCLOAK_IMAGE_PULL_RUN and GUACAMOLE_IMAGE_PULL_RUN release-disposition rows; SPIRE_IMAGE_PULL_RUN belongs to BGOW-001.152, which pins, pulls and runs SPIRE. No Guacamole pin, receipt or marker resolves any infra/iam unresolved row; that ledger and infra/iam/qualification stay unchanged. The workforce Keycloak has its own database, keys, administrators and recovery domain, which the later issuer (BGOW-001.154) and holder (BGOW-001.155) deployments must not share.
 - [ ] #2 The realm, condition catalogue, Kotlin role model and IAM tests admit exactly the five roles; REGISTRAR grants registrar scope only, maps to exactly one approval side, and cannot approve or execute a lifecycle mutation on its own. Dual-side mapping, same-person approval, cross-module audience, role or key reuse and any superadmin role fail closed, each with its own test
 - [ ] #3 Every module session issued for the operator portal has its own audience and scope and a TTL of at most 15 minutes; a token replayed across module audiences is refused
 - [ ] #4 The pinned axe accessibility gate runs over the Keycloak login and consent pages a demo operator sees in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run

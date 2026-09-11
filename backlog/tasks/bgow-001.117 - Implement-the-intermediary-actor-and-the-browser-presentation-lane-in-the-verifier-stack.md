@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 00:24'
+updated_date: '2026-09-11 08:21'
 labels:
   - feature
   - implementation
@@ -56,7 +56,7 @@ journey_ids: J-15
 - [ ] #1 The intermediary is a separate SVC-RPREG actor with its own access key, registration, audience and allowed downstream RP and inherits no downstream permission; the signed request binds the final RP, the intermediary identity and role, purpose, exact claims, callback and origin, nonce, expiry and the ordered credential queries
 - [ ] #2 A positive combined request for a minimal allowlisted PID claim and urn:bg-open-wallet:synthetic:demo-membership:1 member=true succeeds with a separate issuer, status and holder-proof check per item; one failed item yields a terminal non-success and never a partial combined result
 - [ ] #3 The browser response is origin-bound, encrypted to the exact verifier session and never exposed as a raw verifiable presentation in JavaScript; the UI receives only the minimal validated result, proved by inspecting the page context
-- [ ] #4 The intermediary forwards one transaction-bound encrypted response without decrypting it and retains nothing: no raw, disclosed, result, consent or handle persistence, queue, dead-letter, browser storage, debug copy or backup; a crash or uncertain forward makes the flow terminal and a retry is a new consented request, and each of those states is asserted by inspecting every layer
+- [ ] #4 The intermediary forwards one transaction-bound encrypted response without decrypting it and retains nothing: no raw, disclosed, result, consent or handle persistence, queue, dead-letter, browser storage, debug copy or backup; a crash or uncertain forward makes the flow terminal and a retry is a new consented request, and each of those states is asserted by inspecting every layer. Every runtime this task adds runs inside the verifier-service and registry-service execution units that the BGOW-001.86 bring-up already starts; it adds no execution unit and writes no infra/platform path.
 - [ ] #5 Colluding RP and intermediary, origin and audience mix-up, replay, crash, retry and partial failure are each refused or terminated with their typed reason, and replay protection and the final result stay at SVC-VERIFIER within the inherited five-minute session and no-backup boundaries with no issuer or registry phone-home
 - [ ] #6 The pinned axe accessibility gate runs over the browser-lane and intermediary screens the verifier portal adds in Bulgarian and English across its representative states (empty, populated, error, expired and refused) and is part of the declared verification; a violation fails the gate and no state is excluded from the run
 - [ ] #7 A human executes starting a browser-lane combined presentation at the verifier portal through the named intermediary and reading the bound minimal result and one terminal partial-failure outcome on the screens this task adds in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification

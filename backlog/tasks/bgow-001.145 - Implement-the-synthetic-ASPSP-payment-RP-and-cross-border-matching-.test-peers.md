@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-11 00:24'
+updated_date: '2026-09-11 08:22'
 labels:
   - implementation
 milestone: m-0
@@ -25,6 +25,8 @@ references:
   - docs/integrations/ext-payment.md
 modified_files:
   - packages/testkit
+  - scripts/contracts/ownership_specs.py
+  - scripts/contracts/test_foundation.py
 parent_task_id: BGOW-001
 type: task
 ordinal: 145000
@@ -55,6 +57,8 @@ journey_ids: J-17; J-19
 - [ ] #5 The country-pair foreign matching source is generated, deterministic and isolated: it returns the fixture rows for each admitted country pair, routes to no real payment rail and no authoritative national registry, keeps egress deny-by-default to its own endpoint, and labels every response SYNTHETIC TEST / NOT CERTIFIED
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the payment SCA and cross-border flows these peers serve in the Tier B demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #7 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
+- [ ] #8 Every nongenerated file this task adds under packages/testkit gets an exact-path ownership claim naming BGOW-001.145 in scripts/contracts/ownership_specs.py, and scripts/contracts/test_foundation.py extends its exact expected declared-path set by exactly those claims, keeping every existing test name, within this candidate; python3 -B -m unittest scripts.contracts.test_foundation passes and an unclaimed file fails the foundation drift check.
+- [ ] #9 The ASPSP, payment-RP and matching peers join the demo composition only through the PKG-TESTKIT bounded Compose profile in packages/testkit, which the BGOW-001.86 bring-up starts; this task writes no infra/platform path, and each peer's .test authority comes from the selected profile's exact authority list served by BGOW-001.86.
 <!-- AC:END -->
 
 ## Definition of Done

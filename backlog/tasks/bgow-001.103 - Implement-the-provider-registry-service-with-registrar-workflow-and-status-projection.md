@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 06:37'
+updated_date: '2026-09-11 08:21'
 labels:
   - feature
   - implementation
@@ -62,7 +62,7 @@ journey_ids: J-18
 - [ ] #5 The delivered SVC-PREG component carries its active-component dossier, its reviewed OpenAPI 3.1 interface artefact, its threat-model and data-disposition entries and its verification evidence. The generated CTR-040 profile is consumed as the accepted output of the contract producer: this task verifies those bytes and their FULL disposition and neither regenerates nor edits them, any further shared-root change needs its own producer handoff, and the no-route oracles are narrowed only to the routes that stay absent
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the provider registration flow driven from the operator portal in the operator provider registrar task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #7 Every provider lifecycle mutation carries two separate JWS approvals over the exact command, record version and digest, produced by distinct named MAKER and CHECKER principals with distinct keys. SVC-PREG verifies both signatures, roles, audiences, expiries and replay state before mutation; same-person, same-key, wrong-role, wrong-audience, changed-digest, expired or replayed approvals are refused, and the operator BFF has no signing authority.
-- [ ] #8 Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
+- [ ] #8 Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal. Execution unit: SVC-PREG runs as a profile of the canonical deduplicated registry-service execution-unit image shared with SVC-STATUS, SVC-RPREG and SVC-CATALOG under the BGOW-001.81 AC11 execution-unit rule, keeping its own Dockerfile and bounded Compose profile with its own process profile, identity, credentials and egress; a second image for the same unit or a per-component image row is refused.
 <!-- AC:END -->
 
 ## Definition of Done
