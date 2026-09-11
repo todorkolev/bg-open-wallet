@@ -4,7 +4,7 @@ title: Run the QR/BLE proximity age check between the wallet and verifier emulat
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-09-11 02:45'
 labels:
   - feature
   - implementation
@@ -55,6 +55,7 @@ journey_ids: J-04
 - [ ] #3 The drive proves zero wallet and verifier network calls during the session, both apps show the single-use result and the wallet records the history entry with attribute identifiers only
 - [ ] #4 A two-emulator smoke drive is part of the declared verification and fails when the transport, the profile or the zero-network property is not the admitted one
 - [ ] #5 A human executes the proximity age check from the wallet emulator to the verifier emulator, or the recorded unavailable result and its exact missing input in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 A colluding-edge-observer regression spans multiple proximity presentations and compares verifier, engagement, BLE edge and any status-observer views that are applicable to the offline session. After subtracting disclosed values and the permitted RP-specific pseudonym, size, timing, certificate-chain, encryption/holder-binding and failure-behaviour metadata reveal no stable wallet, device, credential, key, attestation or session identifier across presentations; the test records any residual linkability risk explicitly and fails when a prohibited stable correlation appears.
 <!-- AC:END -->
 
 ## Definition of Done

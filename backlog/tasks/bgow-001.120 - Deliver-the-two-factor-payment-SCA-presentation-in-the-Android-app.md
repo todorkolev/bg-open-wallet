@@ -4,7 +4,7 @@ title: Deliver the two-factor payment SCA presentation in the Android app
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 01:51'
+updated_date: '2026-09-11 02:46'
 labels:
   - feature
   - implementation
@@ -51,7 +51,7 @@ journey_ids: J-17
 <!-- AC:BEGIN -->
 - [ ] #1 The wallet performs its own request verification before anything is rendered: the JAR signature, the encryption, the SCA category, the allowed transaction type, the localisation and the embedded disclosure policy are each checked in the app, and the connector's assurance is never accepted as a substitute. An invalid signature is refused outright and never degrades into an unsigned request; the separate unsigned branch renders an explicit warning and requires a separate confirmation before any authorization, and each of those checks and both signature branches have their own test
 - [ ] #2 The app renders the exact authorized payload for each of the four transaction types, requires a fresh user action per transaction, and produces a KB-JWT with two distinct amr categories, a unique jti and the exact response_mode, aud, nonce and transaction-data hash
-- [ ] #3 The wallet records the TS12-required local fields for both a successful and a failed authorization - transaction type, payee, amount or scope, transaction reference, outcome and timestamp - and nothing more: no account history, no payment telemetry, no factor secret or PIN, and no PSP-side settlement state. A failure is recorded as a failure rather than omitted, and an inspection after a run proves both the required fields and the prohibited absences
+- [ ] #3 For both a successful and a failed authorization, the wallet records the common local-history envelope exactly as transactionIdentifier, time, transactionType and transactionResult, and records a noncompletion reason for a failed presentation. For TS12 it additionally records transaction_data.payload.transaction_id and the transaction-type name; payment records payee.name and optional pisp.legal_name, login/risk records optional service, account-access records optional aisp.legal_name, and e-mandate records optional nested payment payee.name and pisp.legal_name. It records no amount, scope, additional transaction value, account history, payment telemetry, factor secret, PIN or PSP-side settlement state. An inspection after a run proves both the exact required fields for each type and the prohibited absences.
 - [ ] #4 Possession uses a dedicated opaque non-exportable-through-contract test key and knowledge uses a separate local synthetic PIN verifier limited to five failed attempts per ten-minute window; the secret or PIN never enters an API call, a log or the proof result, and the limit and the lockout are each tested. This is a synthetic factor-isolation test and no hardware or PSD2 assurance is claimed
 - [ ] #5 A changed amount, payee or payload after rendering, a single factor, a duplicate category, a replayed response, an expired consent and a cancellation are each refused with their typed reason
 - [ ] #6 An integration drive covers all four transaction types end to end, both signature branches and the local-history outcomes, and is part of the declared verification

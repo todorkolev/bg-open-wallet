@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-11 01:52'
+updated_date: '2026-09-11 02:45'
 labels:
   - feature
   - implementation
@@ -62,7 +62,7 @@ journey_ids: J-02
 - [ ] #2 A smoke drive calls each service's health endpoint through the edge and exercises, per service, one route this task owns end to end against the running boundary - the authorization and nonce steps of the PID and attestation issuance branches, one authentic-source read and one proofing callback - and is part of the declared verification, failing on an unroutable host, an unhealthy service or an unowned route. It performs no cross-service issuance whose predecessors are not yet packaged: a complete live PID issuance and Proof-of-Age epoch need the trust, status and wallet-provider runtimes and are accepted in the composition task, which lists every required runtime as a dependency
 - [ ] #3 Configuration comes from the composition with synthetic roots, run identifiers and provisioned databases only; no production endpoint, real root or secret is present, and the component profile gate stays green
 - [ ] #4 This task delivers no surface of its own; its result becomes human-visible as PID issuance and Proof-of-Age issuance against these running services in the Android activation and issuance task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
-- [ ] #5 For exactly these selected FULL controls - SRV-021-C02, SRV-021-C03, SRV-021-C04, SRV-021-C06, SRV-021-C08 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.133/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #5 For exactly these selected FULL controls - SRV-021-C02, SRV-021-C03, SRV-021-C04, SRV-021-C08 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.133/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -77,5 +77,5 @@ journey_ids: J-02
 <!-- SECTION:PLAN:BEGIN -->
 Add the missing Dockerfiles, entry points and health endpoints following the three components that already have them, route each through the edge, provision their databases from the composition, and prove reachability plus one owned route per service with a smoke drive. Do not drive a credential issuance whose trust, status or wallet-provider predecessor is not yet packaged; that drive belongs to the composition task.
 
-Execute the accepted BGOW-001.144 FULL controls for SRV-021-C02, SRV-021-C03, SRV-021-C04, SRV-021-C06, SRV-021-C08 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
+Execute the accepted BGOW-001.144 FULL controls for SRV-021-C02, SRV-021-C03, SRV-021-C04, SRV-021-C08 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
 <!-- SECTION:PLAN:END -->

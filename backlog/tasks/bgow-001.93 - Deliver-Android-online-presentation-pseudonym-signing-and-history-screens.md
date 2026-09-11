@@ -4,7 +4,7 @@ title: 'Deliver Android online presentation, signing and history screens'
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 01:51'
+updated_date: '2026-09-11 02:45'
 labels:
   - feature
   - implementation
@@ -57,7 +57,8 @@ journey_ids: J-03; J-06; J-16
 - [ ] #4 A request outside the registered purpose or attribute set, a downgraded request object and an unencrypted response are each refused with their typed reason
 - [ ] #5 An Espresso smoke drive completes one presentation and one signing end to end and is part of the declared verification
 - [ ] #6 A human executes one same-device online presentation to the verifier portal and one PDF signing in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
-- [ ] #7 For exactly these selected FULL controls - WAL-035-C04 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.93/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #7 A colluding-edge-observer regression spans multiple online presentations and compares RP/verifier, intermediary, edge and status-observer views. After subtracting disclosed values and the permitted RP-specific pseudonym, size, timing, certificate-chain, encryption/holder-binding and failure-behaviour metadata reveal no stable wallet, device, credential, key, attestation or session identifier across presentations; the test records any residual linkability risk explicitly and fails when a prohibited stable correlation appears.
+- [ ] #8 For exactly these selected FULL controls - WAL-035-C04 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.93/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
