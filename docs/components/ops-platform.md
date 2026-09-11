@@ -35,9 +35,12 @@ Quadlet/systemd and Ansible are a separate production/Q-25 admission target,
 not a prerequisite or alternative runtime for the active synthetic campaign.
 
 `OPS-PLATFORM` also owns exact `synthetic-run-transport-v1`. Manager-generated
-CoreDNS 1.14.6 serves only the immutable 24-name `bg-open-wallet.test` split
-zone to one run edge (TTL30, no wildcard/delegation/public fallback/change;
-unknown=`NXDOMAIN`). One pinned Nginx/OpenSSL3 TCP443 terminator presents the
+CoreDNS 1.14.6 serves only the selected machine profile's exact
+`bg-open-wallet.test` authority list to one run edge. `SYNTHETIC_E2E_V1` keeps
+its immutable 24-name list; `SYNTHETIC_FULL_V1` uses the explicit inherited-plus-
+FULL list in `baseline/test-profiles/synthetic-full-v1.yaml`. Both keep TTL30,
+no wildcard/delegation/public fallback/activation-time change, and authoritative
+`NXDOMAIN` for every unknown name. One pinned Nginx/OpenSSL3 TCP443 terminator presents the
 single exact-SAN `TRANSPORT_TLS` P-256 edge certificate, requires exact
 SNI=`:authority`/`Host`, and routes static authority/path mappings over SPIFFE
 mTLS without forwarded identity trust. TLS is exactly 1.3 with only the two

@@ -115,6 +115,46 @@ demo_delta:
   mailbox_access: ONE_TIME_CHALLENGE
   real_provider_route: PROHIBITED
   synthetic_dns_tls_and_endpoint_allowlist: REQUIRED
+  exact_https_dns_authorities:
+    - approval.operator.bg-open-wallet.test
+    - aspsp.bg-open-wallet.test
+    - assisted.age-check.rp.bg-open-wallet.test
+    - assisted.egov-login.rp.bg-open-wallet.test
+    - attest.bg-open-wallet.test
+    - audit.operator.bg-open-wallet.test
+    - build.bg-open-wallet.test
+    - catalogue.fixture.bg-open-wallet.test
+    - certification.bg-open-wallet.test
+    - dpa.bg-open-wallet.test
+    - egov-login.rp.bg-open-wallet.test
+    - identity.bg-open-wallet.test
+    - incident-review.operator.bg-open-wallet.test
+    - incident.bg-open-wallet.test
+    - mailbox.bg-open-wallet.test
+    - matching.source.bg-open-wallet.test
+    - membership.issuer.bg-open-wallet.test
+    - membership.rp.bg-open-wallet.test
+    - payment.rp.bg-open-wallet.test
+    - pid.bg-open-wallet.test
+    - provider-registrar.operator.bg-open-wallet.test
+    - report.age-check.rp.bg-open-wallet.test
+    - report.egov-login.rp.bg-open-wallet.test
+    - rights.age-check.rp.bg-open-wallet.test
+    - rights.bg-open-wallet.test
+    - rights.egov-login.rp.bg-open-wallet.test
+    - rp-registrar.operator.bg-open-wallet.test
+    - selfcare.bg-open-wallet.test
+    - status.bg-open-wallet.test
+    - support.age-check.rp.bg-open-wallet.test
+    - support.bg-open-wallet.test
+    - support.egov-login.rp.bg-open-wallet.test
+    - trust.bg-open-wallet.test
+    - ts2.receiver.bg-open-wallet.test
+    - updates.bg-open-wallet.test
+    - wallet-provider.bg-open-wallet.test
+    - wallet.bg-open-wallet.test
+  authority_order: ASCII_LOWERCASE_LEXICOGRAPHIC_ASCENDING_UNIQUE
+  san_inventory_source: EXACT_HTTPS_DNS_AUTHORITIES_NO_OTHER_DNS_IP_URI_EMAIL_OR_WILDCARD_SAN
   egress: DENY_BY_DEFAULT
 control_plane_delta:
   component: APP-OPERATOR

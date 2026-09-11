@@ -182,10 +182,12 @@ post-teardown runtime signing или trusted-time refresh. Ако `.45/.46` не
 build и evidence; стар lock, output или `Done` state не се reuse-ва.
 
 Active Compose runtime-ът използва exact
-`synthetic-run-transport-v1`. Digest-locked CoreDNS 1.14.6 обслужва
-само machine-profile 24-name `bg-open-wallet.test` split zone към един
-run edge, TTL30, authoritative NXDOMAIN за unknown names, без wildcard,
-delegation, public fallback или activation-time change. Pinned Nginx +
+`synthetic-run-transport-v1`. Digest-locked CoreDNS 1.14.6 обслужва само exact authority list-а на
+избрания machine profile в `bg-open-wallet.test` split zone към един run edge.
+`SYNTHETIC_E2E_V1` запазва immutable 24-name list-а, а
+`SYNTHETIC_FULL_V1` използва explicit inherited-plus-FULL list-а от своя machine
+profile. И двата запазват TTL30, authoritative NXDOMAIN за unknown names, без
+wildcard, delegation, public fallback или activation-time change. Pinned Nginx +
 OpenSSL3 PKCS#11 provider terminates one TCP443 listener. TLS minimum=maximum
 1.3, suites са само `TLS_AES_128_GCM_SHA256` и
 `TLS_AES_256_GCM_SHA384`, ALPN е `h2,http/1.1`, PoA cover lane е `h2`,
