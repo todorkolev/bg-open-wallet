@@ -317,9 +317,10 @@ with every current file under
 `docs/` and `baseline/`, explicitly including requirements, acceptance criteria,
 contracts, capabilities, components, integrations, journeys, risks, work
 packages and gates. The deterministic ID/path report is only a smoke check: it
-cannot prove correct decomposition or implementation. Any finding causes a new
-validated plan commit and a fresh review; dispatch preflight/claim may follow
-only a `PASS` explicitly bound to the unchanged current plan SHA. Reviewer
+cannot prove correct decomposition or implementation. Follow **Start** step 7
+of `manage-campaign` for blocking corrections and independent follow-up reviews;
+non-blocking findings alone do not restart planning. Dispatch preflight/claim
+may follow only a `PASS` explicitly bound to the unchanged current plan SHA. Reviewer
 `PASS` records
 a procedural independent assessment bound to a commit; it does not authenticate
 the reviewer or turn text supplied by the manager into external authority.

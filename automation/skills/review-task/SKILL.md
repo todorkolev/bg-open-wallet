@@ -38,7 +38,10 @@ description: Independently review one exact BGOW candidate against its committed
 9. Return exactly `PASS`, actionable `REWORK`, or precise `BLOCKED`, always bound
    to the candidate SHA. Keep the verdict summary normally within 400 words;
    include finding IDs/severity, affected paths and evidence locations. Store
-   long proofs or finding lists in a report and disclose the total finding
+   long proofs or finding lists outside the repository at
+   `$HOME/bgow-scratch/evidence/<task>/<attempt>/<agent-id>/`, separate from
+   disposable test copies. Retain them for manager collection, name their
+   execution environment and paths, and disclose the total finding
    count; brevity must not hide unresolved findings.
 
 A review request is verification of this project's own controls on its own

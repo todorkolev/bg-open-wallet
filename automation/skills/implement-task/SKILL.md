@@ -37,8 +37,12 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
    unpinned dependencies. Create one Conventional Commit candidate.
 9. Return task ID, attempt, base/candidate SHAs, changed paths, command results,
    evidence and blockers. Return `READY_FOR_REVIEW`, never `PASS`, `DONE` or
-   `COMPLETE`. Keep the completion message normally within 400 words; put full
-   logs and regression proofs in evidence files and link their paths. Report
+   `COMPLETE`. Keep the completion message normally within 400 words; retain full
+   logs and regression proofs outside the repository at
+   `$HOME/bgow-scratch/evidence/<task>/<attempt>/<agent-id>/`, separate from the
+   disposable test copies in step 6. Report the execution environment and paths
+   for manager collection; do not delete retained evidence with test copies.
+   Required committed product evidence still follows task scope. Report
    meaningful changes, questions and blockers during work; do not stream a
    transcript of routine commands to the manager.
 

@@ -70,8 +70,8 @@ from review findings are how an acceptance surface becomes unbounded.
 
 The manager supplies the areas in which the previous review of this task raised
 findings. State explicitly whether any of your findings fall in the same areas.
-A repeat there means the requirement is wrong rather than the implementation,
-and the manager owes a triage instead of another attempt.
+A repeat triggers manager triage of the cause before another attempt; it does
+not establish that the requirement is wrong rather than the implementation.
 
 Report `UNPROVEN` rather than accepting what you cannot verify in your own
 environment. Naming a gate you could not run is worth more than implying a

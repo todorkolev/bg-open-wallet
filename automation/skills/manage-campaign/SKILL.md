@@ -24,9 +24,20 @@ approval. Never delegate campaign ownership or create a supervisor service.
 - Prefer a native worker wait with a cursor; retain the returned cursor. Use
   interruptible waits of at most 60 seconds and avoid `status` + `read` +
   `result` chains for the same observation. A timeout warrants another wait,
-  not a transcript read or a diagnosis. Inspect status on a stall, missed
-  deadline or transport failure. Check/renew the manager claim before effects
-  and as needed while waiting. Do not add heartbeat automations or daemons.
+  not a transcript read or a diagnosis. Before dispatch, record a progress-check
+  deadline (default five minutes without meaningful progress), an attempt wall
+  deadline sized to the work, and claim-renewal time before lease expiry. On
+  progress-check expiry, inspect liveness once and ask for status or the blocker;
+  set the next deadline. On wall expiry, triage and explicitly extend with a
+  reason or interrupt/recover; never silently wait forever. A single quiet
+  interval is not failure. Check/renew the claim before effects and at its
+  recorded renewal time. Do not add heartbeat automations or daemons.
+- Keep worker/reviewer logs and long reports outside the repository at
+  `$HOME/bgow-scratch/evidence/<task>/<attempt>/<agent-id>/` in the agent's
+  execution environment. Retain those files through manager collection and the
+  task's evidence-retention obligations; they are distinct from disposable test
+  copies. Record the execution environment with each path so the manager can
+  retrieve it. Required committed product evidence still follows task scope.
 - Keep routine tool output to status, changed facts and artifact paths,
   normally at most 2 KB. Filter/store large output before returning it to the
   manager, and retrieve a targeted excerpt when necessary. A short summary
