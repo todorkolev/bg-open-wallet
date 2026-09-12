@@ -35,11 +35,13 @@ unmutated control first and confirm it passes, because without a passing
 control neither a green nor a red result proves anything. When the mutated
 string occurs more than once, show the mutation hit the intended site.
 
-Put those copies under `$HOME/bgow-scratch` and never under `/tmp`, which is a
+Put those copies under your unique
+`$HOME/bgow-scratch/copies/<task>/<attempt>/<agent-id>/` and never under `/tmp`, which is a
 RAM-backed tmpfs in this container: a tree copy there is resident memory rather
 than disk and has exhausted the container mid-review. Remove each copy once its
-result is recorded, and remove the scratch root itself on exit even when the
-review fails.
+result is recorded, and clean only your disposable copy directory on exit even
+when the review fails. Never remove the shared scratch root, another agent's
+files or retained evidence.
 
 Verify the worker's recorded proof and independently re-execute a
 representative sample rather than the whole battery. Re-execute in full any

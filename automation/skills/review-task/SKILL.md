@@ -20,7 +20,8 @@ description: Independently review one exact BGOW candidate against its committed
 6. Establish that the regressions this candidate adds or changes can fail.
    Break the property in a copy outside the repository, run the single test and
    record the outcome, always after an unmutated control that passes. Place
-   every copy under `$HOME/bgow-scratch`, never under `/tmp`, which is a
+   every copy under your unique
+   `$HOME/bgow-scratch/copies/<task>/<attempt>/<agent-id>/`, never under `/tmp`, which is a
    RAM-backed tmpfs here, and delete each copy once its result is recorded.
    Verify the
    worker's recorded proof and independently re-execute a representative

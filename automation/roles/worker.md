@@ -68,12 +68,14 @@ No regression may mutate the live working tree. Operate on a temporary copy or
 clone, so an interruption cannot strand the repository and a concurrent reader
 cannot observe a half-applied state.
 
-Put that copy under `$HOME/bgow-scratch` and never under `/tmp`. In this
+Put that copy under your unique
+`$HOME/bgow-scratch/copies/<task>/<attempt>/<agent-id>/` and never under `/tmp`. In this
 container `/tmp` is a RAM-backed tmpfs, so a tree copy there is resident memory
 rather than disk: one tree is roughly 2 GiB, and an unmutated control plus a
 handful of mutations has exhausted the container's memory and killed the run
-mid-proof. Remove each copy as soon as its result is recorded, and remove the
-scratch root itself on exit even when the run fails.
+mid-proof. Remove each copy as soon as its result is recorded, and clean only
+your disposable copy directory on exit even when the run fails. Never remove
+the shared scratch root, another agent's files or retained evidence.
 
 Where a task states obligations that regressions must discharge, carry a
 machine-checked mapping from each obligation to the test that discharges it,
