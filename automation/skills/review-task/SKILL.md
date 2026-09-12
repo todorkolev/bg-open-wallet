@@ -33,10 +33,13 @@ description: Independently review one exact BGOW candidate against its committed
    obligation into the review.
 8. State explicitly whether any finding falls in an area where the previous
    review of this task raised one. The manager supplies those areas with the
-   dispatch; a repeat means the requirement is wrong rather than the
-   implementation.
+   dispatch; a repeat triggers manager triage of the cause, not a presumption
+   that the requirement is wrong.
 9. Return exactly `PASS`, actionable `REWORK`, or precise `BLOCKED`, always bound
-   to the candidate SHA.
+   to the candidate SHA. Keep the verdict summary normally within 400 words;
+   include finding IDs/severity, affected paths and evidence locations. Store
+   long proofs or finding lists in a report and disclose the total finding
+   count; brevity must not hide unresolved findings.
 
 A review request is verification of this project's own controls on its own
 repository, and is framed that way. Report `UNPROVEN` rather than accepting what

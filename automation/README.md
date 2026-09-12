@@ -51,6 +51,11 @@ those environment facts separately before dispatch.
 uses short worker/reviewer contexts one task at a time and can recover after
 interruption from committed Backlog.md and Git state.
 
+The [coordination limits](skills/manage-campaign/SKILL.md#coordination-limits)
+keep manager context and tool output bounded, use cursor-based waits, and allow
+reuse of fully bound successful manager checks. Independent candidate review,
+full coverage review on start/recovery and current-document gates still apply.
+
 Foundation work is simply the first dependency layer of normal tasks. There is
 no `BOOTSTRAP` agent, scope or lifecycle.
 
@@ -331,8 +336,9 @@ resume dispatch.
 
 During campaign creation, commit the complete draft plan first, then run
 `swarm validate` from that clean commit; repeat edit/commit/validate after every
-mechanical finding. Obtain a fresh semantic-review `PASS` explicitly bound to
-the unchanged green commit (repeat after every semantic finding/edit), and only
+mechanical finding. Obtain a semantic-review `PASS` explicitly bound to
+the unchanged green commit, following the full-review and correction-follow-up
+rules in [Start step 7](skills/manage-campaign/SKILL.md#start), and only
 then run
 `preflight --phase dispatch` from the clean campaign worktree, because dispatch
 preflight intentionally validates the committed ledger at `HEAD`. Manager claim

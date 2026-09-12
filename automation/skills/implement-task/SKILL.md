@@ -37,7 +37,10 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
    unpinned dependencies. Create one Conventional Commit candidate.
 9. Return task ID, attempt, base/candidate SHAs, changed paths, command results,
    evidence and blockers. Return `READY_FOR_REVIEW`, never `PASS`, `DONE` or
-   `COMPLETE`.
+   `COMPLETE`. Keep the completion message normally within 400 words; put full
+   logs and regression proofs in evidence files and link their paths. Report
+   meaningful changes, questions and blockers during work; do not stream a
+   transcript of routine commands to the manager.
 
 Never edit the campaign branch, `backlog/`, `docs/`, `baseline/`, `automation/`,
 `.gitmodules`, anything below `upstream/`, or generated agent adapters.

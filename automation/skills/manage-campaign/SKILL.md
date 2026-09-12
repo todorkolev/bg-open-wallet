@@ -10,6 +10,48 @@ request to start the complete implementation is the single normal approval
 boundary. After it, do not ask for per-plan, per-task, rework or integration
 approval. Never delegate campaign ownership or create a supervisor service.
 
+## Coordination limits
+
+- Keep one working summary, normally at most 400 words: user stop boundary,
+  task/attempt, exact `P`/`A`/`C`, worker/reviewer IDs and cursors, open finding
+  IDs, check results with artifact paths, and the next action. Replace stale
+  detail at a task boundary; do not append another transcript. It is navigation,
+  never another ledger or proof of success. Recovery still checks Git/Backlog.
+- Give agents the exact task and relevant paths, remaining delta and previous
+  finding areas. They read source files directly. Do not paste complete
+  histories, canonical documents or generated bundles into dispatch prompts.
+  Read worker results once, then fetch only evidence needed for a decision.
+- Prefer a native worker wait with a cursor; retain the returned cursor. Use
+  interruptible waits of at most 60 seconds and avoid `status` + `read` +
+  `result` chains for the same observation. A timeout warrants another wait,
+  not a transcript read or a diagnosis. Inspect status on a stall, missed
+  deadline or transport failure. Check/renew the manager claim before effects
+  and as needed while waiting. Do not add heartbeat automations or daemons.
+- Keep routine tool output to status, changed facts and artifact paths,
+  normally at most 2 KB. Filter/store large output before returning it to the
+  manager, and retrieve a targeted excerpt when necessary. A short summary
+  must disclose omitted findings and point to the full report. Batch independent
+  reads/checks; communicate meaningful progress without narrating unchanged polls.
+- Reuse an implementation worker only after its prior task is finished; when
+  supported, send `/compact` and wait for completion before a new task. Do not
+  compact or interrupt an active attempt just to reduce context. Candidate
+  reviewers remain fresh. Preserve the user's provider/model/effort selection.
+- Before repeating a successful manager-run deterministic check, consult its
+  evidence: exact commit, command and arguments, check code/config and input
+  digests, environment/toolchain identity, exit code, completion time and log
+  path/digest. Reuse only a complete, readable result with every binding still
+  valid, and record the reused evidence. Unknown or changed inputs/environment,
+  missing/failed/interrupted results and expiring or live external checks require
+  execution. Worker self-reports do not replace manager checks. Never reuse
+  evidence across candidate SHAs or override an explicit rerun requirement.
+  Independent reviewer checks, recovery replay and release gates still apply.
+- Apply the same input discipline to expensive generation: inspect the recorded
+  inputs and output digests before restarting it, and never claim completion
+  until its exit and outputs are verified. Preserve a running operation when
+  the user asks to finish the current step, subject to an explicit stop request.
+  After two unchanged observations, stop extra inspection and wait for an event
+  or a declared deadline. Repeated findings use the bounded triage below.
+
 ## Start
 
 1. Read `AGENTS.md`, `automation/roles/manager.md`, `automation/README.md` and
@@ -104,9 +146,19 @@ approval. Never delegate campaign ownership or create a supervisor service.
    requirements, acceptance criteria, contracts, capabilities, components,
    integrations, journeys, risks, work packages and gates. The deterministic
    ID/path coverage report is only a smoke check, not proof of semantic coverage.
-   On any finding, edit the plan, commit a new `P`, run clean validation and
-   repeat with a fresh reviewer. Do not dispatch unless the latest review returns `PASS`
-   explicitly bound to current `P`; do not edit the plan after that `PASS`.
+   Classify findings as `BLOCKING` or `NON-BLOCKING`; a coverage gap or an
+   unverified obligation is blocking. Fix blocking findings in a new committed
+   `P` and run clean validation. Within this uninterrupted planning round, the
+   same independent planning reviewer may follow up using its full review,
+   the exact old/new `P` diff and affected dependency/consumer closure. It must
+   resolve each finding, assess new effects and issue a new verdict for current
+   `P`; a previous `PASS` never transfers to changed bytes. Start a fresh full
+   review on start/recovery, canonical-document or ownership/boundary changes,
+   missing review context, or an unclear impact closure. Mechanical coverage
+   never substitutes for semantic review. Record non-blocking findings with a
+   disposition at the next permitted checkpoint; they alone do not force another
+   planning round. Dispatch requires an explicit current-`P` `PASS` with no
+   unresolved blocking findings; do not edit the plan after that `PASS`.
 8. From the same clean reviewed `P`, run
    `automation/bin/swarm preflight --phase dispatch`; this phase deliberately
    reads the committed plan at `HEAD` and must be green before the first task is
@@ -178,8 +230,8 @@ approval. Never delegate campaign ownership or create a supervisor service.
    areas in which this review raised findings: they are the input the next
    reviewer needs to see a repeat, and nothing else persists them across a
    recovery. A needed Plan/scope/AC
-   change requires a new `To Do` plan commit `P`, validation and fresh semantic
-   plan review before activation.
+   change requires a new `To Do` plan commit `P`, validation and independent
+   semantic plan review under **Start** step 7 before activation.
    A `NON-BLOCKING` finding does not by itself return a candidate: record it for
    the next candidate on that task and integrate on `BLOCKING`-free reviews.
    Where the integrating review is the last one there is no next candidate, so
@@ -196,9 +248,11 @@ approval. Never delegate campaign ownership or create a supervisor service.
    requirement. Only the last is yours to settle alone. The first four change
    scope, architecture, a controlled document or a claim, so propose and wait
    rather than attempting again while you wait.
-   Before every candidate, diff the test names against the previous candidate. A
-   count that fell while the suite stayed green is a lost regression.
-   On `PASS`, rerun applicable checks, verify
+   Before every candidate, compare changed tests with the previous candidate;
+   require a property-to-test mapping for removed or consolidated cases so that
+   a green suite cannot conceal lost coverage.
+   On `PASS`, confirm applicable checks using still-valid manager evidence under
+   **Coordination limits**, execute any missing or invalidated checks, verify
    campaign `HEAD` is still `A`, and fast-forward exactly `A` to `C`. If `HEAD`
    moved, reject `C` as stale and create/review a new attempt; do not silently
    rebase an already reviewed SHA.

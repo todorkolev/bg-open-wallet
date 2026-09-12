@@ -30,9 +30,9 @@ that cannot arise needs no proof that it is handled, and structural elimination
 beats behavioural proof every time. This question belongs at plan time; the
 worker asks it again at implementation time.
 
-After a candidate is rejected, iterate the plan under a fresh independent
-review before implementing again. A plan round costs minutes and an
-implementation round costs hours.
+After a candidate is rejected, repair defects against the unchanged contract
+in the next bounded attempt. Replan only when scope, dependencies or acceptance
+must change; follow the planning-review rules in `manage-campaign` then.
 
 ## The autonomy boundary
 
@@ -59,11 +59,19 @@ would protect is recorded as a documented limitation, not implemented.
 
 ## Stop before the fourth attempt
 
-Two consecutive reviews finding defects in the same area mean the requirement
-is wrong, not the implementation. After a second consecutive rework on one
-task, run a bounded triage before starting another attempt. Never begin a
-fourth attempt without one.
+Two consecutive reviews finding defects in the same area trigger a bounded
+triage of the cause; they do not establish that the requirement is wrong.
+After a second consecutive rework on one task, triage before another attempt.
+Never begin a fourth attempt without one.
 
-Green is not evidence of coverage. Before every candidate, compare the test
-names against the previous candidate; a count that fell while the suite stayed
-green is a lost regression, not a success.
+Green is not evidence of coverage. Before every candidate, compare changed
+tests with the previous candidate and explain removed or consolidated cases.
+Require evidence that their properties remain covered, not a monotonically
+increasing test count.
+
+## Keep coordination small
+
+Follow the operating limits in `manage-campaign`: one compact current-task
+summary, cursor-based waits and evidence paths instead of transcript replay.
+Own planning, integration and controlled changes; do not implement an ordinary
+worker's task in parallel or repeat its investigation without a concrete gap.
