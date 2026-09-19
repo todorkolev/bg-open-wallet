@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude-opus5-high'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-11 09:55'
+updated_date: '2026-09-19 22:11'
 labels:
   - implementation
 milestone: m-0
@@ -185,3 +186,20 @@ Freeze the accepted FULL control-plan, its schema, predicate specifications and 
 
 Publish the closed data-inventory schema and fixtures before component dossiers are materialised. Make control ownership generation verify source-producer ordering, and provide a digest-first append-only Done-record handoff that round-trips the maximum 30-control owner without changing automation or canonical evidence paths. First rebind the foundation to the current canon (AC14) and re-anchor the two line-anchored ledgers the same canon commit shifted (AC15), so the sealed gate is green before any FULL schema or control-plan change is judged.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-144-attempt-1
+Verification commands: python3 scripts/contracts/foundation.py check; python3 scripts/contracts/foundation.py test; python3 -m unittest -v scripts/contracts/test_foundation.py; FULL control-execution tests and automated smoke; make verify; git diff --check
+Planning checkpoint: 0c1f68357a563434fb3de1847b20f6e53f52d133
+Planning review: PASS; Claude Opus 5 high; bgow-recovery-plan-20260919; /home/vscode/bgow-scratch/evidence/planning/20260919/bgow-recovery-plan-20260919/report.md (bgow-devcontainer)
+Recovery validation: 229 automation tests PASS; clean current plan and dispatch preflight PASS.
+Planning N1 (non-blocking): dangling DAT-005 in synthetic-full-v1.md is deferred to an owner-controlled canonical correction; this candidate must not edit canonical docs.
+Planning N2 (non-blocking): filename/title slug mismatch is cosmetic; leave the task path unchanged.
+Planning N3 (non-blocking): carry explicit SAN inverse-refusal cases (extra IP/URI/email/wildcard SAN and non-ASCII ordering) into BGOW-001.86 review; no plan edit needed.
+Worker model: claude-opus-5; effort high; ponytail full. The main manager retains campaign ownership.
+Progress policy: inspect liveness after five minutes without meaningful progress; attempt wall deadline two hours after dispatch, with explicit triage before any extension. Renew manager claim before effects and before lease expiry.
+Evidence root: /home/vscode/bgow-scratch/evidence/BGOW-001.144/1/ (bgow-devcontainer); retain outside disposable copy directories.
+<!-- SECTION:NOTES:END -->
