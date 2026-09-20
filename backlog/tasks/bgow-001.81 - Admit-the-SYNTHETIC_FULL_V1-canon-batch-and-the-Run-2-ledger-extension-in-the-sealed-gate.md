@@ -3,11 +3,11 @@ id: BGOW-001.81
 title: >-
   Admit the exact SYNTHETIC_FULL_V1 component topology and re-derive every
   frozen literal
-status: In Progress
+status: To Do
 assignee:
   - '@bgow-worker'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-20 20:39'
+updated_date: '2026-09-20 21:59'
 labels:
   - implementation
 milestone: m-0
@@ -84,6 +84,20 @@ modified_files:
   - settings.gradle.kts
   - services/trust-publication
   - adapters/rp-access-ca
+  - integration/onboarding/onboarding-composition-v1.jcs.json
+  - integration/attestation/attestation-composition-v1.jcs.json
+  - >-
+    integration/onboarding/src/main/kotlin/bg/openwallet/integration/onboarding/Composition.kt
+  - >-
+    integration/attestation/src/main/kotlin/bg/openwallet/integration/attestation/Composition.kt
+  - >-
+    integration/onboarding/src/test/kotlin/bg/openwallet/integration/onboarding/Canon.kt
+  - >-
+    integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/Canon.kt
+  - >-
+    integration/onboarding/src/test/kotlin/bg/openwallet/integration/onboarding/OnboardingTest.kt
+  - >-
+    integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/AttestationE2eTest.kt
 parent_task_id: BGOW-001
 type: task
 ordinal: 81000
@@ -142,6 +156,8 @@ Extend the selected FULL OPS-KEYS implementation lock and its exact artefact bin
 Extend the selected FULL key catalogue and trust publication with four actor-specific online RP request-object signers and their access-CA leaf chains. Keep these leaves separate from verifier signing and every fixture-only identity, issuer and status key, preserve the nine selected trust roots and prove actor, purpose, namespace, chain and publication refusal cases.
 
 Extend the ADP-RP-ACCESS-CA issuing and validation boundary with the same selected-profile split as the FULL key catalogue: admit exactly the four actor-specific leaves on FULL, preserve the E2E single-leaf behavior, and prove actor, key, purpose, namespace, domain, chain and publication separation at the actual hard-coded boundary.
+
+Complete the profile-dependent onboarding and attestation composition closure in the two declared composition JSONs, their Composition.kt readers, Canon.kt helpers and executable test entry points. Retain the original E2E manifest-binding projection and disabled-boundary facts; FULL must bind its own selected manifests and must not claim that admitted ADP-MATCH or SVC-CATALOG is disabled. The FULL functional implementations remain with BGOW-001.121 and BGOW-001.104 respectively. Reject stale/mixed-profile bindings and prove both profile branches with independent positive/refusal cases; a bare digest substitution that makes a false disabled claim pass is forbidden. All unrelated composition content and every non-topology family protected by AC8 remain unchanged. AC12-AC15 stay wholly in this task. Use the already pinned sealed build image and accepted caches for focused offline development compilation if needed; development-loop output is not sealed-gate evidence and cannot replace the unchanged official make verify gates.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -158,4 +174,6 @@ Assigned worker: Claude Opus 5, high effort; fresh context in an adopted isolate
 Planning acceptance: f546680ae9f4549dc4d75f1ca00bcd9d721d8f1a, independent Opus 5 high PASS, report SHA256 b0d476465cd04520c4253e57d65e1aadc1f6e7b5c6ca70052ce226a1b55d3c05; all four recovery gaps now have later owners, no blocking findings. make verify-automation and exact-P dispatch preflight passed.
 Recovery review nonblocking dispositions at this permitted checkpoint: NB-A retain .159 WP-90 cross-core consistency allocation with existing precedent, no speculative reassignment; NB-B preserve serial execution and bounded .158 ownership edits, optional shared-writer ordering can be evaluated before its own dispatch; NB-C .157 is explicitly a component-local typed refusal preserving generated wire contracts, not a requirement to edit a generated G1 enum. All other review findings retain their campaign-root Notes dispositions.
 Scope clarification: scripts/build and integration/qes/disabled-capabilities already cover the .144 topology/oracle handoffs; AC6 requires forbidden-set-only absence checks. Respect every .144 Final Summary constraint and preserve E2E behavior. Canon and ledger contract remain unchanged.
+
+Attempt 1 disposition: candidate c4b417d2e5e310a89b95a98cf357c1212bbaeb41 (parent672103f75dd1fbd0d8700b7134ec5aa37b315575) is preserved and NOT ACCEPTED before independent candidate review. Manager scope/shape verification passed, but AC12-AC15 are unimplemented and the worker sealed run logged BUILD FAILED in9m55s at :attest-e2e:attestTest with COMPONENT_BINDING_INVALID; original process exit was not captured, so no official successful gate is claimed. Evidence: /home/vscode/bgow-scratch/evidence/BGOW-001.81/1/manager/candidate-scope.json and /home/vscode/bgow-scratch/evidence/BGOW-001.81/1/bgow-81-implementation-a1/{SUMMARY.md,sealed-verify-run2.log}. One affected-closure pass identified four stale digest pin sites plus two Canon helpers; the two executable test entry points are also scoped for dual-profile regression proof. No other undeclared consumer was found. Missing host JVM tools was refuted as a blocker: the existing pinned image contains Gradle/Kotlin, supports an offline focused development loop, and the original full gate remains mandatory. Next implementation requires a reviewed new plan and monotonic attempt2 checkpoint; preserve candidate1 changes instead of reimplementing them.
 <!-- SECTION:NOTES:END -->
