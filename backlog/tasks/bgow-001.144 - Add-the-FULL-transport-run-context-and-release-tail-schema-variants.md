@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: Rework
+status: To Do
 assignee:
   - '@claude-opus5-high'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-20 07:16'
+updated_date: '2026-09-20 09:42'
 labels:
   - implementation
 milestone: m-0
@@ -129,6 +129,8 @@ modified_files:
   - scripts/platform/test_lock_admission_runtime.py
   - infra/platform/local/locks/README.md
   - scripts/platform/tls_matrix.py
+  - >-
+    integration/qes/disabled-capabilities/src/main/kotlin/bg/openwallet/integration/disabledcapabilities/DisabledCapabilitiesOracle.kt
 parent_task_id: BGOW-001
 type: task
 ordinal: 144000
@@ -197,6 +199,8 @@ Keep the existing release-tooling present-set assertions aligned with the five s
 Close the existing E2E transport-schema consumer fixtures when AC1 adds the required coredns_image_manifest_sha256 member. The two declared infra/platform/local/fixtures transport-lock files remain negative fixtures: the placeholder remains schema-valid and fails for a zero digest, while the mismatched fixture remains schema-valid with nonzero digest fields and fails for its baseline mismatch. Preserve OWNER_ZERO_DIGEST, LOCK-PLACEHOLDER and LOCK-BASELINE assertions and all pre-existing test cases. In scripts/platform/test_lock_admission_runtime.py retain a hard thirteen-field cardinality rather than deriving the expected count from the schema, and make the README assertion reflect the resolved missing-CoreDNS-field obstacle. infra/platform/local/locks/README.md must distinguish that resolved schema omission from the remaining accepted-lock/runtime qualification constraints. Limit these four files to the new required member, cardinality and directly related current-obstacle wording/test alignment. No accepted transport lock, runtime producer, topology, provider binding or canonical document changes; the historical Done BGOW-001.05 record remains intact. Prove the narrow release and lock-admission tests before expensive repository gates, with no removed or weakened refusal coverage.
 
 Close the remaining authored CoreDNS-schema-obstacle statement in scripts/platform/tls_matrix.py by changing only the TLS-30-BLOCKED reason to the absent accepted transport-lock instance. Preserve BLOCKED_ROWS membership, every TLS-30 predicate, the refusal prefix, coverage-map.json and condition-proof-report.md byte-for-byte; this task does not qualify or unblock row 30. Keep every existing test name, including the historical test_closed_twelve_field_lock_can_be_validated_in_memory_only name, while its hard expected count becomes thirteen. Preserve the README's old missing-CoreDNS-field statement as an explicitly attributed historical BGOW-001.05 obstacle and mark it resolved by BGOW-001.144, with a corresponding current-resolution assertion. Preserve verbatim the two still-current accepted-lock lifecycle/no-eventual-writer assertions and their README statements. No fixture or runtime lock gains an acceptance claim.
+
+Close the existing disabled-capabilities source oracle over the component-registry selection point already introduced by AC6. In the declared DisabledCapabilitiesOracle.kt file change only the expected execution_overlays source expression from OVERLAY to SELECTED_OVERLAY. Preserve the conditional inactive-to-empty rule, every assertion and test name, the 38-row/29-active E2E topology and disabled ADP-QTSP/ADP-SCA NO_LOCKS behavior. Do not revert the registry to a hardcoded E2E overlay, alter runtime topology, activate disabled rows or change any fixture, canonical document or historical Done task. Prove the existing normal and mutation Kotlin tests in the sealed lane and demonstrate that a disposable mutation assigning a nonempty overlay to inactive rows is still rejected. Run this narrow consumer check before expensive full repository gates; this is compatibility closure for the existing selector, not a new capability or weakened acceptance.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -216,4 +220,6 @@ Planning nonblocking dispositions: the four-file paragraph covers its four files
 Successor handoffs for Final Summary: BGOW-001.85 owns the real transport/key-provider lock writer and must close ProviderLock.kt's omission of coredns_image_manifest_sha256 from resolved-digest allowlists, with actual-image binding and Kotlin zero/mismatch refusal coverage. Generated-schema producers .44/.50/.131/.137/.82 need explicit cardinality-test ownership. .86 reviewer must include extra IP/URI/email/wildcard SAN and non-ASCII ordering refusals. Preserve data-inventory path and historical .144/.93 names. Current Plan binding count is27 edges (three extra edges from two FULL schemas). Eleven old digest hits only in historical Done .129 are inert evidence, preserve them. Profile-name/SUC traceability and institutional risk owners are promotion/hygiene obligations.
 Worker model: claude-opus-5; effort high; ponytail full. Reuse initialized isolated worktree after old writers stopped. One shared native watcher, five-minute progress deadline, three-hour wall limit with explicit triage before extension, claim checks before effects. ToolSearch then blocking TaskOutput for background work; no repeated log/ps polling.
 Evidence root: /home/vscode/bgow-scratch/evidence/BGOW-001.144/5/<agent-id>/ (bgow-devcontainer). Disposable copies only under /home/vscode/bgow-scratch/copies/BGOW-001.144/5/<agent-id>/, separately from retained evidence.
+
+P5 planning update: C5 c3d81eeb1fdd0d638d653e45fac3a6259dcfdc56 rejected; make verify exited 2 at the disabled-capabilities source oracle expecting the previous OVERLAY spelling. All 111 standalone foundation tests passed on C5, but no result transfers to a later candidate. Add exactly one source-oracle path; all AC/DoD, dependencies, references and canonical requirements stay unchanged. Bounded triage and diagnosis are retained under /home/vscode/bgow-scratch/evidence/BGOW-001.144/5/manager/sixth-attempt-triage.md and ../bgow-144-implementation-a5/DIAGNOSIS-disabled-registry-consumer.md. Independent current-plan review and clean validation are required before attempt 6.
 <!-- SECTION:NOTES:END -->
