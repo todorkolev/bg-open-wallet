@@ -3,11 +3,11 @@ id: BGOW-001.81
 title: >-
   Admit the exact SYNTHETIC_FULL_V1 component topology and re-derive every
   frozen literal
-status: To Do
+status: In Progress
 assignee:
   - '@bgow-worker'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-20 22:22'
+updated_date: '2026-09-20 23:28'
 labels:
   - implementation
 milestone: m-0
@@ -173,15 +173,21 @@ P15 disposition of P14 B1/N2: this task owns the FULL release artifact-set tooli
 
 P16 resolves P15 F6: settings.gradle.kts is the only newly allocated root file. Reading the existing Gradle catalogue and verification metadata does not require changing them. Actual foundation dependency resolution is required; reading or hashing an unrelated lock is not consumption. The six component roots were already in scope. No new product, dependency or SPA implementation is pulled forward from BGOW-001.82/BGOW-001.130.
 
-Attempt: 1
-Worker branch: codex/bgow-001-81-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-81-attempt-2
 Verification commands: make verify; git diff --check. make verify invokes verify-build-foundation and scripts/build/run-target.sh verify via verify-workload, so collect the nested exact-candidate results without duplicate standalone reruns.
 Assigned worker: Claude Opus 5, high effort; fresh context in an adopted isolated worktree. Root manager owns official deterministic gates; worker supplies focused tests and causal regression proofs.
-Planning acceptance: f546680ae9f4549dc4d75f1ca00bcd9d721d8f1a, independent Opus 5 high PASS, report SHA256 b0d476465cd04520c4253e57d65e1aadc1f6e7b5c6ca70052ce226a1b55d3c05; all four recovery gaps now have later owners, no blocking findings. make verify-automation and exact-P dispatch preflight passed.
+Attempt 1 planning acceptance: f546680ae9f4549dc4d75f1ca00bcd9d721d8f1a, independent Opus 5 high PASS, report SHA256 b0d476465cd04520c4253e57d65e1aadc1f6e7b5c6ca70052ce226a1b55d3c05; all four recovery gaps now have later owners, no blocking findings. make verify-automation and exact-P dispatch preflight passed.
 Recovery review nonblocking dispositions at this permitted checkpoint: NB-A retain .159 WP-90 cross-core consistency allocation with existing precedent, no speculative reassignment; NB-B preserve serial execution and bounded .158 ownership edits, optional shared-writer ordering can be evaluated before its own dispatch; NB-C .157 is explicitly a component-local typed refusal preserving generated wire contracts, not a requirement to edit a generated G1 enum. All other review findings retain their campaign-root Notes dispositions.
 Scope clarification: scripts/build and integration/qes/disabled-capabilities already cover the .144 topology/oracle handoffs; AC6 requires forbidden-set-only absence checks. Respect every .144 Final Summary constraint and preserve E2E behavior. Canon and ledger contract remain unchanged.
 
 Attempt 1 disposition: candidate c4b417d2e5e310a89b95a98cf357c1212bbaeb41 (parent 672103f75dd1fbd0d8700b7134ec5aa37b315575) is preserved and NOT ACCEPTED before independent candidate review. Manager scope/shape verification passed, but AC12-AC15 are unimplemented and the worker sealed run logged BUILD FAILED in 9m55s at :attest-e2e:attestTest with COMPONENT_BINDING_INVALID; original process exit was not captured, so no official successful gate is claimed. Evidence: /home/vscode/bgow-scratch/evidence/BGOW-001.81/1/manager/candidate-scope.json and /home/vscode/bgow-scratch/evidence/BGOW-001.81/1/bgow-81-implementation-a1/{SUMMARY.md,sealed-verify-run2.log}. One affected-closure pass identified four stale digest pin sites plus two Canon helpers; the two executable test entry points are also scoped for dual-profile regression proof. No other undeclared consumer was found. Missing host JVM tools was refuted as a blocker: the existing pinned image contains Gradle/Kotlin, supports an offline focused development loop, and the original full gate remains mandatory. Next implementation requires a reviewed new plan and monotonic attempt2 checkpoint; preserve candidate1 changes instead of reimplementing them.
 
 Composition-plan review dispositions: B1 admits both obligation TSVs with their executable-test/independent-literal/proof-output closure; B2 and M2 explicitly separate effective-registry activation verification from unchanged scenario-local seam assertions. M1 preserves existing digest-pinned compose scaffolds; M3 supplies the positive E2E specimen inside scoped test/canon sources; m1 preserves typed-refusal completeness; m2 development-loop guidance is accepted without gate-evidence claims. M4 / BGOW-001.144 C6-N1 explicit decision: retain the pre-existing present-anywhere source-literal oracle limitation, which can admit an inert constant decoy; this task does not claim that oracle is site-bound or tamper-proof. Its required actual-behavior/topology regressions and causal probes remain mandatory. Carry this retained limitation into the task Final Summary and final independent review; do not discard it. Reviewer report: /home/vscode/bgow-scratch/evidence/planning/20260920-bgow81-composition-closure/bgow-81-composition-plan-review-p2/report.md, SHA2567adb0e01ccbfcdfdd5d058d655069bed1e510848a3dffd16283e20bbee0d8753. No canonical or acceptance requirement is deferred.
+
+Planning acceptance: b701d429b8db11d6da06a8f2be75316ecf96dd25, independent Opus 5 high PASS for the entire outstanding graph; exact-P report SHA256 f5015ab9d4b471f15cc042b60a69348f1c10aea1fa35b231246f7e2e5120cc4c, full semantic family report SHA256 64a8916e7d3241e7ea35fb027d78b5de82697435c3b577f509714387d0837bc4. Current-P verify-automation (229 tests), diff check and dispatch preflight passed. S1 later attestation gate closure is now allocated to BGOW-001.115/.123. Reuse preserved candidate1 changes, verify their claimed coverage, complete AC12-AC15 and the declared composition closure in one new candidate whose sole parent is this checkpoint; no partial READY or detached unfinished verification.
+
+Dispatch emphasis under unchanged AC4/AC6: replace the onboarding walletMethods/pidMethods equality against full present-set literals with forbidden-set-only assertions; prove a benign new public method or active route is accepted while every still-forbidden scenario seam is rejected. The disabled-capability ADP-SCA/payment branch is profile-conditional with the original E2E refusal preserved. Do not relax the attestation generic/catalogue/matching/real-provider/WUS scenario seams here; their later functional owners change only their own admitted facts.
+
+Nonblocking carry-forward n2: before BGOW-001.86 activation, its own plan must absorb BGOW-001.144's extra IP/URI/email/wildcard SAN and non-ASCII ordering refusal handoff. Other traceability observations require no present contract change. Retain the existing source-literal inert-decoy limitation in the final handoff. Attempt 2 implementation deadline: 2026-09-21T03:30:00Z.
 <!-- SECTION:NOTES:END -->
