@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: Rework
+status: To Do
 assignee:
   - '@claude-opus5-high'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-20 05:34'
+updated_date: '2026-09-20 06:35'
 labels:
   - implementation
 milestone: m-0
@@ -124,6 +124,10 @@ modified_files:
   - integration/release/release-candidate/release_candidate.py
   - scripts/release/SECURITY-EXIT.json
   - scripts/build/test_release_tooling.py
+  - infra/platform/local/fixtures/transport-lock-placeholder.json
+  - infra/platform/local/fixtures/transport-lock-mismatched.json
+  - scripts/platform/test_lock_admission_runtime.py
+  - infra/platform/local/locks/README.md
 parent_task_id: BGOW-001
 type: task
 ordinal: 144000
@@ -188,6 +192,8 @@ Freeze the accepted FULL control-plan, its schema, predicate specifications and 
 Publish the closed data-inventory schema and fixtures before component dossiers are materialised. Make control ownership generation verify source-producer ordering, and provide a digest-first append-only Done-record handoff that round-trips the maximum 30-control owner without changing automation or canonical evidence paths. First rebind the foundation to the current canon (AC14) and re-anchor the two line-anchored ledgers the same canon commit shifted (AC15), so the sealed gate is green before any FULL schema or control-plan change is judged.
 
 Keep the existing release-tooling present-set assertions aligned with the five schemas added by this task: scripts/build/test_release_tooling.py may change only the two integer cardinalities, from 27 to 32 discovered schema kinds and from 24 to 27 binding-graph nodes (three added schemas carry binding edges). Retain both test names, every assertion, role-noun resolution and graph-alias behavior; no test is removed, skipped, relaxed or replaced with a dynamically self-derived expected count.
+
+Close the existing E2E transport-schema consumer fixtures when AC1 adds the required coredns_image_manifest_sha256 member. The two declared infra/platform/local/fixtures transport-lock files remain negative fixtures: the placeholder remains schema-valid and fails for a zero digest, while the mismatched fixture remains schema-valid with nonzero digest fields and fails for its baseline mismatch. Preserve OWNER_ZERO_DIGEST, LOCK-PLACEHOLDER and LOCK-BASELINE assertions and all pre-existing test cases. In scripts/platform/test_lock_admission_runtime.py retain a hard thirteen-field cardinality rather than deriving the expected count from the schema, and make the README assertion reflect the resolved missing-CoreDNS-field obstacle. infra/platform/local/locks/README.md must distinguish that resolved schema omission from the remaining accepted-lock/runtime qualification constraints. Limit these four files to the new required member, cardinality and directly related current-obstacle wording/test alignment. No accepted transport lock, runtime producer, topology, provider binding or canonical document changes; the historical Done BGOW-001.05 record remains intact. Prove the narrow release and lock-admission tests before expensive repository gates, with no removed or weakened refusal coverage.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -195,20 +201,14 @@ Keep the existing release-tooling present-set assertions aligned with the five s
 <!-- SECTION:NOTES:BEGIN -->
 Attempt: 4
 Worker branch: codex/bgow-001-144-attempt-4
-Verification commands: python3 scripts/contracts/foundation.py check; python3 scripts/contracts/foundation.py test; python3 -m unittest -v scripts/contracts/test_foundation.py; FULL control-execution tests and automated smoke; make verify; git diff --check
-Planning checkpoint: 8aab333f973effd51517705e0b27b37f9aef8f6e
-Planning review: PASS; Claude Opus 5 high; bgow-144-scope-plan-review-20260920; completed all 143 current files semantically; /home/vscode/bgow-scratch/evidence/planning/20260920-bgow144-scope/report.md and per-file-semantic-record.md (bgow-devcontainer).
-Plan validation: 229 automation tests PASS and clean dispatch preflight ready; no blocking plan findings.
-Prior candidate to reuse: 53231b71e1c56db058daa91058062520d92aa37e, parent 4a581986c8ddd158d81198b6c607e6dd1804a5cd. Substantive independent source review had zero blocking findings, but final verdict was pending and manager make verify FAILED (344 tests, three G2lab cases) on one stale authored manifest digest. Not integrated. Diagnosis /home/vscode/bgow-scratch/evidence/BGOW-001.144/3/bgow-144-implementation-a3/DIAGNOSIS-gate-drift.md. Prior results are historical, not PASS for this attempt.
-Remaining delta: rebind only REPRODUCIBILITY_SHA256 in packages/testkit/onboarding/oracle/result/run-result.mjs to the SHA-256 measured from the existing committed foundation-reproducibility-v1.json. The consumer is outside generator inputs/outputs; no regeneration or further digest cascade is required. Audit every authored consumer against current produced bytes before freeze. Address the unrelated nonblocking direct-script import mode in test_foundation.py with a minimal compatibility fix if it preserves declared module mode and all names/oracles. Do not change the already-reviewed R1-R4 product repairs.
-Verification coordination: create the clean candidate before clean-tree gates. Request manager execution of the declared deterministic gates on that exact candidate, inspect their retained logs and repair failures; the manager records its own execution evidence. No duplicate broad suite while the same bound manager-run check is active. Worker executes required focused controls and can-fail proofs. No worker READY_FOR_REVIEW until every applicable command has passed; fresh independent reviewer remains mandatory.
-Previous finding areas: stale AC14 authored consumer pin after R4 regeneration caused all three G2lab gate failures. Earlier R1/R2 cardinality retention, R3 comment and R4 producer-owner dependency guard were independently closed at prior C and remain regression-sensitive. Current N1: direct-script test_foundation.py mode raises KeyError on module alias; declared module mode is valid. Actual AC15 Kotlin execution and all broader gates remain unproven.
-N1 disposition: Plan says nodes/three schemas; the verified count is 27 EDGES, three added edges from TWO FULL schemas. Only the two specified literals change; no edge/schema is invented.
-N2/N3 handoff: retain hard present-set counts and current data-inventory path. Final Summary must warn later generated-schema producers (.44/.50/.131/.137/.82) that added generated schemas require explicit cardinality-test ownership; no speculative task changes now.
-N4 closed by these current-P fields. N5 DAT-005 is deferred to canon owner. N6 keep .144/.93 historical filenames. N7 carry extra IP/URI/email/wildcard SAN and non-ASCII ordering refusals into .86 review. N8 complete all formerly unreached gates. N9 closed by full per-file review. N10/N12 profile-name and SUC traceability are derived, non-blocking hygiene. N11 institutional risk owners are promotion obligations, not engineering completion claims.
-Worker model: claude-opus-5; effort high; ponytail full; manager retains campaign ownership.
-Progress policy: inspect liveness after five minutes without meaningful progress using the existing shared watcher; attempt wall deadline three hours after dispatch, with explicit triage before extension. Renew/check manager claim before effects and before expiry. Shared Agent Workers 0.2.0 observation and long outer waits follow the user's explicit direction.
-Evidence root: /home/vscode/bgow-scratch/evidence/BGOW-001.144/4/ (bgow-devcontainer). Disposable copies only under /home/vscode/bgow-scratch/copies/BGOW-001.144/4/<agent-id>/; retain evidence separately.
-Bounded repeat-area triage: /home/vscode/bgow-scratch/evidence/BGOW-001.144/3/manager/fourth-attempt-triage.md. In-scope implementation omission; no Plan/scope/canon change required. Fourth attempt authorized after completed triage. Reuse the fully initialized prior isolated worktree, with a new branch/base and no live old writers.
-Dispatch efficiency: verify initialized pinned submodules and lock-identical automation dependencies before gates; audit terminal authored pins before freeze; discover native TaskOutput via ToolSearch and block on existing background tasks, without empty-log/ps loops.
+Planning revision: To Do scope repair after rejected C4; no active implementation or candidate review.
+Prior candidate retained: acbc48219a9febaddf5a94cf501616a37a7de373 at base 67aad56e3df3768f75b51da74e290cf97ac98e58. Source review had zero blocking findings, but make verify failed in test_finalization.test_schema_valid_transport_zero_digest_is_rejected; no final PASS and no integration. Later gates remain unrun, not PASS.
+Diagnosis: /home/vscode/bgow-scratch/evidence/BGOW-001.144/4/bgow-144-implementation-a4/DIAGNOSIS-transport-coredns-closure.md (bgow-devcontainer). Three stale consumer files caused three failures; also one stale README assertion. No source writes during diagnosis.
+Bounded triage: /home/vscode/bgow-scratch/evidence/BGOW-001.144/4/manager/fifth-attempt-triage.md. Achievable current AC1 consumer alignment; no canonical or architecture change. Four explicit paths added to reviewed contract before any next attempt.
+Next delta: preserve C4 product bytes; repair only the four declared consumer files. No generation or digest cascade. Keep all existing refusal assertions and hard cardinalities; check test-coverage mapping against C4. Run focused release/lock-admission tests before broad manager gates.
+Prior finding areas remain regression-sensitive: R1/R2 hard cardinalities, R3 graph comment, R4 real source-producer dependency guard, stale authored manifest pin, direct/module import compatibility. C4 focused proofs and source review closed these, but all exact-next-candidate manager gates and a fresh independent review remain required.
+Verification commands: python3 scripts/contracts/foundation.py check; python3 scripts/contracts/foundation.py test; python3 -m unittest -v scripts/contracts/test_foundation.py; FULL control-execution tests and automated smoke; make verify; git diff --check. Actual Kotlin AC15 execution remains mandatory; Python mirrors are insufficient.
+Carried dispositions: existing Plan binding count means 27 edges, with three added edges from two FULL schemas. Preserve the two hard literals. Warn later schema producers BGOW-001.44/.50/.131/.137/.82 about explicit cardinality-test ownership. Keep data-inventory path; DAT-005 awaits canon owner; retain .144/.93 historical filenames; .86 review must cover extra IP/URI/email/wildcard SAN and non-ASCII ordering refusals. Profile-name/SUC traceability and institutional risk owners remain promotion/hygiene obligations. Eleven old digest hits in untouched Done .129 are inert historical evidence and must remain.
+Worker model: claude-opus-5; effort high; ponytail full. Manager retains campaign ownership. Reuse the initialized isolated worktree only after old workers stop. Shared native Agent Workers observation; five-minute progress checks, three-hour attempt wall deadline, claim renewal before effects. Use ToolSearch then blocking TaskOutput for background work, no polling loops.
+Evidence: /home/vscode/bgow-scratch/evidence/BGOW-001.144/4/ and /home/vscode/bgow-scratch/evidence/planning/20260920-bgow144-transport-closure/ (bgow-devcontainer); separate disposable copies from retained evidence.
 <!-- SECTION:NOTES:END -->
