@@ -3,10 +3,11 @@ id: BGOW-001.81
 title: >-
   Admit the exact SYNTHETIC_FULL_V1 component topology and re-derive every
   frozen literal
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@bgow-worker'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-11 06:36'
+updated_date: '2026-09-20 20:39'
 labels:
   - implementation
 milestone: m-0
@@ -149,4 +150,12 @@ Extend the ADP-RP-ACCESS-CA issuing and validation boundary with the same select
 P15 disposition of P14 B1/N2: this task owns the FULL release artifact-set tooling branch and its profile/template/cardinality integrity alongside the existing lock-index branch. No new canonical fixed count, native iOS channel or omitted APP-IOS family is introduced. The iOS tasks retain their existing core/web bridge choice; exact-C production and full inventory consumption remain BGOW-001.45 responsibilities. The parent E2E selection remains unchanged. This corrects missing internal allocation, not a product, security, architecture or canonical requirement.
 
 P16 resolves P15 F6: settings.gradle.kts is the only newly allocated root file. Reading the existing Gradle catalogue and verification metadata does not require changing them. Actual foundation dependency resolution is required; reading or hashing an unrelated lock is not consumption. The six component roots were already in scope. No new product, dependency or SPA implementation is pulled forward from BGOW-001.82/BGOW-001.130.
+
+Attempt: 1
+Worker branch: codex/bgow-001-81-attempt-1
+Verification commands: make verify; git diff --check. make verify invokes verify-build-foundation and scripts/build/run-target.sh verify via verify-workload, so collect the nested exact-candidate results without duplicate standalone reruns.
+Assigned worker: Claude Opus 5, high effort; fresh context in an adopted isolated worktree. Root manager owns official deterministic gates; worker supplies focused tests and causal regression proofs.
+Planning acceptance: f546680ae9f4549dc4d75f1ca00bcd9d721d8f1a, independent Opus 5 high PASS, report SHA256 b0d476465cd04520c4253e57d65e1aadc1f6e7b5c6ca70052ce226a1b55d3c05; all four recovery gaps now have later owners, no blocking findings. make verify-automation and exact-P dispatch preflight passed.
+Recovery review nonblocking dispositions at this permitted checkpoint: NB-A retain .159 WP-90 cross-core consistency allocation with existing precedent, no speculative reassignment; NB-B preserve serial execution and bounded .158 ownership edits, optional shared-writer ordering can be evaluated before its own dispatch; NB-C .157 is explicitly a component-local typed refusal preserving generated wire contracts, not a requirement to edit a generated G1 enum. All other review findings retain their campaign-root Notes dispositions.
+Scope clarification: scripts/build and integration/qes/disabled-capabilities already cover the .144 topology/oracle handoffs; AC6 requires forbidden-set-only absence checks. Respect every .144 Final Summary constraint and preserve E2E behavior. Canon and ledger contract remain unchanged.
 <!-- SECTION:NOTES:END -->
