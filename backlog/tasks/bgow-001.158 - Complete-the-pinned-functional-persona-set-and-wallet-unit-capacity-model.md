@@ -1,0 +1,66 @@
+---
+id: BGOW-001.158
+title: Complete the pinned functional persona set and wallet-unit capacity model
+status: To Do
+assignee: []
+created_date: '2026-09-20 20:17'
+updated_date: '2026-09-20 20:17'
+labels:
+  - implementation
+milestone: m-0
+dependencies:
+  - BGOW-001.03
+references:
+  - docs/governance/decisions/DEC-003.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - docs/delivery/operations.md
+  - docs/requirements/cross-cutting.md
+  - docs/governance/decision-register.md
+modified_files:
+  - packages/testkit/onboarding/fixtures
+  - packages/testkit/onboarding/scenarios/run-scenarios.mjs
+  - >-
+    packages/testkit/onboarding/scenarios/onboarding-fixture-determinism-v1.scenario.json
+  - packages/testkit/onboarding/scenarios/scenario-manifest-v1.schema.json
+  - packages/testkit/onboarding/oracle/sweeps/load-bearing.mjs
+  - scripts/build/test_g2_semantic_lab.py
+  - scripts/contracts/ownership_specs.py
+parent_task_id: BGOW-001
+type: task
+ordinal: 158000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-10
+Blocking decisions: none
+Materialize the canon-derived 100-persona functional set and a schema-validated capacity model for the pinned 10,000 Wallet Units and related isolated test targets. Preserve BGOW-001.03 history and static committed persona/no-seeded-security-provider semantics; do not add a generator, load driver, or performance claim.
+requirement_ids: DAT-001; DAT-003; GOV-004; SUP-001
+acceptance_ids: ACC-041; ACC-043
+component_ids: PKG-TESTKIT
+journey_ids: J-01
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The onboarding fixture contains exactly the persona count read independently from baseline/test-profiles/onboarding-synthetic-v1.yaml at assertion time; causal mismatch tests fail in both directions.
+- [ ] #2 The persona set remains exact committed RFC 8785 JCS bytes with no generator or seeded security provider, validates against the existing schema, and reproduces the same digest across runs.
+- [ ] #3 All personas use unique reserved SYN-* synthetic identifiers with no real/pseudonymized values and no security-randomness dependency; the existing selected profile and per-account/unit ceilings remain intact.
+- [ ] #4 A schema-validated capacity model expresses the canon-derived 10,000 Wallet Units and the exact operations.md concurrency/burst targets with assumptions, relationships, and an explicit isolated-test-target/non-SLO statement; it is not a copied constant or achieved-load claim.
+- [ ] #5 An independent oracle reads the canonical profile and operations targets separately from the artifacts and causally rejects canonical/artifact mismatches, including a changed canonical value and a changed artifact.
+- [ ] #6 Existing scenario consumers, initial phase gates and G2 semantic-lab checks pass without weakening prior coverage; BGOW-001.03's historical task/evidence remain byte-intact. ownership_specs.py changes are confined to re-attributing the two persona fixture/schema paths and assigning the new capacity artifact/schema paths to this task.
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Keep personas as committed static JCS bytes and re-attribute only the two persona fixture/schema paths and assign the new capacity artifact/schema paths in ownership_specs.py. Extend the existing scenario, load-bearing oracle, and G2 lab checks to read expected values from the canonical profile and operations capacity profile at runtime. Add a schema-validated declarative model with assumptions and non-claim metadata; do not build a generator or execute a load drive.
+<!-- SECTION:PLAN:END -->

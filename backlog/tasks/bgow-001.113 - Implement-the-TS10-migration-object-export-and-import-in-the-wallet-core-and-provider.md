@@ -4,7 +4,7 @@ title: Implement the TS10 migration object export and import in the wallet cores
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 06:37'
+updated_date: '2026-09-20 20:17'
 labels:
   - feature
   - implementation
@@ -16,6 +16,7 @@ dependencies:
   - BGOW-001.11
   - BGOW-001.30
   - BGOW-001.33
+  - BGOW-001.159
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md

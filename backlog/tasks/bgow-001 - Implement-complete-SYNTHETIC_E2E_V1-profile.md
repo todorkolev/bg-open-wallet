@@ -4,7 +4,7 @@ title: Implement complete SYNTHETIC_E2E_V1 profile
 status: In Progress
 assignee: []
 created_date: '2026-07-22 08:56'
-updated_date: '2026-09-11 08:21'
+updated_date: '2026-09-20 20:17'
 labels:
   - campaign
 milestone: m-0
@@ -171,4 +171,6 @@ Gate state at closure. The sealed gate is green on the final integrated candidat
 Not claimed: certification, production approval, external independence, interoperability or legal conformance. Reviewer PASS remained a procedural, unauthenticated assessment throughout.
 
 What follows. The owner has authorised planning, not implementation, of Run 2 (SYNTHETIC_FULL_V1, a superset synthetic overlay). It is planned under this same campaign task because the ledger validator admits exactly one campaign root and one RC/INDEX/FINAL release tail; implementation starts only on the owner's explicit go.
+
+Recovery planning review at 13efc5e291181c5e70999160d6633841b15adc79: fresh Claude Opus 5 high full semantic review of all current docs/baseline and outstanding tasks found B1 support intake abuse limits, B2 pinned personas/capacity, B3 local-history records and B4 deletion controls. Owners are the additive BGOW-001.157, BGOW-001.158 and BGOW-001.159; current-P independent acceptance is still required before dispatch. Review evidence (container fa2385b377cb): /home/vscode/bgow-scratch/evidence/recovery/20260920-evening/bgow-recovery-full-plan-p13-opus5/{review.md,planning-correction.md}. Nonblocking dispositions: N1 generated-schema consumer scope/Plan handoffs corrected in .131/.137/.82; N2 ext-distribution reference added to .45; N3 DAT-005 and N4 CoreDNS zone-placement ambiguity remain canonical-owner issues; N5 historical component-ID attribution and N8 historical SRV-006 attribution are recorded without modifying Done records; N6 stale topology prose belongs to .128/.148; N7 accessibility-deferral attribution belongs to .142 while preserving honest deferrals; N9 entitlement-certification cadence remains promotion-only and is retained for final review; N10 journey marker hygiene remains a canonical-owner issue; N11 concurrency/burst targets are owned by .158, while production SLO remains promotion-gated. No findings discarded; the .81 scope-widening suggestion and incident-lifecycle gap were refuted by actual source/ledger inspection.
 <!-- SECTION:NOTES:END -->

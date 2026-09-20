@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-11 09:55'
+updated_date: '2026-09-20 20:17'
 labels:
   - implementation
 milestone: m-0
@@ -30,6 +30,8 @@ modified_files:
   - packages/testkit
   - packages/contracts
   - scripts/contracts
+  - scripts/build/test_release_tooling.py
+  - integration/release/release-candidate/test_release_candidate.py
 parent_task_id: BGOW-001
 type: task
 ordinal: 131000
@@ -75,4 +77,6 @@ journey_ids: J-14; J-18
 Build the three isolated peers inside the PKG-TESTKIT shared root over their generated contracts, each with its own identity, endpoint allowlist and deny-by-default egress. Pin the TS2 wire values and the catalogue snapshot bytes into the release-bound fixture. Prove the no-authority property and the non-.test endpoint refusal with negatives. The payment and matching peers are produced by the following task.
 
 Before freezing the candidate, compare every BGOW-001.144 selected-FULL control-plan and execution-contract byte with the assigned base and fail on drift. Keep task-owned implementation results outside the frozen plan and preserve their exact plan binding.
+
+When this task changes generated-schema counts, update both release-tooling and release-candidate count expectations in the same candidate, and update scripts/contracts/test_foundation.py's exact-byte-closure-fault membership expectations; keep each expectation independently derived and preserve every existing test name and refusal case.
 <!-- SECTION:PLAN:END -->

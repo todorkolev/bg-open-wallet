@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-11 08:21'
+updated_date: '2026-09-20 20:17'
 labels:
   - implementation
 milestone: m-0
@@ -40,6 +40,7 @@ modified_files:
   - .github
   - packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json
   - packages/testkit/onboarding/oracle/result/run-result.mjs
+  - integration/release/release-candidate/test_release_candidate.py
 parent_task_id: BGOW-001
 type: task
 ordinal: 82000
@@ -87,6 +88,8 @@ journey_ids: J-01; J-10
 Follow the Swift and PostgreSQL provisioning precedent: pin every SDK, emulator and system-image archive with its digest and licence, stage it outside the network-disabled step, mount it read-only, and extend the lock, licence and evidence descriptors together. Add the FULL Maven coordinates to the verified closure. Add one gate target with an explicit checked /dev/kvm pass-through and a narrowly writable AVD directory. Prove hermetic use with a throwaway library module, a throwaway Compose module and an adb install/launch probe.
 
 Before freezing the candidate, compare every BGOW-001.144 selected-FULL control-plan and execution-contract byte with the assigned base and fail on drift. Keep task-owned implementation results outside the frozen plan and preserve their exact plan binding.
+
+When this task changes generated-schema counts, update the release-candidate count expectations in the same candidate, and update scripts/contracts/test_foundation.py's exact-byte-closure-fault membership expectations; keep each expectation independently derived and preserve every existing test name and refusal case.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

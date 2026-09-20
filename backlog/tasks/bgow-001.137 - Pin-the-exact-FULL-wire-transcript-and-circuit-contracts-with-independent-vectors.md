@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-11 01:53'
+updated_date: '2026-09-20 20:17'
 labels:
   - implementation
 milestone: m-0
@@ -33,6 +33,8 @@ modified_files:
   - packages/policy-model
   - packages/testkit
   - scripts/contracts
+  - scripts/build/test_release_tooling.py
+  - integration/release/release-candidate/test_release_candidate.py
 parent_task_id: BGOW-001
 type: task
 ordinal: 137000
@@ -78,4 +80,6 @@ journey_ids: J-11; J-12; J-15; J-17; J-24
 Materialise each Tier B wire, transcript and circuit contract from its pinned standards or library artefact, with vectors derived from those artefacts rather than from the project encoder, and parser rejection for extra, duplicate and reordered fields. Bind the AgeAtLeast18V1 definition, state and deployment bytes by digest to the existing signed release manifest. Close and independently accept the scoped adoption package for the Longfellow and Multipaz slice here, before any dependent prover or verifier build, and bind it by digest to the circuit and native artefacts. Prove the oracle by corrupting one expected constant.
 
 Before freezing the candidate, compare every BGOW-001.144 selected-FULL control-plan and execution-contract byte with the assigned base and fail on drift. Keep task-owned implementation results outside the frozen plan and preserve their exact plan binding. Once the TS12, DC-API and AgeAtLeast18V1 contract bytes are fixed, perform the final selected-FULL readiness regeneration and hand its exact digest and accepted lineage to the release index and final join.
+
+When this task changes generated-schema counts, update both release-tooling and release-candidate count expectations in the same candidate, and update scripts/contracts/test_foundation.py's exact-byte-closure-fault membership expectations; keep each expectation independently derived and preserve every existing test name and refusal case.
 <!-- SECTION:PLAN:END -->

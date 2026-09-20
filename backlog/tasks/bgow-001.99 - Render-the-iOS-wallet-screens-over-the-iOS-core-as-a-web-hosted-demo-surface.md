@@ -4,7 +4,7 @@ title: Render the iOS wallet screens over the iOS core as a web-hosted demo surf
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 01:51'
+updated_date: '2026-09-20 20:17'
 labels:
   - feature
   - implementation
@@ -18,6 +18,7 @@ dependencies:
   - BGOW-001.32
   - BGOW-001.33
   - BGOW-001.77
+  - BGOW-001.159
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
