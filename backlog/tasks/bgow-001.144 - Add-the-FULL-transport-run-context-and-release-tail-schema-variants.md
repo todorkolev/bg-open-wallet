@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: In Progress
+status: To Do
 assignee:
   - '@claude-opus5-high'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-19 22:11'
+updated_date: '2026-09-20 02:20'
 labels:
   - implementation
 milestone: m-0
@@ -123,6 +123,7 @@ modified_files:
   - scripts/build/test_g2_semantic_lab.py
   - integration/release/release-candidate/release_candidate.py
   - scripts/release/SECURITY-EXIT.json
+  - scripts/build/test_release_tooling.py
 parent_task_id: BGOW-001
 type: task
 ordinal: 144000
@@ -185,6 +186,8 @@ Re-derive the complete selected-FULL control plan from the current canonical row
 Freeze the accepted FULL control-plan, its schema, predicate specifications and execution contract at this task's candidate so later implementation evidence can bind one stable digest. Generate separate FULL-bound vector and regression files and keep the inherited E2E-bound files byte-identical apart from the AC14 canon-rebind values. Treat this task's readiness output as the coherent initial handoff; the final contract producer regenerates readiness after later contract artefacts without changing the frozen control plan. Emit only canonical allowlisted urn:sha256 result identifiers and make URI, digest, selector and exact-candidate handoff mandatory for each producer.
 
 Publish the closed data-inventory schema and fixtures before component dossiers are materialised. Make control ownership generation verify source-producer ordering, and provide a digest-first append-only Done-record handoff that round-trips the maximum 30-control owner without changing automation or canonical evidence paths. First rebind the foundation to the current canon (AC14) and re-anchor the two line-anchored ledgers the same canon commit shifted (AC15), so the sealed gate is green before any FULL schema or control-plan change is judged.
+
+Keep the existing release-tooling present-set assertions aligned with the five schemas added by this task: scripts/build/test_release_tooling.py may change only the two integer cardinalities, from 27 to 32 discovered schema kinds and from 24 to 27 binding-graph nodes (three added schemas carry binding edges). Retain both test names, every assertion, role-noun resolution and graph-alias behavior; no test is removed, skipped, relaxed or replaced with a dynamically self-derived expected count.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -202,4 +205,5 @@ Planning N3 (non-blocking): carry explicit SAN inverse-refusal cases (extra IP/U
 Worker model: claude-opus-5; effort high; ponytail full. The main manager retains campaign ownership.
 Progress policy: inspect liveness after five minutes without meaningful progress; attempt wall deadline two hours after dispatch, with explicit triage before any extension. Renew manager claim before effects and before lease expiry.
 Evidence root: /home/vscode/bgow-scratch/evidence/BGOW-001.144/1/ (bgow-devcontainer); retain outside disposable copy directories.
+Prior attempt outcome: BLOCKED on the omitted release-tooling test path. Preserved candidate 99ac93a7fdef2891f20486de00aa4e7450cabf45 has sole parent 2191544aa0f2accdf6bb494e49cb37baa9d5a3ce; do not integrate it or treat its reports as final PASS. Full evidence: /home/vscode/bgow-scratch/evidence/BGOW-001.144/1/bgow-144-implementation-a1/GATE-RESULTS.md. The prior planning PASS binds only its recorded old P; this scope revision requires a fresh current-P semantic plan review. Next attempt reuses the preserved product delta, corrects the two permitted cardinalities, records the explicit AC14 base-vs-E2E comparison, and completes all existing gates on its final exact candidate. Attempt 1 full-suite failures and not-reached gates remain recorded, never converted to PASS.
 <!-- SECTION:NOTES:END -->
