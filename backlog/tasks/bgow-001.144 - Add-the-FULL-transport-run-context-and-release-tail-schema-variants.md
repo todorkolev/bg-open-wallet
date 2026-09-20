@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: Rework
+status: To Do
 assignee:
   - '@claude-opus5-high'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-20 09:55'
+updated_date: '2026-09-20 10:25'
 labels:
   - implementation
 milestone: m-0
@@ -131,6 +131,7 @@ modified_files:
   - scripts/platform/tls_matrix.py
   - >-
     integration/qes/disabled-capabilities/src/main/kotlin/bg/openwallet/integration/disabledcapabilities/DisabledCapabilitiesOracle.kt
+  - integration/release/release-candidate/test_release_candidate.py
 parent_task_id: BGOW-001
 type: task
 ordinal: 144000
@@ -201,6 +202,8 @@ Close the existing E2E transport-schema consumer fixtures when AC1 adds the requ
 Close the remaining authored CoreDNS-schema-obstacle statement in scripts/platform/tls_matrix.py by changing only the TLS-30-BLOCKED reason to the absent accepted transport-lock instance. Preserve BLOCKED_ROWS membership, every TLS-30 predicate, the refusal prefix, coverage-map.json and condition-proof-report.md byte-for-byte; this task does not qualify or unblock row 30. Keep every existing test name, including the historical test_closed_twelve_field_lock_can_be_validated_in_memory_only name, while its hard expected count becomes thirteen. Preserve the README's old missing-CoreDNS-field statement as an explicitly attributed historical BGOW-001.05 obstacle and mark it resolved by BGOW-001.144, with a corresponding current-resolution assertion. Preserve verbatim the two still-current accepted-lock lifecycle/no-eventual-writer assertions and their README statements. No fixture or runtime lock gains an acceptance claim.
 
 Close the existing disabled-capabilities source oracle over the component-registry selection point already introduced by AC6. In the declared DisabledCapabilitiesOracle.kt file change only the expected execution_overlays source expression from OVERLAY to SELECTED_OVERLAY. Preserve the conditional inactive-to-empty rule, every assertion and test name, the 38-row/29-active E2E topology and disabled ADP-QTSP/ADP-SCA NO_LOCKS behavior. Do not revert the registry to a hardcoded E2E overlay, alter runtime topology, activate disabled rows or change any fixture, canonical document or historical Done task. Prove the existing normal and mutation Kotlin tests in the sealed lane and demonstrate that a disposable mutation assigning a nonempty overlay to inactive rows is still rejected. Run this narrow consumer check before expensive full repository gates; this is compatibility closure for the existing selector, not a new capability or weakened acceptance.
+
+Close the second authored generated-binding-graph present-set consumer in integration/release/release-candidate/test_release_candidate.py: change only its hard expected edge count from 24 to 27, matching this task's already declared graph expansion and scripts/build/test_release_tooling.py. Preserve the existing test name, all sibling assertions, release_candidate_pass false and REJECTED_UNRESOLVED_QUALIFICATION refusal; do not derive the expected count from the producer, change graph semantics, remove tests or grant qualification. Run the existing release-candidate unit suite before the sealed workload and expensive full gates. This exact integer alignment is the only permitted change in this added file.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -219,4 +222,6 @@ Planning and source nonblocking dispositions: P5-N1 BGOW-001.81 must scope this 
 Successor handoffs for Final Summary: BGOW-001.85 owns real CoreDNS image-byte binding in Python transport_lock.py and Kotlin ProviderLock.kt resolved-digest allowlists with zero/mismatch refusal coverage. Generated-schema producers .44/.50/.131/.137/.82 need explicit cardinality-test ownership. .86 reviewer must include extra IP/URI/email/wildcard SAN and non-ASCII ordering refusals. Preserve data-inventory path and historical .144/.93 names. Plan binding count is27 edges (three extra edges from two FULL schemas). Eleven old digest hits only in historical Done .129 are inert evidence. Profile-name/SUC traceability and institutional risk owners are promotion/hygiene obligations.
 Worker model: claude-opus-5; effort high; ponytail full. One implementation and candidate at a time. Quiet deterministic native observation; only actionable result/decision or declared deadline wakes manager. Implementation/proof deadline45minutes; manager gates initial wall budget3hours with explicit bounded triage before extension. Check/renew claim internally before expiry; no status/log polling via model. Background tasks use ToolSearch then blocking TaskOutput.
 Evidence root: /home/vscode/bgow-scratch/evidence/BGOW-001.144/6/<agent-id>/ (bgow-devcontainer). Disposable copies: /home/vscode/bgow-scratch/copies/BGOW-001.144/6/<agent-id>/.
+
+P6 planning update: C6 ab3b174d36dcbac4fba3ab27a30a1d3b5af7005d rejected/unintegrated by early sealed workload. Repaired disabled-capabilities normal/mutation, actual ops-observability84 anchors and OPS-KEYS passed; release-candidate suite had73/74 pass, sole failure stale hard edge count24 versus27. Add exactly integration/release/release-candidate/test_release_candidate.py with integer-only scope; preserve all AC/DoD/refs/dependencies. Diagnosis and triage at /home/vscode/bgow-scratch/evidence/BGOW-001.144/6/bgow-144-implementation-a6/DIAGNOSIS-sealed-workload.md and ../manager/seventh-attempt-triage.md. Prior results do not transfer across candidate SHA. C6 source-review N1 present-anywhere literal oracle limitation is pre-existing; record with .81 oracle/topology handoff in Final Summary, not a new .144 hardening requirement.
 <!-- SECTION:NOTES:END -->
