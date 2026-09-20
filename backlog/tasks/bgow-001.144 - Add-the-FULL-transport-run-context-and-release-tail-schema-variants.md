@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: To Do
+status: In Progress
 assignee:
   - '@claude-opus5-high'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-20 02:20'
+updated_date: '2026-09-20 03:02'
 labels:
   - implementation
 milestone: m-0
@@ -193,17 +193,20 @@ Keep the existing release-tooling present-set assertions aligned with the five s
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-144-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-144-attempt-2
 Verification commands: python3 scripts/contracts/foundation.py check; python3 scripts/contracts/foundation.py test; python3 -m unittest -v scripts/contracts/test_foundation.py; FULL control-execution tests and automated smoke; make verify; git diff --check
-Planning checkpoint: 0c1f68357a563434fb3de1847b20f6e53f52d133
-Planning review: PASS; Claude Opus 5 high; bgow-recovery-plan-20260919; /home/vscode/bgow-scratch/evidence/planning/20260919/bgow-recovery-plan-20260919/report.md (bgow-devcontainer)
-Recovery validation: 229 automation tests PASS; clean current plan and dispatch preflight PASS.
-Planning N1 (non-blocking): dangling DAT-005 in synthetic-full-v1.md is deferred to an owner-controlled canonical correction; this candidate must not edit canonical docs.
-Planning N2 (non-blocking): filename/title slug mismatch is cosmetic; leave the task path unchanged.
-Planning N3 (non-blocking): carry explicit SAN inverse-refusal cases (extra IP/URI/email/wildcard SAN and non-ASCII ordering) into BGOW-001.86 review; no plan edit needed.
-Worker model: claude-opus-5; effort high; ponytail full. The main manager retains campaign ownership.
-Progress policy: inspect liveness after five minutes without meaningful progress; attempt wall deadline two hours after dispatch, with explicit triage before any extension. Renew manager claim before effects and before lease expiry.
-Evidence root: /home/vscode/bgow-scratch/evidence/BGOW-001.144/1/ (bgow-devcontainer); retain outside disposable copy directories.
-Prior attempt outcome: BLOCKED on the omitted release-tooling test path. Preserved candidate 99ac93a7fdef2891f20486de00aa4e7450cabf45 has sole parent 2191544aa0f2accdf6bb494e49cb37baa9d5a3ce; do not integrate it or treat its reports as final PASS. Full evidence: /home/vscode/bgow-scratch/evidence/BGOW-001.144/1/bgow-144-implementation-a1/GATE-RESULTS.md. The prior planning PASS binds only its recorded old P; this scope revision requires a fresh current-P semantic plan review. Next attempt reuses the preserved product delta, corrects the two permitted cardinalities, records the explicit AC14 base-vs-E2E comparison, and completes all existing gates on its final exact candidate. Attempt 1 full-suite failures and not-reached gates remain recorded, never converted to PASS.
+Planning checkpoint: 8aab333f973effd51517705e0b27b37f9aef8f6e
+Planning review: PASS; Claude Opus 5 high; bgow-144-scope-plan-review-20260920; completed all 143 current files semantically; /home/vscode/bgow-scratch/evidence/planning/20260920-bgow144-scope/report.md and per-file-semantic-record.md (bgow-devcontainer).
+Plan validation: 229 automation tests PASS and clean dispatch preflight ready; no blocking plan findings.
+Prior candidate to reuse: 99ac93a7fdef2891f20486de00aa4e7450cabf45, parent 2191544aa0f2accdf6bb494e49cb37baa9d5a3ce. Prior outcome BLOCKED(scope), not reviewed or integrated. Evidence /home/vscode/bgow-scratch/evidence/BGOW-001.144/1/bgow-144-implementation-a1/GATE-RESULTS.md. Prior incomplete/failed/unreached checks are not PASS for this attempt.
+Remaining delta: the two permitted release-tooling cardinalities, an explicit recorded AC14 base-vs-E2E byte comparison, and every required check on the final exact candidate. Verify the reused product delta before relying on it. No unconditional regeneration; establish whether its recorded inputs/output bytes changed first.
+Verification coordination: create the clean candidate before clean-tree gates. Request manager execution of the declared deterministic gates on that exact candidate, inspect their retained logs and repair failures; the manager records its own execution evidence. No duplicate broad suite while the same bound manager-run check is active. Worker executes required focused controls and can-fail proofs. No worker READY_FOR_REVIEW until every applicable command has passed; fresh independent reviewer remains mandatory.
+Previous finding areas: AC7 must prove real admitted behaviour despite route presence; AC14 explicit preservation comparison was missing; foundation-test cardinalities/ownership and dependent pins were repaired in the reused candidate but require exact-candidate checks; scope blocker was two release-tooling counts.
+N1 disposition: Plan says nodes/three schemas; the verified count is 27 EDGES, three added edges from TWO FULL schemas. Only the two specified literals change; no edge/schema is invented.
+N2/N3 handoff: retain hard present-set counts and current data-inventory path. Final Summary must warn later generated-schema producers (.44/.50/.131/.137/.82) that added generated schemas require explicit cardinality-test ownership; no speculative task changes now.
+N4 closed by these current-P fields. N5 DAT-005 is deferred to canon owner. N6 keep .144/.93 historical filenames. N7 carry extra IP/URI/email/wildcard SAN and non-ASCII ordering refusals into .86 review. N8 complete all formerly unreached gates. N9 closed by full per-file review. N10/N12 profile-name and SUC traceability are derived, non-blocking hygiene. N11 institutional risk owners are promotion obligations, not engineering completion claims.
+Worker model: claude-opus-5; effort high; ponytail full; manager retains campaign ownership.
+Progress policy: inspect liveness after five minutes without meaningful progress using the existing shared watcher; attempt wall deadline three hours after dispatch, with explicit triage before extension. Renew/check manager claim before effects and before expiry. Shared Agent Workers 0.2.0 observation and long outer waits follow the user's explicit direction.
+Evidence root: /home/vscode/bgow-scratch/evidence/BGOW-001.144/2/ (bgow-devcontainer). Disposable copies only under /home/vscode/bgow-scratch/copies/BGOW-001.144/2/<agent-id>/; retain evidence separately.
 <!-- SECTION:NOTES:END -->
