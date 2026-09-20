@@ -4,7 +4,7 @@ title: Issue the age-only mdoc and publish the AgeAtLeast18V1 profile registry
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 06:37'
+updated_date: '2026-09-20 23:15'
 labels:
   - feature
   - implementation
@@ -28,6 +28,11 @@ references:
 modified_files:
   - services/attestation-provider
   - services/catalogue
+  - >-
+    integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/Canon.kt
+  - >-
+    integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/AttestationE2eTest.kt
+  - integration/attestation/attestation-obligations.tsv
 parent_task_id: BGOW-001
 type: task
 ordinal: 123000
@@ -56,6 +61,7 @@ journey_ids: J-24
 - [ ] #5 The issuer learns neither where nor when a proof is used, and issuer key and cohort metadata is declared as a public input and recorded as an explicit linkability limitation rather than an anonymity claim
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the over-18 presentation that consumes this credential in the ZKP Android prover task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #7 Key custody: every signing, MAC, decryption and key-agreement operation of the deployed server-side components this task changes goes only through the typed OPS-KEYS broker of BGOW-001.151 over SPIFFE mTLS with the BGOW-001.152 workload identity, by opaque key ID; an image or process that holds key material, loads a PKCS#11 module or carries a static service credential fails startup, and a test proves that refusal.
+- [ ] #8 The AgeAtLeast18V1 and age-only additions close their route question explicitly instead of leaving it to a later task: every SVC-ATTEST route this candidate admits is named, and every still-disabled route in the integration/attestation forbidden list - including each one this task does not admit - keeps answering 404 with no counter, queue or state change under both profiles. If no new SVC-ATTEST route is admitted, the existing assertions are proved still valid and left byte-identical; if one is admitted, exactly that entry is narrowed profile-conditionally, the E2E-selected branch keeps asserting it absent, and no other entry, seam name or assertion is removed or renamed. The parent PoA batch, grant, status and single-use clauses and their tests remain unchanged, and the module's acceptance_proofs names and profile_id stay byte-identical. If a new executable entry point is added, its obligation TSV row, in-file expectedObligations literal and obligations= proof literal move together without removing or weakening any existing obligation.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -69,4 +75,12 @@ journey_ids: J-24
 
 <!-- SECTION:PLAN:BEGIN -->
 Serve the age-only mdoc from the existing Proof-of-Age pool by adding the remote proof consumer, preserving the parent batch, grant, status and single-use semantics, and publish the three profile artefacts as release-manifest-bound exact JCS bytes. Prove the terminal consumption cases, the state refusals and the absence of any new signer.
+
+State the route disposition for the age-only mdoc and the AgeAtLeast18V1 profile registry rather than assuming it: the registry definition/state bytes are published through SVC-CATALOG and the prover and verifier stay with APP-AND and SVC-VAL, so this candidate should add no new SVC-ATTEST route. Prove that disposition at the existing integration/attestation assertions, narrow exactly one forbidden entry profile-conditionally only if a route is in fact admitted, and preserve every other still-disabled route under both profiles. Declare only the two test sources and their obligation TSV; BGOW-001.126 keeps this module for the ZKP journey drive.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Planning review S1 ownership closure: this task owns the narrow attestation integration proof updates caused by its own admitted FULL behaviour. Preserve E2E-selected no-route proofs and all still-disabled seams; do not evade name-based checks. This is a future-task scope correction, not product implementation. Source review: report-p4.md SHA256 64a8916e7d3241e7ea35fb027d78b5de82697435c3b577f509714387d0837bc4.
+<!-- SECTION:NOTES:END -->
