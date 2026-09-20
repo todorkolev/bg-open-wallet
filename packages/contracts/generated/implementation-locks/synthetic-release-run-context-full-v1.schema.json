@@ -1,0 +1,125 @@
+{
+  "$id": "urn:bgow:generated:synthetic-release-run-context-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "android_qualification_input_class": {
+      "const": "ACCEPTED_SYNTHETIC_QUALIFICATION",
+      "type": "string"
+    },
+    "android_qualification_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "baseline_versions_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "bootstrap_compact_jws_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "bootstrap_signer_spki_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1",
+      "type": "string"
+    },
+    "expires_at": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "initial_trust_projection_jws_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "key_provider_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "owner_task": {
+      "const": "BGOW-001.128",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "type": "string"
+    },
+    "run_start": {
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "status": {
+      "const": "ACCEPTED_RELEASE_RUN_CONTEXT",
+      "type": "string"
+    },
+    "teardown_controller_artifact_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "teardown_evidence_store_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "teardown_trigger_installation_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "transport_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "transport_tls_root_der_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "owner_task",
+    "status",
+    "baseline_versions_lock_sha256",
+    "run_id",
+    "bootstrap_compact_jws_sha256",
+    "bootstrap_signer_spki_sha256",
+    "initial_trust_projection_jws_sha256",
+    "transport_tls_root_der_sha256",
+    "key_provider_lock_sha256",
+    "transport_lock_sha256",
+    "teardown_controller_artifact_sha256",
+    "teardown_trigger_installation_sha256",
+    "run_start",
+    "expires_at",
+    "android_qualification_input_class",
+    "android_qualification_lock_sha256",
+    "teardown_evidence_store_sha256"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
+  "x-bgow-maximum-bytes": 33554432,
+  "x-bgow-owner-path": "infra/platform/local/locks/synthetic-release-run-context-v1.lock.json",
+  "x-bgow-profile-sha256": "8a1be08b65bf146849c8f200b4a0858becf5e59a8fe634fc6498d260edad872b",
+  "x-bgow-semantic-rules": [
+    "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+    "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
+    "ISSUED_ARTIFACT_SIGNING_PROVIDER_RUNTIME_PASS_AND_PRODUCTION_ADMISSION_ARE_PROHIBITED",
+    "CONTEXT_BINDS_EXACT_BOOTSTRAP_SEQUENCE_ZERO_TRANSPORT_KEY_PROVIDER_CONTROLLER_AND_TRIGGER_BYTES",
+    "RUN_ID_AND_HORIZON_EQUAL_THE_RESERVED_SIGNED_AND_TRIGGER_VALUES",
+    "ANDROID_QUALIFICATION_LOCK_DIGEST_IS_THE_EXACT_ACCEPTED_FULL_EMULATOR_LOCK_BYTES",
+    "TEARDOWN_EVIDENCE_STORE_DIGEST_IS_THE_EXACT_NON_SECRET_CONFIGURATION_OF_THE_RUN_EXTERNAL_WRITE_ONCE_CONTENT_ADDRESSED_STORE",
+    "NO_REVIEWER_TRUST_SET_OR_EXTERNAL_HANDOFF_READINESS_MEMBER_EXISTS_IN_THIS_SELECTION"
+  ],
+  "x-bgow-source-base-commit": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+}

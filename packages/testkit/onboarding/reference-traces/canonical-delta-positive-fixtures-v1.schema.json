@@ -74,6 +74,103 @@
             "teardown_evidence_sha256": "820dae1d588cf203dcb9dd93d7ac8aa9a70468054fff669d6577cff1f197fa15",
             "trusted_time_proof_jws_sha256": "c7d0ca59b12e5761178adec4a4d4d6494dfe944333dd437f41ff34390151aab7"
           },
+          "packages/contracts/generated/evidence/component-data-inventory-v1.schema.json": {
+            "component_activation": "ACTIVE",
+            "component_id": "OPS-EVIDENCE",
+            "data_classes": [
+              {
+                "class_id": "run-evidence-index",
+                "classification": "D0",
+                "identifiers": [
+                  "run-id"
+                ],
+                "mandatory": true
+              },
+              {
+                "class_id": "control-execution-result",
+                "classification": "D0",
+                "identifiers": [
+                  "control-id"
+                ],
+                "mandatory": true
+              }
+            ],
+            "execution_overlay": "SYNTHETIC_E2E_V1",
+            "governance": {
+              "controller_role": "CONTROLLER",
+              "processor_role": "NONE",
+              "transfer_role": "NO_TRANSFER"
+            },
+            "inventory_version": "1.0.0",
+            "profile_id": "onboarding-synthetic-v1",
+            "purpose": {
+              "lawful_basis_category": "SYNTHETIC_NO_PERSONAL_DATA",
+              "purpose_id": "synthetic-run-evidence"
+            },
+            "recipients": [
+              {
+                "data_class_ids": [
+                  "control-execution-result",
+                  "run-evidence-index"
+                ],
+                "recipient_id": "run-operator",
+                "recipient_kind": "RUN_OPERATOR"
+              }
+            ],
+            "referenced_artefacts": [
+              {
+                "artefact_id": "full-control-plan",
+                "path": "packages/testkit/control-plans/synthetic-full-v1.json",
+                "sha256": "2c6e5fe5f94e1a7d2a2281bfb8fed409d85fea9c61095e1ba5cb9387175cdc0b"
+              }
+            ],
+            "retention": {
+              "deletion_method": "OVERWRITE_AND_UNLINK",
+              "legal_hold": "NONE",
+              "period_seconds": 2678400,
+              "trigger": "RUN_TEARDOWN",
+              "verification_method": "CONTENT_ADDRESSED_READBACK"
+            },
+            "schema_version": 1,
+            "stores": [
+              {
+                "backup": "NONE",
+                "store_id": "run-evidence-store",
+                "store_kind": "CONTENT_ADDRESSED_STORE",
+                "surface_ids": [
+                  "control-result-object",
+                  "evidence-index-object"
+                ]
+              }
+            ],
+            "subject_rights_route": {
+              "channel": "SELF_CARE_PORTAL",
+              "route_id": "self-care-data-rights",
+              "surface_id": "evidence-index-object"
+            },
+            "surfaces": [
+              {
+                "data_class_ids": [
+                  "run-evidence-index"
+                ],
+                "surface_id": "evidence-index-object",
+                "surface_kind": "APPLICATION_STORE",
+                "teardown": true
+              },
+              {
+                "data_class_ids": [
+                  "control-execution-result"
+                ],
+                "surface_id": "control-result-object",
+                "surface_kind": "APPLICATION_STORE",
+                "teardown": true
+              }
+            ],
+            "teardown_surface_ids": [
+              "control-result-object",
+              "evidence-index-object"
+            ]
+          },
           "packages/contracts/generated/evidence/final-review-keyholder-challenge-proof-v1.schema.json": {
             "domain": "BGOW_FINAL_REVIEW_KEYHOLDER_CHALLENGE_V1",
             "execution_overlay": "SYNTHETIC_E2E_V1",
@@ -92,6 +189,25 @@
             "schema_version": 1,
             "signature_b64": "5Rz_CuWP4EeJszoXiwKeWfrLCCcqe-J6rQMVbYQ8seODYNM28uLJVgzwlyMIFIQZ-OkpxAThUihv2Y6IVlHXAQ",
             "verified_at": "2026-08-01T00:01:00Z"
+          },
+          "packages/contracts/generated/evidence/final-review-request-full-v1.schema.json": {
+            "domain": "BGOW_FINAL_REVIEW_REQUEST_FULL_V1",
+            "evidence_index_dsse_digest": "f8d3d2353b3df34dc27ef3070475745f2ef592adebdee1fa9492422da417f81f",
+            "evidence_index_payload_digest": "ddaa72a7e137ca9f229f34ee24b3227fda0bb0840302bad684320f863ec43594",
+            "execution_overlay": "SYNTHETIC_FULL_V1",
+            "profile_id": "synthetic-full-v1",
+            "real_teardown_observation_digest": "693a05a481c1c0ac2a99a53e06b81f60012e6b0c7ee4788fbe3e431788df5f4f",
+            "release_binding_dsse_digest": "0313eb2b3f5830c5072949b0b8498c2e8ccf2f97b4031e6e4ecaff9d5a4bdda4",
+            "release_manifest_digest": "9d8d240a370915dba5869450d26a1594bb795cddf86d33102d92a7d1816c9d5d",
+            "requested_at": "2026-08-01T00:00:00Z",
+            "review_scopes": [
+              "PRIVACY",
+              "SECURITY",
+              "TECHNICAL"
+            ],
+            "run_id": "AQEBAQEBAQEBAQEBAQEBAQ",
+            "schema_version": 1,
+            "source_commit": "1111111111111111111111111111111111111111"
           },
           "packages/contracts/generated/evidence/final-review-request-v1.schema.json": {
             "domain": "BGOW_FINAL_REVIEW_REQUEST_V1",
@@ -604,6 +720,26 @@
             "total_object_bytes": 0,
             "verified_at": "2026-08-02T01:20:00Z"
           },
+          "packages/contracts/generated/evidence/release-real-teardown-observation-full-v1.schema.json": {
+            "application_identity_purge_receipt_set_sha256": "1dfaa6e5df41ccd5a92effab6a6756037e9ee6743f486d5bbb63ccecde79df31",
+            "dynamic_gone_probe_set_sha256": "ed307df46b5e5c58ff76bd54e7be81a1e3b298ae9e7dd7c73d57d2cbbb401846",
+            "evidence_index_dsse_digest": "f8d3d2353b3df34dc27ef3070475745f2ef592adebdee1fa9492422da417f81f",
+            "evidence_index_payload_digest": "ddaa72a7e137ca9f229f34ee24b3227fda0bb0840302bad684320f863ec43594",
+            "execution_overlay": "SYNTHETIC_FULL_V1",
+            "final_trust_projection_jws_sha256": "51a39106b66b3cbc33dd34cc6bc36024f63f0ab7b40ef060fda20e39f0939379",
+            "observed_at": "2026-08-01T00:00:00Z",
+            "outcome": "PASS",
+            "planned_environment_teardown_at": "2026-08-01T00:00:00Z",
+            "profile_id": "synthetic-full-v1",
+            "release_binding_dsse_digest": "0313eb2b3f5830c5072949b0b8498c2e8ccf2f97b4031e6e4ecaff9d5a4bdda4",
+            "release_history_archive_reverification_sha256": "5abbaa9b5e7416287ced727a1bb50efcfb68bfc8c0ed8d5ba5acc6e14f6f1f85",
+            "release_manifest_digest": "9d8d240a370915dba5869450d26a1594bb795cddf86d33102d92a7d1816c9d5d",
+            "release_run_context_lock_sha256": "16851be5249ab8977c4b7f687bd11300111cb49baddbc146cda924e5e7a30f2a",
+            "run_id": "AQEBAQEBAQEBAQEBAQEBAQ",
+            "schema_version": 1,
+            "source_commit": "1111111111111111111111111111111111111111",
+            "static_route_probe_set_sha256": "8063d7b86a7099f5f6be8c2439b535a868b8581a47ebd6cc7d0cad4295a30aa4"
+          },
           "packages/contracts/generated/evidence/release-real-teardown-observation-v1.schema.json": {
             "application_identity_purge_receipt_set_sha256": "abaf420f0a49593f650dae0c2352357d8f9a357e08ee8cd12224cb42b9486f03",
             "dynamic_gone_probe_set_sha256": "1fbdf29f96acefbc308f0fa633cbf8d329d14d8510901fe694cd9281f9a98277",
@@ -869,6 +1005,83 @@
             "schema_version": 1,
             "teardown_controller_artifact_sha256": "cb0262aab0fd338a3cb0a58089471ba419a0661016859f5bb872e20d1a47c68c",
             "trigger_id": "OdZi0MkTeG8JJpk17EDkTDSNGs0Oney4Z28AmGJsg20"
+          },
+          "packages/contracts/generated/implementation-locks/android-qualification-full-v1.schema.json": {
+            "android_emulator": {
+              "abi": "x86_64",
+              "emulator_package_id": "emulator",
+              "emulator_package_sha256": "777c266d5aed14fbb00c9221e565c021422c88c26462c8fa18d483de43e60d5d",
+              "emulator_revision": "1.0",
+              "system_image_package_id": "system-images;android-37;google_apis;x86_64",
+              "system_image_package_sha256": "faa6bb95ce5b73ed15e1886e372fc232d6448dbed27829b0aa486b38bbf5f206",
+              "system_image_revision": "1.0"
+            },
+            "android_sdk": {
+              "build_tools_package_sha256": "8447630c0635db6d7351e7dc55fc194dfbf33a739d898371a21881d3c2dd365a",
+              "build_tools_version": "1.0",
+              "compile_sdk": 37,
+              "min_sdk": 29,
+              "platform_package_sha256": "864dc8a4b451b3c4303d8006e5c5d83063aa0c2108acbbaeb550306598077a48",
+              "platform_tools_package_sha256": "3157e33b53457896786486fac96dac4c2c427421f1604acf21636b8eb347477a",
+              "platform_tools_version": "1.0",
+              "target_sdk": 37
+            },
+            "android_toolchain": {
+              "android_gradle_plugin_version": "9.2.1",
+              "gradle_version": "9.5.0",
+              "jdk_distribution_sha256": "c2ec1223dde8585fa9557740e958bf1ee8c4d5753e4e60aa66104e803155e762",
+              "jdk_vendor": "ECLIPSE_TEMURIN",
+              "jdk_version": "21",
+              "jvm_target": "17",
+              "kotlin_version": "2.4.0"
+            },
+            "assurance_claim": "NONE",
+            "baseline_versions_lock_sha256": "1029b148c5654b340afa0ba037acea2932c11588becc79ba90f9f1851c187019",
+            "execution_overlay": "SYNTHETIC_FULL_V1",
+            "native_locks": [
+              {
+                "path": "integration/presentation/lifecycle/fixture-1",
+                "sha256": "a6064a26b2b11f2b51c7da59f50ef3df8ae33d27f4823f1b8445646d1755c7b4"
+              }
+            ],
+            "owner_task": "BGOW-001.142",
+            "profile_id": "synthetic-full-v1",
+            "runner": {
+              "architecture": "AMD64",
+              "kvm": "REQUIRED",
+              "os_id": "LINUX",
+              "qualification_harness_path": "integration/mobile/android-qualification/qualification-harness-v1",
+              "qualification_harness_sha256": "842706f7634fdbef6d3e5cda47f1cc38847e35060eabc653435da98a2c18256a",
+              "runner_class": "HARDWARE_ACCELERATED_KVM_EMULATOR",
+              "runner_image_manifest_sha256": "17fb0f08099612763c57141589b82ba2755b8395abbd1fcbd3a5821b40dcf77f"
+            },
+            "schema_version": 1,
+            "source_inputs": [
+              {
+                "root_path": "apps/verifier",
+                "source_id": "ANDROID_VERIFIER",
+                "tree_sha256": "e530f677be1f3cf453fffe262ffff802fccc03eea59b93543bd55ebfcc3a1e0c"
+              },
+              {
+                "root_path": "apps/android-wallet",
+                "source_id": "ANDROID_WALLET",
+                "tree_sha256": "e530f677be1f3cf453fffe262ffff802fccc03eea59b93543bd55ebfcc3a1e0c"
+              }
+            ],
+            "status": "ACCEPTED_QUALIFICATION_INPUT",
+            "toolchains_lock_sha256": "9cf9930e240be00ce0f9fc7dab9ff58f45109154572fad03c4408154b47e8e3e",
+            "verifier_tools": [
+              {
+                "binary_sha256": "978e8bb6d7b56f00dd7ab2ccbc6b277a7ded942f67ee9593d2e0a1fd63a8a6db",
+                "tool_id": "ADB",
+                "version": "FIXTURE"
+              },
+              {
+                "binary_sha256": "978e8bb6d7b56f00dd7ab2ccbc6b277a7ded942f67ee9593d2e0a1fd63a8a6db",
+                "tool_id": "APKSIGNER",
+                "version": "FIXTURE"
+              }
+            ]
           },
           "packages/contracts/generated/implementation-locks/android-qualification-v1.schema.json": {
             "android_sdk": {
@@ -1182,6 +1395,28 @@
             "status": "ACCEPTED_KEY_PROVIDER_INPUT",
             "transport_lock_sha256": "618ea4396c4e4f539e5e3924c03f82f0cecfea4b34c8bc69c846d0b6742b0235"
           },
+          "packages/contracts/generated/implementation-locks/synthetic-release-run-context-full-v1.schema.json": {
+            "android_qualification_input_class": "ACCEPTED_SYNTHETIC_QUALIFICATION",
+            "android_qualification_lock_sha256": "7965a6879cec75fce66dcda5ac36708331fdc5c355c1e93d7eb8176ae2d5b9c1",
+            "baseline_versions_lock_sha256": "1029b148c5654b340afa0ba037acea2932c11588becc79ba90f9f1851c187019",
+            "bootstrap_compact_jws_sha256": "e13ce77b911053d40239113925d497e3bdfdec889e86fbbcc043cf73b66643ba",
+            "bootstrap_signer_spki_sha256": "1761206f2d1c9f2a591bc5580acec71b642faeff7245809c64ce8d1f9ea19aed",
+            "execution_overlay": "SYNTHETIC_FULL_V1",
+            "expires_at": "2026-08-01T00:00:00Z",
+            "initial_trust_projection_jws_sha256": "4ad126d3a91626fbb88719db387fb3360c2c557d60c5aa8de4604d2abdfd2538",
+            "key_provider_lock_sha256": "3db7a488171201158a58bc07b0a47c510c6a8dc979f8b2709074f5b33eb5e919",
+            "owner_task": "BGOW-001.128",
+            "profile_id": "synthetic-full-v1",
+            "run_id": "AQEBAQEBAQEBAQEBAQEBAQ",
+            "run_start": "2026-08-01T00:00:00Z",
+            "schema_version": 1,
+            "status": "ACCEPTED_RELEASE_RUN_CONTEXT",
+            "teardown_controller_artifact_sha256": "45664a7fdd5a1db9a03ba76aceb5e8846b9953b727d2b0f4574a129e0318c3aa",
+            "teardown_evidence_store_sha256": "79d24c0ff9cf15fad6d104edbad056f7d22f96c15eafff68238e2b46010fcb91",
+            "teardown_trigger_installation_sha256": "6543b46cd782e70b201e463164fc33f2f5fb05c2210e2204513e8a43a8cb2742",
+            "transport_lock_sha256": "618ea4396c4e4f539e5e3924c03f82f0cecfea4b34c8bc69c846d0b6742b0235",
+            "transport_tls_root_der_sha256": "a601d2fb8c65f4e843d7ee050846e3dff3b4c8c0ffc3ebad44a3fadddb56ea19"
+          },
           "packages/contracts/generated/implementation-locks/synthetic-release-run-context-v1.schema.json": {
             "baseline_versions_lock_sha256": "1029b148c5654b340afa0ba037acea2932c11588becc79ba90f9f1851c187019",
             "bootstrap_compact_jws_sha256": "e13ce77b911053d40239113925d497e3bdfdec889e86fbbcc043cf73b66643ba",
@@ -1206,6 +1441,7 @@
           "packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json": {
             "authority": "wallet.bg-open-wallet.test",
             "baseline_versions_lock_sha256": "1029b148c5654b340afa0ba037acea2932c11588becc79ba90f9f1851c187019",
+            "coredns_image_manifest_sha256": "f7c514689557993bbcf6c5eee768e1c0b6cea8875ffbefd4ac3b807b46e54d54",
             "edge_image_manifest_sha256": "abe5d673f22493e8fd8792718bb401b032cf2dd4b9ef0294ef067e7ced3f66d0",
             "execution_overlay": "SYNTHETIC_E2E_V1",
             "openssl_provider_module_sha256": "f566e2cdd1c768d0b53f79564f25fc703a1bb4eb1a4a11702f8bc00d28937791",
@@ -1633,7 +1869,7 @@
       }
     },
     "canonical_input_set_sha256": {
-      "const": "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3",
+      "const": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
       "type": "string"
     },
     "fixture_scope": {
@@ -1663,7 +1899,7 @@
     "bundle"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3",
+  "x-bgow-canonical-input-set-sha256": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
   "x-bgow-profile-sha256": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
   "x-bgow-semantic-rules": [
     "EVERY_FIXTURE_IS_SCHEMA_VALID_STRICT_JCS_AND_SEMANTICALLY_VALIDATED",
@@ -1672,5 +1908,5 @@
     "CALLER_TRUST_PIN_CANDIDATE_COMMIT_AND_FORBIDDEN_SIGNER_SET_ARE_SEPARATE_FROM_MUTABLE_BUNDLE_BYTES",
     "FIXTURES_ARE_NONDEPLOYABLE_AND_ARE_NOT_PROVIDER_RUNTIME_EVIDENCE"
   ],
-  "x-bgow-source-base-commit": "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660"
+  "x-bgow-source-base-commit": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
 }

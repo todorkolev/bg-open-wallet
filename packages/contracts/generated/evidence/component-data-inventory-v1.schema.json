@@ -1,0 +1,428 @@
+{
+  "$id": "urn:bgow:generated:component-data-inventory-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "component_activation": {
+      "enum": [
+        "ACTIVE",
+        "INACTIVE"
+      ],
+      "type": "string"
+    },
+    "component_id": {
+      "pattern": "^(?:APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$",
+      "type": "string"
+    },
+    "data_classes": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "class_id": {
+            "pattern": "^[a-z][a-z0-9-]{0,63}$",
+            "type": "string"
+          },
+          "classification": {
+            "enum": [
+              "D0",
+              "D1",
+              "D2",
+              "D3",
+              "D4"
+            ],
+            "type": "string"
+          },
+          "identifiers": {
+            "items": {
+              "pattern": "^[a-z][a-z0-9-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 0,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "mandatory": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "class_id",
+          "classification",
+          "identifiers",
+          "mandatory"
+        ],
+        "type": "object"
+      },
+      "maxItems": 256,
+      "minItems": 0,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "execution_overlay": {
+      "enum": [
+        "SYNTHETIC_E2E_V1",
+        "SYNTHETIC_FULL_V1"
+      ],
+      "type": "string"
+    },
+    "governance": {
+      "additionalProperties": false,
+      "properties": {
+        "controller_role": {
+          "enum": [
+            "CONTROLLER",
+            "JOINT_CONTROLLER",
+            "NOT_APPLICABLE",
+            "PROCESSOR"
+          ],
+          "type": "string"
+        },
+        "processor_role": {
+          "enum": [
+            "NONE",
+            "PROCESSOR",
+            "SUB_PROCESSOR"
+          ],
+          "type": "string"
+        },
+        "transfer_role": {
+          "enum": [
+            "INTRA_EU_ONLY",
+            "NO_TRANSFER",
+            "THIRD_COUNTRY_PROHIBITED"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "controller_role",
+        "processor_role",
+        "transfer_role"
+      ],
+      "type": "object"
+    },
+    "inventory_version": {
+      "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+      "type": "string"
+    },
+    "profile_id": {
+      "enum": [
+        "onboarding-synthetic-v1",
+        "synthetic-full-v1"
+      ],
+      "type": "string"
+    },
+    "purpose": {
+      "additionalProperties": false,
+      "properties": {
+        "lawful_basis_category": {
+          "enum": [
+            "CONTRACT",
+            "LEGAL_OBLIGATION",
+            "LEGITIMATE_INTEREST",
+            "PUBLIC_TASK",
+            "SYNTHETIC_NO_PERSONAL_DATA"
+          ],
+          "type": "string"
+        },
+        "purpose_id": {
+          "pattern": "^[a-z][a-z0-9-]{0,63}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "purpose_id",
+        "lawful_basis_category"
+      ],
+      "type": "object"
+    },
+    "recipients": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "data_class_ids": {
+            "items": {
+              "pattern": "^[a-z][a-z0-9-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 256,
+            "minItems": 0,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "recipient_id": {
+            "pattern": "^[a-z][a-z0-9-]{0,63}$",
+            "type": "string"
+          },
+          "recipient_kind": {
+            "enum": [
+              "EXTERNAL_PROHIBITED",
+              "INTERNAL_COMPONENT",
+              "RUN_OPERATOR"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipient_id",
+          "recipient_kind",
+          "data_class_ids"
+        ],
+        "type": "object"
+      },
+      "maxItems": 256,
+      "minItems": 0,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "referenced_artefacts": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "artefact_id": {
+            "pattern": "^[a-z][a-z0-9-]{0,63}$",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 1024,
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)[A-Za-z0-9._/-]+$",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artefact_id",
+          "path",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 256,
+      "minItems": 0,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "retention": {
+      "additionalProperties": false,
+      "properties": {
+        "deletion_method": {
+          "enum": [
+            "CRYPTO_ERASE",
+            "OVERWRITE_AND_UNLINK",
+            "PROCESS_EXIT_MEMORY_RELEASE"
+          ],
+          "type": "string"
+        },
+        "legal_hold": {
+          "enum": [
+            "NONE",
+            "RUN_SCOPED_REVIEW"
+          ],
+          "type": "string"
+        },
+        "period_seconds": {
+          "maximum": 15552000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "trigger": {
+          "enum": [
+            "RUN_TEARDOWN",
+            "SESSION_TERMINAL_RESULT",
+            "SUBJECT_REQUEST"
+          ],
+          "type": "string"
+        },
+        "verification_method": {
+          "enum": [
+            "ABSENCE_PROBE",
+            "CONTENT_ADDRESSED_READBACK",
+            "DATABASE_INSPECTION"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "trigger",
+        "period_seconds",
+        "deletion_method",
+        "verification_method",
+        "legal_hold"
+      ],
+      "type": "object"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "stores": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "backup": {
+            "enum": [
+              "NONE",
+              "RUN_SCOPED_NO_EXPORT"
+            ],
+            "type": "string"
+          },
+          "store_id": {
+            "pattern": "^[a-z][a-z0-9-]{0,63}$",
+            "type": "string"
+          },
+          "store_kind": {
+            "enum": [
+              "CONTENT_ADDRESSED_STORE",
+              "DATABASE",
+              "EPHEMERAL_MEMORY",
+              "OBJECT_STORE"
+            ],
+            "type": "string"
+          },
+          "surface_ids": {
+            "items": {
+              "pattern": "^[a-z][a-z0-9-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 512,
+            "minItems": 0,
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "store_id",
+          "store_kind",
+          "backup",
+          "surface_ids"
+        ],
+        "type": "object"
+      },
+      "maxItems": 256,
+      "minItems": 0,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "subject_rights_route": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "enum": [
+            "OPERATOR_CONSOLE",
+            "SELF_CARE_PORTAL",
+            "SUPPORT_INTAKE"
+          ],
+          "type": "string"
+        },
+        "route_id": {
+          "pattern": "^[a-z][a-z0-9-]{0,63}$",
+          "type": "string"
+        },
+        "surface_id": {
+          "pattern": "^[a-z][a-z0-9-]{0,63}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "route_id",
+        "channel",
+        "surface_id"
+      ],
+      "type": "object"
+    },
+    "surfaces": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "data_class_ids": {
+            "items": {
+              "pattern": "^[a-z][a-z0-9-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 256,
+            "minItems": 0,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "surface_id": {
+            "pattern": "^[a-z][a-z0-9-]{0,63}$",
+            "type": "string"
+          },
+          "surface_kind": {
+            "enum": [
+              "APPLICATION_STORE",
+              "IDENTITY_STORE",
+              "QUEUE",
+              "DEAD_LETTER_QUEUE",
+              "CACHE",
+              "PERSISTENT_VOLUME",
+              "BACKUP_OR_RESTORE_SURFACE"
+            ],
+            "type": "string"
+          },
+          "teardown": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "surface_id",
+          "surface_kind",
+          "data_class_ids",
+          "teardown"
+        ],
+        "type": "object"
+      },
+      "maxItems": 512,
+      "minItems": 0,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "teardown_surface_ids": {
+      "items": {
+        "pattern": "^[a-z][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "maxItems": 512,
+      "minItems": 0,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "inventory_version",
+    "profile_id",
+    "execution_overlay",
+    "component_id",
+    "component_activation",
+    "governance",
+    "purpose",
+    "data_classes",
+    "recipients",
+    "surfaces",
+    "stores",
+    "retention",
+    "subject_rights_route",
+    "teardown_surface_ids",
+    "referenced_artefacts"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
+  "x-bgow-maximum-bytes": 33554432,
+  "x-bgow-profile-sha256": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
+  "x-bgow-semantic-rules": [
+    "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+    "PROFILE_AND_OVERLAY_ARE_PAIRED_BY_THE_BUILD_AND_DEPLOYMENT_SELECTION",
+    "EVERY_REFERENCED_DATA_CLASS_SURFACE_AND_ARTEFACT_IDENTIFIER_RESOLVES_INSIDE_THIS_DOCUMENT",
+    "EVERY_DECLARED_STORE_SERVES_AT_LEAST_ONE_DECLARED_SURFACE_AND_EVERY_SURFACE_HAS_A_STORE",
+    "TEARDOWN_SURFACE_IDS_ARE_EXACTLY_THE_SURFACES_MARKED_FOR_TEARDOWN",
+    "AN_INACTIVE_COMPONENT_DECLARES_NO_RUNTIME_PROCESSING_STORE_OR_RECIPIENT",
+    "RETENTION_IS_BOUNDED_AND_ITS_DELETION_IS_VERIFIED_BY_A_DECLARED_METHOD",
+    "NO_DEPLOYMENT_CONTROLLER_ADAPTER_OR_FINAL_RESOURCE_BINDING_MEMBER_EXISTS_HERE"
+  ],
+  "x-bgow-source-base-commit": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+}

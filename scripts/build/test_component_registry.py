@@ -451,5 +451,139 @@ class ComponentRegistryTest(unittest.TestCase):
                 registry.validate_repository(self.root, self.tracked)
 
 
+class SelectedProfileManifestSchemaTests(unittest.TestCase):
+    """The common manifest schema serves BOTH selectable profiles.
+
+    These exercise the schema itself rather than the repository, because the
+    property under test is which documents the contract admits -- and the
+    repository only ever contains documents for the profile this build
+    selected. A schema that admitted a mixed profile/overlay pair would pass
+    every repository check and still be wrong.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        root = Path(__file__).resolve().parents[2]
+        cls.schema = registry.validate_common_schema(root / registry.SCHEMA_PATH)
+
+    def manifest(self, profile_id: str, overlay: str, *, active: bool) -> dict:
+        return {
+            "schema_version": 1,
+            "component_id": "PKG-TESTKIT",
+            "profile_id": profile_id,
+            "execution_overlays": [overlay] if active else [],
+            "implementation_locks": (
+                [{"path": "scripts/build/requirements.lock", "lock_kind": "NATIVE_LOCK"}]
+                if active
+                else []
+            ),
+        }
+
+    def test_selected_e2e_manifest_is_accepted(self) -> None:
+        registry.validate_schema_instance(
+            self.schema, self.manifest(registry.PROFILE_ID, registry.OVERLAY, active=True)
+        )
+
+    def test_full_active_and_inactive_manifests_are_accepted(self) -> None:
+        for active in (True, False):
+            registry.validate_schema_instance(
+                self.schema,
+                self.manifest(
+                    registry.FULL_PROFILE_ID, registry.FULL_OVERLAY, active=active
+                ),
+            )
+
+    def test_mismatched_overlay_is_refused(self) -> None:
+        for profile_id, overlay in (
+            (registry.FULL_PROFILE_ID, registry.OVERLAY),
+            (registry.PROFILE_ID, registry.FULL_OVERLAY),
+        ):
+            value = self.manifest(profile_id, overlay, active=True)
+            with self.assertRaisesRegex(registry.RegistryError, "oneOf"):
+                registry.validate_schema_instance(self.schema, value)
+
+    def test_wrong_profile_is_refused(self) -> None:
+        value = self.manifest("some-other-profile", registry.OVERLAY, active=True)
+        with self.assertRaises(registry.RegistryError):
+            registry.validate_schema_instance(self.schema, value)
+
+    def test_unknown_missing_and_wrong_typed_members_are_refused(self) -> None:
+        base = self.manifest(registry.FULL_PROFILE_ID, registry.FULL_OVERLAY, active=True)
+        unknown = {**base, "unexpected": True}
+        with self.assertRaisesRegex(registry.RegistryError, "additionalProperties"):
+            registry.validate_schema_instance(self.schema, unknown)
+        missing = {key: value for key, value in base.items() if key != "profile_id"}
+        with self.assertRaisesRegex(registry.RegistryError, "required fields"):
+            registry.validate_schema_instance(self.schema, missing)
+        wrong_typed = {**base, "component_id": 1}
+        with self.assertRaises(registry.RegistryError):
+            registry.validate_schema_instance(self.schema, wrong_typed)
+
+    def test_duplicate_member_is_refused_before_schema_validation(self) -> None:
+        with self.assertRaisesRegex(registry.RegistryError, "duplicate JSON member"):
+            registry.strict_object([("profile_id", "a"), ("profile_id", "b")])
+
+    def test_schema_without_the_selected_pairing_branch_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            target = Path(name) / "component-manifest-v1.schema.json"
+            broken = json.loads(json.dumps(self.schema))
+            broken["oneOf"] = [
+                branch
+                for branch in broken["oneOf"]
+                if branch["properties"]["profile_id"]["const"]
+                != registry.SELECTED_PROFILE_ID
+            ] * 2
+            target.write_text(json.dumps(broken, indent=2) + "\n", encoding="utf-8")
+            with patch.object(
+                registry,
+                "SCHEMA_SHA256",
+                registry.hashlib.sha256(target.read_bytes()).hexdigest(),
+            ):
+                with self.assertRaisesRegex(
+                    registry.RegistryError, "selected-profile branch drift"
+                ):
+                    registry.validate_common_schema(target)
+
+    def test_schema_pairing_a_profile_with_the_other_overlay_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            target = Path(name) / "component-manifest-v1.schema.json"
+            broken = json.loads(json.dumps(self.schema))
+            for branch in broken["oneOf"]:
+                if (
+                    branch["properties"]["profile_id"]["const"]
+                    == registry.SELECTED_PROFILE_ID
+                ):
+                    branch["properties"]["execution_overlays"]["items"] = {
+                        "const": registry.FULL_OVERLAY,
+                        "type": "string",
+                    }
+            target.write_text(json.dumps(broken, indent=2) + "\n", encoding="utf-8")
+            with patch.object(
+                registry,
+                "SCHEMA_SHA256",
+                registry.hashlib.sha256(target.read_bytes()).hexdigest(),
+            ):
+                with self.assertRaisesRegex(
+                    registry.RegistryError, "selected-overlay pairing drift"
+                ):
+                    registry.validate_common_schema(target)
+
+    def test_a_global_profile_relaxation_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            target = Path(name) / "component-manifest-v1.schema.json"
+            broken = json.loads(json.dumps(self.schema))
+            broken["properties"]["profile_id"] = {"type": "string"}
+            target.write_text(json.dumps(broken, indent=2) + "\n", encoding="utf-8")
+            with patch.object(
+                registry,
+                "SCHEMA_SHA256",
+                registry.hashlib.sha256(target.read_bytes()).hexdigest(),
+            ):
+                with self.assertRaisesRegex(
+                    registry.RegistryError, "profile rule drift"
+                ):
+                    registry.validate_common_schema(target)
+
+
 if __name__ == "__main__":
     unittest.main()

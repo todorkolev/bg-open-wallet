@@ -354,7 +354,7 @@ class ReleaseCandidateTests(unittest.TestCase):
         checks = {row["check"]: row for row in assessment["executed_repository_checks"]}
         self.assertEqual(checks["artifact_set_contract"]["artifact_rows"], 21)
         self.assertEqual(checks["artifact_set_contract"]["artifact_families"], 20)
-        self.assertEqual(checks["generated_binding_graph"]["edges"], 24)
+        self.assertEqual(checks["generated_binding_graph"]["edges"], 27)
         self.assertEqual(checks["six_field_successor_and_rollback_identity_contract"]["identity_fields"], 6)
         self.assertEqual(checks["three_mobsf_authoritative_tool_row_and_pass_contracts"]["comparison_count"], 3)
         self.assertEqual(len(FINALIZATION.unresolved_rows(root=ROOT)), 29)

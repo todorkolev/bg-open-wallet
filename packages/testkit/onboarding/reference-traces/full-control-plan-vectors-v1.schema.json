@@ -1,0 +1,345 @@
+{
+  "$id": "urn:bgow:evidence:full-control-plan-vectors:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_input_set_digest": {
+      "const": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1"
+    },
+    "parent_execution_overlay": {
+      "const": "SYNTHETIC_E2E_V1"
+    },
+    "parent_profile_id": {
+      "const": "onboarding-synthetic-v1"
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1"
+    },
+    "profile_sha256": {
+      "const": "8a1be08b65bf146849c8f200b4a0858becf5e59a8fe634fc6498d260edad872b"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "source_base_commit": {
+      "const": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+    },
+    "vectors": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "admitted_behaviour_conjunct_count": {
+            "maximum": 3,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "binding_requirements_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "control_id": {
+            "enum": [
+              "DAT-001-C01",
+              "DAT-001-C02",
+              "DAT-001-C03",
+              "DAT-001-C04",
+              "DAT-001-C05",
+              "DAT-001-C06",
+              "DAT-001-C07",
+              "DAT-001-C08",
+              "DAT-002-C01",
+              "DAT-002-C02",
+              "DAT-002-C03",
+              "DAT-002-C04",
+              "DAT-002-C05",
+              "DAT-003-C01",
+              "DAT-003-C02",
+              "DAT-003-C03",
+              "DAT-003-C04",
+              "DAT-003-C05",
+              "OPS-001-C01",
+              "OPS-001-C02",
+              "SEC-001-C01",
+              "SEC-001-C02",
+              "SRV-001-C01",
+              "SRV-010-C01",
+              "SRV-010-C02",
+              "SRV-010-C03",
+              "SRV-010-C04",
+              "SRV-010-C05",
+              "SRV-010-C06",
+              "SRV-012-C01",
+              "SRV-012-C02",
+              "SRV-012-C03",
+              "SRV-012-C04",
+              "SRV-021-C01",
+              "SRV-021-C02",
+              "SRV-021-C03",
+              "SRV-021-C04",
+              "SRV-021-C05",
+              "SRV-021-C06",
+              "SRV-021-C07",
+              "SRV-021-C08",
+              "SRV-022-C01",
+              "SRV-022-C02",
+              "SRV-022-C03",
+              "SRV-022-C04",
+              "SRV-022-C05",
+              "SRV-022-C06",
+              "SRV-022-C07",
+              "SRV-023-C01",
+              "SRV-023-C02",
+              "SRV-024-C01",
+              "SRV-024-C02",
+              "SRV-024-C03",
+              "SRV-024-C04",
+              "SRV-025-C01",
+              "SRV-025-C02",
+              "SRV-025-C03",
+              "SRV-026-C01",
+              "SRV-026-C02",
+              "SRV-026-C03",
+              "SRV-026-C04",
+              "SRV-027-C01",
+              "SRV-027-C02",
+              "SRV-027-C03",
+              "SRV-028-C01",
+              "SRV-028-C02",
+              "SRV-028-C03",
+              "SRV-029-C01",
+              "SRV-029-C02",
+              "SRV-029-C03",
+              "SRV-029-C04",
+              "SRV-029-C05",
+              "SRV-030-C01",
+              "SRV-030-C02",
+              "SRV-030-C03",
+              "SRV-030-C04",
+              "SRV-030-C05",
+              "SRV-031-C01",
+              "SRV-031-C02",
+              "SRV-031-C03",
+              "SRV-031-C04",
+              "SRV-031-C05",
+              "SRV-032-C01",
+              "SRV-032-C02",
+              "SRV-032-C03",
+              "SRV-032-C04",
+              "SRV-033-C01",
+              "SRV-033-C02",
+              "SRV-033-C03",
+              "SRV-033-C04",
+              "SRV-033-C05",
+              "WAL-001-C01",
+              "WAL-005-C01",
+              "WAL-005-C02",
+              "WAL-005-C03",
+              "WAL-006-C01",
+              "WAL-006-C02",
+              "WAL-006-C03",
+              "WAL-007-C01",
+              "WAL-007-C02",
+              "WAL-009-C01",
+              "WAL-009-C02",
+              "WAL-009-C03",
+              "WAL-013-C01",
+              "WAL-013-C02",
+              "WAL-013-C03",
+              "WAL-017-C01",
+              "WAL-017-C02",
+              "WAL-024-C01",
+              "WAL-024-C02",
+              "WAL-028-C01",
+              "WAL-028-C02",
+              "WAL-028-C03",
+              "WAL-028-C04",
+              "WAL-029-C01",
+              "WAL-029-C02",
+              "WAL-029-C03",
+              "WAL-030-C01",
+              "WAL-030-C02",
+              "WAL-030-C03",
+              "WAL-030-C04",
+              "WAL-031-C01",
+              "WAL-031-C02",
+              "WAL-031-C03",
+              "WAL-032-C01",
+              "WAL-032-C02",
+              "WAL-032-C03",
+              "WAL-032-C04",
+              "WAL-032-C05",
+              "WAL-032-C06",
+              "WAL-033-C01",
+              "WAL-033-C02",
+              "WAL-033-C03",
+              "WAL-034-C01",
+              "WAL-034-C02",
+              "WAL-034-C03",
+              "WAL-034-C04",
+              "WAL-035-C01",
+              "WAL-035-C02",
+              "WAL-035-C03",
+              "WAL-035-C04",
+              "WAL-036-C01",
+              "WAL-036-C02",
+              "WAL-036-C03",
+              "WAL-036-C04",
+              "WAL-036-C05"
+            ]
+          },
+          "definition_state": {
+            "const": "VALIDATED_G1"
+          },
+          "disposition": {
+            "enum": [
+              "DISABLED_GATE",
+              "IMPLEMENT",
+              "PROMOTION_BLOCKED"
+            ]
+          },
+          "domain_spec_set_sha256": {
+            "const": "80d46f4bf2fc8968d9d7a5438801da3329bea417028aa54a726d1f43a758ab0c"
+          },
+          "evaluator_source_sha256": {
+            "const": "cdfb1be6b204c678b591e68ad2ef15fed8fed1f7fd0fa1d038db3b9cc1b26fa2"
+          },
+          "implementation_evidence_count": {
+            "const": 0
+          },
+          "implementation_evidence_state": {
+            "const": "NOT_EXECUTED_G1"
+          },
+          "mutation_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "mutation_patch_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "oracle_id": {
+            "pattern": "^ORC-(WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS)-[0-9]{3}-C[0-9]{2}-V1$",
+            "type": "string"
+          },
+          "owning_task": {
+            "pattern": "^BGOW-001\\.[0-9]{2,3}$",
+            "type": "string"
+          },
+          "parent_disposition": {
+            "enum": [
+              "DISABLED_GATE",
+              "IMPLEMENT",
+              "PROMOTION_BLOCKED"
+            ]
+          },
+          "predicate_spec_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "profile_applicability": {
+            "enum": [
+              "FULL_ONLY",
+              "INHERITED"
+            ]
+          },
+          "required_bindings": {
+            "const": [
+              "CANDIDATE_BUILD_SHA256",
+              "CANONICAL_INPUT_SET_DIGEST",
+              "CONTROL_ID",
+              "CONTROL_PLAN_SHA256",
+              "EVALUATOR_ANCHOR_SHA256",
+              "EXECUTION_ANCHOR_SHA256",
+              "EXECUTOR_MANIFEST_SHA256",
+              "PREDICATE_SPEC_SHA256",
+              "PRODUCER_MANIFEST_SHA256",
+              "PROFILE_SHA256",
+              "RUN_ID"
+            ]
+          },
+          "required_slots": {
+            "items": {
+              "pattern": "^[A-Z][A-Z0-9_]*$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "required_source_count": {
+            "maximum": 32,
+            "minimum": 4,
+            "type": "integer"
+          },
+          "required_source_set_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "result_uri_template": {
+            "pattern": "^urn:bgow:evidence:synthetic_full_v1:(?:wal|srv|inc|gov|dat|sec|sup|ops)-[0-9]{3}-c[0-9]{2}:\\{candidate_sha256\\}$",
+            "type": "string"
+          },
+          "selected_full_precondition": {
+            "type": "boolean"
+          },
+          "selector": {
+            "pattern": "^task/BGOW-001\\.[0-9]{2,3}/control/[a-z]+-[0-9]{3}-c[0-9]{2}/oracle-v1$",
+            "type": "string"
+          },
+          "semantic_source_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "admitted_behaviour_conjunct_count",
+          "binding_requirements_sha256",
+          "control_id",
+          "definition_state",
+          "disposition",
+          "domain_spec_set_sha256",
+          "evaluator_source_sha256",
+          "implementation_evidence_count",
+          "implementation_evidence_state",
+          "mutation_id",
+          "mutation_patch_sha256",
+          "oracle_id",
+          "owning_task",
+          "parent_disposition",
+          "predicate_spec_sha256",
+          "profile_applicability",
+          "required_bindings",
+          "required_slots",
+          "required_source_count",
+          "required_source_set_sha256",
+          "result_uri_template",
+          "selected_full_precondition",
+          "selector",
+          "semantic_source_sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 136,
+      "minItems": 136,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "canonical_input_set_digest",
+    "execution_overlay",
+    "parent_execution_overlay",
+    "parent_profile_id",
+    "profile_id",
+    "profile_sha256",
+    "schema_version",
+    "source_base_commit",
+    "vectors"
+  ],
+  "title": "BGOW SYNTHETIC_FULL_V1 control plan vectors",
+  "type": "object"
+}

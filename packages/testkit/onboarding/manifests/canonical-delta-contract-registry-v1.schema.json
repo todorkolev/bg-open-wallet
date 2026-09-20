@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "properties": {
     "canonical_input_set_sha256": {
-      "const": "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3",
+      "const": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
       "type": "string"
     },
     "production_admission": {
@@ -51,13 +51,13 @@
         ],
         "type": "object"
       },
-      "maxItems": 27,
-      "minItems": 27,
+      "maxItems": 32,
+      "minItems": 32,
       "type": "array",
       "uniqueItems": true
     },
     "source_base_commit": {
-      "const": "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660",
+      "const": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d",
       "type": "string"
     }
   },
@@ -72,11 +72,11 @@
     "production_admission"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3",
+  "x-bgow-canonical-input-set-sha256": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
   "x-bgow-profile-sha256": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
   "x-bgow-semantic-rules": [
     "ROWS_ARE_PATH_UTF8_LEXICOGRAPHIC_ASCENDING_UNIQUE_AND_DIGEST_EXACT_GENERATED_SCHEMA_BYTES",
     "G1_IS_PROVIDER_NEUTRAL_SCHEMA_FIXTURE_READINESS_ONLY"
   ],
-  "x-bgow-source-base-commit": "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660"
+  "x-bgow-source-base-commit": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
 }

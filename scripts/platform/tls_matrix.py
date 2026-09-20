@@ -446,7 +446,7 @@ def validate_rule(row: str, observation: dict[str, Any], *, profile: dict[str, A
     if row in BLOCKED_ROWS:
         raise PolicyError(
             f"TLS-{row}-BLOCKED",
-            "the closed G1 transport-lock schema has no CoreDNS artifact digest field",
+            "no accepted synthetic-run-transport-v1 lock instance exists to pin the CoreDNS artifact digest",
         )
 
 

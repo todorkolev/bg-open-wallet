@@ -25,13 +25,13 @@
       {
         "contract_id": "CTR-043",
         "schema_version": "1.0.0",
-        "model_sha256": "13b4b3d911841789ee9852123c615c8af1aff586937ae815029ebfc538e549e7"
+        "model_sha256": "31a7df94e59aab45c2bad76d153193919fdbb81bae9a8472a68ed553c6f01490"
       }
     ],
     "policy": {
       "version": "1.0.0",
       "path": "packages/policy-model/onboarding/v1/policy.json",
-      "sha256": "b45ff92db5588c04321fa5fd64e0c49db34f339f60ebbaa5dae0c573da451307"
+      "sha256": "7a03ec5aabd5ac11eb9f79b25c4ae272b4a28259040534e8a3ec519dcb118c89"
     },
     "profile": {
       "profile_id": "onboarding-synthetic-v1",

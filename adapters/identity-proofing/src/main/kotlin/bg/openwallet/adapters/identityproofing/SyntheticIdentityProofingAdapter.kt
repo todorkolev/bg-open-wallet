@@ -195,21 +195,21 @@ data class ProviderIdentity(
 
 data class ContractBinding(
     val canonicalContractRowSha256: String = "6835662101c1c4e15bf2390b3861731a348ad764b8f199def525efe92d00588a",
-    val canonicalInputSetDigest: String = "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3",
+    val canonicalInputSetDigest: String = "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
     val executionOverlay: String = "SYNTHETIC_E2E_V1",
     val profileId: String = "onboarding-synthetic-v1",
     val profileSha256: String = "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
     val requestId: String,
     val runId: String,
-    val sourceBaseCommit: String = "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660",
+    val sourceBaseCommit: String = "35389c370e80fbff6039bb81f89ecd4d3b8ea74d",
 ) {
     fun isValid(): Boolean = canonicalContractRowSha256 == "6835662101c1c4e15bf2390b3861731a348ad764b8f199def525efe92d00588a" &&
-        canonicalInputSetDigest == "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3" &&
+        canonicalInputSetDigest == "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef" &&
         executionOverlay == "SYNTHETIC_E2E_V1" && profileId == "onboarding-synthetic-v1" &&
         profileSha256 == "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0" &&
         requestId.matches(SyntheticIdentityProofingAdapter.OPAQUE_22) &&
         runId.matches(SyntheticIdentityProofingAdapter.OPAQUE_22) &&
-        sourceBaseCommit == "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660"
+        sourceBaseCommit == "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
 }
 
 data class ProofingRequest(

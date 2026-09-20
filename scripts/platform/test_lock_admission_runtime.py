@@ -69,7 +69,7 @@ class LockAdmissionRuntimeTest(unittest.TestCase):
     def test_closed_twelve_field_lock_can_be_validated_in_memory_only(self) -> None:
         raw, bindings = valid_lock()
         value = validate_transport_lock(raw, **bindings)
-        self.assertEqual(len(value), 12)
+        self.assertEqual(len(value), 13)
         self.assertEqual(value["owner_task"], "BGOW-001.05")
         self.assertEqual(value["status"], "ACCEPTED_TRANSPORT_INPUT")
         self.assertEqual(value["pin_state"], "RESOLVED")
@@ -134,6 +134,23 @@ class LockAdmissionRuntimeTest(unittest.TestCase):
         self.assertIn("No task in the current graph can write a canonically accepted instance", text)
         self.assertIn("The closed G1 schema carries no CoreDNS artifact field", text)
         self.assertIn("BGOW-001.01 which owns it is Done.", text)
+        self.assertIn(
+            "BGOW-001.05 recorded this schema obstacle, quoted here verbatim as history:",
+            text,
+        )
+        self.assertIn(
+            "That BGOW-001.05 obstacle is resolved by BGOW-001.144: the regenerated "
+            "`synthetic-run-transport-v1` schema now requires "
+            "`coredns_image_manifest_sha256`",
+            text,
+        )
+        schema = json.loads(
+            (
+                ROOT
+                / "packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertIn("coredns_image_manifest_sha256", schema["required"])
 
     def test_non_deployable_fixture_contract_and_loss_rebuild_boundary(self) -> None:
         contract = parsed("nondeployable/fixture-contract.json")

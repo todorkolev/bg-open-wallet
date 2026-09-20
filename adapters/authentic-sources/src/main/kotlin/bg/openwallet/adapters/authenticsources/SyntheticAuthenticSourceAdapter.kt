@@ -225,22 +225,22 @@ class SyntheticAuthenticSourceAdapter private constructor(
 
 data class ContractBinding(
     val canonicalContractRowSha256: String = "63e855f8354019e3dd39ba07419c2ed2eed3ff4c2c66a2dc7e245c18ab02c9e6",
-    val canonicalInputSetDigest: String = "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3",
+    val canonicalInputSetDigest: String = "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
     val executionOverlay: String = "SYNTHETIC_E2E_V1",
     val profileId: String = "onboarding-synthetic-v1",
     val profileSha256: String = "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
     val requestId: String,
     val runId: String,
-    val sourceBaseCommit: String = "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660",
+    val sourceBaseCommit: String = "35389c370e80fbff6039bb81f89ecd4d3b8ea74d",
 ) {
     fun isValid(): Boolean =
         canonicalContractRowSha256 == "63e855f8354019e3dd39ba07419c2ed2eed3ff4c2c66a2dc7e245c18ab02c9e6" &&
-            canonicalInputSetDigest == "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3" &&
+            canonicalInputSetDigest == "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef" &&
             executionOverlay == "SYNTHETIC_E2E_V1" &&
             profileId == "onboarding-synthetic-v1" &&
             profileSha256 == "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0" &&
             requestId.matches(OPAQUE_22) && runId.matches(OPAQUE_22) &&
-            sourceBaseCommit == "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660"
+            sourceBaseCommit == "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
 
     companion object {
         private val OPAQUE_22 = Regex("^[A-Za-z0-9_-]{22}$")

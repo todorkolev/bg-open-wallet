@@ -181,7 +181,7 @@ internal object DisabledCapabilitiesOracle {
             prove(row == RegistryRow(id, path, false, "NO_LOCKS"), "$id is not an inactive no-lock component: $row")
         }
         prove(
-            "\"execution_overlays\": [OVERLAY] if component.active else []" in stripped,
+            "\"execution_overlays\": [SELECTED_OVERLAY] if component.active else []" in stripped,
             "inactive registry rows no longer derive an empty execution overlay",
         )
         return rows

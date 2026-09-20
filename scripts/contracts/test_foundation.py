@@ -27,6 +27,14 @@ assert SPEC is not None and SPEC.loader is not None
 foundation = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = foundation
 SPEC.loader.exec_module(foundation)
+# The SAME module object generation imported, not a second copy of the file: a
+# mutation proof over FULL_CONTROL_PRIMARY_TASK has to reach the table
+# foundation actually reads. foundation.py imports these specs under the package
+# name when the repository root is importable and under the bare name when it is
+# run as a direct script, so the key is read back off a symbol foundation itself
+# bound rather than assumed. That cannot select the wrong copy: __module__ is the
+# __name__ of the module object the binding came from, whichever branch ran.
+full_control_specs = sys.modules[foundation.source_producer_graph.__module__]
 REPO = foundation._repo_from(Path.cwd())
 READY_PATH = "packages/contracts/readiness/synthetic-e2e-v1.json"
 VECTOR_PATH = "packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.json"
@@ -279,7 +287,7 @@ class FoundationTests(unittest.TestCase):
     def test_canonical_snapshot_is_exact(self) -> None:
         descriptor, digest = foundation._canonical_snapshot(REPO)
         self.assertEqual(261, len(descriptor["records"]))
-        self.assertEqual("14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3", digest)
+        self.assertEqual("1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef", digest)
         self.assertEqual(115, sum(row["kind"] == "upstream_gitlink" for row in descriptor["records"]))
         self.assertEqual(143, sum(row["kind"] == "canonical_blob" for row in descriptor["records"]))
         # The accepted FULL canon is IN the source base, not merely referenced
@@ -2622,7 +2630,12 @@ class FoundationTests(unittest.TestCase):
         positive = json.loads(self.outputs[positive_path])
         schemas = foundation._generated_canonical_delta_schemas()
 
-        self.assertEqual(27, len(registry["schemas"]))
+        # Hard present-set cardinality, independently measured from the
+        # emitted registry rather than re-derived from the declaration the
+        # generator iterates: 27 at the base, 32 with the five schemas this
+        # task adds. Deriving it from CANONICAL_GENERATED_SCHEMA_PATHS would
+        # compare the generator's input to its own output and could not fail.
+        self.assertEqual(32, len(registry["schemas"]))
         self.assertEqual(
             foundation.CANONICAL_GENERATED_SCHEMA_PATHS,
             [row["path"] for row in registry["schemas"]],
@@ -2661,7 +2674,74 @@ class FoundationTests(unittest.TestCase):
         )
 
         cases = {row["case_id"]: row for row in vectors["cases"]}
-        self.assertEqual(137, len(cases))
+        self.assertEqual(167, len(cases))
+        # The families whose size the total alone would not localise are
+        # pinned separately as hard measured counts. The total still pins the
+        # whole corpus, but a schema declared without its two schema-level
+        # faults, or a closure-proof path without its two byte-level faults,
+        # now fails on the rule it broke instead of on an arithmetic mismatch
+        # that names nothing. 64 = two schema-level faults for each of the 32
+        # declared generated schemas, counted in the emitted corpus.
+        self.assertEqual(
+            64,
+            sum(
+                1
+                for row in cases.values()
+                if row["mutation"] in {"MISSING_REQUIRED_FIELD", "EXTRA_FIELD"}
+            ),
+        )
+        # Membership, not a count: these are the schemas BGOW-001.144 adds or
+        # changes, and each must carry BOTH byte-level faults on top of the two
+        # schema-level ones. Asserting the exact set says which schema is
+        # missing its proof; a bare total would only say that some number moved.
+        byte_level = {"WRONG_TYPED_FIELD", "DUPLICATE_MEMBER"}
+        proved_closed = {
+            row["schema_path"]
+            for row in cases.values()
+            if row["mutation"] in byte_level
+        }
+        self.assertEqual(
+            {
+                "packages/contracts/generated/evidence/"
+                "final-review-request-full-v1.schema.json",
+                "packages/contracts/generated/evidence/"
+                "release-real-teardown-observation-full-v1.schema.json",
+                "packages/contracts/generated/evidence/"
+                "component-data-inventory-v1.schema.json",
+                "packages/contracts/generated/implementation-locks/"
+                "android-qualification-full-v1.schema.json",
+                "packages/contracts/generated/implementation-locks/"
+                "synthetic-release-run-context-full-v1.schema.json",
+                "packages/contracts/generated/implementation-locks/"
+                "synthetic-run-transport-v1.schema.json",
+            },
+            proved_closed,
+        )
+        for schema_path in proved_closed:
+            self.assertEqual(
+                byte_level,
+                {
+                    row["mutation"]
+                    for row in cases.values()
+                    if row["schema_path"] == schema_path
+                    and row["mutation"] in byte_level
+                },
+            )
+        # AC11's eight semantic data-inventory refusals, counted in the
+        # emitted corpus and pinned hard here rather than read back out of the
+        # fixture table the generator emitted them from.
+        self.assertEqual(
+            8,
+            sum(
+                1
+                for case_id in cases
+                if case_id.startswith("COMPONENT_DATA_INVENTORY_V1_")
+                and not case_id.endswith(
+                    ("_MISSING_REQUIRED_FIELD", "_EXTRA_FIELD",
+                     "_WRONG_TYPED_FIELD", "_DUPLICATE_MEMBER")
+                )
+            ),
+        )
         for case_id in (
             "MOBILE_ASSESSMENT_ARTIFACT_MAPPING_CHANGED",
             "MOBILE_ASSESSMENT_FINDING_ID_CHANGED",
@@ -3336,6 +3416,151 @@ class FullProfileSelectionTests(unittest.TestCase):
                 foundation._canonical_snapshot(REPO)
         self.assertIn("canonical snapshot drift", str(measured.exception))
 
+    def test_full_owner_is_the_declared_source_producer_of_its_slots(self) -> None:
+        """AC7/AC8, allocation half: the authority is the ledger, not the table.
+
+        ``FULL_CONTROL_PRIMARY_TASK`` says who owns a row. The committed task
+        graph says, in each accepted task's own criterion, which selected FULL
+        controls that task materialises source slots for. This asserts the two
+        independent authorities agree over the whole 114-row allocation, and
+        that the 22 honest-absence rows are claimed by nobody -- a row whose
+        absence is asserted must not also have a task declaring it produces
+        that row's sources.
+        """
+        graph = full_control_specs.source_producer_graph(REPO)
+        self.assertEqual(114, len(graph.producers))
+        self.assertEqual(
+            set(full_control_specs.FULL_CONTROL_PRIMARY_TASK),
+            set(graph.producers),
+        )
+        for control_id, owner in sorted(
+            full_control_specs.FULL_CONTROL_PRIMARY_TASK.items()
+        ):
+            with self.subTest(control_id=control_id):
+                self.assertEqual(frozenset({owner}), graph.producers[control_id])
+        # The ancestry map is the committed frontmatter, transitively closed.
+        # Spot-anchored on the campaign root, which every leaf reaches and
+        # which reaches nothing.
+        self.assertIn("BGOW-001", graph.tasks)
+        self.assertEqual(frozenset(), graph.ancestors["BGOW-001"])
+        self.assertIn("BGOW-001.52", graph.ancestors["BGOW-001.147"])
+
+    def test_generation_refuses_an_owner_that_precedes_its_source_producer(
+        self,
+    ) -> None:
+        """AC7/AC8, ordering half: real ancestry, never a task-ID comparison.
+
+        The escape is the one that was previously unrefused: move a row's
+        owner in ``FULL_CONTROL_PRIMARY_TASK`` to another ACCEPTED owner, so
+        the frozen table agrees with itself and the selector is re-derived to
+        match. Generation must still refuse, because the task graph declares
+        BGOW-001.147 as the source producer of SRV-022-C07 and neither
+        substitute descends from it.
+
+        The third substitution is what proves the verdict is ANCESTRY and not
+        equality: BGOW-001.127 is also not the declared producer, but it does
+        depend on BGOW-001.147 transitively, so it is refused as misallocated
+        rather than as misordered. If the check were comparing names, all three
+        would return the same reason.
+        """
+        controls = foundation._traceability_controls(
+            REPO, foundation._canonical_snapshot(REPO)[1]
+        )
+        control_id = "SRV-022-C07"
+        producer = "BGOW-001.147"
+        table = full_control_specs.FULL_CONTROL_PRIMARY_TASK
+        self.assertEqual(producer, table[control_id])
+
+        applicable, _ = foundation._full_controls(REPO, controls)
+        owners = {row["control_id"]: row["owning_task"] for row in applicable}
+        self.assertEqual(136, len(applicable))
+        self.assertEqual(producer, owners[control_id])
+
+        graph = full_control_specs.source_producer_graph(REPO)
+        for substitute, reason in (
+            ("BGOW-001.101", "FULL_CONTROL_OWNER_PRECEDES_SOURCE_PRODUCER"),
+            ("BGOW-001.89", "FULL_CONTROL_OWNER_PRECEDES_SOURCE_PRODUCER"),
+            (
+                "BGOW-001.127",
+                "FULL_CONTROL_OWNER_IS_NOT_A_DECLARED_SOURCE_PRODUCER",
+            ),
+        ):
+            with self.subTest(substitute=substitute):
+                self.assertIn(substitute, graph.tasks)
+                self.assertEqual(
+                    reason.endswith("PRECEDES_SOURCE_PRODUCER"),
+                    producer not in graph.ancestors[substitute],
+                )
+                mutated = dict(table)
+                mutated[control_id] = substitute
+                with patch.dict(table, mutated, clear=True):
+                    with self.assertRaises(
+                        full_control_specs.FullControlSpecError
+                    ) as refused:
+                        foundation._full_controls(REPO, controls)
+                self.assertEqual(
+                    f"{reason}:{control_id}:{substitute}:{producer}",
+                    str(refused.exception),
+                )
+
+    def test_source_producer_graph_refuses_to_degrade_into_no_check(self) -> None:
+        """A declaration-driven check must fail loudly when it reads nothing.
+
+        Every refusal above depends on the ledger still carrying the producer
+        criterion. If that text is reworded, the honest outcome is a refusal,
+        not a guard that silently starts accepting every owner because it found
+        zero declarations. The absence and no-producer branches are asserted
+        here for the same reason: each is a state the check must call out
+        rather than pass through.
+        """
+        with tempfile.TemporaryDirectory() as raw:
+            empty = Path(raw)
+            (empty / "backlog" / "tasks").mkdir(parents=True)
+            with self.assertRaises(
+                full_control_specs.FullControlSpecError
+            ) as degraded:
+                full_control_specs.source_producer_graph(empty)
+            self.assertEqual(
+                "FULL_CONTROL_SOURCE_PRODUCER_GRAPH_IS_EMPTY",
+                str(degraded.exception),
+            )
+            with self.assertRaises(
+                full_control_specs.FullControlSpecError
+            ) as missing:
+                full_control_specs.source_producer_graph(empty / "absent")
+            self.assertTrue(
+                str(missing.exception).startswith(
+                    "FULL_CONTROL_SOURCE_PRODUCER_GRAPH_IS_MISSING:"
+                )
+            )
+
+        graph = full_control_specs.source_producer_graph(REPO)
+        with self.assertRaises(full_control_specs.FullControlSpecError) as unowned:
+            full_control_specs.assert_owner_descends_from_source_producers(
+                "WAL-099-C99", "BGOW-001.127", graph
+            )
+        self.assertEqual(
+            "FULL_CONTROL_HAS_NO_DECLARED_SOURCE_PRODUCER:WAL-099-C99",
+            str(unowned.exception),
+        )
+        with self.assertRaises(full_control_specs.FullControlSpecError) as claimed:
+            full_control_specs.assert_owner_descends_from_source_producers(
+                "SRV-022-C07", full_control_specs.FULL_ABSENCE_OWNER_TASK, graph
+            )
+        self.assertEqual(
+            "FULL_ABSENCE_CONTROL_HAS_A_DECLARED_SOURCE_PRODUCER:"
+            "SRV-022-C07:BGOW-001.147",
+            str(claimed.exception),
+        )
+        with self.assertRaises(full_control_specs.FullControlSpecError) as absent:
+            full_control_specs.assert_owner_descends_from_source_producers(
+                "SRV-022-C07", "BGOW-001.999", graph
+            )
+        self.assertEqual(
+            "FULL_CONTROL_OWNER_IS_NOT_IN_THE_TASK_GRAPH:SRV-022-C07:BGOW-001.999",
+            str(absent.exception),
+        )
+
     def test_full_dispositions_are_derived_from_the_canonical_register(self) -> None:
         """The FULL split is read out of docs/, never typed here.
 
@@ -3826,11 +4051,22 @@ class ExternallyOwnedPathTests(unittest.TestCase):
         run2_workspace_registration = {
             "packages/testkit/package.json",
         }
+        # BGOW-001.144's shared FULL control-execution kit: the adapter, its
+        # regressions and the smoke drive. They READ the frozen control plan the
+        # generator produces, which is the opposite of being generated by it.
+        # Three exact paths, like every claim above, so a fourth file dropped
+        # beside them under control-execution/ is still reported as drift.
+        run2_full_control_execution_kit = {
+            "packages/testkit/control-execution/full_control_execution.py",
+            "packages/testkit/control-execution/smoke_full_contracts.py",
+            "packages/testkit/control-execution/test_full_control_execution.py",
+        }
         self.assertEqual(
             b10_component_manifests
             | g2_semantic_lab
             | run2_conformance_suite
-            | run2_workspace_registration,
+            | run2_workspace_registration
+            | run2_full_control_execution_kit,
             set(foundation.DECLARED_NON_GENERATED_PATHS),
         )
         # One pair for every component root this generator writes into. A

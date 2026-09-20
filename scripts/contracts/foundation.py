@@ -31,7 +31,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Iterable
 
 try:
     from scripts.contracts.control_domain_specs import (
@@ -43,7 +43,10 @@ try:
         EXECUTION_BINDINGS as CONTROL_EXECUTION_BINDINGS,
         _validate_domain_spec as _validate_control_domain_spec,
     )
-    from scripts.contracts.control_evaluator import evaluate_control_sources
+    from scripts.contracts.control_evaluator import (
+        ControlEvaluationError,
+        evaluate_control_sources,
+    )
     from scripts.contracts.control_selftest import (
         SELF_TEST_EVIDENCE_CLASS,
         build_definition_self_test_sources,
@@ -60,6 +63,20 @@ try:
         SYNTHETIC_WEBAUTHN_ORIGIN,
         SYNTHETIC_WEBAUTHN_RP_ID,
     )
+    from scripts.contracts.full_control_specs import (
+        ADMITTED_OUTCOME_SLOT,
+        FULL_ONLY_BEHAVIOUR_FAULTS,
+        apply_full_only_definitions,
+        apply_selected_full_precondition,
+        assert_accepted_full_owner,
+        assert_full_only_predicate_closure,
+        assert_owner_descends_from_source_producers,
+        full_only_wrong_behaviour_sources,
+        full_owning_task,
+        full_selector,
+        selected_full_precondition_leaves,
+        source_producer_graph,
+    )
     from scripts.contracts.ownership_specs import COMPONENT_ROOT_OWNERSHIP
 except ModuleNotFoundError:  # Direct ``python scripts/contracts/foundation.py`` execution.
     from control_domain_specs import (  # type: ignore
@@ -71,7 +88,10 @@ except ModuleNotFoundError:  # Direct ``python scripts/contracts/foundation.py``
         EXECUTION_BINDINGS as CONTROL_EXECUTION_BINDINGS,
         _validate_domain_spec as _validate_control_domain_spec,
     )
-    from control_evaluator import evaluate_control_sources  # type: ignore
+    from control_evaluator import (  # type: ignore
+        ControlEvaluationError,
+        evaluate_control_sources,
+    )
     from control_selftest import (  # type: ignore
         SELF_TEST_EVIDENCE_CLASS,
         build_definition_self_test_sources,
@@ -88,6 +108,20 @@ except ModuleNotFoundError:  # Direct ``python scripts/contracts/foundation.py``
         SYNTHETIC_WEBAUTHN_ORIGIN,
         SYNTHETIC_WEBAUTHN_RP_ID,
     )
+    from full_control_specs import (  # type: ignore
+        ADMITTED_OUTCOME_SLOT,
+        FULL_ONLY_BEHAVIOUR_FAULTS,
+        apply_full_only_definitions,
+        apply_selected_full_precondition,
+        assert_accepted_full_owner,
+        assert_full_only_predicate_closure,
+        assert_owner_descends_from_source_producers,
+        full_only_wrong_behaviour_sources,
+        full_owning_task,
+        full_selector,
+        selected_full_precondition_leaves,
+        source_producer_graph,
+    )
     from ownership_specs import COMPONENT_ROOT_OWNERSHIP  # type: ignore
 
 
@@ -103,7 +137,7 @@ OVERLAY = "SYNTHETIC_E2E_V1"
 # digest and overlay; nothing reads a profile from its own input.
 FULL_PROFILE_ID = "synthetic-full-v1"
 FULL_PROFILE_PATH = "baseline/test-profiles/synthetic-full-v1.yaml"
-FULL_PROFILE_SHA256 = "53bfb645f1cb1ecf67de468865039d54c439f07cdc7f809281c6ff3ac8cc11a5"
+FULL_PROFILE_SHA256 = "8a1be08b65bf146849c8f200b4a0858becf5e59a8fe634fc6498d260edad872b"
 FULL_OVERLAY = "SYNTHETIC_FULL_V1"
 # The commit that last changed a canonical input: anything under docs/ or
 # baseline/, .gitmodules, or an upstream gitlink. It is NOT the attempt
@@ -121,8 +155,8 @@ FULL_OVERLAY = "SYNTHETIC_FULL_V1"
 #
 # Recompute with:
 #   git log -1 --format=%H -- docs baseline .gitmodules upstream
-SOURCE_BASE_COMMIT = "f5b6d1cb0c83e6c2a8808a4fd5445a465e593660"
-CANONICAL_SNAPSHOT_SHA256 = "14a1c5fad6d70c0e0691b873b90be0b6682927c0f16ece04a0c8b60770d4f9a3"
+SOURCE_BASE_COMMIT = "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+CANONICAL_SNAPSHOT_SHA256 = "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef"
 # The files inside the shared component roots that another task owns are no
 # longer listed here; they are declared in ownership_specs and validated by
 # _declared_component_root_ownership, which sits with DETECTION_ROOTS because
@@ -147,10 +181,12 @@ POLICY_COMPATIBILITY_RUNTIME_PATH = (
 CONTROL_EVALUATOR_PATH = "scripts/contracts/control_evaluator.py"
 CONTROL_DOMAIN_SPECS_PATH = "scripts/contracts/control_domain_specs.py"
 CONTROL_SELFTEST_PATH = "scripts/contracts/control_selftest.py"
+FULL_CONTROL_SPECS_PATH = "scripts/contracts/full_control_specs.py"
 GENERATOR_INPUT_PATHS = (
     "scripts/contracts/foundation.py",
     "scripts/contracts/domain_specs.py",
     "scripts/contracts/control_specs.py",
+    "scripts/contracts/full_control_specs.py",
     CONTROL_DOMAIN_SPECS_PATH,
     CONTROL_EVALUATOR_PATH,
     CONTROL_SELFTEST_PATH,
@@ -9588,6 +9624,14 @@ def _contract_tool_source_sha256(path: str) -> str:
     return _sha256(raw)
 
 
+@lru_cache(maxsize=1)
+def _full_control_specs_sha256() -> str:
+    """Digest of the FULL definition module the plan was derived from."""
+    return _sha256(
+        Path(__file__).with_name(Path(FULL_CONTROL_SPECS_PATH).name).read_bytes()
+    )
+
+
 def _control_semantic_source_sha256(row: dict[str, str]) -> str:
     observed = _sha256(
         _jcs(
@@ -9760,8 +9804,19 @@ def _resolve_control_oracle_selector(
 
 
 def _validate_control_oracle_definition(
-    control: dict[str, Any], fixture_schema: dict[str, Any]
+    control: dict[str, Any],
+    fixture_schema: dict[str, Any],
+    expected_specs: dict[str, dict[str, Any]] | None = None,
 ) -> None:
+    """Validate one oracle definition against the specs its profile declares.
+
+    ``expected_specs`` defaults to the parent overlay's canonical domain
+    specs. The FULL selection carries DIFFERENT specs -- an inherited row
+    gains the selected-FULL precondition and a FULL_ONLY row proves admitted
+    behaviour -- so its caller supplies the set it re-derived from canon.
+    That keeps the check independent: the specs come from the generator's
+    own derivation, never from the plan being validated.
+    """
     oracle = control["executable_oracle"]
     control_id = control["control_id"]
     expected_keys = {
@@ -9781,10 +9836,20 @@ def _validate_control_oracle_definition(
     resolved = _resolve_control_oracle_selector([control], oracle["selector"])
     if resolved is not control:
         raise FoundationError("CONTROL_ORACLE_SELECTOR_RESOLUTION_MISMATCH")
-    expected_spec = CONTROL_DOMAIN_SPECS.get(control_id)
+    specs = CONTROL_DOMAIN_SPECS if expected_specs is None else expected_specs
+    expected_spec = specs.get(control_id)
     if expected_spec is None or oracle["predicate_spec"] != expected_spec:
         raise FoundationError("CONTROL_ORACLE_PREDICATE_SPEC_BINDING_MISMATCH")
-    expected_digest = CONTROL_DOMAIN_SPEC_SHA256[control_id]
+    # The digest is of the spec THIS profile declares. For the parent that
+    # is the pinned canonical digest; for a selection whose specs differ it
+    # is the digest of those exact bytes. Both forms still require the
+    # recorded digest and the recorded spec to agree with each other, which
+    # is the property that stops a spec and its digest drifting apart.
+    expected_digest = (
+        CONTROL_DOMAIN_SPEC_SHA256[control_id]
+        if expected_specs is None
+        else _sha256(_jcs(expected_spec))
+    )
     if (
         oracle["predicate_spec_sha256"] != expected_digest
         or _sha256(_jcs(oracle["predicate_spec"])) != expected_digest
@@ -9871,6 +9936,135 @@ def _control_oracle_regression_bundle(
         },
         "source_base_commit": SOURCE_BASE_COMMIT,
     }
+
+def _full_control_oracle_regression_bundle(
+    controls: list[dict[str, Any]], full_profile_sha: str
+) -> dict[str, Any]:
+    """Execute every FULL definition and every FULL-specific refusal.
+
+    Three bodies of executed evidence, none of them a restatement of the
+    parent's:
+
+    * one positive/negative self-test per FULL row, over the REWRITTEN specs,
+      so the selected-FULL precondition and the admitted behaviour are in the
+      bytes that were actually evaluated;
+    * for each FULL_ONLY row, four captures whose route inventory is
+      byte-identical to the passing one and whose admitted behaviour is wrong.
+      Each must fail. This is what stops "the route exists" from being read as
+      "the route behaves as admitted";
+    * for each row, a content-addressed identity over the exact executed bytes,
+      so a later producer binds a digest rather than a description.
+
+    Slot capture, the mutation can-fail proof and the eleven-binding result are
+    exercised end to end by the control-execution kit's own regressions, which
+    run against the committed plan; binding them here would make this corpus
+    depend on the readiness record that is itself derived from this corpus.
+    """
+    rows: list[dict[str, Any]] = []
+    behaviour_rows: list[dict[str, Any]] = []
+    for control in sorted(controls, key=lambda value: value["control_id"]):
+        oracle = control["executable_oracle"]
+        spec = oracle["predicate_spec"]
+        row = execute_definition_self_test(spec, oracle["predicate_spec_sha256"])
+        rows.append(
+            {
+                **row,
+                "owning_task": control["owning_task"],
+                "profile_applicability": control["profile_applicability"],
+                "result_identity": "urn:sha256:" + _sha256(_jcs(row)),
+                "selector": oracle["selector"],
+            }
+        )
+        if control["profile_applicability"] != "FULL_ONLY":
+            continue
+        admitted = build_definition_self_test_sources(spec, satisfied=True)
+        for fault in FULL_ONLY_BEHAVIOUR_FAULTS:
+            wrong = full_only_wrong_behaviour_sources(spec, admitted, fault)
+            if wrong["ROUTE_INVENTORY"] != admitted["ROUTE_INVENTORY"]:
+                raise FoundationError(
+                    f"FULL_ONLY_BEHAVIOUR_CASE_CHANGED_THE_ROUTE:{control['control_id']}"
+                )
+            try:
+                outcome = evaluate_control_sources(spec, wrong)["derived_outcome"]
+            except ControlEvaluationError:
+                outcome = "REFUSED"
+            if outcome == "PASS":
+                raise FoundationError(
+                    "FULL_ONLY_ADMITTED_BEHAVIOUR_IS_NOT_PROVED:"
+                    f"{control['control_id']}:{fault}"
+                )
+            behaviour_rows.append(
+                {
+                    "admitted_route_inventory_sha256": _sha256(
+                        admitted["ROUTE_INVENTORY"]
+                    ),
+                    "control_id": control["control_id"],
+                    "expected": "NOT_PASS",
+                    "fault": fault,
+                    "observed": outcome,
+                    "route_inventory_unchanged": True,
+                    "wrong_source_set_sha256": _sha256(
+                        _jcs(
+                            [
+                                {"sha256": _sha256(wrong[slot]), "slot": slot}
+                                for slot in sorted(wrong)
+                            ]
+                        )
+                    ),
+                }
+            )
+    expected_behaviour_cases = 26 * len(FULL_ONLY_BEHAVIOUR_FAULTS)
+    if len(behaviour_rows) != expected_behaviour_cases:
+        raise FoundationError(
+            "FULL_ONLY_BEHAVIOUR_CASE_COUNT_INVALID:"
+            f"{len(behaviour_rows)} != {expected_behaviour_cases}"
+        )
+    if any(
+        row["evidence_class"] != SELF_TEST_EVIDENCE_CLASS
+        or row["positive"]["derived_result"]["derived_outcome"] != "PASS"
+        or row["negative"]["derived_result"]["derived_outcome"] != "FAIL"
+        for row in rows
+    ):
+        raise FoundationError("FULL_CONTROL_DEFINITION_SELF_TEST_SET_INVALID")
+    return {
+        "admitted_behaviour_cases": behaviour_rows,
+        "admitted_behaviour_case_count": len(behaviour_rows),
+        "canonical_input_set_digest": CANONICAL_SNAPSHOT_SHA256,
+        "definition_count": len(rows),
+        "definition_self_test_negative_count": len(rows),
+        "definition_self_test_positive_count": len(rows),
+        "domain_spec_set_sha256": CONTROL_DOMAIN_SPEC_SET_SHA256,
+        "evaluator": {
+            "domain_specs_path": CONTROL_DOMAIN_SPECS_PATH,
+            "domain_specs_sha256": _contract_tool_source_sha256(
+                CONTROL_DOMAIN_SPECS_PATH
+            ),
+            "id": CONTROL_EVALUATOR_ID,
+            "source_path": CONTROL_EVALUATOR_PATH,
+            "source_sha256": _control_evaluator_source_sha256(),
+            "version": CONTROL_EVALUATOR_VERSION,
+        },
+        "evidence_class": SELF_TEST_EVIDENCE_CLASS,
+        "execution_overlay": FULL_OVERLAY,
+        "full_definitions": {
+            "path": FULL_CONTROL_SPECS_PATH,
+            "sha256": _full_control_specs_sha256(),
+        },
+        "implementation_evidence_count": 0,
+        "implementation_evidence_state": "NOT_EXECUTED_G1",
+        "outcome_scope": "DEFINITION_INTERPRETER_AND_ADMITTED_BEHAVIOUR_REGRESSION_ONLY",
+        "parent_execution_overlay": OVERLAY,
+        "profile_id": FULL_PROFILE_ID,
+        "profile_sha256": full_profile_sha,
+        "rows": rows,
+        "schema_version": "1.0.0",
+        "self_test_source": {
+            "path": CONTROL_SELFTEST_PATH,
+            "sha256": _contract_tool_source_sha256(CONTROL_SELFTEST_PATH),
+        },
+        "source_base_commit": SOURCE_BASE_COMMIT,
+    }
+
 
 def _control_plan_schema(
     profile_sha: str, traceability_sha: str, record_count: int
@@ -23089,6 +23283,244 @@ def _control_vector_row(control: dict[str, Any]) -> dict[str, Any]:
         "semantic_source_sha256": oracle["semantic_source_sha256"],
     }
 
+FULL_CONTROL_PLAN_VECTORS_PATH = (
+    "packages/testkit/onboarding/reference-traces/"
+    "full-control-plan-vectors-v1.json"
+)
+FULL_CONTROL_PLAN_VECTORS_SCHEMA_PATH = (
+    FULL_CONTROL_PLAN_VECTORS_PATH.removesuffix(".json") + ".schema.json"
+)
+FULL_CONTROL_ORACLE_REGRESSION_PATH = (
+    "packages/testkit/onboarding/reference-traces/"
+    "full-control-oracle-regression-v1.json"
+)
+FULL_CONTROL_ORACLE_REGRESSION_SCHEMA_PATH = (
+    FULL_CONTROL_ORACLE_REGRESSION_PATH.removesuffix(".json") + ".schema.json"
+)
+
+
+def _full_control_vectors_schema(
+    full_profile_sha: str, vector_count: int
+) -> dict[str, Any]:
+    digest = {"pattern": "^[0-9a-f]{64}$", "type": "string"}
+    parent = _control_vectors_schema(full_profile_sha)
+    vector = deepcopy(parent["properties"]["vectors"]["items"])
+    vector["properties"].update(
+        {
+            "admitted_behaviour_conjunct_count": {
+                "maximum": 3,
+                "minimum": 0,
+                "type": "integer",
+            },
+            "mutation_id": {"minLength": 1, "type": "string"},
+            "mutation_patch_sha256": digest,
+            "owning_task": {
+                "pattern": "^BGOW-001\\.[0-9]{2,3}$",
+                "type": "string",
+            },
+            "parent_disposition": {"enum": sorted(DISPOSITIONS)},
+            "profile_applicability": {"enum": ["FULL_ONLY", "INHERITED"]},
+            "required_bindings": {"const": list(CONTROL_EXECUTION_BINDINGS)},
+            "required_slots": {
+                "items": {"pattern": "^[A-Z][A-Z0-9_]*$", "type": "string"},
+                "maxItems": 32,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": True,
+            },
+            "result_uri_template": {
+                "pattern": (
+                    "^urn:bgow:evidence:synthetic_full_v1:"
+                    "(?:wal|srv|inc|gov|dat|sec|sup|ops)-[0-9]{3}-c[0-9]{2}:"
+                    "\\{candidate_sha256\\}$"
+                ),
+                "type": "string",
+            },
+            "selected_full_precondition": {"type": "boolean"},
+        }
+    )
+    vector["properties"]["selector"] = {
+        "pattern": (
+            "^task/BGOW-001\\.[0-9]{2,3}/control/[a-z]+-"
+            "[0-9]{3}-c[0-9]{2}/oracle-v1$"
+        ),
+        "type": "string",
+    }
+    vector["required"] = sorted(vector["properties"])
+    properties = {
+        "canonical_input_set_digest": {"const": CANONICAL_SNAPSHOT_SHA256},
+        "execution_overlay": {"const": FULL_OVERLAY},
+        "parent_execution_overlay": {"const": OVERLAY},
+        "parent_profile_id": {"const": PROFILE_ID},
+        "profile_id": {"const": FULL_PROFILE_ID},
+        "profile_sha256": {"const": full_profile_sha},
+        "schema_version": {"const": "1.0.0"},
+        "source_base_commit": {"const": SOURCE_BASE_COMMIT},
+        "vectors": {
+            "items": vector,
+            "maxItems": vector_count,
+            "minItems": vector_count,
+            "type": "array",
+            "uniqueItems": True,
+        },
+    }
+    return {
+        "$id": "urn:bgow:evidence:full-control-plan-vectors:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": sorted(properties),
+        "title": "BGOW SYNTHETIC_FULL_V1 control plan vectors",
+        "type": "object",
+    }
+
+
+def _full_control_oracle_regression_schema(
+    full_profile_sha: str, row_count: int, behaviour_count: int
+) -> dict[str, Any]:
+    digest = {"pattern": "^[0-9a-f]{64}$", "type": "string"}
+    parent = _control_oracle_regression_schema(full_profile_sha)
+    row = deepcopy(parent["properties"]["rows"]["items"])
+    row["properties"].update(
+        {
+            "owning_task": {
+                "pattern": "^BGOW-001\\.[0-9]{2,3}$",
+                "type": "string",
+            },
+            "profile_applicability": {"enum": ["FULL_ONLY", "INHERITED"]},
+            "result_identity": {
+                "pattern": "^urn:sha256:[0-9a-f]{64}$",
+                "type": "string",
+            },
+            "selector": {
+                "pattern": (
+                    "^task/BGOW-001\\.[0-9]{2,3}/control/[a-z]+-"
+                    "[0-9]{3}-c[0-9]{2}/oracle-v1$"
+                ),
+                "type": "string",
+            },
+        }
+    )
+    row["required"] = sorted(row["properties"])
+    behaviour_properties = {
+        "admitted_route_inventory_sha256": digest,
+        "control_id": {
+            "pattern": "^(?:WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS)-[0-9]{3}-C[0-9]{2}$",
+            "type": "string",
+        },
+        "expected": {"const": "NOT_PASS"},
+        "fault": {"enum": sorted(FULL_ONLY_BEHAVIOUR_FAULTS)},
+        "observed": {"enum": ["FAIL", "REFUSED"]},
+        "route_inventory_unchanged": {"const": True},
+        "wrong_source_set_sha256": digest,
+    }
+    properties = {
+        **{
+            key: value
+            for key, value in parent["properties"].items()
+            if key not in {"execution_overlay", "profile_id", "rows"}
+        },
+        "admitted_behaviour_cases": {
+            "items": {
+                "additionalProperties": False,
+                "properties": behaviour_properties,
+                "required": sorted(behaviour_properties),
+                "type": "object",
+            },
+            "maxItems": behaviour_count,
+            "minItems": behaviour_count,
+            "type": "array",
+            "uniqueItems": True,
+        },
+        "admitted_behaviour_case_count": {"const": behaviour_count},
+        "execution_overlay": {"const": FULL_OVERLAY},
+        "full_definitions": {
+            "additionalProperties": False,
+            "properties": {
+                "path": {"const": FULL_CONTROL_SPECS_PATH},
+                "sha256": {"const": _full_control_specs_sha256()},
+            },
+            "required": ["path", "sha256"],
+            "type": "object",
+        },
+        "outcome_scope": {
+            "const": (
+                "DEFINITION_INTERPRETER_AND_ADMITTED_BEHAVIOUR_REGRESSION_ONLY"
+            )
+        },
+        "parent_execution_overlay": {"const": OVERLAY},
+        "profile_id": {"const": FULL_PROFILE_ID},
+        "rows": {
+            "items": row,
+            "maxItems": row_count,
+            "minItems": row_count,
+            "type": "array",
+            "uniqueItems": True,
+        },
+    }
+    for name in ("definition_count", "definition_self_test_negative_count",
+                 "definition_self_test_positive_count"):
+        properties[name] = {"const": row_count}
+    return {
+        "$id": "urn:bgow:evidence:full-control-oracle-regression:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": sorted(properties),
+        "title": "BGOW SYNTHETIC_FULL_V1 control oracle regression",
+        "type": "object",
+    }
+
+
+def _conjunct_list(node: dict[str, Any]) -> list[dict[str, Any]]:
+    return list(node["args"]) if node.get("op") == "ALL" else [node]
+
+
+def _full_control_vector_row(control: dict[str, Any]) -> dict[str, Any]:
+    """One FULL vector row: the parent row plus what the FULL selection adds."""
+    spec = control["executable_oracle"]["predicate_spec"]
+    precondition = _conjunct_list(spec["precondition"])
+    predicate = _conjunct_list(spec["predicate"])
+    return {
+        **_control_vector_row(control),
+        "admitted_behaviour_conjunct_count": sum(
+            1 for arg in predicate if arg.get("source") == ADMITTED_OUTCOME_SLOT
+        ),
+        "mutation_id": spec["mutation"]["mutation_id"],
+        "mutation_patch_sha256": spec["mutation"]["patch_sha256"],
+        "owning_task": control["owning_task"],
+        "parent_disposition": control["parent_disposition"],
+        "profile_applicability": control["profile_applicability"],
+        "required_bindings": list(control["expected_evidence"]["required_bindings"]),
+        "required_slots": sorted(
+            source["slot"] for source in spec["required_sources"]
+        ),
+        "result_uri_template": control["expected_evidence"]["uri_template"],
+        "selected_full_precondition": all(
+            leaf in precondition for leaf in selected_full_precondition_leaves()
+        ),
+    }
+
+
+def _full_control_vector_bundle(
+    controls: list[dict[str, Any]], full_profile_sha: str
+) -> dict[str, Any]:
+    return {
+        "canonical_input_set_digest": CANONICAL_SNAPSHOT_SHA256,
+        "execution_overlay": FULL_OVERLAY,
+        "parent_execution_overlay": OVERLAY,
+        "parent_profile_id": PROFILE_ID,
+        "profile_id": FULL_PROFILE_ID,
+        "profile_sha256": full_profile_sha,
+        "schema_version": "1.0.0",
+        "source_base_commit": SOURCE_BASE_COMMIT,
+        "vectors": [
+            _full_control_vector_row(row)
+            for row in sorted(controls, key=lambda value: value["control_id"])
+        ],
+    }
+
+
 def _control_vector_bundle(controls: list[dict[str, Any]], profile_sha: str) -> dict[str, Any]:
     return {
         "canonical_input_set_digest": CANONICAL_SNAPSHOT_SHA256,
@@ -23291,7 +23723,9 @@ KEY_RUNTIME_TEST_REGISTRY = [
 CANONICAL_GENERATED_SCHEMA_PATHS = [
     "packages/contracts/generated/evidence/android-apksigner-verification-report-v1.schema.json",
     "packages/contracts/generated/evidence/android-qualification-result-v1.schema.json",
+    "packages/contracts/generated/evidence/component-data-inventory-v1.schema.json",
     "packages/contracts/generated/evidence/final-review-keyholder-challenge-proof-v1.schema.json",
+    "packages/contracts/generated/evidence/final-review-request-full-v1.schema.json",
     "packages/contracts/generated/evidence/final-review-request-v1.schema.json",
     "packages/contracts/generated/evidence/final-review-verdict-v1.schema.json",
     "packages/contracts/generated/evidence/final-reviewer-trust-set-v1.schema.json",
@@ -23302,15 +23736,18 @@ CANONICAL_GENERATED_SCHEMA_PATHS = [
     "packages/contracts/generated/evidence/release-dynamic-gone-probe-set-v1.schema.json",
     "packages/contracts/generated/evidence/release-final-evidence-handoff-readiness-v1.schema.json",
     "packages/contracts/generated/evidence/release-history-archive-reverification-v1.schema.json",
+    "packages/contracts/generated/evidence/release-real-teardown-observation-full-v1.schema.json",
     "packages/contracts/generated/evidence/release-real-teardown-observation-v1.schema.json",
     "packages/contracts/generated/evidence/release-static-route-probe-set-v1.schema.json",
     "packages/contracts/generated/evidence/release-teardown-controller-closure-v1.schema.json",
     "packages/contracts/generated/evidence/release-teardown-inventory-v1.schema.json",
     "packages/contracts/generated/evidence/release-teardown-trigger-installation-v1.schema.json",
+    "packages/contracts/generated/implementation-locks/android-qualification-full-v1.schema.json",
     "packages/contracts/generated/implementation-locks/android-qualification-v1.schema.json",
     "packages/contracts/generated/implementation-locks/apple-development-signing-v1.schema.json",
     "packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json",
     "packages/contracts/generated/implementation-locks/synthetic-key-provider-v1.schema.json",
+    "packages/contracts/generated/implementation-locks/synthetic-release-run-context-full-v1.schema.json",
     "packages/contracts/generated/implementation-locks/synthetic-release-run-context-v1.schema.json",
     "packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json",
     "packages/contracts/generated/implementation-locks/toolchains.schema.json",
@@ -23480,6 +23917,558 @@ def _generated_identity_properties() -> dict[str, Any]:
         "profile_id": _generated_string(const=PROFILE_ID),
         "execution_overlay": _generated_string(const=OVERLAY),
     }
+
+
+def _generated_full_identity_properties() -> dict[str, Any]:
+    """The SYNTHETIC_FULL_V1 counterpart of the identity triple.
+
+    A FULL variant is a SEPARATE artifact, not a parent instance carrying a
+    different label: the profile is chosen once at build and deployment, so
+    these two consts are what make a parent-overlay document unrepresentable
+    here rather than merely unusual.
+    """
+    return {
+        "schema_version": {"const": 1, "type": "integer"},
+        "profile_id": _generated_string(const=FULL_PROFILE_ID),
+        "execution_overlay": _generated_string(const=FULL_OVERLAY),
+    }
+
+
+def _generated_full_closed_schema(
+    schema_name: str,
+    properties: dict[str, Any],
+    semantic_rules: list[str],
+) -> dict[str, Any]:
+    """Closed FULL-selection schema: same shape, different selected profile."""
+    schema = _generated_closed_schema(schema_name, properties, semantic_rules)
+    schema["x-bgow-profile-sha256"] = FULL_PROFILE_SHA256
+    return schema
+
+
+def _assert_members_absent(
+    schema: dict[str, Any], forbidden: Iterable[str], label: str
+) -> None:
+    """Prove an absence claim is true of the bytes, not just of the prose.
+
+    The FULL release-tail variants are defined by what they DO NOT carry. A
+    closed schema makes an absent member unrepresentable rather than merely
+    unpopulated, so the honest check is that the member never entered the
+    property set in the first place -- which is the hazard removed, not a
+    guard on a value that could still be written.
+    """
+    present = sorted(set(schema["properties"]) & set(forbidden))
+    if present:
+        raise FoundationError(
+            f"FULL_VARIANT_CARRIES_FORBIDDEN_MEMBER:{label}:{','.join(present)}"
+        )
+
+
+DATA_INVENTORY_SCHEMA_PATH = (
+    f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/component-data-inventory-v1.schema.json"
+)
+DATA_INVENTORY_MAXIMUM_RETENTION_SECONDS = 15552000
+# Members a deployment binding would introduce. BGOW-001.128 joins each
+# declared logical surface to its deployed resource and controller adapter;
+# this contract is the inventory that join CONSUMES. Keeping those members out
+# of the property set is what makes a dossier that pre-empts the join
+# unwritable, rather than writable and later rejected.
+DATA_INVENTORY_FORBIDDEN_MEMBERS = (
+    "controller_adapter",
+    "controller_adapter_id",
+    "deployed_resource",
+    "deployed_resource_id",
+    "final_resource_binding",
+    "resource_binding",
+)
+
+
+def _generated_data_inventory_schema() -> dict[str, Any]:
+    """The closed versioned component data inventory.
+
+    One document per active component, describing what it processes, where it
+    keeps it, who may receive it, how long it stays and how its removal is
+    verified. Everything that can be a closed enumeration is one, so the
+    semantic validator below only has to check the things a schema cannot see:
+    references that point at nothing, stores that no declared surface uses,
+    and an inactive component claiming runtime processing.
+    """
+    identifier = _generated_string(pattern="^[a-z][a-z0-9-]{0,63}$")
+    digest = _generated_digest()
+    data_class = _generated_exact_object(
+        {
+            "class_id": identifier,
+            "classification": _generated_string(
+                enum=["D0", "D1", "D2", "D3", "D4"]
+            ),
+            "identifiers": _generated_array(identifier, 0, 64),
+            "mandatory": {"type": "boolean"},
+        }
+    )
+    recipient = _generated_exact_object(
+        {
+            "recipient_id": identifier,
+            "recipient_kind": _generated_string(
+                enum=[
+                    "EXTERNAL_PROHIBITED",
+                    "INTERNAL_COMPONENT",
+                    "RUN_OPERATOR",
+                ]
+            ),
+            "data_class_ids": _generated_array(identifier, 0, 256),
+        }
+    )
+    surface = _generated_exact_object(
+        {
+            "surface_id": identifier,
+            "surface_kind": _generated_string(enum=list(PURGE_SURFACE_KINDS)),
+            "data_class_ids": _generated_array(identifier, 0, 256),
+            "teardown": {"type": "boolean"},
+        }
+    )
+    store = _generated_exact_object(
+        {
+            "store_id": identifier,
+            "store_kind": _generated_string(
+                enum=[
+                    "CONTENT_ADDRESSED_STORE",
+                    "DATABASE",
+                    "EPHEMERAL_MEMORY",
+                    "OBJECT_STORE",
+                ]
+            ),
+            "backup": _generated_string(enum=["NONE", "RUN_SCOPED_NO_EXPORT"]),
+            "surface_ids": _generated_array(identifier, 0, 512),
+        }
+    )
+    properties = {
+        "schema_version": {"const": 1, "type": "integer"},
+        "inventory_version": _generated_string(pattern="^[0-9]+(?:\\.[0-9]+)*$"),
+        "profile_id": _generated_string(enum=[PROFILE_ID, FULL_PROFILE_ID]),
+        "execution_overlay": _generated_string(enum=[OVERLAY, FULL_OVERLAY]),
+        "component_id": _generated_string(
+            pattern="^(?:APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$"
+        ),
+        "component_activation": _generated_string(enum=["ACTIVE", "INACTIVE"]),
+        "governance": _generated_exact_object(
+            {
+                "controller_role": _generated_string(
+                    enum=[
+                        "CONTROLLER",
+                        "JOINT_CONTROLLER",
+                        "NOT_APPLICABLE",
+                        "PROCESSOR",
+                    ]
+                ),
+                "processor_role": _generated_string(
+                    enum=["NONE", "PROCESSOR", "SUB_PROCESSOR"]
+                ),
+                "transfer_role": _generated_string(
+                    enum=[
+                        "INTRA_EU_ONLY",
+                        "NO_TRANSFER",
+                        "THIRD_COUNTRY_PROHIBITED",
+                    ]
+                ),
+            }
+        ),
+        "purpose": _generated_exact_object(
+            {
+                "purpose_id": identifier,
+                "lawful_basis_category": _generated_string(
+                    enum=[
+                        "CONTRACT",
+                        "LEGAL_OBLIGATION",
+                        "LEGITIMATE_INTEREST",
+                        "PUBLIC_TASK",
+                        "SYNTHETIC_NO_PERSONAL_DATA",
+                    ]
+                ),
+            }
+        ),
+        "data_classes": _generated_array(data_class, 0, 256),
+        "recipients": _generated_array(recipient, 0, 256),
+        "surfaces": _generated_array(surface, 0, 512),
+        "stores": _generated_array(store, 0, 256),
+        "retention": _generated_exact_object(
+            {
+                "trigger": _generated_string(
+                    enum=[
+                        "RUN_TEARDOWN",
+                        "SESSION_TERMINAL_RESULT",
+                        "SUBJECT_REQUEST",
+                    ]
+                ),
+                # Bounded in the SCHEMA. An unbounded retention period is not
+                # a value this contract can express, so it cannot be written
+                # and then argued about.
+                "period_seconds": {
+                    "maximum": DATA_INVENTORY_MAXIMUM_RETENTION_SECONDS,
+                    "minimum": 1,
+                    "type": "integer",
+                },
+                "deletion_method": _generated_string(
+                    enum=[
+                        "CRYPTO_ERASE",
+                        "OVERWRITE_AND_UNLINK",
+                        "PROCESS_EXIT_MEMORY_RELEASE",
+                    ]
+                ),
+                "verification_method": _generated_string(
+                    enum=[
+                        "ABSENCE_PROBE",
+                        "CONTENT_ADDRESSED_READBACK",
+                        "DATABASE_INSPECTION",
+                    ]
+                ),
+                "legal_hold": _generated_string(
+                    enum=["NONE", "RUN_SCOPED_REVIEW"]
+                ),
+            }
+        ),
+        "subject_rights_route": _generated_exact_object(
+            {
+                "route_id": identifier,
+                "channel": _generated_string(
+                    enum=[
+                        "OPERATOR_CONSOLE",
+                        "SELF_CARE_PORTAL",
+                        "SUPPORT_INTAKE",
+                    ]
+                ),
+                "surface_id": identifier,
+            }
+        ),
+        "teardown_surface_ids": _generated_array(identifier, 0, 512),
+        "referenced_artefacts": _generated_array(
+            _generated_exact_object(
+                {
+                    "artefact_id": identifier,
+                    "path": _generated_string(
+                        pattern=(
+                            "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)"
+                            "[A-Za-z0-9._/-]+$"
+                        ),
+                        maximum=1024,
+                    ),
+                    "sha256": digest,
+                }
+            ),
+            0,
+            256,
+        ),
+    }
+    schema = _generated_closed_schema(
+        "component-data-inventory-v1",
+        properties,
+        [
+            "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+            "PROFILE_AND_OVERLAY_ARE_PAIRED_BY_THE_BUILD_AND_DEPLOYMENT_SELECTION",
+            "EVERY_REFERENCED_DATA_CLASS_SURFACE_AND_ARTEFACT_IDENTIFIER_RESOLVES_INSIDE_THIS_DOCUMENT",
+            "EVERY_DECLARED_STORE_SERVES_AT_LEAST_ONE_DECLARED_SURFACE_AND_EVERY_SURFACE_HAS_A_STORE",
+            "TEARDOWN_SURFACE_IDS_ARE_EXACTLY_THE_SURFACES_MARKED_FOR_TEARDOWN",
+            "AN_INACTIVE_COMPONENT_DECLARES_NO_RUNTIME_PROCESSING_STORE_OR_RECIPIENT",
+            "RETENTION_IS_BOUNDED_AND_ITS_DELETION_IS_VERIFIED_BY_A_DECLARED_METHOD",
+            "NO_DEPLOYMENT_CONTROLLER_ADAPTER_OR_FINAL_RESOURCE_BINDING_MEMBER_EXISTS_HERE",
+        ],
+    )
+    _assert_members_absent(
+        schema, DATA_INVENTORY_FORBIDDEN_MEMBERS, "component-data-inventory-v1"
+    )
+    return schema
+
+
+class DataInventoryError(FoundationError):
+    """A data inventory that a closed schema cannot refuse on its own."""
+
+
+def _validate_data_inventory(document: dict[str, Any]) -> None:
+    """The reference checks a JSON Schema cannot express."""
+    pairing = {PROFILE_ID: OVERLAY, FULL_PROFILE_ID: FULL_OVERLAY}
+    if pairing.get(document["profile_id"]) != document["execution_overlay"]:
+        raise DataInventoryError("DATA_INVENTORY_PROFILE_OVERLAY_MISMATCH")
+    class_ids = [row["class_id"] for row in document["data_classes"]]
+    surface_ids = [row["surface_id"] for row in document["surfaces"]]
+    store_ids = [row["store_id"] for row in document["stores"]]
+    for name, values in (
+        ("DATA_CLASS", class_ids),
+        ("SURFACE", surface_ids),
+        ("STORE", store_ids),
+        (
+            "ARTEFACT",
+            [row["artefact_id"] for row in document["referenced_artefacts"]],
+        ),
+    ):
+        if len(values) != len(set(values)):
+            raise DataInventoryError(f"DATA_INVENTORY_DUPLICATE_{name}_ID")
+    known_classes, known_surfaces = set(class_ids), set(surface_ids)
+    for row in document["recipients"]:
+        if not set(row["data_class_ids"]) <= known_classes:
+            raise DataInventoryError("DATA_INVENTORY_DANGLING_RECIPIENT_REFERENCE")
+    for row in document["surfaces"]:
+        if not set(row["data_class_ids"]) <= known_classes:
+            raise DataInventoryError("DATA_INVENTORY_DANGLING_SURFACE_REFERENCE")
+    served: set[str] = set()
+    for row in document["stores"]:
+        if not row["surface_ids"] or not set(row["surface_ids"]) <= known_surfaces:
+            raise DataInventoryError("DATA_INVENTORY_UNDECLARED_STORE")
+        served.update(row["surface_ids"])
+    if served != known_surfaces:
+        raise DataInventoryError("DATA_INVENTORY_SURFACE_WITHOUT_A_STORE")
+    if set(document["teardown_surface_ids"]) != {
+        row["surface_id"] for row in document["surfaces"] if row["teardown"]
+    }:
+        raise DataInventoryError("DATA_INVENTORY_TEARDOWN_SURFACE_SET_MISMATCH")
+    active = document["component_activation"] == "ACTIVE"
+    route = document["subject_rights_route"]
+    # An active component's subject-rights route must land on a surface this
+    # document declares. An inactive one declares no surfaces at all, so the
+    # route has nothing to resolve against and requiring resolution there would
+    # only force a fictional surface into an inventory that has none.
+    if active and route["surface_id"] not in known_surfaces:
+        raise DataInventoryError("DATA_INVENTORY_DANGLING_SUBJECT_RIGHTS_ROUTE")
+    populated = bool(
+        document["data_classes"] or document["surfaces"] or document["stores"]
+    )
+    if not active and (populated or document["recipients"]):
+        raise DataInventoryError("DATA_INVENTORY_INACTIVE_COMPONENT_HAS_RUNTIME")
+    if active and not populated:
+        raise DataInventoryError("DATA_INVENTORY_ACTIVE_COMPONENT_HAS_NO_RUNTIME")
+
+
+def _generated_data_inventory_fixture(
+    *, active: bool = True, full: bool = False
+) -> dict[str, Any]:
+    """A deterministic inventory for the active OPS-EVIDENCE component."""
+    if not active:
+        return {
+            "schema_version": 1,
+            "inventory_version": "1.0.0",
+            "profile_id": FULL_PROFILE_ID if full else PROFILE_ID,
+            "execution_overlay": FULL_OVERLAY if full else OVERLAY,
+            "component_id": "SVC-CATALOG",
+            "component_activation": "INACTIVE",
+            "governance": {
+                "controller_role": "NOT_APPLICABLE",
+                "processor_role": "NONE",
+                "transfer_role": "NO_TRANSFER",
+            },
+            "purpose": {
+                "purpose_id": "no-runtime-processing",
+                "lawful_basis_category": "SYNTHETIC_NO_PERSONAL_DATA",
+            },
+            "data_classes": [],
+            "recipients": [],
+            "surfaces": [],
+            "stores": [],
+            "retention": {
+                "trigger": "RUN_TEARDOWN",
+                "period_seconds": 1,
+                "deletion_method": "PROCESS_EXIT_MEMORY_RELEASE",
+                "verification_method": "ABSENCE_PROBE",
+                "legal_hold": "NONE",
+            },
+            "subject_rights_route": {
+                "route_id": "no-route",
+                "channel": "SUPPORT_INTAKE",
+                "surface_id": "no-surface",
+            },
+            "teardown_surface_ids": [],
+            "referenced_artefacts": [],
+        }
+    return {
+        "schema_version": 1,
+        "inventory_version": "1.0.0",
+        "profile_id": FULL_PROFILE_ID if full else PROFILE_ID,
+        "execution_overlay": FULL_OVERLAY if full else OVERLAY,
+        "component_id": "OPS-EVIDENCE",
+        "component_activation": "ACTIVE",
+        "governance": {
+            "controller_role": "CONTROLLER",
+            "processor_role": "NONE",
+            "transfer_role": "NO_TRANSFER",
+        },
+        "purpose": {
+            "purpose_id": "synthetic-run-evidence",
+            "lawful_basis_category": "SYNTHETIC_NO_PERSONAL_DATA",
+        },
+        "data_classes": [
+            {
+                "class_id": "run-evidence-index",
+                "classification": "D0",
+                "identifiers": ["run-id"],
+                "mandatory": True,
+            },
+            {
+                "class_id": "control-execution-result",
+                "classification": "D0",
+                "identifiers": ["control-id"],
+                "mandatory": True,
+            },
+        ],
+        "recipients": [
+            {
+                "recipient_id": "run-operator",
+                "recipient_kind": "RUN_OPERATOR",
+                "data_class_ids": ["control-execution-result", "run-evidence-index"],
+            }
+        ],
+        "surfaces": [
+            {
+                "surface_id": "evidence-index-object",
+                "surface_kind": PURGE_SURFACE_KINDS[0],
+                "data_class_ids": ["run-evidence-index"],
+                "teardown": True,
+            },
+            {
+                "surface_id": "control-result-object",
+                "surface_kind": PURGE_SURFACE_KINDS[0],
+                "data_class_ids": ["control-execution-result"],
+                "teardown": True,
+            },
+        ],
+        "stores": [
+            {
+                "store_id": "run-evidence-store",
+                "store_kind": "CONTENT_ADDRESSED_STORE",
+                "backup": "NONE",
+                "surface_ids": ["control-result-object", "evidence-index-object"],
+            }
+        ],
+        "retention": {
+            "trigger": "RUN_TEARDOWN",
+            "period_seconds": 2678400,
+            "deletion_method": "OVERWRITE_AND_UNLINK",
+            "verification_method": "CONTENT_ADDRESSED_READBACK",
+            "legal_hold": "NONE",
+        },
+        "subject_rights_route": {
+            "route_id": "self-care-data-rights",
+            "channel": "SELF_CARE_PORTAL",
+            "surface_id": "evidence-index-object",
+        },
+        "teardown_surface_ids": ["control-result-object", "evidence-index-object"],
+        "referenced_artefacts": [
+            {
+                "artefact_id": "full-control-plan",
+                "path": FULL_CONTROL_PLAN_PATH,
+                # Not a zero placeholder: the deterministic fixture digest
+                # convention the rest of this bundle uses. A zero digest is
+                # refused repository-wide, and rightly so.
+                "sha256": _sha256(b"fixture:component-data-inventory-artefact"),
+            }
+        ],
+    }
+
+
+def _data_inventory_negative_fixtures() -> (
+    list[tuple[str, dict[str, Any], str, str]]
+):
+    """Each named fault, one fixture, the refusal text and its code.
+
+    The refusal TEXT is what proves the right check fired; the CODE is
+    what the recorded case carries. They are separate because a schema
+    keyword refusal reads as prose and the vector contract records a
+    stable identifier.
+    """
+    cases: list[tuple[str, dict[str, Any], str, str]] = []
+
+    dangling = _generated_data_inventory_fixture()
+    dangling["recipients"][0]["data_class_ids"] = ["never-declared"]
+    cases.append(
+        (
+            "DANGLING_REFERENCE",
+            dangling,
+            "DATA_INVENTORY_DANGLING_RECIPIENT_REFERENCE",
+            "DATA_INVENTORY_DANGLING_RECIPIENT_REFERENCE",
+        )
+    )
+
+    undeclared = _generated_data_inventory_fixture()
+    undeclared["stores"][0]["surface_ids"] = ["never-declared"]
+    cases.append((
+            "UNDECLARED_STORE",
+            undeclared,
+            "DATA_INVENTORY_UNDECLARED_STORE",
+            "DATA_INVENTORY_UNDECLARED_STORE",
+        ))
+
+    orphan = _generated_data_inventory_fixture()
+    orphan["stores"][0]["surface_ids"] = ["evidence-index-object"]
+    cases.append(
+        (
+            "SURFACE_WITHOUT_STORE",
+            orphan,
+            "DATA_INVENTORY_SURFACE_WITHOUT_A_STORE",
+            "DATA_INVENTORY_SURFACE_WITHOUT_A_STORE",
+        )
+    )
+
+    inactive = _generated_data_inventory_fixture(active=False)
+    inactive["component_activation"] = "INACTIVE"
+    inactive["data_classes"] = _generated_data_inventory_fixture()["data_classes"]
+    cases.append(
+        (
+            "INACTIVE_COMPONENT_RUNTIME",
+            inactive,
+            "DATA_INVENTORY_INACTIVE_COMPONENT_HAS_RUNTIME",
+            "DATA_INVENTORY_INACTIVE_COMPONENT_HAS_RUNTIME",
+        )
+    )
+
+    wrong_profile = _generated_data_inventory_fixture()
+    wrong_profile["profile_id"] = FULL_PROFILE_ID
+    cases.append(
+        (
+            "WRONG_PROFILE",
+            wrong_profile,
+            "DATA_INVENTORY_PROFILE_OVERLAY_MISMATCH",
+            "DATA_INVENTORY_PROFILE_OVERLAY_MISMATCH",
+        )
+    )
+
+    # Two DISTINCT objects sharing one identifier. An identical repeat is
+    # already refused by the schema's uniqueItems, so repeating one would have
+    # tested the schema again instead of the identifier rule.
+    duplicate_class = _generated_data_inventory_fixture()
+    collision = deepcopy(duplicate_class["data_classes"][0])
+    collision["classification"] = "D1"
+    duplicate_class["data_classes"].append(collision)
+    cases.append(
+        (
+            "DUPLICATE_DATA_CLASS",
+            duplicate_class,
+            "DATA_INVENTORY_DUPLICATE_DATA_CLASS_ID",
+            "DATA_INVENTORY_DUPLICATE_DATA_CLASS_ID",
+        )
+    )
+
+    # Unbounded retention. The schema's maximum is what makes "keep it
+    # forever" unwritable; this fixture proves the bound is enforced rather
+    # than decorative.
+    unbounded = _generated_data_inventory_fixture()
+    unbounded["retention"]["period_seconds"] = (
+        DATA_INVENTORY_MAXIMUM_RETENTION_SECONDS + 1
+    )
+    cases.append(
+        (
+            "UNBOUNDED_RETENTION",
+            unbounded,
+            "schema maximum mismatch",
+            "SCHEMA_RETENTION_BOUND_EXCEEDED",
+        )
+    )
+
+    teardown = _generated_data_inventory_fixture()
+    teardown["teardown_surface_ids"] = ["evidence-index-object"]
+    cases.append(
+        (
+            "TEARDOWN_SURFACE_SET_MISMATCH",
+            teardown,
+            "DATA_INVENTORY_TEARDOWN_SURFACE_SET_MISMATCH",
+            "DATA_INVENTORY_TEARDOWN_SURFACE_SET_MISMATCH",
+        )
+    )
+    return cases
 
 
 def _generated_teardown_schemas() -> dict[str, dict[str, Any]]:
@@ -23871,7 +24860,48 @@ def _generated_teardown_schemas() -> dict[str, dict[str, Any]]:
         ],
     )
 
+    # The SYNTHETIC_FULL_V1 real-teardown observation. The FULL release tail
+    # has no external handoff store and no physical IPA lane, so neither has a
+    # member here. Both absences are asserted against the property set below
+    # rather than described in prose, because a closed schema is the only place
+    # an absence claim can be true of the bytes.
+    observation_full = _generated_full_closed_schema(
+        "release-real-teardown-observation-full-v1",
+        {
+            **_generated_full_identity_properties(),
+            **{
+                key: value
+                for key, value in observation["properties"].items()
+                if key not in _generated_identity_properties()
+            },
+        },
+        [
+            "PARENT_BINDS_EXACTLY_THE_FOUR_EXTERNAL_TERMINAL_OBJECT_DIGESTS_WITH_NO_URI_OR_INLINE_OBJECT",
+            "ALL_RUN_SOURCE_CONTEXT_RELEASE_INDEX_AND_FINAL_TRUST_BINDINGS_MATCH_ACCEPTED_BYTES",
+            "NO_RUNTIME_SIGNATURE_OR_POST_TEARDOWN_TRUSTED_TIME_REFRESH",
+            "NO_EXTERNAL_HANDOFF_STORE_AND_NO_PHYSICAL_IPA_MEMBER_EXISTS_IN_THIS_SELECTION",
+        ],
+    )
+    _assert_members_absent(
+        observation_full,
+        (
+            "external_handoff_readiness_sha256",
+            "external_handoff_store_sha256",
+            "ios_wallet_physical_ipa_sha256",
+            "physical_ipa_sha256",
+        ),
+        "release-real-teardown-observation-full-v1",
+    )
+    if any(
+        "handoff" in member or "ipa" in member
+        for member in observation_full["properties"]
+    ):
+        raise FoundationError(
+            "FULL_TEARDOWN_OBSERVATION_CARRIES_A_HANDOFF_OR_IPA_MEMBER"
+        )
+
     return {
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-real-teardown-observation-full-v1.schema.json": observation_full,
         f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-teardown-controller-closure-v1.schema.json": closure,
         f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-teardown-inventory-v1.schema.json": inventory,
         f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-final-evidence-handoff-readiness-v1.schema.json": handoff,
@@ -24005,7 +25035,57 @@ def _generated_final_review_schemas() -> dict[str, dict[str, Any]]:
             "RETENTION_UNTIL_EQUALS_CREATED_AT_PLUS_180_DAYS",
         ],
     )
+    # The SYNTHETIC_FULL_V1 final-review request. The FULL selection has no
+    # reviewer trust set, so the request cannot pin one, and the parent's
+    # "no verdict field" rule becomes structural here rather than semantic:
+    # there is no verdict-envelope member to populate.
+    request_full = _generated_full_closed_schema(
+        "final-review-request-full-v1",
+        {
+            "schema_version": {"const": 1, "type": "integer"},
+            "domain": _generated_string(const="BGOW_FINAL_REVIEW_REQUEST_FULL_V1"),
+            "profile_id": _generated_string(const=FULL_PROFILE_ID),
+            "execution_overlay": _generated_string(const=FULL_OVERLAY),
+            **{
+                key: value
+                for key, value in request["properties"].items()
+                if key
+                not in {
+                    "schema_version",
+                    "domain",
+                    "profile_id",
+                    "execution_overlay",
+                    "final_reviewer_trust_set_sha256",
+                }
+            },
+        },
+        [
+            "REQUEST_BINDS_EXACT_ACCEPTED_RELEASE_INDEX_BINDING_AND_TEARDOWN_OBSERVATION",
+            "REVIEW_SCOPES_ARE_EXACTLY_PRIVACY_SECURITY_TECHNICAL_IN_UTF8_ORDER",
+            "NO_REVIEWER_TRUST_SET_AND_NO_VERDICT_ENVELOPE_MEMBER_EXISTS_IN_THIS_SELECTION",
+        ],
+    )
+    _assert_members_absent(
+        request_full,
+        (
+            "final_reviewer_trust_set_sha256",
+            "verdict",
+            "verdict_envelope",
+            "verdict_envelope_sha256",
+            "final_candidate_commit",
+        ),
+        "final-review-request-full-v1",
+    )
+    if any(
+        "verdict" in member or "trust_set" in member
+        for member in request_full["properties"]
+    ):
+        raise FoundationError(
+            "FULL_FINAL_REVIEW_REQUEST_CARRIES_A_VERDICT_OR_TRUST_SET_MEMBER"
+        )
+
     return {
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/final-review-request-full-v1.schema.json": request_full,
         f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/final-reviewer-trust-set-v1.schema.json": trust_set,
         f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/final-review-keyholder-challenge-proof-v1.schema.json": challenge,
         f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/final-review-request-v1.schema.json": request,
@@ -24466,6 +25546,91 @@ def _generated_supporting_schemas() -> dict[str, dict[str, Any]]:
             "TOOLCHAIN_SDK_VERIFIER_RUNNER_STATIC_TOOL_AND_CURRENT_RUN_SIGNER_MATCH_ACCEPTED_INPUTS",
         ],
     )
+    # The SYNTHETIC_FULL_V1 Android qualification input. DEC-030 runs this
+    # lane on a pinned KVM emulator, so the FULL variant is not the physical
+    # lock with a different label: the run binding, the physical-device signer
+    # and the static-assessment tool are not constrained here, they are ABSENT,
+    # which is why a run-bound, signed or MobSF-carrying document cannot be
+    # written against this schema at all.
+    android_emulator = _generated_exact_object(
+        {
+            "emulator_package_id": _generated_string(const="emulator"),
+            "emulator_revision": version,
+            "emulator_package_sha256": digest,
+            "system_image_package_id": _generated_string(
+                const="system-images;android-37;google_apis;x86_64"
+            ),
+            "system_image_revision": version,
+            "system_image_package_sha256": digest,
+            "abi": _generated_string(const="x86_64"),
+        }
+    )
+    android_emulator_runner = _generated_exact_object(
+        {
+            "runner_class": _generated_string(
+                const="HARDWARE_ACCELERATED_KVM_EMULATOR"
+            ),
+            "os_id": _generated_string(const="LINUX"),
+            "architecture": _generated_string(const="AMD64"),
+            "kvm": _generated_string(const="REQUIRED"),
+            "runner_image_manifest_sha256": digest,
+            "qualification_harness_path": android_runner["properties"][
+                "qualification_harness_path"
+            ],
+            "qualification_harness_sha256": digest,
+        }
+    )
+    android_full_verifier_tool = _generated_exact_object(
+        {
+            "tool_id": _generated_string(enum=["ADB", "APKSIGNER"]),
+            "version": android_verifier_tool["properties"]["version"],
+            "binary_sha256": digest,
+        }
+    )
+    android_lock_full = _generated_full_closed_schema(
+        "android-qualification-full-v1",
+        {
+            **_generated_full_identity_properties(),
+            "owner_task": _generated_string(const="BGOW-001.142"),
+            "status": _generated_string(const="ACCEPTED_QUALIFICATION_INPUT"),
+            "assurance_claim": _generated_string(const="NONE"),
+            "baseline_versions_lock_sha256": digest,
+            "toolchains_lock_sha256": digest,
+            "source_inputs": _generated_array(source_input, 2, 2),
+            "native_locks": _generated_array(native_lock, 1, 1000),
+            "android_toolchain": android_toolchain,
+            "android_sdk": android_sdk,
+            "android_emulator": android_emulator,
+            "verifier_tools": _generated_array(android_full_verifier_tool, 2, 2),
+            "runner": android_emulator_runner,
+        },
+        [
+            *g1_rules,
+            "OWNER_PATH_IS_INTEGRATION_MOBILE_ANDROID_QUALIFICATION_LOCKS_ANDROID_QUALIFICATION_V1_LOCK_JSON",
+            "SOURCE_INPUTS_ARE_EXACT_ANDROID_VERIFIER_AND_WALLET_GIT_INDEX_TREES_AND_NATIVE_LOCKS_ARE_THE_EXACT_REGISTERED_UNION",
+            "VERIFIER_TOOLS_ARE_EXACTLY_ADB_AND_APKSIGNER_WHOSE_BINARY_DIGESTS_EQUAL_THE_BGOW_001_82_PLATFORM_TOOLS_AND_BUILD_TOOLS_ROWS",
+            "BUNDLETOOL_EXISTS_ONLY_IN_THE_PROHIBITED_PROMOTION_AAB_AND_PLAY_FLOW_AND_NEVER_IN_THIS_LOCK",
+            "EMULATOR_AND_SYSTEM_IMAGE_REVISIONS_AND_PACKAGE_DIGESTS_ARE_EXACT_AND_MANDATORY",
+            "RUNNER_IS_A_HARDWARE_ACCELERATED_KVM_EMULATOR_ON_LINUX_AMD64_WITH_KVM_REQUIRED",
+            "NO_MEMBER_REFERENCES_A_RUN_CONTEXT_AND_NO_SIGNER_STATIC_ASSESSMENT_OR_HARDWARE_ASSURANCE_MEMBER_EXISTS",
+        ],
+    )
+    _assert_members_absent(
+        android_lock_full,
+        (
+            "run_id",
+            "release_run_context_lock_sha256",
+            "signer",
+            "static_assessment_tool",
+        ),
+        "android-qualification-full-v1",
+    )
+    if any(
+        "run_id" in member or "release_run_context" in member
+        for member in android_lock_full["properties"]
+    ):
+        raise FoundationError("FULL_ANDROID_QUALIFICATION_REFERENCES_A_RUN_CONTEXT")
+
     android_artifact = _generated_exact_object(
         {
             "artifact_id": _generated_string(
@@ -24713,27 +25878,84 @@ def _generated_supporting_schemas() -> dict[str, dict[str, Any]]:
             "lock_kind": _generated_string(const="NATIVE_LOCK"),
         }
     )
-    component_manifest = _generated_closed_schema(
-        "component-manifest-v1",
-        {
-            "schema_version": {"const": 1, "type": "integer"},
-            "component_id": _generated_string(
-                pattern="^(?:APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$"
+    # One common manifest schema for BOTH selectable profiles, with the same
+    # five closed fields. The pairing is expressed as a oneOf over two exact
+    # objects rather than as two independent enums, because two enums would
+    # admit a FULL profile carrying the parent overlay -- the exact
+    # cross-profile document this contract exists to make unrepresentable.
+    # Selection happens once at build and deployment; nothing here reads a
+    # profile from the manifest and falls back, so there is no runtime
+    # negotiation path to relax.
+    component_manifest_common = {
+        "schema_version": {"const": 1, "type": "integer"},
+        "component_id": _generated_string(
+            pattern="^(?:APP|SVC|ADP|PKG|OPS)-[A-Z][A-Z0-9-]*$"
+        ),
+        "implementation_locks": _generated_array(component_lock, 0, 10000),
+    }
+    component_manifest_selections = [
+        (PROFILE_ID, OVERLAY),
+        (FULL_PROFILE_ID, FULL_OVERLAY),
+    ]
+    component_manifest_branches = [
+        _generated_exact_object(
+            {
+                "schema_version": component_manifest_common["schema_version"],
+                "component_id": component_manifest_common["component_id"],
+                "profile_id": _generated_string(const=profile_id),
+                "execution_overlays": _generated_array(
+                    _generated_string(const=overlay), 0, 1
+                ),
+                "implementation_locks": component_manifest_common[
+                    "implementation_locks"
+                ],
+            }
+        )
+        for profile_id, overlay in component_manifest_selections
+    ]
+    component_manifest_properties = {
+        "schema_version": component_manifest_common["schema_version"],
+        "component_id": component_manifest_common["component_id"],
+        "profile_id": _generated_string(
+            enum=[profile for profile, _overlay in component_manifest_selections]
+        ),
+        "execution_overlays": _generated_array(
+            _generated_string(
+                enum=[overlay for _profile, overlay in component_manifest_selections]
             ),
-            "profile_id": _generated_string(const=PROFILE_ID),
-            "execution_overlays": _generated_array(
-                _generated_string(enum=[OVERLAY]), 0, 1
-            ),
-            "implementation_locks": _generated_array(
-                component_lock, 0, 10000
-            ),
-        },
-        [
+            0,
+            1,
+        ),
+        "implementation_locks": component_manifest_common["implementation_locks"],
+    }
+    component_manifest = {
+        "$id": "urn:bgow:generated:component-manifest-v1:1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": False,
+        "oneOf": component_manifest_branches,
+        "properties": component_manifest_properties,
+        "required": list(component_manifest_properties),
+        "type": "object",
+        "x-bgow-canonical-input-set-sha256": CANONICAL_SNAPSHOT_SHA256,
+        "x-bgow-profile-sha256": PROFILE_SHA256,
+        "x-bgow-full-profile-sha256": FULL_PROFILE_SHA256,
+        "x-bgow-semantic-rules": [
             *g1_rules,
             "ACTIVE_REGISTRY_COMPONENTS_HAVE_EXACT_OVERLAY_AND_AT_LEAST_ONE_SORTED_UNIQUE_NATIVE_LOCK_INACTIVE_HAVE_BOTH_ARRAYS_EMPTY",
-            "EXACTLY_ONE_MANIFEST_EXISTS_AT_EACH_OF_THE_38_CANONICAL_REGISTRY_PATHS",
+            "EXACTLY_ONE_MANIFEST_EXISTS_AT_EACH_CANONICAL_REGISTRY_PATH_OF_THE_SELECTED_PROFILE",
+            "PROFILE_AND_OVERLAY_ARE_PAIRED_BY_THE_BUILD_AND_DEPLOYMENT_SELECTION_AND_A_MIXED_PAIR_IS_REFUSED",
+            "PROFILE_SELECTION_IS_NOT_READ_FROM_THE_MANIFEST_AND_HAS_NO_RUNTIME_FALLBACK",
         ],
-    )
+        "x-bgow-source-base-commit": SOURCE_BASE_COMMIT,
+    }
+    if list(component_manifest_properties) != [
+        "schema_version",
+        "component_id",
+        "profile_id",
+        "execution_overlays",
+        "implementation_locks",
+    ]:
+        raise FoundationError("COMPONENT_MANIFEST_FIELD_SET_DRIFT")
     release_context = _generated_closed_schema(
         "synthetic-release-run-context-v1",
         {
@@ -24760,6 +25982,52 @@ def _generated_supporting_schemas() -> dict[str, dict[str, Any]]:
             "RUN_ID_AND_HORIZON_EQUAL_THE_RESERVED_SIGNED_AND_TRIGGER_VALUES",
         ],
     )
+    # The SYNTHETIC_FULL_V1 release run context. Same owner path, separate
+    # bytes: the FULL release tail has no reviewer trust set and no external
+    # handoff store, and it DOES have an accepted emulator qualification input
+    # and a run-external write-once evidence store. Dropping those two members
+    # from the property set is what makes a cross-profile lock unrepresentable
+    # instead of merely rejected later.
+    release_context_full_properties = {
+        key: value
+        for key, value in release_context["properties"].items()
+        if key
+        not in {
+            "final_reviewer_trust_set_sha256",
+            "external_handoff_readiness_sha256",
+        }
+    }
+    release_context_full_properties.update(
+        {
+            **_generated_full_identity_properties(),
+            "owner_task": _generated_string(const="BGOW-001.128"),
+            "android_qualification_input_class": _generated_string(
+                const="ACCEPTED_SYNTHETIC_QUALIFICATION"
+            ),
+            "android_qualification_lock_sha256": digest,
+            "teardown_evidence_store_sha256": digest,
+        }
+    )
+    release_context_full = _generated_full_closed_schema(
+        "synthetic-release-run-context-full-v1",
+        release_context_full_properties,
+        [
+            *g1_rules,
+            "CONTEXT_BINDS_EXACT_BOOTSTRAP_SEQUENCE_ZERO_TRANSPORT_KEY_PROVIDER_CONTROLLER_AND_TRIGGER_BYTES",
+            "RUN_ID_AND_HORIZON_EQUAL_THE_RESERVED_SIGNED_AND_TRIGGER_VALUES",
+            "ANDROID_QUALIFICATION_LOCK_DIGEST_IS_THE_EXACT_ACCEPTED_FULL_EMULATOR_LOCK_BYTES",
+            "TEARDOWN_EVIDENCE_STORE_DIGEST_IS_THE_EXACT_NON_SECRET_CONFIGURATION_OF_THE_RUN_EXTERNAL_WRITE_ONCE_CONTENT_ADDRESSED_STORE",
+            "NO_REVIEWER_TRUST_SET_OR_EXTERNAL_HANDOFF_READINESS_MEMBER_EXISTS_IN_THIS_SELECTION",
+        ],
+    )
+    _assert_members_absent(
+        release_context_full,
+        (
+            "final_reviewer_trust_set_sha256",
+            "external_handoff_readiness_sha256",
+        ),
+        "synthetic-release-run-context-full-v1",
+    )
 
     transport_lock = _generated_closed_schema(
         "synthetic-run-transport-v1",
@@ -24771,13 +26039,23 @@ def _generated_supporting_schemas() -> dict[str, dict[str, Any]]:
             "transport_root_der_sha256": digest,
             "transport_root_spki_sha256": digest,
             "edge_image_manifest_sha256": digest,
+            # docs/requirements/cross-cutting.md and
+            # baseline/test-profiles/onboarding-synthetic-v1.yaml both require
+            # CoreDNS 1.14.6 to be exact-digest locked by BGOW-001.05 in THIS
+            # lock, for both overlays. The runtime had no field to put that
+            # digest in, so the resolver was the one pinned input the lock
+            # could not carry. It is a member of the shared schema rather than
+            # of a FULL variant because the requirement is stated for the
+            # parent profile too.
+            "coredns_image_manifest_sha256": digest,
             "openssl_provider_module_sha256": digest,
             "pin_state": _generated_string(const="RESOLVED"),
         },
         [
             *g1_rules,
             "OWNER_PATH_IS_INFRA_PLATFORM_LOCAL_LOCKS_SYNTHETIC_RUN_TRANSPORT_V1_LOCK_JSON",
-            "TRANSPORT_ROOT_EDGE_IMAGE_AND_PROVIDER_MODULE_ARE_EXACT_RESOLVED_INPUTS",
+            "TRANSPORT_ROOT_EDGE_IMAGE_COREDNS_IMAGE_AND_PROVIDER_MODULE_ARE_EXACT_RESOLVED_INPUTS",
+            "COREDNS_IMAGE_MANIFEST_DIGEST_IS_THE_EXACT_1_14_6_OFFICIAL_BINARY_OR_OCI_DIGEST_AND_IS_MANDATORY",
         ],
     )
     toolchain_row = _generated_exact_object(
@@ -24893,9 +26171,11 @@ def _generated_supporting_schemas() -> dict[str, dict[str, Any]]:
         f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/mobile-static-assessment-request-v1.schema.json": assessment_request,
         f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/mobile-static-assessment-result-v1.schema.json": assessment_result,
         "packages/contracts/generated/implementation-locks/android-qualification-v1.schema.json": android_lock,
+        "packages/contracts/generated/implementation-locks/android-qualification-full-v1.schema.json": android_lock_full,
         "packages/contracts/generated/implementation-locks/apple-development-signing-v1.schema.json": apple_lock,
         "packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json": component_manifest,
         "packages/contracts/generated/implementation-locks/synthetic-release-run-context-v1.schema.json": release_context,
+        "packages/contracts/generated/implementation-locks/synthetic-release-run-context-full-v1.schema.json": release_context_full,
         "packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json": transport_lock,
         "packages/contracts/generated/implementation-locks/toolchains.schema.json": toolchains_lock,
         "packages/contracts/generated/implementation-locks/trivy-trust-lock.schema.json": trivy_lock,
@@ -24905,6 +26185,7 @@ def _generated_supporting_schemas() -> dict[str, dict[str, Any]]:
 
 def _generated_canonical_delta_schemas() -> dict[str, dict[str, Any]]:
     schemas = {
+        DATA_INVENTORY_SCHEMA_PATH: _generated_data_inventory_schema(),
         **_generated_teardown_schemas(),
         **_generated_final_review_schemas(),
         **_generated_supporting_schemas(),
@@ -24920,6 +26201,12 @@ def _generated_canonical_delta_schemas() -> dict[str, dict[str, Any]]:
             "integration/mobile/android-qualification/locks/"
             "android-qualification-v1.lock.json"
         ),
+        # Unchanged owner path: the FULL selection materialises DIFFERENT bytes
+        # at the SAME lock, which is why the two schemas must both be closed.
+        "packages/contracts/generated/implementation-locks/android-qualification-full-v1.schema.json": (
+            "integration/mobile/android-qualification/locks/"
+            "android-qualification-v1.lock.json"
+        ),
         "packages/contracts/generated/implementation-locks/apple-development-signing-v1.schema.json": (
             "integration/mobile/ios-qualification/locks/"
             "apple-development-signing-v1.lock.json"
@@ -24928,6 +26215,10 @@ def _generated_canonical_delta_schemas() -> dict[str, dict[str, Any]]:
             "infra/key-management/locks/synthetic-key-provider-v1.lock.json"
         ),
         "packages/contracts/generated/implementation-locks/synthetic-release-run-context-v1.schema.json": (
+            "infra/platform/local/locks/"
+            "synthetic-release-run-context-v1.lock.json"
+        ),
+        "packages/contracts/generated/implementation-locks/synthetic-release-run-context-full-v1.schema.json": (
             "infra/platform/local/locks/"
             "synthetic-release-run-context-v1.lock.json"
         ),
@@ -25159,6 +26450,11 @@ def _generated_schema_only_fixture(schema: dict[str, Any]) -> dict[str, Any]:
                 result[name] = "1.0"
             elif spec.get("pattern") == "^[0-9]+(?:\\.[0-9]+)+$":
                 result[name] = "1.2.3"
+            elif spec.get("pattern") == "^[a-z][a-z0-9-]{0,63}$":
+                # The data inventory's lowercase identifier vocabulary. One
+                # reviewed pattern, not a spelling rule a future member could
+                # satisfy by accident.
+                result[name] = f"fixture-{name.replace('_', '-')}"[:64]
             elif name == "entrypoint_path":
                 result[name] = (
                     "integration/presentation/lifecycle/fixture-entrypoint"
@@ -25833,6 +27129,10 @@ def _generated_positive_fixture_bundle(
         path: _generated_schema_only_fixture(schema)
         for path, schema in schemas.items()
     }
+    # A schema-only inventory is every array empty, which satisfies the
+    # reference rules vacuously. The committed positive fixture is a real
+    # active-component inventory, so those rules are actually exercised.
+    artifacts[DATA_INVENTORY_SCHEMA_PATH] = _generated_data_inventory_fixture()
     root = GENERATED_EVIDENCE_SCHEMA_ROOT
     closure_path = f"{root}/release-teardown-controller-closure-v1.schema.json"
     inventory_path = f"{root}/release-teardown-inventory-v1.schema.json"
@@ -25902,6 +27202,7 @@ def _generated_positive_fixture_bundle(
         authoritative_tool_row
     )
 
+    _validate_data_inventory(artifacts[DATA_INVENTORY_SCHEMA_PATH])
     mobile_request = artifacts[mobile_request_path]
     mobile_request.update(
         {
@@ -27379,6 +28680,130 @@ def _generated_canonical_delta_outputs() -> dict[str, bytes]:
                     "diagnostic": diagnostic,
                 }
             )
+
+    # The five schemas this contract producer adds or changes must each be
+    # proved closed against FOUR member faults, not the two the shared loop
+    # above covers. Unknown and missing are schema-level; duplicate and
+    # wrong-typed are not, so they are exercised here through the same strict
+    # byte gate a consumer uses. The list is exact rather than "every schema"
+    # because widening the shared loop would rewrite negative fixtures for
+    # twenty-six schemas this task does not touch.
+    closure_proof_paths = (
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/final-review-request-full-v1.schema.json",
+        f"{GENERATED_EVIDENCE_SCHEMA_ROOT}/release-real-teardown-observation-full-v1.schema.json",
+        "packages/contracts/generated/implementation-locks/"
+        "android-qualification-full-v1.schema.json",
+        "packages/contracts/generated/implementation-locks/"
+        "synthetic-release-run-context-full-v1.schema.json",
+        "packages/contracts/generated/implementation-locks/"
+        "synthetic-run-transport-v1.schema.json",
+        DATA_INVENTORY_SCHEMA_PATH,
+    )
+    for path in closure_proof_paths:
+        schema = schemas[path]
+        fixture = _generated_schema_only_fixture(schema)
+        case_prefix = (
+            path.rsplit("/", 1)[-1]
+            .removesuffix(".schema.json")
+            .replace("-", "_")
+            .upper()
+        )
+        typed_member = next(
+            (
+                member
+                for member, rule in schema["properties"].items()
+                if rule.get("type") == "string"
+            ),
+            None,
+        )
+        if typed_member is None:
+            raise FoundationError(f"CLOSURE_PROOF_HAS_NO_TYPED_MEMBER:{path}")
+        wrong_typed = deepcopy(fixture)
+        wrong_typed[typed_member] = 1
+        try:
+            _validate_schema_instance(wrong_typed, schema, path)
+        except FoundationError:
+            wrong_typed_observed = "REJECT"
+        else:
+            raise FoundationError(
+                f"closed schema accepted a wrong-typed member: {path}"
+            )
+        cases.append(
+            {
+                "case_id": f"{case_prefix}_WRONG_TYPED_FIELD",
+                "schema_path": path,
+                "mutation": "WRONG_TYPED_FIELD",
+                "fixture_sha256": _sha256(
+                    _jcs({**fixture, typed_member: 1})
+                ),
+                "expected": "REJECT",
+                "observed": wrong_typed_observed,
+                "diagnostic": "SCHEMA_TYPE_MISMATCH",
+            }
+        )
+        canonical = _jcs(fixture).decode("utf-8")
+        duplicated = (
+            "{"
+            + json.dumps(typed_member, ensure_ascii=False)
+            + ":"
+            + json.dumps(fixture[typed_member], ensure_ascii=False)
+            + ","
+            + canonical[1:]
+        ).encode("utf-8")
+        try:
+            _strict_load_json(duplicated, "jcs", path)
+        except FoundationError:
+            duplicate_observed = "REJECT"
+        else:
+            raise FoundationError(
+                f"strict byte gate accepted a duplicate member: {path}"
+            )
+        cases.append(
+            {
+                "case_id": f"{case_prefix}_DUPLICATE_MEMBER",
+                "schema_path": path,
+                "mutation": "DUPLICATE_MEMBER",
+                "fixture_sha256": _sha256(duplicated),
+                "expected": "REJECT",
+                "observed": duplicate_observed,
+                "diagnostic": "STRICT_JSON_DUPLICATE_MEMBER",
+            }
+        )
+
+    # The data inventory's reference rules are not expressible in JSON Schema,
+    # so each one gets a deterministic fixture that violates exactly it. A
+    # fixture recorded as REJECT without the refusal having been executed is
+    # the failure mode these cases exist to prevent, so the refusal is raised
+    # here and its code is what gets recorded.
+    inventory_schema = schemas[DATA_INVENTORY_SCHEMA_PATH]
+    for fault, fixture, refusal, diagnostic in _data_inventory_negative_fixtures():
+        try:
+            _validate_schema_instance(
+                fixture, inventory_schema, DATA_INVENTORY_SCHEMA_PATH
+            )
+            _validate_data_inventory(fixture)
+        except FoundationError as error:
+            if refusal not in str(error):
+                raise FoundationError(
+                    f"data inventory negative refused for the wrong reason: "
+                    f"{fault}: {error}"
+                ) from error
+            observed = "REJECT"
+        else:
+            raise FoundationError(
+                f"data inventory negative unexpectedly accepted: {fault}"
+            )
+        cases.append(
+            {
+                "case_id": f"COMPONENT_DATA_INVENTORY_V1_{fault}",
+                "schema_path": DATA_INVENTORY_SCHEMA_PATH,
+                "mutation": fault,
+                "fixture_sha256": _sha256(_jcs(fixture)),
+                "expected": "REJECT",
+                "observed": observed,
+                "diagnostic": diagnostic,
+            }
+        )
 
     # AC #7 requires any non-PASS outcome to reject. outcome is a schema const,
     # so the rejection happens during artifact validation rather than in the
@@ -29336,6 +30761,12 @@ def _full_controls(
     applicability = _canonical_control_applicability(repo)
     if set(applicability) != {control["control_id"] for control in controls}:
         raise FoundationError("canonical control applicability set is stale")
+    # The second ownership authority, read once. FULL_CONTROL_PRIMARY_TASK says
+    # who owns a row; this says who the accepted task graph declares produces
+    # that row's source slots, and how the graph's dependency edges order the
+    # two. Checking the owner against the table alone compared the table to
+    # itself.
+    producers = source_producer_graph(repo)
     applicable: list[dict[str, Any]] = []
     superseded: list[dict[str, Any]] = []
     for control in controls:
@@ -29370,6 +30801,29 @@ def _full_controls(
             row["disposition_reason"] = FULL_ONLY_CONTROL_DISPOSITION_REASON
         row["parent_disposition"] = control["disposition"]
         row["profile_applicability"] = kind
+        # The FULL definitions. A FULL_ONLY row stops asserting the parent's
+        # "no route" claim and starts proving the admitted synthetic behaviour;
+        # an inherited IMPLEMENT row gains the selected-FULL precondition, so
+        # parent-overlay evidence cannot be presented against it. Both rewrite
+        # the predicate spec, so its digest and selector are re-derived from
+        # the new bytes rather than carried over.
+        oracle = row["executable_oracle"]
+        if kind == "FULL_ONLY":
+            spec = apply_full_only_definitions(oracle["predicate_spec"])
+            assert_full_only_predicate_closure(spec)
+        elif row["disposition"] == "IMPLEMENT":
+            spec = apply_selected_full_precondition(oracle["predicate_spec"])
+        else:
+            spec = oracle["predicate_spec"]
+        owning_task = full_owning_task(control_id, row["disposition"])
+        assert_accepted_full_owner(control_id, owning_task)
+        assert_owner_descends_from_source_producers(
+            control_id, owning_task, producers
+        )
+        oracle["predicate_spec"] = spec
+        oracle["predicate_spec_sha256"] = _sha256(_jcs(spec))
+        oracle["selector"] = full_selector(control_id, owning_task)
+        row["owning_task"] = owning_task
         row["expected_evidence"] = {
             **control["expected_evidence"],
             "uri_template": (
@@ -29415,13 +30869,51 @@ def _assert_full_control_template_closure(controls: list[dict[str, Any]]) -> Non
                 )
 
 
+def _full_predicate_specs(controls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The exact deduplicated FULL predicate specs, in control-id order."""
+    specs: list[dict[str, Any]] = []
+    seen: set[bytes] = set()
+    for row in sorted(controls, key=lambda value: value["control_id"]):
+        spec = row["executable_oracle"]["predicate_spec"]
+        encoded = _jcs(spec)
+        if encoded in seen:
+            continue
+        seen.add(encoded)
+        specs.append(spec)
+    return specs
+
+
 def _full_control_plan_schema(
-    traceability_sha: str, record_count: int, control_count: int, superseded_count: int
+    traceability_sha: str,
+    record_count: int,
+    control_count: int,
+    superseded_count: int,
+    predicate_specs: list[dict[str, Any]],
 ) -> dict[str, Any]:
     parent_schema = _control_plan_schema(FULL_PROFILE_SHA256, traceability_sha, record_count)
     control_v1 = deepcopy(parent_schema["properties"]["controls"]["items"])
     control_v1["properties"]["parent_disposition"] = {"enum": sorted(DISPOSITIONS)}
     control_v1["properties"]["profile_applicability"] = {"enum": ["FULL_ONLY", "INHERITED"]}
+    # Run 2 task numbers are three digits. The parent pattern is two-digit only,
+    # which would have refused every accepted FULL owner; the major/minor shape
+    # stays exact and only the width moves.
+    control_v1["properties"]["owning_task"] = {
+        "pattern": "^BGOW-001\\.[0-9]{2,3}$",
+        "type": "string",
+    }
+    oracle_properties = control_v1["properties"]["executable_oracle"]["properties"]
+    oracle_properties["selector"] = {
+        "pattern": (
+            "^task/BGOW-001\\.[0-9]{2,3}/control/[a-z]+-"
+            "[0-9]{3}-c[0-9]{2}/oracle-v1$"
+        ),
+        "type": "string",
+    }
+    # The FULL predicate specs are NOT the parent's: an inherited row carries
+    # the selected-FULL precondition and a FULL_ONLY row carries the admitted
+    # behaviour. Pinning the enum to the exact FULL spec set keeps the plan as
+    # closed as the parent's rather than relaxing it to "any object".
+    oracle_properties["predicate_spec"] = {"enum": predicate_specs}
     control_v1["properties"]["expected_evidence"]["properties"]["uri_template"] = {
         "pattern": (
             "^urn:bgow:evidence:synthetic_full_v1:"
@@ -29491,7 +30983,11 @@ def validate_full_control_plan_semantics(repo: Path, plan: dict[str, Any]) -> No
     controls = _traceability_controls(repo, snapshot_digest)
     applicable, superseded = _full_controls(repo, controls)
     schema = _full_control_plan_schema(
-        traceability_sha, len(descriptor["records"]), len(applicable), len(superseded)
+        traceability_sha,
+        len(descriptor["records"]),
+        len(applicable),
+        len(superseded),
+        _full_predicate_specs(applicable),
     )
     _validate_schema_definition(schema)
     _validate_schema_instance(plan, schema)
@@ -29509,8 +31005,12 @@ def validate_full_control_plan_semantics(repo: Path, plan: dict[str, Any]) -> No
         raise FoundationError("FULL control plan superseded set is incomplete or stale")
     if set(observed_ids) & {row["control_id"] for row in superseded}:
         raise FoundationError("FULL control plan carries a superseded parent control")
+    full_specs = {
+        row["control_id"]: row["executable_oracle"]["predicate_spec"]
+        for row in applicable
+    }
     for row in plan["controls"]:
-        _validate_control_oracle_definition(row, {})
+        _validate_control_oracle_definition(row, {}, full_specs)
     _assert_full_control_template_closure(plan["controls"])
 
 
@@ -30794,11 +32294,46 @@ def build_outputs(repo: Path) -> dict[str, bytes]:
         len(descriptor["records"]),
         len(full_applicable_controls),
         len(full_superseded_controls),
+        _full_predicate_specs(full_applicable_controls),
     )
     _validate_schema_definition(full_control_plan_schema)
     _validate_schema_instance(full_control_plan, full_control_plan_schema)
     outputs[FULL_CONTROL_PLAN_SCHEMA_PATH] = _pretty(full_control_plan_schema)
     outputs[FULL_CONTROL_PLAN_PATH] = _jcs(full_control_plan)
+
+    # Separate FULL-bound vectors and regression corpus. The inherited E2E
+    # files above are untouched: a FULL row's owner, selector, precondition and
+    # admitted behaviour all differ, so recording them in the parent's files
+    # would have overwritten the parent's evidence with a different profile's.
+    full_control_vectors = _full_control_vector_bundle(
+        full_applicable_controls, full_profile_sha
+    )
+    full_control_vectors_schema = _full_control_vectors_schema(
+        full_profile_sha, len(full_control_vectors["vectors"])
+    )
+    _validate_schema_definition(full_control_vectors_schema)
+    _validate_schema_instance(full_control_vectors, full_control_vectors_schema)
+    outputs[FULL_CONTROL_PLAN_VECTORS_SCHEMA_PATH] = _pretty(
+        full_control_vectors_schema
+    )
+    outputs[FULL_CONTROL_PLAN_VECTORS_PATH] = _jcs(full_control_vectors)
+
+    full_control_regression = _full_control_oracle_regression_bundle(
+        full_applicable_controls, full_profile_sha
+    )
+    full_control_regression_schema = _full_control_oracle_regression_schema(
+        full_profile_sha,
+        len(full_control_regression["rows"]),
+        full_control_regression["admitted_behaviour_case_count"],
+    )
+    _validate_schema_definition(full_control_regression_schema)
+    _validate_schema_instance(
+        full_control_regression, full_control_regression_schema
+    )
+    outputs[FULL_CONTROL_ORACLE_REGRESSION_SCHEMA_PATH] = _pretty(
+        full_control_regression_schema
+    )
+    outputs[FULL_CONTROL_ORACLE_REGRESSION_PATH] = _jcs(full_control_regression)
 
     full_admission_trace = {
         "canonical_input_set_digest": snapshot_digest,

@@ -18,8 +18,18 @@ from typing import Iterable
 
 PROFILE_ID = "onboarding-synthetic-v1"
 OVERLAY = "SYNTHETIC_E2E_V1"
+FULL_PROFILE_ID = "synthetic-full-v1"
+FULL_OVERLAY = "SYNTHETIC_FULL_V1"
+# The build/deployment profile selection. baseline/test-profiles declares
+# `select_at: BUILD_AND_DEPLOYMENT` with `runtime_fallback: PROHIBITED`, so this
+# is a build-time constant and NOT something read back out of a manifest: a
+# manifest cannot select the profile it is then validated against. This build
+# still selects the parent profile; BGOW-001.81 owns moving it, together with
+# the registry topology that move implies.
+SELECTED_PROFILE_ID = PROFILE_ID
+SELECTED_OVERLAY = OVERLAY
 SCHEMA_PATH = "packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json"
-SCHEMA_SHA256 = "4989e63115232ea01288c641597c5cbc75d4c01adc96261330aa8d7ed864d7d7"
+SCHEMA_SHA256 = "2df1bbb9ef2dba6503cf40e1ab51a642c2e724e4027854a5779df6f12c29d416"
 EXCLUDED_PREFIXES = (".git/", "automation/", "backlog/", "baseline/", "docs/", "upstream/")
 RECURSIVE_ROOTS = (
     "adapters/", "apps/", "build-logic/", "gradle/", "infra/", "integration/",
@@ -178,8 +188,42 @@ def validate_common_schema(path: Path) -> dict[str, object]:
         raise RegistryError("component manifest schema property set drift")
     if properties.get("schema_version") != {"const": 1, "type": "integer"}:
         raise RegistryError("component manifest schema version rule drift")
-    if properties.get("profile_id") != {"const": PROFILE_ID, "type": "string"}:
+    # The common schema now admits either selectable profile. The build has
+    # already chosen one, so what this validates is that the SELECTED pairing
+    # is one of the schema's exact branches -- not that the schema happens to
+    # mention the selected profile somewhere. A schema that listed the profile
+    # and the overlay as two independent enums would pass a "mentions it"
+    # check while admitting a mixed pair, which is the document this build is
+    # not allowed to accept.
+    if properties.get("profile_id") != {
+        "enum": [PROFILE_ID, FULL_PROFILE_ID],
+        "type": "string",
+    }:
         raise RegistryError("component manifest schema profile rule drift")
+    if properties.get("execution_overlays", {}).get("items") != {
+        "enum": [OVERLAY, FULL_OVERLAY],
+        "type": "string",
+    }:
+        raise RegistryError("component manifest schema overlay rule drift")
+    branches = schema.get("oneOf")
+    if not isinstance(branches, list) or len(branches) != 2:
+        raise RegistryError("component manifest schema selection branch drift")
+    selected = [
+        branch
+        for branch in branches
+        if isinstance(branch, dict)
+        and branch.get("properties", {}).get("profile_id")
+        == {"const": SELECTED_PROFILE_ID, "type": "string"}
+    ]
+    if len(selected) != 1:
+        raise RegistryError("component manifest schema selected-profile branch drift")
+    if selected[0]["properties"].get("execution_overlays", {}).get("items") != {
+        "const": SELECTED_OVERLAY,
+        "type": "string",
+    }:
+        raise RegistryError("component manifest schema selected-overlay pairing drift")
+    if sorted(selected[0].get("properties", {})) != sorted(fields):
+        raise RegistryError("component manifest schema branch property set drift")
     def reject_remote_refs(value: object) -> None:
         if isinstance(value, dict):
             for key, child in value.items():
@@ -243,6 +287,27 @@ def validate_schema_instance(schema: dict[str, object], value: object, location:
         if isinstance(item_schema, dict):
             for index, child in enumerate(value):
                 validate_schema_instance(item_schema, child, f"{location}[{index}]")
+    # oneOf LAST. Every branch repeats the shared constraints, so checking it
+    # first turned "this member is unknown" into "no branch matched" and hid
+    # which constraint the document actually broke. Running it after the shared
+    # checks means a document only reaches it once it is otherwise valid, and
+    # then the only thing left for it to say is the one thing it knows: the
+    # profile and the overlay do not belong to the same selection.
+    branches = schema.get("oneOf")
+    if isinstance(branches, list):
+        matched = 0
+        for branch in branches:
+            if not isinstance(branch, dict):
+                raise RegistryError(f"{location}: malformed schema oneOf branch")
+            try:
+                validate_schema_instance(branch, value, location)
+            except RegistryError:
+                continue
+            matched += 1
+        if matched != 1:
+            raise RegistryError(
+                f"{location}: schema oneOf matched {matched} branches"
+            )
 
 
 def normalized_path(value: object) -> str:
@@ -335,8 +400,8 @@ def expected_manifest(component: Component) -> dict[str, object]:
     return {
         "schema_version": 1,
         "component_id": component.component_id,
-        "profile_id": PROFILE_ID,
-        "execution_overlays": [OVERLAY] if component.active else [],
+        "profile_id": SELECTED_PROFILE_ID,
+        "execution_overlays": [SELECTED_OVERLAY] if component.active else [],
         "implementation_locks": [
             {"path": path, "lock_kind": "NATIVE_LOCK"} for path in component.native_locks
         ],
@@ -373,7 +438,7 @@ def validate_manifest(value: dict[str, object], component: Component, native_loc
         raise RegistryError(f"{component.path}: exact manifest fields changed")
     if value.get("schema_version") != 1 or isinstance(value.get("schema_version"), bool):
         raise RegistryError(f"{component.path}: schema_version must be integer 1")
-    if value.get("profile_id") != PROFILE_ID or value.get("component_id") != component.component_id:
+    if value.get("profile_id") != SELECTED_PROFILE_ID or value.get("component_id") != component.component_id:
         raise RegistryError(f"{component.path}: component/profile binding mismatch")
     if COMPONENT_ID.fullmatch(component.component_id) is None:
         raise RegistryError(f"invalid canonical component id: {component.component_id}")
@@ -381,7 +446,7 @@ def validate_manifest(value: dict[str, object], component: Component, native_loc
     locks = value.get("implementation_locks")
     if not isinstance(overlays, list) or not isinstance(locks, list):
         raise RegistryError(f"{component.path}: overlays and locks must be arrays")
-    expected_overlays = [OVERLAY] if component.active else []
+    expected_overlays = [SELECTED_OVERLAY] if component.active else []
     if overlays != expected_overlays:
         raise RegistryError(f"{component.path}: activation/overlay mismatch")
     if component.active and not locks:
@@ -465,7 +530,7 @@ def validate_repository(root: Path, tracked: dict[str, str] | None = None) -> di
     scan_untracked_inputs(root, set(tracked))
     return {
         "schema_version": 1,
-        "profile_id": PROFILE_ID,
+        "profile_id": SELECTED_PROFILE_ID,
         "active_components": 29,
         "inactive_components": 9,
         "component_manifests": 38,

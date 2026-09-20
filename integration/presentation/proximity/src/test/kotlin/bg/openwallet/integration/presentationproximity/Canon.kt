@@ -24,7 +24,7 @@ internal object Canon {
     const val RAW_RETENTION = "DELETE_AT_SESSION_END_MAX_15_MINUTES_NO_BACKUP"
     const val RESULT_RETENTION = "LOCAL_TYPED_BOOLEAN_DELETE_MAX_15_MINUTES_NO_BACKUP"
     const val TEST_MARKER_ROLE = "TEST_MARKER_NOT_LEGAL_BASIS"
-    const val POLICY_DIGEST = "f46d31b6736599887c2a7e3c45a07d7226dcc17d477e93a58f883a5c47980ba6"
+    const val POLICY_DIGEST = "4910ad008af6def2d9ae35694d50afaae72c7b7d41b474b5255f95ff3ad36a40"
     private val proximity = CanonicalProximity.load()
     val DOCUMENT_TYPE = proximity.scalar("requested_doc_type")
     val AGE_ATTRIBUTE = proximity.requestedElement

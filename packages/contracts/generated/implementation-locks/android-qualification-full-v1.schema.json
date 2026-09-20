@@ -1,0 +1,344 @@
+{
+  "$id": "urn:bgow:generated:android-qualification-full-v1:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "android_emulator": {
+      "additionalProperties": false,
+      "properties": {
+        "abi": {
+          "const": "x86_64",
+          "type": "string"
+        },
+        "emulator_package_id": {
+          "const": "emulator",
+          "type": "string"
+        },
+        "emulator_package_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "emulator_revision": {
+          "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+          "type": "string"
+        },
+        "system_image_package_id": {
+          "const": "system-images;android-37;google_apis;x86_64",
+          "type": "string"
+        },
+        "system_image_package_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "system_image_revision": {
+          "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "emulator_package_id",
+        "emulator_revision",
+        "emulator_package_sha256",
+        "system_image_package_id",
+        "system_image_revision",
+        "system_image_package_sha256",
+        "abi"
+      ],
+      "type": "object"
+    },
+    "android_sdk": {
+      "additionalProperties": false,
+      "properties": {
+        "build_tools_package_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "build_tools_version": {
+          "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+          "type": "string"
+        },
+        "compile_sdk": {
+          "const": 37,
+          "type": "integer"
+        },
+        "min_sdk": {
+          "const": 29,
+          "type": "integer"
+        },
+        "platform_package_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "platform_tools_package_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "platform_tools_version": {
+          "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+          "type": "string"
+        },
+        "target_sdk": {
+          "const": 37,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "compile_sdk",
+        "target_sdk",
+        "min_sdk",
+        "platform_package_sha256",
+        "build_tools_version",
+        "build_tools_package_sha256",
+        "platform_tools_version",
+        "platform_tools_package_sha256"
+      ],
+      "type": "object"
+    },
+    "android_toolchain": {
+      "additionalProperties": false,
+      "properties": {
+        "android_gradle_plugin_version": {
+          "const": "9.2.1",
+          "type": "string"
+        },
+        "gradle_version": {
+          "const": "9.5.0",
+          "type": "string"
+        },
+        "jdk_distribution_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "jdk_vendor": {
+          "const": "ECLIPSE_TEMURIN",
+          "type": "string"
+        },
+        "jdk_version": {
+          "const": "21",
+          "type": "string"
+        },
+        "jvm_target": {
+          "const": "17",
+          "type": "string"
+        },
+        "kotlin_version": {
+          "const": "2.4.0",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kotlin_version",
+        "android_gradle_plugin_version",
+        "gradle_version",
+        "jdk_vendor",
+        "jdk_version",
+        "jdk_distribution_sha256",
+        "jvm_target"
+      ],
+      "type": "object"
+    },
+    "assurance_claim": {
+      "const": "NONE",
+      "type": "string"
+    },
+    "baseline_versions_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "execution_overlay": {
+      "const": "SYNTHETIC_FULL_V1",
+      "type": "string"
+    },
+    "native_locks": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 1024,
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\)[A-Za-z0-9._/-]+$",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 1000,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "owner_task": {
+      "const": "BGOW-001.142",
+      "type": "string"
+    },
+    "profile_id": {
+      "const": "synthetic-full-v1",
+      "type": "string"
+    },
+    "runner": {
+      "additionalProperties": false,
+      "properties": {
+        "architecture": {
+          "const": "AMD64",
+          "type": "string"
+        },
+        "kvm": {
+          "const": "REQUIRED",
+          "type": "string"
+        },
+        "os_id": {
+          "const": "LINUX",
+          "type": "string"
+        },
+        "qualification_harness_path": {
+          "const": "integration/mobile/android-qualification/qualification-harness-v1",
+          "type": "string"
+        },
+        "qualification_harness_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "runner_class": {
+          "const": "HARDWARE_ACCELERATED_KVM_EMULATOR",
+          "type": "string"
+        },
+        "runner_image_manifest_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runner_class",
+        "os_id",
+        "architecture",
+        "kvm",
+        "runner_image_manifest_sha256",
+        "qualification_harness_path",
+        "qualification_harness_sha256"
+      ],
+      "type": "object"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "source_inputs": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "root_path": {
+            "enum": [
+              "apps/verifier",
+              "apps/android-wallet"
+            ],
+            "type": "string"
+          },
+          "source_id": {
+            "enum": [
+              "ANDROID_VERIFIER",
+              "ANDROID_WALLET"
+            ],
+            "type": "string"
+          },
+          "tree_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "root_path",
+          "tree_sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "status": {
+      "const": "ACCEPTED_QUALIFICATION_INPUT",
+      "type": "string"
+    },
+    "toolchains_lock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "verifier_tools": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "binary_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "tool_id": {
+            "enum": [
+              "ADB",
+              "APKSIGNER"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 256,
+            "pattern": "^[^\\x00-\\x1f]{1,256}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "version",
+          "binary_sha256"
+        ],
+        "type": "object"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "execution_overlay",
+    "owner_task",
+    "status",
+    "assurance_claim",
+    "baseline_versions_lock_sha256",
+    "toolchains_lock_sha256",
+    "source_inputs",
+    "native_locks",
+    "android_toolchain",
+    "android_sdk",
+    "android_emulator",
+    "verifier_tools",
+    "runner"
+  ],
+  "type": "object",
+  "x-bgow-canonical-input-set-sha256": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
+  "x-bgow-maximum-bytes": 33554432,
+  "x-bgow-owner-path": "integration/mobile/android-qualification/locks/android-qualification-v1.lock.json",
+  "x-bgow-profile-sha256": "8a1be08b65bf146849c8f200b4a0858becf5e59a8fe634fc6498d260edad872b",
+  "x-bgow-semantic-rules": [
+    "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
+    "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
+    "ISSUED_ARTIFACT_SIGNING_PROVIDER_RUNTIME_PASS_AND_PRODUCTION_ADMISSION_ARE_PROHIBITED",
+    "OWNER_PATH_IS_INTEGRATION_MOBILE_ANDROID_QUALIFICATION_LOCKS_ANDROID_QUALIFICATION_V1_LOCK_JSON",
+    "SOURCE_INPUTS_ARE_EXACT_ANDROID_VERIFIER_AND_WALLET_GIT_INDEX_TREES_AND_NATIVE_LOCKS_ARE_THE_EXACT_REGISTERED_UNION",
+    "VERIFIER_TOOLS_ARE_EXACTLY_ADB_AND_APKSIGNER_WHOSE_BINARY_DIGESTS_EQUAL_THE_BGOW_001_82_PLATFORM_TOOLS_AND_BUILD_TOOLS_ROWS",
+    "BUNDLETOOL_EXISTS_ONLY_IN_THE_PROHIBITED_PROMOTION_AAB_AND_PLAY_FLOW_AND_NEVER_IN_THIS_LOCK",
+    "EMULATOR_AND_SYSTEM_IMAGE_REVISIONS_AND_PACKAGE_DIGESTS_ARE_EXACT_AND_MANDATORY",
+    "RUNNER_IS_A_HARDWARE_ACCELERATED_KVM_EMULATOR_ON_LINUX_AMD64_WITH_KVM_REQUIRED",
+    "NO_MEMBER_REFERENCES_A_RUN_CONTEXT_AND_NO_SIGNER_STATIC_ASSESSMENT_OR_HARDWARE_ASSURANCE_MEMBER_EXISTS"
+  ],
+  "x-bgow-source-base-commit": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+}

@@ -5518,7 +5518,7 @@ class SupplyChainAndClosureTests(unittest.TestCase):
 
     def test_platform_qualification_aliases_are_one_graph_node(self) -> None:
         pristine = evidence.check_binding_edges()
-        self.assertEqual(len(pristine), 24)
+        self.assertEqual(len(pristine), 27)
         reverse_members = (
             "platform_qualification_result_android_sha256",
             "platform_qualification_result_ios_sha256",
@@ -5598,7 +5598,7 @@ class SupplyChainAndClosureTests(unittest.TestCase):
         evidence._add_generated_schema_sources(  # type: ignore[attr-defined]
             sources, schema_kinds, REPOSITORY_ROOT
         )
-        self.assertEqual(len(schema_kinds), 27)
+        self.assertEqual(len(schema_kinds), 32)
         for alias, target in schema_kinds.items():
             for noun in ("lock", "jws", "payload"):
                 with self.subTest(alias=alias, noun=noun):
