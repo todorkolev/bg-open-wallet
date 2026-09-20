@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@claude-opus5-high'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-20 03:55'
+updated_date: '2026-09-20 05:34'
 labels:
   - implementation
 milestone: m-0
@@ -193,21 +193,22 @@ Keep the existing release-tooling present-set assertions aligned with the five s
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-144-attempt-3
+Attempt: 4
+Worker branch: codex/bgow-001-144-attempt-4
 Verification commands: python3 scripts/contracts/foundation.py check; python3 scripts/contracts/foundation.py test; python3 -m unittest -v scripts/contracts/test_foundation.py; FULL control-execution tests and automated smoke; make verify; git diff --check
 Planning checkpoint: 8aab333f973effd51517705e0b27b37f9aef8f6e
 Planning review: PASS; Claude Opus 5 high; bgow-144-scope-plan-review-20260920; completed all 143 current files semantically; /home/vscode/bgow-scratch/evidence/planning/20260920-bgow144-scope/report.md and per-file-semantic-record.md (bgow-devcontainer).
 Plan validation: 229 automation tests PASS and clean dispatch preflight ready; no blocking plan findings.
-Prior candidate to reuse: 7aeb97a8f21cf1df639e9537f1c2a89ac9d6427e, parent b0805fc49c58c91a0d293b1b30c0b8c2f1f2af51. Independent REWORK (R1/R4 BLOCKING; R2/R3 NON-BLOCKING), not integrated. Full evidence /home/vscode/bgow-scratch/evidence/BGOW-001.144/2/bgow-144-independent-review-a2/REVIEW.md. Prior results are historical, not PASS for this attempt.
-Remaining delta: restore the hard schema-count oracle32 (R1); replace the two new self-derived expected counts with independently measured hard values (R2); correct the two-versus-three-path comment (R3); implement and prove the selected-FULL required-slot source-producer-before-owner dependency check (R4). Use actual dependency ancestry, never numeric task-ID ordering. Verify existing producer declarations/current graph; do not invent ownership or edit Backlog. Retain all prior test names/oracles and scope limits. No unconditional generation; inspect changed inputs and output bindings, regenerate when required, then record exact-candidate AC14 preservation.
+Prior candidate to reuse: 53231b71e1c56db058daa91058062520d92aa37e, parent 4a581986c8ddd158d81198b6c607e6dd1804a5cd. Substantive independent source review had zero blocking findings, but final verdict was pending and manager make verify FAILED (344 tests, three G2lab cases) on one stale authored manifest digest. Not integrated. Diagnosis /home/vscode/bgow-scratch/evidence/BGOW-001.144/3/bgow-144-implementation-a3/DIAGNOSIS-gate-drift.md. Prior results are historical, not PASS for this attempt.
+Remaining delta: rebind only REPRODUCIBILITY_SHA256 in packages/testkit/onboarding/oracle/result/run-result.mjs to the SHA-256 measured from the existing committed foundation-reproducibility-v1.json. The consumer is outside generator inputs/outputs; no regeneration or further digest cascade is required. Audit every authored consumer against current produced bytes before freeze. Address the unrelated nonblocking direct-script import mode in test_foundation.py with a minimal compatibility fix if it preserves declared module mode and all names/oracles. Do not change the already-reviewed R1-R4 product repairs.
 Verification coordination: create the clean candidate before clean-tree gates. Request manager execution of the declared deterministic gates on that exact candidate, inspect their retained logs and repair failures; the manager records its own execution evidence. No duplicate broad suite while the same bound manager-run check is active. Worker executes required focused controls and can-fail proofs. No worker READY_FOR_REVIEW until every applicable command has passed; fresh independent reviewer remains mandatory.
-Previous finding areas: R1/R2 test cardinalities and retained oracles; R3 ownership declaration comment; R4 AC7/AC8 required-slot producer mapping and dependency ordering (missing generation guard, independently reproduced). Earlier AC7 real admitted behaviour, AC14 explicit preservation and dependent pins remain regression-sensitive; real AC15 Kotlin execution is still required and a Python mirror is not evidence of it.
+Previous finding areas: stale AC14 authored consumer pin after R4 regeneration caused all three G2lab gate failures. Earlier R1/R2 cardinality retention, R3 comment and R4 producer-owner dependency guard were independently closed at prior C and remain regression-sensitive. Current N1: direct-script test_foundation.py mode raises KeyError on module alias; declared module mode is valid. Actual AC15 Kotlin execution and all broader gates remain unproven.
 N1 disposition: Plan says nodes/three schemas; the verified count is 27 EDGES, three added edges from TWO FULL schemas. Only the two specified literals change; no edge/schema is invented.
 N2/N3 handoff: retain hard present-set counts and current data-inventory path. Final Summary must warn later generated-schema producers (.44/.50/.131/.137/.82) that added generated schemas require explicit cardinality-test ownership; no speculative task changes now.
 N4 closed by these current-P fields. N5 DAT-005 is deferred to canon owner. N6 keep .144/.93 historical filenames. N7 carry extra IP/URI/email/wildcard SAN and non-ASCII ordering refusals into .86 review. N8 complete all formerly unreached gates. N9 closed by full per-file review. N10/N12 profile-name and SUC traceability are derived, non-blocking hygiene. N11 institutional risk owners are promotion obligations, not engineering completion claims.
 Worker model: claude-opus-5; effort high; ponytail full; manager retains campaign ownership.
 Progress policy: inspect liveness after five minutes without meaningful progress using the existing shared watcher; attempt wall deadline three hours after dispatch, with explicit triage before extension. Renew/check manager claim before effects and before expiry. Shared Agent Workers 0.2.0 observation and long outer waits follow the user's explicit direction.
-Evidence root: /home/vscode/bgow-scratch/evidence/BGOW-001.144/3/ (bgow-devcontainer). Disposable copies only under /home/vscode/bgow-scratch/copies/BGOW-001.144/3/<agent-id>/; retain evidence separately.
-Bounded repeat-area triage: /home/vscode/bgow-scratch/evidence/BGOW-001.144/2/manager/repeat-area-triage.md. Existing-contract implementation defects; no Plan/scope/canon change required. If actual producer/graph evidence contradicts this conclusion, report it before any planning change.
+Evidence root: /home/vscode/bgow-scratch/evidence/BGOW-001.144/4/ (bgow-devcontainer). Disposable copies only under /home/vscode/bgow-scratch/copies/BGOW-001.144/4/<agent-id>/; retain evidence separately.
+Bounded repeat-area triage: /home/vscode/bgow-scratch/evidence/BGOW-001.144/3/manager/fourth-attempt-triage.md. In-scope implementation omission; no Plan/scope/canon change required. Fourth attempt authorized after completed triage. Reuse the fully initialized prior isolated worktree, with a new branch/base and no live old writers.
+Dispatch efficiency: verify initialized pinned submodules and lock-identical automation dependencies before gates; audit terminal authored pins before freeze; discover native TaskOutput via ToolSearch and block on existing background tasks, without empty-log/ps loops.
 <!-- SECTION:NOTES:END -->
