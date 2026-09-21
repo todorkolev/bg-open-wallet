@@ -4,7 +4,7 @@ title: Complete the pinned functional persona set and wallet-unit capacity model
 status: To Do
 assignee: []
 created_date: '2026-09-20 20:17'
-updated_date: '2026-09-20 20:17'
+updated_date: '2026-09-21 11:51'
 labels:
   - implementation
 milestone: m-0
@@ -25,6 +25,13 @@ modified_files:
   - packages/testkit/onboarding/oracle/sweeps/load-bearing.mjs
   - scripts/build/test_g2_semantic_lab.py
   - scripts/contracts/ownership_specs.py
+  - scripts/contracts/test_foundation.py
+  - >-
+    packages/testkit/onboarding/scenarios/onboarding-digest-bound-result-v1.scenario.json
+  - >-
+    packages/testkit/onboarding/scenarios/onboarding-disabled-route-v1.scenario.json
+  - >-
+    packages/testkit/onboarding/scenarios/onboarding-success-path-v1.scenario.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 158000
@@ -63,4 +70,6 @@ journey_ids: J-01
 
 <!-- SECTION:PLAN:BEGIN -->
 Keep personas as committed static JCS bytes and re-attribute only the two persona fixture/schema paths and assign the new capacity artifact/schema paths in ownership_specs.py. Extend the existing scenario, load-bearing oracle, and G2 lab checks to read expected values from the canonical profile and operations capacity profile at runtime. Add a schema-validated declarative model with assumptions and non-claim metadata; do not build a generator or execute a load drive.
+
+Keep the exact declared-path drift test consistent with the two new capacity artifact/schema paths, preserving every existing ownership assertion. Update the existing scenario digest pins affected by the persona and shared-schema bytes while preserving their initial persona phases, environment bindings and execution outcomes; no additional scenario is required. The persona artifact itself must be committed as RFC 8785 JCS bytes, with its digest stable across runs. These are bounded consequences of the existing acceptance criteria, not changes to the canonical product contract.
 <!-- SECTION:PLAN:END -->
