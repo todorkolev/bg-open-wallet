@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: In Progress
+status: Blocked
 assignee:
   - '@bgow-worker'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-21 07:44'
+updated_date: '2026-09-21 09:35'
 labels:
   - implementation
 milestone: m-0
@@ -106,4 +106,6 @@ Planning acceptance: eb70905760ba5292db302656fb447b89caf0b991, fresh whole-graph
 Manager orientation to verify before reliance: .81 already delivered the six registered buildable foundation roots and their real existing-lock consumption. Preserve that delivered topology, E2E-selected behavior and all accepted .144 frozen FULL control/execution-contract bytes; do not recreate them. This task owns the additional pinned Android/emulator/JDK21 and FULL dependency/adoption closure, reconciliation and hermetic probes. Its actual remaining delta must be established from current source and locks before editing. D1 foundation preservation remains structurally guarded by .81 AC1/AC2.
 Environment: real host /dev/kvm is readable and writable with AMD svm (ordinary sandbox hides it); runtime qualification is still required in the candidate. Workspace had approximately25GiB free at dispatch preparation: reuse accepted caches and the existing isolated worktree, bound scratch under /home/vscode/bgow-scratch, and never prune unrelated registrations, images or evidence.
 Worker supplies focused regressions and causal control/mutation proof with captured exit codes. Root runs official gates once on the frozen complete candidate, including the separately scoped verify-android-toolchain target; ordinary verify must retain its current device-free, read-only, capability-dropped posture. Candidate is exactly one commit whose parent is this checkpoint. No partial READY, detached unfinished proof, new canonical pin, changed frozen plan or permission bypass. Implementation deadline: 2026-09-21T15:00:00Z.
+
+Task-local blocker recorded 2026-09-21: attempt 1 stopped without a candidate or repository edits. Canonical platform/image package IDs android-37 are absent from the verified live Google indexes; published android-37.0 packages were downloaded, pinned, and successfully exercised under KVM. Six canonical literal corrections require owner authorization; a concrete proposal is pending at host /home/user/bgow-scratch/evidence/bgow-001.82/attempt-1/decision/canonical-six-site-patch.proposal.md (SHA-256 338246b17ec505a218a2480202f2d6d39ad7abcaea4e73119fdcf8160b48ae01). API 37 requirements remain unchanged. Verified pins/spikes are retained at container /home/vscode/bgow-scratch/evidence/bgow-001.82/attempt-1/claude-opus-5/. The original SCOPE-CONFLICT attribution to AC9 was withdrawn: android-qualification-full-v1 is outside the frozen selected-FULL control family. Independent scope defect: the toolchain schema change requires canonical-delta-positive-fixtures-v1.json and .schema.json; those paths must be added through a new reviewed To Do plan before attempt 2. Preserve accepted historical .144 AC/evidence; no retrospective acceptance rewrite. No Q-ID is invented; Blocking decisions remains none. Continue independent runnable tasks while this task is Blocked.
 <!-- SECTION:NOTES:END -->
