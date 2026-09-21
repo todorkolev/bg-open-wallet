@@ -15,6 +15,15 @@ const val SUPPORT_PROFILE_ID: String = "synthetic-institutional-handoffs-v1"
 const val SUPPORT_TEST_ENDPOINT: String = "https://support.bg-open-wallet.test"
 const val MAX_SUPPORT_PAYLOAD_BYTES: Int = 1_048_576
 
+/**
+ * The coarse public-intake abuse window and its budget. Both are deliberately
+ * blunt: the gateway keeps one absolute window index derived from the injected
+ * clock plus one counter of admitted submissions, so a reporter profile, a
+ * request timestamp or a cross-case correlator has nothing to be built from.
+ */
+val INTAKE_RATE_LIMIT_WINDOW: Duration = Duration.ofMinutes(5)
+const val INTAKE_RATE_LIMIT_MAX_ADMITTED_PER_WINDOW: Int = 5
+
 private val PAYLOAD_RETENTION: Duration = Duration.ofHours(24)
 private val PAYLOAD_PURGE_WINDOW: Duration = Duration.ofHours(24)
 private val METADATA_RETENTION: Duration = Duration.ofDays(30)
@@ -56,6 +65,7 @@ enum class SupportRefusal {
     EXPIRED_HANDLE,
     REAL_PROVIDER_ROUTE_ABSENT,
     ATTACHMENT_AUTHORIZATION_REQUIRED,
+    RATE_LIMITED,
 }
 
 class RequestRefused(val reason: SupportRefusal) : IllegalArgumentException(reason.name)
@@ -249,6 +259,30 @@ data class AuditRecord(
     val toState: HandoffState,
 )
 
+/**
+ * The purpose-local intake budget of the public support gateway.
+ *
+ * `window` is required to stay strictly shorter than the payload-retention
+ * bound, so the limiter's own TTL cannot be configured into a value that could
+ * be mistaken for, or silently extend, the 24-hour payload or 30-day metadata
+ * bounds. Whole seconds only: a sub-second window would reintroduce the precise
+ * request timing this limiter exists to avoid recording.
+ */
+data class IntakeRateLimit(
+    val window: Duration = INTAKE_RATE_LIMIT_WINDOW,
+    val maxAdmittedPerWindow: Int = INTAKE_RATE_LIMIT_MAX_ADMITTED_PER_WINDOW,
+) {
+    init {
+        require(window.seconds > 0 && window.nano == 0) {
+            "the intake window must be a whole positive number of seconds"
+        }
+        require(window < PAYLOAD_RETENTION) {
+            "the intake window must stay shorter than the payload retention bound"
+        }
+        require(maxAdmittedPerWindow > 0) { "the intake budget must admit at least one submission" }
+    }
+}
+
 data class StoragePolicy(
     val payloadRetention: Duration = PAYLOAD_RETENTION,
     val metadataRetention: Duration = METADATA_RETENTION,
@@ -320,6 +354,7 @@ class SyntheticSupportReporting(
     val profileId: String,
     val runId: String,
     private val clock: () -> Instant,
+    val intakeRateLimit: IntakeRateLimit = IntakeRateLimit(),
 ) {
     val storagePolicy: StoragePolicy = StoragePolicy()
     val sinkEndpoint: URI = SyntheticTestSink.endpoint
@@ -329,6 +364,14 @@ class SyntheticSupportReporting(
     private val records = ConcurrentHashMap<String, StoredRecord>()
     private val acceptedRequestKeys = ConcurrentHashMap<String, Sha256Digest>()
     private val audit = ConcurrentLinkedQueue<AuditRecord>()
+
+    // The complete abuse-limit state: one absolute coarse window index and the
+    // number of submissions admitted inside it. There is no per-reporter,
+    // per-case or per-request key to grow, and the previous window is
+    // overwritten rather than retained, so no cross-window identifier exists.
+    private val intakeRateState = Any()
+    private var intakeWindowIndex: Long? = null
+    private var intakeWindowAdmitted: Int = 0
 
     init {
         require(profileId == SUPPORT_PROFILE_ID)
@@ -370,6 +413,13 @@ class SyntheticSupportReporting(
         return try {
             requirePreviewAndAuthorization(request)
             stages += PipelineStage.PREVIEW_AND_ATTACHMENT_AUTHORIZATION
+
+            // The public intake gateway decides the abuse limit here: after the
+            // deliberate preview and its attachment authorization, and before any
+            // content work, request-key claim or handle creation. A refused
+            // submission therefore claims no request key and the same preview,
+            // authorization and request id stay retryable in the next window.
+            admitIntake()
 
             enforceAllowlistAndSize(request)
             stages += PipelineStage.ALLOWLIST
@@ -490,6 +540,38 @@ class SyntheticSupportReporting(
 
     internal fun auditRecords(): List<AuditRecord> = audit.toList()
     internal fun metadataRecordCount(): Int = records.size
+
+    /** How many coarse windows the limiter currently retains; one by construction. */
+    internal fun intakeWindowsRetained(): Int = synchronized(intakeRateState) {
+        if (intakeWindowIndex == null) 0 else 1
+    }
+
+    /**
+     * Coarse fixed-window intake budget.
+     *
+     * The window index is derived from the injected clock against absolute
+     * boundaries rather than anchored on any observed request, so no request
+     * instant is recorded and repeated refusals cannot push the reset further
+     * out. Transport identity is not rejected here but absent by construction:
+     * a submission carries no address, user agent or transport fingerprint for
+     * this adapter to key on, and the budget is a single purpose-local counter
+     * rather than a per-reporter or per-case bucket.
+     *
+     * Only an admitted submission spends budget; a refusal costs nothing.
+     */
+    private fun admitIntake() {
+        val windowIndex = Math.floorDiv(clock().epochSecond, intakeRateLimit.window.seconds)
+        synchronized(intakeRateState) {
+            if (intakeWindowIndex != windowIndex) {
+                intakeWindowIndex = windowIndex
+                intakeWindowAdmitted = 0
+            }
+            if (intakeWindowAdmitted >= intakeRateLimit.maxAdmittedPerWindow) {
+                throw RequestRefused(SupportRefusal.RATE_LIMITED)
+            }
+            intakeWindowAdmitted += 1
+        }
+    }
 
     private fun requirePreviewAndAuthorization(request: SubmissionRequest) {
         // Deliberate accessible preview is required by the unforgeable factory-produced type.

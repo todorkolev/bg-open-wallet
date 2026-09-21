@@ -23,15 +23,35 @@ private fun requireThat(condition: Boolean, lazyMessage: () -> String = { "requi
     if (!condition) error(lazyMessage())
 }
 
-private fun service(clock: MutableClock = MutableClock()): SyntheticSupportReporting =
-    SyntheticSupportReporting(EXPECTED_PROFILE_ID, RUN_ID, clock)
+private fun service(
+    clock: MutableClock = MutableClock(),
+    intakeRateLimit: IntakeRateLimit = IntakeRateLimit(),
+): SyntheticSupportReporting =
+    SyntheticSupportReporting(EXPECTED_PROFILE_ID, RUN_ID, clock, intakeRateLimit)
 
-private fun fields(description: String = "Synthetic screen issue with no personal data"): List<SuppliedField> = listOf(
+private fun fields(
+    description: String = "Synthetic screen issue with no personal data",
+    replyChannel: String = "reply-01@support.bg-open-wallet.test",
+): List<SuppliedField> = listOf(
     SuppliedField("category", SuppliedContentClass.USER_SELECTED_REPORT, "TECHNICAL_SUPPORT"),
     SuppliedField("summary", SuppliedContentClass.USER_SELECTED_REPORT, "Synthetic support fixture"),
     SuppliedField("description", SuppliedContentClass.USER_SELECTED_REPORT, description),
-    SuppliedField("reply_channel", SuppliedContentClass.USER_REPLY_CHANNEL, "reply-01@support.bg-open-wallet.test"),
+    SuppliedField("reply_channel", SuppliedContentClass.USER_REPLY_CHANNEL, replyChannel),
 )
+
+/** The BGOW-001.41 accepted stage order. The abuse limit adds no stage to it. */
+private val EXPECTED_PIPELINE: List<PipelineStage> = listOf(
+    PipelineStage.PREVIEW_AND_ATTACHMENT_AUTHORIZATION,
+    PipelineStage.ALLOWLIST,
+    PipelineStage.SYNTHETIC_MALWARE_SCAN,
+    PipelineStage.REDACT,
+    PipelineStage.STRIP_METADATA,
+    PipelineStage.SECRET_CHECK,
+    PipelineStage.HANDLE_CREATED,
+)
+
+/** The instant `n` whole coarse intake windows after the fixture instant. */
+private fun window(count: Long): Instant = NOW.plus(INTAKE_RATE_LIMIT_WINDOW.multipliedBy(count))
 
 private fun attachment(
     id: String = "screen.txt",
@@ -106,7 +126,8 @@ private fun testAc1PipelineContentAndHandle() {
     requireThat(SUPPORT_PROFILE_ID == EXPECTED_PROFILE_ID)
     requireThat(SUPPORT_TEST_ENDPOINT == EXPECTED_TEST_ENDPOINT)
     requireThat(MAX_SUPPORT_PAYLOAD_BYTES == EXPECTED_MAX_PAYLOAD_BYTES)
-    val support = service()
+    val clock = MutableClock()
+    val support = service(clock)
     val embeddedContact = "reporter@example.test"
     val redactableDescription = "Synthetic screen issue reported by $embeddedContact"
     val selectedAttachment = attachment(content = "JPEG EXIF{camera=fixture;gps=42,23} visible pixels")
@@ -174,6 +195,12 @@ private fun testAc1PipelineContentAndHandle() {
 
     val handles = mutableSetOf(submission.handle.value())
     repeat(63) { index ->
+        // The property under test is runtime handle uniqueness, not intake rate.
+        // Step into a distinct coarse window per submission so the BGOW-001.157
+        // abuse limit can neither mask this BGOW-001.41 proof nor be hidden by
+        // it. 63 windows is 5h15m, far inside the 24-hour payload bound, so no
+        // record expires and every earlier assertion above still holds.
+        clock.now = window((index + 1).toLong())
         val next = accepted(support.submit(request(support, "request-random-$index", suppliedAttachments = emptyList())))
         requireThat(Base64.getUrlDecoder().decode(next.handle.value()).size == 16)
         requireThat(handles.add(next.handle.value())) { "runtime handle collision" }
@@ -416,6 +443,288 @@ private fun testAc4RefusalReceiptsAuditAndNoRoute() {
     requireThat("attemptRealProvider" in source && "REAL_PROVIDER_ROUTE_ABSENT" in source)
 }
 
+private fun test157Ac1RateLimitedRefusalAndTriggerPrecedence() {
+    val support = service(intakeRateLimit = IntakeRateLimit(maxAdmittedPerWindow = 2))
+    accepted(support.submit(request(support, "request-157-budget-1")))
+    accepted(support.submit(request(support, "request-157-budget-2")))
+    val overRate = support.submit(request(support, "request-157-budget-3"))
+    refused(overRate, SupportRefusal.RATE_LIMITED)
+    requireThat((overRate as SubmissionResult.Refused).pipeline == EXPECTED_PIPELINE.take(1)) {
+        "the abuse limit did not decide at the intake gateway: ${overRate.pipeline}"
+    }
+
+    // Every existing refusal still fires on its own causal trigger while the
+    // intake budget is unspent; the abuse limit replaces none of them.
+    val generous = IntakeRateLimit(maxAdmittedPerWindow = 8)
+
+    val replaySupport = service(intakeRateLimit = generous)
+    val replayRequest = request(replaySupport, "request-157-replay")
+    accepted(replaySupport.submit(replayRequest))
+    refused(replaySupport.submit(replayRequest), SupportRefusal.REPLAY)
+
+    val oversizeSupport = service(intakeRateLimit = generous)
+    refused(
+        oversizeSupport.submit(
+            request(
+                oversizeSupport,
+                "request-157-oversize",
+                suppliedFields = fields("x".repeat(EXPECTED_MAX_PAYLOAD_BYTES + 1)),
+                suppliedAttachments = emptyList(),
+            ),
+        ),
+        SupportRefusal.OVERSIZE,
+    )
+
+    val prohibitedSupport = service(intakeRateLimit = generous)
+    refused(
+        prohibitedSupport.submit(
+            request(prohibitedSupport, "request-157-prohibited", suppliedFields = fields("password=hunter2")),
+        ),
+        SupportRefusal.PROHIBITED_CONTENT,
+    )
+
+    val hiddenSupport = service(intakeRateLimit = generous)
+    val shown = attachment("shown.txt")
+    val hidden = attachment("hidden.txt")
+    refused(
+        hiddenSupport.submit(
+            request(
+                hiddenSupport,
+                "request-157-hidden",
+                suppliedAttachments = listOf(shown, hidden),
+                selectedAttachmentIds = setOf(shown.id),
+                submittedAttachments = listOf(shown, hidden),
+            ),
+        ),
+        SupportRefusal.HIDDEN_ATTACHMENT,
+    )
+
+    val scopeSupport = service(intakeRateLimit = generous)
+    val scoped = accepted(scopeSupport.submit(request(scopeSupport, "request-157-scope")))
+    handoffRefused(
+        scopeSupport.handoff(scoped.handle, EXPECTED_PROFILE_ID, "wrong-run-000000000000"),
+        SupportRefusal.WRONG_PROFILE_RUN,
+    )
+
+    val expiryClock = MutableClock()
+    val expirySupport = service(expiryClock, generous)
+    val expiring = accepted(expirySupport.submit(request(expirySupport, "request-157-expired")))
+    expiryClock.now = NOW.plus(Duration.ofHours(24))
+    handoffRefused(
+        expirySupport.handoff(expiring.handle, EXPECTED_PROFILE_ID, RUN_ID),
+        SupportRefusal.EXPIRED_HANDLE,
+    )
+
+    val routeAttempt = scopeSupport.attemptRealProvider(URI.create("https://support.example.invalid"))
+    requireThat(routeAttempt is RouteAttempt.Refused)
+    routeAttempt as RouteAttempt.Refused
+    requireThat(routeAttempt.reason == SupportRefusal.REAL_PROVIDER_ROUTE_ABSENT)
+}
+
+private fun test157Ac2CoarseWindowWithoutReporterOrTimestampState() {
+    // A reporter-partitioned budget would admit all three of these: they differ
+    // in request id, reply channel, report text and attachment bytes, which is
+    // every reporter-visible signal the adapter can observe at all. A single
+    // purpose-local counter refuses the third.
+    val reporterSupport = service(intakeRateLimit = IntakeRateLimit(maxAdmittedPerWindow = 2))
+    listOf("alpha", "bravo").forEach { reporter ->
+        accepted(
+            reporterSupport.submit(
+                request(
+                    reporterSupport,
+                    "reporter-$reporter",
+                    suppliedFields = fields(
+                        "Synthetic report from $reporter",
+                        "reply-$reporter@support.bg-open-wallet.test",
+                    ),
+                    suppliedAttachments = listOf(attachment(content = "attachment for $reporter")),
+                ),
+            ),
+        )
+    }
+    refused(
+        reporterSupport.submit(
+            request(
+                reporterSupport,
+                "reporter-charlie",
+                suppliedFields = fields(
+                    "Synthetic report from charlie",
+                    "reply-charlie@support.bg-open-wallet.test",
+                ),
+                suppliedAttachments = listOf(attachment(content = "attachment for charlie")),
+            ),
+        ),
+        SupportRefusal.RATE_LIMITED,
+    )
+
+    // The window is an absolute coarse bucket, not an interval anchored on the
+    // first observed request. An implementation that stored the request instant
+    // and reset at "first admission plus window" would still refuse below.
+    requireThat(Math.floorMod(NOW.epochSecond, INTAKE_RATE_LIMIT_WINDOW.seconds) == 0L) {
+        "the fixture instant must sit on a coarse window boundary for this proof"
+    }
+    val boundaryClock = MutableClock(window(1).minusSeconds(1))
+    val boundarySupport = service(boundaryClock, IntakeRateLimit(maxAdmittedPerWindow = 1))
+    accepted(boundarySupport.submit(request(boundarySupport, "boundary-late-in-window")))
+    refused(
+        boundarySupport.submit(request(boundarySupport, "boundary-still-in-window")),
+        SupportRefusal.RATE_LIMITED,
+    )
+    boundaryClock.now = window(1)
+    accepted(boundarySupport.submit(request(boundarySupport, "boundary-next-window")))
+
+    // Exactly one coarse window is ever retained, so no cross-window identifier
+    // accumulates. A per-window map would grow to twelve here.
+    val sweepClock = MutableClock()
+    val sweepSupport = service(sweepClock, IntakeRateLimit(maxAdmittedPerWindow = 1))
+    requireThat(sweepSupport.intakeWindowsRetained() == 0) {
+        "the limiter held window state before any submission"
+    }
+    repeat(12) { index ->
+        sweepClock.now = window((index + 1).toLong())
+        accepted(sweepSupport.submit(request(sweepSupport, "sweep-$index")))
+        requireThat(sweepSupport.intakeWindowsRetained() == 1) {
+            "the limiter retained more than one coarse window after ${index + 1} rolls"
+        }
+    }
+}
+
+private fun test157Ac3WindowTtlDistinctFromRetentionBounds() {
+    // The limiter TTL cannot be configured into the retention bounds at all.
+    requireThat(runCatching { IntakeRateLimit(window = Duration.ofHours(24)) }.isFailure) {
+        "an intake window at the payload retention bound was accepted"
+    }
+    requireThat(runCatching { IntakeRateLimit(window = Duration.ofDays(30)) }.isFailure) {
+        "an intake window at the metadata retention bound was accepted"
+    }
+
+    val clock = MutableClock()
+    val support = service(clock, IntakeRateLimit(maxAdmittedPerWindow = 1))
+    requireThat(support.intakeRateLimit.window < support.storagePolicy.payloadRetention)
+    val first = accepted(support.submit(request(support, "ttl-first")))
+    refused(support.submit(request(support, "ttl-over-rate")), SupportRefusal.RATE_LIMITED)
+
+    // Rolling only the limiter window restores the budget and moves nothing in
+    // the 24-hour payload or 30-day metadata bounds.
+    clock.now = window(1)
+    accepted(support.submit(request(support, "ttl-next-window")))
+    val snapshot = requireNotNull(support.snapshot(first.handle))
+    requireThat(snapshot.state == HandoffState.QUEUED) { "the limiter TTL moved a handoff state" }
+    requireThat(snapshot.payload != null) { "the limiter TTL purged a payload" }
+    requireThat(snapshot.expiresAt == NOW.plus(Duration.ofHours(24)))
+    requireThat(snapshot.purgeAt == NOW.plus(Duration.ofHours(48)))
+    requireThat(snapshot.metadataExpiresAt == NOW.plus(Duration.ofDays(30)))
+    requireThat(support.expireAndPurge().isEmpty()) { "a retention sweep fired at the limiter TTL" }
+    requireThat(support.metadataRecordCount() == 2)
+
+    // The converse holds too: a retention sweep is not a limiter reset.
+    val sweepSupport = service(intakeRateLimit = IntakeRateLimit(maxAdmittedPerWindow = 1))
+    accepted(sweepSupport.submit(request(sweepSupport, "sweep-ttl-first")))
+    requireThat(sweepSupport.expireAndPurge().isEmpty())
+    refused(sweepSupport.submit(request(sweepSupport, "sweep-ttl-second")), SupportRefusal.RATE_LIMITED)
+}
+
+private fun test157Ac4PreviewReachableAndRefusalRetryable() {
+    val clock = MutableClock()
+    val support = service(clock, IntakeRateLimit(maxAdmittedPerWindow = 1))
+    accepted(support.submit(request(support, "ac4-spends-the-budget")))
+
+    // The deliberate preview and its attachment authorization stay reachable and
+    // operable while the limit is active.
+    val retryFields = fields("Synthetic accessible retry report")
+    val retryAttachments = listOf(attachment("retry.txt", content = "synthetic retry attachment"))
+    val preview = support.preview(
+        retryFields,
+        retryAttachments,
+        retryFields.map { it.id }.toSet(),
+        retryAttachments.map { it.id }.toSet(),
+    )
+    requireThat(preview.notice == SyntheticSupportNotice()) { "the purpose notice became unreachable under the limit" }
+    requireThat(preview.renderedFields.map { it.id } == retryFields.map { it.id })
+    requireThat(preview.renderedAttachments.single().id == "retry.txt")
+    val retryRequest = SubmissionRequest(
+        requestId = "ac4-retryable-request",
+        profileId = EXPECTED_PROFILE_ID,
+        runId = RUN_ID,
+        preview = preview,
+        attachmentAuthorization = support.authorizeAttachments(preview),
+        fields = retryFields,
+        attachments = retryAttachments,
+    )
+
+    val refusal = support.submit(retryRequest)
+    refused(refusal, SupportRefusal.RATE_LIMITED)
+    requireThat((refusal as SubmissionResult.Refused).pipeline == EXPECTED_PIPELINE.take(1)) {
+        "the refusal was not decided at the intake gateway: ${refusal.pipeline}"
+    }
+
+    // The refused attempt claimed no request key, so the very same preview,
+    // authorization and request id complete once the window rolls.
+    clock.now = window(1)
+    val retried = accepted(support.submit(retryRequest))
+    requireThat(
+        handoffAccepted(support.handoff(retried.handle, EXPECTED_PROFILE_ID, RUN_ID))
+            .receipts.map { it.state } == listOf(HandoffState.HANDED_OFF, HandoffState.RECEIVED),
+    ) { "the retried submission did not complete the handoff" }
+
+    // Repeated over-rate attempts neither extend the window nor escalate into a
+    // longer lockout, so the retry path stays predictable.
+    val penaltyClock = MutableClock()
+    val penaltySupport = service(penaltyClock, IntakeRateLimit(maxAdmittedPerWindow = 1))
+    accepted(penaltySupport.submit(request(penaltySupport, "penalty-first")))
+    repeat(5) { index ->
+        penaltyClock.now = NOW.plusSeconds(10L * (index + 1))
+        refused(
+            penaltySupport.submit(request(penaltySupport, "penalty-retry-$index")),
+            SupportRefusal.RATE_LIMITED,
+        )
+    }
+    penaltyClock.now = window(1)
+    accepted(penaltySupport.submit(request(penaltySupport, "penalty-after-window")))
+}
+
+private fun test157Ac5HandoffBehaviorPreservedUnderActiveLimit() {
+    val clock = MutableClock()
+    val support = service(clock, IntakeRateLimit(maxAdmittedPerWindow = 2))
+    val sentinel = "unique ac5 report body sentinel"
+    val first = accepted(support.submit(request(support, "ac5-first", suppliedFields = fields(sentinel))))
+    requireThat(first.pipeline == EXPECTED_PIPELINE) {
+        "the abuse limit changed the accepted stage order: ${first.pipeline}"
+    }
+    requireThat(Base64.getUrlDecoder().decode(first.handle.value()).size == 16)
+
+    val receipts = handoffAccepted(support.handoff(first.handle, EXPECTED_PROFILE_ID, RUN_ID)).receipts
+    requireThat(receipts.map { it.state } == listOf(HandoffState.HANDED_OFF, HandoffState.RECEIVED))
+    requireThat(receipts.last() is ReceivedReceipt)
+    // One-time handle semantics survive with intake budget still available.
+    handoffRefused(support.handoff(first.handle, EXPECTED_PROFILE_ID, RUN_ID), SupportRefusal.REPLAY)
+
+    val audit = support.auditRecords()
+    requireThat(audit.map { it.fromState to it.toState } == listOf(
+        null to HandoffState.QUEUED,
+        HandoffState.QUEUED to HandoffState.HANDED_OFF,
+        HandoffState.HANDED_OFF to HandoffState.RECEIVED,
+    ))
+    requireThat(
+        audit.none { record ->
+            listOf(sentinel, "rate", "window", "reporter", "admitted")
+                .any { token -> token in record.toString().lowercase() }
+        },
+    ) { "the abuse limit leaked intake state into the payload-free audit" }
+
+    accepted(support.submit(request(support, "ac5-second")))
+    refused(support.submit(request(support, "ac5-over-rate")), SupportRefusal.RATE_LIMITED)
+
+    // The full seven-state lifecycle of the admitted records is untouched.
+    clock.now = NOW.plus(Duration.ofHours(24))
+    requireThat(support.expireAndPurge().map { it.state }.toSet() == setOf(HandoffState.EXPIRED))
+    clock.now = NOW.plus(Duration.ofHours(48))
+    requireThat(support.expireAndPurge().map { it.state }.toSet() == setOf(HandoffState.DELETED))
+    clock.now = NOW.plus(Duration.ofDays(30))
+    support.expireAndPurge()
+    requireThat(support.metadataRecordCount() == 0 && support.auditRecords().isEmpty())
+}
+
 private data class TestCase(
     val name: String,
     val acceptanceCriterion: String,
@@ -427,10 +736,48 @@ private val TESTS = listOf(
     TestCase("ac2-seven-states-received-semantics", "AC2", ::testAc2SevenStatesAndReceivedSemantics),
     TestCase("ac3-retention-purge", "AC3", ::testAc3RetentionAndPurge),
     TestCase("ac4-refusal-receipt-audit-no-route", "AC4", ::testAc4RefusalReceiptsAuditAndNoRoute),
+    TestCase(
+        "intake-rate-limited-refusal-and-trigger-precedence",
+        "157-AC1",
+        ::test157Ac1RateLimitedRefusalAndTriggerPrecedence,
+    ),
+    TestCase(
+        "intake-coarse-window-without-reporter-or-timestamp-state",
+        "157-AC2",
+        ::test157Ac2CoarseWindowWithoutReporterOrTimestampState,
+    ),
+    TestCase(
+        "intake-window-ttl-distinct-from-retention-bounds",
+        "157-AC3",
+        ::test157Ac3WindowTtlDistinctFromRetentionBounds,
+    ),
+    TestCase(
+        "intake-preview-reachable-and-refusal-retryable",
+        "157-AC4",
+        ::test157Ac4PreviewReachableAndRefusalRetryable,
+    ),
+    TestCase(
+        "handoff-behavior-preserved-under-active-limit",
+        "157-AC5",
+        ::test157Ac5HandoffBehaviorPreservedUnderActiveLimit,
+    ),
 )
 
 private fun testControlMatrixClosure() {
-    val required = setOf("AC1", "AC2", "AC3", "AC4")
+    // The BGOW-001.41 criteria keep their original labels; the BGOW-001.157
+    // criteria are labelled separately so neither task's obligations can be
+    // discharged by the other task's test.
+    val required = setOf(
+        "AC1",
+        "AC2",
+        "AC3",
+        "AC4",
+        "157-AC1",
+        "157-AC2",
+        "157-AC3",
+        "157-AC4",
+        "157-AC5",
+    )
     requireThat(TESTS.map { it.acceptanceCriterion }.toSet() == required)
     requireThat(TESTS.map { it.name }.toSet().size == TESTS.size)
 }
