@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.158
 title: Complete the pinned functional persona set and wallet-unit capacity model
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - claude-opus-5-high
 created_date: '2026-09-20 20:17'
-updated_date: '2026-09-21 12:37'
+updated_date: '2026-09-21 12:56'
 labels:
   - implementation
 milestone: m-0
@@ -81,3 +82,17 @@ Keep the exact declared-path drift test consistent with the two new capacity art
 
 Keep the capacity artifact and its schema under the already declared fixtures directory. Preserve existing PERSONA-ONBOARDING handles and scenario bindings, including the three historical representatives, while widening their schema domain to include the hundredth persona and modeling the separate synthetic_identifier required by AC3. Decouple Kotlin inventory assertions from the original three-entry fixture without weakening their independent canonical and phase/locale checks. Deterministic phase representatives preserve prior journey coverage without multiplying identical phase-shaped journeys by the fixture size. Read operations capacity targets from their current canonical prose and fail closed if the required target is absent, unparseable or ambiguous; causal checks alter canonical and artifact values separately in disposable copies outside the repository.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-158-attempt-1
+Verification commands: make verify; git diff --check
+Provider: Claude Opus 5, high effort, normal host authentication. Luna coordinates; root owns campaign state and acceptance. Follow the exact reviewed seven-AC task at this checkpoint and verify the preparation assessment before relying on it.
+Remaining delta: expand the three committed personas to the canonical 100 with a separate unique SYN synthetic_identifier, preserve stable handles/phase/environment semantics and actual JCS bytes; add the declarative capacity artifact/schema inside fixtures and independent live-canon oracle. Update only assigned ownership inventory and digest consumers. Preserve the existing three phase-shaped Kotlin journeys while independently validating the full inventory; do not expand equivalent journey executions to 100. No generator, seeded security provider, load driver, new service, achieved-load claim or canonical edit.
+Own human-readable artifact trace and one automated smoke must be reachable through declared verification and distinguish source-canon/artifact mismatches. Record actual evidence without claiming an unobserved human execution or performance qualification. Worker may use focused JS/Python/Kotlin checks and causal compiling mutation probes with passing controls; root alone runs the full official gates on the frozen candidate. Preserve all prior coverage and provide a property-to-test mapping for any consolidation.
+P4 planning PASS report host /tmp/bgow-recovery-20260921/REVIEW-p4-pass.md SHA-256 427f2d442babe1622accab2f858a8d9e82436bab039124f456e92c6cf21f7e5b. Previous planning finding F-01 concerned missed Kotlin fixture consumers; bounded triage is complete and the exact seam is now scoped. F-02 human trace/smoke is explicit. Non-blocking plan hygiene (Ownership-line placement and .136 AC5 punctuation) is accepted and deferred to a future authorized plan edit; it does not warrant another planning round.
+Use the existing clean isolated physical worktree on this new task branch after preserving prior branches/evidence; all Git/build via devcontainer paths and host provider normal authentication. Do not change Git registration metadata or main checkout. No token transfer. BGOW-001.82 remains Blocked pending owner canonical correction; its artifacts/pins and required future scope replan remain intact. Do not touch docs, baseline, automation, backlog, .gitmodules, upstream or any unassigned path.
+One non-merge candidate whose sole parent is this active checkpoint. Main remains at the checkpoint while candidate verification/review runs. Progress-check: Luna handles five minutes without meaningful progress; quiet alone is not failure. Attempt wall deadline: 2026-09-21T17:00:00Z. Luna renews the same manager claim before fifteen minutes remain and verifies success. Return a complete candidate/proof packet or actual blocker; no still-running wakeups.
+<!-- SECTION:NOTES:END -->
