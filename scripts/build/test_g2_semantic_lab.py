@@ -1518,5 +1518,296 @@ class G2ContainerWiringTests(unittest.TestCase):
                 self.assertNotIn("/workspace/packages", row)
 
 
+class G2CapacityAndPersonaTraceTests(unittest.TestCase):
+    """BGOW-001.158. The canon-versus-artifact trace and its refusals.
+
+    Two obligations meet here. The first is the automated smoke over this
+    task's own outputs: both artifacts validate against their schemas, the
+    committed persona digest re-derives, and every scenario manifest pins that
+    same value. The second is that the refusals are causal rather than
+    asserted, so each mismatch is driven out of process against the exported
+    oracle with a mutated copy held in memory, and the oracle has to produce a
+    finding for it. Nothing here writes into the repository.
+
+    The digest is re-derived with the repository's Python canonicalizer, not
+    with the lab's JavaScript one, so agreement is between two implementations
+    rather than one implementation with itself.
+    """
+
+    FIXTURES = f"{LAB}/fixtures"
+    PERSONAS_PATH = f"{FIXTURES}/onboarding-personas-v1.json"
+    CAPACITY_PATH = f"{FIXTURES}/onboarding-capacity-model-v1.json"
+    ORACLE_PATH = f"{LAB}/oracle/sweeps/load-bearing.mjs"
+    TRACE_MARKER = "CAPACITY AND PERSONA TRACE OK"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.personas = json.loads(
+            (REPOSITORY_ROOT / cls.PERSONAS_PATH).read_text(encoding="utf-8")
+        )
+        cls.capacity = json.loads(
+            (REPOSITORY_ROOT / cls.CAPACITY_PATH).read_text(encoding="utf-8")
+        )
+
+    def _drive_oracle(self, script: str) -> list:
+        """Run one expression against the exported oracle and return its findings."""
+        completed = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            cwd=REPOSITORY_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            0,
+            completed.returncode,
+            f"the oracle probe exited {completed.returncode}\n{completed.stderr[-2000:]}",
+        )
+        return json.loads(completed.stdout.strip().splitlines()[-1])
+
+    def _probe(self, mutation: str) -> list:
+        return self._drive_oracle(
+            "import { readFileSync } from 'node:fs';\n"
+            f"import {{ auditCapacityModel, readCanonicalCapacityTargets, "
+            f"CANONICAL_PROFILE_PATH, OPERATIONS_PROFILE_PATH }} "
+            f"from './{self.ORACLE_PATH}';\n"
+            "let profileText = readFileSync(CANONICAL_PROFILE_PATH, 'utf-8');\n"
+            "const operationsText = readFileSync(OPERATIONS_PROFILE_PATH, 'utf-8');\n"
+            f"let model = JSON.parse(readFileSync('{self.CAPACITY_PATH}', 'utf-8'));\n"
+            f"let personas = JSON.parse(readFileSync('{self.PERSONAS_PATH}', 'utf-8'));\n"
+            f"{mutation}\n"
+            "const canonical = readCanonicalCapacityTargets(profileText, operationsText);\n"
+            "console.log(JSON.stringify("
+            "auditCapacityModel({ canonical, model, personas })));\n"
+        )
+
+    def test_the_committed_artifacts_are_canonical_and_agree_with_every_pin(self) -> None:
+        for relative in (self.PERSONAS_PATH, self.CAPACITY_PATH):
+            with self.subTest(artifact=relative):
+                raw = (REPOSITORY_ROOT / relative).read_bytes()
+                self.assertEqual(
+                    foundation._jcs(json.loads(raw.decode("utf-8"))),
+                    raw,
+                    f"{relative} is not exact RFC 8785 JCS bytes",
+                )
+        digest = hashlib.sha256(foundation._jcs(self.personas)).hexdigest()
+        manifests = sorted(
+            (REPOSITORY_ROOT / LAB / "scenarios").glob("*.scenario.json")
+        )
+        self.assertGreater(len(manifests), 0, "no scenario manifest was found")
+        for manifest in manifests:
+            with self.subTest(manifest=manifest.name):
+                pinned = json.loads(manifest.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    digest,
+                    pinned["synthetic_environment"]["fixture_set_sha256"],
+                    f"{manifest.name} pins a persona digest Python does not re-derive",
+                )
+
+    def test_the_unmutated_oracle_reports_no_finding(self) -> None:
+        """The control. Without it neither a finding nor its absence proves anything."""
+        self.assertEqual([], self._probe(""))
+
+    def test_a_changed_canonical_capacity_value_is_refused(self) -> None:
+        self.assertNotEqual(
+            [],
+            self._probe(
+                "profileText = profileText.replace("
+                "/\\n  capacity_wallet_units: [0-9]+\\n/, "
+                "'\\n  capacity_wallet_units: 12345\\n');"
+            ),
+        )
+
+    def test_a_changed_canonical_persona_count_is_refused(self) -> None:
+        self.assertNotEqual(
+            [],
+            self._probe(
+                "profileText = profileText.replace("
+                "/\\n  personas: [0-9]+\\n/, '\\n  personas: 7\\n');"
+            ),
+        )
+
+    def test_a_changed_capacity_artifact_value_is_refused(self) -> None:
+        self.assertNotEqual(
+            [],
+            self._probe(
+                "model.targets.find((t) => t.target_id === 'PUBLIC_SERVICE_BURST').value += 1;"
+            ),
+        )
+
+    def test_an_artifact_that_re_points_its_canonical_source_is_refused(self) -> None:
+        self.assertNotEqual(
+            [],
+            self._probe(
+                "model.targets.find((t) => t.target_id === 'WALLET_UNIT_CAPACITY')"
+                ".canonical_source.path = 'docs/delivery/operations.md';"
+            ),
+        )
+
+    def test_a_broken_declared_identity_is_refused(self) -> None:
+        self.assertNotEqual(
+            [], self._probe("model.relationships[0].right_multiplier += 1;")
+        )
+
+    def test_a_dropped_non_claim_statement_is_refused(self) -> None:
+        self.assertNotEqual(
+            [],
+            self._probe(
+                "model.measurement_status = 'NO_LOAD_DRIVE_EXECUTED_NO_ACHIEVED_LOAD_CLAIMED_X';"
+            ),
+        )
+
+    def test_a_persona_set_that_differs_from_canon_is_refused(self) -> None:
+        self.assertNotEqual(
+            [], self._probe("personas.personas = personas.personas.slice(0, -1);")
+        )
+
+    def test_a_duplicated_synthetic_identifier_is_refused(self) -> None:
+        self.assertNotEqual(
+            [],
+            self._probe(
+                "personas.personas[1].synthetic_identifier = "
+                "personas.personas[0].synthetic_identifier;"
+            ),
+        )
+
+    def test_an_unreserved_synthetic_identifier_is_refused(self) -> None:
+        self.assertNotEqual(
+            [],
+            self._probe("personas.personas[0].synthetic_identifier = 'REAL-000001';"),
+        )
+
+    def test_the_runner_emits_the_human_inspectable_artifact_trace(self) -> None:
+        """The trace AC#7's human reads, and the reviewer repeats.
+
+        It is asserted as content rather than as a marker: a trace that printed
+        the marker and nothing a human could compare would satisfy a marker
+        check and discharge nothing.
+        """
+        completed = _run_lab(f"{LAB}/scenarios/run-scenarios.mjs")
+        self.assertEqual(
+            0,
+            completed.returncode,
+            f"the scenario runner exited {completed.returncode}\n{completed.stdout[-4000:]}",
+        )
+        stdout = completed.stdout
+        self.assertIn(self.TRACE_MARKER, stdout)
+        block = stdout.split("artifact trace (BGOW-001.158)")[-1].split(self.TRACE_MARKER)[0]
+        for label in (
+            "functional personas",
+            "wallet unit capacity",
+            "concurrent active sessions",
+            "public service burst",
+            "canonical sources read",
+            "declared identities re-derived",
+            "declared assumptions",
+            "claim class",
+            "measurement status",
+            "persona fixture digest",
+            "capacity model digest",
+            "changed canonical value refused",
+            "changed artifact value refused",
+            "changed persona count refused",
+        ):
+            with self.subTest(label=label):
+                self.assertIn(label, block, f"the artifact trace omits {label}")
+        for refusal in (
+            "changed canonical value refused : true",
+            "changed artifact value refused  : true",
+            "changed persona count refused   : true",
+        ):
+            with self.subTest(refusal=refusal):
+                self.assertIn(refusal, block)
+        self.assertIn(
+            "ISOLATED_TEST_TARGET_NOT_A_SERVICE_LEVEL_OBJECTIVE",
+            block,
+            "the trace does not carry the isolated-test-target statement",
+        )
+        self.assertIn(
+            "NO_LOAD_DRIVE_EXECUTED_NO_ACHIEVED_LOAD_CLAIMED",
+            block,
+            "the trace does not carry the no-achieved-load statement",
+        )
+        for row in re.findall(r"^ {2}\S.*: canon (\d+) \| model (\d+)", block, re.M):
+            self.assertEqual(row[0], row[1], f"the trace shows canon and model disagreeing: {row}")
+
+    def test_no_load_driver_reaches_the_capacity_model_path(self) -> None:
+        """AC#4's other half: nothing here can become a load drive.
+
+        Two separate arguments, because the executable and the data need
+        different ones. On the executable path a load driver would have to
+        schedule, time or spawn, so those tokens are forbidden outright. In the
+        data a measurement would have to be a MEMBER, and the schema closes
+        every object and enumerates every member it admits, so the argument is
+        that no such member is representable rather than that none is present
+        today. A prose token scan would have been neither: the statement AC#7
+        requires the model to carry is precisely a sentence about achieved load
+        not being claimed.
+        """
+        oracle = (REPOSITORY_ROOT / self.ORACLE_PATH).read_text(encoding="utf-8")
+        for token in (
+            "setInterval",
+            "setTimeout",
+            "performance.now",
+            "process.hrtime",
+            "Date.now",
+            "worker_threads",
+            "child_process",
+        ):
+            with self.subTest(token=token):
+                self.assertNotIn(
+                    token, oracle, f"{self.ORACLE_PATH} carries the load-driver token {token}"
+                )
+
+        schema = json.loads(
+            (
+                REPOSITORY_ROOT / f"{self.FIXTURES}/onboarding-capacity-model-v1.schema.json"
+            ).read_text(encoding="utf-8")
+        )
+
+        def declared(node: dict, into: set) -> None:
+            if node.get("type") == "object":
+                self.assertIs(
+                    node.get("additionalProperties"),
+                    False,
+                    "an object in the capacity schema is open",
+                )
+                into.update(node.get("properties", {}))
+            for child in node.get("properties", {}).values():
+                declared(child, into)
+            if "items" in node:
+                declared(node["items"], into)
+
+        admitted: set = set()
+        declared(schema, admitted)
+
+        def members(value, into: set) -> None:
+            if isinstance(value, dict):
+                into.update(value)
+                for child in value.values():
+                    members(child, into)
+            elif isinstance(value, list):
+                for child in value:
+                    members(child, into)
+
+        present: set = set()
+        members(self.capacity, present)
+        self.assertLessEqual(
+            present,
+            admitted,
+            "the capacity model carries a member its closed schema does not declare",
+        )
+        self.assertEqual(
+            "NO_LOAD_DRIVE_EXECUTED_NO_ACHIEVED_LOAD_CLAIMED",
+            self.capacity["measurement_status"],
+            "the capacity model stopped stating that no load drive was executed",
+        )
+        self.assertEqual(
+            "ISOLATED_TEST_TARGET_NOT_A_SERVICE_LEVEL_OBJECTIVE",
+            self.capacity["claim_class"],
+            "the capacity model stopped stating that its figures are isolated test targets",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

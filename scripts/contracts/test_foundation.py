@@ -3954,11 +3954,19 @@ class ExternallyOwnedPathTests(unittest.TestCase):
         # The evaluator, comparator, harness and sweep file sets are separate
         # directories because this gate's structural rule is that the evaluator
         # never sees an outcome member or a case identity.
-        g2_semantic_lab = {
-            # Non-security persona fixtures: committed bytes, no generator,
-            # no seed.
+        # BGOW-001.03 materialised the persona fixtures; BGOW-001.158 completed
+        # them to the canonical functional cardinality and added the
+        # declarative wallet-unit capacity model beside them, on the same
+        # committed-bytes terms and with no load driver anywhere on this path.
+        # They are a separate set from the lab below because their owner is
+        # different, and this gate asserts the owner of every claim exactly.
+        g2_onboarding_fixtures = {
+            "packages/testkit/onboarding/fixtures/onboarding-capacity-model-v1.json",
+            "packages/testkit/onboarding/fixtures/onboarding-capacity-model-v1.schema.json",
             "packages/testkit/onboarding/fixtures/onboarding-personas-v1.json",
             "packages/testkit/onboarding/fixtures/onboarding-personas-v1.schema.json",
+        }
+        g2_semantic_lab = {
             "packages/testkit/onboarding/oracle/comparator/comparator.mjs",
             # Which lane a run is happening on, derived from the module's own
             # on-disk location and that location's writability. It replaces two
@@ -4063,6 +4071,7 @@ class ExternallyOwnedPathTests(unittest.TestCase):
         }
         self.assertEqual(
             b10_component_manifests
+            | g2_onboarding_fixtures
             | g2_semantic_lab
             | run2_conformance_suite
             | run2_workspace_registration
@@ -4087,6 +4096,12 @@ class ExternallyOwnedPathTests(unittest.TestCase):
                 self.assertIn(name, ("COMPONENT.yaml", "compose.yaml"))
                 self.assertEqual(
                     "BGOW-001.02",
+                    foundation.DECLARED_COMPONENT_ROOT_OWNERSHIP[relative],
+                )
+        for relative in g2_onboarding_fixtures:
+            with self.subTest(relative=relative):
+                self.assertEqual(
+                    "BGOW-001.158",
                     foundation.DECLARED_COMPONENT_ROOT_OWNERSHIP[relative],
                 )
         for relative in g2_semantic_lab:

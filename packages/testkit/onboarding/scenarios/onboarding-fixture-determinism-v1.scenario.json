@@ -66,7 +66,7 @@
   },
   "synthetic_environment": {
     "fixture_set_path": "packages/testkit/onboarding/fixtures/onboarding-personas-v1.json",
-    "fixture_set_sha256": "bee40f97935e54a712cdf737c2f417a981ea55472e8e41a9c6d46fb36ec930c9",
+    "fixture_set_sha256": "b3130619222a5b9687844cc2abd6343603b45d3049184cfdaeced16b2257ff03",
     "synthetic_namespace": "bgow-synthetic.test",
     "provider_identifiers": [
       "authentic-source.bgow-synthetic.test",

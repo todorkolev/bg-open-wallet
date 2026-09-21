@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bgow.invalid/testkit/onboarding/fixtures/onboarding-capacity-model-v1.schema.json",
+  "title": "Onboarding wallet-unit capacity model, version 1",
+  "description": "A declarative capacity model for the isolated synthetic onboarding environment. These are committed bytes: no generator, no seed and no load driver produce them, and nothing in this repository executes them against a service. Every target names the canonical source it restates, so the document cannot be read as an independent figure; an oracle reads that source separately and refuses a divergence rather than carrying a copied constant. Every relationship is an exact integer identity between two targets, so a figure that is edited in isolation breaks either its canonical comparison or an identity. No member can express an observed rate: the vocabulary has no measurement, sample, percentile or duration, and measurement_status is a closed constant that states the absence. Objects are closed: this lab's schema subset rejects any member a schema does not declare, and additionalProperties is stated as well so the document is a correct JSON Schema outside it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "model_id",
+    "profile_id",
+    "reproducibility",
+    "claim_class",
+    "claim_statement",
+    "measurement_status",
+    "targets",
+    "relationships",
+    "assumptions"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "model_id": { "type": "string", "const": "onboarding-capacity-model-v1" },
+    "profile_id": { "type": "string", "const": "onboarding-synthetic-v1" },
+    "reproducibility": {
+      "type": "string",
+      "const": "COMMITTED_BYTES_NO_GENERATOR_NO_SEED"
+    },
+    "claim_class": {
+      "type": "string",
+      "const": "ISOLATED_TEST_TARGET_NOT_A_SERVICE_LEVEL_OBJECTIVE"
+    },
+    "claim_statement": { "type": "string", "minLength": 80 },
+    "measurement_status": {
+      "type": "string",
+      "const": "NO_LOAD_DRIVE_EXECUTED_NO_ACHIEVED_LOAD_CLAIMED"
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target_id", "value", "unit", "canonical_source"],
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "enum": [
+              "FUNCTIONAL_PERSONAS",
+              "WALLET_UNIT_CAPACITY",
+              "CONCURRENT_ACTIVE_SESSIONS",
+              "PUBLIC_SERVICE_BURST"
+            ]
+          },
+          "value": { "type": "integer", "minimum": 1 },
+          "unit": {
+            "type": "string",
+            "enum": ["PERSONAS", "WALLET_UNITS", "SESSIONS", "REQUESTS_PER_SECOND"]
+          },
+          "canonical_source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source_kind", "path", "locator"],
+            "properties": {
+              "source_kind": {
+                "type": "string",
+                "enum": [
+                  "MACHINE_PROFILE_SCALAR",
+                  "OPERATIONS_CAPACITY_PROFILE_ITEM"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "enum": [
+                  "baseline/test-profiles/onboarding-synthetic-v1.yaml",
+                  "docs/delivery/operations.md"
+                ]
+              },
+              "locator": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "relationships": {
+      "type": "array",
+      "minItems": 3,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "relationship_id",
+          "statement",
+          "left_target_id",
+          "left_multiplier",
+          "right_target_id",
+          "right_multiplier"
+        ],
+        "properties": {
+          "relationship_id": { "type": "string", "pattern": "^[A-Z][A-Z_]+[A-Z]$" },
+          "statement": { "type": "string", "minLength": 20 },
+          "left_target_id": {
+            "type": "string",
+            "enum": [
+              "FUNCTIONAL_PERSONAS",
+              "WALLET_UNIT_CAPACITY",
+              "CONCURRENT_ACTIVE_SESSIONS",
+              "PUBLIC_SERVICE_BURST"
+            ]
+          },
+          "left_multiplier": { "type": "integer", "minimum": 1 },
+          "right_target_id": {
+            "type": "string",
+            "enum": [
+              "FUNCTIONAL_PERSONAS",
+              "WALLET_UNIT_CAPACITY",
+              "CONCURRENT_ACTIVE_SESSIONS",
+              "PUBLIC_SERVICE_BURST"
+            ]
+          },
+          "right_multiplier": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "minItems": 5,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["assumption_id", "statement"],
+        "properties": {
+          "assumption_id": { "type": "string", "pattern": "^[A-Z][A-Z_]+[A-Z]$" },
+          "statement": { "type": "string", "minLength": 40 }
+        }
+      }
+    }
+  }
+}

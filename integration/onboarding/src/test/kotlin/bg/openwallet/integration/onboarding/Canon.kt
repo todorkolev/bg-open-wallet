@@ -58,11 +58,36 @@ internal object Canon {
     val disabledBoundaries = setOf(
         "ADP-MATCH", "REAL_AUTHENTIC_SOURCE_PROVIDER", "REAL_IDENTITY_PROOFING_PROVIDER", "SVC-CATALOG", "WUS",
     )
-    val personaIds = setOf("PERSONA-ONBOARDING-01", "PERSONA-ONBOARDING-02", "PERSONA-ONBOARDING-03")
-    val personaLocales = mapOf(
+    // The functional persona set is canon-derived, so its cardinality is read
+    // from the machine profile at assertion time rather than restated here. A
+    // second copy of the number in this object would make the canonical read
+    // inert: the fixture and the literal would drift together and agree.
+    val canonicalPersonaCount: Int by lazy { readCanonicalPersonaCount(profile) }
+
+    // What DOES stay an independent literal is the part scenarios and journeys
+    // bind to: the three historical representatives BGOW-001.03 materialised,
+    // the locale domain, and the supported initial-phase combinations. Those
+    // are contracts of this suite, not counts of a fixture.
+    val anchoredPersonaLocales = mapOf(
         "PERSONA-ONBOARDING-01" to "bg-BG",
         "PERSONA-ONBOARDING-02" to "bg-BG",
         "PERSONA-ONBOARDING-03" to "en-GB",
+    )
+    val personaLocaleDomain = setOf("bg-BG", "en-GB")
+    const val syntheticIdentifierPrefix = "SYN-"
+    val supportedPhaseCombinations: Set<List<String>> = setOf(
+        listOf(
+            "UNIT_UNREGISTERED", "ACCOUNT_ABSENT", "RECOVERY_UNCONFIGURED",
+            "PROOFING_NOT_STARTED", "ISSUANCE_NOT_STARTED", "ACTIVATION_NOT_STARTED",
+        ),
+        listOf(
+            "UNIT_REGISTERED", "ACCOUNT_PRESENT", "RECOVERY_CONFIGURED",
+            "PROOFING_NOT_STARTED", "ISSUANCE_NOT_STARTED", "ACTIVATION_NOT_STARTED",
+        ),
+        listOf(
+            "UNIT_REGISTERED", "ACCOUNT_PRESENT", "RECOVERY_CONFIGURED",
+            "PROOFING_VERIFIED", "ISSUANCE_AUTHORIZED", "ACTIVATION_NOT_STARTED",
+        ),
     )
     val orderedConfigurations = listOf("PID_MDOC", "PID_SD_JWT_VC")
     val activationKinds = setOf("INITIAL", "ORDINARY_REISSUANCE", "LOST_UNIT_REPLACEMENT")
@@ -153,6 +178,19 @@ internal object Canon {
         "newTransactionId", "nonce", "nonceEndpoint", "oauthEndpoint", "par", "poaGrantEndpoint", "poaReleaseDelay",
         "purgeAtTeardown", "refreshPoa", "rejectCredentialRequest", "runId", "storeView", "token", "view",
     )
+}
+
+/**
+ * Read the canonical functional persona count from the machine profile. Fail
+ * closed: an absent, repeated or non-integer statement is an error here rather
+ * than a default, because a defaulted count would be indistinguishable from a
+ * correct one at exactly the assertion this feeds.
+ */
+private fun readCanonicalPersonaCount(path: Path): Int {
+    val matches = Regex("(?m)^ {2}personas: ([0-9]+)$").findAll(Files.readString(path))
+        .map { it.groupValues[1] }.toList()
+    check(matches.size == 1) { "canonical functional persona count is missing or ambiguous" }
+    return matches.single().toInt()
 }
 
 internal data class ProfileWire(

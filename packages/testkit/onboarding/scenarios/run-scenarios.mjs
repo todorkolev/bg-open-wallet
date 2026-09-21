@@ -32,6 +32,12 @@ import {
 import { LAB_ROUTE_HANDLERS } from '../oracle/routes/handlers.mjs';
 import { CONTRACT_ROUTE, buildRouteRegistry, loadRouteInputs } from '../oracle/routes/registry.mjs';
 import {
+  CANONICAL_PROFILE_PATH,
+  OPERATIONS_PROFILE_PATH,
+  auditCapacityModel,
+  readCanonicalCapacityTargets,
+} from '../oracle/sweeps/load-bearing.mjs';
+import {
   SimulatorError,
   createClock,
   createSecurityMaterialMinter,
@@ -50,6 +56,9 @@ const ORACLE_DIR = 'packages/testkit/onboarding/oracle';
 const MANIFEST_SCHEMA_PATH = `${SCENARIOS_DIR}/scenario-manifest-v1.schema.json`;
 const PERSONAS_PATH = 'packages/testkit/onboarding/fixtures/onboarding-personas-v1.json';
 const PERSONAS_SCHEMA_PATH = 'packages/testkit/onboarding/fixtures/onboarding-personas-v1.schema.json';
+const CAPACITY_PATH = 'packages/testkit/onboarding/fixtures/onboarding-capacity-model-v1.json';
+const CAPACITY_SCHEMA_PATH =
+  'packages/testkit/onboarding/fixtures/onboarding-capacity-model-v1.schema.json';
 const POLICY_PATH = 'packages/policy-model/onboarding/v1/policy.json';
 
 const ROLE_FACTORIES = Object.freeze({
@@ -146,6 +155,95 @@ try {
 } catch (error) {
   need(false, `the persona fixtures do not satisfy their schema: ${error.message}`);
 }
+
+// BGOW-001.158. The capacity model is committed bytes on the same terms, and
+// both artifacts are then held against canon by an oracle that reads canon for
+// itself. The trace below is the human-inspectable form of exactly that
+// comparison: canon on the left, artifact on the right, nothing restated from
+// the artifact's own assertions about itself.
+const capacityModel = readJson(CAPACITY_PATH);
+const capacitySchema = readJson(CAPACITY_SCHEMA_PATH);
+try {
+  validateInstance(capacityModel, capacitySchema);
+  console.log('  capacity model valid           : true');
+} catch (error) {
+  need(false, `the capacity model does not satisfy its schema: ${error.message}`);
+}
+
+const canonicalProfileText = readText(CANONICAL_PROFILE_PATH);
+const operationsProfileText = readText(OPERATIONS_PROFILE_PATH);
+const canonicalCapacity = readCanonicalCapacityTargets(canonicalProfileText, operationsProfileText);
+const capacityFindings = auditCapacityModel({
+  canonical: canonicalCapacity, model: capacityModel, personas,
+});
+need(
+  capacityFindings.length === 0,
+  `the committed artifacts diverge from canon: ${capacityFindings.join('; ')}`,
+);
+
+// Three refusals, each driven from a copy held in memory. The canonical figure
+// is never written back and neither artifact is touched; what is exercised is
+// that the oracle decides from what it read rather than from what the artifact
+// claims. The mutated value is derived from the value just read, so this
+// control carries no second copy of a canonical constant either.
+function refusesMutation(label, mutation) {
+  const findings = mutation();
+  need(findings.length > 0, `${label} was not refused`);
+  return findings.length > 0;
+}
+
+const canonicalUnits = canonicalCapacity.targets.WALLET_UNIT_CAPACITY.value;
+const mutatedProfileText = canonicalProfileText.replace(
+  `\n  capacity_wallet_units: ${canonicalUnits}\n`,
+  `\n  capacity_wallet_units: ${canonicalUnits + 1}\n`,
+);
+need(
+  mutatedProfileText !== canonicalProfileText,
+  'the canonical mutation control did not alter the machine profile',
+);
+const canonicalRefused = refusesMutation('a changed canonical capacity value', () =>
+  auditCapacityModel({
+    canonical: readCanonicalCapacityTargets(mutatedProfileText, operationsProfileText),
+    model: capacityModel,
+    personas,
+  }));
+
+const mutatedModel = JSON.parse(JSON.stringify(capacityModel));
+const mutatedTarget = mutatedModel.targets.find(
+  (target) => target.target_id === 'CONCURRENT_ACTIVE_SESSIONS',
+);
+need(mutatedTarget !== undefined, 'the artifact mutation control found no target to alter');
+mutatedTarget.value += 1;
+const artifactRefused = refusesMutation('a changed capacity artifact value', () =>
+  auditCapacityModel({ canonical: canonicalCapacity, model: mutatedModel, personas }));
+
+const personaCountRefused = refusesMutation('a persona count that differs from canon', () =>
+  auditCapacityModel({
+    canonical: canonicalCapacity,
+    model: capacityModel,
+    personas: { ...personas, personas: personas.personas.slice(0, -1) },
+  }));
+
+const personaDigest = canonicalDigest(personas);
+const capacityDigest = canonicalDigest(capacityModel);
+const canonicalTarget = (id) => canonicalCapacity.targets[id].value;
+const modelTarget = (id) => capacityModel.targets.find((target) => target.target_id === id).value;
+console.log('\nartifact trace (BGOW-001.158): canon read independently, then the committed artifact');
+console.log(`  functional personas            : canon ${canonicalTarget('FUNCTIONAL_PERSONAS')} | model ${modelTarget('FUNCTIONAL_PERSONAS')} | committed rows ${personas.personas.length}`);
+console.log(`  wallet unit capacity           : canon ${canonicalTarget('WALLET_UNIT_CAPACITY')} | model ${modelTarget('WALLET_UNIT_CAPACITY')}`);
+console.log(`  concurrent active sessions     : canon ${canonicalTarget('CONCURRENT_ACTIVE_SESSIONS')} | model ${modelTarget('CONCURRENT_ACTIVE_SESSIONS')}`);
+console.log(`  public service burst (req/s)   : canon ${canonicalTarget('PUBLIC_SERVICE_BURST')} | model ${modelTarget('PUBLIC_SERVICE_BURST')}`);
+console.log(`  canonical sources read          : ${CANONICAL_PROFILE_PATH}, ${OPERATIONS_PROFILE_PATH}`);
+console.log(`  declared identities re-derived  : ${capacityModel.relationships.length}`);
+console.log(`  declared assumptions            : ${capacityModel.assumptions.length}`);
+console.log(`  claim class                     : ${capacityModel.claim_class}`);
+console.log(`  measurement status              : ${capacityModel.measurement_status}`);
+console.log(`  persona fixture digest          : ${personaDigest}`);
+console.log(`  capacity model digest           : ${capacityDigest}`);
+console.log(`  changed canonical value refused : ${canonicalRefused}`);
+console.log(`  changed artifact value refused  : ${artifactRefused}`);
+console.log(`  changed persona count refused   : ${personaCountRefused}`);
+console.log('CAPACITY AND PERSONA TRACE OK');
 
 const scenarioFiles = readdirSync(path.join(ROOT, SCENARIOS_DIR))
   .filter((name) => name.endsWith('.scenario.json'))

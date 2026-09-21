@@ -284,6 +284,7 @@ private data class CampaignFlow(val fixture: PidFixture, val initial: Flow, val 
 private data class PersonaClient(
     val id: String,
     val locale: String,
+    val syntheticIdentifier: String,
     val walletUnitPhase: String,
     val accountPhase: String,
     val recoveryPhase: String,
@@ -291,13 +292,17 @@ private data class PersonaClient(
     val issuancePhase: String,
     val activationPhase: String,
     val independentRecoveryMethods: Int,
-)
+) {
+    val phaseKey: List<String>
+        get() = listOf(walletUnitPhase, accountPhase, recoveryPhase, proofingPhase, issuancePhase, activationPhase)
+}
 
 private fun committedPersonaClients(): List<PersonaClient> {
     val rows = JSON.readTree(Files.readAllBytes(Canon.personas))["personas"]
     return (0 until rows.size()).map { index -> rows[index] }.map { row ->
         PersonaClient(
-            row["persona_id"].asString(), row["locale"].asString(), row["initial_wallet_unit_phase"].asString(),
+            row["persona_id"].asString(), row["locale"].asString(), row["synthetic_identifier"].asString(),
+            row["initial_wallet_unit_phase"].asString(),
             row["initial_account_phase"].asString(), row["initial_recovery_phase"].asString(),
             row["initial_proofing_phase"].asString(), row["initial_issuance_phase"].asString(),
             row["initial_activation_phase"].asString(), row["independent_recovery_methods"].asInt(),
@@ -305,12 +310,58 @@ private fun committedPersonaClients(): List<PersonaClient> {
     }
 }
 
+private fun personaOrdinal(id: String): Int = id.substringAfterLast('-').toInt()
+
+/**
+ * Properties of the WHOLE committed inventory, independent of which personas a
+ * journey drives. This is what replaced the three-entry literal comparison: the
+ * count now comes from canon rather than from a second copy in this suite, and
+ * uniqueness, the reserved identifier namespace, locale binding and
+ * phase-combination closure are checked across every row rather than over the
+ * three the journeys happen to use.
+ */
+private fun personaInventoryProperties(clients: List<PersonaClient>) {
+    checkThat(clients.size == Canon.canonicalPersonaCount,
+        "committed persona count ${clients.size} differs from the canonical ${Canon.canonicalPersonaCount}")
+    checkThat(clients.map { it.id }.toSet().size == clients.size, "persona fixture handles are not unique")
+    checkThat(clients.map { it.syntheticIdentifier }.toSet().size == clients.size,
+        "persona synthetic identifiers are not unique")
+    checkThat(clients.all { it.syntheticIdentifier.startsWith(Canon.syntheticIdentifierPrefix) },
+        "a persona synthetic identifier is outside the reserved ${Canon.syntheticIdentifierPrefix} namespace")
+    checkThat(clients.map { it.syntheticIdentifier }.toSet().intersect(clients.map { it.id }.toSet()).isEmpty(),
+        "a persona synthetic identifier is also a fixture handle")
+    checkThat(clients.map { it.locale }.toSet() == Canon.personaLocaleDomain,
+        "persona locale binding left the canonical domain: ${clients.map { it.locale }.toSet()}")
+    checkThat(clients.filter { it.id in Canon.anchoredPersonaLocales.keys }
+        .associate { it.id to it.locale } == Canon.anchoredPersonaLocales,
+        "an anchored persona handle changed its locale")
+    checkThat(clients.map { it.phaseKey }.toSet() == Canon.supportedPhaseCombinations,
+        "committed phase-combination closure is not the supported set: ${clients.map { it.phaseKey }.toSet()}")
+    checkThat(clients.all { it.independentRecoveryMethods >= 1 }, "a persona lacks independent recovery")
+}
+
+/**
+ * One deterministic representative per distinct supported initial-phase
+ * combination: the lowest-ordinal persona of each group. Driving every
+ * equivalent persona would multiply identical phase-shaped journeys by the
+ * fixture size without adding a distinguishable observation; the inventory
+ * properties above are what cover the rest of the set.
+ */
+private fun deterministicRepresentatives(clients: List<PersonaClient>): List<PersonaClient> =
+    clients.groupBy { it.phaseKey }
+        .map { (_, group) -> group.minBy { personaOrdinal(it.id) } }
+        .sortedBy { personaOrdinal(it.id) }
+
 private fun driveCommittedPersonas(): Map<String, String> {
     val clients = committedPersonaClients()
-    checkThat(clients.map { it.id }.toSet() == Canon.personaIds &&
-        clients.associate { it.id to it.locale } == Canon.personaLocales,
-        "portable persona inventory differs from independent literals")
+    personaInventoryProperties(clients)
+    val representatives = deterministicRepresentatives(clients)
+    checkThat(representatives.map { it.id } == Canon.anchoredPersonaLocales.keys.toList(),
+        "the deterministic representatives are not the three historical personas: ${representatives.map { it.id }}")
+    return representatives.associate { client -> client.id to driveRepresentative(client) }
+}
 
+private fun driveRepresentative(client: PersonaClient): String {
     fun activateWallet(client: PersonaClient, fixture: WalletFixture, assertInitiallyUnregistered: Boolean): WalletActivation {
         val start = fixture.currentService.startBootstrap(bg.openwallet.walletprovider.StartBootstrapCommand())
         if (assertInitiallyUnregistered) {
@@ -321,107 +372,105 @@ private fun driveCommittedPersonas(): Map<String, String> {
         return WalletActivation(start, command, fixture.currentService.activate(command), popKey)
     }
 
-    return clients.associate { client ->
-        checkThat(client.activationPhase == "ACTIVATION_NOT_STARTED", "persona did not enter at activation gate")
-        checkThat(client.walletUnitPhase in setOf("UNIT_UNREGISTERED", "UNIT_REGISTERED") &&
-            client.accountPhase in setOf("ACCOUNT_ABSENT", "ACCOUNT_PRESENT") &&
-            client.recoveryPhase in setOf("RECOVERY_UNCONFIGURED", "RECOVERY_CONFIGURED"),
-            "persona wallet/account/recovery phase gate is unknown")
-        checkThat(client.proofingPhase in setOf("PROOFING_NOT_STARTED", "PROOFING_VERIFIED") &&
-            client.issuancePhase in setOf("ISSUANCE_NOT_STARTED", "ISSUANCE_AUTHORIZED"),
-            "persona proofing/issuance phase gate is unknown")
-        checkThat(client.independentRecoveryMethods >= 1, "persona lacks independent recovery")
-        val fixture = PidFixture()
-        val wallet = fixture.walletRootFixture
-        val redirectUri = if (client.accountPhase == "ACCOUNT_PRESENT" && client.proofingPhase == "PROOFING_NOT_STARTED") {
-            Canon.profileWire.iosRedirectUri
-        } else {
-            Canon.profileWire.androidRedirectUri
-        }
-        val phaseKey = listOf(
-            client.walletUnitPhase, client.accountPhase, client.recoveryPhase,
-            client.proofingPhase, client.issuancePhase, client.activationPhase,
-        )
-
-        fun assertReachedOperational(activation: WalletActivation) {
-            val unit = wallet.repository.findUnit(activation.result.unitHandle)
-            checkThat(unit?.state == UnitState.OPERATIONAL,
-                "persona ${client.id} declared a registered unit but did not reach OPERATIONAL")
-            val committed = checkNotNull(unit)
-            checkThat(committed.accountHandle == activation.result.accountHandle && committed.accountHandle.isNotBlank(),
-                "persona ${client.id} did not reach ACCOUNT_PRESENT")
-            checkThat(committed.webAuthn.publicKey != committed.deviceKeys[WalletProviderService.WIA_POP_HANDLE]?.publicKey &&
-                committed.deviceKeys.containsKey(WalletProviderService.WIA_POP_HANDLE),
-                "persona ${client.id} did not reach RECOVERY_CONFIGURED with independent WebAuthn and WIA PoP")
-        }
-
-        val reached = when (phaseKey) {
-            listOf("UNIT_UNREGISTERED", "ACCOUNT_ABSENT", "RECOVERY_UNCONFIGURED", "PROOFING_NOT_STARTED",
-                "ISSUANCE_NOT_STARTED", "ACTIVATION_NOT_STARTED") -> {
-                val activation = activateWallet(client, wallet, assertInitiallyUnregistered = true)
-                assertReachedOperational(activation)
-                val pending = fixture.par("persona-${client.id.lowercase()}", wallet, activation, redirectUri = redirectUri)
-                checkThat(fixture.store().load(pending.issuanceId)?.state == PairState.PROOFING_PENDING,
-                    "persona ${client.id} did not reach PROOFING_PENDING after PAR")
-                val authorizationCode = fixture.authorize(pending)
-                checkThat(fixture.store().load(pending.issuanceId)?.state == PairState.SOURCE_PENDING,
-                    "persona ${client.id} did not reach SOURCE_PENDING after proofing")
-                val flow = fixture.token(pending, authorizationCode)
-                checkThat(fixture.store().load(flow.issuanceId)?.state == PairState.READY_TO_ISSUE && flow.accessToken.isNotBlank(),
-                    "persona ${client.id} did not reach READY_TO_ISSUE with an access token")
-                fixture.finishPair(fixture.issueMdoc(flow))
-                checkThat(fixture.service.view(flow.issuanceId).state != PairState.ACTIVE && !fixture.service.view(flow.issuanceId).usable,
-                    "persona ${client.id} bypassed ACTIVATION_NOT_STARTED")
-                val localizedReview = client.locale to fixture.review(flow)
-                checkThat(localizedReview.first == client.locale, "persona locale was not carried into review")
-                fixture.activate(flow, localizedReview.second, "persona-activate-${client.id}")
-                checkThat(fixture.service.view(flow.issuanceId).usable,
-                    "persona ${client.id} did not activate its PID pair")
-                PairState.ACTIVE.name
-            }
-            listOf("UNIT_REGISTERED", "ACCOUNT_PRESENT", "RECOVERY_CONFIGURED", "PROOFING_NOT_STARTED",
-                "ISSUANCE_NOT_STARTED", "ACTIVATION_NOT_STARTED") -> {
-                val activation = if (client.walletUnitPhase == "UNIT_REGISTERED") {
-                    activateWallet(client, wallet, assertInitiallyUnregistered = false)
-                } else null
-                checkThat(activation != null, "persona ${client.id} skipped its UNIT_REGISTERED prerequisite")
-                val registeredActivation = checkNotNull(activation)
-                assertReachedOperational(registeredActivation)
-                val pending = fixture.par("persona-${client.id.lowercase()}", wallet, registeredActivation, redirectUri = redirectUri)
-                checkThat(fixture.store().load(pending.issuanceId)?.state == PairState.PROOFING_PENDING,
-                    "persona ${client.id} did not stop at PROOFING_PENDING")
-                checkThat(fixture.service.metrics().token == 0 && fixture.sourceLookups == 0,
-                    "persona ${client.id} drove authorize/token beyond PROOFING_NOT_STARTED")
-                PairState.PROOFING_PENDING.name
-            }
-            listOf("UNIT_REGISTERED", "ACCOUNT_PRESENT", "RECOVERY_CONFIGURED", "PROOFING_VERIFIED",
-                "ISSUANCE_AUTHORIZED", "ACTIVATION_NOT_STARTED") -> {
-                val activation = activateWallet(client, wallet, assertInitiallyUnregistered = false)
-                assertReachedOperational(activation)
-                val pending = fixture.par("persona-${client.id.lowercase()}", wallet, activation, redirectUri = redirectUri)
-                val authorizationCode = if (client.proofingPhase == "PROOFING_VERIFIED") fixture.authorize(pending) else null
-                checkThat(authorizationCode != null && fixture.store().load(pending.issuanceId)?.state == PairState.SOURCE_PENDING,
-                    "persona ${client.id} did not reach SOURCE_PENDING for PROOFING_VERIFIED")
-                val verifiedCode = checkNotNull(authorizationCode)
-                val flow = if (client.issuancePhase == "ISSUANCE_AUTHORIZED") fixture.token(pending, verifiedCode) else null
-                checkThat(flow != null && fixture.store().load(pending.issuanceId)?.state == PairState.READY_TO_ISSUE &&
-                    flow.accessToken.isNotBlank(),
-                    "persona ${client.id} did not reach READY_TO_ISSUE with an access token")
-                val authorizedFlow = checkNotNull(flow)
-                fixture.finishPair(fixture.issueMdoc(authorizedFlow))
-                checkThat(fixture.service.view(authorizedFlow.issuanceId).state != PairState.ACTIVE && !fixture.service.view(authorizedFlow.issuanceId).usable,
-                    "persona ${client.id} bypassed ACTIVATION_NOT_STARTED")
-                val localizedReview = client.locale to fixture.review(authorizedFlow)
-                checkThat(localizedReview.first == client.locale, "persona locale was not carried into review")
-                fixture.activate(authorizedFlow, localizedReview.second, "persona-activate-${client.id}")
-                checkThat(fixture.service.view(authorizedFlow.issuanceId).usable,
-                    "persona ${client.id} did not activate its PID pair")
-                PairState.ACTIVE.name
-            }
-            else -> throw AssertionError("persona ${client.id} declared an unsupported initial phase combination: $phaseKey")
-        }
-        client.id to reached
+    checkThat(client.activationPhase == "ACTIVATION_NOT_STARTED", "persona did not enter at activation gate")
+    checkThat(client.walletUnitPhase in setOf("UNIT_UNREGISTERED", "UNIT_REGISTERED") &&
+        client.accountPhase in setOf("ACCOUNT_ABSENT", "ACCOUNT_PRESENT") &&
+        client.recoveryPhase in setOf("RECOVERY_UNCONFIGURED", "RECOVERY_CONFIGURED"),
+        "persona wallet/account/recovery phase gate is unknown")
+    checkThat(client.proofingPhase in setOf("PROOFING_NOT_STARTED", "PROOFING_VERIFIED") &&
+        client.issuancePhase in setOf("ISSUANCE_NOT_STARTED", "ISSUANCE_AUTHORIZED"),
+        "persona proofing/issuance phase gate is unknown")
+    checkThat(client.independentRecoveryMethods >= 1, "persona lacks independent recovery")
+    val fixture = PidFixture()
+    val wallet = fixture.walletRootFixture
+    val redirectUri = if (client.accountPhase == "ACCOUNT_PRESENT" && client.proofingPhase == "PROOFING_NOT_STARTED") {
+        Canon.profileWire.iosRedirectUri
+    } else {
+        Canon.profileWire.androidRedirectUri
     }
+    val phaseKey = listOf(
+        client.walletUnitPhase, client.accountPhase, client.recoveryPhase,
+        client.proofingPhase, client.issuancePhase, client.activationPhase,
+    )
+
+    fun assertReachedOperational(activation: WalletActivation) {
+        val unit = wallet.repository.findUnit(activation.result.unitHandle)
+        checkThat(unit?.state == UnitState.OPERATIONAL,
+            "persona ${client.id} declared a registered unit but did not reach OPERATIONAL")
+        val committed = checkNotNull(unit)
+        checkThat(committed.accountHandle == activation.result.accountHandle && committed.accountHandle.isNotBlank(),
+            "persona ${client.id} did not reach ACCOUNT_PRESENT")
+        checkThat(committed.webAuthn.publicKey != committed.deviceKeys[WalletProviderService.WIA_POP_HANDLE]?.publicKey &&
+            committed.deviceKeys.containsKey(WalletProviderService.WIA_POP_HANDLE),
+            "persona ${client.id} did not reach RECOVERY_CONFIGURED with independent WebAuthn and WIA PoP")
+    }
+
+    val reached = when (phaseKey) {
+        listOf("UNIT_UNREGISTERED", "ACCOUNT_ABSENT", "RECOVERY_UNCONFIGURED", "PROOFING_NOT_STARTED",
+            "ISSUANCE_NOT_STARTED", "ACTIVATION_NOT_STARTED") -> {
+            val activation = activateWallet(client, wallet, assertInitiallyUnregistered = true)
+            assertReachedOperational(activation)
+            val pending = fixture.par("persona-${client.id.lowercase()}", wallet, activation, redirectUri = redirectUri)
+            checkThat(fixture.store().load(pending.issuanceId)?.state == PairState.PROOFING_PENDING,
+                "persona ${client.id} did not reach PROOFING_PENDING after PAR")
+            val authorizationCode = fixture.authorize(pending)
+            checkThat(fixture.store().load(pending.issuanceId)?.state == PairState.SOURCE_PENDING,
+                "persona ${client.id} did not reach SOURCE_PENDING after proofing")
+            val flow = fixture.token(pending, authorizationCode)
+            checkThat(fixture.store().load(flow.issuanceId)?.state == PairState.READY_TO_ISSUE && flow.accessToken.isNotBlank(),
+                "persona ${client.id} did not reach READY_TO_ISSUE with an access token")
+            fixture.finishPair(fixture.issueMdoc(flow))
+            checkThat(fixture.service.view(flow.issuanceId).state != PairState.ACTIVE && !fixture.service.view(flow.issuanceId).usable,
+                "persona ${client.id} bypassed ACTIVATION_NOT_STARTED")
+            val localizedReview = client.locale to fixture.review(flow)
+            checkThat(localizedReview.first == client.locale, "persona locale was not carried into review")
+            fixture.activate(flow, localizedReview.second, "persona-activate-${client.id}")
+            checkThat(fixture.service.view(flow.issuanceId).usable,
+                "persona ${client.id} did not activate its PID pair")
+            PairState.ACTIVE.name
+        }
+        listOf("UNIT_REGISTERED", "ACCOUNT_PRESENT", "RECOVERY_CONFIGURED", "PROOFING_NOT_STARTED",
+            "ISSUANCE_NOT_STARTED", "ACTIVATION_NOT_STARTED") -> {
+            val activation = if (client.walletUnitPhase == "UNIT_REGISTERED") {
+                activateWallet(client, wallet, assertInitiallyUnregistered = false)
+            } else null
+            checkThat(activation != null, "persona ${client.id} skipped its UNIT_REGISTERED prerequisite")
+            val registeredActivation = checkNotNull(activation)
+            assertReachedOperational(registeredActivation)
+            val pending = fixture.par("persona-${client.id.lowercase()}", wallet, registeredActivation, redirectUri = redirectUri)
+            checkThat(fixture.store().load(pending.issuanceId)?.state == PairState.PROOFING_PENDING,
+                "persona ${client.id} did not stop at PROOFING_PENDING")
+            checkThat(fixture.service.metrics().token == 0 && fixture.sourceLookups == 0,
+                "persona ${client.id} drove authorize/token beyond PROOFING_NOT_STARTED")
+            PairState.PROOFING_PENDING.name
+        }
+        listOf("UNIT_REGISTERED", "ACCOUNT_PRESENT", "RECOVERY_CONFIGURED", "PROOFING_VERIFIED",
+            "ISSUANCE_AUTHORIZED", "ACTIVATION_NOT_STARTED") -> {
+            val activation = activateWallet(client, wallet, assertInitiallyUnregistered = false)
+            assertReachedOperational(activation)
+            val pending = fixture.par("persona-${client.id.lowercase()}", wallet, activation, redirectUri = redirectUri)
+            val authorizationCode = if (client.proofingPhase == "PROOFING_VERIFIED") fixture.authorize(pending) else null
+            checkThat(authorizationCode != null && fixture.store().load(pending.issuanceId)?.state == PairState.SOURCE_PENDING,
+                "persona ${client.id} did not reach SOURCE_PENDING for PROOFING_VERIFIED")
+            val verifiedCode = checkNotNull(authorizationCode)
+            val flow = if (client.issuancePhase == "ISSUANCE_AUTHORIZED") fixture.token(pending, verifiedCode) else null
+            checkThat(flow != null && fixture.store().load(pending.issuanceId)?.state == PairState.READY_TO_ISSUE &&
+                flow.accessToken.isNotBlank(),
+                "persona ${client.id} did not reach READY_TO_ISSUE with an access token")
+            val authorizedFlow = checkNotNull(flow)
+            fixture.finishPair(fixture.issueMdoc(authorizedFlow))
+            checkThat(fixture.service.view(authorizedFlow.issuanceId).state != PairState.ACTIVE && !fixture.service.view(authorizedFlow.issuanceId).usable,
+                "persona ${client.id} bypassed ACTIVATION_NOT_STARTED")
+            val localizedReview = client.locale to fixture.review(authorizedFlow)
+            checkThat(localizedReview.first == client.locale, "persona locale was not carried into review")
+            fixture.activate(authorizedFlow, localizedReview.second, "persona-activate-${client.id}")
+            checkThat(fixture.service.view(authorizedFlow.issuanceId).usable,
+                "persona ${client.id} did not activate its PID pair")
+            PairState.ACTIVE.name
+        }
+        else -> throw AssertionError("persona ${client.id} declared an unsupported initial phase combination: $phaseKey")
+    }
+    return reached
 }
 
 private fun completedCampaign(): CampaignFlow {
@@ -457,12 +506,41 @@ private fun completedCampaign(): CampaignFlow {
     return CampaignFlow(fixture, initial, ordinary, lost)
 }
 
+/**
+ * The refusal that bounds the representative selection. The inventory property
+ * requires every committed combination to be supported; this proves the arm
+ * that fires when one is not, using a combination assembled here rather than a
+ * committed row, so the refusal stays reachable without planting an
+ * unsupported persona in the fixture.
+ */
+private fun unsupportedPhaseCombinationIsRefused() {
+    val unsupported = committedPersonaClients().first().copy(
+        id = "PERSONA-ONBOARDING-99",
+        walletUnitPhase = "UNIT_UNREGISTERED",
+        accountPhase = "ACCOUNT_PRESENT",
+        recoveryPhase = "RECOVERY_CONFIGURED",
+        proofingPhase = "PROOFING_VERIFIED",
+        issuancePhase = "ISSUANCE_AUTHORIZED",
+        activationPhase = "ACTIVATION_NOT_STARTED",
+    )
+    checkThat(unsupported.phaseKey !in Canon.supportedPhaseCombinations,
+        "the refusal control assembled a supported combination")
+    val refusal = runCatching { driveRepresentative(unsupported) }.exceptionOrNull()
+    checkThat(
+        refusal is AssertionError &&
+            refusal.message?.contains("unsupported initial phase combination") == true,
+        "an unsupported initial phase combination was not refused: $refusal",
+    )
+}
+
 private fun happyPathAndReissuance() {
+    val inventory = committedPersonaClients()
     val personas = driveCommittedPersonas()
+    unsupportedPhaseCombinationIsRefused()
     val run = completedCampaign()
     checkThat(setOf(run.initial, run.ordinary, run.lost).map { run.fixture.service.view(it.issuanceId).reissuanceKind }.toSet() ==
         ReissuanceKind.entries.toSet(), "reissuance kind coverage is not exact")
-    println("PROOF AC1 personas=${personas.keys.sorted()} locales=${Canon.personaLocales} declared_phase_depths=${personas.toSortedMap()} phase_observables=UnitState+PairState+account+independent-recovery+access-token+usable redirects=[${Canon.profileWire.androidRedirectUri},${Canon.profileWire.iosRedirectUri}] wire_source=onboarding-synthetic-v1.yaml real_classes=WalletProviderService+PidIssuanceService cross_link=WP_WIA_TO_PID_PAR state=OPERATIONAL order=MDOC_THEN_SD_JWT metrics=FlowMetrics(1,1,2,1,1) atomic=true reissuance=${ReissuanceKind.entries.toList()}")
+    println("PROOF AC1 committed_personas=${inventory.size} canonical_personas=${Canon.canonicalPersonaCount} inventory_unique_handles=${inventory.map { it.id }.toSet().size} inventory_unique_synthetic_identifiers=${inventory.map { it.syntheticIdentifier }.toSet().size} inventory_locales=${inventory.map { it.locale }.toSet().sorted()} inventory_phase_combinations=${inventory.map { it.phaseKey }.toSet().size} unsupported_combination=refused driven_representatives=${personas.keys.sorted()} anchored_locales=${Canon.anchoredPersonaLocales} declared_phase_depths=${personas.toSortedMap()} phase_observables=UnitState+PairState+account+independent-recovery+access-token+usable redirects=[${Canon.profileWire.androidRedirectUri},${Canon.profileWire.iosRedirectUri}] wire_source=onboarding-synthetic-v1.yaml real_classes=WalletProviderService+PidIssuanceService cross_link=WP_WIA_TO_PID_PAR state=OPERATIONAL order=MDOC_THEN_SD_JWT metrics=FlowMetrics(1,1,2,1,1) atomic=true reissuance=${ReissuanceKind.entries.toList()}")
 }
 
 private fun exactReviewGate() {
@@ -660,11 +738,7 @@ private fun disabledBoundariesAndSyntheticData() {
         "canonical PID validity literal is missing")
     checkThat(Canon.sourceClaims.keys == Canon.mdocWireNames.keys && Canon.sourceClaims.keys == Canon.sdJwtWireNames.keys,
         "independent claim inventories are not set-equal")
-    val personas = JSON.readTree(Files.readAllBytes(Canon.personas))["personas"]
-    val personaRows = (0 until personas.size()).map { index -> personas[index] }
-    val personaIds = personaRows.map { it["persona_id"].asString() }.toSet()
-    val locales = personaRows.associate { it["persona_id"].asString() to it["locale"].asString() }
-    checkThat(personaIds == Canon.personaIds && locales == Canon.personaLocales, "portable persona inventory drifted")
+    personaInventoryProperties(committedPersonaClients())
     val persisted = completedCampaign()
     val transactions = persisted.fixture.store().allTransactions()
     checkThat(transactions.size == 3, "full run did not persist all three PID transactions")

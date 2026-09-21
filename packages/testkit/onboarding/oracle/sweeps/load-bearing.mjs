@@ -292,3 +292,210 @@ export function replayControl(layout) {
     without_a_byte_identical_original: withoutAByteIdenticalOriginal,
   };
 }
+
+// ---------------------------------------------------------------------------
+// BGOW-001.158. The canon-versus-artifact oracle for the pinned functional
+// persona set and the wallet-unit capacity model.
+//
+// It is here, beside the ablations, because it is the same kind of instrument:
+// it decides from what it reads rather than from anything the artifacts assert
+// about themselves. It holds no figure of its own. Both canonical sources are
+// parsed independently of each other and of the artifacts, the two figures they
+// state in common must agree, and every target must match the source it names.
+// A target that is merely copied therefore cannot pass: it is compared against
+// a value this module read for itself.
+//
+// Every read is fail-closed. A required statement that is absent, repeated,
+// wrapped differently or not a plain integer produces a finding and never a
+// default, because a defaulted capacity figure would be indistinguishable from
+// a correct one at the point it matters.
+//
+// These functions take text and parsed documents rather than paths, so they
+// perform no input of their own and can be driven with a mutated copy in
+// memory. That is what makes the mismatch refusals testable without writing
+// anything anywhere.
+
+export const CANONICAL_PROFILE_PATH = 'baseline/test-profiles/onboarding-synthetic-v1.yaml';
+export const OPERATIONS_PROFILE_PATH = 'docs/delivery/operations.md';
+
+const CAPACITY_TARGET_IDS = Object.freeze([
+  'CONCURRENT_ACTIVE_SESSIONS',
+  'FUNCTIONAL_PERSONAS',
+  'PUBLIC_SERVICE_BURST',
+  'WALLET_UNIT_CAPACITY',
+]);
+
+// Canonical prose writes a thousands separator as a space. Accepting it here is
+// not leniency: the group is still required to be digits and separators only,
+// and anything else is a finding.
+function plainInteger(raw) {
+  const digits = raw.replace(/ /g, '');
+  return /^[0-9]+$/.test(digits) ? Number.parseInt(digits, 10) : null;
+}
+
+function readOne(text, pattern, label, findings) {
+  const matches = [...text.matchAll(pattern)].map((match) => match[1]);
+  if (matches.length !== 1) {
+    findings.push(`${label}: expected exactly one canonical statement, read ${matches.length}`);
+    return null;
+  }
+  const value = plainInteger(matches[0]);
+  if (value === null || value < 1) {
+    findings.push(`${label}: canonical statement is not a plain positive integer`);
+    return null;
+  }
+  return value;
+}
+
+/**
+ * Read the canonical figures from the machine profile and the operations
+ * capacity profile separately, then require the two figures they both state to
+ * agree. Returns `{ targets, findings }`; a non-empty `findings` means the
+ * canon could not be read and no comparison downstream is meaningful.
+ */
+export function readCanonicalCapacityTargets(profileText, operationsText) {
+  const findings = [];
+  const profilePersonas = readOne(
+    profileText, /^ {2}personas: ([0-9]+)$/gm, 'machine profile data.personas', findings,
+  );
+  const profileUnits = readOne(
+    profileText, /^ {2}capacity_wallet_units: ([0-9]+)$/gm,
+    'machine profile data.capacity_wallet_units', findings,
+  );
+  const operationsPersonas = readOne(
+    operationsText, /^- ([0-9][0-9 ]*) deterministic synthetic personas /gm,
+    'operations capacity profile functional personas', findings,
+  );
+  const operationsUnits = readOne(
+    operationsText, /([0-9][0-9 ]*) Wallet\s+Units /g,
+    'operations capacity profile Wallet Units', findings,
+  );
+  const operationsSessions = readOne(
+    operationsText, /^- ([0-9][0-9 ]*) едновременни активни сесии;$/gm,
+    'operations capacity profile concurrent active sessions', findings,
+  );
+  const operationsBurst = readOne(
+    operationsText, /^- burst ([0-9][0-9 ]*) API requests\/s на public services;$/gm,
+    'operations capacity profile public burst', findings,
+  );
+  if (profilePersonas !== null && operationsPersonas !== null && profilePersonas !== operationsPersonas) {
+    findings.push(
+      `the two canonical sources disagree on the functional persona count: `
+      + `${profilePersonas} and ${operationsPersonas}`,
+    );
+  }
+  if (profileUnits !== null && operationsUnits !== null && profileUnits !== operationsUnits) {
+    findings.push(
+      `the two canonical sources disagree on the Wallet Unit capacity: `
+      + `${profileUnits} and ${operationsUnits}`,
+    );
+  }
+  return {
+    findings,
+    targets: {
+      CONCURRENT_ACTIVE_SESSIONS: {
+        value: operationsSessions,
+        path: OPERATIONS_PROFILE_PATH,
+        kind: 'OPERATIONS_CAPACITY_PROFILE_ITEM',
+      },
+      FUNCTIONAL_PERSONAS: {
+        value: profilePersonas,
+        path: CANONICAL_PROFILE_PATH,
+        kind: 'MACHINE_PROFILE_SCALAR',
+      },
+      PUBLIC_SERVICE_BURST: {
+        value: operationsBurst,
+        path: OPERATIONS_PROFILE_PATH,
+        kind: 'OPERATIONS_CAPACITY_PROFILE_ITEM',
+      },
+      WALLET_UNIT_CAPACITY: {
+        value: profileUnits,
+        path: CANONICAL_PROFILE_PATH,
+        kind: 'MACHINE_PROFILE_SCALAR',
+      },
+    },
+  };
+}
+
+/**
+ * Compare the committed persona set and capacity model against canonical
+ * figures this module read for itself. Returns the list of findings; empty
+ * means every artifact figure is the canonical one and every declared identity
+ * between two figures holds.
+ */
+export function auditCapacityModel({ canonical, model, personas }) {
+  const findings = [...canonical.findings];
+  const declared = new Map();
+  for (const target of model.targets) {
+    if (declared.has(target.target_id)) {
+      findings.push(`capacity model declares ${target.target_id} more than once`);
+      continue;
+    }
+    declared.set(target.target_id, target);
+  }
+  const declaredIds = [...declared.keys()].sort();
+  if (declaredIds.join(',') !== CAPACITY_TARGET_IDS.join(',')) {
+    findings.push(`capacity model target set is ${declaredIds.join(',')}`);
+  }
+  for (const id of CAPACITY_TARGET_IDS) {
+    const target = declared.get(id);
+    const source = canonical.targets[id];
+    if (target === undefined || source === undefined || source.value === null) continue;
+    if (target.value !== source.value) {
+      findings.push(
+        `capacity model states ${id} as ${target.value} while ${source.path} states ${source.value}`,
+      );
+    }
+    if (target.canonical_source.path !== source.path) {
+      findings.push(`capacity model attributes ${id} to ${target.canonical_source.path}`);
+    }
+    if (target.canonical_source.source_kind !== source.kind) {
+      findings.push(`capacity model types the ${id} source as ${target.canonical_source.source_kind}`);
+    }
+  }
+  for (const relationship of model.relationships) {
+    const left = declared.get(relationship.left_target_id);
+    const right = declared.get(relationship.right_target_id);
+    if (left === undefined || right === undefined) {
+      findings.push(`relationship ${relationship.relationship_id} names an undeclared target`);
+      continue;
+    }
+    const leftSide = relationship.left_multiplier * left.value;
+    const rightSide = relationship.right_multiplier * right.value;
+    if (leftSide !== rightSide) {
+      findings.push(
+        `relationship ${relationship.relationship_id} does not hold: ${leftSide} against ${rightSide}`,
+      );
+    }
+  }
+  if (model.claim_class !== 'ISOLATED_TEST_TARGET_NOT_A_SERVICE_LEVEL_OBJECTIVE') {
+    findings.push('capacity model lost its isolated-test-target statement');
+  }
+  if (model.measurement_status !== 'NO_LOAD_DRIVE_EXECUTED_NO_ACHIEVED_LOAD_CLAIMED') {
+    findings.push('capacity model lost its no-achieved-load statement');
+  }
+
+  const rows = personas.personas;
+  const canonicalCount = canonical.targets.FUNCTIONAL_PERSONAS.value;
+  if (canonicalCount !== null && rows.length !== canonicalCount) {
+    findings.push(
+      `the committed persona set holds ${rows.length} personas while `
+      + `${CANONICAL_PROFILE_PATH} states ${canonicalCount}`,
+    );
+  }
+  const handles = new Set(rows.map((row) => row.persona_id));
+  const identifiers = new Set(rows.map((row) => row.synthetic_identifier));
+  if (handles.size !== rows.length) findings.push('persona handles are not unique');
+  if (identifiers.size !== rows.length) findings.push('persona synthetic identifiers are not unique');
+  const notReserved = rows
+    .filter((row) => !row.synthetic_identifier.startsWith('SYN-'))
+    .map((row) => row.persona_id);
+  if (notReserved.length > 0) {
+    findings.push(`persona synthetic identifiers outside the reserved namespace: ${notReserved.join(',')}`);
+  }
+  const collided = [...identifiers].filter((identifier) => handles.has(identifier));
+  if (collided.length > 0) {
+    findings.push(`a synthetic identifier is also a fixture handle: ${collided.join(',')}`);
+  }
+  return findings;
+}

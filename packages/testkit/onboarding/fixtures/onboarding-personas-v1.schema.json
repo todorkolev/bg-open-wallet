@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://bgow.invalid/testkit/onboarding/fixtures/onboarding-personas-v1.schema.json",
   "title": "Onboarding non-security persona fixtures, version 1",
-  "description": "Non-security persona and content fixtures for the G2 onboarding lab. These are committed bytes: no generator and no seed produce them, which is how AC#3 makes them reproducible without a deterministic provider. No runtime key, salt, nonce, challenge, certificate serial or status index appears here or anywhere else in this directory; that material comes from the unseeded OS CSPRNG at run time and is never recorded. Every identifier is visibly synthetic under a .test namespace and no real person, provider or trust root is described. Objects are closed: this lab's schema subset rejects any member a schema does not declare, and additionalProperties is stated as well so the document is a correct JSON Schema outside it.",
+  "description": "Non-security persona and content fixtures for the G2 onboarding lab. These are committed bytes: no generator and no seed produce them, which is how AC#3 makes them reproducible without a deterministic provider. The document carries the canon-derived functional persona set; its exact cardinality is deliberately NOT pinned here, because the count is read from baseline/test-profiles/onboarding-synthetic-v1.yaml at assertion time and a second copy of it in this schema would be the copied constant that check exists to refuse. persona_id is the stable fixture handle a scenario binds to; synthetic_identifier is a separate reserved SYN- value under the same synthetic namespace, unique per persona and never equal to a handle, so neither can be mistaken for the other and no real or pseudonymised identifier is representable. No runtime key, salt, nonce, challenge, certificate serial or status index appears here or anywhere else in this directory; that material comes from the unseeded OS CSPRNG at run time and is never recorded. Every identifier is visibly synthetic under a .test namespace and no real person, provider or trust root is described. Objects are closed: this lab's schema subset rejects any member a schema does not declare, and additionalProperties is stated as well so the document is a correct JSON Schema outside it.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -47,6 +47,7 @@
         "required": [
           "persona_id",
           "display_label",
+          "synthetic_identifier",
           "locale",
           "initial_wallet_unit_phase",
           "initial_account_phase",
@@ -57,7 +58,14 @@
           "independent_recovery_methods"
         ],
         "properties": {
-          "persona_id": { "type": "string", "pattern": "^PERSONA-ONBOARDING-[0-9]{2}$" },
+          "persona_id": {
+            "type": "string",
+            "pattern": "^PERSONA-ONBOARDING-(0[1-9]|[1-9][0-9]|100)$"
+          },
+          "synthetic_identifier": {
+            "type": "string",
+            "pattern": "^SYN-ONBOARDING-(00[1-9]|0[1-9][0-9]|100)$"
+          },
           "display_label": { "type": "string", "pattern": "^Synthetic " },
           "locale": { "type": "string", "pattern": "^[a-z]{2}-[A-Z]{2}$" },
           "initial_wallet_unit_phase": {

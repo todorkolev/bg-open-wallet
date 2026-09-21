@@ -110,11 +110,25 @@ COMPONENT_ROOT_OWNERSHIP: tuple[tuple[str, str], ...] = (
     ("packages/testkit/control-execution/full_control_execution.py", "BGOW-001.144"),
     ("packages/testkit/control-execution/smoke_full_contracts.py", "BGOW-001.144"),
     ("packages/testkit/control-execution/test_full_control_execution.py", "BGOW-001.144"),
-    # G2 onboarding lab: non-security persona and content fixtures. Committed
-    # bytes with no generator and no seed, which is what makes them
-    # reproducible without a deterministic cryptographic provider.
-    ("packages/testkit/onboarding/fixtures/onboarding-personas-v1.json", "BGOW-001.03"),
-    ("packages/testkit/onboarding/fixtures/onboarding-personas-v1.schema.json", "BGOW-001.03"),
+    # G2 onboarding lab: non-security persona and content fixtures, and the
+    # declarative wallet-unit capacity model beside them. Committed bytes with
+    # no generator and no seed, which is what makes them reproducible without a
+    # deterministic cryptographic provider. BGOW-001.03 materialised the
+    # persona fixtures; BGOW-001.158 completed them to the canonical functional
+    # set and added the capacity model, so it owns all four.
+    (
+        "packages/testkit/onboarding/fixtures/onboarding-capacity-model-v1.json",
+        "BGOW-001.158",
+    ),
+    (
+        "packages/testkit/onboarding/fixtures/onboarding-capacity-model-v1.schema.json",
+        "BGOW-001.158",
+    ),
+    ("packages/testkit/onboarding/fixtures/onboarding-personas-v1.json", "BGOW-001.158"),
+    (
+        "packages/testkit/onboarding/fixtures/onboarding-personas-v1.schema.json",
+        "BGOW-001.158",
+    ),
     # G2 semantic lab. The evaluator, comparator, harness and sweep file sets
     # are deliberately separate directories: the structural rule of this gate is
     # that the evaluator never sees an outcome member or a case identity, and
