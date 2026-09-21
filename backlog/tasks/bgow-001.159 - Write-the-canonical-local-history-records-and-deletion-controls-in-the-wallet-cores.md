@@ -3,11 +3,11 @@ id: BGOW-001.159
 title: >-
   Write the canonical local-history records and deletion controls in the wallet
   cores
-status: In Progress
+status: To Do
 assignee:
   - claude-opus-5-high
 created_date: '2026-09-20 20:17'
-updated_date: '2026-09-21 16:43'
+updated_date: '2026-09-21 18:12'
 labels:
   - feature
   - implementation
@@ -29,6 +29,7 @@ modified_files:
   - apps/android-wallet/src/test
   - apps/ios-wallet/Sources/IOSWalletCore
   - apps/ios-wallet/Tests
+  - integration/mobile/android-qualification/source-inputs.tsv
 parent_task_id: BGOW-001
 type: task
 ordinal: 159000
@@ -70,6 +71,10 @@ Ownership: Producer for the WP-20 and WP-21 wallet-core roots, executed under WP
 Introduce the common envelope and per-type payloads at the existing completion/failure points in both cores, deriving required fields in an independent oracle. Enforce deletion warnings and the capacity exception at the local store boundary, retain local-only storage and current export bytes, and leave FULL extensions to their declared owners.
 
 Expose the task-local human trace and automated smoke through the already scoped core test/driver surfaces; do not add an application shell or require future Android screens before this core contract can be accepted. BGOW-001.93 already directly depends on this task and BGOW-001.96 depends on BGOW-001.93, so no redundant ordering edge is needed.
+
+Exercise the existing producer state machines in both cores and in the task-local smoke: online and proximity presentation, PID submit outcomes, synthetic signing finalization and purpose-bound handoff. Persist their actual outputs through the local history store. Distinguish the operation from its history type: an invalid-nonce retry does not itself establish credential reissuance. DPAReport, CredentialDeletion and OtherTransaction currently have no upstream producer in these libraries; exercise their explicit caller-composed writers without claiming a nonexistent flow, backend or application shell. Keep synthetic-signing assurance semantics closed and typed, with appropriate opaque references; ordinary file metadata is not an assurance claim.
+
+Refresh only the exhaustive Android source projection at integration/mobile/android-qualification/source-inputs.tsv for the final tracked Android core/test paths, modes and content digests. This task is the producer of those changed source bytes; BGOW-001.48 retains device qualification and runner/receipt ownership. Leave unresolved qualification rows, historical evidence, baseline pins and canonical documents unchanged. Updating this projection makes no device or Apple-lane qualification claim.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -78,12 +83,10 @@ Expose the task-local human trace and automated smoke through the already scoped
 Attempt: 1
 Worker branch: codex/bgow-001-159-attempt-1
 Verification commands: make verify; git diff --check
-Provider: Claude Opus 5, high effort; normal host authentication. Luna coordinates; root owns campaign state and acceptance. Follow the exact reviewed seven-AC task and verify the preparation assessment against source before relying on it.
-Remaining delta: both wallet cores currently have the compatible identifier-only export envelope but lack the typed local-history store and flow writers. Implement the canonical baseline envelope, per-type mandatory payloads, truthful completed/non-completed writers, local confidentiality/integrity and deletion controls, independent required-field oracle, and core-level human-readable trace plus own-output smoke. Keep stable positional HistoryExportMetadata and exportBytes/importBytes APIs and export wire bytes. Seven existing Android consumers remain outside this task's scope; focused compatibility checks must cover actual couplings.
-Scope decision: conditional TS12 SCA-specific Presentation history remains with the existing payment-channel and wallet SCA owners, including BGOW-001.119's adapter/channel work and its wallet-side consumers. This task owns the baseline types explicitly listed in AC1; it does not claim TS12, W2W, pseudonym, certificate or other future FULL-extension completion. Canonical requirements and existing disabled-capability behavior are authoritative; do not weaken an out-of-scope name/behavior gate or implement a forbidden capability under a different label.
-Own Android and Swift trace/smoke must run through their existing test entry points reached by make verify. The pinned build image already includes Gradle 9.5.0, Temurin 25.0.3+9 and Swift 6.2.4, so absence of tools on the devcontainer PATH is not an environment blocker. Use offline focused tests in that image; Swift scratch copies may be writable outside the repository. No new build file, dependency, service, backend history, sync path, central index, UI shell or device/Apple qualification is part of this task. Human-readable trace delivery and reviewer repetition must not be misreported as an unobserved human execution.
-Worker may run focused core and actual-consumer tests and representative causal mutation proofs, each with a passing unmutated control, successful compilation and the intended refusal. Verify every mandatory field and producer/oracle independence proportionately; no speculative generic prose parser. Preserve all prior behavior and give property-to-test mapping for removed/consolidated tests. Root alone runs the complete official make verify on frozen C; do not repeat it on A or during iteration. The pending .82 canonical correction has not been approved or applied.
-Use the existing clean isolated physical worktree on this task's new branch; preserve prior branches and retained evidence. All Git/build via container paths, normal host Claude auth, no credential transfer, no Git registration repair and no main checkout edits. Only the four committed scope directories may change; no docs/baseline/automation/backlog/build configuration/upstream/.gitmodules edits.
-One non-merge candidate with this checkpoint as sole parent; main stays here through verification and fresh independent technical/security review. Prior .159 candidate findings: none. Planning F02 is closed by explicit core trace/smoke; F09 was withdrawn because .93 already directly depends on .159 and .96 transitively does. No redundant consumer edge or future-screen prerequisite is needed.
-Progress-check: Luna handles five minutes without meaningful progress; a quiet interval alone is not failure. Attempt wall deadline: 2026-09-21T22:00:00Z. Same manager claim must be actually renewed and checked before expiry minus fifteen minutes; root is woken only for a complete candidate/proof packet, real blocker or deadline decision. No next task is started by the worker.
+Attempt 1 rejected without integration. Assigned base: 2271389ff6f8fd274811d0306d3daa51a5b2d76a. Candidate: dcb443531ce3641f82f973b5c25301c035491123. Main remains the assigned base until this replan commit; preserve the rejected candidate branch and evidence.
+Independent verdict: REWORK. Full host report: /home/user/.agent-workers/workers/bgow-159-candidate-review-a1/final.md, SHA256 2c64c90bef9e879cc1327a3eafbf1837767bd8bf7ada1b02e9d770c14910fdf1. Correct finding count is five blocking F01-F05 and eight non-blocking F06-F13. Blockers: stale exhaustive Android source projection; destructive duplicate refusal in Kotlin; unsound free-text synthetic assurance checks; missing proximity writer; fabricated terminal outcomes instead of executing existing producers. F02 was subsequently reproduced with passing control in the correct pinned image.
+Bounded pre-rework diagnosis: devcontainer /home/vscode/bgow-scratch/evidence/BGOW-001.159/1/bgow-159-candidate-review-a1/pre-rework-diagnosis.md, SHA256 ed1f7accf5334e330c91232bca513d03e3af71d4928cd209cde4fe6196fab0b7. Only the exact Android source-inputs.tsv is added to scope; its tree digest is derived from that inventory, and no additional pinned consumer, canonical change or device qualification is required. Hashes in that rejected-candidate diagnosis are historical and must be recomputed from the next candidate. PID nonce retry is not a business reissuance flow; do not adopt that diagnosis shorthand as a new requirement or proof.
+Environment correction: first reviewer inspected host Docker/paths. The pinned image exists in devcontainer fa2385b377cb; all Git/build/image/test operations must run there with the candidate container worktree as working directory. No provisioning or credential transfer is needed. Source read-only review still permits explicitly authorized external scratch compilation/tests. No official full make verify was run on rejected C1.
+Non-blocking areas to disposition in rework/review: F06 OtherTransaction prose heuristic, F07 innocent filename false refusals, F08 weak oracle-independence assertion, F09 requested versus chosen claim source, F10 differing-claim coverage, F11 measured Swift newline parity hygiene, F12 byte-comparator duplication, F13 needless encoding for prose scans. Fix causally where warranted without growing a speculative parser or new capability.
+This is a scope/Plan correction with unchanged seven acceptance criteria and Definition of Done. Require fresh semantic outstanding-graph review and clean validation of exact new P before attempt 2. Normal host Claude Opus 5 high workers, Luna coordination and root-only ledger/main/official gates remain in force. The separate .82 canonical correction is still pending owner approval.
 <!-- SECTION:NOTES:END -->
