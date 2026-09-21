@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-11 08:22'
+updated_date: '2026-09-21 07:27'
 labels:
   - feature
   - implementation
@@ -79,4 +79,6 @@ journey_ids: J-03; J-04; J-16
 Add the missing Dockerfiles, entry points and health endpoints, route each through the edge, and prove publication, refresh and typed validation against the running composition with a smoke drive that also asserts the no-phone-home property.
 
 Execute the accepted BGOW-001.144 FULL controls for DAT-001-C08 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
+
+Wire the accepted BGOW-001.81 services/trust-publication/FullTrustPublication without weakening its structural closure: the published root set stays projected from the verified run bootstrap at the inherited nine-root cardinality and active trust-domain order, and X509_UNDER_PUBLISHED_ROOT stays separate from SIGNED_TRUST_PROJECTION_KEY_HISTORY, so an RP-access chain and a signed issuer or status key history are never published through each other's path. Assess this task's own declared namespace boundary against that wiring and record the result either way: if the service's publication inputs make PublicationRefusal.WRONG_NAMESPACE reachable, prove the refusal; if they do not, record it as an unreached constant. No safety claim follows from the constant, and this handoff adds no new security obligation or scope.
 <!-- SECTION:PLAN:END -->

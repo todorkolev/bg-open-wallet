@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 08:21'
+updated_date: '2026-09-21 07:27'
 labels:
   - implementation
 milestone: m-0
@@ -70,4 +70,6 @@ journey_ids: J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Replace the always-503 edge with a routed host map over the accepted locks and pinned images, give an undeployed host a typed response instead of a blanket 503, wire host and emulator resolution and trust, and prove every name with a resolve-handshake-fetch smoke drive. Demo-grade host exposure outside the repository stays out of scope. Own the manager-side lifecycle of the BGOW-001.151 broker and OpenBao seal, the FULL bring-up that starts the active component roots' bounded Compose profiles, and the selected-profile authority derivation for the zone, SAN set and host map.
+
+Carry the accepted BGOW-001.144 edge-certificate SAN refusals forward unweakened: condition family 13 — missing_dns_san, extra_dns_san, wildcard_san, ip_san, uri_san, email_san, case_changed_san, non_profile_san — stays declared and registered against the FULL-selected authority list, and its declared-versus-registered closure stays green. Extend the same family with the two refusals AC7's derived SAN inventory still lacks: an authority that is not ASCII-lowercase, and a SAN inventory that is not the selected profile's exact ascending unique order, are each refused before the edge serves, each with its own registered condition and mutation.
 <!-- SECTION:PLAN:END -->
