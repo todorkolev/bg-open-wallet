@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 23:47'
+updated_date: '2026-09-21 19:13'
 labels:
   - feature
   - implementation
@@ -31,6 +31,7 @@ references:
   - docs/architecture/data-and-events.md
   - docs/components/svc-trust.md
   - docs/architecture/interfaces.md
+  - docs/architecture/security-and-privacy.md
 modified_files:
   - services/wallet-provider
   - services/trust-publication
@@ -62,6 +63,7 @@ journey_ids: J-11
 - [ ] #4 Only a new isolated synthetic run with new keys and status can reset the fixture; a runtime bypass is refused and that refusal is demonstrated
 - [ ] #5 SVC-TRUST admits the common catalogue as a verified, use-independent CTR-031 input on the FULL branch: it verifies the release signature and the exact embedded digest of a namespaced snapshot before parsing it, refreshes independently of any presentation, and blocks the affected projection fail-closed with its typed reason on a missing, expired, unknown, conflicting or rolled-back snapshot. It also consumes the authenticated, versioned least-data synthetic CTR-040 provider projection from SVC-PREG with the exact contract owner, role and freshness binding; withdrawn, conflicting, unknown, stale or incorrectly bound provider input is refused before it can affect the trust projection. Provider lifecycle remains type-separated from credential status and TS2 transport receipts and never confers certification or qualification. A catalogue entry can neither confer nor restore trust, no presentation-time source fetch or expired-cache fallback exists, both inputs remain disabled before call or state in SYNTHETIC_E2E_V1, and each acceptance and refusal outcome has its own test.
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the holder wallet authenticating the verifier wallet before disclosure in the wallet-to-wallet Android task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [ ] #7 For invalid or conflicting admitted catalogue/provider source inputs, SVC-TRUST retains the permitted quarantined version and a minimised alert/finding with an evidence reference; it never silently replaces the previous valid view. The archive, finding and alert obey the selected profile's source-history/security-evidence retention and exact teardown limits, preserve the existing fail-closed freshness behavior and expose no presentation-time source fetch. Tests exercise quarantine, retained-view integrity, evidence linkage and expiry/teardown.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -75,6 +77,8 @@ journey_ids: J-11
 
 <!-- SECTION:PLAN:BEGIN -->
 Implement the DEC-026 substitute exactly: provider preprovisioning and allowlisting of a run-scoped verifier-wallet ReaderAuth identity plus a use-independently refreshed signed unit-status snapshot read wallet-side over CTR-009 and CTR-010. Prove the five refusal branches, the absence of any TS9 wire addition and the absence of WIA or KA in the authentication path. Quota enforcement is wallet-local and belongs to the wallet task. Implement SVC-TRUST's declared FULL CTR-031 catalogue and CTR-040 authenticated provider inputs as separate use-independent admissions, retaining the original producer, source-version, role, freshness and type boundaries and proving their positive and fail-closed branches; E2E and real-authority promotion boundaries remain unchanged.
+
+Complete the canonical SVC-TRUST version archive and quarantine/alert/evidence behavior at the source-admission boundary already owned here. Reuse the component's existing storage and reporting surfaces and test the rejected input without weakening the selected-profile privacy, retention or teardown rules.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

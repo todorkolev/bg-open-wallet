@@ -4,7 +4,7 @@ title: 'Deliver Android lost-device, recovery, rights, support and upgrade flows
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 01:51'
+updated_date: '2026-09-21 19:13'
 labels:
   - feature
   - implementation
@@ -26,6 +26,8 @@ references:
   - docs/components/app-and.md
   - docs/components/app-selfcare.md
   - docs/components/adp-support.md
+  - docs/architecture/security-and-privacy.md
+  - docs/requirements/wallet.md
 modified_files:
   - apps/android-wallet
   - integration/mobile/android-qualification
@@ -55,6 +57,7 @@ journey_ids: J-07; J-08; J-10; J-13; J-21; J-27
 - [ ] #3 An in-place upgrade on the emulator migrates local data transactionally and blocks downgrade, and a failed upgrade leaves no partially migrated state
 - [ ] #4 An Espresso smoke drive covering revocation, recovery, one rights request and one upgrade is part of the declared verification
 - [ ] #5 A human executes the lost-device, mailbox notice, recovery, rights and support sequence in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 From a history entry, including a presentation blocked before disclosure, the app executes the TS8 DPA-report flow against the selected profile's .test hand-off fixtures. Recipient/contact resolution follows registration certificate, access certificate and RP Registry in that order; it permits the approved-directory user choice and only the exact profile-pinned Wallet Provider regional fallback, refusing an unresolved authority or destination instead of guessing from domain or language. It previews the pinned subject/body and claim-value-free machine-readable substantiation before hand-off and writes truthful local DPAReport initiation/result/evidence, cancellation and failure records with their causes. Hand-off means only local HANDOFF_INITIATED, and delivery/action is shown only with the canonically bound recipient evidence. The app smoke covers a successful local hand-off, blocked-before-disclosure reporting and unresolved-recipient refusal.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -68,4 +71,6 @@ journey_ids: J-07; J-08; J-10; J-13; J-21; J-27
 
 <!-- SECTION:PLAN:BEGIN -->
 Expose the existing core lifecycle, rights and support flows through screens bound to self-care, the running mailbox and the support adapter, and prove them plus the truthful hand-off semantics with an emulator smoke drive and the runbook.
+
+Implement the remaining WAL-020/ACC-023 recipient-resolution, preview and DPA hand-off behavior over the BGOW-001.159 record contract and BGOW-001.93 history/report context, including its failure/cancellation paths. Keep ordinary support, vulnerability reporting, controller rights and DPA reporting distinguishable; no guessed fallback, central rights/history service or delivery claim is introduced. Repeat the DPA path and refusals in the existing human trace and automated smoke.
 <!-- SECTION:PLAN:END -->

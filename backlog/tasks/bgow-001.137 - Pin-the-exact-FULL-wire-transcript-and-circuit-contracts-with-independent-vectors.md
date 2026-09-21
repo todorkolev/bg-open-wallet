@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-20 20:17'
+updated_date: '2026-09-21 19:13'
 labels:
   - implementation
 milestone: m-0
@@ -28,6 +28,8 @@ references:
   - docs/governance/decisions/DEC-027.md
   - baseline/versions.lock
   - docs/upstream/README.md
+  - docs/architecture/security-and-privacy.md
+  - docs/requirements/cross-cutting.md
 modified_files:
   - packages/contracts
   - packages/policy-model
@@ -49,7 +51,7 @@ Blocking decisions: none
 Outcome: every Tier B feature builds against exact pinned project contracts rather than a draft: the TS9 1.1 proximity and PresentationOffer subset rules, the TS10 1.2 migration object and compact-JWE parameters, the four TS12 1.0.1 transaction schemas, the browser Digital Credentials API request and response bytes, and the AgeAtLeast18V1 ProfileDefinition, ProfileState, ProfileDeploymentPolicy, native wire encoding, domain-separated transcript mapping and circuit digests, each with independently derived vectors and parser rejection of extra or duplicate fields.
 Ownership: Producer for the WP-00-owned shared roots, executed under WP-10 because the ledger admits WP-00 only for the G1/G2 gates.
 requirement_ids: GOV-004; SUP-001; SRV-015; SEC-001; DAT-002; WAL-018; WAL-023; WAL-029; WAL-030; WAL-031; WAL-032
-acceptance_ids: ACC-017; ACC-022; ACC-036; ACC-041; ACC-048; ACC-049; ACC-050
+acceptance_ids: ACC-017; ACC-022; ACC-036; ACC-041; ACC-048; ACC-049; ACC-050; ACC-062
 contract_ids: CTR-008; CTR-011; CTR-018; CTR-020; CTR-027; CTR-028; CTR-031; CTR-033; CTR-039
 component_ids: PKG-CONTRACTS; PKG-POLICY; PKG-TESTKIT
 journey_ids: J-11; J-12; J-15; J-17; J-24
@@ -65,6 +67,7 @@ journey_ids: J-11; J-12; J-15; J-17; J-24
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the wallet-to-wallet, migration, browser, payment and predicate-proof flows these contracts govern in the Tier B demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
 - [ ] #7 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
 - [ ] #8 After every contract, schema, vector and adoption artefact owned by this task is final, regenerate the selected-FULL contract-readiness instance from those exact bytes while preserving the frozen BGOW-001.144 control plan. The readiness record binds the final CTR-020, CTR-033, CTR-008, CTR-011 and CTR-031 artefacts and all other current contract digests and fails on any stale or missing digest. After candidate review, this task's handoff and Final Summary record the accepted candidate/review/Done lineage plus the readiness URI and SHA-256 for BGOW-001.46 and BGOW-001.47; the candidate does not self-record later review or Done state. No later task may rewrite this readiness path.
+- [ ] #9 Before the final AC8 readiness regeneration, extend the privacy processing-activity and data-field manifests and their applicable record-family bindings under packages/policy-model/privacy/v1 to cover every activity and field enabled by SYNTHETIC_FULL_V1. Each activity/field carries the ACC-062 source, classification, mandatory/optional status, engineering purpose, prohibited-real-data flag, recipients/location, exact selected-profile retention/deletion/hold behavior and synthetic rights-route fixture; missing or conflicting entries fail closed and real-data processing remains disabled. Do not add these fields to unrelated closed record types. Regenerate the affected outputs from scripts/contracts/foundation.py, refresh their exact reproducibility and sealed-lane digest consumers and independently test FULL coverage/refusals. Preserve the E2E manifest semantics and refusals, keep schemas closed to their declared profile, and preserve existing pinned fixtures/results and all byte-frozen BGOW-001.144 controls; final readiness binds the resulting final artifacts.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -82,4 +85,6 @@ Materialise each Tier B wire, transcript and circuit contract from its pinned st
 Before freezing the candidate, compare every BGOW-001.144 selected-FULL control-plan and execution-contract byte with the assigned base and fail on drift. Keep task-owned implementation results outside the frozen plan and preserve their exact plan binding. Once the TS12, DC-API and AgeAtLeast18V1 contract bytes are fixed, perform the final selected-FULL readiness regeneration and hand its exact digest and accepted lineage to the release index and final join.
 
 When this task changes generated-schema counts, update both release-tooling and release-candidate count expectations in the same candidate, and update scripts/contracts/test_foundation.py's exact-byte-closure-fault membership expectations; keep each expectation independently derived and preserve every existing test name and refusal case.
+
+Close the selected-FULL ACC-062 processing/field manifest before regenerating the final contract-readiness instance. Update only the necessary activity/field and companion bindings, foundation generator/oracle, reproducibility manifest and run-result.mjs sealed digest within the already declared paths. Keep actual canonical fields and profile boundaries rather than applying an activity schema to every companion object; do not modify the frozen control-plan family or defer a functional manifest change to BGOW-001.148.
 <!-- SECTION:PLAN:END -->
