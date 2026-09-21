@@ -23,6 +23,18 @@ data class PoaExchange(
     val bindingDigest: String,
 )
 
+/**
+ * `targetKeyCount` is LIVE INVENTORY: how many target keys the epoch still
+ * holds. Retirement and teardown are supposed to drive it to zero.
+ *
+ * `requestedCredentialCount` and `issuedCredentialCount` are the ISSUANCE
+ * OPERATION's own facts - how many credentials this epoch asked for, and how
+ * many it had actually issued. They are latched by the producer when the
+ * operation states them and cleanup never rewrites them, so the two kinds of
+ * number deliberately diverge once the keys are destroyed. Both are plain
+ * counts: no key, thumbprint, ordinal or per-credential mechanic is retained
+ * by them.
+ */
 data class PoaEpochSnapshot(
     val state: PoaEpochState,
     val nextLeg: PoaLeg?,
@@ -30,6 +42,8 @@ data class PoaEpochSnapshot(
     val recoveryConnectionCount: Int,
     val invalidNonceRestartCount: Int,
     val targetKeyCount: Int,
+    val requestedCredentialCount: Int,
+    val issuedCredentialCount: Int,
 )
 
 object ProofOfAgeContract {
@@ -63,6 +77,12 @@ class ProofOfAgeEpochClient(
     startRemainingSeconds: Long,
 ) {
     private var keys = emptyList<PoaTargetKey>()
+    // The issuance operation's own numbers, kept apart from `keys` on purpose:
+    // `keys` is inventory that retirement and teardown destroy, while these two
+    // record what this epoch asked for and what it had already issued. Nothing
+    // outside the producer can set them - there is no caller-supplied count.
+    private var requestedCredentialKeys = 0
+    private var issuedCredentialKeys = 0
     private var targetKeyMaterial: EphemeralProtocolSecrets? = initialTargetKeyMaterial
     private var retiredTargetJkts = emptySet<String>()
     private var legIndex = 0
@@ -83,6 +103,8 @@ class ProofOfAgeEpochClient(
         terminalValidation { requireChallenge256(dedicatedFamilyDpopJkt, "dedicated PoA DPoP JKT") }
         terminalRequire(ordinaryDpopJkt != dedicatedFamilyDpopJkt) { "PoA requires a dedicated DPoP family key" }
         keys = validateKeys(initialTargetKeys)
+        // The validated operation input, latched once the keys are accepted.
+        requestedCredentialKeys = keys.size
         terminalRequire(initialTargetKeyMaterial.retainedMaterialCount() == ProofOfAgeContract.KEY_COUNT) {
             "PoA epoch must own exactly 30 target private keys"
         }
@@ -135,7 +157,7 @@ class ProofOfAgeEpochClient(
             cutoverAt = monotonicNow
             state = PoaEpochState.WAITING_RETIREMENT_BARRIER
         }
-        if (legIndex == legs().size) state = PoaEpochState.COMMITTED
+        if (legIndex == legs().size) commitEpoch()
         else if (state != PoaEpochState.WAITING_RETIREMENT_BARRIER) state = PoaEpochState.RUNNING
     }
 
@@ -161,6 +183,11 @@ class ProofOfAgeEpochClient(
             val required = if (kind == PoaEpochKind.INITIAL) 150L else 300L
             terminalRequire(remainingSeconds >= required) { "insufficient teardown time for full PoA nonce restart" }
             keys = replacement
+            // A restart re-states the SAME operation with fresh key material,
+            // so the requested count is re-latched from the replacement rather
+            // than reset. A restart is only reachable before the batch commits,
+            // so nothing already issued can be reached from here.
+            requestedCredentialKeys = replacement.size
             targetKeyMaterial = newTargetKeyMaterial
             retiredTargetJkts = emptySet()
             restartCount++
@@ -190,7 +217,7 @@ class ProofOfAgeEpochClient(
         recoveryConnections++
         legIndex++
         if (kind == PoaEpochKind.INITIAL) {
-            state = PoaEpochState.COMMITTED
+            commitEpoch()
         } else {
             cutoverAt = monotonicNow
             state = PoaEpochState.WAITING_RETIREMENT_BARRIER
@@ -205,7 +232,20 @@ class ProofOfAgeEpochClient(
         recoveryConnections,
         restartCount,
         keys.size,
+        requestedCredentialKeys,
+        issuedCredentialKeys,
     )
+
+    /**
+     * The epoch commits the whole batch it asked for, so the issued count
+     * becomes the requested count at exactly this point and never moves again.
+     * Cleanup afterwards destroys key material and live inventory; it does not
+     * un-issue credentials this epoch had already issued.
+     */
+    private fun commitEpoch() {
+        issuedCredentialKeys = requestedCredentialKeys
+        state = PoaEpochState.COMMITTED
+    }
 
     internal fun failClosed() {
         terminate()
@@ -249,6 +289,13 @@ class ProofOfAgeEpochClient(
         return candidate.toList()
     }
 
+    /**
+     * Destroys the target key material and empties the live inventory. It
+     * deliberately leaves `requestedCredentialKeys` and `issuedCredentialKeys`
+     * alone: a request that was really made, and credentials that were really
+     * issued, remain facts after their keys are gone. The same holds for
+     * [terminate].
+     */
     private fun retireTargetKeys() {
         retiredTargetJkts = keys.map(PoaTargetKey::jkt).toSet()
         targetKeyMaterial?.destroy()

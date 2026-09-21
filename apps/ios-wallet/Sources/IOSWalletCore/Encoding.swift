@@ -83,6 +83,17 @@ public enum WalletEncoding {
         formatter.formatOptions = [.withInternetDateTime]
         try requireContract(formatter.date(from: value) != nil, "timestamp is not a real UTC instant")
     }
+
+    /// The same instant as epoch seconds, after the canonical shape check.
+    public static func utcSecondsToEpoch(_ value: String) throws -> Int64 {
+        try requireUTCSeconds(value)
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        guard let date = formatter.date(from: value) else {
+            throw WalletContractError.rejected("timestamp is not a real UTC instant")
+        }
+        return Int64(date.timeIntervalSince1970)
+    }
 }
 
 enum CanonicalJSON {

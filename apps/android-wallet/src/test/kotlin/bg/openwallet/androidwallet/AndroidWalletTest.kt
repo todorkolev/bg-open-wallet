@@ -330,7 +330,8 @@ private val regressions = listOf(
             baseline.copy(profile = AdmissionProfile.NON_SYNTHETIC, rootedDevice = true),
         ).forEach { rejected -> check(!MobileBoundaryPolicy.grade(rejected).accepted) }
     },
-) + activationPidPoaRegressions + presentationSigningRightsRegressions + openId4VpRegressions
+) + activationPidPoaRegressions + presentationSigningRightsRegressions + openId4VpRegressions +
+    localHistoryRegressions
 
 fun main() {
     val filter = System.getenv("BGOW_TEST_FILTER").orEmpty()
@@ -348,7 +349,10 @@ fun main() {
         }
     }
     if (filter.isBlank()) {
-        val expectedAcceptanceCoverage = (1..21).toSet()
+        // 1..21 is the pre-existing coverage set and keeps its exact meaning.
+        // 101..107 is BGOW-001.159's AC1..AC7, numbered apart so neither task's
+        // criteria can be discharged by the other task's regression.
+        val expectedAcceptanceCoverage = (1..21).toSet() + (101..107).toSet()
         check(regressions.map { it.acceptance }.toSet() == expectedAcceptanceCoverage) {
             "acceptance-to-regression mapping is incomplete"
         }

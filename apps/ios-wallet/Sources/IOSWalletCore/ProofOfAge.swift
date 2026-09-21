@@ -63,6 +63,16 @@ public struct ProofOfAgeExchange: Equatable {
     }
 }
 
+/// `targetKeyCount` is LIVE INVENTORY: how many target keys the epoch still
+/// holds. Retirement and teardown are supposed to drive it to zero.
+///
+/// `requestedCredentialCount` and `issuedCredentialCount` are the ISSUANCE
+/// OPERATION's own facts - how many credentials this epoch asked for, and how
+/// many it had actually issued. They are latched by the producer when the
+/// operation states them and cleanup never rewrites them, so the two kinds of
+/// number deliberately diverge once the keys are destroyed. Both are plain
+/// counts: no key, thumbprint, ordinal or per-credential mechanic is retained
+/// by them.
 public struct ProofOfAgeEpochSnapshot: Equatable {
     public let state: ProofOfAgeEpochState
     public let nextLeg: ProofOfAgeLeg?
@@ -70,6 +80,8 @@ public struct ProofOfAgeEpochSnapshot: Equatable {
     public let recoveryConnectionCount: Int
     public let invalidNonceRestartCount: Int
     public let targetKeyCount: Int
+    public let requestedCredentialCount: Int
+    public let issuedCredentialCount: Int
 }
 
 public enum ProofOfAgeContract {
@@ -143,6 +155,12 @@ public final class ProofOfAgeEpochClient {
     private let ordinaryDPoPJKT: String
     private let dedicatedFamilyDPoPJKT: String
     private var keys: [ProofOfAgeTargetKey] = []
+    // The issuance operation's own numbers, kept apart from `keys` on purpose:
+    // `keys` is inventory that retirement and teardown destroy, while these two
+    // record what this epoch asked for and what it had already issued. Nothing
+    // outside the producer can set them - there is no caller-supplied count.
+    private var requestedCredentialKeys = 0
+    private var issuedCredentialKeys = 0
     private var targetKeyMaterial: EphemeralProtocolSecrets?
     private var retiredTargetJKTs: Set<String> = []
     private var legIndex = 0
@@ -178,6 +196,8 @@ public final class ProofOfAgeEpochClient {
             try terminalValidation { try requireChallenge256(dedicatedFamilyDPoPJKT, field: "dedicated PoA DPoP JKT") }
             try terminalCheck(ordinaryDPoPJKT != dedicatedFamilyDPoPJKT, "PoA requires a dedicated DPoP family key")
             keys = try validateKeys(initialTargetKeys)
+            // The validated operation input, latched once the keys are accepted.
+            requestedCredentialKeys = keys.count
             try terminalCheck(
                 initialTargetKeyMaterial.retainedMaterialCount == ProofOfAgeContract.keyCount,
                 "PoA epoch must own exactly 30 target private keys"
@@ -246,7 +266,7 @@ public final class ProofOfAgeEpochClient {
             state = .waitingRetirementBarrier
         }
         if legIndex == legs.count {
-            state = .committed
+            commitEpoch()
         } else if state != .waitingRetirementBarrier {
             state = .running
         }
@@ -275,6 +295,11 @@ public final class ProofOfAgeEpochClient {
             let required: Int64 = kind == .initial ? 150 : 300
             try terminalCheck(remainingSeconds >= required, "insufficient teardown time for full PoA nonce restart")
             keys = replacement
+            // A restart re-states the SAME operation with fresh key material,
+            // so the requested count is re-latched from the replacement rather
+            // than reset. A restart is only reachable before the batch commits,
+            // so nothing already issued can be reached from here.
+            requestedCredentialKeys = replacement.count
             targetKeyMaterial = newTargetKeyMaterial
             retiredTargetJKTs.removeAll(keepingCapacity: false)
             restartCount += 1
@@ -310,7 +335,7 @@ public final class ProofOfAgeEpochClient {
         recoveryConnections += 1
         legIndex += 1
         if kind == .initial {
-            state = .committed
+            commitEpoch()
         } else {
             cutoverAt = monotonicNow
             state = .waitingRetirementBarrier
@@ -325,8 +350,19 @@ public final class ProofOfAgeEpochClient {
             normalConnectionCount: normalConnections,
             recoveryConnectionCount: recoveryConnections,
             invalidNonceRestartCount: restartCount,
-            targetKeyCount: keys.count
+            targetKeyCount: keys.count,
+            requestedCredentialCount: requestedCredentialKeys,
+            issuedCredentialCount: issuedCredentialKeys
         )
+    }
+
+    /// The epoch commits the whole batch it asked for, so the issued count
+    /// becomes the requested count at exactly this point and never moves again.
+    /// Cleanup afterwards destroys key material and live inventory; it does not
+    /// un-issue credentials this epoch had already issued.
+    private func commitEpoch() {
+        issuedCredentialKeys = requestedCredentialKeys
+        state = .committed
     }
 
     func failClosed() {
@@ -369,6 +405,11 @@ public final class ProofOfAgeEpochClient {
         return candidate
     }
 
+    /// Destroys the target key material and empties the live inventory. It
+    /// deliberately leaves `requestedCredentialKeys` and `issuedCredentialKeys`
+    /// alone: a request that was really made, and credentials that were really
+    /// issued, remain facts after their keys are gone. The same holds for
+    /// `terminate()`.
     private func retireTargetKeys() {
         retiredTargetJKTs = Set(keys.map(\.jkt))
         targetKeyMaterial?.destroy()

@@ -232,7 +232,9 @@ internal val activationPidPoaRegressions = listOf(
         expectedInitialPoaLegs.forEachIndexed { index, leg ->
             initial.submit(poaExchange(leg, poaKeys(), expectedInitialPoaGates[index]), PoaExchangeOutcome.SUCCESS, 10)
         }
-        check(initial.snapshot() == PoaEpochSnapshot(PoaEpochState.COMMITTED, null, 5, 0, 0, 30))
+        // Positional equality over the whole snapshot: the committed epoch has
+        // its 30 live target keys, asked for 30 credentials and issued them.
+        check(initial.snapshot() == PoaEpochSnapshot(PoaEpochState.COMMITTED, null, 5, 0, 0, 30, 30, 30))
 
         val tooEarlyDaily = poaClient(PoaEpochKind.DAILY, poaKeys(), 301)
         expectedInitialPoaLegs.forEachIndexed { index, leg ->

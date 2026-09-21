@@ -66,6 +66,12 @@ internal object Encoding {
         }
         require(Instant.parse(value).toString() == value) { "created_at is not canonical" }
     }
+
+    /** The same instant as epoch seconds, after the canonical shape check. */
+    fun utcSecondsToEpoch(value: String): Long {
+        requireUtcSeconds(value)
+        return Instant.parse(value).epochSecond
+    }
 }
 
 internal sealed interface JsonValue
