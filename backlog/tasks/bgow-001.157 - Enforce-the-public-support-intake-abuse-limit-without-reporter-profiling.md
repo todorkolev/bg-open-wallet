@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.157
 title: Enforce the public support-intake abuse limit without reporter profiling
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - claude-opus-5-high
 created_date: '2026-09-20 20:17'
-updated_date: '2026-09-20 20:17'
+updated_date: '2026-09-21 09:43'
 labels:
   - feature
   - implementation
@@ -59,3 +60,17 @@ journey_ids: J-13; J-27
 <!-- SECTION:PLAN:BEGIN -->
 Add the decision at the single existing intake entry point after accessible-preview authorization and before one-time handle creation. Reuse the existing typed refusal path, an injected clock, and the component's bounded state/cleanup mechanism. Keep the algorithm deliberately coarse and local; prove privacy and causal refusal/purge/accessibility behavior through meaningful tests.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-157-attempt-1
+Verification commands: make verify; git diff --check
+Provider: Claude Opus 5, high effort, normal host authentication; Luna coordinates and the main manager owns acceptance and campaign mutations.
+Assessment: dependency BGOW-001.41 is Done. Existing support intake has no abuse limiter; preserve its seven-stage pipeline, seven handoff states, one-time handles, generated wire contracts, and payload-free audit. Implement only the remaining component-local limiter/refusal and causal regression/privacy/retry tests in adapters/support-reporting; independently verify this assessment before relying on it. No new service, dependency, generator input, or canonical change is needed.
+The pending Android package-ID correction does not affect this task. BGOW-001.82 is Blocked with no candidate. Preserve its branch at its checkpoint and all external evidence; the existing clean isolated physical worktree may be reused for this task after checking out the new assigned base on this task's branch. Never alter main or Git registration metadata from the worker; use container Git/build commands and the host provider's normal auth. No credential transfer is authorized.
+Focused worker proofs must exercise causal assertions with compiling pass controls, including coarse window reset/expiry, absence of reporter-key partitioning, unchanged 24h/30d retention behavior, accessible retry of an unconsumed request key, and the existing refusal/handle/handoff behavior. Preserve prior coverage; do not add AST/read-set or exact-field-count tests or treat compile errors as refusal evidence. Choose the minimal implementation within the committed contract; the preparation report is advisory.
+The manager runs the declared official gates once on the frozen candidate. Do not run the complete repository gate on the unchanged base or duplicate manager gates. Worker may run focused component and direct-consumer tests. One candidate commit with this checkpoint as its sole parent; main remains at that checkpoint through validation/review.
+Progress-check deadline: five minutes without meaningful progress, handled by Luna; a quiet interval alone is not failure. Attempt wall deadline: 2026-09-21T12:00:00Z. Return a complete candidate/evidence packet or a real blocker; Luna maintains the same manager claim before lease expiry and reports only meaningful lifecycle outcomes.
+<!-- SECTION:NOTES:END -->
