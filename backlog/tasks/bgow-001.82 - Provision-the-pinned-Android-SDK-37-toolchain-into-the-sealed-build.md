@@ -3,10 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@bgow-worker'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-20 20:17'
+updated_date: '2026-09-21 07:44'
 labels:
   - implementation
 milestone: m-0
@@ -96,4 +97,13 @@ When this task changes generated-schema counts, update the release-candidate cou
 
 <!-- SECTION:NOTES:BEGIN -->
 P14 carries P13 N2/P12 N-B and accepted .143 F1 into this declared owner: the adoption AC now cites accepted canonical sources rather than importing a draft, and the two descriptive Gradle source anchors receive an explicit closure criterion. No draft-only obligation, new native adoption or .129 scope is introduced.
+
+Attempt: 1
+Worker branch: codex/bgow-001-82-attempt-1
+Verification commands: make verify; scripts/build/run-target.sh verify-android-toolchain; git diff --check
+Assigned worker: Claude Opus 5, high effort, in the pre-created isolated candidate worktree; normal host authentication, with Git/build/test commands executed in its devcontainer path. No credential transfer is authorized by this checkpoint.
+Planning acceptance: eb70905760ba5292db302656fb447b89caf0b991, fresh whole-graph semantic review and exact-diff PASS, report SHA256 8bd37cf179959d5270a23d11de8c973afa8bc195c288120b687add82a07af61f; current-P validation and dispatch preflight passed. F1 was withdrawn after behavior-level checking; F2/F3 are now explicit .86/.134 Plan handoffs. Cross-host path visibility is not evidence loss or a reason to prune worktrees.
+Manager orientation to verify before reliance: .81 already delivered the six registered buildable foundation roots and their real existing-lock consumption. Preserve that delivered topology, E2E-selected behavior and all accepted .144 frozen FULL control/execution-contract bytes; do not recreate them. This task owns the additional pinned Android/emulator/JDK21 and FULL dependency/adoption closure, reconciliation and hermetic probes. Its actual remaining delta must be established from current source and locks before editing. D1 foundation preservation remains structurally guarded by .81 AC1/AC2.
+Environment: real host /dev/kvm is readable and writable with AMD svm (ordinary sandbox hides it); runtime qualification is still required in the candidate. Workspace had approximately25GiB free at dispatch preparation: reuse accepted caches and the existing isolated worktree, bound scratch under /home/vscode/bgow-scratch, and never prune unrelated registrations, images or evidence.
+Worker supplies focused regressions and causal control/mutation proof with captured exit codes. Root runs official gates once on the frozen complete candidate, including the separately scoped verify-android-toolchain target; ordinary verify must retain its current device-free, read-only, capability-dropped posture. Candidate is exactly one commit whose parent is this checkpoint. No partial READY, detached unfinished proof, new canonical pin, changed frozen plan or permission bypass. Implementation deadline: 2026-09-21T15:00:00Z.
 <!-- SECTION:NOTES:END -->
