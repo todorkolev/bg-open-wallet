@@ -142,17 +142,21 @@ class OwnerLockContentTests(unittest.TestCase):
             lock_index.validate_owner_lock_contents(root, lock_index.REQUIRED_OWNER_LOCKS[2])
 
     def test_real_repository_discovery_reaches_absent_owner_lock(self) -> None:
+        # The repository selects SYNTHETIC_FULL_V1, so discovery runs over the
+        # selected input set. The first absent owner lock is the same one.
         with self.assertRaisesRegex(CanonicalError, "required tracked input is absent: infra/key-management"):
-            lock_index.expected_repository_rows(ROOT)
+            lock_index.expected_repository_rows(ROOT, lock_index.SELECTED_LOCK_INDEX)
 
     def test_unborn_repository_partial_index_with_empty_owner_locks_is_rejected(self) -> None:
         """Public admission must not inherit an unborn-HEAD exemption."""
 
         with _scratch() as directory:
             root = Path(directory)
+            profile = lock_index.SELECTED_LOCK_INDEX
             registry = lock_index._component_registry()  # type: ignore[attr-defined]
-            native = registry.validate_repository(ROOT)["native_locks"]
-            discovered = list(registry.fixed_index_rows())
+            selection = registry.SELECTIONS[profile.registry_selection_profile_id]
+            native = registry.validate_repository(ROOT, selection=selection)["native_locks"]
+            discovered = list(registry.fixed_index_rows(selection))
             discovered.extend((path, "NATIVE_LOCK") for path in native)
             discovered.sort()
             _copy(root, "baseline/versions.lock")
@@ -175,8 +179,8 @@ class OwnerLockContentTests(unittest.TestCase):
             )
             partial = canonical.canonicalize({
                 "schema_version": 1,
-                "profile_id": "onboarding-synthetic-v1",
-                "execution_overlay": "SYNTHETIC_E2E_V1",
+                "profile_id": profile.profile_id,
+                "execution_overlay": profile.execution_overlay,
                 "versions_lock_sha256": canonical.sha256_hex(
                     (root / "baseline/versions.lock").read_bytes()
                 ),
@@ -190,7 +194,9 @@ class OwnerLockContentTests(unittest.TestCase):
                 ],
             })
             with self.assertRaisesRegex(CanonicalError, "OWNER_SCHEMA_REJECTED"):
-                lock_index.validate_lock_index(partial, repository_root=root)
+                lock_index.validate_lock_index(
+                    partial, repository_root=root, profile=profile
+                )
 
 
 class OsvStreamingTests(unittest.TestCase):

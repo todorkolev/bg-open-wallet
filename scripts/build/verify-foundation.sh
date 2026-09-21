@@ -33,6 +33,7 @@ required_files=(
   "$script_dir/provision_web_dependencies.py"
   "$script_dir/provision-manager-runtime.sh"
   "$script_dir/run-target.sh"
+  "$script_dir/smoke_full_topology.py"
   "$script_dir/test-manager-runtime-pin.sh"
   "$script_dir/test-reproducibility.sh"
   "$script_dir/toolchains.lock.json"
@@ -53,10 +54,11 @@ done < <(find "$script_dir" -type f -name '*.sh' -print | LC_ALL=C sort)
 python3 -B "$script_dir/verify_lock.py"
 python3 -B "$script_dir/component_registry.py"
 python3 -B "$script_dir/component_compose.py"
+python3 -B "$script_dir/smoke_full_topology.py"
 python3 -B -m unittest discover -s "$script_dir" -p 'test_*.py'
 bash "$script_dir/verify-security.sh"
 bash "$script_dir/check-manager-runtime.sh"
 bash "$script_dir/test-manager-runtime-pin.sh"
 bash "$script_dir/verify-mobile-static-image.sh"
 
-printf 'B10 build-foundation structural, registry, compose-profile, lock, security and OCI-closure checks passed.\n'
+printf 'B10 build-foundation structural, registry, compose-profile, FULL topology smoke, lock, security and OCI-closure checks passed.\n'

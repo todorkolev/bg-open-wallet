@@ -91,6 +91,7 @@ FIXTURES = REPOSITORY_ROOT / "infra/platform/release/fixtures"
 RECORD = REPOSITORY_ROOT / "scripts/release/NOT-EXECUTABLE-AT-THIS-GATE.md"
 SECURITY_EXIT_RECORD = REPOSITORY_ROOT / "scripts/release/SECURITY-EXIT.json"
 MACHINE_PROFILE = REPOSITORY_ROOT / "baseline/test-profiles/onboarding-synthetic-v1.yaml"
+FULL_MACHINE_PROFILE = REPOSITORY_ROOT / "baseline/test-profiles/synthetic-full-v1.yaml"
 BACKLOG_TASKS = REPOSITORY_ROOT / "backlog/tasks"
 CONTRACT_VECTORS = (
     REPOSITORY_ROOT
@@ -1433,7 +1434,10 @@ def _deleted_enforcement(mode: str):
             if row["artifact_id"] == artifact_id
         )
     if mode == "artifact_id":
-        return lambda row, _label: row["artifact_id"]
+        # The third parameter is the explicitly selected artifact-set profile.
+        # The deletion still removes exactly the enforcement it always did:
+        # the row is returned unvalidated.
+        return lambda row, _label, _profile=None: row["artifact_id"]
     if mode == "identity":
         return lambda value, _label: value
     if mode == "first_arg":
@@ -2123,6 +2127,10 @@ def read(name: str) -> bytes:
 
 def load_profile() -> dict:
     return yaml.safe_load(MACHINE_PROFILE.read_text(encoding="utf-8"))
+
+
+def load_full_profile() -> dict:
+    return yaml.safe_load(FULL_MACHINE_PROFILE.read_text(encoding="utf-8"))
 
 
 def named_locked_execution_inputs(root: Path) -> set[str]:
@@ -7256,12 +7264,255 @@ class TrustCapsuleAndCutRecordTests(unittest.TestCase):
             )
 
 
+class FullArtifactSetInventoryTests(unittest.TestCase):
+    """AC11: the FULL-selected inventory is derived, bound and refusable.
+
+    ``_independent_inventory`` re-derives the whole inventory from its inputs
+    -- the component registry's active set, the declared unit allocation and
+    the inherited non-OCI rows -- without reading the template table, so a
+    table that stopped being that derivation fails here.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.registry = lock_index._component_registry()  # type: ignore[attr-defined]
+        cls.active = frozenset(
+            row.component_id
+            for row in cls.registry.FULL_SELECTION.components
+            if row.active
+        )
+        cls.profile = artifact_set_module.FULL_ARTIFACT_SET
+
+    @staticmethod
+    def _independent_inventory(active: frozenset[str]) -> dict[str, str]:
+        """Re-derive artifact id -> family from the inputs, not the table."""
+
+        inventory: dict[str, str] = {}
+        for unit, components in artifact_set_module.FULL_EXECUTION_UNIT_COMPONENTS.items():
+            if not set(components) & set(active):
+                continue
+            inventory[f"oci-{unit}"] = unit
+        for family in artifact_set_module.FULL_NON_UNIT_COMPONENTS:
+            identifier = {
+                "android-verifier": "android-verifier-apk",
+                "android-wallet": "android-wallet-apk",
+                "extension-abca-keycloak": "extension-abca-keycloak-jar",
+                "extension-keycloak-ops-keys-provider": "extension-keycloak-ops-keys-provider-jar",
+                "extension-spire-keymanager": "extension-spire-keymanager-plugin",
+                "ios-wallet": artifact_set_module.FULL_IOS_ARTIFACT_ID,
+                "operator-portal": "oci-operator-portal",
+            }[family]
+            inventory[identifier] = family
+        return inventory
+
+    def test_the_full_inventory_equals_its_independent_derivation(self) -> None:
+        derived = self._independent_inventory(self.active)
+        actual = {
+            row["artifact_id"]: row["artifact_family_id"] for row in self.profile.templates
+        }
+        self.assertEqual(actual, derived)
+        # Row and family counts are consequences, not the inherited ceiling
+        # and not an invented FULL constant.
+        self.assertEqual(self.profile.row_cardinality, len(derived))
+        self.assertEqual(self.profile.family_cardinality, len(set(derived.values())))
+        self.assertNotEqual(
+            self.profile.row_cardinality, artifact_set_module.ARTIFACT_ROW_CARDINALITY
+        )
+
+    def test_every_execution_unit_name_is_named_by_the_canonical_stack(self) -> None:
+        stack = (
+            REPOSITORY_ROOT / "docs/architecture/implementation-technology-stack.md"
+        ).read_text(encoding="utf-8")
+        for unit in artifact_set_module.FULL_EXECUTION_UNIT_COMPONENTS:
+            with self.subTest(unit=unit):
+                self.assertIn(unit.removesuffix("-service"), stack)
+
+    def test_the_allocation_is_total_over_the_active_component_set(self) -> None:
+        artifact_set_module.check_full_template_table(self.active)
+        allocated: set[str] = set()
+        for components in artifact_set_module.FULL_EXECUTION_UNIT_COMPONENTS.values():
+            allocated.update(components)
+        for components in artifact_set_module.FULL_NON_UNIT_COMPONENTS.values():
+            allocated.update(components)
+        allocated.update(artifact_set_module.FULL_NON_ARTEFACT_COMPONENTS)
+        self.assertEqual(allocated, set(self.active))
+
+    def test_a_missing_unit_an_extra_row_and_a_second_image_are_refused(self) -> None:
+        original = artifact_set_module.FULL_ARTIFACT_TEMPLATES
+        try:
+            # Missing unit.
+            artifact_set_module.FULL_ARTIFACT_TEMPLATES = tuple(
+                row for row in original if row["artifact_id"] != "oci-key-broker"
+            )
+            with self.assertRaisesRegex(CanonicalError, "execution-unit image rows differ"):
+                artifact_set_module.check_full_template_table(self.active)
+            # A second image for the same unit.
+            duplicate = dict(original[0])
+            duplicate["artifact_id"] = "oci-key-broker-second"
+            duplicate["artifact_family_id"] = "key-broker"
+            artifact_set_module.FULL_ARTIFACT_TEMPLATES = tuple(
+                sorted(original + (duplicate,), key=lambda row: row["artifact_id"])
+            )
+            with self.assertRaisesRegex(CanonicalError, "exactly one row per family"):
+                artifact_set_module.check_full_template_table(self.active)
+            # An extra per-component image row.
+            extra = dict(original[0])
+            extra["artifact_id"] = "oci-svc-preg"
+            extra["artifact_family_id"] = "svc-preg"
+            artifact_set_module.FULL_ARTIFACT_TEMPLATES = tuple(
+                sorted(original + (extra,), key=lambda row: row["artifact_id"])
+            )
+            with self.assertRaisesRegex(CanonicalError, "execution-unit image rows differ"):
+                artifact_set_module.check_full_template_table(self.active)
+        finally:
+            artifact_set_module.FULL_ARTIFACT_TEMPLATES = original
+        artifact_set_module.check_full_template_table(self.active)
+
+    def test_an_unallocated_active_component_is_refused(self) -> None:
+        with self.assertRaisesRegex(CanonicalError, "not total over the active set"):
+            artifact_set_module.check_full_template_table(
+                frozenset(self.active | {"SVC-NEWCOMPONENT"})
+            )
+
+    def test_an_inactive_component_in_a_unit_is_refused(self) -> None:
+        with self.assertRaisesRegex(CanonicalError, "inactive or unknown components"):
+            artifact_set_module.check_full_template_table(
+                frozenset(self.active - {"SVC-PREG"})
+            )
+
+    def _full_instance(self) -> dict:
+        digest = "a" * 64
+        rows = []
+        for template in self.profile.templates:
+            row = {
+                "artifact_id": template["artifact_id"],
+                "artifact_family_id": template["artifact_family_id"],
+                "channel": template["channel"],
+                "media_type": template["media_type"],
+                "artifact_digest": digest,
+                "sbom_digest": "b" * 64,
+                "provenance_digest": "c" * 64,
+                "signature_scheme": template["signature_scheme"],
+                "signature_identity": template["signature_identity_source"],
+                "signature_evidence_digest": (
+                    "c" * 64 if template["signature_scheme"] == "COSIGN_DSSE" else "d" * 64
+                ),
+            }
+            rows.append(row)
+        return {
+            "schema_version": 1,
+            "profile_id": self.profile.profile_id,
+            "run_id": "ABEiM0RVZneImaq7zN3u_w",
+            "release_profile_id": self.profile.release_profile_id,
+            "execution_overlay": self.profile.execution_overlay,
+            "source_commit": "1f2e3d4c5b6a798807162534435261708f9e0d1c",
+            "artifacts": sorted(rows, key=lambda row: row["artifact_id"]),
+        }
+
+    def test_a_valid_full_control_validates_and_each_negative_is_refused(self) -> None:
+        control = self._full_instance()
+        raw = canonical.canonicalize(control)
+        value = artifact_set_module.validate_artifact_set(raw, self.profile)
+        self.assertEqual(len(value["artifacts"]), self.profile.row_cardinality)
+
+        negatives = {
+            "missing row": lambda item: item["artifacts"].pop(0),
+            "duplicate row": lambda item: item["artifacts"].append(
+                copy.deepcopy(item["artifacts"][0])
+            ),
+            "unexpected row": lambda item: item["artifacts"].__setitem__(
+                0, {**copy.deepcopy(item["artifacts"][0]), "artifact_id": "oci-not-selected"}
+            ),
+            "inactive component row": lambda item: item["artifacts"].__setitem__(
+                0, {**copy.deepcopy(item["artifacts"][0]), "artifact_id": "oci-adp-qtsp"}
+            ),
+            "wrong profile": lambda item: item.__setitem__(
+                "profile_id", artifact_set_module.PROFILE_ID
+            ),
+            "wrong overlay": lambda item: item.__setitem__(
+                "execution_overlay", artifact_set_module.EXECUTION_OVERLAY
+            ),
+            "wrong release profile": lambda item: item.__setitem__(
+                "release_profile_id", "V9-Z_NOT_SELECTED"
+            ),
+            "misbound family": lambda item: item["artifacts"][0].__setitem__(
+                "artifact_family_id", "operator-portal"
+            ),
+            "misbound channel": lambda item: item["artifacts"][0].__setitem__(
+                "channel", "ATTACKER_CHANNEL"
+            ),
+            "misbound media type": lambda item: item["artifacts"][0].__setitem__(
+                "media_type", "application/octet-stream"
+            ),
+            "apple signature scheme": lambda item: item["artifacts"][-1].__setitem__(
+                "signature_scheme", "APPLE_DEVELOPMENT_OR_AD_HOC"
+            ),
+            "simulator signature scheme": lambda item: item["artifacts"][-1].__setitem__(
+                "signature_scheme", "NONE_SIMULATOR_DIGEST_BOUND"
+            ),
+        }
+        for case, mutate in negatives.items():
+            with self.subTest(case=case):
+                spoiled = copy.deepcopy(control)
+                mutate(spoiled)
+                self.assertNotEqual(spoiled, control)
+                with self.assertRaises(CanonicalError):
+                    artifact_set_module.validate_artifact_set(
+                        canonical.canonicalize(spoiled), self.profile
+                    )
+        # The control still validates after every negative, so the refusals
+        # above are not a permanently broken fixture.
+        artifact_set_module.validate_artifact_set(raw, self.profile)
+
+    def test_the_ios_row_carries_no_native_or_apple_claim(self) -> None:
+        row = self.profile.by_artifact_id[artifact_set_module.FULL_IOS_ARTIFACT_ID]
+        self.assertEqual(row["artifact_family_id"], "ios-wallet")
+        self.assertEqual(row["signature_scheme"], "COSIGN_DSSE")
+        self.assertNotIn("ipa", row["media_type"].lower())
+        self.assertNotIn("simulator", row["artifact_id"])
+        identifiers = set(self.profile.required_artifact_ids)
+        self.assertNotIn("ios-wallet-physical-ipa", identifiers)
+        self.assertNotIn("ios-wallet-simulator-app-tar", identifiers)
+        self.assertNotIn(
+            "APPLE_DEVELOPMENT_OR_AD_HOC", set(self.profile.allowed_signature_schemes)
+        )
+        self.assertNotIn(
+            "NONE_SIMULATOR_DIGEST_BOUND", set(self.profile.allowed_signature_schemes)
+        )
+
+    def test_the_e2e_inventory_retains_its_exact_bindings(self) -> None:
+        e2e = artifact_set_module.E2E_ARTIFACT_SET
+        self.assertEqual(e2e.row_cardinality, 21)
+        self.assertEqual(e2e.family_cardinality, 20)
+        self.assertEqual(e2e.profile_id, artifact_set_module.PROFILE_ID)
+        self.assertEqual(e2e.execution_overlay, artifact_set_module.EXECUTION_OVERLAY)
+        self.assertEqual(e2e.multi_row_families, (artifact_set_module.IOS_WALLET_FAMILY_ID,))
+        self.assertEqual(
+            e2e.templates, artifact_set_module.ARTIFACT_TEMPLATES
+        )
+        self.assertEqual(
+            list(e2e.allowed_signature_schemes),
+            list(artifact_set_module.ALLOWED_SIGNATURE_SCHEMES),
+        )
+        artifact_set_module.check_template_table()
+        # The default remains the parent selection, so the existing release
+        # tail is bound to exactly the bindings it had.
+        raw = read("artifact-set.jcs.json")
+        artifact_set_module.validate_artifact_set(raw)
+        with self.assertRaises(CanonicalError):
+            artifact_set_module.validate_artifact_set(raw, self.profile)
+
+
+
 class LockIndexAndOciTests(unittest.TestCase):
     @staticmethod
     def _materialize_index_repository(root: Path) -> None:
         registry = lock_index._component_registry()  # type: ignore[attr-defined]
-        native = registry.validate_repository(REPOSITORY_ROOT)["native_locks"]
-        paths = {path for path, _ in registry.fixed_index_rows()} | set(native)
+        selection = registry.SELECTIONS[
+            lock_index.SELECTED_LOCK_INDEX.registry_selection_profile_id
+        ]
+        native = registry.validate_repository(REPOSITORY_ROOT, selection=selection)["native_locks"]
+        paths = {path for path, _ in registry.fixed_index_rows(selection)} | set(native)
         paths.add("baseline/versions.lock")
         for path in sorted(paths):
             target = root / path
@@ -9069,6 +9320,9 @@ class LockIndexAndOciTests(unittest.TestCase):
         expected = load_profile()["distribution"]["implementation_lock_closure"]
         self.assertEqual(list(lock_index.REQUIRED_OWNER_LOCKS), expected["required_owner_locks"])
         self.assertEqual(
+            list(lock_index.E2E_LOCK_INDEX.owner_locks), expected["required_owner_locks"]
+        )
+        self.assertEqual(
             list(lock_index.OWNER_LOCK_ROW_EXACT_FIELDS),
             expected["required_owner_lock_row_exact_fields"],
         )
@@ -9080,14 +9334,159 @@ class LockIndexAndOciTests(unittest.TestCase):
         self.assertEqual(lock_index.INDEX_OWNER_TASK, expected["release_lock_index_owner"])
         self.assertEqual(list(lock_index.LOCK_KINDS), expected["release_lock_index_lock_kind_allowlist"])
 
-    def test_the_fixed_index_is_exactly_fifty_three_rows(self) -> None:
-        lock_index.check_owner_lock_table()
-        manifests = [f"services/component-{index:02d}/COMPONENT.yaml" for index in range(38)]
-        rows = lock_index.fixed_rows(manifests)
-        self.assertEqual(len(rows), 53)
-        self.assertEqual(len({path for path, _ in rows}), 53)
-        with self.assertRaises(CanonicalError):
-            lock_index.fixed_rows(manifests[:37])
+    def test_the_fixed_index_row_formula_is_profile_conditional(self) -> None:
+        for profile, manifests, expected in (
+            (lock_index.E2E_LOCK_INDEX, 38, 53),
+            (lock_index.FULL_LOCK_INDEX, 39, 52),
+        ):
+            with self.subTest(profile=profile.profile_id):
+                lock_index.check_owner_lock_table(profile)
+                paths = [
+                    f"services/component-{index:02d}/COMPONENT.yaml" for index in range(manifests)
+                ]
+                rows = lock_index.fixed_rows(paths, profile)
+                self.assertEqual(len(rows), expected)
+                self.assertEqual(len({path for path, _ in rows}), expected)
+                with self.assertRaises(CanonicalError):
+                    lock_index.fixed_rows(paths[:-1], profile)
+        # The same component manifest count under the inherited seven-owner
+        # shape would be 54 rows, which is the canonical conditional clause.
+        self.assertEqual(lock_index.FULL_INHERITED_SEVEN_OWNER_ROW_COUNT, 54)
+
+
+    def test_full_owner_lock_table_is_derived_from_dec_030_and_the_full_profile(self) -> None:
+        """AC5: prove the FULL branch from the canonical delta and DEC-030."""
+
+        delta = load_full_profile()["component_registry_delta"]
+        profile = lock_index.FULL_LOCK_INDEX
+        parent = {row["path"]: row for row in lock_index.REQUIRED_OWNER_LOCKS}
+
+        # Every applicable FULL owner lock is at its INHERITED owner path.
+        for row in profile.owner_locks:
+            with self.subTest(path=row["path"]):
+                self.assertIn(row["path"], parent)
+                self.assertEqual(set(row), set(lock_index.FULL_OWNER_LOCK_ROW_EXACT_FIELDS))
+
+        # Apple development signing is the one not-applicable input, and
+        # DEC-030 clause 6 is the reason: the iOS ceiling is web rendering
+        # over IOSWalletCore with no simulator, archive, device or platform
+        # claim, so there is no Apple-signed output to qualify.
+        self.assertEqual(len(profile.not_applicable_owner_locks), 1)
+        apple = profile.not_applicable_owner_locks[0]
+        self.assertEqual(
+            apple["path"],
+            "integration/mobile/ios-qualification/locks/apple-development-signing-v1.lock.json",
+        )
+        self.assertEqual(apple["applicability"], "NOT_APPLICABLE")
+        self.assertTrue(apple["missing_input"])
+        ios_delta = load_full_profile()["ios_delta"]
+        self.assertEqual(ios_delta["ceiling"], "SWIFTUI_SCREEN_WEB_RENDERING_OVER_IOSWalletCore")
+        self.assertEqual(
+            ios_delta["native_simulator_archive_device_or_platform_claim"], "PROHIBITED"
+        )
+        decision = (REPOSITORY_ROOT / "docs/governance/decisions/DEC-030.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("IOSWalletCore", decision)
+
+        # The applicable set is six owner locks plus their six schemas, the
+        # one common component schema and the 39 effective manifests.
+        self.assertEqual(len(profile.owner_locks), 6)
+        self.assertEqual(
+            profile.component_manifest_count, delta["effective_cardinality"]["total"]
+        )
+        self.assertEqual(profile.fixed_row_count, 52)
+        self.assertEqual(
+            delta["when_inherited_seven_owner_lock_index_applies"][
+                "required_fixed_index_row_count_before_native_lock_deduplication"
+            ],
+            lock_index.FULL_INHERITED_SEVEN_OWNER_ROW_COUNT,
+        )
+
+        # Byte-identical inherited schemas for four rows; the two DEC-030
+        # variants for Android qualification and the release run context.
+        inherited = {
+            row["path"]: row["schema_path"]
+            for row in profile.owner_locks
+            if parent[row["path"]]["schema_path"] == row["schema_path"]
+        }
+        self.assertEqual(
+            sorted(inherited),
+            sorted(
+                [
+                    "infra/key-management/locks/synthetic-key-provider-v1.lock.json",
+                    "infra/platform/local/locks/synthetic-run-transport-v1.lock.json",
+                    "scripts/build/toolchains.lock.json",
+                    "scripts/release/supply-chain/trivy-trust-lock.json",
+                ]
+            ),
+        )
+        variants = {
+            row["path"]: row["schema_path"]
+            for row in profile.owner_locks
+            if row["path"] not in inherited
+        }
+        self.assertEqual(
+            variants,
+            {
+                "infra/platform/local/locks/synthetic-release-run-context-v1.lock.json":
+                    "packages/contracts/generated/implementation-locks/synthetic-release-run-context-full-v1.schema.json",
+                "integration/mobile/android-qualification/locks/android-qualification-v1.lock.json":
+                    "packages/contracts/generated/implementation-locks/android-qualification-full-v1.schema.json",
+            },
+        )
+
+        # The shared transport schema carries BGOW-001.144's CoreDNS member.
+        transport_schema = json.loads(
+            (
+                REPOSITORY_ROOT
+                / "packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertIn("coredns_image_manifest_sha256", transport_schema["properties"])
+
+        # producer_task is the paired schema's owner_task; release acceptance
+        # is bound separately and may name more than one task.
+        for row in profile.owner_locks:
+            with self.subTest(path=row["path"]):
+                schema = json.loads(
+                    (REPOSITORY_ROOT / row["schema_path"]).read_text(encoding="utf-8")
+                )
+                self.assertEqual(
+                    schema["properties"]["owner_task"]["const"], row["producer_task"]
+                )
+        self.assertEqual(
+            profile.acceptance_tasks,
+            {
+                "infra/key-management/locks/synthetic-key-provider-v1.lock.json": ("BGOW-001.85",),
+                "infra/platform/local/locks/synthetic-run-transport-v1.lock.json": ("BGOW-001.85",),
+                "scripts/build/toolchains.lock.json": ("BGOW-001.02", "BGOW-001.82"),
+                "scripts/release/supply-chain/trivy-trust-lock.json": ("BGOW-001.149",),
+                "integration/mobile/android-qualification/locks/android-qualification-v1.lock.json": (
+                    "BGOW-001.142",
+                ),
+                "infra/platform/local/locks/synthetic-release-run-context-v1.lock.json": (
+                    "BGOW-001.128",
+                ),
+            },
+        )
+
+    def test_a_full_owner_row_claiming_a_foreign_producer_is_refused(self) -> None:
+        row = dict(lock_index.FULL_LOCK_INDEX.owner_locks[0])
+        row["producer_task"] = "BGOW-001.99"
+        with self.assertRaisesRegex(CanonicalError, "OWNER_PRODUCER_TASK_MISMATCH"):
+            lock_index.validate_owner_lock_contents(REPOSITORY_ROOT, row)
+
+    def test_the_apple_row_absence_rejects_no_full_index(self) -> None:
+        apple = lock_index.FULL_LOCK_INDEX.not_applicable_owner_locks[0]["path"]
+        self.assertFalse((REPOSITORY_ROOT / apple).exists())
+        self.assertNotIn(
+            apple, {row["path"] for row in lock_index.FULL_LOCK_INDEX.owner_locks}
+        )
+        paths = [f"services/component-{index:02d}/COMPONENT.yaml" for index in range(39)]
+        rows = lock_index.fixed_rows(paths, lock_index.FULL_LOCK_INDEX)
+        self.assertNotIn(apple, {path for path, _ in rows})
+        self.assertEqual(len(rows), 52)
 
     def test_the_lock_index_instance_is_not_written_by_this_task(self) -> None:
         self.assertFalse((REPOSITORY_ROOT / lock_index.INDEX_PATH).exists())
@@ -9096,8 +9495,9 @@ class LockIndexAndOciTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self._materialize_index_repository(root)
+            profile = lock_index.SELECTED_LOCK_INDEX
             with self.assertRaisesRegex(CanonicalError, "OWNER_SCHEMA_REJECTED"):
-                lock_index.expected_repository_rows(root)
+                lock_index.expected_repository_rows(root, profile)
 
             # This fixture deliberately contains {} owner-lock stand-ins so
             # its independent path/kind/digest assertions can stay structural.
@@ -9106,11 +9506,15 @@ class LockIndexAndOciTests(unittest.TestCase):
             with mock.patch.object(
                 lock_index, "validate_owner_lock_contents", return_value={}
             ):
-                rows = lock_index.expected_repository_rows(root)
+                rows = lock_index.expected_repository_rows(root, profile)
+            self.assertEqual(
+                len([row for row in rows if row["lock_kind"] != "NATIVE_LOCK"]),
+                profile.fixed_row_count,
+            )
             value = {
                 "schema_version": 1,
-                "profile_id": artifact_set_module.PROFILE_ID,
-                "execution_overlay": artifact_set_module.EXECUTION_OVERLAY,
+                "profile_id": profile.profile_id,
+                "execution_overlay": profile.execution_overlay,
                 "versions_lock_sha256": canonical.sha256_hex(
                     (root / "baseline/versions.lock").read_bytes()
                 ),
@@ -9120,7 +9524,7 @@ class LockIndexAndOciTests(unittest.TestCase):
             with mock.patch.object(
                 lock_index, "validate_owner_lock_contents", return_value={}
             ):
-                lock_index.validate_lock_index(raw, repository_root=root)
+                lock_index.validate_lock_index(raw, repository_root=root, profile=profile)
 
             forged = copy.deepcopy(value)
             manifest = next(
@@ -9130,7 +9534,9 @@ class LockIndexAndOciTests(unittest.TestCase):
             with mock.patch.object(
                 lock_index, "validate_owner_lock_contents", return_value={}
             ), self.assertRaises(CanonicalError) as raised:
-                lock_index.validate_lock_index(canonical.canonicalize(forged), repository_root=root)
+                lock_index.validate_lock_index(
+                    canonical.canonicalize(forged), repository_root=root, profile=profile
+                )
             self.assertIn("repository discovery", str(raised.exception))
 
     @covers_abuse_cases("OCI_CONFIG_VALUE_DRIFT")

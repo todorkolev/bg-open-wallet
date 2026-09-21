@@ -46,6 +46,7 @@ private val NORMAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "ac2-build-runtime-topology" to ::ac2BuildRuntimeTopology,
     "ac3-transparency-preservation" to ::ac3TransparencyPreservation,
     "ac4-entry-point-absence" to ::ac4EntryPointAbsence,
+    "ac6-forbidden-set-only-absence" to ::ac6AbsenceOraclesAreForbiddenSetOnly,
     "evidence-obligation-completeness" to ::evidenceObligationCompleteness,
 )
 private val MUTATION_TESTS = mapOf("mutation-load-bearing" to ::mutationLoadBearing)
@@ -134,7 +135,13 @@ private fun ac1DrivenDisabledRejections() {
     )
     checkThat(sourceStateBefore == sourceState(ROOT.resolve("services/validation-service/src/main"), ROOT.resolve("infra/evidence/src/main")), "validator rejection changed source/evidence state")
 
-    checkThat(ACTIVE_ROUTE_POLICIES.keys == DisabledCapabilitiesOracle.activeVerifierRoutes, "real verifier route allowlist drifted")
+    checkThat(
+        ACTIVE_ROUTE_POLICIES.keys.isNotEmpty() &&
+            ACTIVE_ROUTE_POLICIES.keys.none { route ->
+                DisabledCapabilitiesOracle.forbiddenVerifierRoutes.any { route.contains(it) }
+            },
+        "the real verifier route allowlist admits a route this selection forbids: ${ACTIVE_ROUTE_POLICIES.keys.sorted()}",
+    )
     val poisonBuilder = allocateWithoutConstructor(OnlineRequestBuilder::class.java)
     val store = EphemeralVerifierStore(Clock.fixed(Instant.parse("2026-08-30T00:00:00Z"), ZoneOffset.UTC))
     val facade = VerifierFacade(poisonBuilder, store)
@@ -168,11 +175,21 @@ private fun ac1DrivenDisabledRejections() {
 private fun ac2BuildRuntimeTopology() {
     val registry = Files.readString(ROOT.resolve("scripts/build/component_registry.py"))
     val rows = DisabledCapabilitiesOracle.inspectRegistrySource(registry)
-    checkThat(rows.single { it.componentId == "ADP-QTSP" }.active.not(), "ADP-QTSP active")
-    checkThat(rows.single { it.componentId == "ADP-SCA" }.active.not(), "ADP-SCA active")
+    val active = rows.count { it.active }
+    // The effective topology is derived by the oracle from the registry rows
+    // and the canonical delta, so these assertions read what was derived
+    // rather than restating a number this oracle also supplied.
+    DisabledCapabilitiesOracle.inactiveComponentIds.forEach { id ->
+        checkThat(rows.single { it.componentId == id }.active.not(), "$id active while the selection keeps it inactive")
+    }
+    checkThat(active == rows.size - DisabledCapabilitiesOracle.inactiveComponentIds.size, "derived active count drifted")
     DisabledCapabilitiesOracle.inspectAdapterStubs(ROOT.resolve("adapters"))
-    checkThat(regularFiles(ROOT.resolve("adapters/qtsp")) == setOf("COMPONENT.yaml"), "QTSP stub gained topology")
-    checkThat(regularFiles(ROOT.resolve("adapters/payment-sca")) == setOf("COMPONENT.yaml"), "payment stub gained topology")
+    DisabledCapabilitiesOracle.inactiveDisabledAdapterRoots.forEach { adapter ->
+        checkThat(
+            regularFiles(ROOT.resolve("adapters/$adapter")) == setOf("COMPONENT.yaml"),
+            "$adapter stub gained topology",
+        )
+    }
 
     DisabledCapabilitiesOracle.inspectSettings(Files.readString(ROOT.resolve("settings.gradle.kts")))
     DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(ROOT)
@@ -186,12 +203,92 @@ private fun ac2BuildRuntimeTopology() {
         ROOT.resolve("integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json"),
     )
     composition.verifyRepositoryBindings(ROOT)
-    checkThat(composition.componentBindings.map { it.componentId } == DisabledCapabilitiesOracle.controlPlaneComponents, "runtime control-plane component set drifted")
+    val bound = composition.componentBindings.map { it.componentId }
+    checkThat(bound.isNotEmpty() && bound.toSet().size == bound.size, "control-plane bindings unreadable or duplicated")
+    checkThat(
+        bound.none { it in DisabledCapabilitiesOracle.forbiddenControlPlaneComponents },
+        "a component this selection keeps inactive obtained a control-plane binding: $bound",
+    )
     checkThat(composition.externalProcessors.isEmpty(), "external processor admitted")
     checkThat(composition.productionClaims.isEmpty(), "production/qualified claim admitted")
     checkThat(composition.admittedFallbacks.isEmpty(), "runtime fallback admitted")
-    attacked += setOf("ADP_QTSP_INACTIVE", "ADP_SCA_INACTIVE", "NO_QTSP_PAYMENT_TOPOLOGY", "CONTROL_PLANE_ABSENCE_ALLOWLIST")
-    println("PROOF AC2 registry=38/29-active QTSP+SCA=inactive-empty-overlay stubs=COMPONENT-only disabled-settings/build/coordinates=absent control_plane=7-components/no-processors/no-claims/no-fallbacks")
+    attacked += setOf("ADP_QTSP_INACTIVE", "INACTIVE_COMPONENT_SET", "NO_QTSP_TOPOLOGY", "CONTROL_PLANE_ABSENCE_ALLOWLIST")
+    println(
+        "PROOF AC2 selection=${DisabledCapabilitiesOracle.selected} registry=${rows.size}/$active-active " +
+            "inactive=${DisabledCapabilitiesOracle.inactiveComponentIds.sorted().joinToString("+")} " +
+            "stubs=COMPONENT-only disabled-settings/build/coordinates=absent " +
+            "control_plane=${bound.size}-components/no-forbidden/no-processors/no-claims/no-fallbacks",
+    )
+}
+
+/**
+ * AC6: every absence assertion above states only the forbidden set, so adding
+ * one new module or one new active route cannot break an oracle this task does
+ * not own. The demonstration adds exactly those two things to a disposable
+ * copy of the inputs and shows every absence oracle still passes, then shows
+ * that a genuinely forbidden addition is still refused.
+ */
+private fun ac6AbsenceOraclesAreForbiddenSetOnly() {
+    val settings = Files.readString(ROOT.resolve("settings.gradle.kts"))
+    val withNewModule = settings + "\ninclude(\":svc-new-run2-module\")\n" +
+        "project(\":svc-new-run2-module\").projectDir = file(\"services/new-run2-module\")\n"
+    DisabledCapabilitiesOracle.inspectSettings(withNewModule)
+    checkThat(true, "a new registered module does not break the settings absence oracle")
+
+    val verifierSource = Files.readString(
+        ROOT.resolve("services/verifier/src/main/kotlin/bg/openwallet/verifier/VerifierFacade.kt"),
+    )
+    val withNewRoute = verifierSource.replace(
+        "class VerifierFacade",
+        "private val NEW_RUN2_ROUTE = \"BROWSER_DIGITAL_CREDENTIALS\" to RoutePolicy\n\nclass VerifierFacade",
+    )
+    checkThat(withNewRoute != verifierSource, "the new-route fixture did not change the source")
+    DisabledCapabilitiesOracle.inspectVerifierSource(withNewRoute)
+
+    val evidenceRoot = ROOT.resolve("infra/evidence/src/main/kotlin/bg/openwallet/infra/evidence")
+    val evidenceSources = sourceFiles(evidenceRoot, ".kt").toMutableMap()
+    evidenceSources["NewRun2Evidence.kt"] = "package bg.openwallet.infra.evidence\n\nfun newRun2Surface() = Unit\n"
+    DisabledCapabilitiesOracle.inspectEvidenceSources(evidenceSources)
+
+    val compositionSource = Files.readString(
+        ROOT.resolve("integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt"),
+    )
+    val withNewComponent = compositionSource.replace(
+        "private val EXPECTED_COMPONENTS = listOf(",
+        "private val EXPECTED_COMPONENTS = listOf(\n    ComponentBinding(\"SVC-PREG\", \"services/provider-registry\", \"registry-service\"),",
+    )
+    checkThat(withNewComponent != compositionSource, "the new-component fixture did not change the source")
+    DisabledCapabilitiesOracle.inspectControlPlaneSource(withNewComponent)
+
+    // The same oracles still refuse a genuinely forbidden addition, so the
+    // conversion above did not turn them into checks that cannot fail.
+    expectFailure<ProofFailure>("DISABLED_SETTINGS_PROJECT_PRESENT") {
+        DisabledCapabilitiesOracle.inspectSettings(
+            settings + "\ninclude(\":adp-qtsp\")\n",
+        )
+    }
+    expectFailure<ProofFailure>("DISABLED_ROUTE_POLICY_PRESENT") {
+        DisabledCapabilitiesOracle.inspectVerifierSource(
+            verifierSource.replace(
+                "class VerifierFacade",
+                "private val FORBIDDEN = \"QUALIFIED_PRESERVATION\" to RoutePolicy\n\nclass VerifierFacade",
+            ),
+        )
+    }
+    expectFailure<ProofFailure>("DISABLED_EVIDENCE_CALLABLE_PRESENT") {
+        DisabledCapabilitiesOracle.inspectEvidenceSources(
+            evidenceSources + ("Preservation.kt" to "package p\n\nfun preserveQualifiedSeal() = Unit\n"),
+        )
+    }
+    expectFailure<ProofFailure>("DISABLED_CONTROL_PLANE_COMPONENT_PRESENT") {
+        DisabledCapabilitiesOracle.inspectControlPlaneSource(
+            compositionSource.replace(
+                "private val EXPECTED_COMPONENTS = listOf(",
+                "private val EXPECTED_COMPONENTS = listOf(\n    ComponentBinding(\"ADP-QTSP\", \"adapters/qtsp\", \"adapter-worker\"),",
+            ),
+        )
+    }
+    println("PROOF AC6 absence=forbidden-set-only new_module+new_route+new_evidence_file+new_component=admitted forbidden=refused")
 }
 
 private fun ac3TransparencyPreservation() {
@@ -251,22 +348,46 @@ private fun evidenceObligationCompleteness() {
     checkThat((expected.members.getValue("profile_id") as JsonString).value == "onboarding-synthetic-v1", "expected-results profile drifted")
 
     val rows = Files.readAllLines(ROOT.resolve("integration/qes/disabled-capabilities/disabled-capabilities-obligations.tsv"))
-    checkThat(rows.first() == "obligation\ttest\texpected_reason", "obligation header is not TSV")
+    checkThat(
+        rows.first() == "obligation\ttest\texpected_reason\tselection\tfull_owner_task",
+        "obligation header is not TSV",
+    )
     val parsed = rows.drop(1).filter(String::isNotBlank).map { line ->
         val cells = line.split('\t')
-        checkThat(cells.size == 3, "malformed obligation row: $line")
-        Triple(cells[0], cells[1], cells[2])
+        checkThat(cells.size == 5, "malformed obligation row: $line")
+        cells
     }
     val required = setOf(
         "ACC-009", "ACC-010", "ACC-011", "ACC-031", "ACC-034", "ACC-050", "ACC-060", "ACC-061",
         "WAL-011", "WAL-015", "WAL-027", "WAL-032", "WAL-035", "SRV-031", "SRV-032",
     )
-    checkThat(parsed.map { it.first }.toSet() == required && parsed.size == required.size, "ACC/WAL/SRV obligation map is incomplete")
-    parsed.forEach { (_, test, reason) ->
+    checkThat(parsed.map { it[0] }.toSet() == required && parsed.size == required.size, "ACC/WAL/SRV obligation map is incomplete")
+    // No obligation is dropped. A row whose criterion text scopes itself to
+    // the parent selection stays listed, names the FULL owner that discharges
+    // it instead, and is not required to be exercised by a FULL-selected run.
+    parsed.forEach { cells ->
+        val (obligation, test, reason, selection, fullOwner) = cells
         checkThat(test in NORMAL_TESTS.keys, "obligation names unknown test $test")
-        checkThat(reason in attacked, "obligation expected reason was not exercised: $reason")
+        checkThat(selection in setOf("BOTH", "SYNTHETIC_E2E_V1"), "unknown obligation selection: $selection")
+        val applies = selection == "BOTH" ||
+            DisabledCapabilitiesOracle.selected == SelectedProfile.SYNTHETIC_E2E_V1
+        if (applies) {
+            checkThat(fullOwner == "NONE" || selection != "BOTH", "an applicable obligation defers to another owner")
+            checkThat(reason in attacked, "obligation expected reason was not exercised: $reason")
+        } else {
+            checkThat(
+                Regex("^BGOW-\\d{3}\\.\\d{2,3}$").matches(fullOwner),
+                "$obligation is out of selection scope without a named FULL owner",
+            )
+            checkThat(reason !in attacked, "$obligation claims deferral while still being exercised")
+        }
     }
-    println("PROOF evidence JCS=RFC8785-exact obligations=${parsed.size}/15 each=one-test+exercised-reason")
+    val deferred = parsed.count { it[3] != "BOTH" }
+    println(
+        "PROOF evidence JCS=RFC8785-exact obligations=${parsed.size}/15 " +
+            "selection=${DisabledCapabilitiesOracle.selected} exercised=${parsed.size - deferred} " +
+            "deferred-with-named-owner=$deferred",
+    )
 }
 
 private fun mutationLoadBearing() {
@@ -309,11 +430,32 @@ private fun mutationLoadBearing() {
 
     val control = Files.readString(controlPath)
     DisabledCapabilitiesOracle.inspectControlPlaneSource(control)
-    expectRed("AC2_PAYMENT_COMPONENT_ADDITION_RED") {
+    expectRed("AC2_FORBIDDEN_COMPONENT_ADDITION_RED") {
         DisabledCapabilitiesOracle.inspectControlPlaneSource(
             control.replace(
                 "private val EXPECTED_COMPONENTS = listOf(",
-                "private val EXPECTED_COMPONENTS = listOf(\n            ComponentBinding(\"ADP-SCA\", \"adapters/payment-sca/compose.yaml\", \"0\", \"adp-sca\"),",
+                "private val EXPECTED_COMPONENTS = listOf(\n            ComponentBinding(\"ADP-QTSP\", \"adapters/qtsp/compose.yaml\", \"0\", \"adp-qtsp\"),",
+            ),
+        )
+    }
+    // The effective-topology derivation is load bearing: dropping the FULL
+    // activation delta, or activating a component the selection keeps
+    // inactive, must make the registry oracle red.
+    val registrySource = Files.readString(ROOT.resolve("scripts/build/component_registry.py"))
+    DisabledCapabilitiesOracle.inspectRegistrySource(registrySource)
+    expectRed("AC2_REGISTRY_DELTA_REMOVAL_RED") {
+        DisabledCapabilitiesOracle.inspectRegistrySource(
+            registrySource.replace(
+                "    (\"SVC-PREG\", \"services/provider-registry/COMPONENT.yaml\"),\n",
+                "",
+            ),
+        )
+    }
+    expectRed("AC2_INACTIVE_ACTIVATION_RED") {
+        DisabledCapabilitiesOracle.inspectRegistrySource(
+            registrySource.replace(
+                "Component(\"ADP-QTSP\", \"adapters/qtsp/COMPONENT.yaml\", False,",
+                "Component(\"ADP-QTSP\", \"adapters/qtsp/COMPONENT.yaml\", True,",
             ),
         )
     }
@@ -373,10 +515,52 @@ private fun mutationLoadBearing() {
             android,
             ios.toMutableMap().also { sources ->
                 val path = "Sources/IOSWalletCore/Domain.swift"
-                sources[path] = sources.getValue(path) + "\npublic func paymentSigningIntent() {}\n"
+                sources[path] = sources.getValue(path) + "\npublic func qualifiedSigningIntent() {}\n"
             },
         )
     }
+    // The parent selection is not dead code: the same oracle still refuses the
+    // payment/SCA declaration that SYNTHETIC_FULL_V1 admits, and the selected
+    // FULL run accepts it.
+    DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+        android,
+        ios.toMutableMap().also { sources ->
+            val path = "Sources/IOSWalletCore/Domain.swift"
+            sources[path] = sources.getValue(path) + "\npublic func paymentSigningIntent() {}\n"
+        },
+    )
+    expectRed("AC7_E2E_SELECTED_IOS_PAYMENT_ADDITION_RED") {
+        DisabledCapabilitiesOracle.evaluatingSelection(SelectedProfile.SYNTHETIC_E2E_V1) {
+            DisabledCapabilitiesOracle.inspectWalletSourceAllowlists(
+                android,
+                ios.toMutableMap().also { sources ->
+                    val path = "Sources/IOSWalletCore/Domain.swift"
+                    sources[path] = sources.getValue(path) + "\npublic func paymentSigningIntent() {}\n"
+                },
+            )
+        }
+    }
+    expectRed("AC7_E2E_SELECTED_SETTINGS_PAYMENT_PROJECT_RED") {
+        DisabledCapabilitiesOracle.evaluatingSelection(SelectedProfile.SYNTHETIC_E2E_V1) {
+            DisabledCapabilitiesOracle.inspectSettings(
+                Files.readString(ROOT.resolve("settings.gradle.kts")),
+            )
+        }
+    }
+    checkThat(
+        DisabledCapabilitiesOracle.evaluatingSelection(SelectedProfile.SYNTHETIC_E2E_V1) {
+            DisabledCapabilitiesOracle.forbiddenVerifierRoutes
+        } == setOf("QES", "QSEAL", "QUALIFIED_TIMESTAMP", "QUALIFIED_PRESERVATION", "REPRESENTATION", "ZKP", "PAYMENT_SCA"),
+        "the parent E2E forbidden verifier-route set changed",
+    )
+    checkThat(
+        DisabledCapabilitiesOracle.evaluatingSelection(SelectedProfile.SYNTHETIC_E2E_V1) {
+            DisabledCapabilitiesOracle.forbiddenControlPlaneComponents
+        } == setOf("ADP-QTSP", "ADP-SCA", "ADP-NOTIF", "ADP-RP-REGCERT-CA", "SVC-WUS"),
+        "the parent E2E forbidden control-plane component set changed",
+    )
+    checkThat(DisabledCapabilitiesOracle.selected == SelectedProfile.SYNTHETIC_FULL_V1,
+        "the selected profile did not return to the committed selection")
 
     val scratchRoot = Path.of(System.getProperty("user.home"), "bgow-scratch")
     Files.createDirectories(scratchRoot)
@@ -399,11 +583,30 @@ private fun mutationLoadBearing() {
             DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
         }
         Files.delete(adapters.resolve("qtsp/build.gradle.kts"))
-        Files.writeString(adapters.resolve("payment-sca/compose.yaml"), "services: {}\n")
-        expectRed("AC2_PAYMENT_COMPOSE_ADDITION_RED") { DisabledCapabilitiesOracle.inspectAdapterStubs(adapters) }
-        expectRed("AC2_PAYMENT_COMPOSE_INVENTORY_ADDITION_RED") {
+        Files.writeString(adapters.resolve("qtsp/compose.yaml"), "services: {}\n")
+        expectRed("AC2_QTSP_COMPOSE_ADDITION_RED") { DisabledCapabilitiesOracle.inspectAdapterStubs(adapters) }
+        expectRed("AC2_QTSP_COMPOSE_INVENTORY_ADDITION_RED") {
             DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
         }
+        Files.delete(adapters.resolve("qtsp/compose.yaml"))
+        // DEC-030 activates ADP-SCA, so a payment-sca deployment artefact is no
+        // longer a disabled entry point under the selected FULL topology. The
+        // parent selection still refuses exactly that addition, so the branch is
+        // preserved and executable rather than dead.
+        Files.writeString(adapters.resolve("payment-sca/compose.yaml"), "services: {}\n")
+        DisabledCapabilitiesOracle.inspectAdapterStubs(adapters)
+        DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
+        expectRed("AC7_E2E_SELECTED_PAYMENT_COMPOSE_ADDITION_RED") {
+            DisabledCapabilitiesOracle.evaluatingSelection(SelectedProfile.SYNTHETIC_E2E_V1) {
+                DisabledCapabilitiesOracle.inspectAdapterStubs(adapters)
+            }
+        }
+        expectRed("AC7_E2E_SELECTED_PAYMENT_COMPOSE_INVENTORY_ADDITION_RED") {
+            DisabledCapabilitiesOracle.evaluatingSelection(SelectedProfile.SYNTHETIC_E2E_V1) {
+                DisabledCapabilitiesOracle.inspectDisabledAdapterBuildTopology(scratch)
+            }
+        }
+        Files.delete(adapters.resolve("payment-sca/compose.yaml"))
 
         val futureRoot = scratch.resolve("repository")
         copyDirectorySkeleton(ROOT, futureRoot)
@@ -415,7 +618,7 @@ private fun mutationLoadBearing() {
         Files.deleteIfExists(scratchRoot)
     }
     checkThat(!Files.exists(scratch) && !Files.exists(scratchRoot), "mutation scratch was not removed")
-    println("ATTACKED_RED AC1=disabled-route+capability-mapped-VALID AC2=payment-component+QTSP-settings+coordinate+build+compose AC3=gate-after-prepare+preservation-callable AC4=Android+iOS-signing-API+future-adapter-dir")
+    println("ATTACKED_RED AC1=disabled-route+capability-mapped-VALID AC2=payment-component+QTSP-settings+coordinate+build+compose AC7=E2E-selected-payment-stub+iOS+settings AC3=gate-after-prepare+preservation-callable AC4=Android+iOS-signing-API+future-adapter-dir")
 }
 
 private fun expectRed(reason: String, block: () -> Unit) {

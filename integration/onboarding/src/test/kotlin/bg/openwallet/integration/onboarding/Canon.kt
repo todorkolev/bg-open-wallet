@@ -97,6 +97,18 @@ internal object Canon {
         "portrait" to "portrait",
         "personal_administrative_number" to "personal_administrative_number",
     )
+    // Exact parent E2E-selected SVC-CATALOG manifest bytes, retained here as an
+    // independent literal so a positive E2E-selected specimen can be
+    // materialised without reading the FULL-selected repository manifest.
+    val e2eSelectedCatalogueManifest: ByteArray =
+        ("{\"component_id\":\"SVC-CATALOG\",\"execution_overlays\":[]," +
+            "\"implementation_locks\":[],\"profile_id\":\"onboarding-synthetic-v1\",\"schema_version\":1}")
+            .toByteArray(Charsets.UTF_8)
+    const val e2eSelectedCatalogueManifestSha256 =
+        "83dfcb473edbb8d0c8096e6a9568db9eaafbb1b7bcb259f1b52c9853a50752c5"
+    const val fullSelectedCatalogueManifestSha256 =
+        "4ab87c8f97c988c6f05263f7726b582188a7da426482156004ff61375a53c24a"
+
     val sdJwtWireNames = mapOf(
         "family_name" to "family_name",
         "given_name" to "given_name",
@@ -124,10 +136,18 @@ internal object Canon {
         "WUA_NONCE_BINDING_MISMATCH", "WUA_KEY_BINDING_MISMATCH", "WUA_PID_FORMAT_ORDER_INVALID",
         "WUA_AMBIGUOUS_RESULT", "WUA_WUS_DISABLED",
     )
-    val walletPublicMethods = setOf(
+    // AC6: required entry points, not a frozen full present set. A later Run 2
+    // task may add a public method; removing one of these is still a regression.
+    val walletRequiredMethods = setOf(
         "activate", "cancelBootstrap", "cleanup", "issue", "ready", "registerIssuerNonce", "rejectWusInvocation", "startBootstrap",
     )
-    val pidPublicMethods = setOf(
+
+    // The forbidden seam set this scenario owns. It is asserted as an absence,
+    // and nothing outside it is frozen.
+    val forbiddenSeamTokens = setOf("match", "catalog", "realprovider", "externalegress", "wus")
+    val forbiddenSeamExceptions = setOf("rejectWusInvocation")
+
+    val pidRequiredMethods = setOf(
         "activate", "activationChallenge", "activationEndpoint", "ambiguousFailure", "authorize", "credential",
         "credentialEndpoint", "decideStatus", "grantPoa", "issuanceIdForRequestUri", "issuanceIdForToken", "metrics",
         "newTransactionId", "nonce", "nonceEndpoint", "oauthEndpoint", "par", "poaGrantEndpoint", "poaReleaseDelay",

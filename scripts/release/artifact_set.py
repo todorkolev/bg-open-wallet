@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from . import canonical
@@ -216,6 +217,270 @@ def check_template_table() -> None:
 
 check_template_table()
 
+
+# ---------------------------------------------------------------------------
+# The SYNTHETIC_FULL_V1 selected inventory.
+#
+# The parent inventory above is untouched: an E2E-selected release still has
+# exactly its 21 ordered rows, 20 families and channel/signature rules. The
+# FULL inventory is DERIVED from the canonical active execution-unit rows and
+# the applicable owner locks, so its row and family counts are consequences of
+# that derivation rather than the inherited ceiling or an invented constant.
+# ---------------------------------------------------------------------------
+FULL_PROFILE_ID = "synthetic-full-v1"
+FULL_EXECUTION_OVERLAY = "SYNTHETIC_FULL_V1"
+# baseline/test-profiles/synthetic-full-v1.yaml inherits the parent release
+# profile unchanged (`parent_release_profile: V1-A_SYNTHETIC_SIGNING_ONLY`).
+FULL_RELEASE_PROFILE_ID = RELEASE_PROFILE_ID
+
+# Under FULL there is no Apple-signed and no simulator output, so neither
+# scheme is an admitted description of a selected output.
+FULL_ALLOWED_SIGNATURE_SCHEMES = (
+    "ANDROID_APK_V2_OR_V3_SYNTHETIC",
+    "COSIGN_DSSE",
+)
+
+# The explicit unit-to-component allocation. Each key is one deduplicated
+# execution-unit name; each value maps an active component identifier to the
+# task that produces its contribution. The inventory derives exactly one OCI
+# image row per key, so a second image for the same unit is unrepresentable.
+FULL_EXECUTION_UNIT_COMPONENTS: dict[str, dict[str, str]] = {
+    "adapter-worker": {
+        "ADP-IDPROOF": "BGOW-001.133",
+        "ADP-INCIDENT-NOTIF": "BGOW-001.136",
+        "ADP-PROVIDER-NOTIF": "BGOW-001.105",
+        "ADP-REG": "BGOW-001.133",
+        "ADP-RP-ACCESS-CA": "BGOW-001.135",
+        "ADP-SCA": "BGOW-001.119",
+        "ADP-SUPPORT": "BGOW-001.136",
+    },
+    "assurance-service": {"SVC-TRUST": "BGOW-001.134", "SVC-VAL": "BGOW-001.134"},
+    "catalog-source-worker": {"SVC-CATALOG": "BGOW-001.104"},
+    "evidence-service": {"OPS-EVIDENCE": "BGOW-001.153"},
+    "iam-controller": {"OPS-IAM": "BGOW-001.153"},
+    "issuer-service": {
+        "ADP-MATCH": "BGOW-001.121",
+        "SVC-ATTEST": "BGOW-001.133",
+        "SVC-PID": "BGOW-001.133",
+    },
+    "key-broker": {"OPS-KEYS": "BGOW-001.151"},
+    "operations-service": {"OPS-OBS": "BGOW-001.153", "SVC-INCIDENT": "BGOW-001.136"},
+    "registry-service": {
+        "SVC-CATALOG": "BGOW-001.104",
+        "SVC-PREG": "BGOW-001.103",
+        "SVC-RPREG": "BGOW-001.135",
+        "SVC-STATUS": "BGOW-001.134",
+    },
+    "selfcare-service": {"APP-SELFCARE": "BGOW-001.89"},
+    "transparency-log": {"SVC-TLOG": "BGOW-001.134"},
+    "transparency-witness": {"SVC-WIT": "BGOW-001.134"},
+    "validation-worker": {"SVC-VAL": "BGOW-001.134"},
+    "verifier-service": {"APP-VERIFIER": "BGOW-001.92", "SVC-VERIFIER": "BGOW-001.135"},
+    "wallet-provider": {"SVC-WP": "BGOW-001.136"},
+}
+
+# Selected outputs that are not OCI execution units: the native mobile
+# families, the operator portal artefacts and the three separately inventoried
+# platform-extension families.
+FULL_NON_UNIT_COMPONENTS: dict[str, dict[str, str]] = {
+    "android-verifier": {"APP-AND": "BGOW-001.110"},
+    "android-wallet": {"APP-AND": "BGOW-001.109"},
+    "extension-abca-keycloak": {"OPS-IAM": "BGOW-001.154"},
+    "extension-keycloak-ops-keys-provider": {"OPS-KEYS": "BGOW-001.84"},
+    "extension-spire-keymanager": {"OPS-IAM": "BGOW-001.152"},
+    "ios-wallet": {"APP-IOS": "BGOW-001.141"},
+    "operator-portal": {"APP-OPERATOR": "BGOW-001.100"},
+}
+
+# Active components that produce no release artefact of their own: shared
+# contract, policy, SDK and test packages, and the platform component whose
+# outputs are the run's own controls. Naming them keeps the partition total,
+# so a component that silently lost its unit is detectable.
+FULL_NON_ARTEFACT_COMPONENTS: dict[str, str] = {
+    "OPS-PLATFORM": "RUN_CONTROL_PLANE_NOT_A_RELEASE_ARTEFACT",
+    "PKG-CONTRACTS": "SHARED_CONTRACT_PACKAGE_BUILT_INTO_ITS_CONSUMERS",
+    "PKG-POLICY": "SHARED_POLICY_PACKAGE_BUILT_INTO_ITS_CONSUMERS",
+    "PKG-RP-SDK": "FRAMEWORK_NEUTRAL_SDK_PACKAGE_NOT_A_DEPLOYED_UNIT",
+    "PKG-TESTKIT": "TEST_ONLY_PACKAGE_NOT_A_RELEASE_ARTEFACT",
+}
+
+_IOS_CORE_WEB_MEDIA_TYPE = "application/vnd.bg-open-wallet.ios-core-web-bundle"
+FULL_IOS_ARTIFACT_ID = "ios-wallet-core-web-bundle"
+
+
+def _full_oci(unit: str) -> dict[str, str]:
+    return _oci(f"oci-{unit}", unit)
+
+
+def _full_templates() -> tuple[dict[str, str], ...]:
+    """Derive the FULL template table from the declared selected outputs."""
+
+    rows = [_full_oci(unit) for unit in FULL_EXECUTION_UNIT_COMPONENTS]
+    rows.append(TEMPLATE_BY_ARTIFACT_ID["android-verifier-apk"])
+    rows.append(TEMPLATE_BY_ARTIFACT_ID["android-wallet-apk"])
+    rows.append(TEMPLATE_BY_ARTIFACT_ID["extension-abca-keycloak-jar"])
+    rows.append(TEMPLATE_BY_ARTIFACT_ID["extension-keycloak-ops-keys-provider-jar"])
+    rows.append(TEMPLATE_BY_ARTIFACT_ID["extension-spire-keymanager-plugin"])
+    rows.append(
+        {
+            # DEC-030 clause 6 caps iOS at web rendering over IOSWalletCore.
+            # This row represents that core/web deliverable and nothing else:
+            # no IPA, no simulator bundle, no Apple qualification input and no
+            # platform-assurance claim. Its packaging is a content-addressed
+            # project-signed bundle, which leaves the bridge choice to the iOS
+            # tasks that own it.
+            "artifact_id": FULL_IOS_ARTIFACT_ID,
+            "artifact_family_id": IOS_WALLET_FAMILY_ID,
+            "channel": _OCI_CHANNEL,
+            "media_type": _IOS_CORE_WEB_MEDIA_TYPE,
+            "signature_scheme": "COSIGN_DSSE",
+            "signature_identity_source": _PROVENANCE_SIGNER,
+        }
+    )
+    rows.append(
+        {
+            "artifact_id": "oci-operator-portal",
+            "artifact_family_id": "operator-portal",
+            "channel": _OCI_CHANNEL,
+            "media_type": _OCI_MEDIA_TYPE,
+            "signature_scheme": "COSIGN_DSSE",
+            "signature_identity_source": _PROVENANCE_SIGNER,
+        }
+    )
+    rows.sort(key=lambda row: row["artifact_id"])
+    return tuple(rows)
+
+
+FULL_ARTIFACT_TEMPLATES = _full_templates()
+FULL_TEMPLATE_BY_ARTIFACT_ID = {row["artifact_id"]: row for row in FULL_ARTIFACT_TEMPLATES}
+FULL_REQUIRED_ARTIFACT_IDS = tuple(row["artifact_id"] for row in FULL_ARTIFACT_TEMPLATES)
+FULL_ARTIFACT_ROW_CARDINALITY = len(FULL_ARTIFACT_TEMPLATES)
+FULL_ARTIFACT_FAMILY_CARDINALITY = len(
+    {row["artifact_family_id"] for row in FULL_ARTIFACT_TEMPLATES}
+)
+
+
+@dataclass(frozen=True)
+class ArtifactSetProfile:
+    """One explicitly selected release artifact-set inventory."""
+
+    profile_id: str
+    execution_overlay: str
+    release_profile_id: str
+    templates: tuple[dict[str, str], ...]
+    allowed_signature_schemes: tuple[str, ...]
+    multi_row_families: tuple[str, ...]
+
+    @property
+    def by_artifact_id(self) -> dict[str, dict[str, str]]:
+        return {row["artifact_id"]: row for row in self.templates}
+
+    @property
+    def required_artifact_ids(self) -> tuple[str, ...]:
+        return tuple(row["artifact_id"] for row in self.templates)
+
+    @property
+    def row_cardinality(self) -> int:
+        return len(self.templates)
+
+    @property
+    def family_cardinality(self) -> int:
+        return len({row["artifact_family_id"] for row in self.templates})
+
+
+E2E_ARTIFACT_SET = ArtifactSetProfile(
+    PROFILE_ID,
+    EXECUTION_OVERLAY,
+    RELEASE_PROFILE_ID,
+    ARTIFACT_TEMPLATES,
+    ALLOWED_SIGNATURE_SCHEMES,
+    (IOS_WALLET_FAMILY_ID,),
+)
+FULL_ARTIFACT_SET = ArtifactSetProfile(
+    FULL_PROFILE_ID,
+    FULL_EXECUTION_OVERLAY,
+    FULL_RELEASE_PROFILE_ID,
+    FULL_ARTIFACT_TEMPLATES,
+    FULL_ALLOWED_SIGNATURE_SCHEMES,
+    (),
+)
+ARTIFACT_SET_PROFILES = {
+    E2E_ARTIFACT_SET.profile_id: E2E_ARTIFACT_SET,
+    FULL_ARTIFACT_SET.profile_id: FULL_ARTIFACT_SET,
+}
+
+
+def check_full_template_table(active_component_ids: frozenset[str]) -> None:
+    """Assert the FULL inventory is exactly the derivation of its inputs.
+
+    ``active_component_ids`` comes from the component registry, so a component
+    that gains or loses activation without an artefact allocation fails here
+    rather than at the next release.
+    """
+
+    identifiers = [row["artifact_id"] for row in FULL_ARTIFACT_TEMPLATES]
+    if sorted(identifiers) != identifiers or len(set(identifiers)) != len(identifiers):
+        raise CanonicalError("FULL template table is not artifact-identifier ascending unique")
+    for row in FULL_ARTIFACT_TEMPLATES:
+        if set(row) != set(ARTIFACT_TEMPLATE_EXACT_FIELDS):
+            raise CanonicalError(f"FULL template {row.get('artifact_id')!r} has the wrong field set")
+        if row["signature_scheme"] not in FULL_ALLOWED_SIGNATURE_SCHEMES:
+            raise CanonicalError(
+                f"FULL template {row['artifact_id']!r} carries a scheme this selection does not admit"
+            )
+    families = [row["artifact_family_id"] for row in FULL_ARTIFACT_TEMPLATES]
+    if len(set(families)) != len(families):
+        raise CanonicalError(
+            "the FULL selection admits exactly one row per family; a second row is refused"
+        )
+    # Exactly one OCI image row per deduplicated execution-unit name.
+    unit_rows = {
+        row["artifact_family_id"]
+        for row in FULL_ARTIFACT_TEMPLATES
+        if row["artifact_id"].startswith("oci-") and row["artifact_family_id"] != "operator-portal"
+    }
+    if unit_rows != set(FULL_EXECUTION_UNIT_COMPONENTS):
+        missing = sorted(set(FULL_EXECUTION_UNIT_COMPONENTS) - unit_rows)
+        unknown = sorted(unit_rows - set(FULL_EXECUTION_UNIT_COMPONENTS))
+        raise CanonicalError(
+            f"FULL execution-unit image rows differ from the unit allocation; "
+            f"missing={missing}, unknown={unknown}"
+        )
+    for unit, components in FULL_EXECUTION_UNIT_COMPONENTS.items():
+        if not components:
+            raise CanonicalError(f"FULL execution unit {unit!r} allocates no component")
+        unknown = sorted(set(components) - active_component_ids)
+        if unknown:
+            raise CanonicalError(
+                f"FULL execution unit {unit!r} allocates inactive or unknown components {unknown}"
+            )
+    non_unit_families = set(FULL_NON_UNIT_COMPONENTS)
+    if non_unit_families != set(families) - unit_rows:
+        raise CanonicalError("FULL non-unit families differ from their declared allocation")
+    # The partition over active components is total: every active component is
+    # in an execution unit, in a non-unit family, or declared non-artefact.
+    allocated: set[str] = set()
+    for components in FULL_EXECUTION_UNIT_COMPONENTS.values():
+        allocated.update(components)
+    for components in FULL_NON_UNIT_COMPONENTS.values():
+        allocated.update(components)
+    allocated.update(FULL_NON_ARTEFACT_COMPONENTS)
+    if allocated != set(active_component_ids):
+        missing = sorted(set(active_component_ids) - allocated)
+        unknown = sorted(allocated - set(active_component_ids))
+        raise CanonicalError(
+            f"FULL artefact allocation is not total over the active set; "
+            f"unallocated={missing}, not-active={unknown}"
+        )
+    ios_rows = [
+        row["artifact_id"]
+        for row in FULL_ARTIFACT_TEMPLATES
+        if row["artifact_family_id"] == IOS_WALLET_FAMILY_ID
+    ]
+    if ios_rows != [FULL_IOS_ARTIFACT_ID]:
+        raise CanonicalError(f"the FULL iOS family rows changed: {ios_rows}")
+
+
 SIMULATOR_EVIDENCE_LITERAL = "NONE"
 
 RUN_SUFFIX_PREFIX = "r"
@@ -355,14 +620,21 @@ def require_ascending_unique_versions(values: Any, label: str) -> list[tuple[int
     return parsed
 
 
-def validate_artifact_set(raw: bytes) -> dict[str, Any]:
+def validate_artifact_set(
+    raw: bytes, profile: ArtifactSetProfile | None = None
+) -> dict[str, Any]:
     """Validate exact stored artifact-set octets and return the parsed object.
 
     The byte-identity check runs before any field is read, which is the order
     the retrieval contract requires: a caller that parsed first would already
     have accepted a non-canonical object.
+
+    ``profile`` selects the inventory explicitly. It defaults to the parent
+    E2E selection so the existing release tail keeps its exact bindings; a
+    FULL-selected release passes ``FULL_ARTIFACT_SET``.
     """
 
+    profile = E2E_ARTIFACT_SET if profile is None else profile
     if len(raw) > ARTIFACT_SET_MAXIMUM_BYTES:
         raise CanonicalError(
             f"artifact set exceeds {ARTIFACT_SET_MAXIMUM_BYTES} stored octets"
@@ -370,12 +642,12 @@ def validate_artifact_set(raw: bytes) -> dict[str, Any]:
     value = canonical.load_canonical(raw, "artifact set")
     obj = canonical.require_exact_fields(value, ARTIFACT_SET_EXACT_FIELDS, "artifact set")
     canonical.require_const(obj["schema_version"], 1, "artifact set.schema_version")
-    canonical.require_const(obj["profile_id"], PROFILE_ID, "artifact set.profile_id")
+    canonical.require_const(obj["profile_id"], profile.profile_id, "artifact set.profile_id")
     canonical.require_const(
-        obj["release_profile_id"], RELEASE_PROFILE_ID, "artifact set.release_profile_id"
+        obj["release_profile_id"], profile.release_profile_id, "artifact set.release_profile_id"
     )
     canonical.require_const(
-        obj["execution_overlay"], EXECUTION_OVERLAY, "artifact set.execution_overlay"
+        obj["execution_overlay"], profile.execution_overlay, "artifact set.execution_overlay"
     )
     canonical.require_run_id(obj["run_id"], "artifact set.run_id")
     canonical.require_source_commit(obj["source_commit"], "artifact set.source_commit")
@@ -383,17 +655,18 @@ def validate_artifact_set(raw: bytes) -> dict[str, Any]:
     rows = obj["artifacts"]
     if not isinstance(rows, list):
         raise CanonicalError("artifact set.artifacts: expected an array")
-    if len(rows) != ARTIFACT_ROW_CARDINALITY:
+    if len(rows) != profile.row_cardinality:
         raise CanonicalError(
-            f"artifact set.artifacts: expected exactly {ARTIFACT_ROW_CARDINALITY} rows, got {len(rows)}"
+            f"artifact set.artifacts: expected exactly {profile.row_cardinality} rows, got {len(rows)}"
         )
     identifiers = []
     for index, row in enumerate(rows):
-        identifiers.append(_validate_row(row, f"artifact set.artifacts[{index}]"))
+        identifiers.append(_validate_row(row, f"artifact set.artifacts[{index}]", profile))
     canonical.require_ascending_unique(identifiers, "artifact set.artifacts")
-    if tuple(identifiers) != tuple(sorted(REQUIRED_ARTIFACT_IDS)):
-        missing = sorted(set(REQUIRED_ARTIFACT_IDS) - set(identifiers))
-        unknown = sorted(set(identifiers) - set(REQUIRED_ARTIFACT_IDS))
+    required = profile.required_artifact_ids
+    if tuple(identifiers) != tuple(sorted(required)):
+        missing = sorted(set(required) - set(identifiers))
+        unknown = sorted(set(identifiers) - set(required))
         raise CanonicalError(
             f"artifact set.artifacts: required identifier set mismatch; missing={missing}, unknown={unknown}"
         )
@@ -404,16 +677,17 @@ def validate_artifact_set(raw: bytes) -> dict[str, Any]:
     return obj
 
 
-def _validate_row(row: Any, label: str) -> str:
+def _validate_row(row: Any, label: str, profile: ArtifactSetProfile | None = None) -> str:
+    profile = E2E_ARTIFACT_SET if profile is None else profile
     obj = canonical.require_exact_fields(row, ARTIFACT_ROW_EXACT_FIELDS, label)
     artifact_id = obj["artifact_id"]
-    template = TEMPLATE_BY_ARTIFACT_ID.get(artifact_id)
+    template = profile.by_artifact_id.get(artifact_id)
     if template is None:
         raise CanonicalError(f"{label}: unknown artifact identifier {artifact_id!r}")
     for field in ("artifact_family_id", "channel", "media_type", "signature_scheme"):
         canonical.require_const(obj[field], template[field], f"{label}.{field}")
     scheme = obj["signature_scheme"]
-    if scheme not in ALLOWED_SIGNATURE_SCHEMES:
+    if scheme not in profile.allowed_signature_schemes:
         raise CanonicalError(f"{label}.signature_scheme: {scheme!r} is not an allowed scheme")
     canonical.require_bare_digest(obj["artifact_digest"], f"{label}.artifact_digest")
     canonical.require_bare_digest(obj["sbom_digest"], f"{label}.sbom_digest")
@@ -442,11 +716,11 @@ def _validate_row(row: Any, label: str) -> str:
     return artifact_id
 
 
-def canonical_artifact_set(value: Any) -> bytes:
+def canonical_artifact_set(value: Any, profile: ArtifactSetProfile | None = None) -> bytes:
     """Serialize an artifact-set value and prove the result validates."""
 
     raw = canonical.canonicalize(value)
-    validate_artifact_set(raw)
+    validate_artifact_set(raw, profile)
     return raw
 
 

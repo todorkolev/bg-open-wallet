@@ -45,6 +45,27 @@ project(":adp-rp-access-ca").projectDir = file("adapters/rp-access-ca")
 include(":adp-support")
 project(":adp-support").projectDir = file("adapters/support-reporting")
 
+// BGOW-001.81 admits the six SYNTHETIC_FULL_V1 build roots the component
+// registry activates or adds. Each descriptor lives at its component root and
+// resolves already accepted locked coordinates through this build.
+include(":adp-match")
+project(":adp-match").projectDir = file("adapters/identity-matching")
+
+include(":adp-provider-notif")
+project(":adp-provider-notif").projectDir = file("adapters/provider-notifications")
+
+include(":adp-sca")
+project(":adp-sca").projectDir = file("adapters/payment-sca")
+
+include(":app-operator")
+project(":app-operator").projectDir = file("apps/operator-portal")
+
+include(":svc-catalog")
+project(":svc-catalog").projectDir = file("services/catalogue")
+
+include(":svc-preg")
+project(":svc-preg").projectDir = file("services/provider-registry")
+
 include(":adp-incident-notif")
 project(":adp-incident-notif").projectDir = file("adapters/incident-notifications")
 

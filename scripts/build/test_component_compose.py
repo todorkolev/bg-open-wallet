@@ -124,7 +124,9 @@ class ComponentComposeTest(unittest.TestCase):
         return self.component("SVC-PID")
 
     def inactive(self) -> registry.Component:
-        return self.component("SVC-CATALOG")
+        # SVC-WUS stays inactive under both selectable profiles; SVC-CATALOG
+        # is active under the SYNTHETIC_FULL_V1 selection this build makes.
+        return self.component("SVC-WUS")
 
     def rewrite(self, component: registry.Component, text: str) -> None:
         (self.root / compose.profile_path(component)).write_text(text, encoding="utf-8")

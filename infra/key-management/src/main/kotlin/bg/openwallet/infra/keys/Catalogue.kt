@@ -50,11 +50,83 @@ data class PatternKeyDefinition(
 
 data class ArtefactBinding(val artefactId: String, val keyId: String, val operation: String)
 
+/**
+ * Build-and-deployment key selection. The parent E2E selection is the exact
+ * inherited catalogue; the FULL selection is that catalogue plus the separately
+ * owned SYNTHETIC_FULL_V1 implementation-lock rows. There is no runtime
+ * fallback between them: a selection is chosen at load time and never widened.
+ */
+enum class KeySelection(val profileId: String, val executionOverlay: String) {
+    SYNTHETIC_E2E_V1("onboarding-synthetic-v1", "SYNTHETIC_E2E_V1"),
+    SYNTHETIC_FULL_V1("synthetic-full-v1", "SYNTHETIC_FULL_V1"),
+}
+
+enum class SelectedCatalogueRefusal {
+    WRONG_DELTA_PROFILE,
+    PARENT_ROW_MUTATED,
+    DUPLICATE_LOGICAL_KEY_ID,
+    CROSS_PURPOSE_REUSE,
+    NAMESPACE_REUSE,
+    CROSS_ACTOR_REUSE,
+    UNKNOWN_BOUND_KEY,
+    DUPLICATE_ARTEFACT_BINDING,
+    TRUST_ROOT_SET_EXTENDED,
+    MISSING_ACTOR_LEAF,
+    EXTRA_ACTOR_LEAF,
+    E2E_SIGNER_ON_FULL_ACTOR,
+    UNKNOWN_CHAIN_KIND,
+    UNPUBLISHED_ROOT_REFERENCE,
+    UNKNOWN_OWNER_OR_CLASS,
+}
+
+class SelectedCatalogueRefused(val reason: SelectedCatalogueRefusal) : IllegalArgumentException(reason.name)
+
+/** Chain kind a FULL publication row claims for its key. */
+enum class PublicationChainKind(val wireName: String) {
+    /** Leaf certificate chaining to one already published trust root. */
+    X509_UNDER_PUBLISHED_ROOT("X509_UNDER_PUBLISHED_ROOT"),
+
+    /** Key published only through the signed trust-projection key history; no X.509 anchor. */
+    SIGNED_TRUST_PROJECTION_KEY_HISTORY("SIGNED_TRUST_PROJECTION_KEY_HISTORY");
+
+    companion object {
+        fun fromWire(value: String): PublicationChainKind = entries.singleOrNull { it.wireName == value }
+            ?: throw SelectedCatalogueRefused(SelectedCatalogueRefusal.UNKNOWN_CHAIN_KIND)
+    }
+}
+
+/** One FULL online RP request-object/JAR signing leaf, bound to exactly one registered actor. */
+data class OnlineActorLeaf(
+    val actorId: String,
+    val rpId: String,
+    val keyId: String,
+    val dnsAuthority: String,
+    val trustDomainId: String,
+    val issuerRootLogicalKeyId: String,
+    val publicationPurpose: String,
+    val chainKind: PublicationChainKind,
+)
+
+/** One FULL issuer/status signer publication row. */
+data class IssuerPublication(
+    val actorId: String,
+    val keyId: String,
+    val dnsAuthority: String,
+    val publicationPurpose: String,
+    val chainKind: PublicationChainKind,
+    val issuerRootLogicalKeyId: String,
+)
+
 class KeyCatalogue private constructor(
+    val selection: KeySelection,
     val staticKeys: List<StaticKeyDefinition>,
     val patternKeys: List<PatternKeyDefinition>,
     val supplyChainBinding: ArtefactBinding,
     val negativeOracles: List<String>,
+    val artefactBindings: List<ArtefactBinding>,
+    val onlineActorLeaves: List<OnlineActorLeaf>,
+    val issuerPublications: List<IssuerPublication>,
+    val publishedTrustRootAdditions: List<String>,
 ) {
     private val staticById = staticKeys.associateBy { it.keyId }
 
@@ -65,8 +137,19 @@ class KeyCatalogue private constructor(
         return if (matches.size == 1) matches.single() else null
     }
 
+    /** Static rows inherited unchanged from the parent E2E selection. */
+    val parentStaticKeys: List<StaticKeyDefinition> = staticKeys.take(PARENT_STATIC_KEY_COUNT)
+
+    /** Static rows the selected profile adds on top of the parent selection. */
+    val selectedStaticKeyAdditions: List<StaticKeyDefinition> = staticKeys.drop(PARENT_STATIC_KEY_COUNT)
+
+    fun onlineActorLeaf(actorId: String): OnlineActorLeaf? = onlineActorLeaves.singleOrNull { it.actorId == actorId }
+
     init {
-        require(staticKeys.size == 45 && staticById.size == 45) { "static catalogue cardinality or uniqueness" }
+        // The selected-profile refusals are decided first, so a delta defect is
+        // reported with its own typed reason instead of a generic cardinality error.
+        if (selection == KeySelection.SYNTHETIC_FULL_V1) validateFullSelection()
+        require(staticById.size == staticKeys.size) { "static catalogue cardinality or uniqueness" }
         require(patternKeys.size == 29 && patternKeys.map { it.keyIdPattern }.toSet().size == 29) {
             "pattern catalogue cardinality or uniqueness"
         }
@@ -77,11 +160,150 @@ class KeyCatalogue private constructor(
         require(supplyChainBinding == ArtefactBinding("RELEASE_SUPPLY_CHAIN_TOOL_IMAGE", "supply-chain-tool-signer", "SIGN")) {
             "supply-chain artifact binding"
         }
-        require(negativeOracles.size == 33 && negativeOracles.toSet().size == 33) { "negative oracle registry" }
+        require(artefactBindings.first() == supplyChainBinding) { "supply-chain binding heads the allowlist" }
+        when (selection) {
+            KeySelection.SYNTHETIC_E2E_V1 -> {
+                require(staticKeys.size == PARENT_STATIC_KEY_COUNT) { "static catalogue cardinality or uniqueness" }
+                require(negativeOracles.size == 33 && negativeOracles.toSet().size == 33) { "negative oracle registry" }
+                require(artefactBindings.size == 1) { "E2E artefact-binding allowlist" }
+                require(onlineActorLeaves.isEmpty() && issuerPublications.isEmpty()) { "E2E selection publishes no FULL row" }
+            }
+            KeySelection.SYNTHETIC_FULL_V1 -> Unit
+        }
+    }
+
+    /**
+     * The FULL additions are implementation-lock rows. Every separation the
+     * selected profile depends on is decided here, before any consumer can
+     * resolve a key: type, purpose, owner and namespace separation, one leaf
+     * per registered actor, and a published trust-root set that the delta
+     * cannot extend.
+     */
+    private fun validateFullSelection() {
+        val parentRoots = parentStaticKeys.count { it.keyClass == KeyClass.SYNTHETIC_CA_P256 }
+        require(parentRoots == PARENT_TRUST_ROOT_COUNT) { "inherited trust-root cardinality" }
+        if (publishedTrustRootAdditions.isNotEmpty() ||
+            selectedStaticKeyAdditions.any { it.keyClass == KeyClass.SYNTHETIC_CA_P256 }
+        ) {
+            throw SelectedCatalogueRefused(SelectedCatalogueRefusal.TRUST_ROOT_SET_EXTENDED)
+        }
+        val parentIds = parentStaticKeys.map { it.keyId }.toSet()
+        val parentDomains = parentStaticKeys.map { it.domain }.toSet()
+        val addedDomains = mutableSetOf<String>()
+        selectedStaticKeyAdditions.forEach { row ->
+            if (row.keyId in parentIds) throw SelectedCatalogueRefused(SelectedCatalogueRefusal.DUPLICATE_LOGICAL_KEY_ID)
+            if (row.domain in parentDomains || !addedDomains.add(row.domain)) {
+                throw SelectedCatalogueRefused(SelectedCatalogueRefusal.NAMESPACE_REUSE)
+            }
+            if (row.serviceOwner !in SELECTED_FULL_OWNERS || row.keyClass != KeyClass.ONLINE_SIGNER_P256) {
+                throw SelectedCatalogueRefused(SelectedCatalogueRefusal.UNKNOWN_OWNER_OR_CLASS)
+            }
+            if (staticKeys.count { it.purpose == row.purpose } != 1 || patternKeys.any { it.purpose == row.purpose }) {
+                throw SelectedCatalogueRefused(SelectedCatalogueRefusal.CROSS_PURPOSE_REUSE)
+            }
+        }
+        if (artefactBindings.map { it.artefactId }.toSet().size != artefactBindings.size ||
+            artefactBindings.map { it.keyId }.toSet().size != artefactBindings.size
+        ) {
+            throw SelectedCatalogueRefused(SelectedCatalogueRefusal.DUPLICATE_ARTEFACT_BINDING)
+        }
+        artefactBindings.forEach { binding ->
+            if (staticById[binding.keyId] == null) throw SelectedCatalogueRefused(SelectedCatalogueRefusal.UNKNOWN_BOUND_KEY)
+        }
+        validateFullPublications()
+        require(negativeOracles.size > 33 && negativeOracles.toSet().size == negativeOracles.size) {
+            "negative oracle registry"
+        }
+    }
+
+    private fun validateFullPublications() {
+        val actors = onlineActorLeaves.map { it.actorId }
+        if (actors.toSet().size != actors.size ||
+            onlineActorLeaves.map { it.keyId }.toSet().size != actors.size ||
+            onlineActorLeaves.map { it.rpId }.toSet().size != actors.size
+        ) {
+            throw SelectedCatalogueRefused(SelectedCatalogueRefusal.CROSS_ACTOR_REUSE)
+        }
+        REQUIRED_FULL_ONLINE_ACTORS.forEach { required ->
+            if (required !in actors) throw SelectedCatalogueRefused(SelectedCatalogueRefusal.MISSING_ACTOR_LEAF)
+        }
+        actors.forEach { actor ->
+            if (actor !in REQUIRED_FULL_ONLINE_ACTORS) throw SelectedCatalogueRefused(SelectedCatalogueRefusal.EXTRA_ACTOR_LEAF)
+        }
+        REQUIRED_FULL_ISSUER_PUBLICATIONS.forEach { required ->
+            if (issuerPublications.none { it.actorId == required }) {
+                throw SelectedCatalogueRefused(SelectedCatalogueRefusal.MISSING_ACTOR_LEAF)
+            }
+        }
+        issuerPublications.forEach { row ->
+            if (row.actorId !in REQUIRED_FULL_ISSUER_PUBLICATIONS) {
+                throw SelectedCatalogueRefused(SelectedCatalogueRefusal.EXTRA_ACTOR_LEAF)
+            }
+        }
+        val published = onlineActorLeaves.map { it.keyId to it.publicationPurpose } +
+            issuerPublications.map { it.keyId to it.publicationPurpose }
+        if (published.map { it.first }.toSet().size != published.size) {
+            throw SelectedCatalogueRefused(SelectedCatalogueRefusal.CROSS_ACTOR_REUSE)
+        }
+        published.forEach { (keyId, _) ->
+            val definition = staticById[keyId] ?: throw SelectedCatalogueRefused(SelectedCatalogueRefusal.UNKNOWN_BOUND_KEY)
+            if (definition.keyId in parentStaticKeys.map { it.keyId }) {
+                throw SelectedCatalogueRefused(SelectedCatalogueRefusal.E2E_SIGNER_ON_FULL_ACTOR)
+            }
+        }
+        onlineActorLeaves.forEach { leaf ->
+            if (leaf.chainKind != PublicationChainKind.X509_UNDER_PUBLISHED_ROOT ||
+                staticById[leaf.issuerRootLogicalKeyId]?.keyClass != KeyClass.SYNTHETIC_CA_P256
+            ) {
+                throw SelectedCatalogueRefused(SelectedCatalogueRefusal.UNPUBLISHED_ROOT_REFERENCE)
+            }
+        }
+        issuerPublications.forEach { row ->
+            // The accepted demo-membership issuer chain is the signed trust-projection
+            // key history bound by CTR-031, so it requires no additional trust anchor.
+            // A row that claims an X.509 chain must name an already published root.
+            when (row.chainKind) {
+                PublicationChainKind.SIGNED_TRUST_PROJECTION_KEY_HISTORY ->
+                    if (row.issuerRootLogicalKeyId != "NONE") {
+                        throw SelectedCatalogueRefused(SelectedCatalogueRefusal.UNPUBLISHED_ROOT_REFERENCE)
+                    }
+                PublicationChainKind.X509_UNDER_PUBLISHED_ROOT ->
+                    if (staticById[row.issuerRootLogicalKeyId]?.keyClass != KeyClass.SYNTHETIC_CA_P256) {
+                        throw SelectedCatalogueRefused(SelectedCatalogueRefusal.UNPUBLISHED_ROOT_REFERENCE)
+                    }
+            }
+        }
     }
 
     companion object {
-        fun load(path: Path): KeyCatalogue {
+        const val PARENT_STATIC_KEY_COUNT: Int = 45
+        const val PARENT_TRUST_ROOT_COUNT: Int = 9
+
+        /** Exactly the four FULL online RP request-object/JAR signing actors. */
+        val REQUIRED_FULL_ONLINE_ACTORS: List<String> = listOf(
+            "RP-SYN-BROWSER-INTERMEDIARY",
+            "RP-SYN-DEMO-MEMBERSHIP-A",
+            "RP-SYN-DEMO-MEMBERSHIP-B",
+            "RP-SYN-TS12-PAYMENT",
+        )
+
+        /** Exactly the FULL issuer and status signer publications. */
+        val REQUIRED_FULL_ISSUER_PUBLICATIONS: List<String> = listOf(
+            "ISS-SYN-DEMO-MEMBERSHIP",
+            "ISS-SYN-DEMO-MEMBERSHIP-STATUS",
+            "ISS-SYN-PROVIDER-STATUS",
+        )
+
+        private val SELECTED_FULL_OWNERS: Set<String> =
+            setOf("ADP-SCA", "SVC-ATTEST", "SVC-RPREG", "SVC-STATUS", "SVC-VERIFIER")
+
+        fun load(path: Path): KeyCatalogue = load(path, KeySelection.SYNTHETIC_E2E_V1)
+
+        fun load(
+            path: Path,
+            selection: KeySelection,
+            deltaPath: Path = path.resolveSibling("catalogue-full-v1.json"),
+        ): KeyCatalogue {
             val root = StrictJson.parse(Files.readAllBytes(path)).objectValue()
             val staticKeys = root.members.getValue("key_catalog").arrayValue().values.map { value ->
                 val row = value.objectValue()
@@ -116,9 +338,75 @@ class KeyCatalogue private constructor(
                 bindingRow.string("operation"),
             )
             val negatives = root.members.getValue("negative_oracles").arrayValue().values.map { it.stringValue() }
-            return KeyCatalogue(staticKeys, patterns, binding, negatives)
+            if (selection == KeySelection.SYNTHETIC_E2E_V1) {
+                return KeyCatalogue(
+                    selection, staticKeys, patterns, binding, negatives,
+                    listOf(binding), emptyList(), emptyList(), emptyList(),
+                )
+            }
+            val delta = StrictJson.parse(Files.readAllBytes(deltaPath)).objectValue()
+            if (delta.string("profile_id") != selection.profileId ||
+                delta.string("execution_overlay") != selection.executionOverlay ||
+                delta.string("parent_profile_id") != KeySelection.SYNTHETIC_E2E_V1.profileId ||
+                delta.string("parent_execution_overlay") != KeySelection.SYNTHETIC_E2E_V1.executionOverlay
+            ) {
+                throw SelectedCatalogueRefused(SelectedCatalogueRefusal.WRONG_DELTA_PROFILE)
+            }
+            val additions = delta.rows("key_catalog_additions").map { row ->
+                StaticKeyDefinition(
+                    row.string("key_id"),
+                    row.string("purpose"),
+                    KeyClass.fromWire(row.string("key_class")),
+                    row.string("service_owner"),
+                    row.string("domain"),
+                )
+            }
+            val bindings = listOf(binding) + delta.rows("artefact_binding_additions").map { row ->
+                ArtefactBinding(row.string("artefact_id"), row.string("key_id"), row.string("operation"))
+            }
+            val leaves = delta.rows("online_rp_actor_leaves").map { row ->
+                OnlineActorLeaf(
+                    row.string("actor_id"),
+                    row.string("rp_id"),
+                    row.string("key_id"),
+                    row.string("dns_authority"),
+                    row.string("trust_domain_id"),
+                    row.string("issuer_root_logical_key_id"),
+                    row.string("publication_purpose"),
+                    PublicationChainKind.fromWire(row.string("chain_kind")),
+                )
+            }
+            val publications = delta.rows("issuer_publications").map { row ->
+                IssuerPublication(
+                    row.string("actor_id"),
+                    row.string("key_id"),
+                    row.string("dns_authority"),
+                    row.string("publication_purpose"),
+                    PublicationChainKind.fromWire(row.string("chain_kind")),
+                    row.string("issuer_root_logical_key_id"),
+                )
+            }
+            val roots = delta.members.getValue("published_trust_root_additions").arrayValue().values
+                .map { it.stringValue() }
+            if (staticKeys.size != PARENT_STATIC_KEY_COUNT) {
+                throw SelectedCatalogueRefused(SelectedCatalogueRefusal.PARENT_ROW_MUTATED)
+            }
+            return KeyCatalogue(
+                selection,
+                staticKeys + additions,
+                patterns,
+                binding,
+                negatives + delta.members.getValue("negative_oracle_additions").arrayValue().values.map { it.stringValue() },
+                bindings,
+                leaves,
+                publications,
+                roots,
+            )
         }
 
         private fun JsonObject.string(name: String): String = members.getValue(name).stringValue()
+
+        private fun JsonObject.rows(name: String): List<JsonObject> =
+            members.getValue(name).arrayValue().values.map { it.objectValue() }
     }
 }

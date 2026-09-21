@@ -4,4 +4,6 @@ AC2_CHALLENGE_TRUSTED_TIME	challenge-bound-trusted-time-ac2
 AC2_REFRESH_HEAD_CHAIN	refresh-head-chain-break-ac2
 AC3_ATOMIC_CHAIN_RECOVERY	bounded-atomic-chain-recovery-ac3
 AC4_DISABLED_BOUNDARIES	tls-and-disabled-boundaries-ac4
+AC14_FULL_PUBLICATION_INHERITED_ROOTS	full-publication-under-inherited-roots-ac14
+AC14_FULL_PUBLICATION_REFUSALS	full-publication-refusals-ac14
 FAULT_OBLIGATION_MAP	obligation-map-completeness

@@ -49,6 +49,7 @@ import org.bouncycastle.operator.ContentSigner
 import org.bouncycastle.operator.DefaultSignatureAlgorithmIdentifierFinder
 
 const val PROFILE_ID: String = "onboarding-synthetic-v1"
+const val FULL_PROFILE_ID: String = "synthetic-full-v1"
 const val ACCESS_PROFILE: String = "SYNTHETIC_WRP_ACCESS_P256"
 const val CA_KEY_ID: String = "rp-access-ca"
 const val CA_PURPOSE: String = "RP_READER_ACCESS_CERTIFICATE_ISSUANCE"
@@ -64,12 +65,98 @@ private const val ECDSA_SHA256_OID = "1.2.840.10045.4.3.2"
 private const val CRL_DP_PREFIX = "https://trust.bg-open-wallet.test/rp-access/"
 private const val ROOT_BINDING_EXTENSION_OID = "1.3.6.1.4.1.55555.24.1"
 private const val LEAF_BINDING_EXTENSION_OID = "1.3.6.1.4.1.55555.24.2"
+const val ACTOR_BINDING_EXTENSION_OID: String = "1.3.6.1.4.1.55555.24.3"
 private const val ONLINE_CHANNEL = "ONLINE_OPENID4VP"
 private const val READER_AUTH_CHANNEL = "PROXIMITY_ISO_18013_5"
 private val MAX_LEAF_VALIDITY: Duration = Duration.ofDays(30)
 private val ROOT_PUBLICATION_TAIL: Duration = Duration.ofDays(31)
 private val MAX_CRL_VALIDITY: Duration = Duration.ofHours(24)
 private val P256_ORDER = BigInteger("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)
+
+/**
+ * One admitted online request-object/JAR signing actor. The actor is the
+ * authorization subject: its logical key, catalogue purpose, catalogue
+ * namespace and HTTPS authority are bound together and never mixed.
+ */
+data class OnlineActor(
+    val actorId: String,
+    val rpId: String,
+    val keyId: String,
+    val purpose: String,
+    val namespace: String,
+    val domain: String,
+)
+
+/**
+ * Build-and-deployment selection for the access CA. The parent selection admits
+ * exactly the single verifier-request signer; the FULL selection admits exactly
+ * the four actor-specific leaves. There is no runtime fallback between them.
+ */
+enum class AccessSelection(val profileId: String, val onlineActors: List<OnlineActor>) {
+    SYNTHETIC_E2E_V1(
+        PROFILE_ID,
+        listOf(
+            OnlineActor(
+                actorId = "RP-SYN-EGOV-LOGIN",
+                rpId = "rp-syn-egov-login",
+                keyId = ONLINE_KEY_ID,
+                purpose = ONLINE_KEY_PURPOSE,
+                namespace = ONLINE_KEY_DOMAIN,
+                domain = "egov-login.rp.bg-open-wallet.test",
+            ),
+        ),
+    ),
+    SYNTHETIC_FULL_V1(
+        FULL_PROFILE_ID,
+        listOf(
+            OnlineActor(
+                actorId = "RP-SYN-BROWSER-INTERMEDIARY",
+                rpId = "rp-syn-browser-intermediary",
+                keyId = "browser-intermediary-request-signer",
+                purpose = "BROWSER_INTERMEDIARY_REMOTE_JAR_REQUEST_SIGNING",
+                namespace = "browser-intermediary-request",
+                domain = "egov-login.rp.bg-open-wallet.test",
+            ),
+            OnlineActor(
+                actorId = "RP-SYN-DEMO-MEMBERSHIP-A",
+                rpId = "rp-syn-demo-membership-a",
+                keyId = "membership-rp-a-request-signer",
+                purpose = "MEMBERSHIP_RP_A_REMOTE_JAR_REQUEST_SIGNING",
+                namespace = "membership-rp-a-request",
+                domain = "membership.rp.bg-open-wallet.test",
+            ),
+            OnlineActor(
+                actorId = "RP-SYN-DEMO-MEMBERSHIP-B",
+                rpId = "rp-syn-demo-membership-b",
+                keyId = "membership-rp-b-request-signer",
+                purpose = "MEMBERSHIP_RP_B_REMOTE_JAR_REQUEST_SIGNING",
+                namespace = "membership-rp-b-request",
+                domain = "membership.rp.bg-open-wallet.test",
+            ),
+            OnlineActor(
+                actorId = "RP-SYN-TS12-PAYMENT",
+                rpId = "rp-syn-ts12-payment",
+                keyId = "payment-rp-request-signer",
+                purpose = "TS12_PAYMENT_RP_REMOTE_JAR_REQUEST_SIGNING",
+                namespace = "payment-rp-request",
+                domain = "payment.rp.bg-open-wallet.test",
+            ),
+        ),
+    );
+
+    fun actor(actorId: String): OnlineActor? = onlineActors.singleOrNull { it.actorId == actorId }
+
+    init {
+        require(onlineActors.map { it.actorId }.toSet().size == onlineActors.size)
+        require(onlineActors.map { it.keyId }.toSet().size == onlineActors.size)
+        require(onlineActors.map { it.purpose }.toSet().size == onlineActors.size)
+        require(onlineActors.map { it.namespace }.toSet().size == onlineActors.size)
+        require(onlineActors.map { it.rpId }.toSet().size == onlineActors.size)
+    }
+}
+
+/** The inherited single E2E online actor. */
+val E2E_ONLINE_ACTOR: OnlineActor = AccessSelection.SYNTHETIC_E2E_V1.onlineActors.single()
 
 /** Narrow CA operation surface. No method can export private key/provider/session/PIN state. */
 interface CaKeyBroker {
@@ -103,13 +190,14 @@ class OpsKeysCaKeyBroker(
 class OpsKeysOnlineLeafKey(
     private val broker: TypedKeyBroker,
     private val svid: WorkloadSvid,
+    private val actor: OnlineActor = E2E_ONLINE_ACTOR,
 ) {
     private val projection by lazy {
         broker.sign(
             svid,
-            ONLINE_KEY_ID,
-            ONLINE_KEY_PURPOSE,
-            ONLINE_KEY_DOMAIN,
+            actor.keyId,
+            actor.purpose,
+            actor.namespace,
             "BGOW_ONLINE_LEAF_PUBLIC_KEY_V1".toByteArray(Charsets.US_ASCII),
         )
     }
@@ -117,6 +205,7 @@ class OpsKeysOnlineLeafKey(
     fun binding(): OnlineLeafKeyBinding = OnlineLeafKeyBinding(
         keyVersionId = projection.keyVersionId,
         publicKeySpki = projection.publicKeySpki,
+        actor = actor,
     )
 }
 
@@ -128,6 +217,7 @@ sealed interface LeafKeyBinding {
 class OnlineLeafKeyBinding(
     val keyVersionId: String,
     publicKeySpki: ByteArray,
+    val actor: OnlineActor = E2E_ONLINE_ACTOR,
 ) : LeafKeyBinding {
     override val keyId: String = keyVersionId
     private val storedPublicKeySpki: ByteArray = publicKeySpki.clone()
@@ -135,7 +225,7 @@ class OnlineLeafKeyBinding(
         get() = storedPublicKeySpki.clone()
 
     init {
-        require(keyVersionId.startsWith("$ONLINE_KEY_ID.")) { "online leaf is not the brokered verifier key" }
+        require(keyVersionId.startsWith("${actor.keyId}.")) { "online leaf is not the brokered actor key" }
         requireP256(storedPublicKeySpki)
     }
 }
@@ -184,9 +274,10 @@ data class RunHorizon(
     val runId: String,
     val runStart: Instant,
     val teardown: Instant,
+    val selection: AccessSelection = AccessSelection.SYNTHETIC_E2E_V1,
 ) {
     init {
-        require(profileId == PROFILE_ID)
+        require(profileId == selection.profileId)
         require(runId.matches(Regex("^[A-Za-z0-9_-]{16,64}$")))
         val duration = Duration.between(runStart, teardown)
         require(duration > Duration.ofHours(24) && duration <= Duration.ofDays(30))
@@ -206,6 +297,8 @@ data class IssueRequest(
     val keyBinding: LeafKeyBinding,
     val notBefore: Instant,
     val requestedNotAfter: Instant,
+    /** HTTPS authority the online actor is registered for; unused on the proximity channel. */
+    val actorDomain: String = E2E_ONLINE_ACTOR.domain,
 )
 
 data class AccessCertificateReference(
@@ -250,6 +343,9 @@ enum class Refusal {
     WRONG_PROFILE,
     WRONG_RUN,
     WRONG_KEY_BINDING,
+    UNKNOWN_ACTOR,
+    WRONG_ACTOR_RP_RECORD,
+    WRONG_ACTOR_DOMAIN,
     CROSS_CHANNEL_KEY_REUSE,
     OUTSIDE_RUN_HORIZON,
     REPLAY_CONFLICT,
@@ -382,6 +478,14 @@ class SyntheticRpAccessCa(
             AccessPurpose.PROXIMITY_READER_AUTH -> request.keyBinding is ReaderAuthLeafKeyBinding
         }
         if (!correctBinding) throw RequestRefused(Refusal.WRONG_KEY_BINDING)
+        val online = request.keyBinding as? OnlineLeafKeyBinding ?: return
+        // The actor is admitted by the selected profile only. An unknown actor,
+        // the E2E signer under a FULL selection and a FULL actor under the E2E
+        // selection all fail here, before any certificate byte is produced.
+        val admitted = horizon.selection.actor(online.actor.actorId)
+        if (admitted != online.actor) throw RequestRefused(Refusal.UNKNOWN_ACTOR)
+        if (request.binding.rpId != admitted.rpId) throw RequestRefused(Refusal.WRONG_ACTOR_RP_RECORD)
+        if (request.actorDomain != admitted.domain) throw RequestRefused(Refusal.WRONG_ACTOR_DOMAIN)
     }
 
     private fun createRoot(): IssuedRootCertificate {
@@ -465,6 +569,17 @@ class SyntheticRpAccessCa(
                 request.binding.allowedAttributesSha256,
             ),
         )
+        // The FULL selection signs the actor, its catalogue namespace and its
+        // registered authority into the leaf itself, so a presented certificate
+        // cannot be reinterpreted for another admitted actor.
+        val online = request.keyBinding as? OnlineLeafKeyBinding
+        if (horizon.selection != AccessSelection.SYNTHETIC_E2E_V1 && online != null) {
+            builder.addExtension(
+                ASN1ObjectIdentifier(ACTOR_BINDING_EXTENSION_OID),
+                true,
+                stringSequence(online.actor.actorId, online.actor.purpose, online.actor.namespace, request.actorDomain),
+            )
+        }
         return builder.build(BrokerContentSigner(caBroker)).encoded
     }
 
@@ -504,6 +619,8 @@ class SyntheticRpAccessCa(
             request.binding.toString(),
             request.purpose.name,
             request.keyBinding.keyId,
+            (request.keyBinding as? OnlineLeafKeyBinding)?.actor?.actorId ?: "NONE",
+            request.actorDomain,
             sha256(request.keyBinding.publicKeySpki),
             request.notBefore.toString(),
             request.requestedNotAfter.toString(),
@@ -572,6 +689,10 @@ enum class ValidationFinding {
     CRL_ROLLBACK,
     REVOKED,
     EXPIRED,
+    WRONG_ACTOR,
+    WRONG_NAMESPACE,
+    WRONG_DOMAIN,
+    UNPUBLISHED_CHAIN,
 }
 
 data class ValidationResult(val valid: Boolean, val finding: ValidationFinding?) {
@@ -582,8 +703,17 @@ data class ValidationResult(val valid: Boolean, val finding: ValidationFinding?)
 }
 
 /** Local-only verifier. It has no network collaborator and consumes complete signed bytes. */
-class RpAccessValidator(expectedRootDer: ByteArray) {
+class RpAccessValidator(
+    expectedRootDer: ByteArray,
+    /**
+     * Published FULL leaf-certificate digests. `null` keeps the inherited
+     * behavior, where publication is not part of this boundary. A non-null set
+     * makes an unpublished chain a refusal before the request is accepted.
+     */
+    publishedLeafDerSha256: Set<String>? = null,
+) {
     private val expectedRootDer: ByteArray = expectedRootDer.clone()
+    private val publishedLeaves: Set<String>? = publishedLeafDerSha256?.toSet()
     private val highestCrl = ConcurrentHashMap<String, Pair<BigInteger, String>>()
 
     fun validate(
@@ -598,6 +728,7 @@ class RpAccessValidator(expectedRootDer: ByteArray) {
         expectedLeafKeyId: String,
         expectedKeySpki: ByteArray,
         now: Instant,
+        expectedActor: OnlineActor? = null,
     ): ValidationResult = validateWithEnforcement(
         leafDer,
         presentedRootDer,
@@ -611,6 +742,7 @@ class RpAccessValidator(expectedRootDer: ByteArray) {
         expectedKeySpki,
         now,
         ValidationEnforcement(),
+        expectedActor,
     )
 
     @Synchronized
@@ -627,6 +759,7 @@ class RpAccessValidator(expectedRootDer: ByteArray) {
         expectedKeySpki: ByteArray,
         now: Instant,
         enforcement: ValidationEnforcement,
+        expectedActor: OnlineActor? = null,
     ): ValidationResult {
         // Snapshot every caller-owned byte sequence before parsing or comparing it.
         // This keeps mutable arrays from becoming ambient validator state or changing
@@ -699,8 +832,26 @@ class RpAccessValidator(expectedRootDer: ByteArray) {
             reference.binding != signedLeaf.binding || certificateChannel(reference.purpose) != signedLeaf.channel) {
             return ValidationResult.invalid(ValidationFinding.WRONG_RP)
         }
-        if (!validChannelKeyShape(signedLeaf.channel, signedLeaf.leafKeyId)) {
+        // Actor separation is evaluated on the signed certificate, not on
+        // caller-supplied metadata: another admitted actor's leaf, a leaf issued
+        // under the parent single-signer branch and a wrong namespace or
+        // authority are each refused before an online request may be accepted.
+        val actorBinding = actorBinding(leaf)
+        if (expectedActor != null && expectedActor != E2E_ONLINE_ACTOR) {
+            if (actorBinding == null || actorBinding.actorId != expectedActor.actorId) {
+                return ValidationResult.invalid(ValidationFinding.WRONG_ACTOR)
+            }
+            if (actorBinding.purpose != expectedActor.purpose) return ValidationResult.invalid(ValidationFinding.WRONG_PURPOSE)
+            if (actorBinding.namespace != expectedActor.namespace) return ValidationResult.invalid(ValidationFinding.WRONG_NAMESPACE)
+            if (actorBinding.domain != expectedActor.domain) return ValidationResult.invalid(ValidationFinding.WRONG_DOMAIN)
+        } else if (ACTOR_BINDING_EXTENSION_OID in leaf.criticalExtensionOIDs.orEmpty()) {
+            return ValidationResult.invalid(ValidationFinding.WRONG_ACTOR)
+        }
+        if (!validChannelKeyShape(signedLeaf.channel, signedLeaf.leafKeyId, expectedActor ?: E2E_ONLINE_ACTOR)) {
             return ValidationResult.invalid(ValidationFinding.WRONG_KEY)
+        }
+        publishedLeaves?.let { published ->
+            if (sha256(leafDerSnapshot) !in published) return ValidationResult.invalid(ValidationFinding.UNPUBLISHED_CHAIN)
         }
         if (enforcement.keyBinding && (
                 signedLeaf.leafKeyId != expectedLeafKeyId ||
@@ -836,11 +987,13 @@ private class LeafBindingExtensionChecker : PKIXCertPathChecker() {
 
     override fun isForwardCheckingSupported(): Boolean = false
 
-    override fun getSupportedExtensions(): MutableSet<String> = mutableSetOf(LEAF_BINDING_EXTENSION_OID)
+    override fun getSupportedExtensions(): MutableSet<String> =
+        mutableSetOf(LEAF_BINDING_EXTENSION_OID, ACTOR_BINDING_EXTENSION_OID)
 
     override fun check(certificate: Certificate, unresolvedCriticalExtensions: MutableCollection<String>) {
-        if (certificate is X509Certificate && certificate.getExtensionValue(LEAF_BINDING_EXTENSION_OID) != null) {
-            unresolvedCriticalExtensions.remove(LEAF_BINDING_EXTENSION_OID)
+        if (certificate !is X509Certificate) return
+        listOf(LEAF_BINDING_EXTENSION_OID, ACTOR_BINDING_EXTENSION_OID).forEach { oid ->
+            if (certificate.getExtensionValue(oid) != null) unresolvedCriticalExtensions.remove(oid)
         }
     }
 }
@@ -910,10 +1063,28 @@ private fun certificateChannel(purpose: AccessPurpose): String = when (purpose) 
     AccessPurpose.PROXIMITY_READER_AUTH -> READER_AUTH_CHANNEL
 }
 
-private fun validChannelKeyShape(channel: String, leafKeyId: String): Boolean = when (channel) {
-    ONLINE_CHANNEL -> leafKeyId.startsWith("$ONLINE_KEY_ID.")
-    READER_AUTH_CHANNEL -> leafKeyId.startsWith("reader-device-local:") && !leafKeyId.startsWith(ONLINE_KEY_ID)
+private fun validChannelKeyShape(channel: String, leafKeyId: String, actor: OnlineActor): Boolean = when (channel) {
+    ONLINE_CHANNEL -> leafKeyId.startsWith("${actor.keyId}.")
+    READER_AUTH_CHANNEL -> leafKeyId.startsWith("reader-device-local:") && !leafKeyId.startsWith(actor.keyId)
     else -> false
+}
+
+private data class ActorCertificateBinding(
+    val actorId: String,
+    val purpose: String,
+    val namespace: String,
+    val domain: String,
+)
+
+private fun actorBinding(leaf: X509Certificate): ActorCertificateBinding? = try {
+    if (ACTOR_BINDING_EXTENSION_OID !in leaf.criticalExtensionOIDs.orEmpty()) {
+        null
+    } else {
+        stringSequence(leaf, ACTOR_BINDING_EXTENSION_OID, 4)
+            ?.let { ActorCertificateBinding(it[0], it[1], it[2], it[3]) }
+    }
+} catch (_: Exception) {
+    null
 }
 
 private fun crlNumber(crl: X509CRL): BigInteger? = try {

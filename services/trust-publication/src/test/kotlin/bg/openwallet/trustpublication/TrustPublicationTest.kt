@@ -22,6 +22,8 @@ fun main(args: Array<String>) {
         "refresh-head-chain-break-ac2" to ::refreshHeadChainBreak,
         "bounded-atomic-chain-recovery-ac3" to ::boundedAtomicChainRecovery,
         "tls-and-disabled-boundaries-ac4" to ::tlsAndDisabledBoundaries,
+        "full-publication-under-inherited-roots-ac14" to ::fullPublicationUnderInheritedRoots,
+        "full-publication-refusals-ac14" to ::fullPublicationRefusals,
         "obligation-map-completeness" to ::obligationMapCompleteness,
     )
     val selected = if (args.isEmpty()) tests else {
@@ -333,6 +335,153 @@ private fun tlsAndDisabledBoundaries() {
     listOf("qualified_timestamp_claim", "external_conformity_claim", "production_root_claim").forEach { check(it !in source.lowercase()) }
 }
 
+// Independent FULL publication expectation: actor, logical key and namespace.
+// It is compared against the OPS-KEYS implementation lock, not derived from it.
+private val FULL_ONLINE_PUBLICATIONS = listOf(
+    Triple("RP-SYN-BROWSER-INTERMEDIARY", "browser-intermediary-request-signer", "browser-intermediary-request"),
+    Triple("RP-SYN-DEMO-MEMBERSHIP-A", "membership-rp-a-request-signer", "membership-rp-a-request"),
+    Triple("RP-SYN-DEMO-MEMBERSHIP-B", "membership-rp-b-request-signer", "membership-rp-b-request"),
+    Triple("RP-SYN-TS12-PAYMENT", "payment-rp-request-signer", "payment-rp-request"),
+)
+
+private val FULL_ISSUER_PUBLICATIONS = listOf(
+    Triple("ISS-SYN-DEMO-MEMBERSHIP", "membership-credential-signer", "VERIFY_DEMO_MEMBERSHIP_SD_JWT_VC"),
+    Triple("ISS-SYN-DEMO-MEMBERSHIP-STATUS", "membership-status-signer", "VERIFY_DEMO_MEMBERSHIP_STATUS_LIST_JWT"),
+    Triple("ISS-SYN-PROVIDER-STATUS", "provider-status-signer", "VERIFY_PROVIDER_LIFECYCLE_STATUS_LIST_JWT"),
+)
+
+private class FullPublicationFixture {
+    val profile: CanonicalTrustProfile = CanonicalTrustProfile.load()
+    val issuerSigners = FULL_ISSUER_PUBLICATIONS.map { (_, keyId, _) -> TestSigner(keyId) }
+    val env = TestEnvironment.create(
+        profile = profile,
+        extraBootstrapKeyRows = FULL_ISSUER_PUBLICATIONS.mapIndexed { index, (_, keyId, purpose) ->
+            bootstrapIssuerKeyRow(profile, issuerSigners[index], purpose, listOf("CREDENTIAL_${keyId.uppercase().replace('-', '_')}"))
+        },
+    )
+    val rpAccessRoot = FullTrustPublication(profile, env.bootstrap, emptyList()).roots.single { it.trustDomainId == "RP_ACCESS" }
+    val accessPurpose: String = rpAccessRoot.purposes.single()
+
+    fun leafDigest(actorId: String): String = sha256Hex("leaf-der:$actorId".toByteArray())
+
+    fun onlineRequests(): List<PublicationRequest> = FULL_ONLINE_PUBLICATIONS.map { (actorId, keyId, namespace) ->
+        PublicationRequest(
+            actorId, keyId, accessPurpose, namespace,
+            PublishedChainKind.X509_UNDER_PUBLISHED_ROOT, "RP_ACCESS", leafDigest(actorId),
+        )
+    }
+
+    fun issuerRequests(): List<PublicationRequest> = FULL_ISSUER_PUBLICATIONS.map { (actorId, keyId, purpose) ->
+        PublicationRequest(
+            actorId, keyId, purpose, keyId.removeSuffix("-signer"),
+            PublishedChainKind.SIGNED_TRUST_PROJECTION_KEY_HISTORY, null, null,
+        )
+    }
+
+    fun publication(requests: List<PublicationRequest> = onlineRequests() + issuerRequests()): FullTrustPublication =
+        FullTrustPublication(profile, env.bootstrap, requests)
+}
+
+private fun refusedPublication(block: () -> Unit): PublicationRefusal {
+    try {
+        block()
+    } catch (refused: PublicationRefused) {
+        return refused.reason
+    }
+    error("expected publication refusal")
+}
+
+private fun fullPublicationUnderInheritedRoots() {
+    val fixture = FullPublicationFixture()
+    val rootBytesBefore = fixture.env.bootstrap.trustRoots.bytes()
+    val publication = fixture.publication()
+
+    check(publication.roots.size == 9) { "the publication must project exactly the nine inherited roots" }
+    check(publication.roots.map { it.trustDomainId } == fixture.profile.activeTrustDomainIds)
+    check(fixture.env.bootstrap.trustRoots.bytes().contentEquals(rootBytesBefore)) { "E2E root bytes changed" }
+
+    // The four RP access leaf chains and the membership issuer chain are published.
+    check(publication.entries.filter { it.chainKind == PublishedChainKind.X509_UNDER_PUBLISHED_ROOT }
+        .map { Triple(it.actorId, it.logicalKeyId, it.namespace) } == FULL_ONLINE_PUBLICATIONS)
+    check(publication.entries.filter { it.chainKind == PublishedChainKind.SIGNED_TRUST_PROJECTION_KEY_HISTORY }
+        .map { it.actorId } == FULL_ISSUER_PUBLICATIONS.map { it.first })
+    check(publication.entries.filter { it.chainKind == PublishedChainKind.X509_UNDER_PUBLISHED_ROOT }
+        .all { it.rootLogicalKeyId == fixture.rpAccessRoot.rootLogicalKeyId })
+
+    FULL_ONLINE_PUBLICATIONS.forEach { (actorId, keyId, _) ->
+        publication.admitOnlineRequest(actorId, keyId, fixture.accessPurpose, fixture.leafDigest(actorId))
+    }
+
+    // The published set and the OPS-KEYS implementation lock are one source.
+    val delta = JSON.readTree(Files.readAllBytes(Path.of("infra/key-management/catalogue-full-v1.json")))
+    val lockedLeaves = delta["online_rp_actor_leaves"] as ArrayNode
+    val lockedActors = (0 until lockedLeaves.size()).map { index ->
+        val row = lockedLeaves[index] as ObjectNode
+        row.text("actor_id") to row.text("key_id")
+    }
+    check(lockedActors == FULL_ONLINE_PUBLICATIONS.map { it.first to it.second }) { "actor lock drift: $lockedActors" }
+    val lockedIssuerRows = delta["issuer_publications"] as ArrayNode
+    val lockedIssuers = (0 until lockedIssuerRows.size()).map { index ->
+        val row = lockedIssuerRows[index] as ObjectNode
+        Triple(row.text("actor_id"), row.text("key_id"), row.text("publication_purpose"))
+    }
+    check(lockedIssuers == FULL_ISSUER_PUBLICATIONS) { "issuer lock drift: $lockedIssuers" }
+    check((delta["published_trust_root_additions"] as ArrayNode).isEmpty) { "the FULL lock declares no additional root" }
+
+    val output = publication.publishedBytes()
+    check(output.contentEquals(Jcs.encodeRaw(output))) { "publication output must be canonical" }
+    check(String(output, StandardCharsets.UTF_8).contains("\"trust_roots\""))
+    println("PROOF FULL publication: 9 inherited roots, 4 RP access leaf chains, 3 issuer/status chains, 0 added roots")
+}
+
+private fun fullPublicationRefusals() {
+    val fixture = FullPublicationFixture()
+    val publication = fixture.publication()
+    val actorA = FULL_ONLINE_PUBLICATIONS[1]
+    val actorB = FULL_ONLINE_PUBLICATIONS[2]
+
+    check(refusedPublication { publication.admitOnlineRequest("RP-SYN-UNKNOWN", actorA.second, fixture.accessPurpose, fixture.leafDigest(actorA.first)) } == PublicationRefusal.WRONG_ACTOR)
+    check(refusedPublication { publication.admitOnlineRequest(actorA.first, actorB.second, fixture.accessPurpose, fixture.leafDigest(actorA.first)) } == PublicationRefusal.WRONG_ACTOR)
+    check(refusedPublication { publication.admitOnlineRequest(actorA.first, actorA.second, "VERIFY_SOMETHING_ELSE", fixture.leafDigest(actorA.first)) } == PublicationRefusal.WRONG_PURPOSE)
+    check(refusedPublication { publication.admitOnlineRequest(actorA.first, actorA.second, fixture.accessPurpose, fixture.leafDigest(actorB.first)) } == PublicationRefusal.UNPUBLISHED_LEAF)
+    check(refusedPublication { publication.admitOnlineRequest(actorA.first, actorA.second, fixture.accessPurpose, "0".repeat(64)) } == PublicationRefusal.UNPUBLISHED_LEAF)
+    val issuer = FULL_ISSUER_PUBLICATIONS.first()
+    check(refusedPublication { publication.admitOnlineRequest(issuer.first, issuer.second, issuer.third, fixture.leafDigest(issuer.first)) } == PublicationRefusal.UNTRUSTED_CHAIN)
+
+    // Publication-time refusals: an unknown trust domain, a purpose the verified
+    // root does not publish, an unverified issuer key and a duplicate actor.
+    check(
+        refusedPublication {
+            fixture.publication(fixture.onlineRequests().map { it.copy(trustDomainId = "MEMBERSHIP_ISSUER") })
+        } == PublicationRefusal.WRONG_TRUST_DOMAIN,
+    )
+    check(
+        refusedPublication {
+            fixture.publication(fixture.onlineRequests().map { it.copy(purpose = "VERIFY_PID_MDOC_ISSUER_AUTH") })
+        } == PublicationRefusal.WRONG_PURPOSE,
+    )
+    check(
+        refusedPublication {
+            fixture.publication(fixture.issuerRequests().map { it.copy(logicalKeyId = "not-in-the-verified-history") })
+        } == PublicationRefusal.UNVERIFIED_ISSUER_KEY,
+    )
+    check(
+        refusedPublication {
+            fixture.publication(fixture.issuerRequests().map { it.copy(purpose = "VERIFY_SOMETHING_ELSE") })
+        } == PublicationRefusal.WRONG_PURPOSE,
+    )
+    check(
+        refusedPublication { fixture.publication(fixture.onlineRequests() + fixture.onlineRequests()) } ==
+            PublicationRefusal.DUPLICATE_PUBLICATION,
+    )
+    check(
+        refusedPublication {
+            fixture.publication(fixture.issuerRequests().map { it.copy(trustDomainId = "RP_ACCESS") })
+        } == PublicationRefusal.UNTRUSTED_CHAIN,
+    )
+    println("PROOF untrusted, wrong-purpose, wrong-actor and unpublished leaves are refused before an online request is accepted")
+}
+
 private fun obligationMapCompleteness() {
     val expected = listOf(
         "AC1_BOOTSTRAP_ROTATION_FINAL\tbootstrap-rotation-finalization-ac1",
@@ -340,6 +489,8 @@ private fun obligationMapCompleteness() {
         "AC2_REFRESH_HEAD_CHAIN\trefresh-head-chain-break-ac2",
         "AC3_ATOMIC_CHAIN_RECOVERY\tbounded-atomic-chain-recovery-ac3",
         "AC4_DISABLED_BOUNDARIES\ttls-and-disabled-boundaries-ac4",
+        "AC14_FULL_PUBLICATION_INHERITED_ROOTS\tfull-publication-under-inherited-roots-ac14",
+        "AC14_FULL_PUBLICATION_REFUSALS\tfull-publication-refusals-ac14",
         "FAULT_OBLIGATION_MAP\tobligation-map-completeness",
     )
     val rows = Files.readAllLines(Path.of("services/trust-publication/verification-obligations.tsv"))

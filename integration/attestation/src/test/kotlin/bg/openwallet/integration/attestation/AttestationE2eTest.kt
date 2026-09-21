@@ -321,7 +321,8 @@ private fun testReasonAndObligationCompleteness() {
         CompositionRejectionReason.DISABLED_BOUNDARY_DRIFT, CompositionRejectionReason.FALLBACK_ADMITTED,
         CompositionRejectionReason.DOCKER_SOCKET_ADMITTED, CompositionRejectionReason.LOA_HIGH_ADMITTED,
         CompositionRejectionReason.SYNTHETIC_OUTCOME_MISSING, CompositionRejectionReason.TRANSPORT_BOUNDARY_DRIFT,
-        CompositionRejectionReason.RESULT_BINDING_INVALID,
+        CompositionRejectionReason.RESULT_BINDING_INVALID, CompositionRejectionReason.SELECTED_PROFILE_UNKNOWN,
+        CompositionRejectionReason.EFFECTIVE_REGISTRY_DRIFT, CompositionRejectionReason.MANIFEST_ACTIVATION_DRIFT,
     ), "independent composition rejection set is incomplete")
     val rows = Files.readAllLines(Canon.obligations).drop(1).filter(String::isNotBlank)
     val expectedObligations = setOf(
@@ -333,6 +334,8 @@ private fun testReasonAndObligationCompleteness() {
         "AC3_ALLOCATION_NONCE_STATUS_CUTOVER_RETIREMENT_AT_MOST_ONCE",
         "AC4_STRUCTURAL_AND_ROUTE_ABSENCE",
         "AC4_DIGEST_BOUND_TOPOLOGY_AND_EVIDENCE_ONLY",
+        "AC4_SELECTED_TOPOLOGY_ACTIVATION_CLOSURE",
+        "AC4_SCENARIO_SEAM_INDEPENDENT_OF_TOPOLOGY",
     )
     val mapped = rows.map { it.substringAfter('\t') }.toSet()
     checkThat(mapped == TESTS.keys - "reason-and-obligation-completeness",
@@ -410,7 +413,7 @@ private fun exerciseCompositionRejections(composition: AttestationComposition) {
     } finally {
         Files.walk(scratch).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
     }
-    checkThat(exercised == CompositionRejectionReason.entries.toSet(),
+    checkThat(exercised + SELECTION_OWNED_REASONS == CompositionRejectionReason.entries.toSet(),
         "not every composition rejection was exercised")
 }
 
@@ -514,11 +517,129 @@ private fun httpReason(response: H2Result): String {
     }
 }
 
+// Exactly the reasons the selection-closure entry point owns and exercises.
+private val SELECTION_OWNED_REASONS = setOf(
+    CompositionRejectionReason.SELECTED_PROFILE_UNKNOWN,
+    CompositionRejectionReason.EFFECTIVE_REGISTRY_DRIFT,
+    CompositionRejectionReason.MANIFEST_ACTIVATION_DRIFT,
+)
+
+/**
+ * Selected-topology closure. Topology admission and scenario-local seam absence
+ * are two independent facts: SVC-CATALOG is ACTIVE in the selected FULL registry
+ * and is still an absent seam in this scenario.
+ */
+private fun testCompositionSelectionClosure() {
+    val composition = AttestationComposition.load(Canon.composition)
+    checkThat(composition.selection == CompositionSelection.SYNTHETIC_FULL_V1, "committed selection is not FULL")
+    val binding = composition.manifestBindings.single()
+    checkThat(binding.componentId == "SVC-CATALOG" && binding.expectedActivation == "ACTIVE",
+        "selected catalogue manifest binding drifted")
+    checkThat(binding.manifestSha256 == Canon.fullSelectedCatalogueManifestSha256,
+        "selected catalogue manifest digest differs from the independent literal")
+    composition.verifyRepositoryBindings(Canon.root)
+    checkThat(setOf("SVC-CATALOG", "ADP-MATCH", "WUS", "REAL_AUTHENTIC_SOURCE_PROVIDER", "REAL_IDENTITY_PROOFING_PROVIDER")
+        .all { it in composition.disabledBoundaries },
+        "topology admission relaxed a scenario-local seam")
+
+    val exercised = linkedSetOf<CompositionRejectionReason>()
+    val scratch = Files.createTempDirectory(Path.of("/work"), "bgow-attest-selection-")
+    try {
+        fun materialize(name: String, manifest: ByteArray): Path {
+            val root = scratch.resolve(name)
+            (composition.componentBindings.map(ComponentBinding::composeProfile) +
+                listOf(composition.resultBinding.expectedResults)).forEach { relative ->
+                val target = root.resolve(relative)
+                Files.createDirectories(target.parent)
+                Files.copy(Canon.root.resolve(relative), target)
+            }
+            composition.componentBindings.forEach { component ->
+                val source = Canon.root.resolve(component.composeProfile).parent.resolve("COMPONENT.yaml")
+                Files.copy(source, root.resolve(component.composeProfile).parent.resolve("COMPONENT.yaml"))
+            }
+            listOf("baseline/test-profiles/onboarding-synthetic-v1.yaml", "baseline/test-profiles/synthetic-full-v1.yaml")
+                .forEach { relative ->
+                    val target = root.resolve(relative)
+                    Files.createDirectories(target.parent)
+                    Files.copy(Canon.root.resolve(relative), target)
+                }
+            val manifestPath = root.resolve(binding.componentManifest)
+            Files.createDirectories(manifestPath.parent)
+            Files.write(manifestPath, manifest)
+            return root
+        }
+
+        fun compositionFor(selection: CompositionSelection, digest: String): Path {
+            val root = JSON.readTree(Files.readAllBytes(Canon.composition)) as tools.jackson.databind.node.ObjectNode
+            root.put("selected_profile_id", selection.profileId)
+            val row = (root["manifest_bindings"] as tools.jackson.databind.node.ArrayNode)[0]
+                as tools.jackson.databind.node.ObjectNode
+            row.put("manifest_sha256", digest)
+            row.put("expected_activation", if (selection == CompositionSelection.SYNTHETIC_E2E_V1) "INACTIVE" else "ACTIVE")
+            val path = Files.createTempFile(Path.of("/work"), "bgow-attest-selection-", ".jcs.json")
+            Files.write(path, Jcs.encode(root))
+            return path
+        }
+
+        // Positive parent specimen: the E2E-selected manifest bytes still validate.
+        val e2eRoot = materialize("e2e", Canon.e2eSelectedCatalogueManifest)
+        checkThat(digestOf(Canon.e2eSelectedCatalogueManifest) == Canon.e2eSelectedCatalogueManifestSha256,
+            "retained E2E-selected manifest bytes do not match their independent digest")
+        val e2eComposition = AttestationComposition.load(
+            compositionFor(CompositionSelection.SYNTHETIC_E2E_V1, Canon.e2eSelectedCatalogueManifestSha256),
+        )
+        checkThat(e2eComposition.selection == CompositionSelection.SYNTHETIC_E2E_V1, "E2E specimen selection drifted")
+        e2eComposition.verifyRepositoryBindings(e2eRoot)
+        checkThat("SVC-CATALOG" in e2eComposition.disabledBoundaries, "E2E specimen relaxed the catalogue seam")
+
+        // Neither the digest nor the manifest's own execution_overlays is an
+        // activation authority.
+        val selfDeclared = ("{\"component_id\":\"SVC-CATALOG\",\"execution_overlays\":[\"SYNTHETIC_E2E_V1\"]," +
+            "\"implementation_locks\":[{\"lock_kind\":\"NATIVE_LOCK\",\"path\":\"gradle/verification-metadata.xml\"}]," +
+            "\"profile_id\":\"onboarding-synthetic-v1\",\"schema_version\":1}").toByteArray()
+        val selfDeclaredRoot = materialize("self-declared", selfDeclared)
+        val selfDeclaredComposition = AttestationComposition.load(
+            compositionFor(CompositionSelection.SYNTHETIC_E2E_V1, digestOf(selfDeclared)),
+        )
+        exercised += CompositionRejectionReason.MANIFEST_ACTIVATION_DRIFT
+        expectComposition(CompositionRejectionReason.MANIFEST_ACTIVATION_DRIFT) {
+            selfDeclaredComposition.verifyRepositoryBindings(selfDeclaredRoot)
+        }
+
+        val driftRoot = materialize("registry-drift", Canon.e2eSelectedCatalogueManifest)
+        val parentProfile = driftRoot.resolve("baseline/test-profiles/onboarding-synthetic-v1.yaml")
+        val mutated = Files.readAllLines(parentProfile).toMutableList()
+        val catalogueRow = mutated.indexOfFirst { it.trim() == "- component_id: SVC-CATALOG" }
+        checkThat(catalogueRow > 0, "canonical parent registry row for SVC-CATALOG is missing")
+        mutated[catalogueRow + 2] = mutated[catalogueRow + 2].replace("INACTIVE", "ACTIVE")
+        Files.write(parentProfile, mutated)
+        exercised += CompositionRejectionReason.EFFECTIVE_REGISTRY_DRIFT
+        expectComposition(CompositionRejectionReason.EFFECTIVE_REGISTRY_DRIFT) {
+            e2eComposition.verifyRepositoryBindings(driftRoot)
+        }
+
+        val unknown = JSON.readTree(Files.readAllBytes(Canon.composition)) as tools.jackson.databind.node.ObjectNode
+        unknown.put("selected_profile_id", "synthetic-unknown-v1")
+        val unknownPath = Files.createTempFile(Path.of("/work"), "bgow-attest-unknown-", ".jcs.json")
+        Files.write(unknownPath, Jcs.encode(unknown))
+        exercised += CompositionRejectionReason.SELECTED_PROFILE_UNKNOWN
+        expectComposition(CompositionRejectionReason.SELECTED_PROFILE_UNKNOWN) { AttestationComposition.load(unknownPath) }
+    } finally {
+        Files.walk(scratch).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+    }
+    checkThat(exercised == SELECTION_OWNED_REASONS, "selection-owned rejection coverage is incomplete: $exercised")
+    println("PROOF selection=FULL catalogue=ACTIVE-in-registry seam=absent-in-scenario e2e-specimen=valid reasons=$exercised")
+}
+
+private fun digestOf(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+    .joinToString("") { "%02x".format(it) }
+
 private val TESTS = linkedMapOf<String, () -> Unit>(
     "initial-and-daily-real-chain" to ::testInitialAndDailyRealChain,
     "false-unknown-no-grant-cleanup" to ::testFalseUnknownNoGrantCleanup,
     "deterministic-recovery-and-retirement" to ::testDeterministicRecoveryAndRetirement,
     "disabled-boundaries-and-evidence" to ::testDisabledBoundariesAndEvidence,
+    "composition-selection-closure" to ::testCompositionSelectionClosure,
     "reason-and-obligation-completeness" to ::testReasonAndObligationCompleteness,
 )
 

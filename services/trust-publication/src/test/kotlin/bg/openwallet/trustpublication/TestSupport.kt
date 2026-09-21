@@ -93,6 +93,7 @@ internal data class TestEnvironment(
             profile: CanonicalTrustProfile = CanonicalTrustProfile.load(),
             clock: MutableClock = MutableClock(RUN_START),
             successorNotAfter: Instant = TEARDOWN,
+            extraBootstrapKeyRows: List<ObjectNode> = emptyList(),
         ): TestEnvironment {
             val bootstrapSigner = TestSigner(profile.bootstrapLogicalKeyId)
             val current = TestSigner(profile.projection.logicalKeyId)
@@ -105,7 +106,7 @@ internal data class TestEnvironment(
                 keyRow(profile, current, "CURRENT", 1, RUN_START, TEARDOWN, RUN_START, TEARDOWN, listOf(profile.projection.artifactId)),
                 keyRow(profile, time, "CURRENT", 1, RUN_START, TEARDOWN.plus(Duration.ofDays(31)), RUN_START,
                     TEARDOWN.plus(Duration.ofDays(31)), listOf(profile.trustedTime.artifactId, profile.refreshArtifactId).sorted()),
-            ))
+            ) + extraBootstrapKeyRows)
             val timeGenesis = ProjectionCodec(profile, profile.trustedTime, listOf(time)).sign(
                 JSON.createObjectNode().put("profile_id", profile.profileId).put("run_id", RUN_ID).put("sequence", 0)
                     .put("issued_at", RUN_START.toString()).put("expires_at", RUN_START.plus(Duration.ofHours(24)).toString())
@@ -164,8 +165,23 @@ private fun keyHistory(profile: CanonicalTrustProfile, rows: List<ObjectNode>): 
     rows.sortedWith(compareBy<ObjectNode>({ it.text("logical_key_id") }, { it["activation_sequence"].asLong() })).forEach(array::add)
 }
 
+/**
+ * One additional verified bootstrap key-history row. The SYNTHETIC_FULL_V1
+ * issuer and status signers are published through this history, which the
+ * bootstrap signature already covers.
+ */
+internal fun bootstrapIssuerKeyRow(
+    profile: CanonicalTrustProfile,
+    signer: TestSigner,
+    purpose: String,
+    artifacts: List<String>,
+): ObjectNode = keyRow(
+    profile, signer, "CURRENT", 1, RUN_START, TEARDOWN, RUN_START, TEARDOWN, artifacts, purpose,
+)
+
 private fun keyRow(profile: CanonicalTrustProfile, signer: TestSigner, state: String, activation: Long,
-    validFrom: Instant, validUntil: Instant, signingFrom: Instant, signingUntil: Instant, artifacts: List<String>): ObjectNode {
+    validFrom: Instant, validUntil: Instant, signingFrom: Instant, signingUntil: Instant, artifacts: List<String>,
+    purpose: String = "TEST_${signer.logicalKeyId.uppercase().replace('-', '_')}"): ObjectNode {
     val ec = signer.pair.public as ECPublicKey
     fun coordinate(value: BigInteger): String {
         val raw = value.toByteArray()
@@ -179,7 +195,7 @@ private fun keyRow(profile: CanonicalTrustProfile, signer: TestSigner, state: St
     }
     val row = JSON.createObjectNode().put("logical_key_id", signer.logicalKeyId).put("key_version_id", signer.keyVersionId)
         .set("artifact_ids", JSON.createArrayNode().also { array -> artifacts.forEach(array::add) })
-        .put("purpose", "TEST_${signer.logicalKeyId.uppercase().replace('-', '_')}").put("algorithm", "ES256")
+        .put("purpose", purpose).put("algorithm", "ES256")
         .set("public_jwk", JSON.createObjectNode().put("kty", "EC").put("crv", "P-256")
             .put("x", coordinate(ec.w.affineX)).put("y", coordinate(ec.w.affineY)))
         .put("spki_sha256", sha256Hex(signer.publicKeySpki())).put("certificate_der_sha256", "NONE")

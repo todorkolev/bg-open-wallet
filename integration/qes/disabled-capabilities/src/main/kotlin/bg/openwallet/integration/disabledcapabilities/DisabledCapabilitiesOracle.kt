@@ -54,7 +54,32 @@ internal fun sourceFiles(root: Path, suffix: String): Map<String, String> {
     }
 }
 
+/** The explicitly selected build/deployment profile this oracle evaluates. */
+internal enum class SelectedProfile { SYNTHETIC_E2E_V1, SYNTHETIC_FULL_V1 }
+
 internal object DisabledCapabilitiesOracle {
+    /**
+     * BGOW-001.81 admits the SYNTHETIC_FULL_V1 topology, so the oracle
+     * evaluates that selection by default. The parent branch stays complete
+     * and actually executable: [evaluatingSelection] evaluates the same
+     * oracles for an E2E-selected set, so the parent's forbidden sets are
+     * exercised rather than left as unreachable code.
+     */
+    private val selection = ThreadLocal.withInitial { SelectedProfile.SYNTHETIC_FULL_V1 }
+
+    val selected: SelectedProfile get() = selection.get()
+
+    /** Evaluate the same oracles for an explicitly selected profile. */
+    fun <T> evaluatingSelection(profile: SelectedProfile, block: () -> T): T {
+        val previous = selection.get()
+        selection.set(profile)
+        return try {
+            block()
+        } finally {
+            selection.set(previous)
+        }
+    }
+
     val disabledCapabilities = linkedSetOf(
         "QES",
         "QSEAL",
@@ -75,50 +100,78 @@ internal object DisabledCapabilitiesOracle {
         "REPRESENTATION" to "UNSUPPORTED_REPRESENTATION",
     )
 
-    val activeVerifierRoutes = setOf("ONLINE_OPENID4VP", "PROXIMITY_ISO_18013_5")
-    val controlPlaneComponents = listOf(
-        "OPS-PLATFORM",
-        "OPS-IAM",
-        "OPS-KEYS",
-        "OPS-OBS",
-        "OPS-EVIDENCE",
-        "SVC-TLOG",
-        "SVC-WIT",
-    )
+    // AC6: an absence oracle asserts only the FORBIDDEN set. Freezing the
+    // present route set made this oracle fail whenever a later Run 2 task
+    // added an admitted route it does not own, which is a topology freeze
+    // rather than an absence proof.
+    val forbiddenVerifierRoutes: Set<String>
+        get() = buildSet {
+            addAll(setOf("QES", "QSEAL", "QUALIFIED_TIMESTAMP", "QUALIFIED_PRESERVATION", "REPRESENTATION"))
+            if (selected == SelectedProfile.SYNTHETIC_E2E_V1) addAll(setOf("ZKP", "PAYMENT_SCA"))
+        }
+    // The components that must never obtain a control-plane binding. The
+    // admitted control-plane membership is owned by the control-plane tasks;
+    // this oracle owns only the absence of a disabled component in it.
+    val forbiddenControlPlaneComponents: Set<String>
+        get() = when (selected) {
+            SelectedProfile.SYNTHETIC_E2E_V1 -> setOf(
+                "ADP-QTSP", "ADP-SCA", "ADP-NOTIF", "ADP-RP-REGCERT-CA", "SVC-WUS",
+            )
+            SelectedProfile.SYNTHETIC_FULL_V1 -> setOf(
+                "ADP-QTSP", "ADP-NOTIF", "ADP-RP-REGCERT-CA", "SVC-WUS",
+            )
+        }
 
-    private val disabledSettingsRoute = Regex(
-        "(^|[:_.-])(qtsp|payment)([:_.-]|$)",
-        RegexOption.IGNORE_CASE,
-    )
+    private val disabledSettingsRoute: Regex
+        get() = when (selected) {
+            SelectedProfile.SYNTHETIC_E2E_V1 -> Regex("(^|[:_.-])(qtsp|payment)([:_.-]|$)", RegexOption.IGNORE_CASE)
+            // DEC-030 admits CAP-033 and activates ADP-SCA, so a payment-named
+            // project is no longer a disabled entry point under FULL. QTSP
+            // stays refused: J-25/J-26 remain deferred.
+            SelectedProfile.SYNTHETIC_FULL_V1 -> Regex("(^|[:_.-])qtsp([:_.-]|$)", RegexOption.IGNORE_CASE)
+        }
+    private val forbiddenSettingsProjects: Set<String>
+        get() = when (selected) {
+            SelectedProfile.SYNTHETIC_E2E_V1 -> setOf(":adp-qtsp", ":adp-sca")
+            SelectedProfile.SYNTHETIC_FULL_V1 -> setOf(":adp-qtsp")
+        }
     private val disabledFutureDirectory = setOf("identity-transparency", "payment", "qtsp-adapter")
     private val disabledAdapterBuildFile = setOf("build.gradle", "build.gradle.kts", "compose.yaml", "Dockerfile")
-    private val disabledWalletDeclaration = Regex(
-        "(qes|qseal|qtsp|qualified.*(sign|seal|timestamp|preserv)|payment.*(sca|sign|auth)|" +
-            "identity.*transparency|zkp|zero.*knowledge|preserv|representation)",
-        RegexOption.IGNORE_CASE,
-    )
-    private val disabledCoordinate = Regex(
-        "(^|[:_.-])(qtsp|payment|adp-sca)([:_.-]|$)",
-        RegexOption.IGNORE_CASE,
-    )
+    private val disabledWalletDeclaration: Regex
+        get() = when (selected) {
+            SelectedProfile.SYNTHETIC_E2E_V1 -> Regex(
+                "(qes|qseal|qtsp|qualified.*(sign|seal|timestamp|preserv)|payment.*(sca|sign|auth)|" +
+                    "identity.*transparency|zkp|zero.*knowledge|preserv|representation)",
+                RegexOption.IGNORE_CASE,
+            )
+            // DEC-030 admits the bounded AgeAtLeast18V1 ZKP profile and the
+            // TS12 SCA lane, so their wallet declarations are no longer
+            // forbidden entry points; their implementations stay with the
+            // tasks that own them. Every remaining FULL-disabled branch is
+            // still refused here.
+            SelectedProfile.SYNTHETIC_FULL_V1 -> Regex(
+                "(qes|qseal|qtsp|qualified.*(sign|seal|timestamp|preserv)|" +
+                    "identity.*transparency|preserv|representation)",
+                RegexOption.IGNORE_CASE,
+            )
+        }
+    private val disabledCoordinate: Regex
+        get() = when (selected) {
+            SelectedProfile.SYNTHETIC_E2E_V1 ->
+                Regex("(^|[:_.-])(qtsp|payment|adp-sca)([:_.-]|$)", RegexOption.IGNORE_CASE)
+            SelectedProfile.SYNTHETIC_FULL_V1 ->
+                Regex("(^|[:_.-])qtsp([:_.-]|$)", RegexOption.IGNORE_CASE)
+        }
 
-    private val evidenceFunctions = mapOf(
-        "Composition.kt" to setOf("protectedObjects", "provision", "store"),
-        "Counterparts.kt" to setOf("declaration", "load", "string", "strings"),
-        "Dsse.kt" to setOf("decode", "envelope", "preAuthenticationEncoding", "string", "verify"),
-        "EvidenceBatchStore.kt" to setOf(
-            "current", "isDeleted", "lineage", "reconcileRetention", "record", "refuse", "restore",
-            "sameStored", "submit", "validateRestored",
-        ),
-        "EvidenceProfile.kt" to emptySet(),
-        "ProtectedObjectStore.kt" to setOf(
-            "accessHistory", "audit", "authenticatedData", "close", "fromWireOrNull", "issueDeletionReceipt",
-            "keyId", "openStream", "publicObject", "read", "receipt", "reconcileRetention", "record",
-            "rejectProtected", "requireReceiptMatchesRecord", "restore", "retentionFields", "sameRecord",
-            "snapshot", "submit", "validateReceipt", "validateRecord", "validateRecordMetadata",
-        ),
-        "PublicEvidence.kt" to setOf("admit", "canonicalBytes", "reject", "retentionUntil", "text"),
-        "TypedValues.kt" to setOf("equals", "format", "hashCode", "of", "ofOrNull", "parseOrNull", "toString"),
+    // The evidence runtime must expose no disabled-capability callable. The
+    // present callable set is owned by the evidence task, so freezing it here
+    // would break every later task that adds an evidence function.
+    private val forbiddenEvidenceDeclaration = Regex(
+        "(qes|qseal|qtsp|qualified|preserv|timestamp.*authority|representation)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val requiredEvidenceSources = setOf(
+        "EvidenceBatchStore.kt", "ProtectedObjectStore.kt", "PublicEvidence.kt",
     )
 
     fun inspectDisabledSources(modelSource: String, validationSource: String, outcomeSource: String) {
@@ -148,7 +201,11 @@ internal object DisabledCapabilitiesOracle {
         val allowlist = stripped.substringBefore("class VerifierFacade")
         val routes = Regex("\"([A-Z0-9_]+)\"\\s+to\\s+RoutePolicy").findAll(allowlist)
             .map { it.groupValues[1] }.toSet()
-        prove(routes == activeVerifierRoutes, "ACTIVE_ROUTE_POLICIES_DRIFT actual=${routes.sorted()}")
+        prove(routes.isNotEmpty(), "ACTIVE_ROUTE_POLICY_SOURCE_UNREADABLE")
+        val forbidden = routes.filter { route ->
+            forbiddenVerifierRoutes.any { name -> route == name || route.contains(name) }
+        }
+        prove(forbidden.isEmpty(), "DISABLED_ROUTE_POLICY_PRESENT actual=${forbidden.sorted()}")
     }
 
     fun inspectControlPlaneSource(source: String) {
@@ -157,34 +214,100 @@ internal object DisabledCapabilitiesOracle {
             .substringBefore("private val EXPECTED_STARTUP")
         val components = Regex("ComponentBinding\\(\"([^\"]+)\"").findAll(componentBlock)
             .map { it.groupValues[1] }.toList()
-        prove(components == controlPlaneComponents, "CONTROL_PLANE_COMPONENT_ALLOWLIST_DRIFT actual=$components")
+        prove(components.isNotEmpty(), "CONTROL_PLANE_COMPONENT_SOURCE_UNREADABLE")
+        prove(components.toSet().size == components.size, "CONTROL_PLANE_DUPLICATE_COMPONENT")
+        val forbidden = components.filter { it in forbiddenControlPlaneComponents }
+        prove(forbidden.isEmpty(), "DISABLED_CONTROL_PLANE_COMPONENT_PRESENT actual=${forbidden.sorted()}")
     }
 
     data class RegistryRow(val componentId: String, val path: String, val active: Boolean, val locks: String)
 
+    /** The component roots the selection admits no build or runtime topology for. */
+    val inactiveDisabledAdapterRoots: Set<String>
+        get() = when (selected) {
+            SelectedProfile.SYNTHETIC_E2E_V1 -> setOf("qtsp", "payment-sca")
+            SelectedProfile.SYNTHETIC_FULL_V1 -> setOf("qtsp")
+        }
+
+    /** The component identifiers the selection keeps inactive and lock-free. */
+    val inactiveComponentIds: Set<String>
+        get() = when (selected) {
+            SelectedProfile.SYNTHETIC_E2E_V1 -> setOf(
+                "ADP-MATCH", "ADP-NOTIF", "ADP-PROVIDER-NOTIF", "ADP-QTSP", "ADP-RP-REGCERT-CA",
+                "ADP-SCA", "SVC-CATALOG", "SVC-PREG", "SVC-WUS",
+            )
+            SelectedProfile.SYNTHETIC_FULL_V1 -> setOf(
+                "ADP-NOTIF", "ADP-QTSP", "ADP-RP-REGCERT-CA", "SVC-WUS",
+            )
+        }
+
+    /**
+     * Re-derive the EFFECTIVE registry topology from the registry source.
+     *
+     * The parent rows and the canonical FULL delta are both read out of the
+     * source and the delta's own merge rule is applied here, so the effective
+     * cardinality is a derived consequence rather than a retyped number. A
+     * literal 38 or 39 in this oracle would agree with a registry that had
+     * silently stopped applying the delta.
+     */
     fun inspectRegistrySource(source: String): List<RegistryRow> {
         val stripped = source.lines().joinToString("\n") { it.substringBefore('#') }
         val rowPattern = Regex(
             "Component\\(\"([^\"]+)\",\\s*\"([^\"]+)\",\\s*(True|False),\\s*(.+)\\),",
         )
-        val rows = stripped.lines().mapNotNull { line -> rowPattern.find(line.trim()) }.map { match ->
+        val parent = stripped.lines().mapNotNull { line -> rowPattern.find(line.trim()) }.map { match ->
             RegistryRow(match.groupValues[1], match.groupValues[2], match.groupValues[3] == "True", match.groupValues[4])
         }
-        prove(rows.size == 38, "COMPONENT_REGISTRY_CARDINALITY_DRIFT actual=${rows.size}")
-        prove(rows.count(RegistryRow::active) == 29, "ACTIVE_COMPONENT_CARDINALITY_DRIFT")
-        val expected = mapOf(
-            "ADP-QTSP" to "adapters/qtsp/COMPONENT.yaml",
-            "ADP-SCA" to "adapters/payment-sca/COMPONENT.yaml",
+        prove(parent.isNotEmpty(), "COMPONENT_REGISTRY_SOURCE_UNREADABLE")
+        prove(
+            parent.map(RegistryRow::componentId).toSet().size == parent.size,
+            "COMPONENT_REGISTRY_DUPLICATE_ROW",
         )
-        expected.forEach { (id, path) ->
+        val overrides = delta(stripped, "FULL_ACTIVATION_OVERRIDES")
+        val additions = delta(stripped, "FULL_ADDED_COMPONENTS")
+        val rows = when (selected) {
+            SelectedProfile.SYNTHETIC_E2E_V1 -> parent
+            SelectedProfile.SYNTHETIC_FULL_V1 -> {
+                prove(overrides.isNotEmpty() && additions.isNotEmpty(), "FULL_REGISTRY_DELTA_ABSENT")
+                val merged = parent.map { row ->
+                    val path = overrides[row.componentId]
+                    if (path == null) row else {
+                        prove(path == row.path, "FULL_OVERRIDE_RENAMES_PATH ${row.componentId}")
+                        row.copy(active = true)
+                    }
+                } + additions.map { (id, path) -> RegistryRow(id, path, true, "FULL_ADDED") }
+                merged.sortedBy(RegistryRow::componentId)
+            }
+        }
+        val inactive = rows.filterNot(RegistryRow::active).map(RegistryRow::componentId).toSet()
+        prove(inactive == inactiveComponentIds, "INACTIVE_COMPONENT_SET_DRIFT actual=${inactive.sorted()}")
+        prove(
+            rows.size == parent.size + (if (selected == SelectedProfile.SYNTHETIC_FULL_V1) additions.size else 0),
+            "COMPONENT_REGISTRY_CARDINALITY_DRIFT actual=${rows.size}",
+        )
+        prove(
+            rows.count(RegistryRow::active) == rows.size - inactiveComponentIds.size,
+            "ACTIVE_COMPONENT_CARDINALITY_DRIFT actual=${rows.count(RegistryRow::active)}",
+        )
+        inactiveComponentIds.forEach { id ->
             val row = rows.singleOrNull { it.componentId == id }
-            prove(row == RegistryRow(id, path, false, "NO_LOCKS"), "$id is not an inactive no-lock component: $row")
+            prove(row != null && !row.active, "$id is not an inactive component: $row")
+            val declared = parent.single { it.componentId == id }
+            prove(declared.locks == "NO_LOCKS", "$id declares a native lock while inactive: ${declared.locks}")
         }
         prove(
-            "\"execution_overlays\": [SELECTED_OVERLAY] if component.active else []" in stripped,
+            "\"execution_overlays\": [selection.overlay] if component.active else []" in stripped,
             "inactive registry rows no longer derive an empty execution overlay",
         )
         return rows
+    }
+
+    /** Read one canonical delta tuple of (component id, path) pairs. */
+    private fun delta(strippedSource: String, name: String): Map<String, String> {
+        val block = strippedSource.substringAfter("$name = (", "").substringBefore(")\n", "")
+        return Regex("\\(\"([^\"]+)\",\\s*\"([^\"]+)\"\\),")
+            .findAll(block)
+            .associate { it.groupValues[1] to it.groupValues[2] }
     }
 
     fun inspectTransparencyGate(source: String) {
@@ -203,25 +326,32 @@ internal object DisabledCapabilitiesOracle {
     }
 
     fun inspectEvidenceSources(sources: Map<String, String>) {
-        prove(sources.keys == evidenceFunctions.keys, "EVIDENCE_SOURCE_ALLOWLIST_DRIFT actual=${sources.keys.sorted()}")
-        sources.forEach { (file, source) ->
-            val functions = Regex("\\bfun\\s+([A-Za-z_][A-Za-z0-9_]*)")
-                .findAll(code(source)).map { it.groupValues[1] }.toSet()
-            prove(functions == evidenceFunctions.getValue(file), "EVIDENCE_CALLABLE_ALLOWLIST_DRIFT $file actual=${functions.sorted()}")
+        prove(
+            requiredEvidenceSources.all { it in sources.keys },
+            "EVIDENCE_SOURCE_MISSING actual=${sources.keys.sorted()}",
+        )
+        val forbidden = sources.flatMap { (file, source) ->
+            Regex("\\bfun\\s+([A-Za-z_][A-Za-z0-9_]*)")
+                .findAll(code(source))
+                .map { "$file:${it.groupValues[1]}" }
+                .filter { forbiddenEvidenceDeclaration.containsMatchIn(it.substringAfter(':')) }
+                .toList()
         }
+        prove(forbidden.isEmpty(), "DISABLED_EVIDENCE_CALLABLE_PRESENT actual=${forbidden.sorted()}")
     }
 
     fun inspectSettings(source: String) {
         val includes = Regex("include\\(\"([^\"]+)\"\\)").findAll(code(source))
             .map { it.groupValues[1] }.toSet()
+        prove(includes.isNotEmpty(), "SETTINGS_SOURCE_UNREADABLE")
         val disabled = includes.filter { project ->
-            project in setOf(":adp-qtsp", ":adp-sca") || disabledSettingsRoute.containsMatchIn(project)
+            project in forbiddenSettingsProjects || disabledSettingsRoute.containsMatchIn(project)
         }
         prove(disabled.isEmpty(), "DISABLED_SETTINGS_PROJECT_PRESENT actual=${disabled.sorted()}")
     }
 
     fun inspectAdapterStubs(adaptersRoot: Path) {
-        listOf("qtsp", "payment-sca").forEach { adapter ->
+        inactiveDisabledAdapterRoots.sorted().forEach { adapter ->
             val files = regularFiles(adaptersRoot.resolve(adapter))
             prove(files == setOf("COMPONENT.yaml"), "ADAPTER_STUB_TOPOLOGY_DRIFT $adapter actual=${files.sorted()}")
             prove(childDirectories(adaptersRoot.resolve(adapter)).isEmpty(), "ADAPTER_STUB_DIRECTORY_DRIFT $adapter")
@@ -242,7 +372,7 @@ internal object DisabledCapabilitiesOracle {
     }
 
     fun inspectDisabledAdapterBuildTopology(repositoryRoot: Path) {
-        val forbidden = listOf("adapters/qtsp", "adapters/payment-sca").flatMap { relative ->
+        val forbidden = inactiveDisabledAdapterRoots.sorted().map { "adapters/$it" }.flatMap { relative ->
             val adapterRoot = repositoryRoot.resolve(relative)
             if (!Files.isDirectory(adapterRoot)) emptyList() else Files.walk(adapterRoot).use { paths ->
                 paths.filter(Files::isRegularFile)

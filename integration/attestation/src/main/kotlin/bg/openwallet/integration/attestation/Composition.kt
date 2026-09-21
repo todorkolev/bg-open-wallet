@@ -19,16 +19,139 @@ enum class CompositionRejectionReason {
     SYNTHETIC_OUTCOME_MISSING,
     TRANSPORT_BOUNDARY_DRIFT,
     RESULT_BINDING_INVALID,
+    SELECTED_PROFILE_UNKNOWN,
+    EFFECTIVE_REGISTRY_DRIFT,
+    MANIFEST_ACTIVATION_DRIFT,
+}
+
+/**
+ * Build-and-deployment component-manifest selection. This is the topology the
+ * repository ships, and it is deliberately independent of the scenario profile:
+ * admitting a component into the selected topology never makes a scenario seam
+ * callable, and a scenario keeps its own disabled-boundary inventory.
+ */
+enum class CompositionSelection(val profileId: String, val executionOverlay: String) {
+    SYNTHETIC_E2E_V1("onboarding-synthetic-v1", "SYNTHETIC_E2E_V1"),
+    SYNTHETIC_FULL_V1("synthetic-full-v1", "SYNTHETIC_FULL_V1");
+
+    companion object {
+        fun fromWire(value: String): CompositionSelection = entries.singleOrNull { it.profileId == value }
+            ?: throw CompositionRejection(CompositionRejectionReason.SELECTED_PROFILE_UNKNOWN)
+    }
 }
 
 class CompositionRejection(val reason: CompositionRejectionReason) :
     RuntimeException("attestation composition rejected: ${reason.name}")
 
 data class ComponentBinding(val componentId: String, val composeProfile: String, val profileSha256: String)
-data class ManifestBinding(val componentId: String, val componentManifest: String, val manifestSha256: String)
+data class ManifestBinding(
+    val componentId: String,
+    val componentManifest: String,
+    val manifestSha256: String,
+    val expectedActivation: String,
+)
 data class ResultBinding(val expectedResults: String, val expectedResultsSha256: String)
 
+/** One row of the effective component registry, derived from canonical inputs. */
+internal data class RegistryRow(val path: String, val activation: String)
+
+/**
+ * Independent derivation of the effective component registry from the canonical
+ * parent registry and the FULL delta. The activation of a component is decided
+ * here, never by the component manifest's own `execution_overlays`.
+ */
+internal object EffectiveRegistry {
+    private const val PARENT = "baseline/test-profiles/onboarding-synthetic-v1.yaml"
+    private const val FULL_DELTA = "baseline/test-profiles/synthetic-full-v1.yaml"
+
+    fun derive(repositoryRoot: Path, selection: CompositionSelection): Map<String, RegistryRow> {
+        val parent = rows(lines(repositoryRoot, PARENT), "component_manifest_registry:")
+        if (parent.size != 38 || parent.values.count { it.activation == "ACTIVE" } != 29) drift()
+        if (selection == CompositionSelection.SYNTHETIC_E2E_V1) return parent
+        val delta = lines(repositoryRoot, FULL_DELTA)
+        val merged = parent.toMutableMap()
+        rows(delta, "activation_overrides:").forEach { (componentId, row) ->
+            val inherited = merged[componentId] ?: drift()
+            if (inherited.path != row.path || inherited.activation == row.activation) drift()
+            merged[componentId] = row
+        }
+        rows(delta, "added_components:").forEach { (componentId, row) ->
+            if (merged.put(componentId, row) != null) drift()
+        }
+        val declaredActive = scalars(delta, "ACTIVE:")
+        val declaredInactive = scalars(delta, "INACTIVE:")
+        val derivedActive = merged.filterValues { it.activation == "ACTIVE" }.keys.sorted()
+        val derivedInactive = merged.filterValues { it.activation == "INACTIVE" }.keys.sorted()
+        if (derivedActive != declaredActive || derivedInactive != declaredInactive) drift()
+        if (merged.size != cardinality(delta, "total") ||
+            derivedActive.size != cardinality(delta, "active") ||
+            derivedInactive.size != cardinality(delta, "inactive")
+        ) {
+            drift()
+        }
+        return merged
+    }
+
+    private fun lines(repositoryRoot: Path, relative: String): List<String> {
+        val path = repositoryRoot.resolve(relative).normalize()
+        if (!path.startsWith(repositoryRoot) || !Files.isRegularFile(path)) drift()
+        return Files.readAllLines(path)
+    }
+
+    private fun section(source: List<String>, key: String): List<String> {
+        val start = source.indexOfFirst { it.trim() == key }
+        if (start < 0) drift()
+        val indent = source[start].indexOfFirst { !it.isWhitespace() }
+        return source.drop(start + 1).takeWhile { line ->
+            line.isBlank() || line.indexOfFirst { !it.isWhitespace() } > indent
+        }
+    }
+
+    private fun rows(source: List<String>, key: String): MutableMap<String, RegistryRow> {
+        val body = section(source, key)
+        val result = linkedMapOf<String, RegistryRow>()
+        var componentId: String? = null
+        var path: String? = null
+        body.forEach { line ->
+            val text = line.trim()
+            when {
+                text.startsWith("- component_id:") -> {
+                    if (componentId != null) drift()
+                    componentId = text.substringAfter(':').trim()
+                    path = null
+                }
+                text.startsWith("path:") -> path = text.substringAfter(':').trim()
+                text.startsWith("activation:") -> {
+                    val id = componentId ?: drift()
+                    val declaredPath = path ?: drift()
+                    val activation = text.substringAfter(':').trim()
+                    if (activation != "ACTIVE" && activation != "INACTIVE") drift()
+                    if (result.put(id, RegistryRow(declaredPath, activation)) != null) drift()
+                    componentId = null
+                    path = null
+                }
+            }
+        }
+        if (componentId != null || result.isEmpty()) drift()
+        return result
+    }
+
+    private fun scalars(source: List<String>, key: String): List<String> =
+        section(source, key).filter { it.isNotBlank() }.map { line ->
+            val text = line.trim()
+            if (!text.startsWith("- ")) drift()
+            text.removePrefix("- ")
+        }
+
+    private fun cardinality(source: List<String>, key: String): Int =
+        section(source, "effective_cardinality:").first { it.trim().startsWith("$key:") }
+            .substringAfter(':').trim().toIntOrNull() ?: drift()
+
+    private fun drift(): Nothing = throw CompositionRejection(CompositionRejectionReason.EFFECTIVE_REGISTRY_DRIFT)
+}
+
 class AttestationComposition private constructor(
+    val selection: CompositionSelection,
     val componentBindings: List<ComponentBinding>,
     val manifestBindings: List<ManifestBinding>,
     val disabledBoundaries: Set<String>,
@@ -48,11 +171,22 @@ class AttestationComposition private constructor(
             val manifest = compose.parent.resolve("COMPONENT.yaml")
             if (!Files.isRegularFile(manifest) || componentId(manifest) != binding.componentId) rejectBinding()
         }
+        val registry = EffectiveRegistry.derive(root, selection)
         manifestBindings.forEach { binding ->
             val manifest = resolveRegular(root, binding.componentManifest)
             if (sha256(Files.readAllBytes(manifest)) != binding.manifestSha256 ||
                 componentId(manifest) != binding.componentId
             ) rejectBinding()
+            // Verified bytes are necessary but never sufficient: the activation
+            // authority is the independently derived effective registry, not the
+            // digest and not the manifest's self-declared execution_overlays.
+            val row = registry[binding.componentId]
+            if (row == null || row.path != binding.componentManifest || row.activation != binding.expectedActivation) {
+                throw CompositionRejection(CompositionRejectionReason.EFFECTIVE_REGISTRY_DRIFT)
+            }
+            if (!activationShapeMatches(manifest, row.activation)) {
+                throw CompositionRejection(CompositionRejectionReason.MANIFEST_ACTIVATION_DRIFT)
+            }
         }
         val result = resolveRegular(root, resultBinding.expectedResults)
         if (sha256(Files.readAllBytes(result)) != resultBinding.expectedResultsSha256) {
@@ -64,6 +198,19 @@ class AttestationComposition private constructor(
         val resolved = root.resolve(relative).normalize()
         if (!resolved.startsWith(root) || !Files.isRegularFile(resolved)) rejectBinding()
         return resolved
+    }
+
+    private fun activationShapeMatches(manifest: Path, activation: String): Boolean = try {
+        val manifestRoot = JSON.readTree(Files.readAllBytes(manifest))
+        val overlayNode = manifestRoot["execution_overlays"]
+        val overlays = (0 until overlayNode.size()).map { index -> overlayNode[index].asString() }
+        val locks = manifestRoot["implementation_locks"].size()
+        manifestRoot["profile_id"].asString() == selection.profileId && when (activation) {
+            "ACTIVE" -> overlays == listOf(selection.executionOverlay) && locks > 0
+            else -> overlays.isEmpty() && locks == 0
+        }
+    } catch (_: Exception) {
+        false
     }
 
     private fun componentId(path: Path): String = try {
@@ -91,8 +238,30 @@ class AttestationComposition private constructor(
             ComponentBinding("SVC-ATTEST", "services/attestation-provider/compose.yaml", "8c4e1c1e1914605607c01e006ce4e97a3aaf91acff8e29cfe75c3e46cc91698e"),
             ComponentBinding("SVC-STATUS", "services/status-service/compose.yaml", "de99f085486966637d657ba5c3f622ba8651943a5405a5698e0fd8a2015ee002"),
         )
-        private val EXPECTED_MANIFESTS = listOf(
-            ManifestBinding("SVC-CATALOG", "services/catalogue/COMPONENT.yaml", "83dfcb473edbb8d0c8096e6a9568db9eaafbb1b7bcb259f1b52c9853a50752c5"),
+        // One selected manifest binding per admitted selection. The parent
+        // E2E-selected activation stays exact, so an E2E-selected set still
+        // validates. The manifest digest is deliberately not compared here: it
+        // is verified against the repository bytes below and pinned
+        // independently in the scenario test, which keeps the activation oracle
+        // reachable instead of unfalsifiable behind a code-literal digest.
+        private const val UNPINNED_DIGEST = ""
+        private val EXPECTED_MANIFESTS = mapOf(
+            CompositionSelection.SYNTHETIC_E2E_V1 to listOf(
+                ManifestBinding(
+                    "SVC-CATALOG",
+                    "services/catalogue/COMPONENT.yaml",
+                    UNPINNED_DIGEST,
+                    "INACTIVE",
+                ),
+            ),
+            CompositionSelection.SYNTHETIC_FULL_V1 to listOf(
+                ManifestBinding(
+                    "SVC-CATALOG",
+                    "services/catalogue/COMPONENT.yaml",
+                    UNPINNED_DIGEST,
+                    "ACTIVE",
+                ),
+            ),
         )
         private val EXPECTED_DISABLED = setOf(
             "ADP-MATCH", "REAL_AUTHENTIC_SOURCE_PROVIDER", "REAL_IDENTITY_PROOFING_PROVIDER", "SVC-CATALOG", "WUS",
@@ -112,10 +281,20 @@ class AttestationComposition private constructor(
             val components = root.exactArray("component_bindings").map {
                 ComponentBinding(it.exactText("component_id"), it.exactText("compose_profile"), it.exactText("profile_sha256"))
             }
+            val selection = CompositionSelection.fromWire(root.exactText("selected_profile_id"))
             val manifests = root.exactArray("manifest_bindings").map {
-                ManifestBinding(it.exactText("component_id"), it.exactText("component_manifest"), it.exactText("manifest_sha256"))
+                ManifestBinding(
+                    it.exactText("component_id"),
+                    it.exactText("component_manifest"),
+                    it.exactText("manifest_sha256"),
+                    it.exactText("expected_activation"),
+                )
             }
-            if (components != EXPECTED_COMPONENTS || manifests != EXPECTED_MANIFESTS) {
+            if (components != EXPECTED_COMPONENTS ||
+                manifests.map { binding -> binding.copy(manifestSha256 = UNPINNED_DIGEST) } !=
+                EXPECTED_MANIFESTS.getValue(selection) ||
+                manifests.any { binding -> !binding.manifestSha256.matches(Regex("^[0-9a-f]{64}$")) }
+            ) {
                 throw CompositionRejection(CompositionRejectionReason.COMPONENT_SET_DRIFT)
             }
             val disabled = root.exactStrings("disabled_boundaries")
@@ -141,7 +320,8 @@ class AttestationComposition private constructor(
             }
             if (results != EXPECTED_RESULTS) throw CompositionRejection(CompositionRejectionReason.RESULT_BINDING_INVALID)
             return AttestationComposition(
-                components, manifests, disabled, fallbacks, loa, outcome, implementation, mtls, sockets, results,
+                selection, components, manifests, disabled, fallbacks, loa, outcome, implementation, mtls, sockets,
+                results,
             )
         }
 

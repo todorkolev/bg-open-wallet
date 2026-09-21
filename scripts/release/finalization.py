@@ -404,10 +404,11 @@ def validate_offline_material(*, root: Path = ROOT) -> None:
     validate_upstream_disposition(root)
     validate_teardown_inventory(root)
     validate_compose_image_resolution(root)
-    # This call intentionally reaches the real repository.  Its current exact
-    # result is an absent first owner lock, never an accepted partial index.
+    # This call intentionally reaches the real repository, over the profile
+    # the build selects.  Its current exact result is an absent first owner
+    # lock, never an accepted partial index.
     try:
-        lock_index.expected_repository_rows(root)
+        lock_index.expected_repository_rows(root, lock_index.SELECTED_LOCK_INDEX)
     except CanonicalError as error:
         if "required tracked input is absent" not in str(error):
             raise
@@ -541,8 +542,19 @@ def validate_security_map(root: Path) -> None:
         "component abuse-case map",
     )
     canonical.require_const(obj["schema_version"], 1, "component abuse-case map.schema_version")
-    canonical.require_const(obj["profile_id"], "onboarding-synthetic-v1", "component abuse-case map.profile_id")
-    canonical.require_const(obj["execution_overlay"], "SYNTHETIC_E2E_V1", "component abuse-case map.execution_overlay")
+    # The map is a RELEASE-TIME active-component bijection, so its profile and
+    # overlay are the selected ones rather than retyped parent literals.
+    registry_module = _component_registry()
+    canonical.require_const(
+        obj["profile_id"],
+        registry_module.SELECTED_PROFILE_ID,
+        "component abuse-case map.profile_id",
+    )
+    canonical.require_const(
+        obj["execution_overlay"],
+        registry_module.SELECTED_OVERLAY,
+        "component abuse-case map.execution_overlay",
+    )
     canonical.require_const(
         obj["execution_producer"],
         {

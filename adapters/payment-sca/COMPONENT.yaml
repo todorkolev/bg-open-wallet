@@ -1,1 +1,1 @@
-{"component_id":"ADP-SCA","execution_overlays":[],"implementation_locks":[],"profile_id":"onboarding-synthetic-v1","schema_version":1}
+{"component_id":"ADP-SCA","execution_overlays":["SYNTHETIC_FULL_V1"],"implementation_locks":[{"lock_kind":"NATIVE_LOCK","path":"gradle/verification-metadata.xml"}],"profile_id":"synthetic-full-v1","schema_version":1}

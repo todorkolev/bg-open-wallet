@@ -21,3 +21,6 @@ ROOT_RUN_LIFETIME	docs/components/ops-keys.md:228	root-run-lifetime
 CERTIFICATE_BOUND_PROJECTION	docs/components/adp-rp-access-ca.md:29	certificate-bound-projection-relabel
 CROSS_RUN_ROOT_REFUSAL	docs/architecture/interfaces.md:442	cross-run-root-refusal
 OVERLONG_ISSUANCE_REFUSAL	baseline/test-profiles/onboarding-synthetic-v1.yaml:4043	overlong-issuance-refusal
+FULL_ACTOR_LEAF_ADMISSION	docs/components/svc-rpreg.md:172	full-actor-leaf-admission
+FULL_ACTOR_SEPARATION_REFUSALS	docs/architecture/synthetic-full-v1.md:43	full-actor-separation-refusals
+E2E_SINGLE_SIGNER_BRANCH_PRESERVED	baseline/test-profiles/synthetic-full-v1.yaml:17	e2e-single-signer-branch-unchanged

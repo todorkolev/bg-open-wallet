@@ -1,16 +1,16 @@
-obligation	test	expected_reason
-ACC-009	ac1-driven-disabled-rejections	UNSUPPORTED_QES
-ACC-010	ac1-driven-disabled-rejections	NO_SYNTHETIC_FALLBACK_QES
-ACC-011	ac3-transparency-preservation	TRANSPARENCY_GATE_BEFORE_PREPARE
-ACC-031	ac4-entry-point-absence	IOS_PAYLOAD_FREE_ALLOWLIST
-ACC-034	ac1-driven-disabled-rejections	UNSUPPORTED_QUALIFIED_TIMESTAMP
-ACC-050	ac2-build-runtime-topology	ADP_SCA_INACTIVE
-ACC-060	ac1-driven-disabled-rejections	UNSUPPORTED_QSEAL
-ACC-061	ac2-build-runtime-topology	NO_QTSP_PAYMENT_TOPOLOGY
-WAL-011	ac1-driven-disabled-rejections	UNSUPPORTED_QES
-WAL-015	ac4-entry-point-absence	IOS_PAYLOAD_FREE_ALLOWLIST
-WAL-027	ac1-driven-disabled-rejections	NO_SYNTHETIC_FALLBACK_QES
-WAL-032	ac2-build-runtime-topology	ADP_SCA_INACTIVE
-WAL-035	ac1-driven-disabled-rejections	UNSUPPORTED_QSEAL
-SRV-031	ac2-build-runtime-topology	CONTROL_PLANE_ABSENCE_ALLOWLIST
-SRV-032	ac3-transparency-preservation	UNSUPPORTED_PRESERVATION
+obligation	test	expected_reason	selection	full_owner_task
+ACC-009	ac1-driven-disabled-rejections	UNSUPPORTED_QES	BOTH	NONE
+ACC-010	ac1-driven-disabled-rejections	NO_SYNTHETIC_FALLBACK_QES	BOTH	NONE
+ACC-011	ac3-transparency-preservation	TRANSPARENCY_GATE_BEFORE_PREPARE	BOTH	NONE
+ACC-031	ac4-entry-point-absence	IOS_PAYLOAD_FREE_ALLOWLIST	BOTH	NONE
+ACC-034	ac1-driven-disabled-rejections	UNSUPPORTED_QUALIFIED_TIMESTAMP	BOTH	NONE
+ACC-050	ac2-build-runtime-topology	ADP_SCA_INACTIVE	SYNTHETIC_E2E_V1	BGOW-001.119
+ACC-060	ac1-driven-disabled-rejections	UNSUPPORTED_QSEAL	BOTH	NONE
+ACC-061	ac2-build-runtime-topology	NO_QTSP_TOPOLOGY	BOTH	NONE
+WAL-011	ac1-driven-disabled-rejections	UNSUPPORTED_QES	BOTH	NONE
+WAL-015	ac4-entry-point-absence	IOS_PAYLOAD_FREE_ALLOWLIST	BOTH	NONE
+WAL-027	ac1-driven-disabled-rejections	NO_SYNTHETIC_FALLBACK_QES	BOTH	NONE
+WAL-032	ac2-build-runtime-topology	ADP_SCA_INACTIVE	SYNTHETIC_E2E_V1	BGOW-001.119
+WAL-035	ac1-driven-disabled-rejections	UNSUPPORTED_QSEAL	BOTH	NONE
+SRV-031	ac2-build-runtime-topology	CONTROL_PLANE_ABSENCE_ALLOWLIST	BOTH	NONE
+SRV-032	ac3-transparency-preservation	UNSUPPORTED_PRESERVATION	BOTH	NONE

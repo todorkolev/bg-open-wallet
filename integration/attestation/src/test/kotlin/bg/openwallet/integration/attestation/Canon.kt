@@ -15,6 +15,18 @@ internal object Canon {
     val profile: Path = root.resolve("baseline/test-profiles/onboarding-synthetic-v1.yaml")
     val profileWire: ProfileWire by lazy { ProfileWire.load(profile) }
 
+    // Exact parent E2E-selected SVC-CATALOG manifest bytes, retained here as an
+    // independent literal so a positive E2E-selected specimen can be
+    // materialised without reading the FULL-selected repository manifest.
+    val e2eSelectedCatalogueManifest: ByteArray =
+        ("{\"component_id\":\"SVC-CATALOG\",\"execution_overlays\":[]," +
+            "\"implementation_locks\":[],\"profile_id\":\"onboarding-synthetic-v1\",\"schema_version\":1}")
+            .toByteArray(Charsets.UTF_8)
+    const val e2eSelectedCatalogueManifestSha256 =
+        "83dfcb473edbb8d0c8096e6a9568db9eaafbb1b7bcb259f1b52c9853a50752c5"
+    const val fullSelectedCatalogueManifestSha256 =
+        "4ab87c8f97c988c6f05263f7726b582188a7da426482156004ff61375a53c24a"
+
     const val rootProfileId = "onboarding-synthetic-v1"
     const val profileId = "synthetic-proof-of-age-mdoc-v1"
     const val runId = "AQIDBAUGBwgJCgsMDQ4PEA"

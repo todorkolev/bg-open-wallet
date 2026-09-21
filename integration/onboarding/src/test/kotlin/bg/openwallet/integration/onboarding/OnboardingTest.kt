@@ -17,6 +17,7 @@ import java.time.Duration
 
 private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "topology-and-absence" to ::topologyAndAbsence,
+    "composition-selection-closure" to ::compositionSelectionClosure,
     "mutual-auth-and-synthetic-outcome" to ::mutualAuthAndSyntheticOutcome,
     "happy-path-and-reissuance" to ::happyPathAndReissuance,
     "exact-review-gate" to ::exactReviewGate,
@@ -114,8 +115,127 @@ private fun topologyAndAbsence() {
     } finally {
         Files.walk(scratch).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
     }
-    checkThat(exercised == CompositionRejectionReason.entries.toSet(), "composition rejection reason coverage is incomplete")
+    checkThat(exercised + selectionOwnedReasons == CompositionRejectionReason.entries.toSet(),
+        "composition rejection reason coverage is incomplete")
     println("PROOF AC4 components=${Canon.componentIds} compose-bytes=digest-bound catalogue=manifest-bound transport=NGINX_OPENSSL3+SPIFFE_MTLS socket=false fallbacks=[] loa_high=[] results_sha256=${composition.resultBinding.expectedResultsSha256} reproduced=true reasons=complete")
+}
+
+// Exactly the reasons the selection-closure entry point owns and exercises.
+private val selectionOwnedReasons = setOf(
+    CompositionRejectionReason.SELECTED_PROFILE_UNKNOWN,
+    CompositionRejectionReason.EFFECTIVE_REGISTRY_DRIFT,
+    CompositionRejectionReason.MANIFEST_ACTIVATION_DRIFT,
+)
+
+/**
+ * Selected-topology closure. Topology admission and scenario-local seam absence
+ * are two independent facts: SVC-CATALOG is ACTIVE in the selected FULL registry
+ * and is still an absent seam in this scenario.
+ */
+private fun compositionSelectionClosure() {
+    val composition = OnboardingComposition.load(Canon.composition)
+    checkThat(composition.selection == CompositionSelection.SYNTHETIC_FULL_V1, "committed selection is not FULL")
+    val binding = composition.manifestBindings.single()
+    checkThat(binding.componentId == "SVC-CATALOG" && binding.expectedActivation == "ACTIVE",
+        "selected catalogue manifest binding drifted")
+    checkThat(binding.manifestSha256 == Canon.fullSelectedCatalogueManifestSha256,
+        "selected catalogue manifest digest differs from the independent literal")
+    composition.verifyRepositoryBindings(Canon.root)
+    checkThat(setOf("SVC-CATALOG", "ADP-MATCH", "WUS", "REAL_AUTHENTIC_SOURCE_PROVIDER", "REAL_IDENTITY_PROOFING_PROVIDER")
+        .all { it in composition.disabledBoundaries },
+        "topology admission relaxed a scenario-local seam")
+
+    val exercised = linkedSetOf<CompositionRejectionReason>()
+    val scratch = Files.createTempDirectory(Path.of("/work"), "bgow-onboarding-selection-")
+    try {
+        fun materialize(name: String, manifest: ByteArray, catalogueActive: Boolean): Path {
+            val root = scratch.resolve(name)
+            (composition.componentBindings.map { it.composeProfile } + listOf(composition.resultBinding.expectedResults))
+                .forEach { relative ->
+                    val target = root.resolve(relative)
+                    Files.createDirectories(target.parent)
+                    Files.copy(Canon.root.resolve(relative), target)
+                }
+            composition.componentBindings.forEach { component ->
+                val source = Canon.root.resolve(component.composeProfile).parent.resolve("COMPONENT.yaml")
+                Files.copy(source, root.resolve(component.composeProfile).parent.resolve("COMPONENT.yaml"))
+            }
+            listOf("baseline/test-profiles/onboarding-synthetic-v1.yaml", "baseline/test-profiles/synthetic-full-v1.yaml")
+                .forEach { relative ->
+                    val target = root.resolve(relative)
+                    Files.createDirectories(target.parent)
+                    val lines = Files.readAllLines(Canon.root.resolve(relative))
+                    Files.write(target, if (catalogueActive) lines else lines)
+                }
+            val manifestPath = root.resolve(binding.componentManifest)
+            Files.createDirectories(manifestPath.parent)
+            Files.write(manifestPath, manifest)
+            return root
+        }
+
+        fun compositionFor(selection: CompositionSelection, digest: String): Path {
+            val root = JSON.readTree(Files.readAllBytes(Canon.composition)) as tools.jackson.databind.node.ObjectNode
+            root.put("selected_profile_id", selection.profileId)
+            val row = (root["manifest_bindings"] as tools.jackson.databind.node.ArrayNode)[0]
+                as tools.jackson.databind.node.ObjectNode
+            row.put("manifest_sha256", digest)
+            row.put("expected_activation", if (selection == CompositionSelection.SYNTHETIC_E2E_V1) "INACTIVE" else "ACTIVE")
+            val path = Files.createTempFile(Path.of("/work"), "bgow-onboarding-selection-", ".jcs.json")
+            Files.write(path, canonicalBytes(root))
+            return path
+        }
+
+        // Positive parent specimen: the E2E-selected manifest bytes still validate.
+        val e2eRoot = materialize("e2e", Canon.e2eSelectedCatalogueManifest, catalogueActive = false)
+        checkThat(sha256Hex(Canon.e2eSelectedCatalogueManifest) == Canon.e2eSelectedCatalogueManifestSha256,
+            "retained E2E-selected manifest bytes do not match their independent digest")
+        val e2ePath = compositionFor(CompositionSelection.SYNTHETIC_E2E_V1, Canon.e2eSelectedCatalogueManifestSha256)
+        val e2eComposition = OnboardingComposition.load(e2ePath)
+        checkThat(e2eComposition.selection == CompositionSelection.SYNTHETIC_E2E_V1, "E2E specimen selection drifted")
+        e2eComposition.verifyRepositoryBindings(e2eRoot)
+        checkThat("SVC-CATALOG" in e2eComposition.disabledBoundaries, "E2E specimen relaxed the catalogue seam")
+
+        // Neither the digest nor the manifest's own execution_overlays is an
+        // activation authority: a manifest that claims the selected overlay while
+        // the effective registry keeps it inactive is refused, even though its
+        // digest matches the binding exactly.
+        val selfDeclared = ("{\"component_id\":\"SVC-CATALOG\",\"execution_overlays\":[\"SYNTHETIC_E2E_V1\"]," +
+            "\"implementation_locks\":[{\"lock_kind\":\"NATIVE_LOCK\",\"path\":\"gradle/verification-metadata.xml\"}]," +
+            "\"profile_id\":\"onboarding-synthetic-v1\",\"schema_version\":1}").toByteArray()
+        val selfDeclaredRoot = materialize("self-declared", selfDeclared, catalogueActive = false)
+        val selfDeclaredComposition = OnboardingComposition.load(
+            compositionFor(CompositionSelection.SYNTHETIC_E2E_V1, sha256Hex(selfDeclared)),
+        )
+        exercised += CompositionRejectionReason.MANIFEST_ACTIVATION_DRIFT
+        expectComposition(CompositionRejectionReason.MANIFEST_ACTIVATION_DRIFT) {
+            selfDeclaredComposition.verifyRepositoryBindings(selfDeclaredRoot)
+        }
+
+        // A canonical registry that no longer carries the bound activation is a drift,
+        // not a silently accepted manifest.
+        val driftRoot = materialize("registry-drift", Canon.e2eSelectedCatalogueManifest, catalogueActive = false)
+        val parentProfile = driftRoot.resolve("baseline/test-profiles/onboarding-synthetic-v1.yaml")
+        val mutated = Files.readAllLines(parentProfile).toMutableList()
+        val catalogueRow = mutated.indexOfFirst { it.trim() == "- component_id: SVC-CATALOG" }
+        checkThat(catalogueRow > 0, "canonical parent registry row for SVC-CATALOG is missing")
+        mutated[catalogueRow + 2] = mutated[catalogueRow + 2].replace("INACTIVE", "ACTIVE")
+        Files.write(parentProfile, mutated)
+        exercised += CompositionRejectionReason.EFFECTIVE_REGISTRY_DRIFT
+        expectComposition(CompositionRejectionReason.EFFECTIVE_REGISTRY_DRIFT) {
+            e2eComposition.verifyRepositoryBindings(driftRoot)
+        }
+
+        val unknown = JSON.readTree(Files.readAllBytes(Canon.composition)) as tools.jackson.databind.node.ObjectNode
+        unknown.put("selected_profile_id", "synthetic-unknown-v1")
+        val unknownPath = Files.createTempFile(Path.of("/work"), "bgow-onboarding-unknown-", ".jcs.json")
+        Files.write(unknownPath, canonicalBytes(unknown))
+        exercised += CompositionRejectionReason.SELECTED_PROFILE_UNKNOWN
+        expectComposition(CompositionRejectionReason.SELECTED_PROFILE_UNKNOWN) { OnboardingComposition.load(unknownPath) }
+    } finally {
+        Files.walk(scratch).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+    checkThat(exercised == selectionOwnedReasons, "selection-owned rejection coverage is incomplete: $exercised")
+    println("PROOF selection=FULL catalogue=ACTIVE-in-registry seam=absent-in-scenario e2e-specimen=valid reasons=$exercised")
 }
 
 private fun mutualAuthAndSyntheticOutcome() {
@@ -430,16 +550,41 @@ private fun faultReasonCompleteness() {
     println("PROOF AC2 PID reasons=${exercisedPidReasons.sortedBy(Enum<*>::name)} completeness=exact")
 }
 
+/**
+ * Forbidden-set-only absence oracle: it names exactly the seams this scenario
+ * forbids and says nothing about any other member of the observed surface.
+ */
+private fun forbiddenSeamViolations(methods: Set<String>): Set<String> = methods.filter { method ->
+    method !in Canon.forbiddenSeamExceptions &&
+        Canon.forbiddenSeamTokens.any { token -> token in method.lowercase() }
+}.toSet()
+
 private fun disabledBoundariesAndSyntheticData() {
     val walletMethods = WalletProviderService::class.java.declaredMethods.filter { Modifier.isPublic(it.modifiers) && '$' !in it.name }
         .map { it.name }.toSet()
     val pidMethods = PidIssuanceService::class.java.declaredMethods.filter { Modifier.isPublic(it.modifiers) && '$' !in it.name }
         .map { it.name }.toSet()
-    checkThat(walletMethods == Canon.walletPublicMethods, "wallet public surface differs from independent literal")
-    checkThat(pidMethods == Canon.pidPublicMethods, "PID public surface differs from independent literal")
-    val forbidden = setOf("match", "catalog", "realprovider", "externalegress")
-    checkThat((walletMethods + pidMethods).none { method -> forbidden.any { it in method.lowercase() } },
-        "inactive matching/catalogue/real-provider surface became callable")
+    // AC6: the required entry points must still be present, and the forbidden
+    // scenario seams must still be absent. The full present set is deliberately
+    // NOT frozen: a later Run 2 task that adds a benign public method, module or
+    // active route must not break an absence oracle it does not own.
+    checkThat(Canon.walletRequiredMethods.all { it in walletMethods },
+        "wallet lost a required entry point: ${Canon.walletRequiredMethods - walletMethods}")
+    checkThat(Canon.pidRequiredMethods.all { it in pidMethods },
+        "PID lost a required entry point: ${Canon.pidRequiredMethods - pidMethods}")
+    checkThat(forbiddenSeamViolations(walletMethods + pidMethods).isEmpty(),
+        "inactive matching/catalogue/real-provider/WUS surface became callable")
+    // Causal proof that this absence oracle still refuses what it names and
+    // accepts what it does not own.
+    checkThat(forbiddenSeamViolations(walletMethods + setOf("renderAccessibleSummary", "publishOperatorAuditView")).isEmpty(),
+        "a benign new public method broke an absence oracle it does not own")
+    checkThat(forbiddenSeamViolations(walletMethods + setOf("matchIdentityAcrossBorder")) ==
+        setOf("matchIdentityAcrossBorder"),
+        "a forbidden matching seam was not refused")
+    checkThat(forbiddenSeamViolations(pidMethods + setOf("readCatalogueSnapshot")) == setOf("readCatalogueSnapshot"),
+        "a forbidden catalogue seam was not refused")
+    checkThat(forbiddenSeamViolations(setOf("invokeWusDelegation")) == setOf("invokeWusDelegation"),
+        "a forbidden WUS seam was not refused")
     val pidFixture = PidFixture()
     val pidFields = PidIssuanceService::class.java.declaredFields
     checkThat(pidFields.none { field ->
@@ -580,6 +725,7 @@ private fun obligationMapCompleteness() {
         "AC3_DISABLED_BOUNDARIES_NO_STATE_OR_EGRESS", "AC3_RESERVED_SYNTHETIC_DATA_ONLY",
         "AC4_CANONICAL_DIGEST_BOUND_TOPOLOGY", "AC4_NO_SOCKET_FALLBACK_OR_LOA_HIGH",
         "AC5_MUTUAL_AUTH_SYNTHETIC_BEFORE_OPERATIONAL", "AC6_EXACT_REVIEW_CONFIRMATION_CANCELLATION",
+        "AC4_SELECTED_TOPOLOGY_ACTIVATION_CLOSURE", "AC4_SCENARIO_SEAM_INDEPENDENT_OF_TOPOLOGY",
         "FAULT_COMPOSITION_REASON_COMPLETENESS", "FAULT_OBLIGATION_MAP_COMPLETENESS",
     )
     val rows = obligationRows()

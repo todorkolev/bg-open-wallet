@@ -1625,6 +1625,283 @@ private fun testBootstrapConcurrencyOneHundredRuns() {
     checkThat(replaySuccesses == 0, "bootstrap replay mutant kill rate: $replaySuccesses/100")
 }
 
+// The complete SYNTHETIC_FULL_V1 catalogue addition set, written here as an
+// independent expectation. It is not read from the delta it checks.
+private data class SelectedKeyRow(
+    val keyId: String,
+    val purpose: String,
+    val serviceOwner: String,
+    val namespace: String,
+)
+
+private val fullCatalogueAdditions = listOf(
+    SelectedKeyRow(
+        "browser-intermediary-request-signer",
+        "BROWSER_INTERMEDIARY_REMOTE_JAR_REQUEST_SIGNING",
+        "SVC-RPREG",
+        "browser-intermediary-request",
+    ),
+    SelectedKeyRow("membership-credential-signer", "DEMO_MEMBERSHIP_SD_JWT_VC_SIGNING", "SVC-ATTEST", "membership-issuer"),
+    SelectedKeyRow(
+        "membership-rp-a-request-signer",
+        "MEMBERSHIP_RP_A_REMOTE_JAR_REQUEST_SIGNING",
+        "SVC-VERIFIER",
+        "membership-rp-a-request",
+    ),
+    SelectedKeyRow(
+        "membership-rp-b-request-signer",
+        "MEMBERSHIP_RP_B_REMOTE_JAR_REQUEST_SIGNING",
+        "SVC-VERIFIER",
+        "membership-rp-b-request",
+    ),
+    SelectedKeyRow("membership-status-signer", "DEMO_MEMBERSHIP_STATUS_LIST_SIGNING", "SVC-STATUS", "membership-status"),
+    SelectedKeyRow(
+        "payment-rp-request-signer",
+        "TS12_PAYMENT_RP_REMOTE_JAR_REQUEST_SIGNING",
+        "ADP-SCA",
+        "payment-rp-request",
+    ),
+    SelectedKeyRow("provider-status-signer", "PROVIDER_LIFECYCLE_STATUS_LIST_SIGNING", "SVC-STATUS", "provider-status"),
+)
+
+// Independent actor expectation: the four FULL online RP request-object/JAR
+// signing leaves, each bound to exactly one registered actor and RP record.
+private val fullOnlineActorLeaves = listOf(
+    Triple("RP-SYN-BROWSER-INTERMEDIARY", "rp-syn-browser-intermediary", "browser-intermediary-request-signer"),
+    Triple("RP-SYN-DEMO-MEMBERSHIP-A", "rp-syn-demo-membership-a", "membership-rp-a-request-signer"),
+    Triple("RP-SYN-DEMO-MEMBERSHIP-B", "rp-syn-demo-membership-b", "membership-rp-b-request-signer"),
+    Triple("RP-SYN-TS12-PAYMENT", "rp-syn-ts12-payment", "payment-rp-request-signer"),
+)
+
+private val fullIssuerPublications = listOf(
+    "ISS-SYN-DEMO-MEMBERSHIP" to "membership-credential-signer",
+    "ISS-SYN-DEMO-MEMBERSHIP-STATUS" to "membership-status-signer",
+    "ISS-SYN-PROVIDER-STATUS" to "provider-status-signer",
+)
+
+private fun e2eCatalogue(): KeyCatalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
+
+private fun fullCatalogue(root: Path = moduleRoot): KeyCatalogue =
+    KeyCatalogue.load(root.resolve("catalogue.json"), KeySelection.SYNTHETIC_FULL_V1)
+
+private fun fullCatalogueFixture(name: String): Path {
+    val root = moduleRoot.resolve("build/full-catalogue-fixtures/$name")
+    Files.createDirectories(root)
+    listOf("catalogue.json", "catalogue-full-v1.json").forEach { file ->
+        Files.copy(moduleRoot.resolve(file), root.resolve(file), StandardCopyOption.REPLACE_EXISTING)
+    }
+    return root
+}
+
+private fun JsonObject.rowsOf(name: String): JsonArray = members.getValue(name).arrayValue()
+
+private fun expectSelectedRefusal(
+    name: String,
+    expected: SelectedCatalogueRefusal,
+    mutate: (JsonObject, JsonObject) -> Unit,
+) {
+    val root = fullCatalogueFixture(name)
+    val parent = StrictJson.parse(Files.readAllBytes(root.resolve("catalogue.json"))).objectValue()
+    val delta = StrictJson.parse(Files.readAllBytes(root.resolve("catalogue-full-v1.json"))).objectValue()
+    mutate(parent, delta)
+    Files.write(root.resolve("catalogue.json"), CanonicalJson.bytes(parent))
+    Files.write(root.resolve("catalogue-full-v1.json"), CanonicalJson.bytes(delta))
+    val observed = try {
+        fullCatalogue(root)
+        null
+    } catch (refused: SelectedCatalogueRefused) {
+        refused.reason
+    }
+    checkThat(observed == expected, "$name produced $observed, expected $expected")
+    println("PROOF selected-catalogue refusal: $name -> $expected")
+}
+
+private fun keyRow(keyId: String, purpose: String, owner: String, domain: String): JsonObject = JsonObject(
+    linkedMapOf(
+        "key_id" to JsonString(keyId),
+        "purpose" to JsonString(purpose),
+        "key_class" to JsonString("online_signer_p256"),
+        "service_owner" to JsonString(owner),
+        "domain" to JsonString(domain),
+    ),
+)
+
+private fun testSelectedFullCatalogue() {
+    val e2e = e2eCatalogue()
+    val full = fullCatalogue()
+    checkThat(e2e.selection == KeySelection.SYNTHETIC_E2E_V1 && full.selection == KeySelection.SYNTHETIC_FULL_V1, "selections")
+
+    // The parent selection is inherited row for row, and the nine roots are unchanged.
+    checkThat(e2e.staticKeys.size == 45 && e2e.patternKeys.size == 29, "inherited E2E catalogue cardinality")
+    checkThat(full.parentStaticKeys == e2e.staticKeys, "FULL inherits every parent static row unchanged")
+    checkThat(full.patternKeys == e2e.patternKeys, "FULL inherits the pattern catalogue unchanged")
+    val e2eRoots = e2e.staticKeys.filter { it.keyClass == KeyClass.SYNTHETIC_CA_P256 }
+    val fullRoots = full.staticKeys.filter { it.keyClass == KeyClass.SYNTHETIC_CA_P256 }
+    checkThat(e2eRoots.size == 9 && fullRoots == e2eRoots, "FULL adds no trust root and preserves the nine E2E roots")
+    checkThat(full.publishedTrustRootAdditions.isEmpty(), "FULL publishes no additional trust root")
+    checkThat(e2e.negativeOracles.size == 33 && full.negativeOracles.take(33) == e2e.negativeOracles, "E2E negative oracles preserved")
+
+    // The complete selected addition set, compared against the independent expectation.
+    val observed = full.selectedStaticKeyAdditions.map {
+        SelectedKeyRow(it.keyId, it.purpose, it.serviceOwner, it.domain)
+    }
+    checkThat(observed == fullCatalogueAdditions, "FULL catalogue additions: $observed")
+    checkThat(full.staticKeys.size == 45 + fullCatalogueAdditions.size, "FULL static cardinality")
+    checkThat(
+        full.selectedStaticKeyAdditions.all { it.keyClass == KeyClass.ONLINE_SIGNER_P256 },
+        "every FULL addition is an online signer, not a root",
+    )
+    checkThat(
+        full.selectedStaticKeyAdditions.map { it.domain }.none { it in e2e.staticKeys.map { row -> row.domain } },
+        "every FULL addition is namespace separated from the parent catalogue",
+    )
+    checkThat(
+        full.artefactBindings.size == 1 + fullCatalogueAdditions.size &&
+            full.artefactBindings.first() == e2e.supplyChainBinding &&
+            full.artefactBindings.drop(1).map { it.keyId }.sorted() == fullCatalogueAdditions.map { it.keyId }.sorted(),
+        "FULL artefact-binding allowlist covers exactly the added keys",
+    )
+    checkThat(e2e.artefactBindings == listOf(e2e.supplyChainBinding), "E2E artefact-binding allowlist unchanged")
+
+    // The accepted handoff is provisioned from the catalogue: no consumer generates a key on demand.
+    val broker = TypedKeyBroker("full-selected-run", full)
+    val issuer = broker.provisionStaticCatalogue()
+    val policy = CanonicalWorkloadPolicy.load()
+    full.selectedStaticKeyAdditions.forEach { definition ->
+        val svid = issuer.issue(policy.expectedIdentity(definition))
+        val payload = "full-selected-${definition.keyId}".toByteArray()
+        val signed = broker.sign(svid, definition.keyId, definition.purpose, definition.domain, payload)
+        val verifier = Signature.getInstance("SHA256withECDSA")
+        verifier.initVerify(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(signed.publicKeySpki)))
+        verifier.update(payload)
+        checkThat(verifier.verify(signed.signature), "FULL ${definition.keyId} signs through the typed broker")
+        assertBrokerRefusal(KeyBrokerRefusalReason.WRONG_PURPOSE) {
+            broker.sign(svid, definition.keyId, "WRONG_PURPOSE", definition.domain, payload)
+        }
+        assertBrokerRefusal(KeyBrokerRefusalReason.WRONG_DOMAIN) {
+            broker.sign(svid, definition.keyId, definition.purpose, "wrong-namespace", payload)
+        }
+    }
+    checkThat(
+        KeyCatalogue.load(moduleRoot.resolve("catalogue.json")).static("membership-credential-signer") == null,
+        "the E2E selection never resolves a FULL key",
+    )
+    println("PROOF selected FULL catalogue: 45 inherited + ${fullCatalogueAdditions.size} implementation-lock rows, nine roots unchanged")
+}
+
+private fun testSelectedFullActorLeaves() {
+    val full = fullCatalogue()
+    val observed = full.onlineActorLeaves.map { Triple(it.actorId, it.rpId, it.keyId) }
+    checkThat(observed == fullOnlineActorLeaves, "four distinct FULL online actor leaves: $observed")
+    checkThat(
+        full.issuerPublications.map { it.actorId to it.keyId } == fullIssuerPublications,
+        "FULL issuer and status publications",
+    )
+    val leafKeys = full.onlineActorLeaves.map { it.keyId }
+    checkThat(leafKeys.none { it == "verifier-request-signer" }, "no FULL actor reuses the E2E verifier request signer")
+    val purposes = full.onlineActorLeaves.map { leaf ->
+        requireNotNull(full.static(leaf.keyId)).purpose
+    }
+    checkThat(purposes.toSet().size == 4, "four distinct actor purposes")
+    val namespaces = full.onlineActorLeaves.map { leaf -> requireNotNull(full.static(leaf.keyId)).domain }
+    checkThat(namespaces.toSet().size == 4, "four distinct actor namespaces")
+    checkThat(
+        full.onlineActorLeaves.all {
+            it.trustDomainId == "RP_ACCESS" &&
+                it.issuerRootLogicalKeyId == "rp-access-ca" &&
+                it.chainKind == PublicationChainKind.X509_UNDER_PUBLISHED_ROOT &&
+                it.publicationPurpose == "VERIFY_REMOTE_JAR_ACCESS_CERTIFICATE"
+        },
+        "every FULL actor leaf chains to the already published RP access root",
+    )
+    checkThat(
+        full.issuerPublications.all {
+            it.chainKind == PublicationChainKind.SIGNED_TRUST_PROJECTION_KEY_HISTORY && it.issuerRootLogicalKeyId == "NONE"
+        },
+        "the accepted membership issuer chain requires no additional trust anchor",
+    )
+    checkThat(full.onlineActorLeaf("RP-SYN-DEMO-MEMBERSHIP-A")?.keyId == "membership-rp-a-request-signer", "actor lookup")
+    checkThat(full.onlineActorLeaf("RP-SYN-UNKNOWN") == null, "unknown actor resolves no leaf")
+    println("PROOF four actor-separated FULL JAR signing leaves, distinct from the E2E verifier-request-signer")
+}
+
+private fun testSelectedFullCatalogueRefusals() {
+    expectSelectedRefusal("missing-actor-leaf", SelectedCatalogueRefusal.MISSING_ACTOR_LEAF) { _, delta ->
+        delta.rowsOf("online_rp_actor_leaves").values.removeAt(0)
+    }
+    expectSelectedRefusal("extra-actor-leaf", SelectedCatalogueRefusal.EXTRA_ACTOR_LEAF) { _, delta ->
+        delta.rowsOf("key_catalog_additions").values.add(
+            keyRow("extra-rp-request-signer", "EXTRA_RP_REMOTE_JAR_REQUEST_SIGNING", "SVC-VERIFIER", "extra-rp-request"),
+        )
+        delta.rowsOf("online_rp_actor_leaves").values.add(
+            JsonObject(
+                linkedMapOf(
+                    "actor_id" to JsonString("RP-SYN-EXTRA"),
+                    "rp_id" to JsonString("rp-syn-extra"),
+                    "key_id" to JsonString("extra-rp-request-signer"),
+                    "dns_authority" to JsonString("membership.rp.bg-open-wallet.test"),
+                    "trust_domain_id" to JsonString("RP_ACCESS"),
+                    "issuer_root_logical_key_id" to JsonString("rp-access-ca"),
+                    "publication_purpose" to JsonString("VERIFY_REMOTE_JAR_ACCESS_CERTIFICATE"),
+                    "chain_kind" to JsonString("X509_UNDER_PUBLISHED_ROOT"),
+                ),
+            ),
+        )
+    }
+    expectSelectedRefusal("cross-actor-key-reuse", SelectedCatalogueRefusal.CROSS_ACTOR_REUSE) { _, delta ->
+        val rows = delta.rowsOf("online_rp_actor_leaves").values
+        rows[1].objectValue().members["key_id"] = rows[0].objectValue().members.getValue("key_id")
+    }
+    expectSelectedRefusal("e2e-signer-on-full-actor", SelectedCatalogueRefusal.E2E_SIGNER_ON_FULL_ACTOR) { _, delta ->
+        delta.rowsOf("online_rp_actor_leaves").values[0].objectValue().members["key_id"] =
+            JsonString("verifier-request-signer")
+    }
+    expectSelectedRefusal("unpublished-root-reference", SelectedCatalogueRefusal.UNPUBLISHED_ROOT_REFERENCE) { _, delta ->
+        delta.rowsOf("online_rp_actor_leaves").values[0].objectValue().members["issuer_root_logical_key_id"] =
+            JsonString("membership-root-ca")
+    }
+    expectSelectedRefusal("added-trust-root-row", SelectedCatalogueRefusal.TRUST_ROOT_SET_EXTENDED) { _, delta ->
+        val row = keyRow("membership-root-ca", "DEMO_MEMBERSHIP_SYNTHETIC_TRUST_ROOT", "SVC-ATTEST", "membership-root")
+        row.members["key_class"] = JsonString("synthetic_ca_p256")
+        delta.rowsOf("key_catalog_additions").values.add(row)
+    }
+    expectSelectedRefusal("declared-extra-published-root", SelectedCatalogueRefusal.TRUST_ROOT_SET_EXTENDED) { _, delta ->
+        delta.rowsOf("published_trust_root_additions").values.add(JsonString("membership-root-ca"))
+    }
+    expectSelectedRefusal("cross-purpose-reuse", SelectedCatalogueRefusal.CROSS_PURPOSE_REUSE) { _, delta ->
+        delta.rowsOf("key_catalog_additions").values[1].objectValue().members["purpose"] =
+            JsonString("REMOTE_JAR_REQUEST_SIGNING")
+    }
+    expectSelectedRefusal("namespace-reuse", SelectedCatalogueRefusal.NAMESPACE_REUSE) { _, delta ->
+        delta.rowsOf("key_catalog_additions").values[1].objectValue().members["domain"] = JsonString("pid-issuer")
+    }
+    expectSelectedRefusal("duplicate-logical-key-id", SelectedCatalogueRefusal.DUPLICATE_LOGICAL_KEY_ID) { _, delta ->
+        delta.rowsOf("key_catalog_additions").values[1].objectValue().members["key_id"] =
+            JsonString("verifier-request-signer")
+    }
+    expectSelectedRefusal("wrong-owner", SelectedCatalogueRefusal.UNKNOWN_OWNER_OR_CLASS) { _, delta ->
+        delta.rowsOf("key_catalog_additions").values[1].objectValue().members["service_owner"] = JsonString("SVC-WP")
+    }
+    expectSelectedRefusal("unknown-bound-key", SelectedCatalogueRefusal.UNKNOWN_BOUND_KEY) { _, delta ->
+        delta.rowsOf("artefact_binding_additions").values[0].objectValue().members["key_id"] =
+            JsonString("absent-signer")
+    }
+    expectSelectedRefusal("duplicate-artefact-binding", SelectedCatalogueRefusal.DUPLICATE_ARTEFACT_BINDING) { _, delta ->
+        delta.rowsOf("artefact_binding_additions").values[1].objectValue().members["artefact_id"] =
+            delta.rowsOf("artefact_binding_additions").values[0].objectValue().members.getValue("artefact_id")
+    }
+    expectSelectedRefusal("wrong-delta-profile", SelectedCatalogueRefusal.WRONG_DELTA_PROFILE) { _, delta ->
+        delta.members["profile_id"] = JsonString("onboarding-synthetic-v1")
+    }
+    expectSelectedRefusal("parent-row-removed", SelectedCatalogueRefusal.PARENT_ROW_MUTATED) { parent, _ ->
+        parent.rowsOf("key_catalog").values.removeAt(0)
+    }
+    // Control: the unmutated fixture loads.
+    val control = fullCatalogueFixture("unmutated-control")
+    checkThat(fullCatalogue(control).staticKeys.size == 52, "unmutated FULL fixture loads")
+    println("PROOF every selected-catalogue mutation produced its own typed refusal")
+}
+
 private val tests = linkedMapOf<String, () -> Unit>(
     "condition-ledger" to ::testConditionLedgerAndDeferrals,
     "front-matter-folded-modified-files" to ::testFoldedModifiedFiles,
@@ -1658,6 +1935,9 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "provider-lock-fixture-placeholder" to ::testProviderSchemaFixtureRejectsPlaceholders,
     "provider-lock-missing" to ::testProviderLockMissingFailsClosed,
     "catalogue-broker" to ::testCatalogueAndTypedBroker,
+    "selected-full-catalogue" to ::testSelectedFullCatalogue,
+    "selected-full-actor-leaves" to ::testSelectedFullActorLeaves,
+    "selected-full-catalogue-refusals" to ::testSelectedFullCatalogueRefusals,
     "per-object-aead-custody" to ::testPerObjectAeadCustody,
     "verified-workload-identity-four-step" to ::testVerifiedWorkloadIdentityFourStepAuthorisation,
     "named-broker-refusal-reasons" to ::testNamedBrokerRefusalReasons,

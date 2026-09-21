@@ -1763,6 +1763,226 @@ private fun testControlMatrixClosesOverExecutableRefusalTests() {
     }
 }
 
+// SYNTHETIC_FULL_V1 actor separation. The expected actor set is written here as
+// an independent literal; it is not read from the adapter it checks.
+private val FULL_ACTOR_IDS = listOf(
+    "RP-SYN-BROWSER-INTERMEDIARY",
+    "RP-SYN-DEMO-MEMBERSHIP-A",
+    "RP-SYN-DEMO-MEMBERSHIP-B",
+    "RP-SYN-TS12-PAYMENT",
+)
+
+private class FullActorHarness(val actor: OnlineActor) {
+    val clock = MutableClock()
+    val broker = FixtureCaBroker()
+    val horizon = RunHorizon(FULL_PROFILE_ID, RUN_ID, RUN_START, TEARDOWN, AccessSelection.SYNTHETIC_FULL_V1)
+    val ca = SyntheticRpAccessCa(horizon, broker, clock)
+    val keyPair = p256()
+    val key = OnlineLeafKeyBinding(
+        "${actor.keyId}.${independentSha256(keyPair.public.encoded)}",
+        keyPair.public.encoded,
+        actor,
+    )
+
+    fun binding(rpId: String = actor.rpId): RpBinding = RpBinding(
+        rpId = rpId,
+        serviceId = "urn:bgow:synthetic:service:${actor.actorId.lowercase()}",
+        serviceInstanceId = "${actor.rpId}-instance-01",
+        intendedUse = "FULL_ONLINE_PRESENTATION",
+        policyVersion = "full-1.0",
+        allowedAttributesSha256 = independentSha256("${actor.actorId}-allowed-attributes".toByteArray()),
+    )
+
+    fun request(
+        requestId: String = "full-request-0001",
+        rpBinding: RpBinding = binding(),
+        keyBinding: LeafKeyBinding = key,
+        actorDomain: String = actor.domain,
+    ): IssueRequest = IssueRequest(
+        requestId,
+        FULL_PROFILE_ID,
+        RUN_ID,
+        rpBinding,
+        AccessPurpose.ONLINE_OPENID4VP,
+        keyBinding,
+        NOW,
+        TEARDOWN,
+        actorDomain,
+    )
+
+    fun validator(published: Set<String>? = null): RpAccessValidator =
+        RpAccessValidator(ca.rootCertificate.der(), published)
+
+    fun validate(
+        issued: IssuedAccessCertificate,
+        expectedActor: OnlineActor? = actor,
+        validator: RpAccessValidator = validator(),
+        expectedKeyId: String = key.keyVersionId,
+        expectedKey: ByteArray = key.publicKeySpki,
+    ): ValidationResult = validator.validate(
+        issued.der(),
+        ca.rootCertificate.der(),
+        ca.publishedCrl().der(),
+        issued.reference,
+        FULL_PROFILE_ID,
+        RUN_ID,
+        issued.reference.binding,
+        AccessPurpose.ONLINE_OPENID4VP,
+        expectedKeyId,
+        expectedKey,
+        clock.now,
+        expectedActor,
+    )
+}
+
+private fun refusalReason(block: () -> Unit): Refusal {
+    try {
+        block()
+    } catch (refused: RequestRefused) {
+        return refused.reason
+    }
+    throw AssertionError("expected request refusal")
+}
+
+private fun testFullSelectionAdmitsExactlyFourActorLeaves() {
+    val selection = AccessSelection.SYNTHETIC_FULL_V1
+    requireThat(selection.onlineActors.map { it.actorId } == FULL_ACTOR_IDS) {
+        "FULL selection admits exactly the four declared actors, got ${selection.onlineActors.map { it.actorId }}"
+    }
+    requireThat(AccessSelection.SYNTHETIC_E2E_V1.onlineActors == listOf(E2E_ONLINE_ACTOR)) {
+        "the parent selection keeps its single verifier-request signer"
+    }
+    requireThat(selection.onlineActors.none { it.keyId == E2E_ONLINE_ACTOR.keyId })
+    val issuedDigests = mutableSetOf<String>()
+    selection.onlineActors.forEach { actor ->
+        val harness = FullActorHarness(actor)
+        val issued = harness.ca.issue(harness.request())
+        requireValid(harness.validate(issued))
+        requireThat(issued.reference.leafKeyId.startsWith("${actor.keyId}."))
+        requireThat(issued.reference.subjectCn == "$RUN_ID:${actor.rpId}")
+        requireThat(issuedDigests.add(independentSha256(issued.der())))
+        val fields = parsedActorBindingFields(certificate(issued.der()))
+        requireThat(fields == listOf(actor.actorId, actor.purpose, actor.namespace, actor.domain)) {
+            "signed actor binding is $fields"
+        }
+        println("PASS-ACTOR ${actor.actorId} ${actor.keyId} ${actor.namespace} ${actor.domain}")
+    }
+    requireThat(issuedDigests.size == FULL_ACTOR_IDS.size)
+}
+
+private fun testFullActorSeparationRefusalsAtTheAdapterBoundary() {
+    val actorA = requireNotNull(AccessSelection.SYNTHETIC_FULL_V1.actor("RP-SYN-DEMO-MEMBERSHIP-A"))
+    val actorB = requireNotNull(AccessSelection.SYNTHETIC_FULL_V1.actor("RP-SYN-DEMO-MEMBERSHIP-B"))
+    val harnessA = FullActorHarness(actorA)
+    val harnessB = FullActorHarness(actorB)
+
+    val unknown = actorA.copy(actorId = "RP-SYN-UNKNOWN", keyId = "unknown-request-signer")
+    val unknownPair = p256()
+    requireThat(
+        refusalReason {
+            harnessA.ca.issue(
+                harnessA.request(
+                    keyBinding = OnlineLeafKeyBinding(
+                        "${unknown.keyId}.${independentSha256(unknownPair.public.encoded)}",
+                        unknownPair.public.encoded,
+                        unknown,
+                    ),
+                ),
+            )
+        } == Refusal.UNKNOWN_ACTOR,
+    ) { "unknown actor must be refused" }
+
+    val e2ePair = p256()
+    val e2eKey = OnlineLeafKeyBinding(
+        "${E2E_ONLINE_ACTOR.keyId}.${independentSha256(e2ePair.public.encoded)}",
+        e2ePair.public.encoded,
+    )
+    requireThat(refusalReason { harnessA.ca.issue(harnessA.request(keyBinding = e2eKey)) } == Refusal.UNKNOWN_ACTOR) {
+        "the E2E signer must be refused on a FULL actor"
+    }
+
+    // The parent branch equally refuses a FULL actor: the selection is not widened at runtime.
+    val e2eOnlyCa = SyntheticRpAccessCa(horizon(), FixtureCaBroker(), MutableClock())
+    requireThat(
+        refusalReason {
+            e2eOnlyCa.issue(
+                IssueRequest(
+                    "e2e-request-0001",
+                    CANON.profileId,
+                    RUN_ID,
+                    harnessA.binding(),
+                    AccessPurpose.ONLINE_OPENID4VP,
+                    harnessA.key,
+                    NOW,
+                    TEARDOWN,
+                    actorA.domain,
+                ),
+            )
+        } == Refusal.UNKNOWN_ACTOR,
+    ) { "a FULL actor must be refused on the parent selection" }
+
+    requireThat(
+        refusalReason { harnessA.ca.issue(harnessA.request(rpBinding = harnessA.binding(rpId = actorB.rpId))) } ==
+            Refusal.WRONG_ACTOR_RP_RECORD,
+    ) { "another actor's RP registry record must be refused" }
+    requireThat(
+        refusalReason { harnessA.ca.issue(harnessA.request(actorDomain = actorB.domain + ".other")) } ==
+            Refusal.WRONG_ACTOR_DOMAIN,
+    ) { "a wrong registered authority must be refused" }
+
+    val issuedA = harnessA.ca.issue(harnessA.request())
+    requireValid(harnessA.validate(issuedA))
+    requireFinding(harnessA.validate(issuedA, expectedActor = actorB), "WRONG_ACTOR")
+    requireFinding(harnessA.validate(issuedA, expectedActor = actorA.copy(purpose = "OTHER_PURPOSE")), "WRONG_PURPOSE")
+    requireFinding(harnessA.validate(issuedA, expectedActor = actorA.copy(namespace = "other-namespace")), "WRONG_NAMESPACE")
+    requireFinding(harnessA.validate(issuedA, expectedActor = actorA.copy(domain = "other.rp.bg-open-wallet.test")), "WRONG_DOMAIN")
+    requireFinding(harnessA.validate(issuedA, expectedActor = null), "WRONG_ACTOR")
+
+    val issuedB = harnessB.ca.issue(harnessB.request())
+    requireFinding(
+        harnessA.validate(
+            issuedA,
+            validator = harnessA.validator(published = setOf(independentSha256(issuedB.der()))),
+        ),
+        "UNPUBLISHED_CHAIN",
+    )
+    requireValid(
+        harnessA.validate(
+            issuedA,
+            validator = harnessA.validator(published = setOf(independentSha256(issuedA.der()))),
+        ),
+    )
+    println("PROOF FULL actor, key, purpose, namespace, domain, chain and publication refusals are independent")
+}
+
+private fun testE2eSingleSignerBranchIsUnchangedUnderTheFullDelta() {
+    val harness = typedBrokerHarness()
+    val issued = harness.ca.issue(request(harness))
+    requireValid(validate(harness, issued))
+    requireThat(harness.ca.horizon.selection == AccessSelection.SYNTHETIC_E2E_V1)
+    requireThat(harness.ca.horizon.profileId == CANON.profileId)
+    requireThat(issued.reference.leafKeyId.startsWith("${CANON.onlineKeyId}."))
+    // The parent leaf carries exactly one application-critical binding: the FULL
+    // actor extension is absent, so the E2E certificate profile is unchanged.
+    requireThat(certificate(issued.der()).getExtensionValue(ACTOR_BINDING_EXTENSION_OID) == null) {
+        "the E2E leaf must not gain the FULL actor extension"
+    }
+    requireThat(parsedBindingFields(certificate(issued.der())).size == 11)
+    val readerIssued = harness.ca.issue(
+        request(harness, requestId = "reader-0001", rpBinding = binding(CANON.proximity), purpose = AccessPurpose.PROXIMITY_READER_AUTH, keyBinding = harness.readerKey),
+    )
+    requireValid(validate(harness, readerIssued))
+    requireThat(certificate(readerIssued.der()).getExtensionValue(ACTOR_BINDING_EXTENSION_OID) == null)
+    println("PROOF the E2E-selected single verifier-request-signer branch and its fixtures are unchanged")
+}
+
+private fun parsedActorBindingFields(certificate: X509Certificate): List<String> {
+    val outer = ASN1OctetString.getInstance(certificate.getExtensionValue(ACTOR_BINDING_EXTENSION_OID))
+    return ASN1Sequence.getInstance(ASN1Primitive.fromByteArray(outer.octets)).map { element ->
+        DERUTF8String.getInstance(element).string
+    }
+}
+
 private data class TestCase(val name: String, val suite: String, val body: () -> Unit)
 
 private val TESTS = listOf(
@@ -1788,6 +2008,9 @@ private val TESTS = listOf(
     TestCase("certificate-bound-projection-relabel", "docker-contract", ::testRelabelledReferenceCannotChangeCertificateProjectionOrChannel),
     TestCase("cross-run-root-refusal", "docker-contract", ::testCrossRunRootIsRejectedEvenWhenInstalledAsExpectedRoot),
     TestCase("overlong-issuance-refusal", "docker-contract", ::testOverlongIssuanceIsRefusedInsteadOfTruncated),
+    TestCase("full-actor-leaf-admission", "docker-contract", ::testFullSelectionAdmitsExactlyFourActorLeaves),
+    TestCase("full-actor-separation-refusals", "docker-contract", ::testFullActorSeparationRefusalsAtTheAdapterBoundary),
+    TestCase("e2e-single-signer-branch-unchanged", "docker-contract", ::testE2eSingleSignerBranchIsUnchangedUnderTheFullDelta),
     TestCase("control-matrix-closure", "unit", ::testControlMatrixClosesOverExecutableRefusalTests),
 )
 
