@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: To Do
+status: In Progress
 assignee:
   - gpt-5.6-sol-high
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-22 20:34'
+updated_date: '2026-09-22 20:54'
 labels:
   - implementation
 milestone: m-0
@@ -114,6 +114,29 @@ The two release-source paths scripts/release/evidence.py and scripts/release/SEC
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 5
+Worker branch: codex/bgow-001-82-attempt-5
+Verification commands: make verify; make verify-android-toolchain; git diff --check
+Continue BGOW-001.82 (Provision the pinned Android SDK 37, emulator and FULL dependency closure into the build) on the same gpt-5.6-sol/high implementation worker, without /compact for this unfinished task. Read this committed task and current referenced docs directly. Root owns plan, claim, official checks and acceptance; Luna owns worker/reviewer coordination with one existing watcher.
+
+Exact reviewed P9 bc38f7f209c91a830ac1987803a57c958284b903: fresh independent whole-current-plan review PASS, 0 blocking, 0 non-blocking, 0 omitted findings; all 143 current docs/baseline files and the outstanding graph covered. Root read the full report at /home/vscode/bgow-scratch/evidence/planning/20260922-p9/bgow-82-plan-review-codex-p9/REPORT.md, SHA256 964c180e3829534839f8d5cf27ec1b5af620d57c740572926fcb07688d385237. Root P9 make verify-automation PASS, log SHA256 b366eba26394a735df4f480d19ea4b625c415dcf12beb5fa52a67ce6700ae0c0. The five C4 defects remain open implementation obligations.
+
+Repair every C4 blocking finding F1-F5 from the complete review SHA25656171ff1f4a87cca40d96b108cc454a304b1fffa3310d526b8d76aea8b86a69e. Bounded triage SHA25637f17bbe2a5ed3e81496fb51bdb7dd7d1823f97f1431e88bbe27ee7a1cc4b758 confirms proportionate, attainable ordinary-source repairs and precisely two scope additions. Both reports are under /home/vscode/bgow-scratch/evidence/BGOW-001.82/4/. No source/circuit digest becomes accepted through copying an assertion or reachability proof.
+
+Apply the preserved C4 source patch from be1984743065e25c99b15fc3c82796ec46fe0d30 to the new exact assigned base, then implement the full correction within 18 declared scope entries. Freeze one sole-child non-merge candidate only after focused tests pass. Preserve all prior branches/packets; C4 was REWORK despite a passing real Android gate. Its root aggregate failed 11 tests / 6 errors; no previous proof transfers acceptance.
+
+Manager orientation to independently verify: bind all SDK/JDK archives and complete installed payload/metadata/licence bytes; close every one of the 14 toolchain licence/evidence row and all 4 Multipaz coordinate POM/licence/SBOM/source/native/circuit relationships; use measured official bytes and causal per-row omission/payload-corruption controls. Keep the implementation minimal and coordinated with existing producers/consumers. Freeze final lock bytes before updating G2's independent literal oracle and re-deriving MobSF/dependent SECURITY-EXIT identities. Preserve all abuse IDs, order, criteria, test names and refusal behavior; trace all causal output drift rather than treating the four C4 rows as a fixed count after new changes.
+
+All 10 AC / 3 DoD and literal AC9 stay unchanged. Prove all 16 selected-FULL files byte-identical to the assigned base. Generic canonical-delta registry/vectors/positive fixtures and foundation manifest/run-result pin remain a separate already-scoped family. Run the complete generated-output drift check after generation; keep unaffected rows and rejection semantics. No canonical, docs, baseline, automation, backlog, protected family or unrelated release edit is permitted. Report any genuinely necessary scope change before editing it.
+
+Worktree host /home/user/work/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3, container fa2385b377cb:/workspaces/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3. Git/build as vscode. Evidence /home/vscode/bgow-scratch/evidence/BGOW-001.82/5/<worker-id>/. Root retained immutable C4 final /home/vscode/bgow-scratch/evidence/BGOW-001.82/4/manager/attempt4-worker-final.md SHAc2d94d45902aac9038941401a279ee880babf681330b0d7a9432fc818a163db2 and verified 45 packet entries. Reuse existing installed caches/verified inputs; roughly 4.1 GiB free. Stream or stage large inputs one at a time, no unrelated pruning or credential transfer.
+
+Supply a complete READY_FOR_REVIEW packet only with exactA/C/parents/scope/cleanliness, all focused positive/causal-negative proof, unchanged-test mapping, failures and limitations. Root then runs actual make verify-android-toolchain, full make verify and a fresh exact-C review before acceptance. No arbitrary repeated aggregate runs by worker. No physical-device, human, Tier-B, qualification, certification or production claim.
+
+This reworked implementation has an explicit new wall deadline 2026-09-23T00:30:00Z, replacing the superseded attempt's 22:30 deadline. Coordinator renews same claim every 30 min and waits quietly through the existing watcher; return early on complete result or concrete blocker. User's sol/high authorization expires 2026-09-23T08:00Z; then check Claude and return Opus5/high.
+
+Preserved planning and immutable superseded history:
+
 Current plan reallocation: add exactly scripts/release/evidence.py and scripts/release/SECURITY-EXIT.json to the ordinary implementation scope. All AC, DoD, dependencies, references, canon and product semantics remain unchanged. Fresh independent current-document/outstanding-graph plan review and dispatch preflight are required before activation.
 Superseded attempt: 4
 Superseded assigned base: b684a6c66fe5ce309100b36f665b0b534548d703
