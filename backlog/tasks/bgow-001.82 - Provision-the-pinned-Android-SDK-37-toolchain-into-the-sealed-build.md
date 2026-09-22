@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: In Progress
+status: To Do
 assignee:
   - gpt-5.6-sol-high
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-22 14:26'
+updated_date: '2026-09-22 16:59'
 labels:
   - implementation
 milestone: m-0
@@ -46,6 +46,10 @@ modified_files:
     packages/testkit/onboarding/reference-traces/canonical-delta-positive-fixtures-v1.json
   - >-
     packages/testkit/onboarding/reference-traces/canonical-delta-positive-fixtures-v1.schema.json
+  - >-
+    packages/testkit/onboarding/manifests/canonical-delta-contract-registry-v1.json
+  - >-
+    packages/testkit/onboarding/reference-traces/canonical-delta-contract-vectors-v1.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 82000
@@ -97,11 +101,28 @@ Before freezing the candidate, compare every BGOW-001.144 selected-FULL control-
 When this task changes generated-schema counts, update the release-candidate count expectations in the same candidate, and update scripts/contracts/test_foundation.py's exact-byte-closure-fault membership expectations; keep each expectation independently derived and preserve every existing test name and refusal case.
 
 The package-name blocker is resolved by canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096 and the preceding BGOW-001.144 rebind, with BGOW-001.81 reaccepted before dispatch through the existing dependency graph. SDK/API37 and min API29 assertions remain unchanged; use the exact canonical platform/system-image package paths containing android-37.0. Reuse retained successful SDK/KVM/Compose investigation as navigation and already provisioned artifacts when measured inputs match, without transferring old candidate PASS. The two added positive-fixture paths permit only necessary generated Android-toolchain/schema digest closure. AC9 stays verbatim: the selected FULL control family is byte-identical to this task's newly assigned base. No regeneration of that frozen family or weakening of its gate is authorized.
+
+The generic canonical-delta contract registry and schema-negative vectors are included in this task solely to preserve the Android toolchains schema and fixture digest closure. Keep unaffected rows, diagnostics and refusal cases unchanged. These two generic outputs are distinct from the selected-FULL control-plan/vector/execution family; AC9 remains literal byte identity for that frozen family. Regenerate the already scoped foundation reproducibility manifest and its single run-result digest pin as AC10 requires, then check the complete generated-output set so no omitted stale binding is accepted.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Current plan reallocation: add exactly the two omitted generic canonical-delta registry/vector paths; all existing AC, DoD, dependencies, references and product semantics are unchanged. Fresh independent semantic plan review and dispatch preflight are required before the next activation.
+Superseded attempt: 2
+Superseded assigned base: cba0efe62eb0f4ecf229ddb8947c694f3f819682
+Superseded candidate: none; no commit was created.
+Next attempt after the reviewed planning checkpoint: 3
+The unfinished Android implementation is preserved uncommitted in its isolated attempt2 worktree and independently archived. No partial readiness or previous proof is current acceptance.
+
+Blocker evidence environment: container fa2385b377cb, /home/vscode/bgow-scratch/evidence/BGOW-001.82/2/bgow-81-revalidation-codex-a3/. PACKET-SHA256.txt digest180b01dbf3ea2f653aafe81f2b493138077c3207440aa55f77f0b9a4d52eacd6; SUMMARY ec6422b6a522fe1a99cd6b59f7068bdc2c731f1012b739b68f96d8141d79c004; README a5f8ccf42ad6fc4201ed12546f4658c27af0a9d9be702ebad603b8c010dcb844. Root verified all91 packet/evidence entries. Complete read-only generator inventory: missing0, changed2, exactly the newly scoped paths; the toolchains schema digest and two schema-negative fixture digests caused the drift.
+
+Bounded triage: correct digest/refusal evidence is proportionate; this is an ordinary derived-output ownership omission, not a canonical, architecture or attainability defect. Independent source tracing confirms generic registry/vector construction is separate from selected-FULL construction and flows to the already scoped reproducibility manifest. Root triage artifact /home/vscode/bgow-scratch/evidence/BGOW-001.82/2/manager/bounded-scope-triage.md, SHA256 f6cccede8f409313f40cc028bb9a9cc3b074f7f0a7916ba08bac7c5c77649373. AC9 is unchanged, with no security or semantic-normalization waiver and no reopening of accepted owner evidence.
+
+Salvage: same manager evidence directory, attempt2-source-salvage.tar.gz SHA2563d4b06ef02ec0106c9c1ac584bf782fbc9abb4ace9884e2f05f06042fe3f19ed, tracked patch SHA2562084d380863b2e6d59a2e13ba45ff322c80b1e4a169cb6bed27f7bdb0d30cfe8, all33 changed/untracked source files hash-bound in attempt2-salvage.json. Successful focused19 tests, prior topology101 tests and Android/KVM65-task compile-install-launch proof are retained with failed harness attempts; none substitutes for exact new candidate verification and independent review.
+
+Immutable attempt2 dispatch notes (not current activation):
+````text
 Attempt: 2
 Worker branch: codex/bgow-001-82-attempt-2
 Verification commands: make verify; scripts/build/run-target.sh verify-android-toolchain; git diff --check
@@ -120,6 +141,7 @@ Prior .143 F1 descriptive source anchors and .82 attempt1 package-identity/posit
 
 Supply focused passing controls plus causal negatives, captured commands/exits/log digests, preserved test-name/property mapping and any failed harness attempts. No detached unfinished proof or partial READY; root alone runs official full aggregate and separate verify-android-toolchain on the frozen complete candidate, validates scope, obtains fresh independent review and integrates. Produce exactly one non-merge commit directly on this checkpoint; main remains at the checkpoint.
 Progress-check deadline: five minutes after dispatch, based on meaningful journal progress and liveness rather than repeated questions. Implementation wall deadline: 2026-09-22T22:30:00Z; root must explicitly triage/extend on expiry. Same manager claim is renewed every30 minutes and before expiry; no new claim owner.
+````
 
 Preserved planning and immutable superseded history:
 
