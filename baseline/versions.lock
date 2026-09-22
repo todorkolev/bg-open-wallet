@@ -506,7 +506,7 @@ exact_pin_status = "PENDING"
 
 [[technology_product]]
 id = "android-sdk-platform-37"
-selection = "Android SDK platforms;android-37; compile/target API 37 and min API 29 from pinned Android source/charter; exact repository package revision, archive digest and licence inventory pending owner lock"
+selection = "Android SDK platforms;android-37.0; compile/target API 37 and min API 29 from pinned Android source/charter; exact repository package revision, archive digest and licence inventory pending owner lock"
 selection_status = "SELECTED_BOUNDED_EXCEPTION"
 exact_pin_status = "PENDING"
 
@@ -530,7 +530,7 @@ exact_pin_status = "PENDING"
 
 [[technology_product]]
 id = "android-system-image-37-x86-64"
-selection = "system-images;android-37;google_apis;x86_64; one explicit FULL system-image package selection; exact revision/archive SHA-256 pending owner lock; no latest alias or hardware assurance claim"
+selection = "system-images;android-37.0;google_apis;x86_64; one explicit FULL system-image package selection; exact revision/archive SHA-256 pending owner lock; no latest alias or hardware assurance claim"
 selection_status = "SELECTED_BOUNDED_EXCEPTION"
 exact_pin_status = "PENDING"
 

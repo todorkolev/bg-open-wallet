@@ -474,7 +474,7 @@ claim.
 
 `DEC-030` accepts hardware-accelerated KVM Android emulator qualification as
 a run-context input for FULL. Use pinned SDK platform 37, build-tools,
-platform-tools, emulator and `system-images;android-37;google_apis;x86_64`;
+platform-tools, emulator and `system-images;android-37.0;google_apis;x86_64`;
 record exact installed revisions, image/tool digests and KVM acceleration
 before qualification. The two APK lanes are the Compose wallet shell and
 Android proximity verifier. Core ownership remains `apps/android-wallet/`;

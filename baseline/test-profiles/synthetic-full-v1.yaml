@@ -81,9 +81,9 @@ acceptance_delta:
   parent_release_tail_as_ui_or_final_prerequisite: PROHIBITED
 android_qualification_delta:
   accepted_input: HARDWARE_ACCELERATED_KVM_EMULATOR
-  platform: platforms;android-37
+  platform: platforms;android-37.0
   abi: x86_64
-  system_image: system-images;android-37;google_apis;x86_64
+  system_image: system-images;android-37.0;google_apis;x86_64
   exact_binary_revisions_and_digests: REQUIRED_IN_OWNER_LOCK_BEFORE_BUILD
   evidence:
     - KVM_ACCELERATION

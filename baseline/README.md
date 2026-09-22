@@ -103,7 +103,7 @@ revision 02 са точните release/designation selections от ZKP draft 0.
 Observed iOS gitlink е записан отделно от непроверената release-tag equivalence.
 Това не променя стария observed source cutoff или submodules.
 
-API 37 и избраният `system-images;android-37;google_apis;x86_64` package са
+API 37 и избраният `system-images;android-37.0;google_apis;x86_64` package са
 фиксирани; build-tools, platform-tools и emulator revisions не са именувани
 в binding snapshots. Те, image package revision, archive checksums,
 Keycloak 26.6.2 OCI digest и ZKP source/native/circuit digests остават
