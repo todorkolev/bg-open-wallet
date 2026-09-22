@@ -3,11 +3,11 @@ id: BGOW-001.159
 title: >-
   Write the canonical local-history records and deletion controls in the wallet
   cores
-status: Rework
+status: Done
 assignee:
   - claude-opus-5-high
 created_date: '2026-09-20 20:17'
-updated_date: '2026-09-21 23:02'
+updated_date: '2026-09-22 01:37'
 labels:
   - feature
   - implementation
@@ -49,20 +49,20 @@ Ownership: Producer for the WP-20 and WP-21 wallet-core roots, executed under WP
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Both cores write local-history records for completed and non-completed baseline online/proximity Presentation, SigningSealing, DataDeletionRequest, DPAReport, CredentialIssuance, CredentialReissuance and CredentialDeletion flows. Each has transactionIdentifier, time, transactionType and transactionResult, exactly one canonical type-specific payload and all of its mandatory fields; project-only events use the permitted OtherTransaction mapping. Completed means the local operation finished, never recipient delivery/action or completed erasure; NotCompleted carries the cause. Synthetic signing remains SYNTHETIC TEST without an AdES/QES/qseal/timestamp/legal-effect claim.
-- [ ] #2 Presentation records separate requested and presented claim identifiers, store no attribute values, and every non-completed record carries its causal failure reason; local-only confidentiality/integrity properties remain enforced.
-- [ ] #3 An independent required-field oracle causally rejects missing mandatory fields, forbidden attribute values, invalid type widening/OtherTransaction bypass, and producer/oracle coupling; no speculative generic prose parser is required.
-- [ ] #4 The user can delete an entry before minimum retention only after a consequence warning; non-user deletion remains refused except the pinned capacity case, which requires advance notice and export guidance. Tests exercise missing-warning and missing-guidance refusals.
-- [ ] #5 Existing successful/failed histories and synthetic-history-export-v1 remain behaviorally and byte-format compatible; deleted records disappear from later exports and future FULL extensions remain with their existing owners.
-- [ ] #6 Android and iOS core tests cover the actual completed/non-completed flow writers and deletion enforcement without introducing a backend history store, sync path, or central index.
-- [ ] #7 This task has no application screen. A human follows a readable core-level demonstration trace for completed and non-completed supported record flows and the deletion consequence-warning path, and the reviewer repeats that trace. One automated smoke drive over both cores' own outputs writes every supported record type, exercises missing-warning and non-user-deletion refusals and confirms compatible export/deletion behavior as part of declared verification. User-facing Android screens remain with BGOW-001.93 and BGOW-001.96; this core demonstration makes no device or Apple-lane qualification claim.
+- [x] #1 Both cores write local-history records for completed and non-completed baseline online/proximity Presentation, SigningSealing, DataDeletionRequest, DPAReport, CredentialIssuance, CredentialReissuance and CredentialDeletion flows. Each has transactionIdentifier, time, transactionType and transactionResult, exactly one canonical type-specific payload and all of its mandatory fields; project-only events use the permitted OtherTransaction mapping. Completed means the local operation finished, never recipient delivery/action or completed erasure; NotCompleted carries the cause. Synthetic signing remains SYNTHETIC TEST without an AdES/QES/qseal/timestamp/legal-effect claim.
+- [x] #2 Presentation records separate requested and presented claim identifiers, store no attribute values, and every non-completed record carries its causal failure reason; local-only confidentiality/integrity properties remain enforced.
+- [x] #3 An independent required-field oracle causally rejects missing mandatory fields, forbidden attribute values, invalid type widening/OtherTransaction bypass, and producer/oracle coupling; no speculative generic prose parser is required.
+- [x] #4 The user can delete an entry before minimum retention only after a consequence warning; non-user deletion remains refused except the pinned capacity case, which requires advance notice and export guidance. Tests exercise missing-warning and missing-guidance refusals.
+- [x] #5 Existing successful/failed histories and synthetic-history-export-v1 remain behaviorally and byte-format compatible; deleted records disappear from later exports and future FULL extensions remain with their existing owners.
+- [x] #6 Android and iOS core tests cover the actual completed/non-completed flow writers and deletion enforcement without introducing a backend history store, sync path, or central index.
+- [x] #7 This task has no application screen. A human follows a readable core-level demonstration trace for completed and non-completed supported record flows and the deletion consequence-warning path, and the reviewer repeats that trace. One automated smoke drive over both cores' own outputs writes every supported record type, exercises missing-warning and non-user-deletion refusals and confirms compatible export/deletion behavior as part of declared verification. User-facing Android screens remain with BGOW-001.93 and BGOW-001.96; this core demonstration makes no device or Apple-lane qualification claim.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -94,3 +94,29 @@ Focused checks on final bytes: both core controls/smoke/readable trace, changed 
 Environment: use already isolated physical tree, new branch from this checkpoint; normal HOST Claude auth and explicit existing-isolation worktree:false exception. All Git/image/build/test operations through docker exec -u vscode -w /workspaces/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3 fa2385b377cb. Pinned image bgow-build-foundation:363c4e5376c9f36df10fe5f8 and existing Maven volume bgow-b10-maven-1baaec7b74bae4b5742e2bd1, offline. External evidence/copies under /home/vscode/bgow-scratch. Use the normal workspace-trust/permission flow for authorized operations, never bypass an actual denial, transfer credentials, provision or repair Git metadata. No main/Backlog/docs/baseline/automation/build configuration/upstream/.gitmodules/unresolved-qualification/historical-evidence edits. User's broad authorization remains; .82 canonical correction is still pending and unapplied.
 Progress-check: Luna handles five minutes without meaningful progress; quiet alone is not failure. Attempt wall deadline: 2026-09-22T02:00:00Z. Renew/check the same private run4 manager claim actually every thirty minutes and before expiry minus fifteen minutes. One lifecycle to complete candidate/proofs, real blocker or explicit deadline decision; no status-only root wakeups and no next task by the worker.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 4
+Assigned base: 15414f9400e46fbaa2df1e07a98f0d882abe1291
+Candidate commit: f379326cd0570d3ff2860b7190d13f632ad2622f
+Reviewed candidate: f379326cd0570d3ff2860b7190d13f632ad2622f
+Review verdict: PASS
+Verification result: PASS
+Integration commit: f379326cd0570d3ff2860b7190d13f632ad2622f
+
+Implemented the canonical type-specific local-history records, independent mandatory-field oracle, producer-output adapters, local store, and warning/authorization-based deletion controls in both wallet cores. Actual operation requested/issued counts survive secret-key cleanup; real failure retains 30/0 and completed-then-cancelled issuance retains 30/30 Completed with zero live key inventory. Legacy HistoryExportMetadata/export/import wire compatibility is preserved. Android source projection is exact (37 total rows, 27 Android-wallet rows).
+
+Root acceptance is bound to the exact candidate, unchanged source tree 8f9702fedc2d8b786a6ed66b000c7e92899ae4f9, container fa2385b377cb and pinned build-image ID sha256:7dd2812990278b4fa0c503ac8b008e70a9dffc226f30ce90d410f9616e42d3dd. Scope PASS log SHA256 18d541aeca66573f78df27417e151e6a8c5f79d81286269ffd6bbba7f8d7d396. Root make verify completed 2026-09-22T01:28:40Z, exit 0, log SHA256 118ad6032cdb2f6029a4b57cfc7a17e1404b0d692f4fa3648e17e6886d8d98ab; git diff --check A..C exit 0. Full command/configuration/input/environment evidence is in /home/vscode/bgow-scratch/evidence/BGOW-001.159/4/manager/official-gates.json. Root's full gate covers all seven Android consumers and both wallet cores.
+
+Fresh independent Claude Opus 5 high review PASS, 0 blocking and 2 nonblocking findings: /home/vscode/bgow-scratch/evidence/BGOW-001.159/4/manager/independent-review-accepted.md SHA256 e11fb98d030c2bde0fd7fbdd883fd85683d9797a287c150e735d1b93ac7e772d. Reviewer independently ran Android 83 and Swift 75 controls, four compiling historical-count mutants at the intended assertions, two coupled consumers, TSV projection and scope/ancestry checks. Worker focused evidence has ten compiling count/lifecycle probes; it is supplementary, not a substitute for independent review. Canonical AC1-7 and all C1/C2 repair obligations were assessed; F-A3-01 is fixed. Unknown retention keeps warning mandatory; unknown capacity refuses independently of notice/guidance; positive capacity inputs are TEST-ONLY. Queued handoffs remain NotCompleted. Ordinary metadata is not an assurance assertion.
+
+N1 disposition: accepted as nonblocking test discrimination. The post-cleanup AC1 payload invariant may fail before its own numeric assertions under a bad writer, while AC6 independently and causally detects the wrong live-inventory count in both languages. Existing coverage meets this task; no new task or repeated test matrix is needed.
+
+N2 disposition: root accepts the operation-level interpretation after reading the source-grounded addendum /home/vscode/bgow-scratch/evidence/BGOW-001.159/4/bgow-159-candidate-review-a4/n2-addendum-20260922.md SHA256 80022ad1e1431cb38789aba0fef00e682c3134ee1ecf131e2bbf534872ed7497. A DAILY epoch awaiting its retirement barrier has not committed the local issuance operation; issuer-committed/unclaimed response material is not this local completion milestone. Counts are historical after local commit, independently of later cleanup; this does not redefine issued to mean merely surviving inventory. Canon names requested/issued counts and separately defines local Completed, but does not require history events at every intermediate producer state. The public writer can accept such a snapshot; absence of an automatic caller alone is not the basis of acceptance. The addendum withdrew its contract-change question; no canonical change or new requirement is introduced.
+
+Access evidence: the C4 reviewer used the already trusted host project with the approved container route and a successful initial source/toolchain/external-evidence probe. No credentials, permission configuration or bypass flags were changed. The earlier C3 untrusted-worktree launch refusal is not claimed to have been globally resolved.
+
+Limitations and retained ownership: in-memory/core automated evidence only; no durable-storage, device, Apple-lane, human-observation, real-profile, certification or production approval claim. BGOW-001.93/.96 retain durable confidentiality/corruption handling and the visible Android journeys, actual DPA resolution and approved regional fallback; no unknown policy pin is invented. Caller-composed CredentialReissuance is exercised here; actual FULL producer work remains with BGOW-001.116 and BGOW-001.113/.138. Reviewer PASS is a procedural, unauthenticated assessment.
+<!-- SECTION:FINAL_SUMMARY:END -->
