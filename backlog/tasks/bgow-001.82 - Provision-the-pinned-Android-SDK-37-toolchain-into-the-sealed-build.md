@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: Rework
+status: To Do
 assignee:
   - gpt-5.6-sol-high
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-22 18:48'
+updated_date: '2026-09-22 20:34'
 labels:
   - implementation
 milestone: m-0
@@ -50,6 +50,8 @@ modified_files:
     packages/testkit/onboarding/manifests/canonical-delta-contract-registry-v1.json
   - >-
     packages/testkit/onboarding/reference-traces/canonical-delta-contract-vectors-v1.json
+  - scripts/release/evidence.py
+  - scripts/release/SECURITY-EXIT.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 82000
@@ -103,11 +105,32 @@ When this task changes generated-schema counts, update the release-candidate cou
 The package-name blocker is resolved by canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096 and the preceding BGOW-001.144 rebind, with BGOW-001.81 reaccepted before dispatch through the existing dependency graph. SDK/API37 and min API29 assertions remain unchanged; use the exact canonical platform/system-image package paths containing android-37.0. Reuse retained successful SDK/KVM/Compose investigation as navigation and already provisioned artifacts when measured inputs match, without transferring old candidate PASS. The two added positive-fixture paths permit only necessary generated Android-toolchain/schema digest closure. AC9 stays verbatim: the selected FULL control family is byte-identical to this task's newly assigned base. No regeneration of that frozen family or weakening of its gate is authorized.
 
 The generic canonical-delta contract registry and schema-negative vectors are included in this task solely to preserve the Android toolchains schema and fixture digest closure. Keep unaffected rows, diagnostics and refusal cases unchanged. These two generic outputs are distinct from the selected-FULL control-plan/vector/execution family; AC9 remains literal byte identity for that frozen family. Regenerate the already scoped foundation reproducibility manifest and its single run-result digest pin as AC10 requires, then check the complete generated-output set so no omitted stale binding is accepted.
+
+Close the independently demonstrated SDK/adoption/evidence defects together. Bind every acquired SDK/JDK archive and complete installed payload to measured exact bytes, including functional files, parsed package/licence metadata and the complete JDK. Require an explicit verified licence disposition for each locked toolchain and explicit POM/licence/SBOM/source/native/circuit relationships for every admitted Multipaz coordinate; derive source/circuit bindings from independently verified official bytes and prove causal per-row omissions fail. Reuse measured caches and bounded acquisition within available disk space.
+
+The two release-source paths scripts/release/evidence.py and scripts/release/SECURITY-EXIT.json are scoped solely for the corresponding licence/SBOM consumer and producer-dependent refusal-evidence bindings. Preserve all existing abuse-case IDs, order, criteria, test names and refusal behavior; re-derive affected negative-case identities and their dependent record binding after the final toolchain lock is frozen. Update the paired G2 verbatim digest expectation to that measured final lock without deriving the expected value from the file under test. Check the complete generated/refusal binding closure; the triage's four current affected SECURITY-EXIT rows are measured C4 orientation, not permission to ignore additional causal drift from the repaired producer. All ten AC and three DoD remain unchanged, including literal AC9 byte identity for the accepted selected-FULL family.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Current plan reallocation: add exactly scripts/release/evidence.py and scripts/release/SECURITY-EXIT.json to the ordinary implementation scope. All AC, DoD, dependencies, references, canon and product semantics remain unchanged. Fresh independent current-document/outstanding-graph plan review and dispatch preflight are required before activation.
+Superseded attempt: 4
+Superseded assigned base: b684a6c66fe5ce309100b36f665b0b534548d703
+Superseded unaccepted candidate: be1984743065e25c99b15fc3c82796ec46fe0d30; preserved on codex/bgow-001-82-attempt-4.
+Next attempt after the reviewed planning checkpoint: 5
+
+Exact C4 review: /home/vscode/bgow-scratch/evidence/BGOW-001.82/4/bgow-82-candidate-review-codex-a4/FINAL-REVIEW.md SHA25656171ff1f4a87cca40d96b108cc454a304b1fffa3310d526b8d76aea8b86a69e. Root read the complete report: REWORK, five blocking findings, zero non-blocking and no exact prior repeats. F1 incomplete SDK/JDK payload accepted; F2 eight added toolchains missing release licence evidence; F3 per-coordinate adoption licence/SBOM and independently derived source/circuit provenance absent; F4 stale G2 lock digest oracle; F5 producer-dependent SECURITY-EXIT bindings stale.
+
+Root exact-C gates: make verify-android-toolchain PASS SHA2563652bf0b062047fd7dfc07dfbd6562c44275e15088995eebc3b0ab7448572ec1; make verify FAIL exit2, 11failures/6errors SHA256962aff41e0d678a494bc8967e94c9b3cb1fc5576d0b7fd8511969fd06e805132, fully accounted for by F2/F4/F5. official-gates.json SHA256060c945a313b9605ec1ee531e3b4b75c8e59ca5796d9013f8b096a6439b53dab. Root's fail-fast pipeline did not reach its final diff command or later aggregate targets; reviewer diff-check PASS is separate evidence. No prior focused/gate success transfers acceptance.
+
+Bounded pre-rework triage, read completely by root: /home/vscode/bgow-scratch/evidence/BGOW-001.82/4/triage-bgow-81-revalidation-codex-a3/TRIAGE-REPORT.md SHA25637f17bbe2a5ed3e81496fb51bdb7dd7d1823f97f1431e88bbe27ee7a1cc4b758. In required order it establishes proportionality, ordinary source ownership, no canonical cause, attainable official inputs and actual defects for all five findings. Exactly two omitted ordinary release paths are needed; no controlled-change task or canonical waiver is justified. The four current refusal bindings require re-derivation after the new lock; source/circuit constants require measured derivation, not assertion. HTTP availability is not archive-digest proof. About4.1GiB free requires streaming or bounded one-at-a-time large-input staging. No generators, implementation changes or tests were run during triage.
+
+The selected-FULL16-file family stays literal byte-identical to the new assigned base; generic/foundation outputs remain a separate already-scoped family. Preserve the superseded branch and all failed/successful external packets. Work remains serial, root owns plan/claim/gates/integration and Luna coordinates the authorized worker. Codex gpt-5.6-sol/high authorization ends2026-09-23T08:00Z; then check Claude and return Opus5/high. No physical-device, human, Tier-B, qualification, certification or production claim follows from this task.
+
+Preserved planning and immutable superseded history:
+
+`````text
 Attempt: 4
 Worker branch: codex/bgow-001-82-attempt-4
 Verification commands: make verify; make verify-android-toolchain; git diff --check
@@ -209,4 +232,5 @@ Task-local blocker recorded 2026-09-21: attempt 1 stopped without a candidate or
 ````
 
 Current disposition: the former canonical-package approval blocker is resolved by the standing user permission and the canonical commit above. To Do waits on the existing dependencies, especially BGOW-001.81, after BGOW-001.144 rebind. AC9 scope-conflict remains withdrawn; no supply-chain or SDK admission proof is waived.
+`````
 <!-- SECTION:NOTES:END -->
