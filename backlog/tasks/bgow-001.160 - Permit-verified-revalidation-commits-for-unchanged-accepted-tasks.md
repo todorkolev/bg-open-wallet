@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.160
 title: Permit verified revalidation commits for unchanged accepted tasks
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - codex-root-manager
 created_date: '2026-09-22 02:55'
-updated_date: '2026-09-22 02:55'
+updated_date: '2026-09-22 10:36'
 labels:
   - implementation
   - controlled-change
@@ -58,3 +59,13 @@ Ownership: manager-only controlled change of the existing campaign runtime. This
 <!-- SECTION:PLAN:BEGIN -->
 Implement the smallest conditional extension in the existing candidate verifier and reuse the current history parser and contract representations. Keep ordinary candidate behavior unchanged. The explicit reviewed label authorizes a distinct empty commit only after the prior Done contract and unchanged obligations/scope have been checked; do not weaken the candidate-equals-base or checkpoint guards. Record the mode and historical eligibility identity in the existing result object rather than introducing another evidence store. Add causal regression cases to the existing candidate suite, preserving all old cases, and update the three skills only where the new mode changes instructions. The main manager implements this controlled-change task in an isolated worktree and a fresh reviewer evaluates the exact candidate. Execute after BGOW-001.144 restores canonical bindings and before BGOW-001.81 revalidation; no product or canonical source change belongs here.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-160-attempt-1
+Verification commands: python3 -B -m unittest discover -s automation/tests -p test_candidate.py -v; make verify-automation; git diff --check
+
+Manager-owned controlled-change execution in isolated worktree .worktrees/bgow-160-manager-a1; exact five-file scope and reviewed contract at 06734c79401aebea615e2229dd9994c7063bf8b9 remain unchanged. Dependency BGOW-001.144 is freshly accepted at 29b490327ab1dac03fe5f78cdfe06ff8eb55da37. Current verifier unconditionally rejects empty tracked diffs; existing Git history reader, Task representations and checkbox normalization will be reused. P7 reviewer F5 disposition: the admission label is exactly revalidation, matching BGOW-001.81. Prior acceptance establishes eligibility only; all current verification and exact-candidate independent review remain mandatory. No product/canonical/ledger edits in the candidate, no ordinary-scope widening, no direct Done shortcut. Review availability is pending the user's provider fallback preference after Claude's weekly limit; this does not authorize a substitute model.
+<!-- SECTION:NOTES:END -->
