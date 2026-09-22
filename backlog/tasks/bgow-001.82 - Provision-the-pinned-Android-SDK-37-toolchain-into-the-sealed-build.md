@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: In Progress
+status: To Do
 assignee:
   - gpt-5.6-sol-high
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-22 20:54'
+updated_date: '2026-09-22 23:15'
 labels:
   - implementation
 milestone: m-0
@@ -52,6 +52,9 @@ modified_files:
     packages/testkit/onboarding/reference-traces/canonical-delta-contract-vectors-v1.json
   - scripts/release/evidence.py
   - scripts/release/SECURITY-EXIT.json
+  - >-
+    integration/mobile/android-qualification/src/test/kotlin/bg/openwallet/integration/androidqualification/AndroidQualificationTest.kt
+  - integration/mobile/android-qualification/README.md
 parent_task_id: BGOW-001
 type: task
 ordinal: 82000
@@ -109,11 +112,32 @@ The generic canonical-delta contract registry and schema-negative vectors are in
 Close the independently demonstrated SDK/adoption/evidence defects together. Bind every acquired SDK/JDK archive and complete installed payload to measured exact bytes, including functional files, parsed package/licence metadata and the complete JDK. Require an explicit verified licence disposition for each locked toolchain and explicit POM/licence/SBOM/source/native/circuit relationships for every admitted Multipaz coordinate; derive source/circuit bindings from independently verified official bytes and prove causal per-row omissions fail. Reuse measured caches and bounded acquisition within available disk space.
 
 The two release-source paths scripts/release/evidence.py and scripts/release/SECURITY-EXIT.json are scoped solely for the corresponding licence/SBOM consumer and producer-dependent refusal-evidence bindings. Preserve all existing abuse-case IDs, order, criteria, test names and refusal behavior; re-derive affected negative-case identities and their dependent record binding after the final toolchain lock is frozen. Update the paired G2 verbatim digest expectation to that measured final lock without deriving the expected value from the file under test. Check the complete generated/refusal binding closure; the triage's four current affected SECURITY-EXIT rows are measured C4 orientation, not permission to ignore additional causal drift from the repaired producer. All ten AC and three DoD remain unchanged, including literal AC9 byte identity for the accepted selected-FULL family.
+
+Complete the remaining causal regression proof through the real SDK/JDK and adoption admission functions: unmutated passing controls, precise typed refusals for payload and per-coordinate/material corruption, and independently disabled-guard controls that make the corresponding exact regression fail. The current C5 guards and payload are correct; the demonstrated gaps require test repairs, not lock, pin, schema or product changes. Use small deterministic regular-file fixtures and preserve original cache bytes.
+
+The Android qualification test and module README are scoped solely for the direct consumer transition from absent to present pinned ANDROID 2.4.0. Require exactly one correct toolchain row, expect the existing artifact trigger to resolve ANDROID_TOOLCHAIN, update the resulting live unresolved count from 16 to 15, and stop the scratch helper from appending a duplicate row. Preserve all test names and unrelated counts/refusals. Keep unresolved-qualification.tsv byte-identical: its 16 conditional E2E rows remain the accepted ledger and later qualification owners retain their outcomes. Do not edit the trigger probe, Unresolved.kt, final qualification lock or any selected-FULL path. Update only the stale pre-provision README explanation. Verify both targeted regressions and the complete Android qualification module before candidate freeze.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Current plan reallocation for BGOW-001.82 (Provision the pinned Android SDK 37, emulator and FULL dependency closure into the build): add exactly the Android qualification Kotlin test and its module README to ordinary scope. All 10 AC, 3 DoD, dependencies, references, canon and product semantics remain unchanged. Fresh independent current-document/outstanding-graph review and dispatch preflight precede activation.
+Superseded attempt: 5
+Superseded assigned base: e27e113cb7adc6d53aac4dac8b7b31823a6cb520
+Superseded unaccepted candidate: 5ba21033b1bd3f5c216081a02ae64c1b22c8834e, preserved on codex/bgow-001-82-attempt-5.
+Next attempt after the reviewed planning checkpoint: 6
+
+Root read the complete exact C5 review at /home/vscode/bgow-scratch/evidence/BGOW-001.82/5/bgow-82-candidate-review-codex-a5/FINAL-REVIEW.md, SHA256 b7fe49cdfe3d12fb2f0ecbb9feee17eb92fba569e2aa804e15b40ae167e31323. REWORK: 2 blocking repeat-area findings, 0 non-blocking. Current complete SDK/JDK and per-coordinate adoption guards work; claimed causal tests remain green when those guards are disabled. These are regression-proof gaps, not current payload admission defects. Prior licence/G2/SECURITY-EXIT closure and selected-FULL byte identity passed, with no transferred acceptance.
+
+Root actual Android gate PASS, log SHA256 f8c6aea884d2f0fc3552b6eed44be682182375fba5d8585494b38729495a58fe. Root make verify FAIL after 406 build tests and the recorded E2E groups passed: androidQualificationTest failed CANON_DEFECT_ANDROID_ROW_UNEXPECTEDLY_PRESENT at line66. Log SHA256 e03784bf5983557300fa32cac032aac73d13c3ac349bd2247fd4a11b85e86257; official-gates.json SHA256 658bb7eb7ccb282f027a5c2b07c3d91e35158f108124e787cdbc6e68681bb279. The immutable reviewer snapshot preceded the aggregate failure. Root's later workload/aggregate targets and final diff command were not completed.
+
+Bounded triage read fully by root: /home/vscode/bgow-scratch/evidence/BGOW-001.82/5/triage-bgow-81-revalidation-codex-a3/TRIAGE-REPORT.md, SHA256 d50d86c507713e507090bf4f6d8b19fd6c2832904fab7b29460c07b2e47c6c44. Required order establishes proportionate causal tests, current producer ownership of exactly two stale integration consumers, no canonical cause, offline attainability and actual defects. Three coupled assumptions require correction: absence assertion, live unresolved count, duplicate scratch row; other qualification counts and the conditional ledger stay unchanged. No generator, test, implementation or source mutation ran during triage. No external blocker or controlled-change task is justified.
+
+Keep all 16 selected-FULL paths and the 16-row unresolved qualification ledger byte-identical to the assigned base. Future candidate must retain exact root checks and fresh independent review. No qualification, physical-device, human, Tier-B, certification, production or platform-assurance claim follows. Luna coordinates the same authorized sol/high worker with one existing watcher; root owns plan/claim/checks/integration. Codex authorization ends2026-09-23T08:00Z, then check Claude and return Opus5/high.
+
+Preserved planning and immutable superseded history:
+
+``````text
 Attempt: 5
 Worker branch: codex/bgow-001-82-attempt-5
 Verification commands: make verify; make verify-android-toolchain; git diff --check
@@ -256,4 +280,5 @@ Task-local blocker recorded 2026-09-21: attempt 1 stopped without a candidate or
 
 Current disposition: the former canonical-package approval blocker is resolved by the standing user permission and the canonical commit above. To Do waits on the existing dependencies, especially BGOW-001.81, after BGOW-001.144 rebind. AC9 scope-conflict remains withdrawn; no supply-chain or SDK admission proof is waived.
 `````
+``````
 <!-- SECTION:NOTES:END -->
