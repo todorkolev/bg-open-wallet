@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: To Do
+status: In Progress
 assignee:
   - gpt-5.6-sol-high
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-22 23:15'
+updated_date: '2026-09-22 23:34'
 labels:
   - implementation
 milestone: m-0
@@ -121,6 +121,28 @@ The Android qualification test and module README are scoped solely for the direc
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 6
+Worker branch: codex/bgow-001-82-attempt-6
+Verification commands: make verify; make verify-android-toolchain; git diff --check
+Continue BGOW-001.82 (Provision the pinned Android SDK 37, emulator and FULL dependency closure into the build) on the same authorized gpt-5.6-sol/high worker, no /compact for the unfinished task. Read the complete committed task and current referenced docs. Root owns plan/claim/official checks/acceptance; Luna owns worker/reviewer coordination with one existing watcher.
+
+Exact P10 8eab4bb38982f8184686b7c7431fb493f211ed7d received fresh independent whole-current-plan PASS with 0 blocking, 0 non-blocking, 0 omitted/unadjudicated findings. Root read the full report at /home/vscode/bgow-scratch/evidence/planning/20260922-p10/bgow-82-plan-review-p10-codex/REPORT.md, SHA256 3d190b31a1377b131db755f465ceeec372d6030b6c54393256a37348ab322781. Root P10 make verify-automation passed 23:21:46UTC. Reviewer could not locate that validation log; root independently completed the gate and rehashed its immutable log at /home/vscode/bgow-scratch/evidence/BGOW-001.82/5/manager/p10-validation.log, SHA256 f945b0d9b21de9b874e603ac2240ea83e3c6559e72a1e895e0481a9ffccc9f35. This is root execution evidence and is not relabelled as reviewer verification. All current semantic obligations were independently covered.
+
+Preserve C5 5ba21033b1bd3f5c216081a02ae64c1b22c8834e and apply its source patch on this new exact base without an intermediate commit. Repair the two causal regression gaps from its complete review (SHA256 b7fe49cdfe3d12fb2f0ecbb9feee17eb92fba569e2aa804e15b40ae167e31323) and the root aggregate qualification regression. Bounded triage (SHA256 d50d86c507713e507090bf4f6d8b19fd6c2832904fab7b29460c07b2e47c6c44) read by root establishes proportionality, producer ownership, no canonical cause, offline attainability and test-only defects. Reports are in /home/vscode/bgow-scratch/evidence/BGOW-001.82/5/.
+
+Current SDK/JDK and adoption guards and accepted material work. Use small regular-file fixtures to exercise real admission functions with passing controls, precise SDK/JDK and per-coordinate POM/licence/SBOM/source/native/circuit refusals. Demonstrate each exact targeted regression fails when its guard is disabled in a disposable copy. Patch unrelated prerequisites only, never the tested guard or manifest algorithm. Avoid raw KeyError, schema self-equality and whole-row omissions as substitutes for direct causal proof. Preserve original caches, all existing test names and refusal behavior. Do not rewrite current product code, lock, schema or pins merely to make these tests easier.
+
+Coordinate only the declared Kotlin qualification test and module README: require exactly one ANDROID 2.4.0 row; existing trigger resolves ANDROID_TOOLCHAIN; live unresolved count becomes 15; scratch helper must not append a duplicate row. Preserve the other independently correct counts. Keep unresolved-qualification.tsv and the 16 selected-FULL files byte-identical to the assigned base, preserving later qualification ownership. Do not edit trigger probe, Unresolved.kt or final qualification lock. Run targeted regressions and the complete Android qualification module in the sealed offline image. No qualification, human, physical-device, Tier-B, certification or production claim follows.
+
+All 10 AC, 3 DoD and 20 scope entries apply. Prove complete generated/refusal closure without an unnecessary generator run if producer inputs remain unchanged. C5 root actual Android PASS and build-foundation/E2E controls are retained navigation only; full make verify failed at qualification, and new exact-C checks/review are still required. Return one clean non-merge sole-child candidate and a full immutable packet with findings dispositions, test preservation, focused positive and causal-negative evidence, mutation diffs/inner exits/log digests, failed attempts and limitations. Root runs actual Android target, full aggregate and fresh independent review before accepting it.
+
+Worktree host /home/user/work/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3, container fa2385b377cb:/workspaces/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3. Git/build as vscode. Evidence /home/vscode/bgow-scratch/evidence/BGOW-001.82/6/<worker-id>/. Preserve earlier branches and packets; reuse pinned caches, no unrelated cleanup or credential transfer.
+
+Explicit new implementation wall deadline 2026-09-23T01:30:00Z replaces the superseded attempt's 00:30 deadline. Coordinator renews the same claim every 30 min and waits quietly through the existing watcher; finish on complete packet or concrete blocker. User authorizes sol/high through 2026-09-23T08:00Z, then check Claude and return Opus5/high.
+C5 mutable worker final archived before reuse at /home/vscode/bgow-scratch/evidence/BGOW-001.82/5/manager/attempt5-worker-final.md, SHA256 79cd43b89eee8c4f171cd49e6727b0ac3d97aac09cb4a59cd1ee0536d3436137.
+
+Preserved planning and immutable superseded history:
+
 Current plan reallocation for BGOW-001.82 (Provision the pinned Android SDK 37, emulator and FULL dependency closure into the build): add exactly the Android qualification Kotlin test and its module README to ordinary scope. All 10 AC, 3 DoD, dependencies, references, canon and product semantics remain unchanged. Fresh independent current-document/outstanding-graph review and dispatch preflight precede activation.
 Superseded attempt: 5
 Superseded assigned base: e27e113cb7adc6d53aac4dac8b7b31823a6cb520
