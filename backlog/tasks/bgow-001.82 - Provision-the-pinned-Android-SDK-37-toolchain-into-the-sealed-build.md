@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: In Progress
+status: Rework
 assignee:
   - gpt-5.6-sol-high
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-22 17:22'
+updated_date: '2026-09-22 18:48'
 labels:
   - implementation
 milestone: m-0
@@ -108,6 +108,26 @@ The generic canonical-delta contract registry and schema-negative vectors are in
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 4
+Worker branch: codex/bgow-001-82-attempt-4
+Verification commands: make verify; make verify-android-toolchain; git diff --check
+Continue BGOW-001.82 (Provision the pinned Android SDK 37, emulator and FULL dependency closure into the build) on the same gpt-5.6-sol/high worker without /compact. User authorization ends 2026-09-23T08:00Z; then check Claude and return to Opus 5 high.
+
+Root rejected candidate 90de52b4d35e38a47fd9be21a89134ee1a0618a6 before independent review because the manager's recorded run-target.sh command did not expose the Android target. Scope verification passed; the declared command exited1, unknown target. Log container /home/vscode/bgow-scratch/evidence/BGOW-001.82/3/manager/declared-android-target.log SHA2560332468374f2d3c2f77c53811a6d963ab57ab51df24e17c3ada74d7ab4179856. Root did not start full make verify, the actual Android runtime gate or a reviewer on that SHA.
+
+Bounded triage before attempt4: Android/KVM verification is still proportionate and required. The defect is manager dispatch metadata; there is no canonical, architecture, ownership or product-policy change. Existing Makefile target make verify-android-toolchain calls scripts/build/run-android-toolchain.sh. Correcting this new permitted Notes checkpoint suffices. No compatibility shim, widened ordinary-runner privilege, changed AC/scope/Plan or additional planning round is justified.
+
+P8 9eda3bfade47e1aa3fc84fc7f4589a6f103951c5 remains reviewed with zero findings; report SHA256e0ccd550eb10339d8218630a4293fd5c6b17f22d5ecf073c43734b2a67a6fc1c. All10AC/3DoD/16scope entries, current canonical references, accepted handoffs and literal AC9 are unchanged. Root owns claim, checks, review, and integration.
+
+Manager orientation to verify: apply the existing candidate's 35-file source patch to this new exact base, preserve its code/test properties and return one complete non-merge child. Do not rewrite code or add a shim to accommodate the superseded command. Repair an actual discovered defect only within scope. Preserve old branch/report/gates; no old proof transfers acceptance. Producer derives76 generic negative-vector fixture-digest changes through the shared toolchain/artifact bundle, with all167 IDs/mutations/diagnostics/refusals and91 unaffected rows preserved. Earlier two-row orientation was incomplete, not an AC change; prove this closure and actual selected-FULL literal byte identity.
+
+Same warm worktree host /home/user/work/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3, container fa2385b377cb:/workspaces/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3. Git/build as vscode in that container. New evidence /home/vscode/bgow-scratch/evidence/BGOW-001.82/4/<worker-id>/. Preserve all previous evidence. Reuse pinned archives/volumes and bounded copies; about5.3GiB free. No unrelated pruning, credential transfer, permission bypass or protected-path changes.
+
+Root runs corrected Android target first, full make verify next, and fresh independent review on frozenC. Supply all current AC/DoD focused/causal proof, preserved-test mapping and failed-attempt disclosure. No partial READY or qualification/physical-device/human/production claim. Wall deadline remains2026-09-22T22:30Z; same-claim renewal30m and quiet observation continue.
+The first generic helper invoked To Do dispatch preflight while this task was already active, yielding NO_REPOSITORY_RUNNABLE_TASKS before any mutation. That result is retained. This same-task Rework follows Execute sequencing, checked active-task dependencies/decisions and the still-current P8 dispatch acceptance; exact checkpoint validation remains mandatory.
+
+Immutable superseded active dispatch (not current activation):
+````text
 Attempt: 3
 Worker branch: codex/bgow-001-82-attempt-3
 Verification commands: make verify; scripts/build/run-target.sh verify-android-toolchain; git diff --check
@@ -122,6 +142,7 @@ AC9 remains verbatim and literal. Actual selected-FULL plan/schema/predicate/eva
 Warm worktree host /home/user/work/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3, container fa2385b377cb:/workspaces/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3. Source salvage and prior failed/passing proofs are retained under /home/vscode/bgow-scratch/evidence/BGOW-001.82/2/; new packet belongs under /home/vscode/bgow-scratch/evidence/BGOW-001.82/3/<worker-id>/. Current scratch free approximately5.3GiB; reuse existing provisioned archives/volumes and bounded copies. No unrelated pruning or credential transfer. No docs/baseline/automation/backlog/source-owner changes outside the task. Main remains at this checkpoint.
 
 Keep all previous test properties and supply focused positives/causal negatives, failed-attempt disclosure, exact pins/adoption/reproducibility evidence and allAC/DoD dispositions. Root runs official full aggregate plus separate Android target once on frozenC and obtains a fresh independent candidate review. No partial READY, invented native/physical-device/human/qualification claim or missing proof. Implementation wall deadline remains2026-09-22T22:30Z, progress check five minutes without meaningful journal activity; same manager claim renewed every30m.
+````
 
 Preserved planning and immutable superseded history:
 
