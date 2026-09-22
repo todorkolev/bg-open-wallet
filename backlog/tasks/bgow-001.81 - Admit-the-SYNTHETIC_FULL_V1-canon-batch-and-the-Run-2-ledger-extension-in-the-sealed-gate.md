@@ -7,9 +7,10 @@ status: To Do
 assignee:
   - '@bgow-worker'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-22 02:22'
+updated_date: '2026-09-22 02:55'
 labels:
   - implementation
+  - revalidation
 milestone: m-0
 dependencies:
   - BGOW-001.129
@@ -17,6 +18,7 @@ dependencies:
   - BGOW-001.02
   - BGOW-001.59
   - BGOW-001.80
+  - BGOW-001.160
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -165,7 +167,7 @@ Prove both selected profile branches, including positive E2E execution and stale
 
 Every compose.yaml already present at this task's assigned base remains byte-identical: out-of-scope presentation/control-plane integrations digest-pin these scaffolds. New foundation-root scaffolds may still be added within existing scope. All unrelated composition content and non-topology families protected by AC8 remain unchanged. AC12-AC15 stay wholly in this task. The already pinned sealed build image and accepted caches may provide a focused offline development compile loop; that output is not sealed-gate evidence and never replaces the unchanged official make verify gates.
 
-Reopened for canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096 and the required dependency order after BGOW-001.144 reacceptance. Revalidate existing FULL admission, component/native-lock bijections, lock-index formulas, trust publication and E2E preservation against the rebound producer outputs. Preserve already implemented semantics and all task boundaries. Change source only for a demonstrated in-scope current-input mismatch; no duplicate implementation, fabricated diff or new verification framework. Obtain fresh evidence for every AC and DoD. If revalidation proves no source change is needed, report that exact result before candidate creation: the current candidate validator rejects empty diffs, so no unsupported reacceptance bypass is pre-authorized.
+Reopened solely for canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096 and dependency revalidation after BGOW-001.144 reacceptance. After BGOW-001.160 implements the bounded runtime support, the explicit revalidation label requires a distinct empty candidate commit on the exact active base. Revalidate every unchanged AC and DoD for FULL admission, native-lock bijections, lock-index formulas, trust publication and E2E preservation, with new manager checks and a fresh independent exact-candidate review. Bind eligibility to this task's latest historical Done contract; its Description, AC/DoD text and 60-entry source scope stay unchanged. No source edit or fabricated product diff is authorized in revalidation mode. A demonstrated need for source repair returns to the manager for an ordinary revised plan before implementation. Follow the existing A/C/Done protocol, including monotonic attempt and integration of the distinct accepted commit; no candidate-equals-base, direct Done or historical-PASS shortcut.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -235,4 +237,6 @@ Successor constraints:
 - .115/.123 own their committed attestation profile-conditioning closure before introducing functional catalogue/generic/age seams; current scenario absence assertions remain. .121 retains onboarding matching-seam ownership.
 - Before .86 activation its own plan must absorb .144's extra IP/URI/email/wildcard SAN and non-ASCII ordering refusals. .85 still owns real CoreDNS image-byte binding. No transport-lock runtime qualification, Apple qualification or human demo was accepted here. No finding discarded.
 ````
+
+Planning-review F1 disposition: BGOW-001.160 provides the explicit historical-contract-preserving empty-commit revalidation mode before this task. All AC/DoD and source scope are unchanged; every current verification and independent review is fresh. No source mutation is allowed in this mode.
 <!-- SECTION:NOTES:END -->
