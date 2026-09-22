@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: To Do
+status: In Progress
 assignee:
-  - '@bgow-worker'
+  - gpt-5.6-sol-high
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-22 02:22'
+updated_date: '2026-09-22 14:26'
 labels:
   - implementation
 milestone: m-0
@@ -102,6 +102,27 @@ The package-name blocker is resolved by canonical maintenance 3ef9bf8510ffca34a5
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-82-attempt-2
+Verification commands: make verify; scripts/build/run-target.sh verify-android-toolchain; git diff --check
+Assigned worker: Codex gpt-5.6-sol, high effort, reusing the finished implementation session only after completed /compact. User authorization ends 2026-09-23T08:00:00Z (Wednesday 11:00 Europe/Sofia); after that boundary verify Claude availability and return to Claude Opus 5 high. No unauthorized extension or provider fallback.
+Execution environment: normal host provider authentication; source worktree /home/user/work/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3 corresponds to container fa2385b377cb:/workspaces/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3. Execute repository Git/build/test commands as vscode through the existing container. No credential transfer or permission bypass. Scratch/evidence under container /home/vscode/bgow-scratch/evidence/BGOW-001.82/2/ and disk-backed copies only; preserve unrelated data, worktrees and evidence.
+
+Planning contract: reviewed P7 06734c79401aebea615e2229dd9994c7063bf8b9, semantic report SHA256 e2c37d8d99667a1a3675ae6054cc615530551efeee75a4eb7e745cafdaed93ee; canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096 remains current. This state-only checkpoint preserves the exact reviewed Description/Plan/10 AC/3 DoD/14-path scope. All dependencies are Done; root read .58/.60/.74 and newly accepted .81 Final Summaries for handoffs. Prior .82 attempt1 had no candidate or source edits and supplies navigation only.
+
+Manager orientation to verify before reliance: current toolchain lock still has only the six existing rows and JDK25; Dockerfile uses node/go/swift/Gradle/JDK25; run-target.sh has no Android or KVM target. Kotlin2.4.0 is already in the dependency catalogue, but the admitted AGP/AndroidX/Compose/Longfellow closure and actual compiler reconciliation remain outstanding. Existing verified Maven provisioning is reusable. Actual .81 topology/35 consuming paths/six admitted roots already work; preserve them. Re-derive BouncyCastle and SVC-PID descriptive anchors; comments are not policy oracles.
+
+Remaining work is the current committed 10-AC task: exact Android37.0 platform/system image, SDK/build/platform/command tools/emulator/adb/apksigner digests, Android JDK21 separately from server25, sealed native and Maven closure and accepted DEC-030 supply-chain adoption record; least-privilege KVM-only target; hermetic library/Compose APK install-launch probes; reproducibility and generated-evidence closure. Reuse measured successful attempt1 pins/caches/probes at container /home/vscode/bgow-scratch/evidence/bgow-001.82/attempt-1/claude-opus-5/ when still valid, but execute fresh candidate proof. SDK/API37 and min29 remain fixed. Task-local package-name blocker and the positive-fixture scope defect are resolved by current canonical/plan commits.
+
+Preserve every accepted .144 selected-FULL control-plan/schema/predicate/evaluator/vector/execution-contract byte against this assigned base. AC9 is literal byte identity; no normalization, regeneration of that frozen family or weakening the gate. If a real source repair requires out-of-scope changes or would alter frozen bytes, stop with exact evidence for root re-planning before editing them. No invented pin, native adoption, toolchain qualification, device or human claim. Task changes no product surface; later Android shell owner owns human-visible validation.
+
+Prior .143 F1 descriptive source anchors and .82 attempt1 package-identity/positive-fixture findings are explicit current scope. The previous AC9 scope-conflict attribution was withdrawn; android-qualification-full-v1 is outside the frozen selected-FULL family. All .81 non-blocking observations remain bounded and recorded in its Final Summary, including test-helper hygiene and the present-anywhere literal oracle; do not broaden this task to unrelated cleanup.
+
+Supply focused passing controls plus causal negatives, captured commands/exits/log digests, preserved test-name/property mapping and any failed harness attempts. No detached unfinished proof or partial READY; root alone runs official full aggregate and separate verify-android-toolchain on the frozen complete candidate, validates scope, obtains fresh independent review and integrates. Produce exactly one non-merge commit directly on this checkpoint; main remains at the checkpoint.
+Progress-check deadline: five minutes after dispatch, based on meaningful journal progress and liveness rather than repeated questions. Implementation wall deadline: 2026-09-22T22:30:00Z; root must explicitly triage/extend on expiry. Same manager claim is renewed every30 minutes and before expiry; no new claim owner.
+
+Preserved planning and immutable superseded history:
+
 Reopened/planned after canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096, under the user's standing authorization for all needed work. Exactly six package-name corrections preserve API37/min29 and all product/trust/security semantics. Historical PASS is not transferred to a new candidate.
 Superseded task contract: d18ea06f45fd4a2239100f602946a29e07bd4d8c:backlog/tasks/bgow-001.82 - Provision-the-pinned-Android-SDK-37-toolchain-into-the-sealed-build.md
 Superseded task SHA256: 0b750b00081deed8a0fa126b472197432858dcb014dfd856e6b1b8b6682e9b12
