@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: To Do
+status: In Progress
 assignee:
   - gpt-5.6-sol-high
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-22 16:59'
+updated_date: '2026-09-22 17:22'
 labels:
   - implementation
 milestone: m-0
@@ -108,6 +108,23 @@ The generic canonical-delta contract registry and schema-negative vectors are in
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 3
+Worker branch: codex/bgow-001-82-attempt-3
+Verification commands: make verify; scripts/build/run-target.sh verify-android-toolchain; git diff --check
+Worker: continue the same unfinished Android task in bgow-81-revalidation-codex-a3, actual gpt-5.6-sol/high, preserving its implementation context and all33 saved changed/untracked source files. No new /compact during this same unfinished task. Provider authorization expires2026-09-23T08:00Z; then verify Claude availability and return to Opus5high. Normal host authentication and Docker-as-vscode execution remain required.
+
+Reviewed plan: 9eda3bfade47e1aa3fc84fc7f4589a6f103951c5. Fresh independent whole-current-document/outstanding-graph review PASS, zero blocking/nonblocking findings, by bgow-plan-review-p8-codex (actual gpt-5.6-sol/high). Full report container /home/vscode/bgow-scratch/evidence/planning/20260922-p8/bgow-plan-review-p8-codex/REPORT.md SHA256e0ccd550eb10339d8218630a4293fd5c6b17f22d5ecf073c43734b2a67a6fc1c; root read it completely. All143 current canonical files and74 transitive consumers considered; canonical commit3ef9 remains unchanged. Root make verify-automation PASS on the plan, logSHA1eeea00522f004cff182bf807bedf77aaf76785653ce0fb6dc482b038c03b20a. No review or previous test result transfers candidate acceptance.
+
+Remaining delta (manager reading; verify before reliance): resume the preserved Android/toolchain/adoption/KVM implementation, regenerate the two now-scoped generic canonical-delta registry/vector outputs and dependent foundation manifest/single run-result digest pin, complete current10AC evidence, and freeze exactly one complete sole-child commit on this checkpoint. Registry change is the toolchains schema digest; generic negative vectors change their2 fixture digests while case IDs/diagnostics/expected and actual refusals and all unaffected rows stay intact. Read current task and current referenced docs; this note is navigation, not a replacement contract.
+
+AC9 remains verbatim and literal. Actual selected-FULL plan/schema/predicate/evaluator/FULL-vector/execution family is separate from the generic canonical-delta outputs. The old broad convenience checksum list included the generic vector; derive the actual protected family from roles/dataflow and assert all its bytes against this new base. Do not turn its correction into a weaker byte check or semantic-normalization waiver. All16 scoped paths are current; any additional causal omission must be fully evidenced before an out-of-scope edit.
+
+Warm worktree host /home/user/work/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3, container fa2385b377cb:/workspaces/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3. Source salvage and prior failed/passing proofs are retained under /home/vscode/bgow-scratch/evidence/BGOW-001.82/2/; new packet belongs under /home/vscode/bgow-scratch/evidence/BGOW-001.82/3/<worker-id>/. Current scratch free approximately5.3GiB; reuse existing provisioned archives/volumes and bounded copies. No unrelated pruning or credential transfer. No docs/baseline/automation/backlog/source-owner changes outside the task. Main remains at this checkpoint.
+
+Keep all previous test properties and supply focused positives/causal negatives, failed-attempt disclosure, exact pins/adoption/reproducibility evidence and allAC/DoD dispositions. Root runs official full aggregate plus separate Android target once on frozenC and obtains a fresh independent candidate review. No partial READY, invented native/physical-device/human/qualification claim or missing proof. Implementation wall deadline remains2026-09-22T22:30Z, progress check five minutes without meaningful journal activity; same manager claim renewed every30m.
+
+Preserved planning and immutable superseded history:
+
 Current plan reallocation: add exactly the two omitted generic canonical-delta registry/vector paths; all existing AC, DoD, dependencies, references and product semantics are unchanged. Fresh independent semantic plan review and dispatch preflight are required before the next activation.
 Superseded attempt: 2
 Superseded assigned base: cba0efe62eb0f4ecf229ddb8947c694f3f819682
