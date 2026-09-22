@@ -29,7 +29,7 @@
       "const": "synthetic-full-v1"
     },
     "profile_sha256": {
-      "const": "8a1be08b65bf146849c8f200b4a0858becf5e59a8fe634fc6498d260edad872b"
+      "const": "ddea320bf8b33b9abb240578fda25095634f16fe741a4a3f87c634ca0cf4522d"
     },
     "retryable": {
       "type": "boolean"

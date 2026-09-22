@@ -137,7 +137,7 @@ OVERLAY = "SYNTHETIC_E2E_V1"
 # digest and overlay; nothing reads a profile from its own input.
 FULL_PROFILE_ID = "synthetic-full-v1"
 FULL_PROFILE_PATH = "baseline/test-profiles/synthetic-full-v1.yaml"
-FULL_PROFILE_SHA256 = "8a1be08b65bf146849c8f200b4a0858becf5e59a8fe634fc6498d260edad872b"
+FULL_PROFILE_SHA256 = "ddea320bf8b33b9abb240578fda25095634f16fe741a4a3f87c634ca0cf4522d"
 FULL_OVERLAY = "SYNTHETIC_FULL_V1"
 # The commit that last changed a canonical input: anything under docs/ or
 # baseline/, .gitmodules, or an upstream gitlink. It is NOT the attempt
@@ -155,8 +155,8 @@ FULL_OVERLAY = "SYNTHETIC_FULL_V1"
 #
 # Recompute with:
 #   git log -1 --format=%H -- docs baseline .gitmodules upstream
-SOURCE_BASE_COMMIT = "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
-CANONICAL_SNAPSHOT_SHA256 = "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef"
+SOURCE_BASE_COMMIT = "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
+CANONICAL_SNAPSHOT_SHA256 = "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229"
 # The files inside the shared component roots that another task owns are no
 # longer listed here; they are declared in ownership_specs and validated by
 # _declared_component_root_ownership, which sits with DETECTION_ROOTS because
@@ -25558,7 +25558,7 @@ def _generated_supporting_schemas() -> dict[str, dict[str, Any]]:
             "emulator_revision": version,
             "emulator_package_sha256": digest,
             "system_image_package_id": _generated_string(
-                const="system-images;android-37;google_apis;x86_64"
+                const="system-images;android-37.0;google_apis;x86_64"
             ),
             "system_image_revision": version,
             "system_image_package_sha256": digest,

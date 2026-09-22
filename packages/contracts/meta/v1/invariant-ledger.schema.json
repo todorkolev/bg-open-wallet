@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "properties": {
     "canonical_input_set_digest": {
-      "const": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef"
+      "const": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229"
     },
     "execution_overlay": {
       "const": "SYNTHETIC_E2E_V1"
@@ -403,7 +403,7 @@
       "const": "1.0.0"
     },
     "source_base_commit": {
-      "const": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+      "const": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
     },
     "source_identity_algorithm": {
       "const": "CANONICAL_CONTRACT_ROW_CONTEXT_PLUS_IMPLEMENTATION_PREDICATE_BINDING_V1"

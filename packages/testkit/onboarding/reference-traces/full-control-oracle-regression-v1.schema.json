@@ -60,7 +60,7 @@
       "uniqueItems": true
     },
     "canonical_input_set_digest": {
-      "const": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef"
+      "const": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229"
     },
     "definition_count": {
       "const": 136
@@ -122,7 +122,7 @@
       "const": "synthetic-full-v1"
     },
     "profile_sha256": {
-      "const": "8a1be08b65bf146849c8f200b4a0858becf5e59a8fe634fc6498d260edad872b"
+      "const": "ddea320bf8b33b9abb240578fda25095634f16fe741a4a3f87c634ca0cf4522d"
     },
     "rows": {
       "items": {
@@ -816,7 +816,7 @@
       }
     },
     "source_base_commit": {
-      "const": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+      "const": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
     }
   },
   "required": [

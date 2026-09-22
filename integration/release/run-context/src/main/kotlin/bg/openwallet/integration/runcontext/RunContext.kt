@@ -961,7 +961,7 @@ object OwnerLockWriter {
      * would silently accept an unaccepted canon change. It is re-derived from
      * the tracked bytes whenever canon is accepted, never widened.
      */
-    private const val BASELINE_SHA256 = "7caa8ae51fcfd3608a782658cfad9735526a40e4a65bf6e7aeba5c44e10594c8"
+    private const val BASELINE_SHA256 = "bed14270f5423c62769d8dcb5d3e3bec210c4f6a45573a99dd4a594d74d88e2b"
 }
 
 class QualifiedOwnerLock internal constructor(

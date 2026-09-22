@@ -7,7 +7,7 @@
       "const": "APPROVED_PROJECT_IDENTITY_COMPATIBILITY_HELPER"
     },
     "canonical_input_set_digest": {
-      "const": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef"
+      "const": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229"
     },
     "compatibility_class": {
       "const": "IDENTICAL"
@@ -46,7 +46,7 @@
       "const": "MIGRATE"
     },
     "operations_contract_sha256": {
-      "const": "0d14cf7c674fe2449b0d6d006814dd3bb0e8dd3278b224f87b9e555c661f9957"
+      "const": "2b853bf58f25c03061085f66c60d84f3750e7819fdd35595b4f154d6a678dfe4"
     },
     "preserved_semantics": {
       "const": [
@@ -66,13 +66,13 @@
       "const": "1.0.0"
     },
     "source_manifest_sha256": {
-      "const": "88d7d50c22c713fc4bc576c48949daf53e4b6a6361a4f43a8f2a7f2085fef648"
+      "const": "15ada82fd5b1c39694082597e685fa5ec8a33afe2474da625f1813a3305f7c67"
     },
     "source_version": {
       "const": "1.0.0"
     },
     "target_manifest_sha256": {
-      "const": "88d7d50c22c713fc4bc576c48949daf53e4b6a6361a4f43a8f2a7f2085fef648"
+      "const": "15ada82fd5b1c39694082597e685fa5ec8a33afe2474da625f1813a3305f7c67"
     },
     "target_version": {
       "const": "1.0.0"

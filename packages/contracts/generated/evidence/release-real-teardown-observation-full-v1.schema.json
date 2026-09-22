@@ -97,14 +97,14 @@
     "outcome"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
+  "x-bgow-canonical-input-set-sha256": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229",
   "x-bgow-maximum-bytes": 33554432,
-  "x-bgow-profile-sha256": "8a1be08b65bf146849c8f200b4a0858becf5e59a8fe634fc6498d260edad872b",
+  "x-bgow-profile-sha256": "ddea320bf8b33b9abb240578fda25095634f16fe741a4a3f87c634ca0cf4522d",
   "x-bgow-semantic-rules": [
     "PARENT_BINDS_EXACTLY_THE_FOUR_EXTERNAL_TERMINAL_OBJECT_DIGESTS_WITH_NO_URI_OR_INLINE_OBJECT",
     "ALL_RUN_SOURCE_CONTEXT_RELEASE_INDEX_AND_FINAL_TRUST_BINDINGS_MATCH_ACCEPTED_BYTES",
     "NO_RUNTIME_SIGNATURE_OR_POST_TEARDOWN_TRUSTED_TIME_REFRESH",
     "NO_EXTERNAL_HANDOFF_STORE_AND_NO_PHYSICAL_IPA_MEMBER_EXISTS_IN_THIS_SELECTION"
   ],
-  "x-bgow-source-base-commit": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+  "x-bgow-source-base-commit": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
 }

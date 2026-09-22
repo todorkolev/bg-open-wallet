@@ -161,7 +161,7 @@
     "outcome"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
+  "x-bgow-canonical-input-set-sha256": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229",
   "x-bgow-maximum-bytes": 4194304,
   "x-bgow-profile-sha256": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
   "x-bgow-semantic-rules": [
@@ -171,5 +171,5 @@
     "PURGE_DIGEST_BINDS_THE_COMPLETE_OFFLINE_VERIFIED_CONTROLLER_EXPORT",
     "NO_DYNAMIC_UPSTREAM_OR_STATE_MUTATION"
   ],
-  "x-bgow-source-base-commit": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+  "x-bgow-source-base-commit": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
 }

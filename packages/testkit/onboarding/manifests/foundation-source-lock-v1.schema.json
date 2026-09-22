@@ -10,7 +10,7 @@
       "const": 261
     },
     "canonical_input_set_digest": {
-      "const": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef"
+      "const": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229"
     },
     "canonical_input_set_version": {
       "const": "bgow-canonical-input-set-v1"
@@ -34,13 +34,13 @@
       "const": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0"
     },
     "source_base_commit": {
-      "const": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+      "const": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
     },
     "versions_lock_path": {
       "const": "baseline/versions.lock"
     },
     "versions_lock_sha256": {
-      "const": "7caa8ae51fcfd3608a782658cfad9735526a40e4a65bf6e7aeba5c44e10594c8"
+      "const": "bed14270f5423c62769d8dcb5d3e3bec210c4f6a45573a99dd4a594d74d88e2b"
     }
   },
   "required": [

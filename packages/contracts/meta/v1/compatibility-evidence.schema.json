@@ -96,7 +96,7 @@
       "const": "1.0.0"
     },
     "source_base_commit": {
-      "const": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+      "const": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
     },
     "state_schema_sha256": {
       "pattern": "^[0-9a-f]{64}$",

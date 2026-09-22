@@ -287,7 +287,7 @@ class FoundationTests(unittest.TestCase):
     def test_canonical_snapshot_is_exact(self) -> None:
         descriptor, digest = foundation._canonical_snapshot(REPO)
         self.assertEqual(261, len(descriptor["records"]))
-        self.assertEqual("1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef", digest)
+        self.assertEqual("0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229", digest)
         self.assertEqual(115, sum(row["kind"] == "upstream_gitlink" for row in descriptor["records"]))
         self.assertEqual(143, sum(row["kind"] == "canonical_blob" for row in descriptor["records"]))
         # The accepted FULL canon is IN the source base, not merely referenced

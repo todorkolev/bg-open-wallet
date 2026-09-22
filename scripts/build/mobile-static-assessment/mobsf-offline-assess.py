@@ -31,7 +31,7 @@ OVERLAY = "SYNTHETIC_E2E_V1"
 # The image carries no copy of that file, so this stays a frozen binding: it is
 # re-derived whenever the tracked canon bytes change, never widened.
 ACCEPTED_BASELINE_VERSIONS_LOCK_SHA256 = (
-    "7caa8ae51fcfd3608a782658cfad9735526a40e4a65bf6e7aeba5c44e10594c8"
+    "bed14270f5423c62769d8dcb5d3e3bec210c4f6a45573a99dd4a594d74d88e2b"
 )
 WORK_ROOT = Path("/work/bgow-mobsf")
 MOBSF_ROOT = Path("/home/mobsf/Mobile-Security-Framework-MobSF")

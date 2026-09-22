@@ -187,8 +187,8 @@
     "implementation_locks"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef",
-  "x-bgow-full-profile-sha256": "8a1be08b65bf146849c8f200b4a0858becf5e59a8fe634fc6498d260edad872b",
+  "x-bgow-canonical-input-set-sha256": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229",
+  "x-bgow-full-profile-sha256": "ddea320bf8b33b9abb240578fda25095634f16fe741a4a3f87c634ca0cf4522d",
   "x-bgow-profile-sha256": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
   "x-bgow-semantic-rules": [
     "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
@@ -199,5 +199,5 @@
     "PROFILE_AND_OVERLAY_ARE_PAIRED_BY_THE_BUILD_AND_DEPLOYMENT_SELECTION_AND_A_MIXED_PAIR_IS_REFUSED",
     "PROFILE_SELECTION_IS_NOT_READ_FROM_THE_MANIFEST_AND_HAS_NO_RUNTIME_FALLBACK"
   ],
-  "x-bgow-source-base-commit": "35389c370e80fbff6039bb81f89ecd4d3b8ea74d"
+  "x-bgow-source-base-commit": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
 }

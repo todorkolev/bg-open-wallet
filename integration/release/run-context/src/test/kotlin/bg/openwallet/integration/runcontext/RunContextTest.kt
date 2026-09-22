@@ -1348,7 +1348,7 @@ private fun testAtomicActivationWritesContext() {
 }
 
 private fun testOracleReadsCanonAndObligations() {
-    checkThat(Digests.sha256(Files.readAllBytes(root.resolve("baseline/versions.lock"))) == "7caa8ae51fcfd3608a782658cfad9735526a40e4a65bf6e7aeba5c44e10594c8", "baseline oracle")
+    checkThat(Digests.sha256(Files.readAllBytes(root.resolve("baseline/versions.lock"))) == "bed14270f5423c62769d8dcb5d3e3bec210c4f6a45573a99dd4a594d74d88e2b", "baseline oracle")
     val canonClosureDigest = MessageDigest.getInstance("SHA-256").digest(closureBytes()).joinToString("") { "%02x".format(it) }
     checkThat(ControllerClosure.ACCEPTED_SHA256 == canonClosureDigest, "implementation closure pin equals independently recomputed canon digest")
     val obligationPath = root.resolve("integration/release/run-context/release-run-context-obligations.tsv")
