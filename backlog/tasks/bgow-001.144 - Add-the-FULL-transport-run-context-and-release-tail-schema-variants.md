@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: To Do
+status: In Progress
 assignee:
-  - '@claude-opus5-high'
+  - claude-opus-5-high
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-22 02:55'
+updated_date: '2026-09-22 03:14'
 labels:
   - implementation
 milestone: m-0
@@ -218,6 +218,24 @@ The three added paths close the release run-context baseline constant and its te
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 8
+Worker branch: codex/bgow-001-144-attempt-8
+Verification commands: make verify; git diff --check; foundation generator drift and reproducibility checks; existing targeted schema, FULL/E2E control, adapter, run-context, mobile-assessment and digest-consumer checks in the sealed build environment
+
+Execute exactly the committed BGOW-001.144 contract at this active checkpoint. P7 06734c79401aebea615e2229dd9994c7063bf8b9 has current semantic planning PASS in /home/user/bgow-scratch/evidence/canonical-correction/20260922/review/P7-FOLLOWUP-REVIEW-20260922.md SHA256 e2c37d8d99667a1a3675ae6054cc615530551efeee75a4eb7e745cafdaed93ee, following the full current-document P6 review. P7 validate and verify-automation passed. Last canonical commit is K 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096; API37/min29 and all product/trust/security semantics remain unchanged.
+
+This is a fresh ordinary implementation of the bounded canonical identity/digest rebind over the current accepted source, not a replay of the old .144 tree. Preserve all intervening accepted work, including .81 FULL admission, .158 fixture ownership and .159 local-history fixes. All 77 declared scope entries remain the only writable source paths. Rebind generator inputs and every producer/consumer closure, including the corrected android-37.0 constant and its generated outputs, before freezing one sole-parent candidate. Do not edit canonical docs, baseline, automation, agent files, Backlog, upstream or .gitmodules. No .160 implementation belongs here.
+
+Use the manifest /tmp/bgow-82-canonical-packet-20260922/affected-manifest-d18ea06.txt SHA256 60053f2c61e992d238cf738f1afaa0e6918dd95fb0c5fa7cf53e420a1593e427 as a search input; actual current producer outputs, the exhaustive consumer sweep and scope checks establish the changed/unchanged closure. No 48-path estimate is credited as proof. Every generated file comes from its producer; authored sites change only their required bindings. Preserve semantic FULL/E2E control content and all existing test names. AC15 retains the historical 35389c37 line-anchor obligation; K shifted no lines. AC12 is the closed schema/cross-task invariant; .82 owns later materialized SDK and verifier-tool pins, which must not be invented.
+
+Normal host Claude authentication and the trusted project launch; all Git/build/image/scratch operations go through docker exec -u vscode in fa2385b377cb. Reuse the isolated physical worktree at /workspaces/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3; it currently contains clean accepted .159 candidate f379326cd0570d3ff2860b7190d13f632ad2622f. Verify it, then create the new branch from this actual active checkpoint; preserve the old branch. Do not mistake the old worktree HEAD for the assigned base. Worktrees are not prunable from the host Git view.
+
+Keep evidence outside the repository under /home/vscode/bgow-scratch/evidence/BGOW-001.144/8/ and large scratch under /home/vscode/bgow-scratch. Do not put bulk builds in RAM/tmp or delete other agents' data. Existing pinned offline toolchain/image is the bootstrap, not an immutable claim about the rederived image. Report the exact resulting sealed image tag and ID, its real selection path and reproducibility/binding evidence so the root gate records the actual execution environment. Root owns the final full make verify once the candidate is frozen; do not duplicate that gate. Run the focused proof needed for all retained AC and this rebind, with full immutable command/exit/log-SHA evidence and honest limitations.
+
+P7 nonblocking F5 disposition for successor BGOW-001.160: the exact reserved label literal is revalidation, as already committed on .81; its implementation and fresh review must confirm that literal. No plan or label edit is needed here. The task's earlier acceptance and notes below remain immutable superseded evidence only.
+
+Preserved reviewed planning and superseded history:
+
 Reopened/planned after canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096, under the user's standing authorization for all needed work. Exactly six package-name corrections preserve API37/min29 and all product/trust/security semantics. Historical PASS is not transferred to a new candidate.
 Superseded task contract: d18ea06f45fd4a2239100f602946a29e07bd4d8c:backlog/tasks/bgow-001.144 - Add-the-FULL-transport-run-context-and-release-tail-schema-variants.md
 Superseded task SHA256: 66452d84177cc6a79aca0e2ec1e11e97e6f13598f5fc077618cdd62163c9fe3a
