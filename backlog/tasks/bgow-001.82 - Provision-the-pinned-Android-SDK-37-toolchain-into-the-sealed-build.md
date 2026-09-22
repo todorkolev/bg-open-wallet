@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: Blocked
+status: To Do
 assignee:
   - '@bgow-worker'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-21 09:35'
+updated_date: '2026-09-22 02:22'
 labels:
   - implementation
 milestone: m-0
@@ -42,6 +42,10 @@ modified_files:
   - packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json
   - packages/testkit/onboarding/oracle/result/run-result.mjs
   - integration/release/release-candidate/test_release_candidate.py
+  - >-
+    packages/testkit/onboarding/reference-traces/canonical-delta-positive-fixtures-v1.json
+  - >-
+    packages/testkit/onboarding/reference-traces/canonical-delta-positive-fixtures-v1.schema.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 82000
@@ -64,7 +68,7 @@ journey_ids: J-01; J-10
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The toolchains lock, its closed schema, the lock verifier, the licence verifier and the evidence generator grow together to carry the Android SDK platform 37, build-tools, platform-tools, command-line tools, emulator and system-images;android-37;google_apis;x86_64 rows by exact version and digest; every site that froze the six-tool closure is extended in the same candidate and none is left contradicting another. The same candidate adds the ANDROID toolchain row at version 2.4.0 and a Temurin JDK 21 distribution row by exact digest for the Android qualification binding (Kotlin 2.4.0, AGP 9.2.1, Gradle 9.5.0, Temurin JDK 21 and JVM target 17), plus exact platform-tools adb and build-tools apksigner binary digests. The Kotlin/JDK/AGP reconciliation keeps JDK 21 for Android and the existing JDK 25 row for server builds rather than collapsing them.
+- [ ] #1 The toolchains lock, its closed schema, the lock verifier, the licence verifier and the evidence generator grow together to carry the Android SDK platform 37, build-tools, platform-tools, command-line tools, emulator and system-images;android-37.0;google_apis;x86_64 rows by exact version and digest; every site that froze the six-tool closure is extended in the same candidate and none is left contradicting another. The same candidate adds the ANDROID toolchain row at version 2.4.0 and a Temurin JDK 21 distribution row by exact digest for the Android qualification binding (Kotlin 2.4.0, AGP 9.2.1, Gradle 9.5.0, Temurin JDK 21 and JVM target 17), plus exact platform-tools adb and build-tools apksigner binary digests. The Kotlin/JDK/AGP reconciliation keeps JDK 21 for Android and the existing JDK 25 row for server builds rather than collapsing them.
 - [ ] #2 gradle/verification-metadata.xml, gradle/libs.versions.toml and the provisioning manifest carry every AGP 9.2.1, Kotlin 2.4.0, AndroidX, Compose and multipaz-longfellow 0.100.0 coordinate the FULL modules need, mirrored into the offline dependency volume; a coordinate missing from the closure fails the build instead of reaching the network, and that failure is demonstrated
 - [ ] #3 Before the multipaz-longfellow, Longfellow, circuits-v7 and libzk coordinates enter the verified closure, the supply-chain half of the scoped DEC-030 adoption exception is closed for them as required by the accepted scoped DEC-030 exception and the canonical adoption map in docs/upstream/README.md: the immutable upstream commit, the exact native payload and circuit artefact digests, the transitive licence and SBOM closure and the compatibility evidence are recorded as an accepted adoption record. A coordinate whose commit, payload digest, licence row or SBOM row is missing or unresolved fails the build rather than being admitted as a pin, and that refusal is demonstrated; the security and maintenance review and the negative-suite admission are closed by the Tier B contract producer before the first dependent product build
 - [ ] #4 A gate target passes /dev/kvm through to the workload, boots the pinned system image headless to a ready state with adb reachable, and refuses with a typed reason instead of falling back to software emulation when KVM is absent; the KVM device is wired only into that target and does not widen the read-only, capability-dropped posture of the ordinary verify target
@@ -91,11 +95,24 @@ Follow the Swift and PostgreSQL provisioning precedent: pin every SDK, emulator 
 Before freezing the candidate, compare every BGOW-001.144 selected-FULL control-plan and execution-contract byte with the assigned base and fail on drift. Keep task-owned implementation results outside the frozen plan and preserve their exact plan binding.
 
 When this task changes generated-schema counts, update the release-candidate count expectations in the same candidate, and update scripts/contracts/test_foundation.py's exact-byte-closure-fault membership expectations; keep each expectation independently derived and preserve every existing test name and refusal case.
+
+The package-name blocker is resolved by canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096 and the preceding BGOW-001.144 rebind, with BGOW-001.81 reaccepted before dispatch through the existing dependency graph. SDK/API37 and min API29 assertions remain unchanged; use the exact canonical platform/system-image package paths containing android-37.0. Reuse retained successful SDK/KVM/Compose investigation as navigation and already provisioned artifacts when measured inputs match, without transferring old candidate PASS. The two added positive-fixture paths permit only necessary generated Android-toolchain/schema digest closure. AC9 stays verbatim: the selected FULL control family is byte-identical to this task's newly assigned base. No regeneration of that frozen family or weakening of its gate is authorized.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Reopened/planned after canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096, under the user's standing authorization for all needed work. Exactly six package-name corrections preserve API37/min29 and all product/trust/security semantics. Historical PASS is not transferred to a new candidate.
+Superseded task contract: d18ea06f45fd4a2239100f602946a29e07bd4d8c:backlog/tasks/bgow-001.82 - Provision-the-pinned-Android-SDK-37-toolchain-into-the-sealed-build.md
+Superseded task SHA256: 0b750b00081deed8a0fa126b472197432858dcb014dfd856e6b1b8b6682e9b12
+Superseded task archive: /home/vscode/bgow-scratch/evidence/canonical-correction/20260922/plan/BGOW-001.82.superseded-d18ea06.md
+Superseded canonical input-set digest: 1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef
+Superseded attempt: 1
+Next attempt after reviewed planning checkpoint: 2
+
+Immutable superseded evidence; not current completion:
+````text
+Previous notes:
 P14 carries P13 N2/P12 N-B and accepted .143 F1 into this declared owner: the adoption AC now cites accepted canonical sources rather than importing a draft, and the two descriptive Gradle source anchors receive an explicit closure criterion. No draft-only obligation, new native adoption or .129 scope is introduced.
 
 Attempt: 1
@@ -108,4 +125,7 @@ Environment: real host /dev/kvm is readable and writable with AMD svm (ordinary 
 Worker supplies focused regressions and causal control/mutation proof with captured exit codes. Root runs official gates once on the frozen complete candidate, including the separately scoped verify-android-toolchain target; ordinary verify must retain its current device-free, read-only, capability-dropped posture. Candidate is exactly one commit whose parent is this checkpoint. No partial READY, detached unfinished proof, new canonical pin, changed frozen plan or permission bypass. Implementation deadline: 2026-09-21T15:00:00Z.
 
 Task-local blocker recorded 2026-09-21: attempt 1 stopped without a candidate or repository edits. Canonical platform/image package IDs android-37 are absent from the verified live Google indexes; published android-37.0 packages were downloaded, pinned, and successfully exercised under KVM. Six canonical literal corrections require owner authorization; a concrete proposal is pending at host /home/user/bgow-scratch/evidence/bgow-001.82/attempt-1/decision/canonical-six-site-patch.proposal.md (SHA-256 338246b17ec505a218a2480202f2d6d39ad7abcaea4e73119fdcf8160b48ae01). API 37 requirements remain unchanged. Verified pins/spikes are retained at container /home/vscode/bgow-scratch/evidence/bgow-001.82/attempt-1/claude-opus-5/. The original SCOPE-CONFLICT attribution to AC9 was withdrawn: android-qualification-full-v1 is outside the frozen selected-FULL control family. Independent scope defect: the toolchain schema change requires canonical-delta-positive-fixtures-v1.json and .schema.json; those paths must be added through a new reviewed To Do plan before attempt 2. Preserve accepted historical .144 AC/evidence; no retrospective acceptance rewrite. No Q-ID is invented; Blocking decisions remains none. Continue independent runnable tasks while this task is Blocked.
+````
+
+Current disposition: the former canonical-package approval blocker is resolved by the standing user permission and the canonical commit above. To Do waits on the existing dependencies, especially BGOW-001.81, after BGOW-001.144 rebind. AC9 scope-conflict remains withdrawn; no supply-chain or SDK admission proof is waived.
 <!-- SECTION:NOTES:END -->
