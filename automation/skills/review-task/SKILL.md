@@ -9,6 +9,13 @@ description: Independently review one exact BGOW candidate against its committed
    `automation/roles/security-reviewer.md`.
 2. Verify the exact task, attempt, base and candidate SHAs, ancestry and allowed
    paths. Review the actual diff, not the worker narrative.
+   For the exact `revalidation` label, verify ordinary-task eligibility against
+   that same task's most recent historical Done record: unchanged Description,
+   AC/DoD apart from checkboxes, and source scope; inspect the reported prior
+   candidate/checkpoint. Require a distinct single empty commit directly on A,
+   never C == A, and no tracked source changes. Historical acceptance is only
+   eligibility. Independently assess all current obligations and applicable
+   checks on C; the normal fresh review and manager integration/Done gates apply.
 3. Read the task's referenced `docs/` and `baseline/` at the committed base.
    Reject stale or contradictory input rather than silently choosing a policy.
 4. Re-run applicable commands in a clean context. Inspect acceptance criteria,

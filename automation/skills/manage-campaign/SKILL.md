@@ -210,6 +210,16 @@ approval. Never delegate campaign ownership or create a supervisor service.
    either mode `C` must be exactly one non-merge commit whose parent is `A`.
    Keep the campaign branch and `HEAD`
    exactly at `A`; do not mutate Backlog.md while implementation or review runs.
+   An ordinary task with the exact reviewed label `revalidation` may use a
+   distinct empty commit (`git commit --allow-empty`). Its most recent historical
+   Done state for that same task supplies eligibility and candidate/checkpoint
+   traceability only: Description, AC/DoD text and declared source scope must
+   match, ignoring checkbox state. The reviewed Plan and dependencies may change
+   for the revalidation. Revalidate every current obligation; do not fabricate
+   a source edit or reuse historical acceptance. If source repair is needed,
+   return to ordinary planning without this label. Campaign and controlled-change
+   tasks cannot use this mode. The exact A/C ancestry, fresh checks and review,
+   fast-forward and normal task-only Done checkpoint remain mandatory.
    A controlled candidate may never change `backlog/tasks/` or
    `backlog/milestones/`. No candidate mode may change `.gitmodules` or anything
    below `upstream/`.

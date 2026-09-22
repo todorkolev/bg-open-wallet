@@ -23,6 +23,14 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
 5. Inspect affected code and tests. Implement the smallest complete result
    within `modified_files`, including required positive, negative and failure
    behavior.
+   For an ordinary task explicitly labelled `revalidation`, instead preserve
+   every tracked byte and verify the same task's most recent historical Done
+   Description, AC/DoD (ignoring checkbox marks) and source scope against the
+   assignment. Its prior candidate/checkpoint identify eligibility, not a current
+   pass. Execute the current verification and return a distinct single empty
+   commit on A using `git commit --allow-empty`. If any source repair or changed
+   obligation is needed, return it to the manager for ordinary replanning;
+   do not produce a nonempty revalidation candidate or reuse A as C.
 6. Prove every regression this candidate adds or changes can fail. Copy the tree
    outside the repository, break the exact property the test names, run that
    single test and record the failure, always after an unmutated control that

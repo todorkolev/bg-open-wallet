@@ -219,6 +219,141 @@ class CandidateVerificationTests(unittest.TestCase):
         self.active_base = checkpoint
         return task_id, checkpoint
 
+    def prepare_revalidation(
+        self, *, accepted: bool = True,
+        change: tuple[str, str] | None = None,
+        scopes: tuple[str, ...] = ("packages/example",),
+        controlled: bool = False,
+    ) -> tuple[str | None, str | None]:
+        prior_candidate = prior_done = None
+        if accepted:
+            prior_candidate = self.candidate("packages/example/accepted.txt")
+            git(self.repo, "merge", "--ff-only", prior_candidate)
+            write_task(
+                self.repo, "BGOW-001.01", status="Done", checked=True,
+                plan="Implement and test.", notes=active_notes(),
+                summary=done_summary(prior_candidate, assigned_base=self.base),
+            )
+            prior_done = commit_all(self.repo, "chore: accept original task")
+        else:
+            git(self.repo, "reset", "--hard", self.plan_base)
+        for status in ("To Do", "In Progress"):
+            path = write_task(
+                self.repo, "BGOW-001.01", status=status,
+                controlled_change=controlled, modified_files=scopes,
+                plan="Revalidate all criteria after the changed dependency.",
+                notes=active_notes(attempt=2 if accepted else 1)
+                if status == "In Progress" else "",
+            )
+            text = path.read_text()
+            text = text.replace(
+                "labels: [", "labels: [revalidation" + (", " if controlled else ""),
+                1,
+            )
+            if change:
+                self.assertIn(change[0], text)
+                text = text.replace(*change)
+            path.write_text(text)
+            self.base = commit_all(self.repo, f"chore: revalidation {status}")
+        self.active_base = self.base
+        return prior_done, prior_candidate
+
+    def empty_candidate(self) -> str:
+        git(self.repo, "commit", "--allow-empty", "-m", "chore: revalidate exact task")
+        candidate = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "reset", "--hard", self.active_base)
+        return candidate
+
+    def test_revalidation_accepts_empty_commit_and_normal_done_replay(self) -> None:
+        prior_done, prior_candidate = self.prepare_revalidation()
+        candidate = self.empty_candidate()
+        report = verify(self.repo, "BGOW-001.01", self.base, candidate)
+        self.assertNotEqual(candidate, self.base)
+        self.assertEqual(report["changed_paths"], [])
+        self.assertEqual(report["execution_mode"], "worker-revalidation")
+        self.assertEqual(report["revalidation"], {
+            "prior_done_checkpoint": prior_done, "prior_candidate": prior_candidate,
+        })
+        git(self.repo, "merge", "--ff-only", candidate)
+        path = write_task(
+            self.repo, "BGOW-001.01", status="Done", checked=True,
+            plan="Revalidate all criteria after the changed dependency.",
+            notes=active_notes(attempt=2),
+            summary=done_summary(candidate, assigned_base=self.base, attempt=2),
+        )
+        path.write_text(path.read_text().replace("labels: []", "labels: [revalidation]"))
+        done = commit_all(self.repo, "chore: accept revalidated task")
+        self.assertEqual(validate_done_history(self.repo, load_backlog(self.repo), done), [])
+        # A later revalidation must name the latest acceptance, not the original one.
+        for status in ("To Do", "In Progress"):
+            path = write_task(
+                self.repo, "BGOW-001.01", status=status,
+                plan="Revalidate again.",
+                notes=active_notes(attempt=3) if status == "In Progress" else "",
+            )
+            path.write_text(path.read_text().replace("labels: []", "labels: [revalidation]"))
+            self.base = commit_all(self.repo, f"chore: next revalidation {status}")
+        self.active_base = self.base
+        next_candidate = self.empty_candidate()
+        next_report = verify(self.repo, "BGOW-001.01", self.base, next_candidate)
+        self.assertEqual(next_report["revalidation"], {
+            "prior_done_checkpoint": done, "prior_candidate": candidate,
+        })
+
+    def test_revalidation_requires_prior_done_for_same_task(self) -> None:
+        self.prepare_revalidation(accepted=False)
+        candidate = self.empty_candidate()
+        with self.assertRaisesRegex(BacklogError, "requires a prior Done state"):
+            verify(self.repo, "BGOW-001.01", self.base, candidate)
+
+    def test_revalidation_rejects_changed_historical_description(self) -> None:
+        self.prepare_revalidation(change=("Implement WAL-001", "Replace WAL-001"))
+        candidate = self.empty_candidate()
+        with self.assertRaisesRegex(BacklogError, "changes historical description"):
+            verify(self.repo, "BGOW-001.01", self.base, candidate)
+
+    def test_revalidation_rejects_changed_historical_acceptance(self) -> None:
+        self.prepare_revalidation(change=("Observable result", "Different result"))
+        candidate = self.empty_candidate()
+        with self.assertRaisesRegex(BacklogError, "changes historical acceptance criteria"):
+            verify(self.repo, "BGOW-001.01", self.base, candidate)
+
+    def test_revalidation_rejects_changed_historical_definition_of_done(self) -> None:
+        self.prepare_revalidation(change=(
+            "Tests and independent review pass", "Only tests pass",
+        ))
+        candidate = self.empty_candidate()
+        with self.assertRaisesRegex(BacklogError, "changes historical definition of done"):
+            verify(self.repo, "BGOW-001.01", self.base, candidate)
+
+    def test_revalidation_rejects_changed_historical_scope(self) -> None:
+        self.prepare_revalidation(scopes=("services/example",))
+        candidate = self.empty_candidate()
+        with self.assertRaisesRegex(BacklogError, "changes historical source scope"):
+            verify(self.repo, "BGOW-001.01", self.base, candidate)
+
+    def test_ordinary_task_still_rejects_empty_commit(self) -> None:
+        candidate = self.empty_candidate()
+        with self.assertRaisesRegex(BacklogError, "candidate has no changes"):
+            verify(self.repo, "BGOW-001.01", self.base, candidate)
+
+    def test_revalidation_rejects_nonempty_candidate(self) -> None:
+        self.prepare_revalidation()
+        candidate = self.candidate("packages/example/new.txt")
+        with self.assertRaisesRegex(BacklogError, "must have an empty tracked diff"):
+            verify(self.repo, "BGOW-001.01", self.base, candidate)
+
+    def test_revalidation_still_rejects_candidate_equal_to_base(self) -> None:
+        self.prepare_revalidation()
+        with self.assertRaisesRegex(BacklogError, "candidate has no changes"):
+            verify(self.repo, "BGOW-001.01", self.base, self.base)
+
+    def test_revalidation_rejects_controlled_change_mode(self) -> None:
+        self.prepare_revalidation(scopes=("automation/internal.py",), controlled=True)
+        candidate = self.empty_candidate()
+        with self.assertRaisesRegex(BacklogError, "revalidation requires an ordinary task"):
+            verify(self.repo, "BGOW-001.01", self.base, candidate)
+
     def test_accepts_descendant_inside_committed_scope(self) -> None:
         candidate = self.candidate("packages/example/new.txt")
         report = verify(self.repo, "BGOW-001.01", self.base, candidate)

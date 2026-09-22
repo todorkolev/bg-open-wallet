@@ -11,6 +11,8 @@ from pathlib import Path
 from backlog_state import (
     ACTIVE_PATTERNS,
     EVIDENCE_GATE_RE,
+    EVIDENCE_PATTERNS,
+    _without_checkbox_marks,
     FINAL_REVIEW_ARTIFACT_PATHS,
     IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
     RELEASE_GATE_RE,
@@ -178,6 +180,41 @@ def _previous_attempt(repo: Path, parent: str, task_id: str, task_path: str) -> 
     return None
 
 
+
+def _revalidation_origin(repo: Path, base: str, task: Task) -> dict[str, str]:
+    """Historical acceptance permits rechecking the same ordinary contract only."""
+
+    if task.is_campaign or task.is_controlled_change:
+        raise BacklogError("revalidation requires an ordinary task")
+    commits = _git(
+        repo, "rev-list", "--full-history", "--topo-order", base,
+        "--", f":(top,literal){task.path}",
+    ).decode("ascii").split()
+    for commit in commits:
+        with at_ref(commit):
+            prior = load_task_snapshot(repo, task.path, ref=commit)
+        if prior.id != task.id or prior.status != "Done":
+            continue
+        if prior.is_campaign or prior.is_controlled_change:
+            raise BacklogError("revalidation requires a previously accepted ordinary task")
+        for name in ("description", "acceptance criteria", "definition of done"):
+            before = prior.sections.get(name, "").strip()
+            after = task.sections.get(name, "").strip()
+            if name != "description":
+                before = _without_checkbox_marks(before)
+                after = _without_checkbox_marks(after)
+            if before != after:
+                raise BacklogError(f"revalidation changes historical {name}")
+        if prior.modified_files != task.modified_files:
+            raise BacklogError("revalidation changes historical source scope")
+        # load_task_snapshot validates the unique, complete Done evidence fields.
+        candidate = EVIDENCE_PATTERNS["candidate"].search(
+            prior.section("Final Summary")
+        ).group(1)
+        return {"prior_done_checkpoint": commit, "prior_candidate": candidate}
+    raise BacklogError("revalidation requires a prior Done state for the same task")
+
+
 def validate_active_checkpoint(
     repo: Path | str,
     checkpoint: str,
@@ -316,10 +353,15 @@ def verify(
     if not task.modified_files:
         raise BacklogError(f"task {task_id} has no modified_files scope")
     paths = _changed_paths(root, base, candidate)
-    if not paths:
+    revalidation = None
+    if "revalidation" in task.labels:
+        revalidation = _revalidation_origin(root, base, task)
+        if paths:
+            raise BacklogError("revalidation candidate must have an empty tracked diff")
+    elif not paths:
         raise BacklogError("candidate has no changes")
     _validate_post_rc_candidate_paths(task, paths)
-    unsafe_modes = _unsafe_candidate_modes(root, base, candidate, paths)
+    unsafe_modes = _unsafe_candidate_modes(root, base, candidate, paths) if paths else []
     if unsafe_modes:
         rendered = ", ".join(f"{path} ({mode})" for path, mode in unsafe_modes)
         raise BacklogError(
@@ -358,7 +400,11 @@ def verify(
         "attempt": attempt,
         "changed_paths": paths,
         "allowed_paths": list(task.modified_files),
-        "execution_mode": "manager-controlled" if task.is_controlled_change else "worker",
+        "execution_mode": (
+            "worker-revalidation" if revalidation else
+            "manager-controlled" if task.is_controlled_change else "worker"
+        ),
+        **({"revalidation": revalidation} if revalidation else {}),
     }
 
 
