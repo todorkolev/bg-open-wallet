@@ -3,11 +3,11 @@ id: BGOW-001.81
 title: >-
   Admit the exact SYNTHETIC_FULL_V1 component topology and re-derive every
   frozen literal
-status: To Do
+status: In Progress
 assignee:
-  - '@bgow-worker'
+  - codex-gpt-5.6-sol-high
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-22 02:55'
+updated_date: '2026-09-22 12:09'
 labels:
   - implementation
   - revalidation
@@ -173,6 +173,20 @@ Reopened solely for canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f0
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 3
+Worker branch: codex/bgow-001-81-attempt-3
+Verification commands: make verify (including run-target.sh verify and verify-build-foundation); git diff --check; focused current-C registry/native-lock/profile/absence/artifact-inventory/OPS-KEYS/trust-publication/RP-access-CA checks and task smoke drive
+
+Execute the exact reviewed revalidation contract, with the existing Description, all 15 AC, 3 DoD and 60 source-scope entries unchanged. BGOW-001.160 is accepted at 6bffcf6b24e2e4d72e03a416d79930e0d9aa702c and supplies bounded empty-candidate support. Eligibility is the same task's most recent historical Done checkpoint bc2872b6724edc99170f74548c661a3e75f457e1 / accepted candidate bb1586ac6af6cbabde8610ba38c8e06d6ff92ec4, independently checked for unchanged obligations/scope. Historical acceptance never substitutes for fresh checks and independent review.
+
+Remaining delta is revalidation only: create one distinct non-merge EMPTY candidate directly on this actual checkpoint after its SHA is known; no source edit, fabricated diff, equality of candidate/base, old-PASS reuse or direct Done is authorized. Freeze that candidate before expensive checks so clone-based checks bind the committed current candidate. If real repair is needed, report exact evidence and stop for manager replanning to ordinary mode; do not amend source or ledger. The manager's current assessment (to be independently verified) is 39 manifests, 35 active/4 inactive, 35 consumed build paths and profile-aware tooling already implemented. Preserve every intervening accepted product and canonical binding.
+
+Use the isolated warm physical worktree /workspaces/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3 on a fresh codex/bgow-001-81-attempt-3 branch from this checkpoint; preserve its old .144 branch. All repository Git/build/evidence effects go through docker exec -u vscode in fa2385b377cb with normal existing authentication. No credential transfer, permission bypass, protected path writes or other-agent cleanup. Keep evidence at /home/vscode/bgow-scratch/evidence/BGOW-001.81/3/<agent-id>/ and large scratch under /home/vscode/bgow-scratch. Existing sealed image bgow-build-foundation:f61cb43a3b491e29fbb0fa71 and accepted offline volumes are available; verify actual identities and reuse caches.
+
+User authorizes Codex gpt-5.6-sol with HIGH effort until 2026-09-23T08:00:00Z (Wednesday11:00 Europe/Sofia), then return to Claude Opus5/high after checking quota. Root owns the final full make verify on frozen C; worker proves focused positive/negative/current-AC closure without duplicating that aggregate. Reviewer remains a fresh independent context. No previous candidate-review findings for this revalidation attempt; inspect profile boundaries, actual lock consumption, named absence constraints, explicit unit-to-component mapping, exact E2E invariants and distinct actor/key/purpose/namespace/domain/trust-chain refusals. Downstream .82 retains literal byte-identity of its frozen FULL family against its future assigned base.
+
+Preserved planning and immutable superseded history:
+
 Reopened/planned after canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096, under the user's standing authorization for all needed work. Exactly six package-name corrections preserve API37/min29 and all product/trust/security semantics. Historical PASS is not transferred to a new candidate.
 Superseded task contract: d18ea06f45fd4a2239100f602946a29e07bd4d8c:backlog/tasks/bgow-001.81 - Admit-the-SYNTHETIC_FULL_V1-canon-batch-and-the-Run-2-ledger-extension-in-the-sealed-gate.md
 Superseded task SHA256: c2e056cedc7a589a534a3b1a528da94d12cf724737cccef901fd705f3ac74e37
