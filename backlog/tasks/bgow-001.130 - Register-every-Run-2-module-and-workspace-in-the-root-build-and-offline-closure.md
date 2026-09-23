@@ -5,9 +5,9 @@ title: >-
   closure
 status: In Progress
 assignee:
-  - '@bgow-130-implementation-claude-a1'
+  - '@bgow-130-implementation-sol-c2'
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-23 15:18'
+updated_date: '2026-09-23 17:25'
 labels:
   - implementation
 milestone: m-0
@@ -139,6 +139,29 @@ For the new first-party npm exception rows introduced here, producing_task must 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 3
+Worker branch: codex/bgow-001-130-attempt-3
+Verification commands: make verify; git diff --check
+
+User stop boundary: use gpt-5.6-sol/high only to finish BGOW-001.130 (Register every Run 2 module and workspace in the root build and offline closure), including independent review, root gates, exact integration, Done and push; then stop. No subsequent task is authorized by this dispatch. Reuse same implementation worker bgow-130-implementation-sol-c2 without compact. Luna coordinates workers; root alone owns campaign/ledger/gates. All Git/build commands use Docker fa2385b377cb as vscode in the isolated aw-bgow-144-implementation-a3 worktree.
+
+Prior candidate 692f38c4fff2a627fdc360a5df522009818f6a77 remains unintegrated. Fresh exact-candidate review by bgow-130-candidate-review-sol-c2 returned REWORK with one blocking and three nonblocking findings. Root read FULL-REVIEW.md at /home/vscode/bgow-scratch/evidence/BGOW-001.130/2/bgow-130-candidate-review-sol-c2/, SHA2560580c1c1701fec66345db9c97e098e585a8ca099ea17f24105fe660ce4c82396. Scope/ancestry and all other AC passed its focused assessment; full manager verification was deliberately cancelled17:19UTC after this semantic rejection (exit-15, preserved cancellation record), not accepted or treated as a product-test failure.
+
+Mandatory second-rework causal triage completed before this checkpoint: /home/vscode/bgow-scratch/triage/BGOW-001.130/c2-f1-causal-triage/REPORT.md SHA2563fa523f3ee69c25e6f4ddbdb4f717720d0b711752e9540eaa86c21448d9fe168. Root read the full report. The cause was conflating pinned dependency resolution/logged version values with executable compiler/runtime provenance. F1 is a real defect against unchanged AC7, not a new requirement; current49-entry scope suffices. Canonical docs, planning contract, sevenAC/threeDoD and dependencies remain unchanged, so this is bounded rework without replanning.
+
+Reuse the ordinary-source delta of C2 without its parent/task state. Establish an executable, sealed/offline JDK21/Kotlin2.3.10/JVM21 compiler boundary reached by unqualified checks for both empty Keycloak extensions, separate from the application JDK25/Kotlin2.4 line. Prove actual compilation and causal refusal for missing/altered JDK, JDK25 crossing, Kotlin2.4 crossing and missing compiler coordinate/digest; no network/autodownload fallback. Empty modules, a printed version, stdlib-only resolution or NO-SOURCE cannot stand in for executable evidence. Choose the smallest contract-faithful mechanism; the triage implementation sketch is optional, not additional acceptance. Reuse the accepted pinned and fully verified JDK21 tree in the existing Android/toolchain store; avoid a duplicate SDK/JDK download. Freeze producer bytes, then regenerate the complete causally affected metadata/toolchain/generic fixture/reproducibility/security-exit/mobile input closure. Preserve unrelated selected-FULL and qualification ledgers, native-lock/workspace/Go properties, existing core regressions and all corrected operator/exception protections.
+
+Address nonblocking findings in this candidate: F2 narration must match actual12 operator substitutions and5 native locks; F3 correct OPS-KEYS realm versus hardened-ABCA ownership comments against their committed tasks; F4 retain historical mutation evidence unchanged but repeat only the sibling-version causal test with truthful inner-exit/pipefail capture and a passing control. Map every changed/consolidated test property to retained or new causal evidence. This review introduced a distinct toolchain defect; do not reopen corrected native-lock behavior based only on a narration repeat.
+
+Evidence belongs outside the repository under /home/vscode/bgow-scratch/evidence/BGOW-001.130/3/<agent-id>/. Report one nonmerge candidate whose sole parent is this checkpoint. Preserve all prior logs, disclose diagnostic failures, exclude the manifest itself from its payload inventory and report its digest separately. Worker executes focused and sealed task evidence; root owns aggregate make verify and exact independent acceptance.
+
+Carry forward N3 incident-state verification, N4 immutable fenced history, N5 manager-owned FULL automation wording follow-up before release tail, and N9 later portal foundation-pair ownership. Keep the upstream pinned web archive404/cached verified payload disclosure; do not claim a successful cold refetch or weaken pins.
+
+Disk constraint: before downloads/builds/images/copies measure free space and bound aggregate additional peak plus at least10GiB reserve; stop if insufficient. Triage estimates <=6GiB additional peak with existing store reused, so require >=16GiB free before work; recheck major stages. Preserve active caches/evidence and remove only own proven disposable copies.
+
+Archived prior checkpoint notes:
+
+````````text
 Attempt: 2
 Worker branch: codex/bgow-001-130-attempt-2
 Verification commands: make verify; git diff --check
@@ -208,4 +231,5 @@ P16 F6 handoff: BGOW-001.81 now owns the initial six active-component foundation
 `````
 ``````
 ```````
+````````
 <!-- SECTION:NOTES:END -->
