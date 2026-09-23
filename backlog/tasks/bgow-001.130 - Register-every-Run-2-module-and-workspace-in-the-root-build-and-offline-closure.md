@@ -5,9 +5,9 @@ title: >-
   closure
 status: Rework
 assignee:
-  - '@bgow-130-implementation-sol-c2'
+  - '@codex-manager'
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-23 19:26'
+updated_date: '2026-09-23 21:16'
 labels:
   - implementation
 milestone: m-0
@@ -139,6 +139,19 @@ For the new first-party npm exception rows introduced here, producing_task must 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 5
+Worker branch: codex/bgow-001-130-attempt-5
+Verification commands: make verify; git diff --check
+
+The user has directed the main session to work locally without workers. Root retains sole implementation, ledger, gates, and integration ownership. Stop after this task; do not start another task. No prior candidate is integrated.
+
+Attempt 4 stopped before a candidate commit. Preserve its WIP and evidence under /home/vscode/bgow-scratch/evidence/BGOW-001.130/4/bgow-130-implementation-sol-c2/. Its BLOCKER.md identifies a transitive SECURITY-EXIT mapping fixture: rebinding three MOBSF IDs also changes SECURITY_EXIT_MAPPING_OR_GATE_BYPASS, because that fixture hashes the complete record with its own row removed. The active deterministic ID is sha256:c39ad5b73a6aa3fa6789208bc38758977671c22ec51947d17c05d6d2df325034. This checkpoint authorizes updating precisely that fourth negative_case_id in the already-declared scripts/release/SECURITY-EXIT.json path, in addition to the three previously authorized MOBSF IDs and the foundation manifest consumer. Preserve every other mapping row byte, order, criterion, test binding, and rejection behavior. No additional path, producer, dependency, or architecture work is authorized.
+
+After the fourth scalar repair, rerun identity sensitivity and complete SECURITY-EXIT control/deletion mapping, preserve the 650 generated outputs and selected-FULL family, and create one nonmerge candidate whose sole parent is this checkpoint. Root executes exact candidate scope/ancestry check, full make verify, git diff --check and semantic review before integration. The task Definition of Done requires an independent exact-commit reviewer; do not claim that self-review satisfies it. Disk reserve remains at least 10 GiB above a conservative aggregate peak; root full gate estimated peak 20 GiB. Retain historical evidence and disclose the unchanged cold web archive404/cached-verified-payload limitation.
+
+Prior checkpoint notes:
+
+````````````text
 Attempt: 4
 Worker branch: codex/bgow-001-130-attempt-4
 Verification commands: make verify; git diff --check
@@ -254,4 +267,5 @@ P16 F6 handoff: BGOW-001.81 now owns the initial six active-component foundation
 ```````
 ````````
 `````````
+````````````
 <!-- SECTION:NOTES:END -->
