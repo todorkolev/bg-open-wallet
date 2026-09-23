@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-11 06:37'
+updated_date: '2026-09-23 02:21'
 labels:
   - implementation
 milestone: m-0
@@ -55,6 +55,24 @@ modified_files:
   - infra/iam/spire-keymanager/go.sum
   - infra/iam/keycloak-ops-keys-provider/build.gradle.kts
   - services/pid-provider/abca-extension/build.gradle.kts
+  - infra/iam/COMPONENT.yaml
+  - apps/operator-portal/COMPONENT.yaml
+  - apps/ios-wallet/COMPONENT.yaml
+  - packages/testkit/COMPONENT.yaml
+  - apps/verifier/COMPONENT.yaml
+  - scripts/contracts/foundation.py
+  - packages/contracts/generated/implementation-locks/toolchains.schema.json
+  - >-
+    packages/testkit/onboarding/manifests/canonical-delta-contract-registry-v1.json
+  - >-
+    packages/testkit/onboarding/reference-traces/canonical-delta-contract-vectors-v1.json
+  - >-
+    packages/testkit/onboarding/reference-traces/canonical-delta-positive-fixtures-v1.json
+  - >-
+    packages/testkit/onboarding/reference-traces/canonical-delta-positive-fixtures-v1.schema.json
+  - packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json
+  - packages/testkit/onboarding/oracle/result/run-result.mjs
+  - scripts/release/SECURITY-EXIT.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 130000
@@ -97,10 +115,30 @@ journey_ids: J-14; J-15; J-17; J-18; J-19; J-24
 
 <!-- SECTION:PLAN:BEGIN -->
 Preserve and verify the six buildable foundation module registrations accepted in BGOW-001.81. Add each remaining Gradle project, its minimal descriptor and its settings registration together, and each npm package, its package.json and its root workspace and lock entry together, extending every peer that froze the previous sets - including the two package tests that assert the singleton workspace. The exact Android configuration handoff is :app-and at apps/android-wallet as the existing consumable core library, :app-and-app at apps/android-wallet/app with a dependency on :app-and, and :app-verifier-android at apps/verifier/android beside the existing web verifier. The child descriptor and minimal manifest files are named in scope because each registered Android application must be buildable in this producer; they add no product flow or domain logic. Add the new coordinates to the version catalogue and verification metadata. Prove execution by capturing the resolved task list of an unqualified gate invocation over every module, the retained core regressions and both operator-portal halves, and prove closure completeness by removing one coordinate and observing a build failure rather than a network fetch. Component implementation stays with the component tasks.
+
+Coordinate the actual native-lock ownership at the same time as each new registration. The exact five added COMPONENT.yaml paths cover the IAM Go/JVM, operator frontend, iOS web renderer, testkit mailbox viewer and verifier Android consumers. Their lock arrays must equal the repository-owned component attribution, and their union must equal the discovered native lockfiles; extend the existing in-scope registry producer accordingly. Preserve the accepted topology and existing buildable roots. These are ordinary configuration consumers, not new component implementation.
+
+New exact Maven coordinates change the global verification metadata and its Android/adoption digest, cardinality, SBOM and POM closure. Rebind the existing in-scope toolchain producer and the specifically scoped foundation generator/lock schema, generic canonical-delta registry, positive fixture/schema, negative vectors, reproducibility manifest and single run-result digest pin as one complete generated closure. Keep unaffected rows, case identities, diagnostics and refusal semantics. The selected-FULL control-plan/schema/predicate/evaluator/vector/execution/result family does not consume these registrations and remains byte-identical to the assigned base. No extra schema, source-lock, ownership declaration, docs or baseline change is authorized by this scope addition.
+
+After final workspace, Maven and Go producer bytes are frozen, re-derive every causally affected SECURITY-EXIT negative-case identity and its dependent mapping binding, preserving all abuse-case rows, order, criteria, tests and rejection behavior. Expanded npm closure and changed toolchain bytes are exact fixture inputs; old fixture digests cannot be retained by assertion. Check complete output/refusal closure before candidate freeze. Existing mobile qualification scope owns required source-input updates while preserving its accepted conditional ledger and later qualification outcomes. A new necessity outside the exact scope must be reported before writing; go.work.sum and release evidence consumer changes remain contingent, not pre-authorized shortcuts. Follow existing licence evidence, never invent a licence or weaken a check to avoid an ownership boundary.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Current pre-dispatch plan correction for BGOW-001.130 (Register every Run 2 module and workspace in the root build and offline closure): add exactly fourteen directly required ordinary-source/generated consumer paths, scope31 to45. All 7 AC, 3 DoD, dependencies, references and canonical requirements remain unchanged. No implementation attempt or candidate exists yet. Fresh independent current-document/outstanding-graph planning review and dispatch preflight precede activation.
+
+The prerequisite is accepted at D bdf0a076120386adf26bd20bafe07b9ba8389edc, exact source C6 0bae77d587cd529ad9a908a5f6c27054483ef557. Its root gates and independent review passed, post-D verify-automation passed and remote push was verified02:07:20UTC. Consume current accepted source/locks and handoffs directly; do not recreate accepted foundation registrations or transfer prior PASS to the new candidate.
+
+Independent native explorer /root/android_scope_triage statically traced the current exact-source dataflow before dispatch. Root read the complete diagnosis and its selected-FULL follow-up. Manager-retained report /home/vscode/bgow-scratch/evidence/planning/20260923-p11/manager/pre-dispatch-scope-triage.md SHA2567a2aade6c81320811725e1ad76b0a6783e4d6e71cd426b0d8ca41c3937f81c41; compact ordered14path-array SHA2566f42eabda4ae7da8b52fdeaec636613f4ce0b604665e69a2d904b1e0e3f360fd. Five manifests are forced by native lock attribution, eight contract/generic/reproducibility files by the new Maven metadata closure, and SECURITY-EXIT by exact package/toolchain fixture hashes. The requirement is proportionate, owned by this producer and not a canonical or architecture defect. Existing scripts/build, gradle and mobile qualification scope covers the other known producers/consumers.
+
+No selected-FULL16-family path is additionally required: those outputs derive from canonical snapshot/traceability/FULL specs; real component lock arrays are not generator inputs and ownership exclusions are non-generating. Keep that accepted family byte-identical. go.work.sum is contingent on Go materialization; scripts/release/evidence.py is contingent on licence disposition for new workspace descriptors. Neither is added without evidence. No generator, build, test, download or candidate ran during the bounded triage. Static scope diagnosis is not implementation acceptance.
+
+Work remains serial. The prior implementation worker has completed /compact and is idle for reuse; Luna coordinates lifecycle, root owns plan/claim/official gates/integration. User-authorized Codex gpt-5.6-sol/high ends2026-09-23T08:00Z; then check Claude and return Opus5/high. No surface, human, physical-device, later security/maintenance, qualification, certification or production outcome is claimed by this preparation.
+
+Preserved planning and immutable superseded history:
+
+````text
 P16 F6 handoff: BGOW-001.81 now owns the initial six active-component foundation descriptors and shared Gradle registration needed for its native-lock-consumption acceptance. This task retains its scope and dependencies, preserves/verifies those accepted build paths and adds its remaining Android/npm configuration and required dependency closure. Do not recreate or discard prior registrations or their regressions; product behavior remains with component tasks.
+````
 <!-- SECTION:NOTES:END -->
