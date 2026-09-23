@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-23 02:21'
+updated_date: '2026-09-23 10:46'
 labels:
   - implementation
 milestone: m-0
@@ -73,6 +73,8 @@ modified_files:
   - packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json
   - packages/testkit/onboarding/oracle/result/run-result.mjs
   - scripts/release/SECURITY-EXIT.json
+  - scripts/release/evidence.py
+  - go.work.sum
 parent_task_id: BGOW-001
 type: task
 ordinal: 130000
@@ -89,7 +91,7 @@ Ownership: Producer for the WP-00-owned shared roots, executed under WP-10 becau
 requirement_ids: SUP-001; GOV-003; GOV-004; OPS-001
 acceptance_ids: ACC-014; ACC-026; ACC-041
 contract_ids: CTR-021
-component_ids: OPS-PLATFORM; SVC-PREG; SVC-CATALOG; ADP-PROVIDER-NOTIF; ADP-SCA; ADP-MATCH; APP-OPERATOR; APP-AND; APP-VERIFIER; APP-IOS; PKG-TESTKIT
+component_ids: OPS-PLATFORM; OPS-IAM; SVC-PREG; SVC-CATALOG; ADP-PROVIDER-NOTIF; ADP-SCA; ADP-MATCH; APP-OPERATOR; APP-AND; APP-VERIFIER; APP-IOS; PKG-TESTKIT
 journey_ids: J-14; J-15; J-17; J-18; J-19; J-24
 <!-- SECTION:DESCRIPTION:END -->
 
@@ -120,21 +122,21 @@ Coordinate the actual native-lock ownership at the same time as each new registr
 
 New exact Maven coordinates change the global verification metadata and its Android/adoption digest, cardinality, SBOM and POM closure. Rebind the existing in-scope toolchain producer and the specifically scoped foundation generator/lock schema, generic canonical-delta registry, positive fixture/schema, negative vectors, reproducibility manifest and single run-result digest pin as one complete generated closure. Keep unaffected rows, case identities, diagnostics and refusal semantics. The selected-FULL control-plan/schema/predicate/evaluator/vector/execution/result family does not consume these registrations and remains byte-identical to the assigned base. No extra schema, source-lock, ownership declaration, docs or baseline change is authorized by this scope addition.
 
-After final workspace, Maven and Go producer bytes are frozen, re-derive every causally affected SECURITY-EXIT negative-case identity and its dependent mapping binding, preserving all abuse-case rows, order, criteria, tests and rejection behavior. Expanded npm closure and changed toolchain bytes are exact fixture inputs; old fixture digests cannot be retained by assertion. Check complete output/refusal closure before candidate freeze. Existing mobile qualification scope owns required source-input updates while preserving its accepted conditional ledger and later qualification outcomes. A new necessity outside the exact scope must be reported before writing; go.work.sum and release evidence consumer changes remain contingent, not pre-authorized shortcuts. Follow existing licence evidence, never invent a licence or weaken a check to avoid an ownership boundary.
+After final workspace, Maven and Go producer bytes are frozen, re-derive every causally affected SECURITY-EXIT negative-case identity and its dependent mapping binding, preserving all abuse-case rows, order, criteria, tests and rejection behavior. Expanded npm closure and changed toolchain bytes are exact fixture inputs; old fixture digests cannot be retained by assertion. Check complete output/refusal closure before candidate freeze. Existing mobile qualification scope owns required source-input updates while preserving its accepted conditional ledger and later qualification outcomes. A new necessity outside the exact scope must be reported before writing; The root go.work.sum is in scope only when actual Go workspace resolution needs checksum entries beyond the module go.sum files; retain the causal resolution evidence and exact native-lock attribution, and do not create an empty or speculative file. Follow existing licence evidence, never invent a licence or weaken a check to avoid an ownership boundary.
+
+Extend scripts/release/evidence.py only for the first-party npm workspace licence-exception justifications and FIRST_PARTY_NPM_EXCEPTIONS membership required by the new workspace-directory and link rows. Preserve every existing justification, the PyYAML exception, EXCEPTION_PRODUCING_TASK and the required non-distribution wording. Match the real locked closure without fabricating a licence, weakening the evidence checks or changing unrelated release behavior.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Current pre-dispatch plan correction for BGOW-001.130 (Register every Run 2 module and workspace in the root build and offline closure): add exactly fourteen directly required ordinary-source/generated consumer paths, scope31 to45. All 7 AC, 3 DoD, dependencies, references and canonical requirements remain unchanged. No implementation attempt or candidate exists yet. Fresh independent current-document/outstanding-graph planning review and dispatch preflight precede activation.
+Current pre-dispatch plan correction for BGOW-001.130 (Register every Run 2 module and workspace in the root build and offline closure): resolve the independent P11 review findings before the first implementation attempt. Scope 45 becomes 47; all 7 AC, 3 DoD, dependencies and canonical references remain unchanged. Add OPS-IAM to Description component traceability because its COMPONENT.yaml is already owned here. No implementation attempt or candidate exists.
 
-The prerequisite is accepted at D bdf0a076120386adf26bd20bafe07b9ba8389edc, exact source C6 0bae77d587cd529ad9a908a5f6c27054483ef557. Its root gates and independent review passed, post-D verify-automation passed and remote push was verified02:07:20UTC. Consume current accepted source/locks and handoffs directly; do not recreate accepted foundation registrations or transfer prior PASS to the new candidate.
+P11 ae0fa95d7eb20131e587a16ceabe01391295fe46 received REWORK from fresh Claude Opus5/high reviewer bgow-130-plan-review-p11-claude-a1. Host report /home/user/bgow-scratch/evidence/planning/20260923-p11/bgow-130-plan-review-p11-claude-a1/FINAL-REVIEW.md, SHA256 8abcf10e1b682777523ec0c85a8750af44b3ccc30af95b0998903b8b2e596c0f. F1 BLOCKING: scripts/release/evidence.py is a required licence/SBOM consumer of the six new first-party npm lock rows, not merely contingent; add its exact path with the bounded Plan outcome. F2 NON-BLOCKING: allow go.work.sum only if actual workspace resolution materializes necessary checksums. F3 NON-BLOCKING: correct OPS-IAM traceability at this permitted plan checkpoint. The reviewer disclosed that full current-corpus/outstanding-graph comparison was not completed; root requires completion of that omitted review, in addition to resolving F1-F3, before current-plan PASS and dispatch.
 
-Independent native explorer /root/android_scope_triage statically traced the current exact-source dataflow before dispatch. Root read the complete diagnosis and its selected-FULL follow-up. Manager-retained report /home/vscode/bgow-scratch/evidence/planning/20260923-p11/manager/pre-dispatch-scope-triage.md SHA2567a2aade6c81320811725e1ad76b0a6783e4d6e71cd426b0d8ca41c3937f81c41; compact ordered14path-array SHA2566f42eabda4ae7da8b52fdeaec636613f4ce0b604665e69a2d904b1e0e3f360fd. Five manifests are forced by native lock attribution, eight contract/generic/reproducibility files by the new Maven metadata closure, and SECURITY-EXIT by exact package/toolchain fixture hashes. The requirement is proportionate, owned by this producer and not a canonical or architecture defect. Existing scripts/build, gradle and mobile qualification scope covers the other known producers/consumers.
+The prerequisite is accepted at D bdf0a076120386adf26bd20bafe07b9ba8389edc, exact source C6 0bae77d587cd529ad9a908a5f6c27054483ef557. Consume its current accepted source/locks and Final Summary handoffs directly; preserve six existing foundation registrations, selected-FULL16 bytes and the conditional qualification ledger. Prior PASS does not transfer to this candidate. Original fourteen-path static closure report: /home/vscode/bgow-scratch/evidence/planning/20260923-p11/manager/pre-dispatch-scope-triage.md SHA256 7a2aade6c81320811725e1ad76b0a6783e4d6e71cd426b0d8ca41c3937f81c41, now supplemented by F1. No implementation generator, build or download ran during planning.
 
-No selected-FULL16-family path is additionally required: those outputs derive from canonical snapshot/traceability/FULL specs; real component lock arrays are not generator inputs and ownership exclusions are non-generating. Keep that accepted family byte-identical. go.work.sum is contingent on Go materialization; scripts/release/evidence.py is contingent on licence disposition for new workspace descriptors. Neither is added without evidence. No generator, build, test, download or candidate ran during the bounded triage. Static scope diagnosis is not implementation acceptance.
-
-Work remains serial. The prior implementation worker has completed /compact and is idle for reuse; Luna coordinates lifecycle, root owns plan/claim/official gates/integration. User-authorized Codex gpt-5.6-sol/high ends2026-09-23T08:00Z; then check Claude and return Opus5/high. No surface, human, physical-device, later security/maintenance, qualification, certification or production outcome is claimed by this preparation.
+Work remains serial. Root owns plan, claim, official gates and integration; Luna coordinates persistent Claude Opus5/high workers and quiet event waits. All Git/build operations for implementation run as vscode inside container fa2385b377cb in the assigned isolated worktree. Before space-consuming operations measure free disk and conservatively estimate additional peak plus at least 10 GiB reserve; stop if insufficient. Preserve evidence and reuse retained SDK/JDK caches. Temporary Codex authorization expired 2026-09-23T08:00Z. This preparation claims no product surface, human/device qualification, certification or production outcome.
 
 Preserved planning and immutable superseded history:
 
