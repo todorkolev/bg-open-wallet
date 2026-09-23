@@ -71,6 +71,7 @@ def artifacts(image_digest: str, config_digest: str, root: Path = ROOT) -> dict[
             "type": "application", "name": row["tool_id"].lower(), "version": row["version"],
             "bom-ref": f"pkg:generic/{row['tool_id'].lower()}@{row['version']}",
             "hashes": [{"alg": "SHA-256", "content": row["artifact_sha256"]}],
+            "licenses": [{"expression": row["licence"]["expression"]}],
         }
         for row in lock["toolchains"]
     ]
@@ -97,13 +98,16 @@ def artifacts(image_digest: str, config_digest: str, root: Path = ROOT) -> dict[
     licences = {
         "schema_version": 1, "profile_id": lock["profile_id"], "scope": "B10_BUILD_ONLY_DIAGNOSTIC",
         "dependencies": [
-            {"id": "GO", "license_expression": "BSD-3-Clause"},
-            {"id": "GRADLE", "license_expression": "Apache-2.0"},
+            *[
+                {
+                    "id": row["tool_id"],
+                    "license_expression": row["licence"]["expression"],
+                    "license_material": row["licence"]["materials"],
+                    "verifier": row["licence"]["verifier"],
+                }
+                for row in lock["toolchains"]
+            ],
             {"id": "MOBSF", "license_expression": "GPL-3.0-only"},
-            {"id": "NODE", "license_expression": "MIT"},
-            {"id": "NPM", "license_expression": "Artistic-2.0"},
-            {"id": "SWIFT", "license_expression": "Apache-2.0"},
-            {"id": "TEMURIN_JDK", "license_expression": "GPL-2.0-only WITH Classpath-exception-2.0"},
         ],
         "disposition": "DIAGNOSTIC_ONLY_NOT_RELEASE_EVIDENCE",
     }

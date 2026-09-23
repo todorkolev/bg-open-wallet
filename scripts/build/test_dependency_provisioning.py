@@ -55,6 +55,15 @@ class DependencyProvisioningTest(unittest.TestCase):
         ):
             provision_dependencies.verified_bytes(artifact, b"one flipped byte")
 
+    def test_android_variant_name_projects_to_canonical_maven_filename(self) -> None:
+        artifact = provision_dependencies.Artifact(
+            "androidx.compose.animation", "animation-android", "1.12.1", "animation.aar", "0" * 64
+        )
+        self.assertEqual(
+            "androidx/compose/animation/animation-android/1.12.1/animation-android-1.12.1.aar",
+            artifact.relative_path.as_posix(),
+        )
+
     def test_unpinned_coordinate_is_refused_by_name(self) -> None:
         with self.assertRaisesRegex(
             provision_dependencies.ProvisioningError,

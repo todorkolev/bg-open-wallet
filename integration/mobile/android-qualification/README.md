@@ -6,12 +6,15 @@ foundation-tool bindings, strict Android owner-input validation, and the
 acyclic request → apksigner/MobSF → DSSE-result → native-evidence producer
 order using explicitly nondeployable fixtures.
 
-No accepted Android qualification owner instance is emitted here. The required
-run context, Android toolchain/SDK tools, managed physical-device runner, and
-current non-exportable signer do not exist in this environment. Writing their
-required digests as zeroes or invented values would turn a known missing input
-into false release evidence. `unresolved-qualification.tsv` records each
-missing oracle and is parsed by both the Kotlin suite and the executable
+No accepted Android qualification owner instance is emitted here. The accepted
+toolchains input now contains exactly one `ANDROID` 2.4.0 row, so the preserved
+conditional ledger's `ANDROID_TOOLCHAIN` row resolves and the live unresolved
+count is fifteen. The required run context, runtime SDK executable receipt,
+managed physical-device runner, and current non-exportable signer do not exist
+in this environment. Writing their required digests as zeroes or invented
+values would turn a known missing input into false release evidence.
+`unresolved-qualification.tsv` remains byte-identical and records every
+conditional oracle; it is parsed by both the Kotlin suite and the executable
 qualification harness. Each row carries a typed trigger. The sole tool trigger
 requires the complete `adb`, `apksigner`, and `bundletool` executable set.
 Input-artifact triggers require selector-specific validation of the accepted
@@ -50,10 +53,8 @@ shape, serialized as JCS and carried as the payload of a DSSE v1 envelope signed
 only by an ephemeral nondeployable fixture key. Native fixture evidence binds
 the stored envelope bytes, not a substitute descriptor.
 
-Two canonical defects remain unresolved rather than being papered over:
+One canonical defect remains unresolved rather than being papered over:
 
-- the accepted BGOW-001.02 toolchains input has no `ANDROID` row and disagrees
-  with the canonical Android Kotlin/AGP/JDK/JVM selection;
 - `ANDROID_VERIFIER` is fixed to the Node/TypeScript `apps/verifier` tree,
   which contains no Android build source and cannot produce the required APK.
 

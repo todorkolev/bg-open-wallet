@@ -5285,7 +5285,21 @@ class SupplyChainAndClosureTests(unittest.TestCase):
             by_ecosystem.setdefault(row["ecosystem"], []).append(row["component_id"])
         self.assertEqual(
             sorted(by_ecosystem["CONTAINER_TOOLCHAIN"]),
-            ["GO", "GRADLE", "NODE", "NPM", "SWIFT", "TEMURIN_JDK"],
+            [
+                "ANDROID", "ANDROID_BUILD_TOOLS", "ANDROID_CMDLINE_TOOLS",
+                "ANDROID_EMULATOR", "ANDROID_PLATFORM", "ANDROID_PLATFORM_TOOLS",
+                "ANDROID_SYSTEM_IMAGE", "GO", "GRADLE", "NODE", "NPM", "SWIFT",
+                "TEMURIN_JDK", "TEMURIN_JDK_ANDROID",
+            ],
+        )
+        self.assertEqual(
+            sorted(by_ecosystem["GRADLE_ANDROID_ADOPTION"]),
+            [
+                "org.multipaz:multipaz-android:0.100.0",
+                "org.multipaz:multipaz-longfellow-android:0.100.0",
+                "org.multipaz:multipaz-longfellow:0.100.0",
+                "org.multipaz:multipaz:0.100.0",
+            ],
         )
         self.assertEqual(by_ecosystem["PYTHON"], ["PyYAML"])
         self.assertEqual(

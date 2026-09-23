@@ -78,6 +78,12 @@
         "url": "https://archive.ubuntu.com/ubuntu/pool/main/n/nspr/libnspr4_4.35-1.1build1_amd64.deb"
       },
       {
+        "coordinate": "ubuntu:libpulse0@1:16.1+dfsg1-2ubuntu10.1",
+        "filename": "browser/runtime/libpulse0_16.1+dfsg1-2ubuntu10.1_amd64.deb",
+        "sha256": "b8d52aa6c2f74ae99e749c9f98d6ad2dbf924fd422371ac469725245cdd919fc",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/pulseaudio/libpulse0_16.1+dfsg1-2ubuntu10.1_amd64.deb"
+      },
+      {
         "coordinate": "ubuntu:libnss3@3.98-1ubuntu0.2",
         "filename": "browser/runtime/libnss3_3.98-1ubuntu0.2_amd64.deb",
         "sha256": "4254f11d782dfb970e78113519a59d440112ed43c4b56f709da0aef81da8651a",
@@ -88,6 +94,12 @@
         "filename": "browser/runtime/libx11-6_1.8.7-1build1_amd64.deb",
         "sha256": "397f84347476a3c5786b39f3ff6f0f82866eb3d8be6d2ad3efeadf019efe5b80",
         "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libx11/libx11-6_1.8.7-1build1_amd64.deb"
+      },
+      {
+        "coordinate": "ubuntu:libx11-xcb1@2:1.8.7-1build1",
+        "filename": "browser/runtime/libx11-xcb1_1.8.7-1build1_amd64.deb",
+        "sha256": "7d0d357e47cd6e1042be34da1d37cea313420b000035e71e855087c8268ab127",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libx11/libx11-xcb1_1.8.7-1build1_amd64.deb"
       },
       {
         "coordinate": "ubuntu:libxau6@1.0.9-1build6",
@@ -142,6 +154,12 @@
         "filename": "browser/runtime/libxkbcommon0_1.6.0-1build1_amd64.deb",
         "sha256": "2b9caeb423efb540296a1cb20b872cc630c23908407ecb5c1c787a617622d664",
         "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxkbcommon/libxkbcommon0_1.6.0-1build1_amd64.deb"
+      },
+      {
+        "coordinate": "ubuntu:libxkbfile1@1:1.1.0-1build4",
+        "filename": "browser/runtime/libxkbfile1_1.1.0-1build4_amd64.deb",
+        "sha256": "22ac5b7dca740e606261cebdfaf1a07738e92ad3d123570694374ddb4d5afea2",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxkbfile/libxkbfile1_1.1.0-1build4_amd64.deb"
       },
       {
         "coordinate": "ubuntu:libxrandr2@1.5.2-2build1",

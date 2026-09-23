@@ -15,15 +15,39 @@ import component_registry as registry
 ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = ROOT / "scripts/build/toolchains.lock.json"
 SCHEMA_PATH = ROOT / "packages/contracts/generated/implementation-locks/toolchains.schema.json"
-SCHEMA_SHA256 = "f2c4f6927482af70a3eae968145a6444f05b7717a67e10ff888ea5486b0ffb81"
+SCHEMA_SHA256 = "da7d0c2d9df62b9bf433bc5a79a913e015a8649bebf599835e8381884fa4f9c2"
 EXPECTED_TOOLS = [
+    {"artifact_sha256": "ca5903a236a19a54a883a8695958d8516f9e39cc333bd1e3077f92ae38271cd6", "tool_id": "ANDROID", "version": "2.4.0"},
+    {"artifact_sha256": "01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060", "tool_id": "ANDROID_BUILD_TOOLS", "version": "37.0.0"},
+    {"artifact_sha256": "0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8", "tool_id": "ANDROID_CMDLINE_TOOLS", "version": "23.0"},
+    {"artifact_sha256": "95771e0ae431897b2a4bd2d97fa095f29a8b0624a7b216baf529f9306161c266", "tool_id": "ANDROID_EMULATOR", "version": "37.1.11"},
+    {"artifact_sha256": "840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d", "tool_id": "ANDROID_PLATFORM", "version": "37.0.2"},
+    {"artifact_sha256": "d230f13842f60f782a8645f9c813f8f845bf36089ea7289f28c48f17979313f1", "tool_id": "ANDROID_PLATFORM_TOOLS", "version": "37.0.1"},
+    {"artifact_sha256": "43f1d4eadf9117a505bbd815704ac5d9aaf4c7ce61c9d99f66305245ce00a191", "tool_id": "ANDROID_SYSTEM_IMAGE", "version": "37.0.6"},
     {"artifact_sha256": "b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b", "tool_id": "GO", "version": "1.26.4"},
     {"artifact_sha256": "03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6", "tool_id": "GRADLE", "version": "9.5.0"},
     {"artifact_sha256": "6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d", "tool_id": "NODE", "version": "24.18.0"},
     {"artifact_sha256": "6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d", "tool_id": "NPM", "version": "11.16.0"},
     {"artifact_sha256": "5660a92e47b0ab41a432952c08914998c5efa22eed74bb5025c3ddd9dd7ed9de", "tool_id": "SWIFT", "version": "6.2.4"},
     {"artifact_sha256": "03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6", "tool_id": "TEMURIN_JDK", "version": "25.0.3.9"},
+    {"artifact_sha256": "ce79869e1307ed8ee1e2baa86a412b1eb5b75d10a01006d788a6f968bcfaee94", "tool_id": "TEMURIN_JDK_ANDROID", "version": "21.0.12.1.1"},
 ]
+EXPECTED_LICENCES = {
+    "ANDROID": ("Apache-2.0", "ANDROID_FOUNDATION", [("maven:org/jetbrains/kotlin/kotlin-gradle-plugin/2.4.0/kotlin-gradle-plugin-2.4.0-gradle813.jar!/META-INF/LICENSE", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"), ("maven:org/jetbrains/kotlin/kotlin-gradle-plugin/2.4.0/kotlin-gradle-plugin-2.4.0-gradle813.jar!/META-INF/NOTICE.txt", "28a309fd415da6e802ecf85061a451f7ac4353f3610f2982f7af29e9d1529289")]),
+    "ANDROID_BUILD_TOOLS": ("Android-SDK-License", "ANDROID_FOUNDATION", [("/android-toolchain/sdk/build-tools/37.0.0/package.xml#license:android-sdk-license", "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16")]),
+    "ANDROID_CMDLINE_TOOLS": ("Android-SDK-License", "ANDROID_FOUNDATION", [("/android-toolchain/sdk/cmdline-tools/latest/package.xml#license:android-sdk-license", "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16")]),
+    "ANDROID_EMULATOR": ("Android-SDK-License", "ANDROID_FOUNDATION", [("/android-toolchain/sdk/emulator/package.xml#license:android-sdk-license", "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16")]),
+    "ANDROID_PLATFORM": ("Android-SDK-License", "ANDROID_FOUNDATION", [("/android-toolchain/sdk/platforms/android-37.0/package.xml#license:android-sdk-license", "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16")]),
+    "ANDROID_PLATFORM_TOOLS": ("Android-SDK-License", "ANDROID_FOUNDATION", [("/android-toolchain/sdk/platform-tools/package.xml#license:android-sdk-license", "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16")]),
+    "ANDROID_SYSTEM_IMAGE": ("Android-SDK-License", "ANDROID_FOUNDATION", [("/android-toolchain/sdk/system-images/android-37.0/google_apis/x86_64/package.xml#license:android-sdk-license", "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16")]),
+    "GO": ("BSD-3-Clause", "FOUNDATION_IMAGE", [("/usr/local/go/LICENSE", "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad")]),
+    "GRADLE": ("Apache-2.0", "FOUNDATION_IMAGE", [("/opt/gradle/LICENSE", "cf234c4188d773406f640bf89be680d9288f40ff96901c70d643fcea96ad46df")]),
+    "NODE": ("MIT", "FOUNDATION_IMAGE", [("/opt/bgow/licenses/node-LICENSE", "148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5")]),
+    "NPM": ("Artistic-2.0", "FOUNDATION_IMAGE", [("/usr/local/lib/node_modules/npm/LICENSE", "7610d223851f421d315df5e77974f1c68a04b97e02060e5bbbcf13d95e3ca257")]),
+    "SWIFT": ("Apache-2.0", "FOUNDATION_IMAGE", [("/opt/bgow/licenses/swift-LICENSE", "770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55")]),
+    "TEMURIN_JDK": ("GPL-2.0-only WITH Classpath-exception-2.0", "FOUNDATION_IMAGE", [("/opt/java/openjdk/legal/java.base/LICENSE", "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726"), ("/opt/java/openjdk/legal/java.base/ASSEMBLY_EXCEPTION", "75292f03bf23d3db7c985aecc191029b93883200721ed23ed34a2e601463df33")]),
+    "TEMURIN_JDK_ANDROID": ("GPL-2.0-only WITH Classpath-exception-2.0", "ANDROID_FOUNDATION", [("/android-toolchain/jdk/legal/java.base/LICENSE", "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726"), ("/android-toolchain/jdk/legal/java.base/ASSEMBLY_EXCEPTION", "75292f03bf23d3db7c985aecc191029b93883200721ed23ed34a2e601463df33")]),
+}
 EXPECTED_MOBILE_INPUTS = {
     "policy_path": ("scripts/build/mobile-static-assessment/mobsf-policy-v1.jcs.json", "032fb038947956f235ec8b4336f75b4c5d219d02c17fb70337a9aae123ae0722"),
     "config_path": ("scripts/build/mobile-static-assessment/mobsf-config-v1.jcs.json", "fbdfc9cf40cd25d468e48e7b3e8028cf903322b794682f5a3a1da647431bb051"),
@@ -103,7 +127,7 @@ def validate_native_workspaces() -> None:
         "engines": {"node": ">=4"},
     }, "axe-core lock entry drift")
     versions = (ROOT / "gradle/libs.versions.toml").read_text(encoding="utf-8")
-    for expected in ('gradle = "9.5.0"', 'jdk = "25.0.3+9"', 'node = "24.18.0"', 'npm = "11.16.0"', 'go = "1.26.4"'):
+    for expected in ('androidGradlePlugin = "9.2.1"', 'gradle = "9.5.0"', 'jdk = "25.0.3+9"', 'kotlin = "2.4.0"', 'multipaz = "0.100.0"', 'node = "24.18.0"', 'npm = "11.16.0"', 'go = "1.26.4"'):
         require(expected in versions, f"Gradle version catalog drift: {expected}")
     wrapper_properties = (ROOT / "gradle/wrapper/gradle-wrapper.properties").read_text(encoding="utf-8")
     require("gradle-9.5.0-bin.zip" in wrapper_properties, "Gradle wrapper version drift")
@@ -133,7 +157,14 @@ def main() -> None:
     except registry.RegistryError as error:
         fail(f"toolchains schema rejected lock: {error}")
     require(lock.get("baseline_versions_lock_sha256") == digest(ROOT / "baseline/versions.lock"), "baseline versions lock binding drift")
-    require(lock.get("toolchains") == EXPECTED_TOOLS, "exact six toolchain rows drift")
+    tools = lock.get("toolchains")
+    require(isinstance(tools, list), "toolchain rows missing")
+    identities = [{key: row[key] for key in ("artifact_sha256", "tool_id", "version")} for row in tools]
+    require(identities == EXPECTED_TOOLS, "exact fourteen toolchain identities drift")
+    for row in tools:
+        expression, verifier, materials = EXPECTED_LICENCES[row["tool_id"]]
+        expected_licence = {"expression": expression, "materials": [{"path": path, "sha256": sha} for path, sha in materials], "verifier": verifier}
+        require(row.get("licence") == expected_licence, f"{row['tool_id']} exact licence evidence drift")
     mobile = lock.get("mobile_static_assessment")
     require(isinstance(mobile, dict), "authoritative MobSF row missing")
     require(mobile.get("tool_id") == "MOBSF" and mobile.get("version") == "4.5.1", "MobSF identity/version drift")
@@ -174,7 +205,7 @@ def main() -> None:
     serialized = lock_raw.decode("utf-8")
     require(all(value not in serialized for value in (":latest", '"PENDING"', '"UNKNOWN"', "SNAPSHOT")), "toolchains lock contains a floating/unresolved value")
     validate_native_workspaces()
-    print("Build lock OK: current G1 owner schema, six toolchains, and authoritative offline MobSF row.")
+    print("Build lock OK: current G1 owner schema, fourteen toolchains, Android foundation, and authoritative offline MobSF row.")
 
 
 if __name__ == "__main__":

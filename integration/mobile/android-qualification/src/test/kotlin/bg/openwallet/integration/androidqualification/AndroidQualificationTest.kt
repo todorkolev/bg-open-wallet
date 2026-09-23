@@ -63,7 +63,9 @@ private val regressions = listOf(
         }
         val toolchainRows = arrayValue(accepted["toolchains"], "ORACLE_TOOLCHAIN_ROWS")
             .map { objectValue(it, "ORACLE_TOOLCHAIN_ROW") }
-        checkThat(toolchainRows.none { it["tool_id"] == "ANDROID" }, "CANON_DEFECT_ANDROID_ROW_UNEXPECTEDLY_PRESENT")
+        val androidRows = toolchainRows.filter { it["tool_id"] == "ANDROID" }
+        checkThat(androidRows.size == 1, "ANDROID_TOOLCHAIN_ROW_COUNT:${androidRows.size}")
+        checkThat(androidRows.single()["version"] == "2.4.0", "ANDROID_TOOLCHAIN_VERSION")
         checkThat(Files.notExists(Canon.root.resolve("apps/verifier/build.gradle.kts")), "CANON_DEFECT_VERIFIER_ANDROID_BUILD_PRESENT")
         checkThat(
             Files.walk(Canon.root.resolve("apps/verifier")).use { paths ->
@@ -107,8 +109,9 @@ private val regressions = listOf(
     },
     Regression("unresolved-ledger-is-total-self-invalidating-and-owner-bound") {
         val path = Canon.module.resolve("unresolved-qualification.tsv")
-        val rows = UnresolvedQualification.load(path, Canon.root, artifactLookup = { _, _ -> false })
-        checkThat(rows.size == 16, "UNRESOLVED_ROW_COUNT:${rows.size}")
+        val rows = UnresolvedQualification.load(path, Canon.root)
+        checkThat(rows.size == 15, "UNRESOLVED_ROW_COUNT:${rows.size}")
+        checkThat(rows.none { it.oracle == "ANDROID_TOOLCHAIN" }, "ANDROID_TOOLCHAIN_REMAINS_UNRESOLVED")
         checkThat(rows.all { it.state == "UNRESOLVED_QUALIFICATION" }, "UNRESOLVED_ROW_STATE")
         checkThat(rows.all { it.missingInput.isNotBlank() && it.reason.isNotBlank() }, "UNRESOLVED_ROW_REQUIRED_CELL")
         val partialTools = UnresolvedQualification.load(
@@ -979,18 +982,7 @@ private fun prepareTriggerScratch(root: Path): TriggerFixtures {
     )
     val releaseBytes = StrictJson.canonicalBytes(release)
 
-    val acceptedToolchains = StrictJson.parseObject(Files.readAllBytes(Canon.root.resolve(TOOLCHAINS_TRIGGER_PATH)))
-    val rows = arrayValue(acceptedToolchains["toolchains"], "TRIGGER_TOOLCHAIN_ROWS").map {
-        objectValue(it, "TRIGGER_TOOLCHAIN_ROW")
-    } + mapOf(
-        "artifact_sha256" to fixtureDigest("trigger-android-toolchain"),
-        "tool_id" to "ANDROID",
-        "version" to "2.4.0",
-    )
-    val acceptedWithAndroid = acceptedToolchains + (
-        "toolchains" to rows.sortedBy { stringValue(it["tool_id"], "TRIGGER_TOOLCHAIN_ID") }
-    )
-    val toolchainsBytes = StrictJson.canonicalBytes(acceptedWithAndroid)
+    val toolchainsBytes = Files.readAllBytes(Canon.root.resolve(TOOLCHAINS_TRIGGER_PATH))
 
     val owner = validOwnerInput() + mapOf(
         "release_run_context_lock_sha256" to Canon.independentSha256(releaseBytes),

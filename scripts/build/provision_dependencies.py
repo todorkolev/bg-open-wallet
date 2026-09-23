@@ -18,6 +18,8 @@ from pathlib import Path, PurePosixPath
 
 
 MAVEN_CENTRAL = "https://repo.maven.apache.org/maven2"
+GOOGLE_MAVEN = "https://dl.google.com/dl/android/maven2"
+GRADLE_PLUGIN_PORTAL = "https://plugins.gradle.org/m2"
 XML_NAMESPACE = "https://schema.gradle.org/dependency-verification"
 COORDINATE = re.compile(
     r"^(?P<group>[A-Za-z0-9_.-]+):(?P<name>[A-Za-z0-9_.-]+):(?P<version>[A-Za-z0-9_.+~-]+)$"
@@ -45,7 +47,20 @@ class Artifact:
 
     @property
     def relative_path(self) -> PurePosixPath:
-        return PurePosixPath(*self.group.split("."), self.name, self.version, self.filename)
+        # Gradle verification metadata records a variant's logical artifact
+        # name. Android/Compose modules commonly use short names such as
+        # ``animation.aar`` even though Maven serves the byte-identical file as
+        # ``animation-android-1.12.1.aar``. Preserve already-qualified names
+        # (including Kotlin's gradle813 variants) and project only short names
+        # to the canonical Maven repository filename.
+        prefix = f"{self.name}-{self.version}"
+        filename = self.filename
+        if not filename.startswith(prefix):
+            suffix = PurePosixPath(filename).suffix
+            if suffix not in {".aar", ".jar", ".module", ".pom"}:
+                fail(f"unsupported short artefact name for coordinate {self.coordinate}: {filename}")
+            filename = f"{prefix}{suffix}"
+        return PurePosixPath(*self.group.split("."), self.name, self.version, filename)
 
 
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -169,26 +184,46 @@ def manifest_digest(catalog_path: Path, metadata_path: Path) -> str:
 
 
 def download(artifact: Artifact) -> bytes:
-    url = f"{MAVEN_CENTRAL}/{artifact.relative_path.as_posix()}"
+    google_first = (
+        artifact.group in {"com.android", "com.google.android", "com.google.testing.platform"}
+        or artifact.group.startswith(("androidx.", "com.android."))
+    )
+    if artifact.name.endswith(".gradle.plugin"):
+        repositories = (
+            (GOOGLE_MAVEN, GRADLE_PLUGIN_PORTAL, MAVEN_CENTRAL)
+            if google_first
+            else (GRADLE_PLUGIN_PORTAL, MAVEN_CENTRAL, GOOGLE_MAVEN)
+        )
+    else:
+        repositories = (GOOGLE_MAVEN, MAVEN_CENTRAL) if google_first else (MAVEN_CENTRAL, GOOGLE_MAVEN)
     opener = urllib.request.build_opener(
         NoRedirectHandler(), urllib.request.HTTPSHandler(context=ssl.create_default_context())
     )
-    request = urllib.request.Request(url, headers={"User-Agent": "bgow-verified-provisioner/1"})
-    try:
-        with opener.open(request, timeout=60) as response:
-            if response.status != 200 or response.geturl() != url:
-                fail(f"fetch refused for coordinate {artifact.coordinate}: HTTP {response.status}")
-            declared_length = response.headers.get("Content-Length")
-            if declared_length is not None and int(declared_length) > MAX_ARTIFACT_BYTES:
-                fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
-            data = response.read(MAX_ARTIFACT_BYTES + 1)
-    except ProvisioningError:
-        raise
-    except (OSError, ValueError, urllib.error.URLError) as error:
-        fail(f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {error}")
-    if len(data) > MAX_ARTIFACT_BYTES:
-        fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
-    return data
+    not_found: list[str] = []
+    for repository in repositories:
+        url = f"{repository}/{artifact.relative_path.as_posix()}"
+        request = urllib.request.Request(url, headers={"User-Agent": "bgow-verified-provisioner/1"})
+        try:
+            with opener.open(request, timeout=60) as response:
+                if response.status != 200 or response.geturl() != url:
+                    fail(f"fetch refused for coordinate {artifact.coordinate}: HTTP {response.status}")
+                declared_length = response.headers.get("Content-Length")
+                if declared_length is not None and int(declared_length) > MAX_ARTIFACT_BYTES:
+                    fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
+                data = response.read(MAX_ARTIFACT_BYTES + 1)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                not_found.append(url)
+                continue
+            fail(f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {error}")
+        except ProvisioningError:
+            raise
+        except (OSError, ValueError, urllib.error.URLError) as error:
+            fail(f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {error}")
+        if len(data) > MAX_ARTIFACT_BYTES:
+            fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
+        return data
+    fail(f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: absent from pinned repositories {not_found}")
 
 
 def verified_bytes(artifact: Artifact, data: bytes) -> bytes:

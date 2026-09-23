@@ -825,31 +825,26 @@ def _root(root: Path | None) -> Path:
     return REPOSITORY_ROOT if root is None else root
 
 
-def image_licence_evidence(root: Path | None = None) -> dict[str, dict[str, str]]:
-    """Return the toolchain licence rows the repository verifies in the image.
+def image_licence_evidence(root: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Return all explicit toolchain licence rows from the verified lock."""
 
-    Parsed rather than transcribed, so a change to the verified licence bytes
-    fails this tooling instead of being silently contradicted by it.
-    """
-
-    text = (_root(root) / IMAGE_LICENCES).read_text(encoding="utf-8")
-    rows = {
-        match.group("tool"): {
-            "version": match.group("version"),
-            "licence_path": match.group("path"),
-            "licence_sha256": match.group("sha256"),
+    base = _root(root)
+    lock = json.loads((base / TOOLCHAINS_LOCK).read_text(encoding="utf-8"))
+    rows: dict[str, dict[str, Any]] = {}
+    for tool in lock["toolchains"]:
+        licence = tool.get("licence")
+        if not isinstance(licence, dict) or not licence.get("materials"):
+            raise CanonicalError(
+                f"locked toolchain {tool.get('tool_id')} has no explicit licence materials"
+            )
+        rows[tool["tool_id"]] = {
+            "version": tool["version"],
+            "expression": licence["expression"],
+            "materials": licence["materials"],
+            "verifier": licence["verifier"],
         }
-        for match in _LICENCE_ROW.finditer(text)
-    }
-    if len(rows) != 6:
-        raise CanonicalError(
-            f"expected six verified image licence rows, parsed {len(rows)}"
-        )
-    assembly = _ASSEMBLY_EXCEPTION.search(text)
-    if assembly is None:
-        raise CanonicalError("TEMURIN_JDK assembly-exception evidence row is absent")
-    rows["TEMURIN_JDK"]["additional_licence_path"] = assembly.group("path")
-    rows["TEMURIN_JDK"]["additional_licence_sha256"] = assembly.group("sha256")
+    if len(rows) != 14:
+        raise CanonicalError(f"expected fourteen verified toolchain licence rows, got {len(rows)}")
     return rows
 
 
@@ -877,24 +872,44 @@ def locked_closure(root: Path | None = None) -> list[dict[str, Any]]:
                 "version": row["version"],
                 "pin": "sha256:" + row["artifact_sha256"],
                 "licence_disposition": "EXPLICIT_VERIFIED_LICENCE_BYTES",
-                "licence_evidence_path": evidence["licence_path"],
-                "licence_evidence_sha256": evidence["licence_sha256"],
+                "licence_evidence_path": evidence["materials"][0]["path"],
+                "licence_evidence_sha256": evidence["materials"][0]["sha256"],
+                "licence_material": evidence["materials"],
+                "declared_licence": evidence["expression"],
+                "exception": False,
+            }
+        )
+
+    adoption = toolchains["android_foundation"]["adoption"]
+    sources = {row["id"]: row for row in adoption["sources"]}
+    for row in adoption["coordinates"]:
+        source_material = [
+            {
+                "path": f"android-adoption:licenses/{source_id}/{sources[source_id]['license_path']}",
+                "sha256": sources[source_id]["license_sha256"],
+            }
+            for source_id in row["source_ids"]
+        ]
+        pom_name = row["pom_url"].rsplit("/", 1)[1]
+        components.append(
+            {
+                "component_id": row["coordinate"],
+                "ecosystem": "GRADLE_ANDROID_ADOPTION",
+                "version": row["coordinate"].rsplit(":", 1)[1],
+                "pin": "sha256:" + row["pom_sha256"],
+                "licence_disposition": "EXPLICIT_VERIFIED_LICENCE_BYTES",
+                "licence_evidence_path": source_material[0]["path"],
+                "licence_evidence_sha256": source_material[0]["sha256"],
                 "licence_material": [
                     {
-                        "path": evidence["licence_path"],
-                        "sha256": evidence["licence_sha256"],
+                        "path": f"android-adoption:poms/{pom_name}",
+                        "sha256": row["pom_sha256"],
                     },
-                    *(
-                        [
-                            {
-                                "path": evidence["additional_licence_path"],
-                                "sha256": evidence["additional_licence_sha256"],
-                            }
-                        ]
-                        if "additional_licence_path" in evidence
-                        else []
-                    ),
+                    *source_material,
                 ],
+                "declared_licence": row["license_expression"],
+                "sbom_ref": row["sbom_ref"],
+                "source_ids": row["source_ids"],
                 "exception": False,
             }
         )

@@ -3,6 +3,268 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "android_foundation": {
+      "const": {
+        "adoption": {
+          "circuit_manifest_algorithm": "JCS_SHA256_PATH_SIZE_SHA256_V1",
+          "circuit_manifest_sha256": "411830a6937cae26e1bb3ca48e0ba99d2a30899f5c8ef74ab48f327335521fb3",
+          "circuits": [
+            {
+              "path": "multipaz-longfellow/src/commonMain/circuits/7_1_4151_4096_8d079211715200ff06c5109639245502bfe94aa869908d31176aae4016182121",
+              "sha256": "9016d173d8a579a104591b85826798bfbb03eafa7b376ad18c5344eab3a92769",
+              "size": 316385,
+              "url": "https://raw.githubusercontent.com/openwallet-foundation/multipaz/7c0988bee3384d13a0732e0c33336ae0faf3b863/multipaz-longfellow/src/commonMain/circuits/7_1_4151_4096_8d079211715200ff06c5109639245502bfe94aa869908d31176aae4016182121"
+            },
+            {
+              "path": "multipaz-longfellow/src/commonMain/circuits/7_2_4265_4096_6a5810683e62b6d7766ebd0d7ca72518a2b8325418142adcadb10d51dbbcd5ad",
+              "sha256": "deb83076b7300d94f18e287e3fe4705823074979165ad08645c97a93c0363968",
+              "size": 312363,
+              "url": "https://raw.githubusercontent.com/openwallet-foundation/multipaz/7c0988bee3384d13a0732e0c33336ae0faf3b863/multipaz-longfellow/src/commonMain/circuits/7_2_4265_4096_6a5810683e62b6d7766ebd0d7ca72518a2b8325418142adcadb10d51dbbcd5ad"
+            },
+            {
+              "path": "multipaz-longfellow/src/commonMain/circuits/7_3_4307_4096_8ee4849ae1293ae6fe5f9082ce3e5e15c4f198f2998c682fa1b727237d6d252f",
+              "sha256": "25fb28acd806a15b88538ee612f0da47bf29e6dcb0803f2c268c87f3f224b968",
+              "size": 329262,
+              "url": "https://raw.githubusercontent.com/openwallet-foundation/multipaz/7c0988bee3384d13a0732e0c33336ae0faf3b863/multipaz-longfellow/src/commonMain/circuits/7_3_4307_4096_8ee4849ae1293ae6fe5f9082ce3e5e15c4f198f2998c682fa1b727237d6d252f"
+            },
+            {
+              "path": "multipaz-longfellow/src/commonMain/circuits/7_4_4415_4096_5aebdaaafe17296a3ef3ca6c80c6e7505e09291897c39700410a365fb278e460",
+              "sha256": "3a979b6e6a7df8e9404b2293d60c3277d3ba2a1846baa82e5fad75cbe3bbc76b",
+              "size": 336033,
+              "url": "https://raw.githubusercontent.com/openwallet-foundation/multipaz/7c0988bee3384d13a0732e0c33336ae0faf3b863/multipaz-longfellow/src/commonMain/circuits/7_4_4415_4096_5aebdaaafe17296a3ef3ca6c80c6e7505e09291897c39700410a365fb278e460"
+            }
+          ],
+          "compatibility": "AGP_9_2_1_KOTLIN_2_4_GRADLE_9_5_JDK_21_JVM_17",
+          "coordinates": [
+            {
+              "artifacts": [
+                {
+                  "repository_path": "org/multipaz/multipaz/0.100.0/multipaz-0.100.0.module",
+                  "sha256": "f37cfd127e0824803a7ca0f834481281d6d11c1288bad6ff07971645683df25c"
+                }
+              ],
+              "coordinate": "org.multipaz:multipaz:0.100.0",
+              "license_expression": "Apache-2.0",
+              "license_material_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "pom_sha256": "cf054124299a256ff0cc741d17c7bf455151d201fffbe38a6a8d4e88537bf9b9",
+              "pom_url": "https://repo.maven.apache.org/maven2/org/multipaz/multipaz/0.100.0/multipaz-0.100.0.pom",
+              "sbom_ref": "pkg:maven/org.multipaz/multipaz@0.100.0",
+              "source_ids": [
+                "MULTIPAZ"
+              ]
+            },
+            {
+              "artifacts": [
+                {
+                  "repository_path": "org/multipaz/multipaz-android/0.100.0/multipaz-android-0.100.0.aar",
+                  "sha256": "a36600e3d6ea1ff09a229ad24054bd86b37349669aa5595ea2da43fcff53e47d"
+                },
+                {
+                  "repository_path": "org/multipaz/multipaz-android/0.100.0/multipaz-android-0.100.0.module",
+                  "sha256": "fcb43cd64cec1b710789a8644ae9be8ee9a5f68f9597b0ba56872e55d568129e"
+                }
+              ],
+              "coordinate": "org.multipaz:multipaz-android:0.100.0",
+              "license_expression": "Apache-2.0",
+              "license_material_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "pom_sha256": "f90efb01d89eb616e5d2de46ad231f5bfeaab73519d80dcc0347b3f453a71892",
+              "pom_url": "https://repo.maven.apache.org/maven2/org/multipaz/multipaz-android/0.100.0/multipaz-android-0.100.0.pom",
+              "sbom_ref": "pkg:maven/org.multipaz/multipaz-android@0.100.0",
+              "source_ids": [
+                "MULTIPAZ"
+              ]
+            },
+            {
+              "artifacts": [
+                {
+                  "repository_path": "org/multipaz/multipaz-longfellow/0.100.0/multipaz-longfellow-0.100.0.module",
+                  "sha256": "cce96f66cef76997bce96fef62fc93783b608f7bdf3dbf49d32981f40c679b8b"
+                }
+              ],
+              "coordinate": "org.multipaz:multipaz-longfellow:0.100.0",
+              "license_expression": "Apache-2.0",
+              "license_material_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "pom_sha256": "80d508c2e79971f5ba9c9c27c6fc74bdad514ff691ef5b10f75b23322fe60ad4",
+              "pom_url": "https://repo.maven.apache.org/maven2/org/multipaz/multipaz-longfellow/0.100.0/multipaz-longfellow-0.100.0.pom",
+              "sbom_ref": "pkg:maven/org.multipaz/multipaz-longfellow@0.100.0",
+              "source_ids": [
+                "LONGFELLOW",
+                "MULTIPAZ"
+              ]
+            },
+            {
+              "artifacts": [
+                {
+                  "repository_path": "org/multipaz/multipaz-longfellow-android/0.100.0/multipaz-longfellow-android-0.100.0.aar",
+                  "sha256": "f09865d5dbb9cc31ff7cb950a116111be765b1f2ccc319e2b963ba2418f1d25b"
+                },
+                {
+                  "repository_path": "org/multipaz/multipaz-longfellow-android/0.100.0/multipaz-longfellow-android-0.100.0.module",
+                  "sha256": "10c54794b34b57fa002214a86ccaa4886e0b1e888aa9bfe309dd503bf91cdb34"
+                }
+              ],
+              "coordinate": "org.multipaz:multipaz-longfellow-android:0.100.0",
+              "license_expression": "Apache-2.0",
+              "license_material_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "pom_sha256": "afb0dd79e6aa40ec628ceb8c45ad2e0ad3722ae8c31725bf7beac153450322d4",
+              "pom_url": "https://repo.maven.apache.org/maven2/org/multipaz/multipaz-longfellow-android/0.100.0/multipaz-longfellow-android-0.100.0.pom",
+              "sbom_ref": "pkg:maven/org.multipaz/multipaz-longfellow-android@0.100.0",
+              "source_ids": [
+                "LONGFELLOW",
+                "MULTIPAZ"
+              ]
+            }
+          ],
+          "license_closure_sha256": "5042a76f5aa1773d9a0563dc5b288124605a3666e5626f71d32d4bd449dea3b1",
+          "license_pom_count": 460,
+          "multipaz_version": "0.100.0",
+          "native_payloads": [
+            {
+              "aar_repository_path": "org/multipaz/multipaz-longfellow-android/0.100.0/multipaz-longfellow-android-0.100.0.aar",
+              "aar_sha256": "f09865d5dbb9cc31ff7cb950a116111be765b1f2ccc319e2b963ba2418f1d25b",
+              "member_path": "jni/arm64-v8a/libzkp.so",
+              "sha256": "24aa401517fea83e57e4c5b723c8f94b52e79e7acd5d3db2904b4c1ca0ca9bde"
+            },
+            {
+              "aar_repository_path": "org/multipaz/multipaz-longfellow-android/0.100.0/multipaz-longfellow-android-0.100.0.aar",
+              "aar_sha256": "f09865d5dbb9cc31ff7cb950a116111be765b1f2ccc319e2b963ba2418f1d25b",
+              "member_path": "jni/x86_64/libzkp.so",
+              "sha256": "f65db23bc22145cc68f8513d2ef556602a3cd3f859cbe549528124d138872711"
+            }
+          ],
+          "sbom_component_count": 779,
+          "sbom_sha256": "d3d1ef69c0da8e261ef16f4830ba798065a5d071b429cbf906f6bf84d36ae155",
+          "sources": [
+            {
+              "commit": "fe83ec6c4efa5f98bc2439c8b06e5eccd153aca0",
+              "commit_api_url": "https://api.github.com/repos/google/longfellow-zk/commits/fe83ec6c4efa5f98bc2439c8b06e5eccd153aca0",
+              "id": "LONGFELLOW",
+              "license_path": "LICENSE",
+              "license_sha256": "23a6981afa4326bdc659e4ca640acea5648c35f10c1a46b633efbd5a0fae1fbe",
+              "license_url": "https://raw.githubusercontent.com/google/longfellow-zk/fe83ec6c4efa5f98bc2439c8b06e5eccd153aca0/LICENSE",
+              "repository": "https://github.com/google/longfellow-zk",
+              "tree": "829f5dd115f3b5bdd77dc57c72293a5ccc3ca244"
+            },
+            {
+              "commit": "7c0988bee3384d13a0732e0c33336ae0faf3b863",
+              "commit_api_url": "https://api.github.com/repos/openwallet-foundation/multipaz/commits/7c0988bee3384d13a0732e0c33336ae0faf3b863",
+              "id": "MULTIPAZ",
+              "license_path": "LICENSE",
+              "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "license_url": "https://raw.githubusercontent.com/openwallet-foundation/multipaz/7c0988bee3384d13a0732e0c33336ae0faf3b863/LICENSE",
+              "repository": "https://github.com/openwallet-foundation/multipaz",
+              "tree": "b8e6fa564029d675b75cc1cdb21735032e56e1c2"
+            }
+          ],
+          "status": "ACCEPTED_FOUNDATION_ADOPTION"
+        },
+        "dependency_closure": {
+          "artifacts": 1301,
+          "components": 779,
+          "metadata_sha256": "c36c956b70ef1b9c0d27790163fd3d708ecf5f6eca0071f1e0c684f77b0a400a"
+        },
+        "executables": {
+          "adb_sha256": "a902be8f45c6c62e76c9efaf6947a0fa747c9cabd89a2ac8e0d16ecb30b3ed01",
+          "apksigner_sha256": "b47549e373b895ce6ca620d0c7887e674d9615ffa837a86ac601dcfd04adb0f0"
+        },
+        "jdk": {
+          "archive": "OpenJDK21U-jdk_x64_linux_hotspot_21.0.12.1_1.tar.gz",
+          "archive_sha256": "ce79869e1307ed8ee1e2baa86a412b1eb5b75d10a01006d788a6f968bcfaee94",
+          "archive_size": 207473347,
+          "archive_url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/OpenJDK21U-jdk_x64_linux_hotspot_21.0.12.1_1.tar.gz",
+          "tree_entries": 541,
+          "tree_sha256": "22aa362e1851a79774038f071bdb3bb877e0ed8bcbfda1f70b3e64a9e99799b8"
+        },
+        "kvm_policy": {
+          "device": "/dev/kvm",
+          "fallback": "PROHIBITED",
+          "missing_reason": "ANDROID_KVM_UNAVAILABLE"
+        },
+        "matrix": {
+          "android_gradle_plugin": "9.2.1",
+          "gradle": "9.5.0",
+          "java_runtime": "21.0.12+1-LTS",
+          "jvm_target": "17",
+          "kotlin": "2.4.0"
+        },
+        "owner_task": "BGOW-001.82",
+        "sdk_packages": [
+          {
+            "archive": "build-tools_r37_linux.zip",
+            "archive_sha1": "70954e99f4c3d9d46ee70fa32624672fe7cd6ebe",
+            "archive_sha256": "01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060",
+            "archive_size": 66135704,
+            "archive_url": "https://dl.google.com/android/repository/build-tools_r37_linux.zip",
+            "license_id": "android-sdk-license",
+            "package_id": "build-tools;37.0.0",
+            "revision": "37.0.0",
+            "tree_entries": 196,
+            "tree_sha256": "03a84cf0a3a8ad28949ca61c0c0d0443afa58f04916bd31d10527276be719347"
+          },
+          {
+            "archive": "commandlinetools-linux-16111833_latest.zip",
+            "archive_sha1": "e025545c62a8e64c7559119566a569fb1dec5f60",
+            "archive_sha256": "0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8",
+            "archive_size": 181052239,
+            "archive_url": "https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip",
+            "license_id": "android-sdk-license",
+            "package_id": "cmdline-tools;latest",
+            "revision": "23.0",
+            "tree_entries": 328,
+            "tree_sha256": "d5512661ff4684574e7b8ce5fccea11f690902ef6bc36ecd9ca4b10343e30050"
+          },
+          {
+            "archive": "emulator-linux_x64-15917651.zip",
+            "archive_sha1": "1b1f78891abf8ec268264356e1365c25519e8379",
+            "archive_sha256": "95771e0ae431897b2a4bd2d97fa095f29a8b0624a7b216baf529f9306161c266",
+            "archive_size": 334378080,
+            "archive_url": "https://dl.google.com/android/repository/emulator-linux_x64-15917651.zip",
+            "license_id": "android-sdk-license",
+            "package_id": "emulator",
+            "revision": "37.1.11",
+            "tree_entries": 447,
+            "tree_sha256": "06b181f1e3067d8944c1032a07de4084c21195329358b98d3edff586d7fa9de2"
+          },
+          {
+            "archive": "platform-tools_r37.0.1-linux.zip",
+            "archive_sha1": "477254aa5f903c15cf51001717bdf347fb6b53e0",
+            "archive_sha256": "d230f13842f60f782a8645f9c813f8f845bf36089ea7289f28c48f17979313f1",
+            "archive_size": 9054187,
+            "archive_url": "https://dl.google.com/android/repository/platform-tools_r37.0.1-linux.zip",
+            "license_id": "android-sdk-license",
+            "package_id": "platform-tools",
+            "revision": "37.0.1",
+            "tree_entries": 14,
+            "tree_sha256": "6d0d92c02434201e6d3318df2ccd44db5aaf2dd1086e0f441429e03a22664ed3"
+          },
+          {
+            "archive": "platform-37.0_r02.zip",
+            "archive_sha1": "ed8ebf7f8822a4de5686d427f237d2fa30ff7410",
+            "archive_sha256": "840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d",
+            "archive_size": 67281901,
+            "archive_url": "https://dl.google.com/android/repository/platform-37.0_r02.zip",
+            "license_id": "android-sdk-license",
+            "package_id": "platforms;android-37.0",
+            "revision": "2",
+            "tree_entries": 14251,
+            "tree_sha256": "b73d7d3b374bbb4f1fab42669d25dab58c02793f5f663463c55545105696c22f"
+          },
+          {
+            "archive": "x86_64-37.0_r06.zip",
+            "archive_sha1": "629e507fd5b737c2c836b12b52c81cd0e3b12399",
+            "archive_sha256": "43f1d4eadf9117a505bbd815704ac5d9aaf4c7ce61c9d99f66305245ce00a191",
+            "archive_size": 2234615040,
+            "archive_url": "https://dl.google.com/android/repository/sys-img/google_apis/x86_64-37.0_r06.zip",
+            "license_id": "android-sdk-license",
+            "package_id": "system-images;android-37.0;google_apis;x86_64",
+            "revision": "6",
+            "tree_entries": 50,
+            "tree_sha256": "39786b729ce6f2682b913f269816aedfba6946136a0e178646f83d10925716c8"
+          }
+        ],
+        "status": "ACCEPTED_FOUNDATION_INPUT"
+      }
+    },
     "baseline_versions_lock_sha256": {
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
@@ -118,6 +380,52 @@
             "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
+          "licence": {
+            "additionalProperties": false,
+            "properties": {
+              "expression": {
+                "pattern": "^[A-Za-z0-9.+() -]{1,256}$",
+                "type": "string"
+              },
+              "materials": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "path": {
+                      "pattern": "^[^\\x00-\\x1f]{1,1024}$",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "pattern": "^[0-9a-f]{64}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "sha256"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 8,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              },
+              "verifier": {
+                "enum": [
+                  "ANDROID_FOUNDATION",
+                  "FOUNDATION_IMAGE"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "expression",
+              "materials",
+              "verifier"
+            ],
+            "type": "object"
+          },
           "tool_id": {
             "pattern": "^[A-Z][A-Z0-9_]{0,127}$",
             "type": "string"
@@ -130,7 +438,8 @@
         "required": [
           "tool_id",
           "version",
-          "artifact_sha256"
+          "artifact_sha256",
+          "licence"
         ],
         "type": "object"
       },
@@ -148,7 +457,8 @@
     "status",
     "baseline_versions_lock_sha256",
     "toolchains",
-    "mobile_static_assessment"
+    "mobile_static_assessment",
+    "android_foundation"
   ],
   "type": "object",
   "x-bgow-canonical-input-set-sha256": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229",
@@ -160,7 +470,8 @@
     "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
     "ISSUED_ARTIFACT_SIGNING_PROVIDER_RUNTIME_PASS_AND_PRODUCTION_ADMISSION_ARE_PROHIBITED",
     "OWNER_PATH_IS_SCRIPTS_BUILD_TOOLCHAINS_LOCK_JSON",
-    "MOBILE_STATIC_ASSESSMENT_ROW_IS_THE_AUTHORITATIVE_BYTE_IDENTICAL_MOBSF_INPUT_FOR_ANDROID_AND_IOS"
+    "MOBILE_STATIC_ASSESSMENT_ROW_IS_THE_AUTHORITATIVE_BYTE_IDENTICAL_MOBSF_INPUT_FOR_ANDROID_AND_IOS",
+    "ANDROID_FOUNDATION_BINDS_EXACT_SDK_JDK_MATRIX_DEPENDENCY_CLOSURE_AND_ACCEPTED_LONGFELLOW_ADOPTION"
   ],
   "x-bgow-source-base-commit": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
 }

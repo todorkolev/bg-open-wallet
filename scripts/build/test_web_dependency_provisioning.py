@@ -23,7 +23,7 @@ SPEC.loader.exec_module(provision_web_dependencies)
 class WebDependencyProvisioningTest(unittest.TestCase):
     def test_repository_manifest_pins_exact_npm_and_browser_closure(self) -> None:
         manifest = provision_web_dependencies.load_manifest(MANIFEST_PATH, PACKAGE_LOCK_PATH)
-        self.assertEqual(24, len(manifest.artifacts))
+        self.assertEqual(27, len(manifest.artifacts))
         self.assertEqual(
             [("axe-core", "4.10.3")],
             [(package.name, package.version) for package in manifest.npm_packages],
@@ -34,7 +34,7 @@ class WebDependencyProvisioningTest(unittest.TestCase):
             "11cedb5568cd374a76eb738e40bd434cd0c9956820fb406b8bd9edca53428d3e",
             manifest.browser.archive.sha256,
         )
-        self.assertEqual(22, len(manifest.browser.runtime_packages))
+        self.assertEqual(25, len(manifest.browser.runtime_packages))
 
     def test_sealed_entrypoint_verifies_before_install_extract_or_launch(self) -> None:
         entrypoint = (ROOT / "scripts/build/container-entrypoint.sh").read_text(encoding="utf-8")
