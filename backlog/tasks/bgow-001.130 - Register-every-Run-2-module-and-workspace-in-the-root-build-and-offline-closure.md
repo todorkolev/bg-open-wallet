@@ -3,11 +3,11 @@ id: BGOW-001.130
 title: >-
   Register every Run 2 module and workspace in the root build and offline
   closure
-status: In Progress
+status: Rework
 assignee:
   - '@bgow-130-implementation-sol-c2'
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-23 17:25'
+updated_date: '2026-09-23 19:26'
 labels:
   - implementation
 milestone: m-0
@@ -139,6 +139,27 @@ For the new first-party npm exception rows introduced here, producing_task must 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 4
+Worker branch: codex/bgow-001-130-attempt-4
+Verification commands: make verify; git diff --check
+
+User boundary: finish only BGOW-001.130 (Register every Run 2 module and workspace in the root build and offline closure) with gpt-5.6-sol/high, then stop after exact acceptance, Done and push. No next task. Reuse implementation worker bgow-130-implementation-sol-c2 without compact; Luna coordinates it, root alone owns ledger, official gates, integration and push. All Git/build work uses Docker fa2385b377cb as vscode in the isolated aw-bgow-144-implementation-a3 worktree.
+
+C3 fd9f237102a26d9f688cee358fa3dc5f4aad5217 remains unintegrated. Root exact-C3 make verify failed 9/411 at the foundation stage, log SHA2569536d3d39f4bfbe45503c7d240f88a826878bd5473d423f67cd32c7549fe3730, official-gates SHA2562a2339b7ff5df418ba314c4fbf34d9b1d58552243c95ef9b8e0a3ad02d1a2978. Fresh reviewer bgow-130-candidate-review-sol-c3 returned REWORK with exactly two blocking findings, zero nonblocking, report /home/vscode/bgow-scratch/evidence/BGOW-001.130/3/bgow-130-candidate-review-sol-c3/FULL-REVIEW.md SHA256d09bd3c418db4bd47ba6745b778c81f36b54d0427b4cf8e9e9661c48ef8ad899. Root read it fully. All C2 F1-F4 and AC1-AC4/AC6/AC7 are verified resolved/passing; C3-F1/C3-F2 are new generated-consumer edges, not prior-area repeats.
+
+The mandatory pre-fourth-attempt read-only triage completed and root read its full report: /home/vscode/bgow-scratch/triage/BGOW-001.130/c3-official-gate-causal-triage/REPORT.md SHA256d9fdd8a66982b206c643c6f79beb53380c8d244d642d97c696d53beada5ad6e2. It found current49 scopes sufficient, unchanged contract/canonical inputs, no ownership/architecture blocker, and a proportionate two-file/four-scalar repair. Attempt4 is the first repair of these exact edges.
+
+Reuse C3 ordinary-source delta without its parent/task state. Freeze all producer bytes before derivation. In packages/testkit/onboarding/oracle/result/run-result.mjs bind the final foundation-reproducibility-v1.json SHA256 15f37168329fe991e55d4e8a51e3cfc8bcf58fce54b82c2c770e6911d6c0b9b2. In scripts/release/SECURITY-EXIT.json replace only the three causally affected MOBSF negative_case_id values with final identities: COORDINATED_LOCK_DRIFT 5cc0c87a46efea374e34f8bf7bc7cb4a706a8cbc034effb57ee42769528b959c; MALFORMED_FINDING afc4b70764e3af71f630a19098f9b18cbd445880440b0e9a841bf2aa08c1851b; NONPASS_PUBLICATION bb28f473df25f4657adc96ec9d458f5a4390a9ac8e136a35a0924a5913ba3703. Preserve row order, criteria, test names, rejection behavior, all other rows and selected-FULL bytes.
+
+Required order/evidence: snapshot/freeze producers; generate/check foundation; full650-output inventory; bind final manifest consumer; second generate/check with identical inventory; execute all three previously failing G2 tests; derive/compare the complete active SECURITY-EXIT mapping, change exactly the three affected IDs; run identity-sensitivity and full mapping control/deletion tests; confirm non-MOBSF rows, selected-FULL family and 650 generated outputs remain preserved; exact scope/ancestry/cleanliness/diff check. Do not rely on narrow lock-line or licence-only selectors. Root later reruns full make verify on exact C4.
+
+No new SDK/JDK/Maven/npm/Go/image/download is needed. Focused additional peak <=2GiB; require >=12GiB free including 10GiB reserve. Root official aggregate later retains20GiB peak+10GiB reserve. Preserve historical evidence and C3 diagnostic failures. New attempt evidence /home/vscode/bgow-scratch/evidence/BGOW-001.130/4/<worker-id>/, manifest excludes itself and digest sidecar.
+
+Carry forward cold web archive404/cached verified payload limitation and N3/N4/N5/N9 later-task handoffs. Produce one nonmerge candidate sole child of this checkpoint and wait for root review/gates.
+
+Archived prior checkpoint notes:
+
+`````````text
 Attempt: 3
 Worker branch: codex/bgow-001-130-attempt-3
 Verification commands: make verify; git diff --check
@@ -232,4 +253,5 @@ P16 F6 handoff: BGOW-001.81 now owns the initial six active-component foundation
 ``````
 ```````
 ````````
+`````````
 <!-- SECTION:NOTES:END -->
