@@ -3,10 +3,11 @@ id: BGOW-001.130
 title: >-
   Register every Run 2 module and workspace in the root build and offline
   closure
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@bgow-130-implementation-claude-a1'
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-23 10:46'
+updated_date: '2026-09-23 11:29'
 labels:
   - implementation
 milestone: m-0
@@ -130,6 +131,23 @@ Extend scripts/release/evidence.py only for the first-party npm workspace licenc
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-130-attempt-1
+Verification commands: make verify; git diff --check
+
+Assigned provider/model: Claude claude-opus-5, high effort. Luna coordinates persistent worker lifecycle; root owns official verification, review decision, ledger and integration. Use the already prepared isolated implementation worktree through Docker as vscode; never write the campaign checkout.
+
+Reviewed plan P12 e620a18f24d27c1a54d8b4f488b87f20d738d84c: independent reviewer bgow-130-plan-review-claude-p11 PASS; 0 blocking, 5 nonblocking findings, F1-F3 closed. Root read full host report /home/user/bgow-scratch/evidence/planning/20260923-p12/bgow-130-plan-review-p12-claude-a1/FINAL-REVIEW.md SHA256 68cee7392e8cf6f0cfbb631d987cf9e4a558cfae79ff823223dbce7991c1a6ee and completed semantic corpus addendum ADDENDUM-CORPUS-COMPLETION.md there SHA256 f934c17657ceea5f30c9955058b4c6621bfbc0aaf8df319cf82fd481d189345d. Root P12 make verify-automation PASS log SHA256 dd1f8df216f5d2dbfa65126b753135767131bd82a632b45f69ad0665cdc2b94c; dispatch preflight PASS 2026-09-23T11:28:14Z log SHA256 a1936ebcf80a760d78a727f1826f9b3af75be5df6b2c6c3d7c56257b0a7ca708, both under /home/vscode/bgow-scratch/evidence/planning/20260923-p12/manager/.
+
+Manager's current-source assessment, to be verified by the worker: six accepted foundation Gradle descriptors exist; root npm has only build-logic/node-foundation; go.work has only go-foundation, transparency-service and witness-service. Both Android child descriptors, all three new npm package descriptors, SPIRE go.mod and both Keycloak extension descriptors are absent. Preserve accepted Android SDK/adoption closure and add only the remaining configuration plus its causal lock/evidence consumers.
+
+Nonblocking dispositions to carry into Final Summary: N1, preserve existing EXCEPTION_PRODUCING_TASK and accurate exception evidence; report any conflict between new-row attribution and the bounded reviewed Plan before an out-of-contract edit. N2, SVC-PID component_ids traceability deferred to the next permitted plan checkpoint, no Description change here. N3, carry INC-004/INC-006 seven-handoff-state verification to BGOW-001.136 and final completion review; do not reopen accepted incident work. N4, archival evidence labels in BGOW-001.81/.144 remain fenced validator-green history, no edit here. N5, FULL final-review follows current DEC-030/docs and BGOW-001.46/.47; older external-keyholder skill wording is a manager-owned automation follow-up before the release tail, never ordinary worker scope.
+
+Before every download/build/image/copy operation measure free space, conservatively estimate extra peak and reserve at least 10 GiB beyond that peak. Stop if insufficient; recheck between major stages. Reuse retained SDK/JDK/offline caches, preserve evidence, avoid duplicate large copies.
+
+Preserved reviewed planning context:
+
+`````text
 Current pre-dispatch plan correction for BGOW-001.130 (Register every Run 2 module and workspace in the root build and offline closure): resolve the independent P11 review findings before the first implementation attempt. Scope 45 becomes 47; all 7 AC, 3 DoD, dependencies and canonical references remain unchanged. Add OPS-IAM to Description component traceability because its COMPONENT.yaml is already owned here. No implementation attempt or candidate exists.
 
 P11 ae0fa95d7eb20131e587a16ceabe01391295fe46 received REWORK from fresh Claude Opus5/high reviewer bgow-130-plan-review-p11-claude-a1. Host report /home/user/bgow-scratch/evidence/planning/20260923-p11/bgow-130-plan-review-p11-claude-a1/FINAL-REVIEW.md, SHA256 8abcf10e1b682777523ec0c85a8750af44b3ccc30af95b0998903b8b2e596c0f. F1 BLOCKING: scripts/release/evidence.py is a required licence/SBOM consumer of the six new first-party npm lock rows, not merely contingent; add its exact path with the bounded Plan outcome. F2 NON-BLOCKING: allow go.work.sum only if actual workspace resolution materializes necessary checksums. F3 NON-BLOCKING: correct OPS-IAM traceability at this permitted plan checkpoint. The reviewer disclosed that full current-corpus/outstanding-graph comparison was not completed; root requires completion of that omitted review, in addition to resolving F1-F3, before current-plan PASS and dispatch.
@@ -143,4 +161,5 @@ Preserved planning and immutable superseded history:
 ````text
 P16 F6 handoff: BGOW-001.81 now owns the initial six active-component foundation descriptors and shared Gradle registration needed for its native-lock-consumption acceptance. This task retains its scope and dependencies, preserves/verifies those accepted build paths and adds its remaining Android/npm configuration and required dependency closure. Do not recreate or discard prior registrations or their regressions; product behavior remains with component tasks.
 ````
+`````
 <!-- SECTION:NOTES:END -->
