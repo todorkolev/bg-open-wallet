@@ -3,11 +3,11 @@ id: BGOW-001.130
 title: >-
   Register every Run 2 module and workspace in the root build and offline
   closure
-status: In Progress
+status: To Do
 assignee:
   - '@bgow-130-implementation-claude-a1'
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-23 11:29'
+updated_date: '2026-09-23 14:57'
 labels:
   - implementation
 milestone: m-0
@@ -76,6 +76,10 @@ modified_files:
   - scripts/release/SECURITY-EXIT.json
   - scripts/release/evidence.py
   - go.work.sum
+  - >-
+    apps/operator-portal/src/main/kotlin/bg/openwallet/apps/operatorportal/ComponentFoundation.kt
+  - >-
+    apps/operator-portal/src/test/kotlin/bg/openwallet/apps/operatorportal/ComponentFoundationTest.kt
 parent_task_id: BGOW-001
 type: task
 ordinal: 130000
@@ -92,7 +96,7 @@ Ownership: Producer for the WP-00-owned shared roots, executed under WP-10 becau
 requirement_ids: SUP-001; GOV-003; GOV-004; OPS-001
 acceptance_ids: ACC-014; ACC-026; ACC-041
 contract_ids: CTR-021
-component_ids: OPS-PLATFORM; OPS-IAM; SVC-PREG; SVC-CATALOG; ADP-PROVIDER-NOTIF; ADP-SCA; ADP-MATCH; APP-OPERATOR; APP-AND; APP-VERIFIER; APP-IOS; PKG-TESTKIT
+component_ids: OPS-PLATFORM; OPS-IAM; SVC-PID; SVC-PREG; SVC-CATALOG; ADP-PROVIDER-NOTIF; ADP-SCA; ADP-MATCH; APP-OPERATOR; APP-AND; APP-VERIFIER; APP-IOS; PKG-TESTKIT
 journey_ids: J-14; J-15; J-17; J-18; J-19; J-24
 <!-- SECTION:DESCRIPTION:END -->
 
@@ -126,11 +130,30 @@ New exact Maven coordinates change the global verification metadata and its Andr
 After final workspace, Maven and Go producer bytes are frozen, re-derive every causally affected SECURITY-EXIT negative-case identity and its dependent mapping binding, preserving all abuse-case rows, order, criteria, tests and rejection behavior. Expanded npm closure and changed toolchain bytes are exact fixture inputs; old fixture digests cannot be retained by assertion. Check complete output/refusal closure before candidate freeze. Existing mobile qualification scope owns required source-input updates while preserving its accepted conditional ledger and later qualification outcomes. A new necessity outside the exact scope must be reported before writing; The root go.work.sum is in scope only when actual Go workspace resolution needs checksum entries beyond the module go.sum files; retain the causal resolution evidence and exact native-lock attribution, and do not create an empty or speculative file. Follow existing licence evidence, never invent a licence or weaken a check to avoid an ownership boundary.
 
 Extend scripts/release/evidence.py only for the first-party npm workspace licence-exception justifications and FIRST_PARTY_NPM_EXCEPTIONS membership required by the new workspace-directory and link rows. Preserve every existing justification, the PyYAML exception, EXCEPTION_PRODUCING_TASK and the required non-distribution wording. Match the real locked closure without fabricating a licence, weakening the evidence checks or changing unrelated release behavior.
+
+The existing APP-OPERATOR foundation admission binding and its corresponding tests must admit the exact coordinated native-lock set in its component manifest: both gradle/verification-metadata.xml and package-lock.json. The two exact ComponentFoundation.kt/ComponentFoundationTest.kt paths are configuration-consumer closure, not new component behavior. Preserve exact canonical manifest-byte admission, all existing field and lock checks, and explicit refusal when either required lock row is missing or altered; do not disable the foundation gate or loosen the admitted manifest to work around the new registration.
+
+For the new first-party npm exception rows introduced here, producing_task must identify BGOW-001.130. Preserve EXCEPTION_PRODUCING_TASK and the historical producing-task bindings of every existing exception row; preserving the old constant does not require attributing newly introduced rows to an earlier task. This is the bounded licence-evidence outcome already owned here, not a change to unrelated release semantics.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Current plan correction after the first BGOW-001.130 (Register every Run 2 module and workspace in the root build and offline closure) candidate reported the AC5 scope boundary before retaining any forbidden edit. Scope47 becomes49, adding only the APP-OPERATOR ComponentFoundation.kt and ComponentFoundationTest.kt paths below. All7 AC,3 DoD, dependencies and canonical references stay unchanged. N1 producing-task attribution is clarified within the existing evidence.py scope; N2 SVC-PID traceability is corrected at this permitted planning checkpoint. No candidate is accepted and the next implementation attempt will be2 after current-plan review/preflight.
+
+Prior unintegrated candidate a5b1314449b182832f41f2bd9ed7e265cdfa742b is a clean sole child of assigned checkpoint5ffe78fd5781c14f358a904b2b0fe09d09ac196a. Root verify-candidate passed53changed paths within47scope entries, logSHA2560ab31cd8ea414a7d47ba205b0b9daad39e30d04ab00d22cc5442987f4fcceb3e. Evidence root /home/vscode/bgow-scratch/evidence/BGOW-001.130/1/bgow-130-implementation-claude-a1/: SUMMARY.md SHA2561359d97f840916b10f0fe6607286bd0ebc5252f6d4a6d4698c9ad042e3c411e0; scope-blocker/BLOCKER.md SHA25639934c819c19e11b41d595ffed508fb5390e67d9d6a17b85621d3769cc7acc2d. Root read both. Original MANIFEST.sha256 digest d768a4f33bd3572242b6e049441f00761bc8f53b272eed32e6d43dbb4ba5c702 has36valid payload rows and one invalid self-reference; preserve it as historical evidence and omit self-inclusion in the next manifest.
+
+The sealed workload refuses the current APP-OPERATOR manifest because its foundation binding still admits only one NATIVE_LOCK. The new npm registration correctly gives this component two native locks. A disposable copy changing exactly the two newly scoped source/test paths passed the full sealed workload:166tasks,39m4s, exit0. Minimal patch SHA2562d3e6b53a776e4b688a95d8e884db533a4855ef799ccef9b3dfe366354a2f91b; passing log SHA25641b6baba7c927612550b8fdb9a2263a59a0ffda1153d5bf4eca74186e642e8d4. Those files remained unchanged in the candidate. Root did not repeat the known failing expensive gate and does not transfer the disposable-copy result to a future candidate.
+
+Reuse the completed candidate delta and the same idle Claude Opus5/high implementation context after the new assigned checkpoint; no compact or restart is needed for this same task. Keep one final nonmerge candidate child and retain every prior causal proof/property. Fresh checks and independent review still bind the new exact candidate. Current canonical docs did not change. N3 incident-handoff verification, N4 fenced historical evidence and N5 FULL automation wording retain the recorded dispositions in the archived dispatch below.
+
+Cold re-fetch of one unchanged pinned web-store Ubuntu archive returned404; the existing content-addressed payload was copied to the new workspace-lock cache key and fully reverified against the unchanged repository manifest. Preserve that disclosure and the verified cache; no digest/pin relaxation or claimed cold reproducibility. Re-evaluate the limit at candidate review and hand it forward to offline-store packaging.
+
+Keep the user disk rule: measure before every large operation, conservative additional peak plus at least10GiB reserve, stop if insufficient. Evidence, accepted SDK/JDK and verified stores are retained.
+
+Archived prior dispatch and reviewed context:
+
+``````text
 Attempt: 1
 Worker branch: codex/bgow-001-130-attempt-1
 Verification commands: make verify; git diff --check
@@ -162,4 +185,5 @@ Preserved planning and immutable superseded history:
 P16 F6 handoff: BGOW-001.81 now owns the initial six active-component foundation descriptors and shared Gradle registration needed for its native-lock-consumption acceptance. This task retains its scope and dependencies, preserves/verifies those accepted build paths and adds its remaining Android/npm configuration and required dependency closure. Do not recreate or discard prior registrations or their regressions; product behavior remains with component tasks.
 ````
 `````
+``````
 <!-- SECTION:NOTES:END -->
