@@ -3,11 +3,11 @@ id: BGOW-001.130
 title: >-
   Register every Run 2 module and workspace in the root build and offline
   closure
-status: To Do
+status: In Progress
 assignee:
   - '@bgow-130-implementation-claude-a1'
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-23 14:57'
+updated_date: '2026-09-23 15:18'
 labels:
   - implementation
 milestone: m-0
@@ -139,6 +139,27 @@ For the new first-party npm exception rows introduced here, producing_task must 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker branch: codex/bgow-001-130-attempt-2
+Verification commands: make verify; git diff --check
+
+Reuse persistent worker bgow-130-implementation-claude-a1, Claude Opus5/high, for this same task without compact/restart. Luna coordinates its lifecycle; root retains gates/ledger/integration. All Git/build operations use Docker fa2385b377cb as vscode in the assigned isolated aw-bgow-144-implementation-a3 worktree, never the campaign checkout. The checkpoint commit supplies the exact new base.
+
+Plan P13 205ed94f3c1f6745d1015f17c61a366f3c5a9cc6 has an independent exact-P13 PASS from retained reviewer bgow-130-plan-review-claude-p11. Root read full report /home/user/bgow-scratch/evidence/planning/20260923-p13/bgow-130-plan-review-p13-claude-a1/FINAL-REVIEW.md, SHA25649e650d7ed268763c2ba4b67dbc8a9762b67895cc0f688960daa02d0fb4766db. No blockers; N1/N2 closed by Plan and must be realized in this candidate. Report enumerates seven nonblocking entries N3-N9 (its total says six); individual findings are retained below. Current docs/baseline and P12 completed full-corpus coverage are unchanged. Root P13 make verify-automation PASS logSHA2565e1f2cb6f95c02fdeed1775dd7c2f9dd1d696655e52d5d29a4882074162a7898; dispatch preflight PASS15:17:25UTC logSHA256c3b7bdf98c52f261d0a474e9339d23b3b5647564129b03209e3a754387aec39f, under evidence/planning/20260923-p13/manager.
+
+Remaining delta, based on root source/evidence inspection and to be verified by worker: reuse the ordinary-source diff of unintegrated C1 a5b1314449b182832f41f2bd9ed7e265cdfa742b, then fix the exact APP-OPERATOR two-lock foundation admission/main-test pair now in scope, preserve all byte/refusal protections and prior candidate properties, attribute new npm exceptions to this task while preserving all historical rows/constant, and update the stale in-scope build rationale. Do not import C1's parent/task state, redo accepted SDK/adoption setup, or start another broad implementation. Produce one nonmerge candidate child of the newly assigned checkpoint. Root verified C1 scope and36payload manifest entries; its self-hash row was invalid and remains archived. New MANIFEST.sha256 must exclude itself; report its digest separately.
+
+Prior review areas: native-lock admission is the only proven out-of-scope consumer, now owned here. N7 requires preserving genuine foreign-lock refusal coverage: changing gradle lock to package-lock.json now makes duplicates, so use a genuinely foreign lock for the wrong-lock case and label any duplicate-row case separately. Map retained/changed test properties; no coverage may disappear behind green tests. N8 correct the stale operator Gradle rationale within existing scope. N6 is consciously resolved by assigning this active attempt to the same persistent worker.
+
+Carry N3 incident seven-state verification to BGOW-001.136/final review, N4 fenced history unchanged, N5 FULL automation wording as manager-owned follow-up before release tail, and N9 foundation-pair ownership handoff to later operator tasks into Final Summary. Later portal modules must preserve this admission binding and regressions, not absorb or loosen them.
+
+Keep the cold web-archive404/cache-copy disclosure from C1. Preserve and reverify the identical pinned store; never relax a digest/pin or claim a cold re-fetch succeeded. All new acceptance and review binds the new exact candidate; prior disposable-copy PASS is diagnosis only. Preserve already completed proof logs and avoid duplicate active probes.
+
+Before every large operation measure free disk, conservatively estimate aggregate additional peak and reserve at least10GiB beyond it; stop if insufficient. Reuse existing SDK/JDK/offline stores and remove only proven disposable test copies after retaining logs.
+
+Archived plan and prior dispatch:
+
+```````text
 Current plan correction after the first BGOW-001.130 (Register every Run 2 module and workspace in the root build and offline closure) candidate reported the AC5 scope boundary before retaining any forbidden edit. Scope47 becomes49, adding only the APP-OPERATOR ComponentFoundation.kt and ComponentFoundationTest.kt paths below. All7 AC,3 DoD, dependencies and canonical references stay unchanged. N1 producing-task attribution is clarified within the existing evidence.py scope; N2 SVC-PID traceability is corrected at this permitted planning checkpoint. No candidate is accepted and the next implementation attempt will be2 after current-plan review/preflight.
 
 Prior unintegrated candidate a5b1314449b182832f41f2bd9ed7e265cdfa742b is a clean sole child of assigned checkpoint5ffe78fd5781c14f358a904b2b0fe09d09ac196a. Root verify-candidate passed53changed paths within47scope entries, logSHA2560ab31cd8ea414a7d47ba205b0b9daad39e30d04ab00d22cc5442987f4fcceb3e. Evidence root /home/vscode/bgow-scratch/evidence/BGOW-001.130/1/bgow-130-implementation-claude-a1/: SUMMARY.md SHA2561359d97f840916b10f0fe6607286bd0ebc5252f6d4a6d4698c9ad042e3c411e0; scope-blocker/BLOCKER.md SHA25639934c819c19e11b41d595ffed508fb5390e67d9d6a17b85621d3769cc7acc2d. Root read both. Original MANIFEST.sha256 digest d768a4f33bd3572242b6e049441f00761bc8f53b272eed32e6d43dbb4ba5c702 has36valid payload rows and one invalid self-reference; preserve it as historical evidence and omit self-inclusion in the next manifest.
@@ -186,4 +207,5 @@ P16 F6 handoff: BGOW-001.81 now owns the initial six active-component foundation
 ````
 `````
 ``````
+```````
 <!-- SECTION:NOTES:END -->
