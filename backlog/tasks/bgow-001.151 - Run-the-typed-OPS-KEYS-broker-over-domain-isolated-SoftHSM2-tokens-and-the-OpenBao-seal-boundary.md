@@ -7,7 +7,7 @@ status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-24 04:26'
+updated_date: '2026-09-24 05:06'
 labels:
   - feature
   - implementation
@@ -76,6 +76,10 @@ Package the existing typed broker as the key-broker OCI unit over digest-pinned 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-151-attempt-1
+Verification commands: infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm verify-candidate BGOW-001.151 --base A --candidate C
+
 Attempt 1. Manager implements locally in isolated branch codex/bgow-001-151-attempt-1; only independent reviewer is Codex 6 Sol Max. Before work, current infra/key-management has the in-process JCA TypedKeyBroker, catalogue, workload SVID policy and G1 lock admission, but no deployable PKCS#11 broker or Dockerfile. infra/iam/compose.yaml still contains a placeholder OpenBao service. These observations require verification against the exact base.
 
 Verification: task-owned live SoftHSM2/OpenBao/mTLS smoke and all nine runtime tests plus exact negative-oracle registry; existing OPS-KEYS tests with no lost names; make verify on exact candidate; git diff --check; independent exact-C review. Resolve image/module/plugin digests and retain content-addressed receipts outside the source candidate. Check free disk before pulls/builds and keep at least 10 GiB beyond estimated peak.
