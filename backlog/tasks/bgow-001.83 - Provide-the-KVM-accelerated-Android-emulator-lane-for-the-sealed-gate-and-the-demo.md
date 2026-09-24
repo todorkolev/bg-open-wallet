@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.83
 title: Run the KVM Android emulator lane and admit it as a qualification input class
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex-manager'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-11 06:36'
+updated_date: '2026-09-24 02:07'
 labels:
   - implementation
 milestone: m-0
@@ -64,3 +65,17 @@ journey_ids: J-01; J-04; J-10
 <!-- SECTION:PLAN:BEGIN -->
 Add the emulator lifecycle and readiness probe to the platform scripts and the demo composition, extend the qualification harness with the emulator input class beside the physical one, and wire run-scoped DNS and trust into the emulator. Prove readiness and teardown with an adb-driven smoke drive and prove that an emulator result cannot be recorded against a physical-hardware row.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-83-attempt-1
+Verification commands: pinned KVM emulator smoke for one and two instances; qualification-class positive/negative controls; make verify; git diff --check
+
+The user directs the main manager to implement locally without implementation workers. Only fresh independent review agents are authorized, using Codex gpt-6-sol/max. Work remains serial: BGOW-001.130 is Done at 58d678cefd8717083b84de1ed824488f26b02fc0 and pushed; this task is the only active candidate. Main stays at this task's new checkpoint A while its isolated candidate is built, fully verified and reviewed.
+
+Initial current-source assessment, to verify before relying on it: /dev/kvm is readable/writable inside the devcontainer; the accepted BGOW-001.82 pinned SDK37, emulator and x86_64 image are retained under /home/vscode/bgow-scratch/copies/BGOW-001.82/toolchain-0bd5bed71141a9769d12b999/sdk. Existing Android qualification code admits only a managed physical-device runner; no HARDWARE_ACCELERATED_KVM_EMULATOR input class or complete emulator lifecycle script exists in the declared paths. Use current DEC-030, baseline, and BGOW-001.130 Final Summary directly. Keep physical rows and claims distinct. Add no fallback transport or fake assurance.
+
+Implement only the committed task's scripts/platform, integration/mobile/android-qualification and infra/platform paths. Record exact toolchain/image digests and KVM acceleration; prove one/two emulator boot/readiness, adb, run-scoped DNS/trust installation and teardown; classify emulator evidence as assurance_claim NONE; demonstrate refusal to fill physical-device rows from emulator evidence. Probe BLE advertise/scan/GATT across two instances and record a digest-bound capability or an exact named blocker for BGOW-001.95 and BGOW-001.112, never a substitute transport. Keep real smoke evidence outside the candidate source tree. Before any large operation measure free disk and conserve at least 10 GiB beyond the peak estimate; reuse the pinned SDK rather than downloading or copying it wholesale. Root owns exact gates, independent review, integration and task ledger.
+<!-- SECTION:NOTES:END -->
