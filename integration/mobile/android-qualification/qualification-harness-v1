@@ -2,7 +2,11 @@
 set -euo pipefail
 
 readonly command_name="${1:-}"
-readonly repository_root="${2:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+if [[ "$command_name" == emulator-row || "$command_name" == physical-row ]]; then
+  readonly repository_root="${4:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+else
+  readonly repository_root="${2:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+fi
 readonly module_root="$repository_root/integration/mobile/android-qualification"
 readonly ledger="$module_root/unresolved-qualification.tsv"
 readonly trigger_probe="$module_root/qualification-trigger-probe-v1"
@@ -95,6 +99,10 @@ case "$command_name" in
     ;;
   physical-install|release-aggregation|pass-claim)
     deny "$command_name"
+    ;;
+  emulator-row|physical-row)
+    [[ "$#" -eq 4 ]] || fail "EMULATOR_ROW_ARGUMENTS"
+    python3 "$module_root/emulator_input.py" "$command_name" "$2" "$3" "$4"
     ;;
   *)
     fail "usage: qualification-harness-v1 {verify-unresolved|physical-install|release-aggregation|pass-claim} [repository-root]"
