@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly expected_lock_sha256="f4835374f08872acdc5b97fbb0a102983262e812a341d2b21553d50b44d19509"
+readonly expected_lock_sha256="55b7f558198508c0a1776c009f60b7cdf566b98946f26a7f1e379e5c1b717422"
 readonly dependency_verification_mode="strict"
 readonly required_targets="bootstrap dependency-probe web-dependency-probe npm-additivity-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
 readonly target="${1:-}"
+readonly keycloak_jdk21="/toolchains/keycloak-jdk21"
 
 fail() {
   printf >&2 'build workload error: %s\n' "$1"
@@ -44,6 +45,8 @@ image_lock_sha256="$(sha256sum /opt/bgow/toolchains.lock.json | awk '{print $1}'
 [[ "$(command -v npm)" == "/usr/local/bin/npm" ]] || fail "unexpected npm executable"
 [[ "$(command -v go)" == "/usr/local/go/bin/go" ]] || fail "unexpected Go executable"
 [[ "$(command -v swift)" == "/usr/bin/swift" ]] || fail "unexpected Swift executable"
+python3 -B /workspace/scripts/build/android_toolchain.py jdk21 --jdk "$keycloak_jdk21" \
+  || fail "accepted Keycloak JDK 21 boundary is unavailable"
 node /workspace/scripts/build/verify-image-licenses.mjs /opt/bgow/toolchains.lock.json
 
 readonly work_root="/work/bgow-source"
@@ -55,14 +58,30 @@ cp -R /workspace/gradle /workspace/build-logic "$work_root/"
 cp /workspace/scripts/build/node-check.mjs /workspace/scripts/build/toolchains.lock.json "$work_root/scripts/build/"
 cp /workspace/scripts/build/provision_dependencies.py "$work_root/scripts/build/"
 cp /workspace/scripts/build/provision_web_dependencies.py "$work_root/scripts/build/"
+cp /workspace/scripts/build/provision_go_dependencies.py "$work_root/scripts/build/"
 cp /workspace/scripts/build/web-dependencies.manifest.json "$work_root/scripts/build/"
 cp /workspace/scripts/build/workload-isolation-probe.mjs "$work_root/scripts/build/"
 cp /workspace/scripts/build/verify-image-licenses.mjs "$work_root/scripts/build/"
 
-# Stage every Go workspace service owned by this release-transparency slice.
-# build-logic is already copied above and keeps its existing writable location.
-mkdir -p "$work_root/services"
-cp -R /workspace/services/transparency-service /workspace/services/witness-service "$work_root/services/"
+# Stage every module the root Go workspace uses, read out of go.work itself so
+# a newly registered module cannot be left unstaged. build-logic is already
+# copied above and keeps its existing writable location.
+stage_go_modules() {
+  local relative
+  while IFS= read -r relative; do
+    [[ "$relative" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$ ]] \
+      || fail "unsafe Go workspace module path: $relative"
+    [[ -f "/workspace/$relative/go.mod" ]] \
+      || fail "Go workspace module descriptor is missing: $relative/go.mod"
+    if [[ -d "$work_root/$relative" ]]; then
+      continue
+    fi
+    mkdir -p "$work_root/${relative%/*}"
+    cp -R "/workspace/$relative" "$work_root/$relative"
+  done < <(sed -nE 's#^[[:space:]]*\./([^[:space:]]+)[[:space:]]*$#\1#p' /workspace/go.work)
+}
+
+stage_go_modules
 
 # The separately provisioned volume is intentionally mutable outside this
 # sealed run, so its contents cannot be trusted by construction. Verify the
@@ -138,6 +157,22 @@ if [[ -e /dependencies/web ]]; then
   [[ -x "$web_browser_path" && ! -L "$web_browser_path" ]] \
     || fail "provisioned browser executable is missing for coordinate $web_browser_coordinate"
   web_dependency_available=1
+fi
+
+# The Go module store follows the same boundary as Maven and npm. Go resolves
+# it as a plain file proxy and verifies every extracted byte against the
+# committed go.sum/go.work.sum digests, and the whole mounted tree is checked
+# against those same repository-owned digests first, so a coordinate no
+# checksum admits is refused instead of widening the closure. Without the store
+# GOPROXY stays off: a module that needs an external coordinate then fails
+# closed rather than reaching a network this workload does not have.
+if [[ -e /dependencies/go ]]; then
+  python3 -B "$work_root/scripts/build/provision_go_dependencies.py" verify \
+    --workspace "$work_root" --repository /dependencies/go
+  export GOPROXY="file:///dependencies/go"
+  printf 'go_module_store=verified proxy=%s\n' "$GOPROXY"
+else
+  printf 'go_module_store=absent proxy=%s\n' "${GOPROXY:-off}"
 fi
 
 stage_gradle_projects() {
@@ -244,6 +279,35 @@ stage_swift_packages() {
 }
 
 stage_swift_packages
+
+# Every root npm workspace must exist in the work root before `npm ci` runs.
+# The Gradle and Swift staging above already mirrors the workspaces that are
+# also build roots; this stages the rest from the same read-only source and
+# fails closed on a declared workspace whose descriptor is missing.
+stage_npm_workspaces() {
+  local relative source_manifest destination
+  local -a workspaces=()
+  mapfile -t workspaces < <(
+    python3 -B -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["workspaces"]))' \
+      "$work_root/package.json"
+  )
+  [[ "${#workspaces[@]}" -gt 0 ]] || fail "root package.json declares no npm workspace"
+  for relative in "${workspaces[@]}"; do
+    [[ "$relative" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$ ]] \
+      || fail "unsafe npm workspace path: $relative"
+    source_manifest="/workspace/$relative/package.json"
+    [[ -f "$source_manifest" && ! -L "$source_manifest" ]] \
+      || fail "npm workspace descriptor is missing: $relative/package.json"
+    mkdir -p "$work_root/$relative"
+    destination="$work_root/$relative/package.json"
+    if [[ ! -e "$destination" && ! -L "$destination" ]]; then
+      ln -s "$source_manifest" "$destination"
+    fi
+    printf 'npm_workspace_staged=%s\n' "$relative"
+  done
+}
+
+stage_npm_workspaces
 
 mkdir -p /cache/markers
 if [[ -f "/cache/markers/$target" ]]; then

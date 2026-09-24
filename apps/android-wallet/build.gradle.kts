@@ -56,6 +56,20 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     }
 }
 
+// The Android application module :app-and-app (BGOW-001.130) consumes the
+// compiled wallet core through this configuration. The core keeps its existing
+// root and its domain regressions; nothing moves and nothing is duplicated.
+val walletCoreClasses by configurations.creating {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+}
+
+artifacts {
+    add(walletCoreClasses.name, mainClasses) {
+        builtBy(compileKotlin)
+    }
+}
+
 val androidWalletTest by tasks.registering(JavaExec::class) {
     group = "verification"
     description = "Runs tests directly against the portable Android wallet domain core"

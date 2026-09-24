@@ -41,6 +41,11 @@ SAFE_PATH = re.compile(r"^(?!/)(?!.*(?:^|/)\.\.(?:/|$))(?!.*\\)[A-Za-z0-9._/-]+$
 GRADLE_LOCK = "gradle/verification-metadata.xml"
 NPM_LOCK = "package-lock.json"
 PYTHON_LOCK = "scripts/build/requirements.lock"
+# The two Go checksum files BGOW-001.130 adds with the SPIRE KeyManager module
+# registration: the module's own closure and the workspace-wide checksums the
+# root `go.work` resolution needs beyond it.
+GO_WORKSPACE_LOCK = "go.work.sum"
+SPIRE_GO_LOCK = "infra/iam/spire-keymanager/go.sum"
 NO_LOCKS: tuple[str, ...] = ()
 
 
@@ -218,6 +223,21 @@ FULL_NATIVE_LOCK_ATTRIBUTION = {
     "SVC-CATALOG": (GRADLE_LOCK,),
     "SVC-PREG": (GRADLE_LOCK,),
 }
+# The native locks the FULL registration adds to components the parent
+# selection already activates. BGOW-001.130 registers the operator-portal
+# frontend, the PKG-TESTKIT mailbox viewer and the iOS web rendering npm
+# workspaces, the Android verifier Gradle project beside the existing verifier
+# web application, and the SPIRE KeyManager Go module in the root Go workspace,
+# so each of those components consumes one more repository-owned lock than the
+# parent selection attributes to it. Like the rows above this is a
+# repository-owned declaration that no manifest contributes to.
+FULL_ADDITIONAL_NATIVE_LOCKS = {
+    "APP-IOS": (NPM_LOCK,),
+    "APP-OPERATOR": (NPM_LOCK,),
+    "APP-VERIFIER": (GRADLE_LOCK,),
+    "OPS-IAM": (GO_WORKSPACE_LOCK, SPIRE_GO_LOCK),
+    "PKG-TESTKIT": (NPM_LOCK,),
+}
 FULL_INACTIVE_COMPONENT_IDS = ("ADP-NOTIF", "ADP-QTSP", "ADP-RP-REGCERT-CA", "SVC-WUS")
 
 
@@ -230,11 +250,25 @@ def _full_components(parent: tuple[Component, ...]) -> tuple[Component, ...]:
         raise RegistryError("FULL activation override names an unknown component")
     if set(dict(FULL_ADDED_COMPONENTS)) & set(by_id):
         raise RegistryError("FULL added component collides with an inherited component")
+    if set(FULL_ADDITIONAL_NATIVE_LOCKS) - (set(by_id) | set(dict(FULL_ADDED_COMPONENTS))):
+        raise RegistryError("FULL additional native lock names an unknown component")
+
+    def locks(component_id: str, inherited: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(sorted(set(inherited) | set(FULL_ADDITIONAL_NATIVE_LOCKS.get(component_id, ()))))
+
     rows: list[Component] = []
     for component in parent:
         path = overrides.get(component.component_id)
         if path is None:
-            rows.append(component)
+            rows.append(
+                Component(
+                    component.component_id,
+                    component.path,
+                    component.active,
+                    locks(component.component_id, component.native_locks) if component.active
+                    else component.native_locks,
+                )
+            )
             continue
         if path != component.path:
             raise RegistryError(
@@ -245,12 +279,17 @@ def _full_components(parent: tuple[Component, ...]) -> tuple[Component, ...]:
                 component.component_id,
                 component.path,
                 True,
-                FULL_NATIVE_LOCK_ATTRIBUTION[component.component_id],
+                locks(component.component_id, FULL_NATIVE_LOCK_ATTRIBUTION[component.component_id]),
             )
         )
     for component_id, path in FULL_ADDED_COMPONENTS:
         rows.append(
-            Component(component_id, path, True, FULL_NATIVE_LOCK_ATTRIBUTION[component_id])
+            Component(
+                component_id,
+                path,
+                True,
+                locks(component_id, FULL_NATIVE_LOCK_ATTRIBUTION[component_id]),
+            )
         )
     rows.sort(key=lambda component: component.component_id)
     inactive = tuple(row.component_id for row in rows if not row.active)
@@ -656,6 +695,7 @@ GRADLE_REGISTERED_PROJECT = "GRADLE_REGISTERED_PROJECT"
 GRADLE_BUILD_TREE_CONSUMER = "GRADLE_BUILD_TREE_CONSUMER"
 NPM_ROOT_WORKSPACE_SCRIPT = "NPM_ROOT_WORKSPACE_SCRIPT"
 PYTHON_PINNED_INTERPRETER = "PYTHON_PINNED_INTERPRETER"
+GO_WORKSPACE_MODULE = "GO_WORKSPACE_MODULE"
 
 CONSUMER_KINDS = frozenset(
     {
@@ -677,11 +717,16 @@ CONSUMER_KINDS = frozenset(
         # The component's build path is Python executed by the interpreter
         # environment installed from the tracked requirements lock.
         PYTHON_PINNED_INTERPRETER,
+        # The component owns a module the root Go workspace uses, so every
+        # sealed Go resolution reads the checksum files that admit its closure
+        # and refuses a coordinate they do not name.
+        GO_WORKSPACE_MODULE,
     }
 )
 
 SETTINGS_PATH = "settings.gradle.kts"
 ROOT_PACKAGE_JSON = "package.json"
+ROOT_GO_WORK = "go.work"
 MAKEFILE = "Makefile"
 _EXTERNAL_COORDINATE = re.compile(r'libs\.[A-Za-z]|"[A-Za-z0-9._-]+:[A-Za-z0-9._-]+:[0-9]')
 
@@ -719,15 +764,33 @@ LOCK_CONSUMPTION: tuple[LockConsumption, ...] = (
         "APP-IOS", GRADLE_LOCK, GRADLE_BUILD_TREE_CONSUMER,
         "integration/mobile/ios-qualification/build.gradle.kts", "apps/ios-wallet",
     ),
+    LockConsumption(
+        "APP-IOS", NPM_LOCK, NPM_ROOT_WORKSPACE_SCRIPT, ROOT_PACKAGE_JSON, "apps/ios-wallet",
+    ),
     _gradle_project("APP-OPERATOR", "apps/operator-portal", GRADLE_LOCK, resolves=True),
     LockConsumption(
+        "APP-OPERATOR", NPM_LOCK, NPM_ROOT_WORKSPACE_SCRIPT, ROOT_PACKAGE_JSON, "apps/operator-portal",
+    ),
+    LockConsumption(
         "APP-SELFCARE", NPM_LOCK, NPM_ROOT_WORKSPACE_SCRIPT, ROOT_PACKAGE_JSON, "apps/selfcare-portal",
+    ),
+    LockConsumption(
+        "APP-VERIFIER", GRADLE_LOCK, GRADLE_BUILD_TREE_CONSUMER,
+        "apps/verifier/android/build.gradle.kts", "apps/verifier",
     ),
     LockConsumption(
         "APP-VERIFIER", NPM_LOCK, NPM_ROOT_WORKSPACE_SCRIPT, ROOT_PACKAGE_JSON, "apps/verifier",
     ),
     _gradle_project("OPS-EVIDENCE", "infra/evidence", GRADLE_LOCK, resolves=False),
     _gradle_project("OPS-IAM", "infra/iam", GRADLE_LOCK, resolves=False),
+    LockConsumption(
+        "OPS-IAM", GO_WORKSPACE_LOCK, GO_WORKSPACE_MODULE, ROOT_GO_WORK,
+        "./infra/iam/spire-keymanager",
+    ),
+    LockConsumption(
+        "OPS-IAM", SPIRE_GO_LOCK, GO_WORKSPACE_MODULE, ROOT_GO_WORK,
+        "./infra/iam/spire-keymanager",
+    ),
     _gradle_project("OPS-KEYS", "infra/key-management", GRADLE_LOCK, resolves=True),
     _gradle_project("OPS-OBS", "infra/observability", GRADLE_LOCK, resolves=False),
     LockConsumption(
@@ -744,6 +807,9 @@ LOCK_CONSUMPTION: tuple[LockConsumption, ...] = (
     ),
     LockConsumption(
         "PKG-RP-SDK", NPM_LOCK, NPM_ROOT_WORKSPACE_SCRIPT, ROOT_PACKAGE_JSON, "packages/rp-sdk",
+    ),
+    LockConsumption(
+        "PKG-TESTKIT", NPM_LOCK, NPM_ROOT_WORKSPACE_SCRIPT, ROOT_PACKAGE_JSON, "packages/testkit",
     ),
     LockConsumption(
         "PKG-TESTKIT", PYTHON_LOCK, PYTHON_PINNED_INTERPRETER,
@@ -776,12 +842,21 @@ LOCK_CONSUMPTION: tuple[LockConsumption, ...] = (
 # The consumption rows that apply to each selection. A component the selection
 # calls inactive has no build root and therefore no consuming build path, so
 # the parent selection's table is the FULL table minus exactly the components
-# the FULL delta adds or activates.
+# the FULL delta adds or activates, and minus the individual locks the FULL
+# registration adds to components the parent already activates.
 FULL_DELTA_COMPONENT_IDS = frozenset(FULL_NATIVE_LOCK_ATTRIBUTION)
+FULL_ONLY_CONSUMPTION = frozenset(
+    (component_id, lock)
+    for component_id, locks in FULL_ADDITIONAL_NATIVE_LOCKS.items()
+    for lock in locks
+)
 LOCK_CONSUMPTION_BY_PROFILE: dict[str, tuple[LockConsumption, ...]] = {
     FULL_PROFILE_ID: LOCK_CONSUMPTION,
     PROFILE_ID: tuple(
-        row for row in LOCK_CONSUMPTION if row.component_id not in FULL_DELTA_COMPONENT_IDS
+        row
+        for row in LOCK_CONSUMPTION
+        if row.component_id not in FULL_DELTA_COMPONENT_IDS
+        and (row.component_id, row.lock_path) not in FULL_ONLY_CONSUMPTION
     ),
 }
 

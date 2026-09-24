@@ -801,13 +801,78 @@ EXCEPTION_JUSTIFICATIONS = {
         "is never a distributed application artefact. It carries the same bounded "
         "internal-build-tool exception as its link target."
     ),
+    "apps/ios-wallet": (
+        "This private first-party local package is the iOS web-rendering workspace "
+        "registration in the repository build, carries no runtime dependency, is "
+        "not a distributed application artefact, and is not incorporated into any "
+        "release artifact-set row. Its UNLICENSED disposition is a bounded "
+        "internal-build-tool exception, not a distribution permission."
+    ),
+    "apps/operator-portal": (
+        "This private first-party local package is the operator-portal frontend "
+        "workspace registration in the repository build, carries no runtime "
+        "dependency, is not a distributed application artefact, and is not "
+        "incorporated into any release artifact-set row. Its UNLICENSED disposition "
+        "is a bounded internal-build-tool exception, not a distribution permission."
+    ),
+    "packages/testkit": (
+        "This private first-party local package is the PKG-TESTKIT mailbox-viewer "
+        "workspace registration in the repository build, carries no runtime "
+        "dependency, is not a distributed application artefact, and is not "
+        "incorporated into any release artifact-set row. Its UNLICENSED disposition "
+        "is a bounded internal-build-tool exception, not a distribution permission."
+    ),
+    "node_modules/@bg-open-wallet/ios-wallet": (
+        "This closure row is only the local workspace link to the private "
+        "apps/ios-wallet package; it introduces no additional bytes and is never a "
+        "distributed application artefact. It carries the same bounded "
+        "internal-build-tool exception as its link target."
+    ),
+    "node_modules/@bg-open-wallet/operator-portal": (
+        "This closure row is only the local workspace link to the private "
+        "apps/operator-portal package; it introduces no additional bytes and is "
+        "never a distributed application artefact. It carries the same bounded "
+        "internal-build-tool exception as its link target."
+    ),
+    "node_modules/@bg-open-wallet/testkit": (
+        "This closure row is only the local workspace link to the private "
+        "packages/testkit package; it introduces no additional bytes and is never a "
+        "distributed application artefact. It carries the same bounded "
+        "internal-build-tool exception as its link target."
+    ),
 }
 EXCEPTION_PRODUCING_TASK = "BGOW-001.44"
+# Which task each exception row actually came from. Every row recorded before
+# BGOW-001.130 keeps its historical binding to EXCEPTION_PRODUCING_TASK; the six
+# rows the operator-portal frontend, mailbox viewer and iOS web rendering
+# workspace registrations add are attributed to the task that introduced them,
+# because naming an earlier task would misstate which change produced them.
+WORKSPACE_EXCEPTION_PRODUCING_TASK = "BGOW-001.130"
+EXCEPTION_PRODUCING_TASKS = {
+    component_id: WORKSPACE_EXCEPTION_PRODUCING_TASK
+    for component_id in (
+        "apps/ios-wallet",
+        "apps/operator-portal",
+        "packages/testkit",
+        "node_modules/@bg-open-wallet/ios-wallet",
+        "node_modules/@bg-open-wallet/operator-portal",
+        "node_modules/@bg-open-wallet/testkit",
+    )
+}
 FIRST_PARTY_NPM_EXCEPTIONS = frozenset(
     {
         "<workspace-root>",
         "build-logic/node-foundation",
         "node_modules/@bg-open-wallet/build-foundation",
+        # BGOW-001.130 registers three more private first-party workspaces and
+        # their workspace links. Each is a build-time registration with no
+        # runtime dependency and no release artifact-set row.
+        "apps/ios-wallet",
+        "apps/operator-portal",
+        "packages/testkit",
+        "node_modules/@bg-open-wallet/ios-wallet",
+        "node_modules/@bg-open-wallet/operator-portal",
+        "node_modules/@bg-open-wallet/testkit",
     }
 )
 
@@ -1064,7 +1129,9 @@ def build_evidence_pack(root: Path | None = None) -> dict[str, Any]:
                 "component_id": row["component_id"],
                 "ecosystem": row["ecosystem"],
                 "justification": justification,
-                "producing_task": EXCEPTION_PRODUCING_TASK,
+                "producing_task": EXCEPTION_PRODUCING_TASKS.get(
+                    row["component_id"], EXCEPTION_PRODUCING_TASK
+                ),
             }
         )
     return {

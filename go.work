@@ -4,6 +4,7 @@ toolchain go1.26.4
 
 use (
 	./build-logic/go-foundation
+	./infra/iam/spire-keymanager
 	./services/transparency-service
 	./services/witness-service
 )

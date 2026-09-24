@@ -25,15 +25,31 @@ object ComponentFoundation {
     const val PROFILE_ID: String = "synthetic-full-v1"
     const val EXECUTION_OVERLAY: String = "SYNTHETIC_FULL_V1"
     const val EXECUTION_UNIT: String = "operator-portal"
-    const val NATIVE_LOCK: String = "gradle/verification-metadata.xml"
     const val MANIFEST_PATH: String = "apps/operator-portal/COMPONENT.yaml"
+
+    /**
+     * The exact native locks this registration consumes, in the order the
+     * repository-owned attribution renders them.
+     *
+     * The Kotlin/WebFlux backend-for-frontend build root resolves the Gradle
+     * dependency verification metadata. BGOW-001.130 registers the
+     * operator-portal frontend as a root npm workspace, so the component also
+     * resolves the root npm lock. Both rows are required: this list is the
+     * coordinated set, not a preference order, and dropping either one renders
+     * a different manifest that admitManifestBytes refuses by name.
+     */
+    val NATIVE_LOCKS: List<String> =
+        listOf("gradle/verification-metadata.xml", "package-lock.json")
 
     /** The exact RFC 8785 octets this registration authorizes. */
     fun expectedManifestBytes(): ByteArray {
+        val locks = NATIVE_LOCKS.joinToString(",") {
+            """{"lock_kind":"NATIVE_LOCK","path":"$it"}"""
+        }
         val document = """
             {"component_id":"$COMPONENT_ID",
               "execution_overlays":["$EXECUTION_OVERLAY"],
-              "implementation_locks":[{"lock_kind":"NATIVE_LOCK","path":"$NATIVE_LOCK"}],
+              "implementation_locks":[$locks],
               "profile_id":"$PROFILE_ID",
               "schema_version":1}
         """.trimIndent()

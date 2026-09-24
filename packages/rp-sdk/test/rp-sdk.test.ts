@@ -84,7 +84,13 @@ test("SDK manifest has zero dependencies and root execution reachability", async
   const root = JSON.parse(await readFile(`${REPOSITORY_ROOT}/package.json`, "utf8"));
   assert.deepEqual(sdk.dependencies, {});
   assert.deepEqual(sdk.devDependencies, {});
-  assert.deepEqual(root.workspaces, ["build-logic/node-foundation"]);
+  // BGOW-001.130 registers the operator-portal frontend, the PKG-TESTKIT
+  // mailbox viewer and the iOS web rendering package. The SDK is still reached
+  // through the root test script rather than as a workspace of its own.
+  assert.deepEqual(root.workspaces, [
+    "apps/ios-wallet", "apps/operator-portal", "build-logic/node-foundation", "packages/testkit",
+  ]);
+  assert.equal(root.workspaces.includes("packages/rp-sdk"), false);
   assert.match(root.scripts["test:unit"], /find \"\$sdk_test_root\" -type f -name '\*\.test\.ts'/);
   assert.match(root.scripts["test:unit"], /\$sdk_test_root\/\*\*\/\*\.test\.ts/);
   assert.match(root.scripts["test:unit"], /SDK_TEST_FILE_COUNT/);

@@ -84,6 +84,25 @@ project(":ops-iam").projectDir = file("infra/iam")
 include(":app-and")
 project(":app-and").projectDir = file("apps/android-wallet")
 
+// BGOW-001.130 registers the Run 2 application and Keycloak-extension modules.
+// :app-and stays the wallet core library at its existing root; :app-and-app is
+// the Android application module that consumes it, and :app-verifier-android is
+// registered beside the existing apps/verifier web application. The two
+// Keycloak extension roots are a bounded JDK 21 / Kotlin 2.3.10 line, separate
+// from the JDK 25 application toolchain. All four are empty registrations: the
+// shells and extension implementations stay with their own tasks.
+include(":app-and-app")
+project(":app-and-app").projectDir = file("apps/android-wallet/app")
+
+include(":app-verifier-android")
+project(":app-verifier-android").projectDir = file("apps/verifier/android")
+
+include(":keycloak-ops-keys-provider")
+project(":keycloak-ops-keys-provider").projectDir = file("infra/iam/keycloak-ops-keys-provider")
+
+include(":abca-extension")
+project(":abca-extension").projectDir = file("services/pid-provider/abca-extension")
+
 include(":svc-wp")
 project(":svc-wp").projectDir = file("services/wallet-provider")
 

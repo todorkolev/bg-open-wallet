@@ -1,1 +1,1 @@
-{"component_id":"APP-OPERATOR","execution_overlays":["SYNTHETIC_FULL_V1"],"implementation_locks":[{"lock_kind":"NATIVE_LOCK","path":"gradle/verification-metadata.xml"}],"profile_id":"synthetic-full-v1","schema_version":1}
+{"component_id":"APP-OPERATOR","execution_overlays":["SYNTHETIC_FULL_V1"],"implementation_locks":[{"lock_kind":"NATIVE_LOCK","path":"gradle/verification-metadata.xml"},{"lock_kind":"NATIVE_LOCK","path":"package-lock.json"}],"profile_id":"synthetic-full-v1","schema_version":1}

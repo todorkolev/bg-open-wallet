@@ -155,19 +155,19 @@ DECLARED_ATTRIBUTION_GOLDEN = (
     ("ADP-SCA", ('gradle/verification-metadata.xml',)),
     ("ADP-SUPPORT", ('gradle/verification-metadata.xml',)),
     ("APP-AND", ('gradle/verification-metadata.xml',)),
-    ("APP-IOS", ('gradle/verification-metadata.xml',)),
-    ("APP-OPERATOR", ('gradle/verification-metadata.xml',)),
+    ("APP-IOS", ('gradle/verification-metadata.xml', 'package-lock.json')),
+    ("APP-OPERATOR", ('gradle/verification-metadata.xml', 'package-lock.json')),
     ("APP-SELFCARE", ('package-lock.json',)),
-    ("APP-VERIFIER", ('package-lock.json',)),
+    ("APP-VERIFIER", ('gradle/verification-metadata.xml', 'package-lock.json')),
     ("OPS-EVIDENCE", ('gradle/verification-metadata.xml',)),
-    ("OPS-IAM", ('gradle/verification-metadata.xml',)),
+    ("OPS-IAM", ('go.work.sum', 'gradle/verification-metadata.xml', 'infra/iam/spire-keymanager/go.sum')),
     ("OPS-KEYS", ('gradle/verification-metadata.xml',)),
     ("OPS-OBS", ('gradle/verification-metadata.xml',)),
     ("OPS-PLATFORM", ('scripts/build/requirements.lock',)),
     ("PKG-CONTRACTS", ('gradle/verification-metadata.xml',)),
     ("PKG-POLICY", ('gradle/verification-metadata.xml',)),
     ("PKG-RP-SDK", ('package-lock.json',)),
-    ("PKG-TESTKIT", ('scripts/build/requirements.lock',)),
+    ("PKG-TESTKIT", ('package-lock.json', 'scripts/build/requirements.lock')),
     ("SVC-ATTEST", ('gradle/verification-metadata.xml',)),
     ("SVC-CATALOG", ('gradle/verification-metadata.xml',)),
     ("SVC-INCIDENT", ('gradle/verification-metadata.xml',)),
@@ -225,11 +225,24 @@ E2E_DECLARED_ATTRIBUTION_GOLDEN = (
     ("SVC-WUS", ()),
 )
 
-TRACKED_NATIVE_LOCKS = (
+E2E_TRACKED_NATIVE_LOCKS = (
     "gradle/verification-metadata.xml",
     "package-lock.json",
     "scripts/build/requirements.lock",
 )
+# The FULL selection adds the two Go checksum files that come with the SPIRE
+# KeyManager module registration.
+TRACKED_NATIVE_LOCKS = tuple(sorted(
+    E2E_TRACKED_NATIVE_LOCKS + ("go.work.sum", "infra/iam/spire-keymanager/go.sum")
+))
+
+
+def selection_native_locks(selection: registry.Selection) -> tuple[str, ...]:
+    return (
+        TRACKED_NATIVE_LOCKS
+        if selection.profile_id == registry.FULL_PROFILE_ID
+        else E2E_TRACKED_NATIVE_LOCKS
+    )
 
 
 def materialize(root: Path, selection: registry.Selection) -> dict[str, str]:
@@ -244,7 +257,7 @@ def materialize(root: Path, selection: registry.Selection) -> dict[str, str]:
     schema_target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(REPOSITORY_ROOT / registry.SCHEMA_PATH, schema_target)
     tracked = {registry.SCHEMA_PATH: "100644"}
-    for lock in TRACKED_NATIVE_LOCKS:
+    for lock in selection_native_locks(selection):
         target = root / lock
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"{}")
@@ -460,7 +473,8 @@ class ComponentRegistryTest(unittest.TestCase):
                 )
                 self.assertEqual(actual, golden)
                 self.assertEqual(
-                    registry.validate_declaration(selection), set(TRACKED_NATIVE_LOCKS)
+                    registry.validate_declaration(selection),
+                    set(selection_native_locks(selection)),
                 )
 
     def test_misattributed_valid_native_lock_swap_rejects(self) -> None:
@@ -507,7 +521,7 @@ class ComponentRegistryTest(unittest.TestCase):
             registry.validate_repository(self.root, self.tracked)
 
     def test_every_component_accepts_only_its_declared_native_lock_set(self) -> None:
-        """Exhaustive attribution proof over all 39 components and 3 locks."""
+        """Exhaustive attribution proof over all 39 components and 5 locks."""
 
         discovered = set(TRACKED_NATIVE_LOCKS)
         for component in registry.COMPONENTS:
@@ -768,7 +782,14 @@ class CanonicalFullDeltaTests(unittest.TestCase):
             with self.subTest(component=row.component_id):
                 inherited = parent[row.component_id]
                 self.assertEqual((row.path, row.active), (inherited.path, inherited.active))
-                self.assertEqual(row.native_locks, inherited.native_locks)
+                # The FULL registration adds native locks to components the
+                # parent already activates; it never drops or rewrites one.
+                added = registry.FULL_ADDITIONAL_NATIVE_LOCKS.get(row.component_id, ())
+                self.assertEqual(
+                    row.native_locks,
+                    tuple(sorted(set(inherited.native_locks) | set(added))),
+                )
+                self.assertTrue(set(inherited.native_locks).issubset(row.native_locks))
 
     def test_manifest_rules_bind_the_selected_profile_overlay_and_schema(self) -> None:
         rules = self.delta["manifest_rules"]
@@ -926,19 +947,19 @@ class LockConsumptionTests(unittest.TestCase):
 
     def test_every_active_component_names_a_real_consuming_build_path(self) -> None:
         rows = registry.validate_lock_consumption(self.root, self.tracked)
-        self.assertEqual(len(rows), registry.SELECTED.active)
-        by_component = {row["component_id"]: row for row in rows}
-        self.assertEqual(
-            sorted(by_component),
-            sorted(row.component_id for row in registry.SELECTED.components if row.active),
-        )
-        for component in registry.SELECTED.components:
-            if not component.active:
-                continue
+        active = [row for row in registry.SELECTED.components if row.active]
+        # One consuming build path per declared native lock, not per component:
+        # a component that consumes two locks must name a build path for both.
+        self.assertEqual(len(rows), sum(len(component.native_locks) for component in active))
+        by_component: dict[str, list[str]] = {}
+        for row in rows:
+            by_component.setdefault(row["component_id"], []).append(row["lock_path"])
+        self.assertEqual(sorted(by_component), sorted(row.component_id for row in active))
+        for component in active:
             with self.subTest(component=component.component_id):
                 self.assertEqual(
-                    by_component[component.component_id]["lock_path"],
-                    component.native_locks[0],
+                    sorted(by_component[component.component_id]),
+                    sorted(component.native_locks),
                 )
 
     def test_the_six_delta_roots_resolve_locked_dependencies_through_the_build(self) -> None:
@@ -946,6 +967,7 @@ class LockConsumptionTests(unittest.TestCase):
             row.component_id: row
             for row in registry.LOCK_CONSUMPTION
             if row.component_id in registry.FULL_DELTA_COMPONENT_IDS
+            and row.lock_path == registry.GRADLE_LOCK
         }
         self.assertEqual(len(rows), 6)
         registered = registry.registered_gradle_project_directories(self.root)

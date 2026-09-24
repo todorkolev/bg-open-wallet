@@ -25,6 +25,7 @@ COORDINATE = re.compile(
     r"^(?P<group>[A-Za-z0-9_.-]+):(?P<name>[A-Za-z0-9_.-]+):(?P<version>[A-Za-z0-9_.+~-]+)$"
 )
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+SIBLING_VERSION = re.compile(r"^[0-9][A-Za-z0-9._+-]*$")
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
 MARKER = ".bgow-dependency-manifest.sha256"
 
@@ -55,12 +56,23 @@ class Artifact:
         # to the canonical Maven repository filename.
         prefix = f"{self.name}-{self.version}"
         filename = self.filename
+        directory = self.version
         if not filename.startswith(prefix):
             suffix = PurePosixPath(filename).suffix
             if suffix not in {".aar", ".jar", ".module", ".pom"}:
                 fail(f"unsupported short artefact name for coordinate {self.coordinate}: {filename}")
-            filename = f"{prefix}{suffix}"
-        return PurePosixPath(*self.group.split("."), self.name, self.version, filename)
+            # A module may publish a sibling version's file as this component's
+            # artefact through a relative URL: Guava's ``33.5.0-android`` module
+            # serves ``guava-33.5.0-jre.jar`` from the sibling version
+            # directory. Such a name is already qualified, so keep it and take
+            # its repository directory from the version the name carries
+            # instead of projecting it onto this component's own version.
+            sibling = filename.removeprefix(f"{self.name}-").removesuffix(suffix)
+            if filename.startswith(f"{self.name}-") and SIBLING_VERSION.match(sibling):
+                directory = sibling
+            else:
+                filename = f"{prefix}{suffix}"
+        return PurePosixPath(*self.group.split("."), self.name, directory, filename)
 
 
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):

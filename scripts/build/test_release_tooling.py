@@ -98,7 +98,12 @@ CONTRACT_VECTORS = (
     / "packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.json"
 )
 
-TASK_ID = re.compile(r"\ABGOW-\d{3}\.\d{2}\Z")
+# The repository's own owner-task pattern, as scripts/contracts/foundation.py
+# OWNER_TASK_RE and full_control_specs._TASK_ID already spell it. Two digits was
+# a narrower restatement that predates the three-digit ordinals now in the
+# backlog; every use below still additionally requires the id to be a real
+# Backlog.md task.
+TASK_ID = re.compile(r"\ABGOW-\d{3}\.\d{2,3}\Z")
 CRITERION = re.compile(r"\AAC#[1-8]\Z")
 ENTRY_ID = re.compile(r"\ANX-\d{2}\Z")
 NOT_EXECUTABLE_TABLE_SHA256 = (
@@ -5306,9 +5311,15 @@ class SupplyChainAndClosureTests(unittest.TestCase):
             by_ecosystem["NPM"],
             [
                 "<workspace-root>",
+                "apps/ios-wallet",
+                "apps/operator-portal",
                 "build-logic/node-foundation",
                 "node_modules/@bg-open-wallet/build-foundation",
+                "node_modules/@bg-open-wallet/ios-wallet",
+                "node_modules/@bg-open-wallet/operator-portal",
+                "node_modules/@bg-open-wallet/testkit",
                 "node_modules/axe-core",
+                "packages/testkit",
             ],
         )
 
@@ -5340,7 +5351,9 @@ class SupplyChainAndClosureTests(unittest.TestCase):
         unlicensed_npm_rows = [
             row for row in npm_rows if row["declared_licence"] == "UNLICENSED"
         ]
-        self.assertEqual(3, len(unlicensed_npm_rows))
+        # Four registered first-party workspaces, their three workspace links
+        # and the workspace root; only axe-core carries a real licence.
+        self.assertEqual(9, len(unlicensed_npm_rows))
         self.assertTrue(all(row["exception"] for row in unlicensed_npm_rows))
         self.assertTrue(
             all(
@@ -5389,7 +5402,40 @@ class SupplyChainAndClosureTests(unittest.TestCase):
         npm_exceptions = [
             row for row in pack["exceptions"] if row["ecosystem"] == "NPM"
         ]
-        self.assertEqual(len(npm_exceptions), 3)
+        self.assertEqual(len(npm_exceptions), 9)
+        # Each row names the task that actually introduced it. The three rows
+        # recorded before BGOW-001.130 keep their historical binding, and the six
+        # workspace rows that task adds name it, so neither attribution can drift
+        # into the other.
+        by_component = {row["component_id"]: row["producing_task"] for row in pack["exceptions"]}
+        self.assertEqual(
+            sorted(
+                component
+                for component, task in by_component.items()
+                if task == evidence.WORKSPACE_EXCEPTION_PRODUCING_TASK
+            ),
+            [
+                "apps/ios-wallet",
+                "apps/operator-portal",
+                "node_modules/@bg-open-wallet/ios-wallet",
+                "node_modules/@bg-open-wallet/operator-portal",
+                "node_modules/@bg-open-wallet/testkit",
+                "packages/testkit",
+            ],
+        )
+        self.assertEqual(evidence.WORKSPACE_EXCEPTION_PRODUCING_TASK, "BGOW-001.130")
+        self.assertEqual(evidence.EXCEPTION_PRODUCING_TASK, "BGOW-001.44")
+        for component in (
+            "PyYAML",
+            "<workspace-root>",
+            "build-logic/node-foundation",
+            "node_modules/@bg-open-wallet/build-foundation",
+        ):
+            self.assertEqual(
+                by_component[component],
+                evidence.EXCEPTION_PRODUCING_TASK,
+                msg=component,
+            )
         for row in npm_exceptions:
             justification = row["justification"].lower()
             self.assertIn("build", justification, msg=row["component_id"])

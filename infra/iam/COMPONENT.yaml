@@ -1,1 +1,1 @@
-{"component_id":"OPS-IAM","execution_overlays":["SYNTHETIC_FULL_V1"],"implementation_locks":[{"lock_kind":"NATIVE_LOCK","path":"gradle/verification-metadata.xml"}],"profile_id":"synthetic-full-v1","schema_version":1}
+{"component_id":"OPS-IAM","execution_overlays":["SYNTHETIC_FULL_V1"],"implementation_locks":[{"lock_kind":"NATIVE_LOCK","path":"go.work.sum"},{"lock_kind":"NATIVE_LOCK","path":"gradle/verification-metadata.xml"},{"lock_kind":"NATIVE_LOCK","path":"infra/iam/spire-keymanager/go.sum"}],"profile_id":"synthetic-full-v1","schema_version":1}

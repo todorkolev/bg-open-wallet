@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import stat
+import subprocess
 import sys
 import tomllib
 import urllib.request
@@ -312,6 +313,30 @@ def verify_sdk(lock: dict[str, object], sdk: Path, jdk: Path, maven: Path, adopt
     print("Android SDK OK: archives bind complete installed trees, per-tool licences, sources, POM/SBOM, native payloads and circuits.")
 
 
+def verify_jdk21(lock: dict[str, object], jdk: Path) -> None:
+    """Verify and execute the accepted Temurin 21 tree without requiring Android."""
+
+    expected = lock["android_foundation"]["jdk"]
+    count, digest = tree_manifest(jdk)
+    if (count, digest) != (expected["tree_entries"], expected["tree_sha256"]):
+        fail("complete installed JDK 21 tree drift")
+    java = jdk / "bin/java"
+    if not java.is_file() or java.is_symlink() or not os.access(java, os.X_OK):
+        fail("pinned JDK 21 executable missing")
+    result = subprocess.run(
+        [java, "-XshowSettings:properties", "-version"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    settings = result.stdout + result.stderr
+    if result.returncode != 0 or "java.specification.version = 21" not in settings:
+        fail("KEYCLOAK_JDK_LINE_CROSSED: executable is not JDK 21")
+    if "java.vendor = Eclipse Adoptium" not in settings:
+        fail("KEYCLOAK_JDK_VENDOR_DRIFT: Eclipse Adoptium is required")
+    print(f"Keycloak JDK 21 OK: entries={count} tree_sha256={digest} executable={java}")
+
+
 def download(url: str, destination: Path, maximum: int = 4 * 1024 * 1024) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     request = urllib.request.Request(url, headers={"User-Agent": "bgow-foundation-provisioner/1"})
@@ -391,7 +416,7 @@ def require_kvm(path: Path = Path("/dev/kvm")) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("contract", "sdk", "kvm", "provision-adoption", "verify-archives"))
+    parser.add_argument("mode", choices=("contract", "sdk", "jdk21", "kvm", "provision-adoption", "verify-archives"))
     parser.add_argument("--sdk", type=Path)
     parser.add_argument("--jdk", type=Path)
     parser.add_argument("--maven", type=Path)
@@ -401,6 +426,10 @@ def main() -> int:
         lock = load_lock()
         if args.mode == "contract":
             verify_contract(lock)
+        elif args.mode == "jdk21":
+            if args.jdk is None:
+                fail("--jdk is required")
+            verify_jdk21(lock, args.jdk)
         elif args.mode == "kvm":
             require_kvm()
         elif args.mode == "provision-adoption":

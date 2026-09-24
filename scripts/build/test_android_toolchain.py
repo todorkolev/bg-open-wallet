@@ -141,6 +141,33 @@ class AndroidToolchainTest(unittest.TestCase):
             with self.assertRaisesRegex(android_toolchain.AndroidToolchainError, "complete installed Android JDK tree drift"):
                 self.verify_sdk_fixture(fixture)
 
+    def test_keycloak_jdk21_boundary_executes_and_refuses_tree_or_runtime_crossing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = self.sdk_fixture(directory)
+            lock, _, jdk, _, _, _, jdk_mutation = fixture
+            jdk_settings = mock.Mock(
+                returncode=0,
+                stdout="",
+                stderr="java.specification.version = 21\njava.vendor = Eclipse Adoptium\n",
+            )
+            with mock.patch.object(android_toolchain.subprocess, "run", return_value=jdk_settings):
+                android_toolchain.verify_jdk21(lock, jdk)
+                jdk_mutation.write_bytes(b"truncated")
+                with self.assertRaisesRegex(android_toolchain.AndroidToolchainError, "complete installed JDK 21 tree drift"):
+                    android_toolchain.verify_jdk21(lock, jdk)
+
+            lock["android_foundation"]["jdk"]["tree_entries"], lock["android_foundation"]["jdk"]["tree_sha256"] = android_toolchain.tree_manifest(jdk)
+            jdk25 = mock.Mock(
+                returncode=0,
+                stdout="",
+                stderr="java.specification.version = 25\njava.vendor = Eclipse Adoptium\n",
+            )
+            with (
+                mock.patch.object(android_toolchain.subprocess, "run", return_value=jdk25),
+                self.assertRaisesRegex(android_toolchain.AndroidToolchainError, "KEYCLOAK_JDK_LINE_CROSSED"),
+            ):
+                android_toolchain.verify_jdk21(lock, jdk)
+
     def adoption_fixture(self, directory: str) -> tuple[dict[str, object], Path, Path]:
         root = Path(directory) / "adoption"
         maven = Path(directory) / "maven"

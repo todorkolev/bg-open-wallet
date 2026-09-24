@@ -1,1 +1,1 @@
-{"component_id":"PKG-TESTKIT","execution_overlays":["SYNTHETIC_FULL_V1"],"implementation_locks":[{"lock_kind":"NATIVE_LOCK","path":"scripts/build/requirements.lock"}],"profile_id":"synthetic-full-v1","schema_version":1}
+{"component_id":"PKG-TESTKIT","execution_overlays":["SYNTHETIC_FULL_V1"],"implementation_locks":[{"lock_kind":"NATIVE_LOCK","path":"package-lock.json"},{"lock_kind":"NATIVE_LOCK","path":"scripts/build/requirements.lock"}],"profile_id":"synthetic-full-v1","schema_version":1}

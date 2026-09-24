@@ -35,6 +35,18 @@ coseJava = "1.1.0"
 # Canon fixes RFC 8785 JCS but does not select an implementation. This is the
 # Java reference implementation linked by the RFC author's project.
 jsonCanonicalization = "1.1"
+# The OPS-KEYS Keycloak provider and the issuer ABCA extension keep the local
+# compatibility anchor Keycloak 26.6.2 / JDK 21 / Kotlin 2.3.10 selected at
+# docs/architecture/implementation-technology-stack.md:1527. It is a bounded
+# extension line of its own and never replaces the JDK 25 / Kotlin 2.4.0
+# application toolchain above.
+keycloak = "26.6.2"
+keycloakJdk = "21"
+keycloakKotlin = "2.3.10"
+# Canon selects java-spiffe for JVM workload identity at
+# docs/architecture/implementation-technology-stack.md:1445 but does not pin its
+# version. java-spiffe 0.8.17 is this implementation's version choice.
+javaSpiffe = "0.8.17"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidxActivity" }
@@ -54,6 +66,11 @@ flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql", versio
 embedded-postgres-binaries-linux-amd64 = { module = "io.zonky.test.postgres:embedded-postgres-binaries-linux-amd64", version.ref = "embeddedPostgresBinaries" }
 xz = { module = "org.tukaani:xz", version.ref = "xz" }
 cose-java = { module = "com.augustcellars.cose:cose-java", version.ref = "coseJava" }
+java-spiffe-core = { module = "io.spiffe:java-spiffe-core", version.ref = "javaSpiffe" }
+keycloak-server-spi = { module = "org.keycloak:keycloak-server-spi", version.ref = "keycloak" }
+keycloak-server-spi-private = { module = "org.keycloak:keycloak-server-spi-private", version.ref = "keycloak" }
+kotlin-stdlib-keycloak = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "keycloakKotlin" }
+kotlin-compiler-embeddable-keycloak = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "keycloakKotlin" }
 json-canonicalization = { module = "io.github.erdtman:java-json-canonicalization", version.ref = "jsonCanonicalization" }
 multipaz = { module = "org.multipaz:multipaz", version.ref = "multipaz" }
 multipaz-android = { module = "org.multipaz:multipaz-android", version.ref = "multipaz" }

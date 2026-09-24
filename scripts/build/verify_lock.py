@@ -15,7 +15,7 @@ import component_registry as registry
 ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = ROOT / "scripts/build/toolchains.lock.json"
 SCHEMA_PATH = ROOT / "packages/contracts/generated/implementation-locks/toolchains.schema.json"
-SCHEMA_SHA256 = "da7d0c2d9df62b9bf433bc5a79a913e015a8649bebf599835e8381884fa4f9c2"
+SCHEMA_SHA256 = "b42ecdc96773ef734726940895afd7571f966f9dd4fd2170a2498b0831715b7d"
 EXPECTED_TOOLS = [
     {"artifact_sha256": "ca5903a236a19a54a883a8695958d8516f9e39cc333bd1e3077f92ae38271cd6", "tool_id": "ANDROID", "version": "2.4.0"},
     {"artifact_sha256": "01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060", "tool_id": "ANDROID_BUILD_TOOLS", "version": "37.0.0"},
@@ -63,6 +63,24 @@ BUILD_IMAGES = {
     "docker.io/library/swift@sha256:5660a92e47b0ab41a432952c08914998c5efa22eed74bb5025c3ddd9dd7ed9de",
 }
 EXPECTED_MOBSF_MANIFEST = "6d12bd1eda35b0cf5d632887f3d3ffeba6d0e62988d18eac9320830ece389c4c"
+# The exact root npm workspace closure. BGOW-001.130 registers the
+# operator-portal frontend, the PKG-TESTKIT mailbox viewer and the iOS web
+# rendering package beside the build foundation, so the previously frozen
+# singleton closure moves here in the same candidate.
+EXPECTED_NPM_WORKSPACES = {
+    "apps/ios-wallet": "@bg-open-wallet/ios-wallet",
+    "apps/operator-portal": "@bg-open-wallet/operator-portal",
+    "build-logic/node-foundation": "@bg-open-wallet/build-foundation",
+    "packages/testkit": "@bg-open-wallet/testkit",
+}
+# The Go workspace modules whose resolution the sealed build performs offline,
+# and the checksum files that admit it.
+EXPECTED_GO_MODULES = (
+    "./build-logic/go-foundation",
+    "./infra/iam/spire-keymanager",
+    "./services/transparency-service",
+    "./services/witness-service",
+)
 
 
 def fail(message: str) -> None:
@@ -108,15 +126,18 @@ def validate_native_workspaces() -> None:
     require(package.get("engines") == {"node": "=24.18.0", "npm": "=11.16.0"}, "Node/npm engine drift")
     require("dependencies" not in package, "root npm dependencies are not admitted")
     require(package.get("devDependencies") == {"axe-core": "4.10.3"}, "root npm development dependency drift")
+    require(package.get("workspaces") == sorted(EXPECTED_NPM_WORKSPACES), "root npm workspace closure drift")
     require(package_lock.get("lockfileVersion") == 3, "npm lockfile version drift")
     packages = package_lock.get("packages")
     require(isinstance(packages, dict), "npm packages closure missing")
-    require(set(packages) == {
-        "",
-        "build-logic/node-foundation",
-        "node_modules/@bg-open-wallet/build-foundation",
-        "node_modules/axe-core",
-    }, "npm dependency closure drift")
+    require(set(packages) == {"", "node_modules/axe-core"}
+            | set(EXPECTED_NPM_WORKSPACES)
+            | {f"node_modules/{name}" for name in EXPECTED_NPM_WORKSPACES.values()},
+            "npm dependency closure drift")
+    for directory, name in EXPECTED_NPM_WORKSPACES.items():
+        require(packages[directory].get("name") == name, f"npm workspace identity drift: {directory}")
+        require(packages[f"node_modules/{name}"] == {"resolved": directory, "link": True},
+                f"npm workspace link drift: {name}")
     require(packages[""].get("devDependencies") == {"axe-core": "4.10.3"}, "root npm lock dependency drift")
     require(packages["node_modules/axe-core"] == {
         "version": "4.10.3",
@@ -127,13 +148,16 @@ def validate_native_workspaces() -> None:
         "engines": {"node": ">=4"},
     }, "axe-core lock entry drift")
     versions = (ROOT / "gradle/libs.versions.toml").read_text(encoding="utf-8")
-    for expected in ('androidGradlePlugin = "9.2.1"', 'gradle = "9.5.0"', 'jdk = "25.0.3+9"', 'kotlin = "2.4.0"', 'multipaz = "0.100.0"', 'node = "24.18.0"', 'npm = "11.16.0"', 'go = "1.26.4"'):
+    for expected in ('androidGradlePlugin = "9.2.1"', 'gradle = "9.5.0"', 'jdk = "25.0.3+9"', 'kotlin = "2.4.0"', 'multipaz = "0.100.0"', 'node = "24.18.0"', 'npm = "11.16.0"', 'go = "1.26.4"', 'keycloak = "26.6.2"', 'keycloakJdk = "21"', 'keycloakKotlin = "2.3.10"', 'javaSpiffe = "0.8.17"'):
         require(expected in versions, f"Gradle version catalog drift: {expected}")
     wrapper_properties = (ROOT / "gradle/wrapper/gradle-wrapper.properties").read_text(encoding="utf-8")
     require("gradle-9.5.0-bin.zip" in wrapper_properties, "Gradle wrapper version drift")
     require("distributionSha256Sum=553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746" in wrapper_properties, "Gradle distribution digest drift")
     require(digest(ROOT / "gradle/wrapper/gradle-wrapper.jar") == "497c8c2a7e5031f6aa847f88104aa80a93532ec32ee17bdb8d1d2f67a194a9c7", "Gradle wrapper JAR drift")
-    require("toolchain go1.26.4" in (ROOT / "go.work").read_text(encoding="utf-8"), "Go toolchain drift")
+    go_work = (ROOT / "go.work").read_text(encoding="utf-8")
+    require("toolchain go1.26.4" in go_work, "Go toolchain drift")
+    for module in EXPECTED_GO_MODULES:
+        require(f"\n\t{module}\n" in go_work, f"Go workspace module drift: {module}")
     requirements = (ROOT / "scripts/build/requirements.lock").read_text(encoding="utf-8")
     require("PyYAML==6.0.3" in requirements and "0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6" in requirements, "PyYAML manager lock drift")
 

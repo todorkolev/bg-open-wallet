@@ -8,6 +8,15 @@ readonly required_targets="bootstrap dependency-probe web-dependency-probe npm-a
 readonly gradle_image="docker.io/library/gradle@sha256:03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6"
 readonly node_image="docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d"
 readonly go_image="docker.io/library/golang@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b"
+readonly toolchain_lock_sha256="$(sha256sum "$script_dir/toolchains.lock.json" | awk '{print $1}')"
+readonly scratch_root="${BGOW_DEPENDENCY_SCRATCH_ROOT:-$HOME/bgow-scratch}"
+readonly expected_android_toolchain_root="$scratch_root/copies/BGOW-001.82/toolchain-${toolchain_lock_sha256:0:24}"
+readonly retained_android_toolchain_root="$scratch_root/copies/BGOW-001.82/toolchain-0bd5bed71141a9769d12b999"
+android_toolchain_root="${BGOW_ANDROID_TOOLCHAIN_ROOT:-$expected_android_toolchain_root}"
+if [[ -z "${BGOW_ANDROID_TOOLCHAIN_ROOT:-}" && ! -e "$android_toolchain_root" && -d "$retained_android_toolchain_root" ]]; then
+  android_toolchain_root="$retained_android_toolchain_root"
+fi
+readonly android_toolchain_root
 
 cd "$repository_root"
 export PYTHONDONTWRITEBYTECODE=1
@@ -28,6 +37,8 @@ done
 "$script_dir/check-manager-runtime.sh"
 python3 -B "$script_dir/verify_lock.py"
 python3 -B "$script_dir/component_registry.py"
+[[ -d "$android_toolchain_root/jdk" && ! -L "$android_toolchain_root/jdk" ]] \
+  || fail "accepted BGOW-001.82 JDK 21 tree absent: $android_toolchain_root/jdk"
 
 for image_reference in "$gradle_image" "$node_image" "$go_image"; do
   if ! docker image inspect "$image_reference" >/dev/null 2>&1; then
@@ -60,6 +71,10 @@ web_dependency_manifest_digest="$(
     --package-lock "$repository_root/package-lock.json"
 )"
 web_dependency_volume="${BGOW_WEB_DEPENDENCY_VOLUME:-bgow-b10-web-${web_dependency_manifest_digest:0:24}}"
+go_dependency_manifest_digest="$(
+  python3 -B "$script_dir/provision_go_dependencies.py" manifest-digest --workspace "$repository_root"
+)"
+go_dependency_volume="${BGOW_GO_DEPENDENCY_VOLUME:-bgow-b10-go-${go_dependency_manifest_digest:0:24}}"
 output_dir="$(mktemp -d /tmp/bgow-b10-output.XXXXXXXX)"
 metadata_file="$output_dir/build-metadata.json"
 # The workspace is bound read-only, but a linked worktree's .git is a file
@@ -84,6 +99,10 @@ trap cleanup EXIT
   || fail "invalid web dependency manifest digest"
 [[ "$web_dependency_volume" =~ ^bgow-b10-web-[a-z0-9][a-z0-9_.-]*$ ]] \
   || fail "unsafe web dependency volume name: $web_dependency_volume"
+[[ "$go_dependency_manifest_digest" =~ ^[0-9a-f]{64}$ ]] \
+  || fail "invalid Go dependency manifest digest"
+[[ "$go_dependency_volume" =~ ^bgow-b10-go-[a-z0-9][a-z0-9_.-]*$ ]] \
+  || fail "unsafe Go dependency volume name: $go_dependency_volume"
 [[ "$(realpath --canonicalize-existing "$output_dir/..")" == "/tmp" ]] || fail "output path is outside /tmp"
 
 git -C "$repository_root" ls-files -z >"$tracked_paths_file" \
@@ -140,6 +159,16 @@ else
     "$web_dependency_volume" "$web_dependency_manifest_digest"
 fi
 
+go_dependency_mount=()
+if docker volume inspect "$go_dependency_volume" >/dev/null 2>&1; then
+  go_dependency_mount=(--mount "type=volume,src=$go_dependency_volume,dst=/dependencies/go,readonly")
+  printf 'go_dependency_store=mounted volume=%s manifest_sha256=%s\n' \
+    "$go_dependency_volume" "$go_dependency_manifest_digest"
+else
+  printf 'go_dependency_store=absent expected_volume=%s manifest_sha256=%s\n' \
+    "$go_dependency_volume" "$go_dependency_manifest_digest"
+fi
+
 docker run \
   --rm \
   --platform linux/amd64 \
@@ -153,9 +182,11 @@ docker run \
   --tmpfs /work:rw,exec,nosuid,nodev,mode=0700,uid=1000,gid=1000,size=1073741824 \
   --mount "type=bind,src=$repository_root,dst=/workspace,readonly" \
   --mount "type=bind,src=$tracked_paths_file,dst=/workspace-tracked-paths,readonly" \
+  --mount "type=bind,src=$android_toolchain_root/jdk,dst=/toolchains/keycloak-jdk21,readonly" \
   --mount "type=volume,src=$cache_name,dst=/cache" \
   "${dependency_mount[@]}" \
   "${web_dependency_mount[@]}" \
+  "${go_dependency_mount[@]}" \
   "$image_tag" "$target"
 
 if [[ "$target" == "sbom" || "$target" == "provenance" ]]; then

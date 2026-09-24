@@ -64,6 +64,26 @@ class DependencyProvisioningTest(unittest.TestCase):
             artifact.relative_path.as_posix(),
         )
 
+    def test_sibling_version_artefact_keeps_its_published_repository_directory(self) -> None:
+        # Guava's ``33.5.0-android`` module publishes the ``-jre`` jar through a
+        # relative URL into the sibling version directory. Projecting that name
+        # onto this component's own version fetches a different file, and the
+        # recorded digest then refuses the bytes the build actually needs.
+        artifact = provision_dependencies.Artifact(
+            "com.google.guava", "guava", "33.5.0-android", "guava-33.5.0-jre.jar", "0" * 64
+        )
+        self.assertEqual(
+            "com/google/guava/guava/33.5.0-jre/guava-33.5.0-jre.jar",
+            artifact.relative_path.as_posix(),
+        )
+        own = provision_dependencies.Artifact(
+            "com.google.guava", "guava", "33.5.0-android", "guava-33.5.0-android.module", "0" * 64
+        )
+        self.assertEqual(
+            "com/google/guava/guava/33.5.0-android/guava-33.5.0-android.module",
+            own.relative_path.as_posix(),
+        )
+
     def test_unpinned_coordinate_is_refused_by_name(self) -> None:
         with self.assertRaisesRegex(
             provision_dependencies.ProvisioningError,

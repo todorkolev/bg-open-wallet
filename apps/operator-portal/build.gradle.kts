@@ -7,8 +7,11 @@ plugins {
 // gradle/verification-metadata.xml row names a lock this project actually
 // consumes: `componentRuntime` resolves already accepted locked coordinates
 // from the provisioned repository, and dependency verification is the only
-// admission for that resolution. Component functionality, new dependency
-// coordinates and frontend workspace registration stay with their own tasks.
+// admission for that resolution. BGOW-001.130 has since registered the
+// operator-portal frontend as a root npm workspace, so this component consumes
+// package-lock.json as well and its manifest carries both rows; that
+// registration is no longer pending. Component functionality and new dependency
+// coordinates stay with their own tasks.
 val gradleLib = requireNotNull(gradle.gradleHomeDir).resolve("lib")
 val compilerClasspath = files(fileTree(gradleLib) { include("*.jar") })
 val componentRoot = projectDir

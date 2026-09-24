@@ -63,14 +63,26 @@ def drive(root: Path) -> dict[str, object]:
     # 2. The admitted build roots and their consuming build paths.
     tracked = component_registry.git_index(root)
     consumption = component_registry.validate_lock_consumption(root, tracked)
+    # One consuming build path per declared native lock, not per component: a
+    # component that consumes two locks must name a build path for both.
+    declared_locks = sum(
+        len(component.native_locks)
+        for component in component_registry.SELECTED.components
+        if component.active
+    )
     require(
-        len(consumption) == registry_result["active_components"],
+        len(consumption) == declared_locks,
         "a consuming build path is missing for an active component",
     )
     delta_roots = sorted(component_registry.FULL_DELTA_COMPONENT_IDS)
     registered = component_registry.registered_gradle_project_directories(root)
     for component_id in delta_roots:
-        row = next(item for item in consumption if item["component_id"] == component_id)
+        row = next(
+            item
+            for item in consumption
+            if item["component_id"] == component_id
+            and item["lock_path"] == component_registry.GRADLE_LOCK
+        )
         require(
             row["consumer_kind"] == component_registry.GRADLE_RESOLVED_DEPENDENCY,
             f"{component_id} does not resolve a locked dependency through the build",

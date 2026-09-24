@@ -115,8 +115,8 @@
               ]
             }
           ],
-          "license_closure_sha256": "5042a76f5aa1773d9a0563dc5b288124605a3666e5626f71d32d4bd449dea3b1",
-          "license_pom_count": 460,
+          "license_closure_sha256": "02adcbc8de26384b0f6bd4163760b5ae1e50dac1be508199a064d7efa979221a",
+          "license_pom_count": 505,
           "multipaz_version": "0.100.0",
           "native_payloads": [
             {
@@ -132,8 +132,8 @@
               "sha256": "f65db23bc22145cc68f8513d2ef556602a3cd3f859cbe549528124d138872711"
             }
           ],
-          "sbom_component_count": 779,
-          "sbom_sha256": "d3d1ef69c0da8e261ef16f4830ba798065a5d071b429cbf906f6bf84d36ae155",
+          "sbom_component_count": 830,
+          "sbom_sha256": "65e0a5dff1da44f4f488c6fe8444bb205dfee34498abe1b40ca335347b0e5474",
           "sources": [
             {
               "commit": "fe83ec6c4efa5f98bc2439c8b06e5eccd153aca0",
@@ -159,9 +159,9 @@
           "status": "ACCEPTED_FOUNDATION_ADOPTION"
         },
         "dependency_closure": {
-          "artifacts": 1301,
-          "components": 779,
-          "metadata_sha256": "c36c956b70ef1b9c0d27790163fd3d708ecf5f6eca0071f1e0c684f77b0a400a"
+          "artifacts": 1383,
+          "components": 830,
+          "metadata_sha256": "56dc6f8d54dcc366245af827204d1aecaf4da122f31cf7148c1392fbe38a7ae5"
         },
         "executables": {
           "adb_sha256": "a902be8f45c6c62e76c9efaf6947a0fa747c9cabd89a2ac8e0d16ecb30b3ed01",

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import stat
 from pathlib import Path
 
@@ -27,7 +28,8 @@ def inputs(root: Path = ROOT) -> list[Path]:
     fixed = [
         "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradle/libs.versions.toml",
         "gradle/verification-metadata.xml", "gradle/wrapper/gradle-wrapper.jar",
-        "gradle/wrapper/gradle-wrapper.properties", "package.json", "package-lock.json", "go.work",
+        "gradle/wrapper/gradle-wrapper.properties", "package.json", "package-lock.json",
+        "go.work", "go.work.sum", "infra/iam/spire-keymanager/go.sum",
         "scripts/build/Dockerfile", "scripts/build/Dockerfile.dockerignore",
         "scripts/build/container-entrypoint.sh", "scripts/build/toolchains.lock.json",
         "scripts/build/mobile-static-assessment/Dockerfile",
@@ -41,10 +43,21 @@ def inputs(root: Path = ROOT) -> list[Path]:
     fixed.extend([
         "build-logic/build.gradle.kts", "build-logic/settings.gradle.kts",
         "build-logic/src/main/java/bg/openwallet/buildlogic/BgowFoundationPlugin.java",
-        "build-logic/node-foundation/package.json", "build-logic/node-foundation/src/foundation.mjs",
+        "build-logic/node-foundation/src/foundation.mjs",
         "build-logic/node-foundation/test/foundation.test.mjs", "build-logic/go-foundation/go.mod",
         "build-logic/go-foundation/foundation.go", "build-logic/go-foundation/foundation_test.go",
     ])
+    # Every registered npm workspace descriptor, read from the root manifest so
+    # that adding a workspace cannot leave its bytes outside the evidence pack.
+    fixed.extend(
+        f"{directory}/package.json"
+        for directory in json.loads((root / "package.json").read_bytes())["workspaces"]
+    )
+    # Every registered Go workspace module descriptor, on the same rule.
+    fixed.extend(
+        f"{module}/go.mod"
+        for module in re.findall(r"^[ \t]*\./([^\s]+)[ \t]*$", (root / "go.work").read_text(encoding="utf-8"), re.MULTILINE)
+    )
     result = [root / path for path in sorted(set(fixed))]
     missing = [path for path in result if not path.is_file() or path.is_symlink()]
     if missing:

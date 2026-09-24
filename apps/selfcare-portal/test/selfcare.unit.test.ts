@@ -614,9 +614,19 @@ test("AC4 root axe pin and marker package remain exact with no component runtime
   const root = JSON.parse(await readFile(new URL("../../../package.json", import.meta.url), "utf8"));
   const lock = JSON.parse(await readFile(new URL("../../../package-lock.json", import.meta.url), "utf8"));
   const marker = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-  assert.deepEqual(root.workspaces, ["build-logic/node-foundation"]);
+  // BGOW-001.130 registers the operator-portal frontend, the PKG-TESTKIT
+  // mailbox viewer and the iOS web rendering package as root npm workspaces.
+  // The self-care marker package stays outside that closure, and none of the
+  // four workspaces adds a runtime dependency to the root lock.
+  assert.deepEqual(root.workspaces, [
+    "apps/ios-wallet", "apps/operator-portal", "build-logic/node-foundation", "packages/testkit",
+  ]);
+  assert.equal(root.workspaces.includes("apps/selfcare-portal"), false);
   assert.deepEqual(Object.keys(lock.packages).sort(), [
-    "", "build-logic/node-foundation", "node_modules/@bg-open-wallet/build-foundation", "node_modules/axe-core",
+    "", "apps/ios-wallet", "apps/operator-portal", "build-logic/node-foundation",
+    "node_modules/@bg-open-wallet/build-foundation", "node_modules/@bg-open-wallet/ios-wallet",
+    "node_modules/@bg-open-wallet/operator-portal", "node_modules/@bg-open-wallet/testkit",
+    "node_modules/axe-core", "packages/testkit",
   ]);
   assert.deepEqual(Object.keys(marker).sort(), ["engines", "license", "name", "private", "type", "version"]);
   assert.equal("dependencies" in marker || "devDependencies" in marker || "scripts" in marker, false);

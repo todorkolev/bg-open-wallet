@@ -4,7 +4,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 
 BUILD_RUNNER := ./scripts/build/run-target.sh
 
-.PHONY: bootstrap contract-test dependency-probe dev-doctor format-check install-dev integration-test lint npm-additivity-probe provenance provision-android-toolchain provision-jvm-dependencies provision-web-dependencies sbom security-test unit-test verify verify-android-toolchain verify-automation verify-build-foundation verify-devcontainer verify-docs verify-reproducibility verify-synthetic-e2e verify-workload web-dependency-probe
+.PHONY: bootstrap contract-test dependency-probe dev-doctor format-check install-dev integration-test lint npm-additivity-probe provenance provision-android-toolchain provision-go-dependencies provision-jvm-dependencies provision-web-dependencies sbom security-test unit-test verify verify-android-toolchain verify-automation verify-build-foundation verify-devcontainer verify-docs verify-reproducibility verify-synthetic-e2e verify-workload web-dependency-probe
 
 install-dev:
 	python3 -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes --requirement scripts/build/requirements.lock
@@ -18,6 +18,9 @@ provision-jvm-dependencies: provision-web-dependencies
 
 provision-web-dependencies:
 	./scripts/build/provision-web-dependencies.sh
+
+provision-go-dependencies:
+	./scripts/build/provision-go-dependencies.sh
 
 provision-android-toolchain: provision-jvm-dependencies
 	./scripts/build/provision-android-toolchain.sh
