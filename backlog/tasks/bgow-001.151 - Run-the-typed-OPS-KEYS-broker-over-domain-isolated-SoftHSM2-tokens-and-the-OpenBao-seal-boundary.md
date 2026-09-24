@@ -3,10 +3,11 @@ id: BGOW-001.151
 title: >-
   Run the typed OPS-KEYS broker over domain-isolated SoftHSM2 tokens and the
   OpenBao seal boundary
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex-manager'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-11 08:22'
+updated_date: '2026-09-24 04:26'
 labels:
   - feature
   - implementation
@@ -71,3 +72,13 @@ journey_ids: J-22
 <!-- SECTION:PLAN:BEGIN -->
 Package the existing typed broker as the key-broker OCI unit over digest-pinned SoftHSM2 with one isolated token profile per canonical domain, wire the transport-edge token and the OpenBao seal boundary exactly as OPS-KEYS requires, and add a typed mTLS client bound to the verified workload identity beside the unchanged in-process implementation; the packaging tasks migrate their consumers and BGOW-001.87 enforces the global no-in-process-key-material invariant. Execute the complete key-provider runtime-test and negative-oracle registries against the running services and hand their content-addressed results and pull receipts to BGOW-001.85; write no lock. The manager-side seal steps stay in this task's own root for BGOW-001.86 to wire into the platform lifecycle; any required change outside scope stops the task with the exact path named.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt 1. Manager implements locally in isolated branch codex/bgow-001-151-attempt-1; only independent reviewer is Codex 6 Sol Max. Before work, current infra/key-management has the in-process JCA TypedKeyBroker, catalogue, workload SVID policy and G1 lock admission, but no deployable PKCS#11 broker or Dockerfile. infra/iam/compose.yaml still contains a placeholder OpenBao service. These observations require verification against the exact base.
+
+Verification: task-owned live SoftHSM2/OpenBao/mTLS smoke and all nine runtime tests plus exact negative-oracle registry; existing OPS-KEYS tests with no lost names; make verify on exact candidate; git diff --check; independent exact-C review. Resolve image/module/plugin digests and retain content-addressed receipts outside the source candidate. Check free disk before pulls/builds and keep at least 10 GiB beyond estimated peak.
+
+Scope is only infra/key-management and infra/iam/compose.yaml. No consumer migration and no implementation lock in this task. If a required change falls outside scope, stop before writing that path and record the exact blocker.
+<!-- SECTION:NOTES:END -->
