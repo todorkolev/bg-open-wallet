@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.83
 title: Run the KVM Android emulator lane and admit it as a qualification input class
-status: In Progress
+status: Done
 assignee:
   - '@codex-manager'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-24 02:07'
+updated_date: '2026-09-24 04:14'
 labels:
   - implementation
 milestone: m-0
@@ -46,18 +46,18 @@ journey_ids: J-01; J-04; J-10
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One documented command starts and stops one or two emulator instances with a deterministic ready check, exact recorded SDK, build-tools, platform-tools, emulator and system-image revisions and digests, and recorded KVM acceleration; a non-booted or unreachable instance fails the drive rather than being reported as ready
-- [ ] #2 The qualification harness accepts the DEC-030 emulator input class as a named input class with assurance_claim NONE, keeps the physical-device input class and its rows distinct, and still refuses to record a physical-hardware row from an emulator result; that refusal is demonstrated
-- [ ] #3 Run-scoped resolver and trust-anchor installation reaches the emulator and is removed at teardown; state surviving teardown fails the drive
-- [ ] #4 This task delivers no surface of its own; its result becomes human-visible as the Android wallet activation flow executed on this emulator in the Android wallet application shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
-- [ ] #5 With two emulator instances running, the lane probes the emulated Bluetooth stack on the pinned system image - BLE advertise, scan and GATT connect between the two instances - and records the capability with the exact emulator and system-image digests. An unavailable capability is recorded as the exact named blocker for BGOW-001.95 and BGOW-001.112, and no substitute transport is ever enabled.
+- [x] #1 One documented command starts and stops one or two emulator instances with a deterministic ready check, exact recorded SDK, build-tools, platform-tools, emulator and system-image revisions and digests, and recorded KVM acceleration; a non-booted or unreachable instance fails the drive rather than being reported as ready
+- [x] #2 The qualification harness accepts the DEC-030 emulator input class as a named input class with assurance_claim NONE, keeps the physical-device input class and its rows distinct, and still refuses to record a physical-hardware row from an emulator result; that refusal is demonstrated
+- [x] #3 Run-scoped resolver and trust-anchor installation reaches the emulator and is removed at teardown; state surviving teardown fails the drive
+- [x] #4 This task delivers no surface of its own; its result becomes human-visible as the Android wallet activation flow executed on this emulator in the Android wallet application shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
+- [x] #5 With two emulator instances running, the lane probes the emulated Bluetooth stack on the pinned system image - BLE advertise, scan and GATT connect between the two instances - and records the capability with the exact emulator and system-image digests. An unavailable capability is recorded as the exact named blocker for BGOW-001.95 and BGOW-001.112, and no substitute transport is ever enabled.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -79,3 +79,21 @@ Initial current-source assessment, to verify before relying on it: /dev/kvm is r
 
 Implement only the committed task's scripts/platform, integration/mobile/android-qualification and infra/platform paths. Record exact toolchain/image digests and KVM acceleration; prove one/two emulator boot/readiness, adb, run-scoped DNS/trust installation and teardown; classify emulator evidence as assurance_claim NONE; demonstrate refusal to fill physical-device rows from emulator evidence. Probe BLE advertise/scan/GATT across two instances and record a digest-bound capability or an exact named blocker for BGOW-001.95 and BGOW-001.112, never a substitute transport. Keep real smoke evidence outside the candidate source tree. Before any large operation measure free disk and conserve at least 10 GiB beyond the peak estimate; reuse the pinned SDK rather than downloading or copying it wholesale. Root owns exact gates, independent review, integration and task ledger.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 1
+Assigned base: 58d102d6b43b72ef3022d92f704c588affbacc0c
+Candidate commit: f93e241cf72159ec3978fb77535f456e41b3cf55
+Reviewed candidate: f93e241cf72159ec3978fb77535f456e41b3cf55
+Review verdict: PASS
+Verification result: PASS
+Integration commit: f93e241cf72159ec3978fb77535f456e41b3cf55
+
+Evidence: Exact-C make verify passed, including reproducibility; log SHA256 52df312f4a46cfcbe35567a968fcf74c55842cb15c7f6a797fa150fb3c0ebe73. The docker bash -lc wrapper returned 1 after success because its login-shell exit returns 1 even for set -e; true; exit 0; the non-login control returned 0. Exact-C platform suite passed 96 tests; log SHA256 43a9395bd42774ffbdc324faedb182fb331725a03e55cfed1f538d4ea6e9288c.
+Live KVM one-emulator receipt SHA256 8827fa2118e64ea8c5d1ec9ebcdb0e39d801d5455e115362a6be1f91f65d292d; two-emulator BLE/GATT receipt SHA256 321c71ff023c47f5badce59ad2b97cefa2754c64e78663f2c9775da20f0296c2. Both admitted only as HARDWARE_ACCELERATED_KVM_EMULATOR with assurance NONE; physical-row refusal and AVD/adb/CA teardown negatives passed.
+Independent Codex 6 Sol Max review report SHA256 4300d508121147143a8963d1e132be23d1c22bfec9a2e6f448b297775dab27bb; zero findings, independent one/two emulator, wrong-DNS, receipt-tamper, teardown and mutation proofs.
+
+Handoff: BGOW-001.86 may wire DNS and OS CA inputs through its declared infra/platform and scripts/platform paths; it must preserve the lane's KVM, digest and teardown checks. BGOW-001.90, BGOW-001.94, BGOW-001.95 and BGOW-001.112 must consume the emulator input class and never treat it as physical-hardware qualification.
+<!-- SECTION:FINAL_SUMMARY:END -->
