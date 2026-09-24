@@ -7,7 +7,7 @@ status: Rework
 assignee:
   - '@codex-manager'
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-23 21:16'
+updated_date: '2026-09-24 00:11'
 labels:
   - implementation
 milestone: m-0
@@ -139,6 +139,23 @@ For the new first-party npm exception rows introduced here, producing_task must 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 6
+Worker branch: codex/bgow-001-130-attempt-6
+Verification commands: make verify; git diff --check
+
+Current user instruction: complete the full Backlog campaign. Implementation is local to the main manager, without implementation workers. Only fresh independent review agents are authorized, using Codex gpt-6-sol/max. Campaign remains serial: do not start another task before this one is accepted.
+
+C5 1d87a8033ab4e86cf91118fd882d61c6d5fd03c6 remains unintegrated. Manager exact-C5 make verify and git diff --check passed (official log SHA256 5a6157b9a5af0eadab2a4f095904e8d72e5f44dccd4ee01d2a3054c22de161d2), but fresh independent Codex6 Sol max review returned REWORK with 1 blocking/0 nonblocking: AC3 npm workspace reachability is only a metadata claim. Full report /home/vscode/bgow-scratch/evidence/BGOW-001.130/5/bgow-130-c5-review-codex6solmax/FULL-REVIEW.md SHA256 6e6bb883939a3ff0c93dc80cb567a45fd0fda5052baaf3bb4fe64dca73d891b9. The reviewer redirected the iOS workspace symlink to a foreign directory with byte-identical package metadata; both workspace-test and unqualified npm test:unit still passed and claimed the declared path. The three new npm workspaces had no actual invoked package task. Prior C3 G2/security findings and the C4 dependent self-mapping are resolved and are not repeat findings.
+
+Mandatory repeated-rework causal triage completed read-only: /home/vscode/bgow-scratch/triage/BGOW-001.130/c5-ac3-npm-workspace-reachability/REPORT.md SHA256 ab606b550ac3a7ef9cd233e58ccecd015825d8ce9a65fedaf2647c53c3f018e4. AC3 is proportionate, current scope sufficient, current docs/Plan unchanged, repair achievable without new dependency or architecture; this is a genuine source defect.
+
+Reuse C5 ordinary source without parent/task history. Correct only the bounded npm workspace execution and canonical target checks inside currently declared root package.json, scripts/build/node-check.mjs and the four workspace descriptors as needed. Prefer native pinned npm workspace dispatch and Node stdlib. The unqualified gate must run a named task or accepted dry run for each new npm module, with failure on missing task; a foreign symlink with identical metadata must fail before reachability is claimed. Preserve all prior G2, SECURITY-EXIT, offline closure, selected-FULL and module tests. Capture passing controls, one-site foreign-link and missing-task causal failures, a named executed task list, exact source scope/ancestry, and then root full make verify on exact C6. The manager owns code, official gates, fresh independent review, integration and Backlog. Do not integrate C5 or start BGOW-001.83 yet.
+
+Disk bound: focused peak <=2 GiB +10 GiB reserve; root full gate <=20 GiB +10 GiB reserve. No new toolchain, dependency download or architecture work is expected. Retain prior evidence and the cold Ubuntu web archive404/cached verified payload disclosure.
+
+Prior checkpoint notes:
+
+``````````````text
 Attempt: 5
 Worker branch: codex/bgow-001-130-attempt-5
 Verification commands: make verify; git diff --check
@@ -268,4 +285,5 @@ P16 F6 handoff: BGOW-001.81 now owns the initial six active-component foundation
 ````````
 `````````
 ````````````
+``````````````
 <!-- SECTION:NOTES:END -->
