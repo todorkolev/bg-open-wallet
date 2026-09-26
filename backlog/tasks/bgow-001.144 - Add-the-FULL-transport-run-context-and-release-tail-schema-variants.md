@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: To Do
+status: In Progress
 assignee:
-  - claude-opus-5-high
+  - bgow-144-rebind-opus55-a9-20260926
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-26 18:54'
+updated_date: '2026-09-26 19:09'
 labels:
   - implementation
 milestone: m-0
@@ -228,113 +228,13 @@ For this exact reviewed scalar erratum, rebind foundation.py PROFILE_SHA256 and 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 8
-Worker branch: codex/bgow-001-144-attempt-8
-Verification commands: make verify; git diff --check; foundation generator drift and reproducibility checks; existing targeted schema, FULL/E2E control, adapter, run-context, mobile-assessment and digest-consumer checks in the sealed build environment
+Attempt: 9
+Worker branch: codex/bgow-001-144-attempt-9
+Verification commands: make verify; git diff --check; the declared foundation generator/reproducibility, schema, FULL/E2E control and adapter checks; actual image/security producer checks in the sealed environment
 
-Reopened for RP-03: the deterministic APP-IOS committed-credential replay erratum restores the unchanged CTR-026 and machine-profile single UTC-minute validity rule. Canonical source identities and their affected dependency closure require fresh exact-candidate acceptance; old PASS remains historical only.
-Superseded task revision: ae57da690d24b58701842fd1d672f5b28058b859
-Superseded task blob SHA256: 45c16300feb071630bb055f136bec5d92ef893ac8a85193399a1b67963391215
-Superseded canonical snapshot: 0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229
-Superseded task archive: /home/vscode/bgow-scratch/evidence/recovery-20260926/rp03-reopening/BGOW-001.144.superseded.md
+Assigned base P: e448f7a8d6435cc9f47d1c76b99217632a439a9e. Adopt existing clean isolated worktree only after manager establishes this exact branch from A. Follow reviewed current scope80, AC and Plan; use current canonical sources and the manager dispatch packet. Prior review areas are current-source/source-producer ancestry, authored binding closure including all538 parent profile references, hard independent cardinality/refusal oracles, byte-preserved E2E controls, source/module compatibility, runtime image/reproducibility identities and all84 Kotlin canon anchors. Compare changed tests to previous accepted candidate and exact A.
 
-Immutable superseded evidence; not current completion:
-`````text
-Previous implementation notes:
-Attempt: 8
-Worker branch: codex/bgow-001-144-attempt-8
-Verification commands: make verify; git diff --check; foundation generator drift and reproducibility checks; existing targeted schema, FULL/E2E control, adapter, run-context, mobile-assessment and digest-consumer checks in the sealed build environment
+Current manager evidence: exact P make verify-automation PASS239, receipt /home/vscode/bgow-scratch/evidence/recovery-20260926/manager/verify-automation-e448f7a8.result.json; current docs profile guard and four negative refusals independently verified. Advisory full review PASS143/143 /home/vscode/bgow-scratch/evidence/recovery-20260926/plan-e448f7a8/coordinator/report.md. This is dispatch context, never candidate or AC evidence.
 
-Execute exactly the committed BGOW-001.144 contract at this active checkpoint. P7 06734c79401aebea615e2229dd9994c7063bf8b9 has current semantic planning PASS in /home/user/bgow-scratch/evidence/canonical-correction/20260922/review/P7-FOLLOWUP-REVIEW-20260922.md SHA256 e2c37d8d99667a1a3675ae6054cc615530551efeee75a4eb7e745cafdaed93ee, following the full current-document P6 review. P7 validate and verify-automation passed. Last canonical commit is K 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096; API37/min29 and all product/trust/security semantics remain unchanged.
-
-This is a fresh ordinary implementation of the bounded canonical identity/digest rebind over the current accepted source, not a replay of the old .144 tree. Preserve all intervening accepted work, including .81 FULL admission, .158 fixture ownership and .159 local-history fixes. All 77 declared scope entries remain the only writable source paths. Rebind generator inputs and every producer/consumer closure, including the corrected android-37.0 constant and its generated outputs, before freezing one sole-parent candidate. Do not edit canonical docs, baseline, automation, agent files, Backlog, upstream or .gitmodules. No .160 implementation belongs here.
-
-Use the manifest /tmp/bgow-82-canonical-packet-20260922/affected-manifest-d18ea06.txt SHA256 60053f2c61e992d238cf738f1afaa0e6918dd95fb0c5fa7cf53e420a1593e427 as a search input; actual current producer outputs, the exhaustive consumer sweep and scope checks establish the changed/unchanged closure. No 48-path estimate is credited as proof. Every generated file comes from its producer; authored sites change only their required bindings. Preserve semantic FULL/E2E control content and all existing test names. AC15 retains the historical 35389c37 line-anchor obligation; K shifted no lines. AC12 is the closed schema/cross-task invariant; .82 owns later materialized SDK and verifier-tool pins, which must not be invented.
-
-Normal host Claude authentication and the trusted project launch; all Git/build/image/scratch operations go through docker exec -u vscode in fa2385b377cb. Reuse the isolated physical worktree at /workspaces/bg-open-wallet/.worktrees/aw-bgow-144-implementation-a3; it currently contains clean accepted .159 candidate f379326cd0570d3ff2860b7190d13f632ad2622f. Verify it, then create the new branch from this actual active checkpoint; preserve the old branch. Do not mistake the old worktree HEAD for the assigned base. Worktrees are not prunable from the host Git view.
-
-Keep evidence outside the repository under /home/vscode/bgow-scratch/evidence/BGOW-001.144/8/ and large scratch under /home/vscode/bgow-scratch. Do not put bulk builds in RAM/tmp or delete other agents' data. Existing pinned offline toolchain/image is the bootstrap, not an immutable claim about the rederived image. Report the exact resulting sealed image tag and ID, its real selection path and reproducibility/binding evidence so the root gate records the actual execution environment. Root owns the final full make verify once the candidate is frozen; do not duplicate that gate. Run the focused proof needed for all retained AC and this rebind, with full immutable command/exit/log-SHA evidence and honest limitations.
-
-P7 nonblocking F5 disposition for successor BGOW-001.160: the exact reserved label literal is revalidation, as already committed on .81; its implementation and fresh review must confirm that literal. No plan or label edit is needed here. The task's earlier acceptance and notes below remain immutable superseded evidence only.
-
-Preserved reviewed planning and superseded history:
-
-Reopened/planned after canonical maintenance 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096, under the user's standing authorization for all needed work. Exactly six package-name corrections preserve API37/min29 and all product/trust/security semantics. Historical PASS is not transferred to a new candidate.
-Superseded task contract: d18ea06f45fd4a2239100f602946a29e07bd4d8c:backlog/tasks/bgow-001.144 - Add-the-FULL-transport-run-context-and-release-tail-schema-variants.md
-Superseded task SHA256: 66452d84177cc6a79aca0e2ec1e11e97e6f13598f5fc077618cdd62163c9fe3a
-Superseded task archive: /home/vscode/bgow-scratch/evidence/canonical-correction/20260922/plan/BGOW-001.144.superseded-d18ea06.md
-Superseded canonical input-set digest: 1df902a4e93e5d17f5e7e3a0cc16b367b8f2f9379f24901a965d6f66f4a45eef
-Superseded attempt: 7
-Next attempt after reviewed planning checkpoint: 8
-
-Immutable superseded evidence; not current completion:
-````text
-Previous notes:
-Attempt: 7
-Worker branch: codex/bgow-001-144-attempt-7
-Planning checkpoint: 003f06c774186a3b89ad145b29a1dfdc2a040691
-Planning review: PASS; Claude Opus5 high; bgow-144-transport-plan-review-20260920. P6-REPORT.md under /home/vscode/bgow-scratch/evidence/planning/20260920-bgow144-release-count-closure/bgow-144-transport-plan-review-20260920/. Zero blocking; exact delta and full affected consumer closure checked over retained P4 143-file semantic record. P6 clean make verify-automation and dispatch preflight PASS. No canonical/ownership/boundary change.
-Prior candidate to preserve: ab3b174d36dcbac4fba3ab27a30a1d3b5af7005d, parent e5ba7df850e593d3b448a921a8588bf4a575210c. Rejected/unintegrated: sealed workload passed all Kotlin suites, including repaired disabled-capabilities, OPS-KEYS and84 observability anchors, then release-candidate had73/74 passing with sole stale edge-count24 versus27. Later gates not run; no final PASS and no prior-SHA result transfer.
-Remaining delta: apply that exact prior candidate product diff to this checkpoint and change only the newly scoped release-candidate test hard expected edge count24 to27 in the last Plan paragraph. Preserve every other C6 product byte, all sibling assertions/test names, unresolved qualification refusal and prior fixes. No generation.
-Previous finding areas: stale authored-consumer closure, including both edge-count tests and source oracle; hard cardinality oracles; real source-producer ancestry guard; authored reproducibility pin; direct/module import compatibility; AC15 actual Kotlin anchors. Compare all changed test properties with C6, with no removed or weakened cases. Latest bounded diagnosis and triage: /home/vscode/bgow-scratch/evidence/BGOW-001.144/6/bgow-144-implementation-a6/DIAGNOSIS-sealed-workload.md and ../manager/seventh-attempt-triage.md. Worker and reviewer independently swept edge-count/schema-kind consumers; no third consumer found.
-Verification commands: first the existing release-candidate unit suite in supported direct mode; FULL control-execution unittest and smoke; python3 scripts/contracts/foundation.py check; python3 scripts/contracts/foundation.py test; python3 -m unittest -v scripts/contracts/test_foundation.py; make verify; git diff --check. Manager runs supported sealed ./scripts/build/run-target.sh verify before full expensive gates. Actual Kotlin OpsObservabilityTest.testLiveCanonAnchors and OPS-KEYS mandatory for AC15; Python mirror insufficient. Preserve the exact-C inactive-overlay negative proof obligation without out-of-scope committed test changes.
-Verification coordination: freeze one clean non-merge child first and emit CANDIDATE_READY. Manager executes broad exact-candidate checks while a fresh independent reviewer evaluates source. No worker duplicate broad suite; no final PASS before all applicable checks succeed. Use PYTHONDONTWRITEBYTECODE=1 for Python commands so test imports do not contaminate the generated set; retain failures. Temporary copies and evidence live under /home/vscode/bgow-scratch, not /tmp.
-Planning and source nonblocking dispositions: P5-N1 BGOW-001.81 must scope this oracle and scripts/build/component_registry.py for its later 39/35/4 topology switch, resolving its AC6 frozen-present-set constraint; carry to Final Summary. P5-N2 historic four-file paragraph governs its four files, later paragraphs govern TLS wording and the sixth oracle path; no contradiction. P4-N2 ext-distribution.md reference hygiene belongs to .45 next planning checkpoint. DAT-005 and the CoreDNS zone placement discrepancy remain canon-owner issues (operations.md:30 transport lock vs onboarding profile:113 run manifest); this task adds only the unambiguous image digest. TLS-30 reason wording is reviewed directly, stable failure prefix tested, no new prose-test requirement.
-Successor handoffs for Final Summary: BGOW-001.85 owns real CoreDNS image-byte binding in Python transport_lock.py and Kotlin ProviderLock.kt resolved-digest allowlists with zero/mismatch refusal coverage. Generated-schema producers .44/.50/.131/.137/.82 need explicit cardinality-test ownership. .86 reviewer must include extra IP/URI/email/wildcard SAN and non-ASCII ordering refusals. Preserve data-inventory path and historical .144/.93 names. Plan binding count is27 edges (three extra edges from two FULL schemas). Eleven old digest hits only in historical Done .129 are inert evidence. Profile-name/SUC traceability and institutional risk owners are promotion/hygiene obligations.
-Worker model: claude-opus-5; effort high; ponytail full. One implementation and candidate at a time. Quiet deterministic native observation; only actionable result/decision or declared deadline wakes manager. Implementation/proof deadline45minutes; manager gates initial wall budget3hours with explicit bounded triage before extension. Check/renew claim internally before expiry; no status/log polling via model. Background tasks use ToolSearch then blocking TaskOutput.
-Evidence root: /home/vscode/bgow-scratch/evidence/BGOW-001.144/7/<agent-id>/ (bgow-devcontainer). Disposable copies: /home/vscode/bgow-scratch/copies/BGOW-001.144/7/<agent-id>/.
-Additional Final Summary handoffs: P6-N1 name integration/release/release-candidate/test_release_candidate.py:357 alongside scripts/build/test_release_tooling.py for later generated-schema cardinality ownership (.44/.50/.131/.137/.82). C6-N1 preexisting present-anywhere source-literal oracle admits an inert constant decoy; BGOW-001.81 must address or explicitly retain that limitation with its already-required oracle/registry topology scope. P6-N2 the earlier four-file paragraph still governs only those files; later paragraphs govern added consumers, no contradiction.
-
-Previous final summary:
-Attempt: 7
-Assigned base: 64393c7c66f3efad3c58a0f7e8e1021b18724179
-Candidate commit: 42085ea3f3f3f9acfcf8ea17a03e6c986e982a60
-Reviewed candidate: 42085ea3f3f3f9acfcf8ea17a03e6c986e982a60
-Review verdict: PASS
-Verification result: PASS
-Integration commit: 42085ea3f3f3f9acfcf8ea17a03e6c986e982a60
-
-Delivered the common transport CoreDNS digest contract, closed FULL transport/run-context/release-tail/Android/data-inventory variants, selected-profile component schema compatibility, FULL136-control plan and execution handoff, current-canon digest/anchor rebindings and complete generated provenance closure. Preserved the E2E topology and evaluator behavior, hard independent oracles and disabled/qualification refusals. All15AC and3DoD are satisfied for this task; later runtime qualification and human-executed surfaces remain with their declared owners.
-
-Exact-candidate evidence (bgow-devcontainer fa2385b377cb): /home/vscode/bgow-scratch/evidence/BGOW-001.144/7/manager/gate-results.json and accepted-gate-evidence.json, with command arguments, environment/toolchain identity,117 recursive pins, timestamps, exits and SHA256 log bindings. All9 manager commands passed: focused release-candidate74/74, sealed workload, FULL control kit and contract smoke, foundation check650files, foundation test, full foundation111tests, make verify and diff check. Both sealed runs actually executed disabled-capabilities normal/mutation, OPS-KEYS condition-ledger and OpsObservabilityTest.testLiveCanonAnchors for all84 anchors; source ordering of its success marker independently confirmed. No result was transferred from an earlier candidate SHA. A7 active-checkpoint validation also passed.
-
-Independent Claude Opus5 high final review: /home/vscode/bgow-scratch/evidence/BGOW-001.144/7/bgow-144-independent-review-a7/REVIEW.md; report SHA256 84f6ad558745d39c42549c701bd42df20f189424edb211138cdc372bb5a86f35. All15AC covered, zero blocking/outstanding candidate findings. Scope608paths within74 declarations;27 graph edges independently derived and a separate producer mutation failed at the intended count assertion. Implementer SUMMARY.md, narrow74-case suite and two causal refusal drives are in /home/vscode/bgow-scratch/evidence/BGOW-001.144/7/bgow-144-implementation-a7/. Prior inactive-overlay proof inputs were independently rebound by exact current-blob hashes, with real current-candidate sealed execution. This is procedural engineering acceptance, not certification or production approval.
-
-Retained dispositions and successor constraints:
-- BGOW-001.81 owns the later39/35/4 FULL topology. Its next plan must include scripts/build/component_registry.py and integration/qes/disabled-capabilities/src/main/kotlin/bg/openwallet/integration/disabledcapabilities/DisabledCapabilitiesOracle.kt, reconcile its AC6 frozen-present-set constraint, and address or explicitly retain the pre-existing present-anywhere source-literal/decoy limitation. This task preserves38/29/9 and disabled ADP-QTSP/ADP-SCA NO_LOCKS.
-- BGOW-001.85 owns real CoreDNS image-byte binding in Python transport_lock.py and Kotlin ProviderLock.kt resolved-digest allowlists, including actual-image and zero/mismatch refusals. No transport lock or runtime qualification was accepted here. TLS-30 remains blocked; reason wording reviewed directly and stable failure-prefix tests preserved.
-- Generated-schema producers BGOW-001.44/.50/.131/.137/.82 must scope both scripts/build/test_release_tooling.py and integration/release/release-candidate/test_release_candidate.py when counts change, plus scripts/contracts/test_foundation.py's exact byte-closure-fault membership set near2702 when closure-proof membership changes. Maintain hard independent expectations, test names and refusal coverage. The accepted current count is27 EDGES, not nodes: three added edges come from two FULL schemas; schema-kind count32. The later explicit Plan edge-count clause resolves the older noun without changing the contract.
-- BGOW-001.45/.46/.47 consume the frozen FULL control-plan/schema/predicate/execution-contract digests and readiness lineage; source-owner tasks emit the eleven-bound immutable execution records and max30-control append-only Done handoff. BGOW-001.137 regenerates final readiness after later contract outputs without changing the frozen plan. DECLARED_ONLY_NOT_SATISFIED_G1 bindings still require actual evidence from their owners.
-- BGOW-001.107/.47 own the human-executed demo-domain/emulator and final teardown surfaces explicitly deferred by AC5. BGOW-001.86 review must cover extra IP/URI/email/wildcard SAN and non-ASCII ordering refusals.
-- BGOW-001.45 carries ext-distribution.md reference hygiene at its next planning checkpoint. DAT-005 dangling reference and CoreDNS zone placement (operations.md transport lock versus onboarding profile run manifest) remain canon-owner issues; only the unambiguous image digest was added. Profile-name/SUC traceability and institutional risk owners remain promotion/hygiene obligations. Preserve data-inventory path, historical .144/.93 names and immutable Done .05/.129 evidence; eleven old .129 digest occurrences are inert history.
-- Prior four-file paragraph governs those original consumers; later Plan paragraphs explicitly govern TLS wording, the oracle and release count. No acceptance contradiction or extra requirement. No findings discarded.
-````
-
-Planning-review dispositions on 62e80b83b01043b0e3fdd1f33b3192ca10eaeada: F1 is assigned to manager-owned BGOW-001.160 between this rebind and BGOW-001.81; no fake source diff or direct Done path. F2 is closed by naming the historical line-anchor commit in AC15; all ranges, bytes and proof obligations are unchanged. F3: the independently confirmed affected manifest has 578 consumer paths, all covered by 77 scope entries. The earlier separate 48-path no-op estimate is not relied on as evidence; actual generation and the exhaustive consumer sweep establish changed versus unchanged bindings. F4: AC12 defines the closed schema and cross-task constraint, while BGOW-001.82 AC1 owns materialised SDK and ADB/APKSIGNER pins; pending owner-lock values are not fabricated.
-
-Previous final summary:
-Attempt: 8
-Assigned base: e24c4affe5db5fa115a693ac67fc04c870e634f0
-Candidate commit: a6ae96ba7a3d2ce464aa61dcb77db60580172886
-Reviewed candidate: a6ae96ba7a3d2ce464aa61dcb77db60580172886
-Review verdict: PASS
-Verification result: PASS
-Integration commit: a6ae96ba7a3d2ce464aa61dcb77db60580172886
-
-Accepted the current-canon binding closure without changing selected-FULL control semantics, consumer behavior, test names or the intervening accepted topology. All 595 changed paths are within the 77 declared entries. Canonical source is 3ef9bf8510ffca34a5c8013e5b84bd6e2506f096; API 37/minSdk 29 are unchanged and the published Android package identity is android-37.0. The generator, authored consumers, MobSF image and executed SECURITY-EXIT identities are coherent.
-
-Manager evidence (devcontainer fa2385b377cb): /home/vscode/bgow-scratch/evidence/BGOW-001.144/8/manager/official-gates.json. make verify and diff-check succeeded on the exact source tree aa05f27521b9dfe1aa835f61ae5018a306594df1; main/candidate/image remained unchanged. Full verification log SHA-256 64fc6657cff80ac11927cb4a3443034050e201111168ea86729503ed536a2dbf. Sealed build image bgow-build-foundation:f61cb43a3b491e29fbb0fa71, manifest/ID sha256:7f0604685f4f972dfc0ac843d28905f984ffbf062cfea6f8bd49790da036de73. Scope log SHA-256 f14e693b5cb055b3fe294bce0a1951b095395d9f593faedcebbd448164097a63.
-
-Independent Claude Opus 5/high assessment is retained at /home/vscode/bgow-scratch/evidence/BGOW-001.144/8/bgow-144-candidate-review-a8/REVIEW-pre-followup.md, SHA-256 dcc9f09b4db33408c82e576f1e1bb892f5fb0da842eee6128a94898b84bd19c2. Root read its full 15-AC map, two non-blocking findings, two contract judgements and four limitations. A later supplemental request did not execute because of the provider weekly limit; no supplemental result is claimed. The completed original assessment remains the independent review.
-
-Reviewer L1/L2 are limits of the reviewer's own execution: root's completed full gate actually ran opsObservabilityTest (all 84 anchors), opsKeysTest, disabledCapabilitiesTest/MutationTest, both adp-reg/adp-idproof adapter and condition tasks, and the remaining affected consumers. This is executable Kotlin evidence, not the reviewer's Python mirror. For L3, the worker's clean committed-source 111-case foundation suite succeeded (log SHA-256 f752948428eb380bfbc073f25f47bc35d3ede527700ef3bab5b562a8359877e3); the reviewer independently regenerated/checked/tested the foundation and exercised causal refusal proofs. Its stopped 111-case run is not a success and is not represented as a root full-suite run. Worker final packet SHA-256 3da8c6c37e772a71e13060ebf171a984d3ace57ff4248d796015f7ce3ae5a2d9, in the sibling bgow-144-implementation-a8 evidence directory.
-
-F1 retained as a non-blocking future-regression limitation in packages/testkit/control-execution/test_full_control_execution.py: tests derive the 30-record maximum from the implementation constant. At this source 30 succeeds, 31 fails, and removal of the limit fails independently. Bounded repeat-area triage: the required bound is proportionate and achievable, canonical meaning/ownership are unchanged, and the cause is a self-derived test expectation, not an actual current limit defect. No further rework or weakened requirement follows. A future eligible edit to these tests should assert literal 30/31. F2 retained in scripts/contracts/foundation.py and canonical-delta-contract-vectors-v1.json: generic schema refusal labels do not expose the oneOf branch cause; valid controls and intended refusals were independently confirmed. Future changes to those generators should distinguish classification from the observed diagnostic. Both findings remain here as their durable home.
-
-J1 disposition: the original 38/29/9 wording describes the pre-.81 stage; the reviewed reopening contract preserves intervening .81 work. Measured topology is unchanged at 39/35/4 and no manifest is altered; no E2E rollback or new activation is claimed. J2 handoff: BGOW-001.82 must supply actual platform-tools/build-tools/emulator/system-image pins; BGOW-001.142 must bind those exact values in its qualification lock. Pattern-only schema fields are not accepted toolchain evidence. BGOW-001.160 precedes the separate .81 revalidation, then .82; .82's frozen FULL-family AC9 remains literal byte identity against its newly assigned base. No historical task verdict transfers to those candidates. Procedural engineering acceptance is not certification or production approval.
-`````
-
-Complete exact-P143-file semantic review found B1-B4; this reviewed plan repairs all reported deterministic authority summaries and allocates actual terminal cleanup to133/134/142. N1: immutable DEC017 five-field shorthand remains nonblocking; exact machine and45AC enforce six fields including candidate cut. N2: undefined DAT005 identifier removed without adding or dropping any data duty. Full prior report: /home/vscode/bgow-scratch/evidence/recovery-20260926/plan-0befd871/coordinator/report.md SHA256f386c6828d545a472221d600acbfead5f4e9e45c1101b3e8f6801483356ed217; historical BLOCKING is not current PASS. No new policy, control-owner change or source-scope expansion beyond the three explicitly added generated bindings. All earlier immutable superseded evidence remains historical.
-
-The owner-authorized deterministic canonical-maintenance change also aligns only the proof_of_age expected-section SHA literal in scripts/check-docs (c93e1f8696896010e62c95ddf1d8453013095d7e554eda9c1466a6515bbff4c8 to 7cde9a419d89480bb8352196f7dafe32a6f903ee9e3b1f9a07bf21a5b75e6a66). Independent bounded analysis used the checker compact sorted JSON projection; restoring only the old944scalar in memory reproduces the old hash. Strict full-section equality, readable-subset and cross-field controls are unchanged; no two-hash acceptance or dynamic expected digest. This is already corrected canonical-maintenance input, not this task candidate work or permission to edit scripts/check-docs. Fresh independent review assesses this companion fixture and current source directly.
+Dispatch template (scope, tools, disk reserve, candidate/review boundary, evidence and outputs): /home/vscode/bgow-scratch/claude-144-dispatch-template.md
 <!-- SECTION:NOTES:END -->
