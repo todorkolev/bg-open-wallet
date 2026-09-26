@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: In Progress
+status: To Do
 assignee:
   - bgow-144-rebind-opus55-a10-20260926
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-26 23:06'
+updated_date: '2026-09-26 23:10'
 labels:
   - implementation
 milestone: m-0
