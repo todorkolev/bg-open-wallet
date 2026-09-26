@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: In Progress
+status: Rework
 assignee:
-  - bgow-144-rebind-opus55-a9-20260926
+  - bgow-144-rebind-opus55-a10-20260926
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-26 19:09'
+updated_date: '2026-09-26 22:35'
 labels:
   - implementation
 milestone: m-0
@@ -228,13 +228,18 @@ For this exact reviewed scalar erratum, rebind foundation.py PROFILE_SHA256 and 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 9
-Worker branch: codex/bgow-001-144-attempt-9
-Verification commands: make verify; git diff --check; the declared foundation generator/reproducibility, schema, FULL/E2E control and adapter checks; actual image/security producer checks in the sealed environment
+Attempt: 10
+Worker branch: codex/bgow-001-144-attempt-10
+Assigned plan commit P: e448f7a8d6435cc9f47d1c76b99217632a439a9e
+Verification commands: `git diff --check`; `automation/bin/swarm verify-candidate BGOW-001.144 --base A10 --candidate C10`; focused AC9/AC10 handoff and readiness tests with unmutated controls and can-fail mutations; the declared foundation, reproducibility, sealed Kotlin, and actual image/security producer checks. The main manager owns `make verify` after a fresh exact-C PASS.
 
-Assigned base P: e448f7a8d6435cc9f47d1c76b99217632a439a9e. Adopt existing clean isolated worktree only after manager establishes this exact branch from A. Follow reviewed current scope80, AC and Plan; use current canonical sources and the manager dispatch packet. Prior review areas are current-source/source-producer ancestry, authored binding closure including all538 parent profile references, hard independent cardinality/refusal oracles, byte-preserved E2E controls, source/module compatibility, runtime image/reproducibility identities and all84 Kotlin canon anchors. Compare changed tests to previous accepted candidate and exact A.
+Rework from attempt 9: C9=f97c625c9c793ae651d999ab6797154e0fc7e5b3 remains unintegrated. Independent verdict: REWORK, 2 BLOCKING and 1 NON-BLOCKING. Review report: `/home/user/bgow-scratch/evidence/BGOW-001.144/9/bgow_144_a9_review/REVIEW.md` (SHA-256 `dbf64583c2a71e20df7d3d32873971c86d951609b4a8b7cca047b779687809f9`); evidence directory `/home/user/bgow-scratch/evidence/BGOW-001.144/9/bgow_144_a9_review/`. Worker report: `/home/vscode/bgow-scratch/evidence/BGOW-001.144/9/bgow-144-rebind-opus55-a9-20260926/REPORT.md`.
 
-Current manager evidence: exact P make verify-automation PASS239, receipt /home/vscode/bgow-scratch/evidence/recovery-20260926/manager/verify-automation-e448f7a8.result.json; current docs profile guard and four negative refusals independently verified. Advisory full review PASS143/143 /home/vscode/bgow-scratch/evidence/recovery-20260926/plan-e448f7a8/coordinator/report.md. This is dispatch context, never candidate or AC evidence.
+- R1 BLOCKING, AC9: handoff resolution must validate the complete typed result and exact declared source set. Reject missing/invented slots, unknown members, wrong schema version, changed manifest/derived decision even when content digests are recomputed.
+- R2 BLOCKING, AC9/AC10: validate FULL readiness contents and bindings before execution. Reject empty contract inventory, stale CTR-038 artifact digest, or wrong source base; none may produce PASS.
+- R3 NON-BLOCKING: the maximum-30-record round-trip test currently uses four owners. Align its body to the one-task owner in BGOW-001.127 and a literal count of 30.
 
-Dispatch template (scope, tools, disk reserve, candidate/review boundary, evidence and outputs): /home/vscode/bgow-scratch/claude-144-dispatch-template.md
+Repeat-review areas to provide to the next reviewer: AC9/AC10 refusal-oracle enforcement; owner-specific hard cardinality and test discrimination for the 30-record round trip. Both repeat prior-review areas. Keep the reviewed Plan and scope80 unchanged; preserve all unrelated tests and the E2E control sources.
+
+Repeated-finding cause assessment: prior proofs exercised stale-digest refusal and the generic record limit, but did not mutate a validly re-digested malformed handoff/readiness body through the actual resolution and file-reading paths. The validators therefore established integrity bindings without enforcing the required typed source set and readiness evidence relationships. In attempt 10, establish a passing control first, then mutate one semantic property at a time and recompute all relevant content digests so the intended refusal is reached. The 30-record test must carry exactly BGOW-001.127's records and retain a literal expected count of 30.
 <!-- SECTION:NOTES:END -->
