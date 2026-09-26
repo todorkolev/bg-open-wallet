@@ -4,11 +4,12 @@ title: Align campaign automation with the FULL profile final review contract
 status: To Do
 assignee: []
 created_date: '2026-09-26 17:54'
-updated_date: '2026-09-26 17:54'
+updated_date: '2026-09-26 18:02'
 labels:
   - controlled-change
   - automation
   - security
+  - feature
 milestone: m-0
 dependencies:
   - BGOW-001.130
@@ -29,7 +30,7 @@ ordinal: 161000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Work package: WP-00
+Work package: WP-99
 Blocking decisions: none
 
 Outcome: make campaign instructions apply the current selected-profile final review contract consistently. SYNTHETIC_FULL_V1 follows DEC-030 fresh native procedural TECHNICAL, SECURITY and PRIVACY assessments; SYNTHETIC_E2E_V1 retains its external-keyholder ceremonies and authenticated verdict requirements. Resolve the accepted BGOW-001.130 manager-owned automation handoff before the release tail without changing canonical requirements, schemas or product source.
