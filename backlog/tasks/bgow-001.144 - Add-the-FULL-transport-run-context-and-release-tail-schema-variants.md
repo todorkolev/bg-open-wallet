@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: Rework
+status: In Progress
 assignee:
   - bgow-144-rebind-opus55-a10-20260926
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-26 22:35'
+updated_date: '2026-09-26 23:06'
 labels:
   - implementation
 milestone: m-0
@@ -242,4 +242,6 @@ Rework from attempt 9: C9=f97c625c9c793ae651d999ab6797154e0fc7e5b3 remains unint
 Repeat-review areas to provide to the next reviewer: AC9/AC10 refusal-oracle enforcement; owner-specific hard cardinality and test discrimination for the 30-record round trip. Both repeat prior-review areas. Keep the reviewed Plan and scope80 unchanged; preserve all unrelated tests and the E2E control sources.
 
 Repeated-finding cause assessment: prior proofs exercised stale-digest refusal and the generic record limit, but did not mutate a validly re-digested malformed handoff/readiness body through the actual resolution and file-reading paths. The validators therefore established integrity bindings without enforcing the required typed source set and readiness evidence relationships. In attempt 10, establish a passing control first, then mutate one semantic property at a time and recompute all relevant content digests so the intended refusal is reached. The 30-record test must carry exactly BGOW-001.127's records and retain a literal expected count of 30.
+
+Recovery plan review at 92cdc89575165c65750677d6eb89f4f68cad2d6b returned PASS; non-blocking finding backlog/README.md:5 incorrectly says the populated ledger is empty. Disposition: outside BGOW-001.144 scope; defer to an explicit maintenance follow-up after the campaign, with no dispatch impact.
 <!-- SECTION:NOTES:END -->
