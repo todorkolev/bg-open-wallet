@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: To Do
+status: In Progress
 assignee:
   - bgow-144-rebind-opus55-a10-20260926
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-26 23:10'
+updated_date: '2026-09-27 00:03'
 labels:
   - implementation
 milestone: m-0
@@ -228,10 +228,10 @@ For this exact reviewed scalar erratum, rebind foundation.py PROFILE_SHA256 and 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 10
-Worker branch: codex/bgow-001-144-attempt-10
+Attempt: 11
+Worker branch: codex/bgow-001-144-attempt-11
 Assigned plan commit P: e448f7a8d6435cc9f47d1c76b99217632a439a9e
-Verification commands: `git diff --check`; `automation/bin/swarm verify-candidate BGOW-001.144 --base A10 --candidate C10`; focused AC9/AC10 handoff and readiness tests with unmutated controls and can-fail mutations; the declared foundation, reproducibility, sealed Kotlin, and actual image/security producer checks. The main manager owns `make verify` after a fresh exact-C PASS.
+Verification commands: `git diff --check`; `automation/bin/swarm verify-candidate BGOW-001.144 --base A11 --candidate C11`; focused AC9/AC10 handoff and readiness tests with unmutated controls and can-fail mutations; the declared foundation, reproducibility, sealed Kotlin, and actual image/security producer checks. The main manager owns `make verify` after a fresh exact-C PASS.
 
 Rework from attempt 9: C9=f97c625c9c793ae651d999ab6797154e0fc7e5b3 remains unintegrated. Independent verdict: REWORK, 2 BLOCKING and 1 NON-BLOCKING. Review report: `/home/user/bgow-scratch/evidence/BGOW-001.144/9/bgow_144_a9_review/REVIEW.md` (SHA-256 `dbf64583c2a71e20df7d3d32873971c86d951609b4a8b7cca047b779687809f9`); evidence directory `/home/user/bgow-scratch/evidence/BGOW-001.144/9/bgow_144_a9_review/`. Worker report: `/home/vscode/bgow-scratch/evidence/BGOW-001.144/9/bgow-144-rebind-opus55-a9-20260926/REPORT.md`.
 
