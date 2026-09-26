@@ -3,11 +3,11 @@ id: BGOW-001.151
 title: >-
   Run the typed OPS-KEYS broker over domain-isolated SoftHSM2 tokens and the
   OpenBao seal boundary
-status: In Progress
+status: To Do
 assignee:
   - '@codex-manager'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-24 05:06'
+updated_date: '2026-09-26 17:55'
 labels:
   - feature
   - implementation
@@ -85,4 +85,6 @@ Attempt 1. Manager implements locally in isolated branch codex/bgow-001-151-atte
 Verification: task-owned live SoftHSM2/OpenBao/mTLS smoke and all nine runtime tests plus exact negative-oracle registry; existing OPS-KEYS tests with no lost names; make verify on exact candidate; git diff --check; independent exact-C review. Resolve image/module/plugin digests and retain content-addressed receipts outside the source candidate. Check free disk before pulls/builds and keep at least 10 GiB beyond estimated peak.
 
 Scope is only infra/key-management and infra/iam/compose.yaml. No consumer migration and no implementation lock in this task. If a required change falls outside scope, stop before writing that path and record the exact blocker.
+
+Recovery 2026-09-26: no candidate commit or acceptance exists for the interrupted first attempt. Uncommitted source remains preserved in .worktrees/bgow-001-151-a1 and must be reassessed and adopted against a fresh active checkpoint only after the current recovery plan passes independent review. Claude Opus 5.5 xhigh is selected for resumed implementation; its Agent Workers access currently fails with revoked OAuth authentication. This note is not verification evidence.
 <!-- SECTION:NOTES:END -->
