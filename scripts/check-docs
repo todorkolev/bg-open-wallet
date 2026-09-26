@@ -3241,7 +3241,7 @@ def validate_synthetic_implementation_profile(
         "pid": "b6504243f26d47bc2e66c6d65ecfc29c828c836734276cc874e66c61d7f75040",
         "synthetic_transport": "f18c3d118feacea4f9bd32cfea431887d4ffb307a0e670628d55a72e25530333",
         "post_run_public_history_delivery": "6539632deb03f8c7b4bfd97a9b8ed977151d8112ecad2aec5a0f346d66573766",
-        "proof_of_age": "c93e1f8696896010e62c95ddf1d8453013095d7e554eda9c1466a6515bbff4c8",
+        "proof_of_age": "7cde9a419d89480bb8352196f7dafe32a6f903ee9e3b1f9a07bf21a5b75e6a66",
         "project_wire_formats": "2467e9f56df1934a120dda8b5d5df686287280f88785fcdab3d7623e30474dad",
         "protocols": "fd6bb6087a32bab6a11442154a8ef86b3036e2d988b17ed9653e19fce171cedf",
         "mdoc_issuer_auth": "4ef60bf97d1c64896dba488b2540d4ec2ca211441bc6cd990c206d34a4de04bc",

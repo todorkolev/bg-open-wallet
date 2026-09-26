@@ -267,8 +267,9 @@ or identity retention past teardown.
 nonce/WIA+KA/token/grant: UTC-minute retry uses the same padded body plus fresh
 request-bound proof/DPoP headers, never pool state; token rotation atomically
 consumes prior refresh token and stores successor/access token/response, with
-same-binding replay only to min(first+24h,teardown) and family revocation/run
-failure on conflict. WIA+KA exchange-ът е bound към issued nonce-а; WIA няма
+same-binding replay only until the earliest of first-request+24h, teardown,
+pre-rotation refresh-token absolute expiry, WIA.exp and KA.exp; expired WIA or KA
+never returns stored success. Conflict revokes the family and fails the run. WIA+KA exchange-ът е bound към issued nonce-а; WIA няма
 nonce claim, а KA има `nonce=<exact c_nonce>`. Standard Credential Endpoint
 request-ът има exactly one `proofs.jwt`, signed by `attested_keys[0]`, с exact
 JOSE `alg=ES256`, `typ=openid4vci-proof+jwt`, exact crv/kty/x/y-only public
@@ -288,8 +289,13 @@ implements two separate durable terminal recovery state machines. `CTR-026`
 binds profile/run/grant `jti`/ordered 30 keys, prepares exact credential/status/
 padded-response bytes, durably associates status and atomically commits the
 batch plus grant consumption; same binding replays the response body
-byte-identically only to min(first+24h,teardown) while every retry uses fresh
-DPoP proof headers; later access is terminal `GONE`. Един authenticated padded
+byte-identically at most once at the first UTC-minute boundary strictly after
+the ambiguous attempt, only while the original access token, KA, c_nonce and
+credential proof (iat+60s) remain valid, with fresh matching DPoP and the identical
+committed request digest. Nonce is unused or consumed only by that digest.
+Later, expired or conflicting committed access is fixed terminal, fails the run,
+invalidates committed-unclaimed credentials and deletes raw response bytes;
+no credential24h replay or recovery endpoint is admitted. Един authenticated padded
 OpenID4VCI `400 invalid_nonce`, който доказва zero credential/status/grant/batch
 commit, разрешава най-много един full five-leg recovery restart. Преди error
 response SVC-ATTEST terminalize-ва uncommitted request-а и command-ва old grant
@@ -304,8 +310,11 @@ access token/grant/key/proof не се reuse-ва. Друг protocol error, не
 deadline, втори `invalid_nonce` или ambiguous restart error terminalize-ва и
 cleanup-ва epoch-а без adaptive retry; петте recovery connections не променят
 normal 5/6 count.
-Ambiguous clients retry only on fixed UTC five-minute boundaries, and unresolved
-bounded-horizon ambiguity fails the run and blocks PoA presentation. `CTR-010` retirement
+Nonce/WIA+KA/token/grant ambiguity follows each operation's UTC-minute schedule;
+committed credential recovery is at most once at the first-next UTC-minute slot
+under all four validity gates. Prior-generation retirement alone retries on fixed
+UTC five-minute boundaries strictly before teardown. Unresolved bounded-horizon
+ambiguity fails the run and blocks PoA presentation. `CTR-010` retirement
 binds profile/run/generation/ordered 30 status refs, atomically commits all 30
 transitions+outbox+response and retains the exact binding/response through
 confirmation+24h. Its same-binding HTTP recovery replays byte-identically on

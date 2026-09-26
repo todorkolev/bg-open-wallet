@@ -199,7 +199,7 @@ cases, human demo и automated smoke; web rendering има axe gate. Android
 qualification се изпълнява реално на pinned KVM emulator по `DEC-030`.
 Independent implementation/conformance comparison и physical-device/native
 iOS matrix остават promotion evidence; липсата им не се записва като PASS.
-Threat/data таблицата е synthetic design input за `DAT-001`/`DAT-002`/`DAT-005`,
+Threat/data таблицата е synthetic design input за `DAT-001`/`DAT-002`,
 не production DPIA или formal privacy assessment. Draft 0.2 като цяло остава draft.
 
 ## Забрани и inactive admission

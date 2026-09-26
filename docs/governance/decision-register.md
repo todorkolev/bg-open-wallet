@@ -512,8 +512,8 @@ to-wallet-key transaction-binding fixtures.
 
 Пиннат е TS3 1.5.2. WUA е umbrella за отделни ES256 JWT WIA и KA, не трети
 artefact. WIA и KA са еднократни с 15-minute TTL, fresh per-object status index
-и status-reference expiry точно в подписания край на synthetic run плюс 24 часа,
-ограничен от `notAfter` на status root (следователно максимум 31 дни от
+и status-reference expiry точно в подписания край на synthetic run плюс 31 дни,
+ограничен от `notAfter` на status root (следователно максимум 61 дни от
 `run_start`). Издаването допуска WIA/KA само ако този хоризонт е строго след
 максималния `validUntil` на всички обвързани PID или Proof-of-Age credentials.
 Те се използват само при issuance; stale/revoked/reused/wrong-bound artefact

@@ -4,7 +4,7 @@ title: Refresh the Android qualification against the final application source by
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-11 06:37'
+updated_date: '2026-09-26 18:51'
 labels:
   - feature
   - implementation
@@ -71,4 +71,6 @@ journey_ids: J-01; J-03; J-04; J-10
 Re-run the qualification harness and the Android accessibility lane against the final application bytes after the last Tier B change, replace the executed receipts and digests, and add the check that makes a later change to the indexed roots fail until this refresh is repeated.
 
 Execute the accepted BGOW-001.144 FULL controls for SRV-021-C05, SRV-021-C06, WAL-005-C01, WAL-005-C02, WAL-005-C03, WAL-006-C03, WAL-009-C01, WAL-009-C02, WAL-009-C03, WAL-013-C01, WAL-013-C02, WAL-017-C01, WAL-024-C02, WAL-028-C01, WAL-028-C02, WAL-028-C03, WAL-028-C04, WAL-036-C01, WAL-036-C02, WAL-036-C03, WAL-036-C04, WAL-036-C05 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
+
+For SRV-021-C06, re-execute the accepted BGOW-001.133 terminal-cleanup behaviour through its real service and BGOW-001.134 authenticated immediate status lifecycle boundary at this task's own exact candidate; include expired/divergent/missed-slot fixed-terminal, run-failure, raw-response-deletion and committed-unclaimed INVALID/outbox observations in the existing C06 source slots and eleven-bound typed result. Consume the earlier exact-candidate service handoff as implementation lineage, never transfer its old-candidate result as this task's execution. Existing transitive dependencies already include .133/.134. Preserve AC7 final C06 ownership, AC1/source-scope limits and the frozen .144 AC8 allocation; any source repair returns to its actual owner.
 <!-- SECTION:PLAN:END -->
