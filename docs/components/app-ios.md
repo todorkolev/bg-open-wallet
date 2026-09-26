@@ -301,15 +301,21 @@ order, concatenated aggregate и implicit challenge binding са забране�
   key-set digest and 30 canonical public keys. Server phases are `PREPARED`
   exact credential/status/padded-response bytes, durable status association,
   then one atomic receipt/30-credential/exact-response/grant-consumed commit.
-  Same binding replays the byte-identical response until the earlier of first
-  attempt+24h and planned teardown even after grant
-  expiry; conflict rejects. Ambiguous iOS retry resends only the exact original
-  padded body with fresh DPoP proof on the first and each following UTC
-  five-minute boundary until confirmation or that earlier horizon. Precommit
-  grant expiry destroys staged keys and waits for the next fixed epoch; horizon
-  exhaustion fails the run, blocks PoA
-  presentation and invalidates any committed-unclaimed server batch before
-  teardown. Immediate/adaptive/pool-state retry is prohibited.
+  Same binding may replay the byte-identical committed padded response at most
+  once at the first UTC-minute boundary strictly after the ambiguous attempt,
+  only while the access token, KA, `c_nonce` and original credential proof
+  (`iat+60s`) all remain valid. The nonce is unused or committed only to the
+  identical request digest; a conflicting binding rejects. The iOS retry
+  resends only the exact original padded body with a fresh matching DPoP proof
+  and creates no new credential/status/grant-consumption commit. Precommit
+  grant expiry terminates the staged attempt, destroys its target keys and
+  waits for the next fixed epoch. A missed replay slot, expiry, nonce
+  divergence or exhausted ambiguity fails the synthetic run, blocks PoA
+  presentation and requires server invalidation of every committed-unclaimed
+  batch before target-key destruction; raw credential-response bytes are
+  deleted and only non-identity receipt digests remain. Immediate, later,
+  adaptive and pool-state retries, a separate recovery endpoint and 24-hour
+  credential replay are prohibited.
 - A received PoA batch is `STAGED` with monotonic run-scoped `uint64`
   `generation_id` starting at 1 and is not selectable until all 30 credentials,
   keys, status bindings and grant receipt verify. One atomic transaction makes

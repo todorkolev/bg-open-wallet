@@ -4,7 +4,7 @@ title: Align campaign automation with the FULL profile final review contract
 status: To Do
 assignee: []
 created_date: '2026-09-26 17:54'
-updated_date: '2026-09-26 18:02'
+updated_date: '2026-09-26 18:27'
 labels:
   - controlled-change
   - automation
@@ -12,7 +12,7 @@ labels:
   - feature
 milestone: m-0
 dependencies:
-  - BGOW-001.130
+  - BGOW-001.160
 references:
   - docs/governance/decisions/DEC-030.md
   - baseline/test-profiles/synthetic-full-v1.yaml
@@ -20,7 +20,6 @@ references:
   - docs/evidence/README.md
   - docs/architecture/release-profiles.md
 modified_files:
-  - automation/skills/manage-campaign/SKILL.md
   - automation/README.md
 parent_task_id: BGOW-001
 type: chore
@@ -34,11 +33,13 @@ Work package: WP-99
 Blocking decisions: none
 
 Outcome: make campaign instructions apply the current selected-profile final review contract consistently. SYNTHETIC_FULL_V1 follows DEC-030 fresh native procedural TECHNICAL, SECURITY and PRIVACY assessments; SYNTHETIC_E2E_V1 retains its external-keyholder ceremonies and authenticated verdict requirements. Resolve the accepted BGOW-001.130 manager-owned automation handoff before the release tail without changing canonical requirements, schemas or product source.
+
+Ownership refinement: BGOW-001.160 owns the already-scoped manager-skill repair; this task owns only the remaining automation/README.md counterpart. The prior BGOW-001.130 handoff establishes the defect, not a new runtime input required for this text repair.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Both declared automation documents distinguish the selected FULL and parent E2E profiles consistently with current canonical profile and evidence rules. FULL final acceptance uses fresh native procedural assessments bound to the exact final candidate, request digest and ordered TECHNICAL, SECURITY and PRIVACY scopes; it does not require external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes.
+- [ ] #1 The scoped README instructions agree with the freshly accepted BGOW-001.160 manager skill and distinguish the selected FULL and parent E2E profiles consistently with current canonical profile and evidence rules. FULL final acceptance uses fresh native procedural assessments bound to the exact final candidate, request digest and ordered TECHNICAL, SECURITY and PRIVACY scopes; it does not require external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes.
 - [ ] #2 The parent SYNTHETIC_E2E_V1 ceremonies, caller-pinned trust set, keyholder challenge and authenticated verdict requirements remain applicable to that selected profile. No implicit profile fallback, production claim, weaker exact-commit review, task evidence or completion gate is introduced.
 - [ ] #3 A human follows the profile-selected instructions against the declared FULL final-review demo flow and confirms that controller-exported purge evidence and observer-produced terminal evidence keep their canonical ownership; an independent reviewer repeats the walkthrough and one automated smoke check verifies the profile branches and the declared automation gates.
 <!-- AC:END -->
@@ -53,5 +54,5 @@ Outcome: make campaign instructions apply the current selected-profile final rev
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Read the selected FULL profile delta and current canonical evidence rules directly, plus BGOW-001.130 completion handoffs. Reconcile the two declared automation documents so every activation, FINAL and completion instruction uses the selected profile consistently. Preserve the parent E2E contract and all current exact-commit, serial-candidate, evidence-retention and source-before-RC constraints. Verify with make verify-automation and git diff --check plus the smallest runnable profile-branch smoke available within the declared scope. Return exactly one scoped candidate for fresh independent review.
+Read the current selected FULL profile, canonical evidence rules and the freshly accepted BGOW-001.160 manager-skill instructions directly. Close the remaining RP-01 README counterpart so its profile-selected activation, FINAL and completion instructions agree with the accepted skill. Preserve parent E2E ceremonies and all exact-commit, serial-candidate, ownership and retention constraints. Verify with make verify-automation and git diff --check, an independent human instruction walkthrough and the smallest runnable profile-branch smoke within the declared README scope. Return one genuine nonempty README candidate for fresh independent review; no duplicate skill repair or new source admission mode.
 <!-- SECTION:PLAN:END -->

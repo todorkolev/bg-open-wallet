@@ -4,7 +4,7 @@ title: Render the iOS wallet screens over the iOS core as a web-hosted demo surf
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-20 20:17'
+updated_date: '2026-09-26 18:27'
 labels:
   - feature
   - implementation
@@ -72,4 +72,6 @@ journey_ids: J-01; J-02; J-03; J-06; J-07
 
 <!-- SECTION:PLAN:BEGIN -->
 Host the iOS core behind a thin web rendering of its screens, choosing and proving one bridge so the rendering really exercises the Swift core, keep the honest labelling, and prove the flows with the axe gate and a smoke drive. This is the accepted iOS ceiling for this environment, not an app.
+
+Live transport must enforce the inherited CTR-026 single first-next UTC-minute committed-credential replay while access token, KA, c_nonce and original proof remain valid, with terminal invalidation and cleanup on a missed slot or divergence. The current Swift recoverAmbiguousBatch helper only accepts cached response bytes; it is not permission for another network exchange. Preserve local exact-byte idempotency while proving the live admission boundary in this task's Swift bridge and tests.
 <!-- SECTION:PLAN:END -->
