@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.162
 title: Fix expired TLS certificates in the synthetic attestation E2E fixture
-status: In Progress
+status: Blocked
 assignee:
   - '@bgow-162-implementation-opus55-a1'
 created_date: '2026-09-27 02:48'
-updated_date: '2026-09-27 04:42'
+updated_date: '2026-09-27 07:54'
 labels:
   - implementation
 milestone: m-0
@@ -95,5 +95,11 @@ author: Codex manager
 created: 2026-09-27 04:40
 ---
 Attempt 1 recovery: verify-candidate rejected the candidate before code review because the active checkpoint chain was invalid; the earlier active task parent lacked Verification commands. The code candidate 9c777001f10a990d2030a400a276df0e63397 and its focused test passed, but the candidate was not reviewed or integrated. Causal correction: return to To Do and start attempt 2 with all active-checkpoint metadata present before worker dispatch.
+---
+
+author: Codex manager
+created: 2026-09-27 07:54
+---
+Manager disposition 2026-09-27: attempt 2 candidate 5b0c9ab90a749c8473f1a5eb5b7bbde4d2428091 received independent BLOCKED review solely for F-01 / AC4: the required human FULL demo and fresh reviewer repeat are still absent. Owner will complete the human demo later. Exact-C automated control and M1/M2 passed; no code finding. Preserve the candidate unintegrated; do not mark AC4 or DoD complete. Review report: /home/user/bgow-scratch/evidence/BGOW-001.162/2/bgow-162-native-review-g6sol-a1/review.md (SHA-256 49c8ffa1d79ffdd6959a60a7c9cbb422d51fe9ac1caaa307cb0e0da92640fbca).
 ---
 <!-- COMMENTS:END -->
