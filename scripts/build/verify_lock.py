@@ -15,7 +15,7 @@ import component_registry as registry
 ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = ROOT / "scripts/build/toolchains.lock.json"
 SCHEMA_PATH = ROOT / "packages/contracts/generated/implementation-locks/toolchains.schema.json"
-SCHEMA_SHA256 = "b42ecdc96773ef734726940895afd7571f966f9dd4fd2170a2498b0831715b7d"
+SCHEMA_SHA256 = "de4109da2385cdce5161a8b65c72b5fa2335eb4ac43d9a9db5509cca44c0b87e"
 EXPECTED_TOOLS = [
     {"artifact_sha256": "ca5903a236a19a54a883a8695958d8516f9e39cc333bd1e3077f92ae38271cd6", "tool_id": "ANDROID", "version": "2.4.0"},
     {"artifact_sha256": "01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060", "tool_id": "ANDROID_BUILD_TOOLS", "version": "37.0.0"},
@@ -53,8 +53,8 @@ EXPECTED_MOBILE_INPUTS = {
     "config_path": ("scripts/build/mobile-static-assessment/mobsf-config-v1.jcs.json", "fbdfc9cf40cd25d468e48e7b3e8028cf903322b794682f5a3a1da647431bb051"),
     "command_path": ("scripts/build/mobile-static-assessment/mobsf-command-v1.jcs.json", "67c539a503a8a5149283b552fab44732459efac11bfbad949cb7fb0b09d4f665"),
     "rule_data_path": ("scripts/build/mobile-static-assessment/mobsf-rule-data-v1.jcs.json", "55996e209177a9a694f9faa697936a3683decb69bf40d54cdc23107edaa15f56"),
-    "assessment_request_schema_path": ("packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json", "99daabf2bcdc629dfc2439317b0ae57d03b0c257e905b20018a48be7a1b99458"),
-    "normalized_result_schema_path": ("packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json", "d752be3484cc5d71ad5b38fa23e5524d8c579c64813e5f71c287c96139842466"),
+    "assessment_request_schema_path": ("packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json", "4e56c7722b0a7c482609077cf749fc51115a7c45dcc14dc341d27b6f7467e921"),
+    "normalized_result_schema_path": ("packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json", "2dda8863023c8546bbc4aa53199b75cf10836bbe21f4f674ee62811a05222b0f"),
 }
 BUILD_IMAGES = {
     "docker.io/library/gradle@sha256:03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6",
@@ -62,7 +62,7 @@ BUILD_IMAGES = {
     "docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d",
     "docker.io/library/swift@sha256:5660a92e47b0ab41a432952c08914998c5efa22eed74bb5025c3ddd9dd7ed9de",
 }
-EXPECTED_MOBSF_MANIFEST = "6d12bd1eda35b0cf5d632887f3d3ffeba6d0e62988d18eac9320830ece389c4c"
+EXPECTED_MOBSF_MANIFEST = "5707fa55cfcd20fb76ea270300741ba49116f6d5d7cbe50537eb09b4c792232a"
 # The exact root npm workspace closure. BGOW-001.130 registers the
 # operator-portal frontend, the PKG-TESTKIT mailbox viewer and the iOS web
 # rendering package beside the build foundation, so the previously frozen

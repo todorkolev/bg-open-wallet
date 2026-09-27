@@ -2139,7 +2139,7 @@
       }
     },
     "canonical_input_set_sha256": {
-      "const": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229",
+      "const": "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262",
       "type": "string"
     },
     "fixture_scope": {
@@ -2151,7 +2151,7 @@
       "type": "string"
     },
     "profile_sha256": {
-      "const": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
+      "const": "544d0e8848e30a2e307f51e970a16cc2a026793394d226d49929e833f3837e01",
       "type": "string"
     },
     "schema_version": {
@@ -2169,8 +2169,8 @@
     "bundle"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229",
-  "x-bgow-profile-sha256": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
+  "x-bgow-canonical-input-set-sha256": "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262",
+  "x-bgow-profile-sha256": "544d0e8848e30a2e307f51e970a16cc2a026793394d226d49929e833f3837e01",
   "x-bgow-semantic-rules": [
     "EVERY_FIXTURE_IS_SCHEMA_VALID_STRICT_JCS_AND_SEMANTICALLY_VALIDATED",
     "THREE_DISTINCT_ED25519_KEYHOLDER_PROOFS_ARE_DIRECTLY_VERIFIED",
@@ -2178,5 +2178,5 @@
     "CALLER_TRUST_PIN_CANDIDATE_COMMIT_AND_FORBIDDEN_SIGNER_SET_ARE_SEPARATE_FROM_MUTABLE_BUNDLE_BYTES",
     "FIXTURES_ARE_NONDEPLOYABLE_AND_ARE_NOT_PROVIDER_RUNTIME_EVIDENCE"
   ],
-  "x-bgow-source-base-commit": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
+  "x-bgow-source-base-commit": "e448f7a8d6435cc9f47d1c76b99217632a439a9e"
 }

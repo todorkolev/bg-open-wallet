@@ -107,7 +107,7 @@
     "teardown_evidence_store_sha256"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229",
+  "x-bgow-canonical-input-set-sha256": "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262",
   "x-bgow-maximum-bytes": 33554432,
   "x-bgow-owner-path": "infra/platform/local/locks/synthetic-release-run-context-v1.lock.json",
   "x-bgow-profile-sha256": "ddea320bf8b33b9abb240578fda25095634f16fe741a4a3f87c634ca0cf4522d",
@@ -121,5 +121,5 @@
     "TEARDOWN_EVIDENCE_STORE_DIGEST_IS_THE_EXACT_NON_SECRET_CONFIGURATION_OF_THE_RUN_EXTERNAL_WRITE_ONCE_CONTENT_ADDRESSED_STORE",
     "NO_REVIEWER_TRUST_SET_OR_EXTERNAL_HANDOFF_READINESS_MEMBER_EXISTS_IN_THIS_SELECTION"
   ],
-  "x-bgow-source-base-commit": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
+  "x-bgow-source-base-commit": "e448f7a8d6435cc9f47d1c76b99217632a439a9e"
 }

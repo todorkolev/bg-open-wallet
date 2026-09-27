@@ -126,7 +126,7 @@ except ModuleNotFoundError:  # Direct ``python scripts/contracts/foundation.py``
 
 
 PROFILE_ID = "onboarding-synthetic-v1"
-PROFILE_SHA256 = "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0"
+PROFILE_SHA256 = "544d0e8848e30a2e307f51e970a16cc2a026793394d226d49929e833f3837e01"
 OVERLAY = "SYNTHETIC_E2E_V1"
 # The SYNTHETIC_FULL_V1 selection. It is a DELTA over the parent profile above,
 # never a replacement: baseline/test-profiles/synthetic-full-v1.yaml declares
@@ -155,8 +155,8 @@ FULL_OVERLAY = "SYNTHETIC_FULL_V1"
 #
 # Recompute with:
 #   git log -1 --format=%H -- docs baseline .gitmodules upstream
-SOURCE_BASE_COMMIT = "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
-CANONICAL_SNAPSHOT_SHA256 = "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229"
+SOURCE_BASE_COMMIT = "e448f7a8d6435cc9f47d1c76b99217632a439a9e"
+CANONICAL_SNAPSHOT_SHA256 = "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262"
 # The files inside the shared component roots that another task owns are no
 # longer listed here; they are declared in ownership_specs and validated by
 # _declared_component_root_ownership, which sits with DETECTION_ROOTS because

@@ -82,7 +82,7 @@
     "review_scopes"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229",
+  "x-bgow-canonical-input-set-sha256": "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262",
   "x-bgow-maximum-bytes": 33554432,
   "x-bgow-profile-sha256": "ddea320bf8b33b9abb240578fda25095634f16fe741a4a3f87c634ca0cf4522d",
   "x-bgow-semantic-rules": [
@@ -90,5 +90,5 @@
     "REVIEW_SCOPES_ARE_EXACTLY_PRIVACY_SECURITY_TECHNICAL_IN_UTF8_ORDER",
     "NO_REVIEWER_TRUST_SET_AND_NO_VERDICT_ENVELOPE_MEMBER_EXISTS_IN_THIS_SELECTION"
   ],
-  "x-bgow-source-base-commit": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
+  "x-bgow-source-base-commit": "e448f7a8d6435cc9f47d1c76b99217632a439a9e"
 }

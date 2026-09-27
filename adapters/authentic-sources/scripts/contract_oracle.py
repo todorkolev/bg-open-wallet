@@ -43,13 +43,13 @@ def lookup_envelope() -> dict[str, Any]:
     return {
         "binding": {
             "canonical_contract_row_sha256": "63e855f8354019e3dd39ba07419c2ed2eed3ff4c2c66a2dc7e245c18ab02c9e6",
-            "canonical_input_set_digest": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229",
+            "canonical_input_set_digest": "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262",
             "execution_overlay": "SYNTHETIC_E2E_V1",
             "profile_id": "onboarding-synthetic-v1",
-            "profile_sha256": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
+            "profile_sha256": "544d0e8848e30a2e307f51e970a16cc2a026793394d226d49929e833f3837e01",
             "request_id": "REQUEST______________1",
             "run_id": "RUN__________________1",
-            "source_base_commit": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096",
+            "source_base_commit": "e448f7a8d6435cc9f47d1c76b99217632a439a9e",
         },
         "contract_id": "CTR-003",
         "message_id": "MESSAGE______________1",

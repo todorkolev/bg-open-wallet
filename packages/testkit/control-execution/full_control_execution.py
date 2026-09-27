@@ -6,8 +6,13 @@ turn one frozen control-plan row into one immutable, content-addressed result.
 
 It does four things and refuses to do any of them partially:
 
-* reads the FROZEN accepted FULL control plan and the applicable validated FULL
-  readiness record, and binds their exact committed bytes;
+* reads the FROZEN accepted FULL control plan and the applicable FULL readiness
+  record, binds their exact bytes, and validates the record before it becomes
+  execution authority: every member it declares is joined to the independent
+  authority that states it -- the plan, the canonical interface register and
+  the generator's own derivations from canon, the admission and domain vectors
+  that were executed, and the artefact, schema, compatibility and fixture bytes
+  those name -- not merely to a digest over the bytes the record itself names;
 * resolves and captures every declared source slot from the producing task's
   real candidate execution -- a slot that is missing, or one the caller invented
   that the plan does not declare, fails closed rather than being skipped;
@@ -18,6 +23,13 @@ It does four things and refuses to do any of them partially:
 * emits exactly one RFC 8785 JCS result carrying all eleven declared bindings to
   the exact candidate, plus an append-only Backlog ``Final Summary`` carrier for
   it whose digest is verified before the bytes are ever parsed.
+
+A digest only proves the bytes were not altered after they were addressed; a
+malformed result re-addressed under its own digest is still malformed. So a
+result is accepted only as the complete closed type ``execute_control`` emits:
+exactly its members, the declared source slots in declared order, a source-set
+digest re-derived from them, the row's own owner, disposition and mutation, and
+the four run bindings the consumer expects rather than whatever the record says.
 
 The evaluator itself is NOT forked. ``scripts/contracts/control_evaluator.py``
 is the pinned evaluator for both overlays and stays byte-identical; this module
@@ -37,9 +49,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from copy import deepcopy
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Mapping
 
 _REPO_MARKER = "scripts/contracts/control_evaluator.py"
@@ -47,6 +61,16 @@ _REPO_MARKER = "scripts/contracts/control_evaluator.py"
 CONTROL_PLAN_PATH = "packages/testkit/control-plans/synthetic-full-v1.json"
 PARENT_CONTROL_PLAN_PATH = "packages/testkit/control-plans/synthetic-e2e-v1.json"
 READINESS_PATH = "packages/contracts/readiness/synthetic-full-v1.json"
+READINESS_SCHEMA_PATH = (
+    "packages/contracts/readiness/contract-readiness/v1/synthetic-full-v1.schema.json"
+)
+INTERFACES_PATH = "docs/architecture/interfaces.md"
+#: The parent overlay's executed domain-case vectors. An inherited contract's
+#: FULL domain evidence IS this vector set; the candidate result rows name each
+#: vector by digest.
+PARENT_CONTRACT_VECTORS_PATH = (
+    "packages/testkit/onboarding/reference-traces/contract-readiness-vectors-v1.json"
+)
 EVALUATOR_PATH = "scripts/contracts/control_evaluator.py"
 DOMAIN_SPECS_PATH = "scripts/contracts/control_domain_specs.py"
 FULL_PROFILE_ID = "synthetic-full-v1"
@@ -57,6 +81,8 @@ RESULT_MEDIA_TYPE = (
     "application/vnd.bg-open-wallet.full-control-execution-result.v1+jcs"
 )
 RESULT_SCHEMA_VERSION = "1.0.0"
+#: The only decision the pinned evaluator derives for a satisfied predicate.
+PASS_DECISION = "CONTROL_PREDICATE_SATISFIED"
 HANDOFF_FENCE = "bgow-full-control-result"
 HANDOFF_MAXIMUM_RECORDS = 30
 
@@ -83,7 +109,81 @@ _RUN_ID_RE = re.compile(r"\A[A-Za-z0-9_-]{22}\Z")
 _CONTROL_RE = re.compile(r"\A(?:WAL|SRV|INC|GOV|DAT|SEC|SUP|OPS)-[0-9]{3}-C[0-9]{2}\Z")
 _TASK_RE = re.compile(r"\ABGOW-001\.[0-9]{2,3}\Z")
 _SLOT_RE = re.compile(r"\A[A-Z][A-Z0-9_]{0,63}\Z")
+_EVALUATOR_REFUSAL_RE = re.compile(r"\ACONTROL_EVALUATOR_[A-Z0-9_]+(?::[^\n\r]*)?\Z")
+_CANONICAL_CONTRACT_ROW_RE = re.compile(r'\A\| <a id="ctr-(\d{3})"></a>(CTR-\d{3}) \|')
 _HANDOFF_FIELD_ORDER = ("selector", "digest", "candidate", "result")
+
+#: The closed member sets of one result. ``execute_control`` emits exactly these
+#: and ``validate_result`` accepts exactly these.
+_RESULT_MEMBERS = frozenset(
+    {
+        "bindings",
+        "canonical_mutation",
+        "derived_candidate_decision",
+        "derived_outcome",
+        "disposition",
+        "execution_overlay",
+        "media_type",
+        "owning_task",
+        "profile_id",
+        "readiness_sha256",
+        "result_uri",
+        "schema_version",
+        "selector",
+        "source_set_sha256",
+        "sources",
+    }
+)
+_RESULT_SOURCE_MEMBERS = frozenset(
+    {"artifact_type", "capture_path", "media_type", "sha256", "slot"}
+)
+_RESULT_MUTATION_MEMBERS = frozenset(
+    {
+        "mutation_id",
+        "observed_outcome_without_mutation",
+        "patch_sha256",
+        "stable_error_code",
+        "target_source",
+    }
+)
+
+#: Each contract's four direct repository references and the digest of each.
+_CONTRACT_REFERENCES = (
+    ("artifact_uri", "artifact_sha256"),
+    ("artifact_schema_uri", "artifact_schema_sha256"),
+    ("admission_schema_uri", "admission_schema_sha256"),
+    ("compatibility_evidence_uri", "compatibility_evidence_sha256"),
+)
+#: The readiness record's own evidence references and the digest of each.
+_READINESS_REFERENCES = (
+    ("contract_admission_evidence_uri", "contract_admission_evidence_sha256"),
+    ("contract_case_evidence_uri", "contract_case_evidence_sha256"),
+    ("parent_contract_case_evidence_uri", "parent_contract_case_evidence_sha256"),
+)
+#: The one contract whose readiness artefact is the control plan itself.
+CONTROL_PLAN_CONTRACT = "CTR-020"
+_MATERIALISED = "MATERIALISED_FULL_CONTRACT"
+_INHERITED = "INHERITED_PARENT_CONTRACT"
+#: What each class of contract row declares about its artefact and its domain
+#: evidence. The class itself is not read from the row: it follows from the
+#: canonical register (CTR-020, or a parent-disabled boundary FULL admits).
+_CONTRACT_CLASS_MEMBERS = {
+    CONTROL_PLAN_CONTRACT: {
+        "artifact_media_type": "application/vnd.bg-open-wallet.implementation-control-plan.v1+jcs",
+        "artifact_schema_uri": "repo:packages/contracts/evidence/implementation-control-plan/v1/synthetic-full-v1.schema.json",
+        "domain_media_type": "application/vnd.bg-open-wallet.control-plan-readiness-result.v1+jcs",
+    },
+    _INHERITED: {
+        "artifact_media_type": "application/vnd.bg-open-wallet.contract-profile.v1+jcs",
+        "artifact_schema_uri": "repo:packages/contracts/meta/v1/contract-profile.schema.json",
+        "domain_media_type": "application/vnd.bg-open-wallet.contract-test-result.v1+jcs",
+    },
+    _MATERIALISED: {
+        "artifact_media_type": "application/vnd.bg-open-wallet.full-contract-profile.v1+jcs",
+        "artifact_schema_uri": "repo:packages/contracts/meta/v1/full-contract-profile.schema.json",
+        "domain_media_type": "application/vnd.bg-open-wallet.full-contract-case-result.v1+jcs",
+    },
+}
 
 
 class FullControlExecutionError(ValueError):
@@ -178,6 +278,131 @@ def _pinned_evaluator(repo: Path):
     return control_evaluator
 
 
+def _foundation(repo: Path):
+    """The repository's canonical derivations, the ones the generator uses.
+
+    Reused rather than re-implemented so the readiness record is held to the
+    exact schema semantics, canonical contract dispositions and standard
+    selection it was generated under. Every one of them is derived from
+    docs/ and baseline/ as committed at the generator's source base, never
+    from the record or the working tree.
+    """
+    contracts = str((repo / "scripts" / "contracts").resolve())
+    if contracts not in sys.path:
+        sys.path.insert(0, contracts)
+    try:
+        import foundation  # type: ignore
+    except ImportError as error:  # pragma: no cover - packaging failure
+        raise FullControlExecutionError(
+            "FULL_READINESS_SCHEMA_VALIDATOR_UNAVAILABLE"
+        ) from error
+    return foundation
+
+
+class _TreeView:
+    """Repository bytes, with an optional fresh output set laid over them.
+
+    A generator validating the readiness record it is PRODUCING must validate
+    it against the artefacts it produced alongside it, not against their
+    committed predecessors, which are exactly what it is replacing. ``outputs``
+    maps repository-relative paths to those fresh bytes; every other path is
+    read from the tree.
+    """
+
+    def __init__(self, repo: Path, outputs: Mapping[str, bytes] | None) -> None:
+        self.repo = repo
+        self.outputs = dict(outputs or {})
+        for path, value in self.outputs.items():
+            if not isinstance(path, str) or not isinstance(value, bytes):
+                raise FullControlExecutionError("FULL_READINESS_OUTPUT_SET_INVALID")
+        self._parsed: dict[str, Any] = {}
+
+    def read(self, relative: str) -> bytes:
+        if relative in self.outputs:
+            return self.outputs[relative]
+        return _read(self.repo, relative)
+
+    def parsed(self, relative: str) -> Any:
+        if relative not in self._parsed:
+            try:
+                self._parsed[relative] = json.loads(
+                    self.read(relative).decode("utf-8"),
+                    object_pairs_hook=_strict_pairs,
+                    parse_constant=_reject_constant,
+                )
+            except (UnicodeError, json.JSONDecodeError) as error:
+                raise FullControlExecutionError(
+                    f"FULL_READINESS_REFERENCE_NOT_JSON:{relative}"
+                ) from error
+        return self._parsed[relative]
+
+
+def _repository_reference(uri: Any, label: str) -> tuple[str, str | None]:
+    """Split one ``repo:<path>[#<fragment>]`` reference, refusing any escape."""
+    if not isinstance(uri, str) or not uri.startswith("repo:"):
+        raise FullControlExecutionError(f"FULL_READINESS_REFERENCE_INVALID:{label}")
+    path, separator, fragment = uri.removeprefix("repo:").partition("#")
+    pure = PurePosixPath(path)
+    if (
+        not path
+        or pure.is_absolute()
+        or ".." in pure.parts
+        or pure.as_posix() != path
+        or (separator and not fragment)
+    ):
+        raise FullControlExecutionError(f"FULL_READINESS_REFERENCE_INVALID:{label}")
+    return path, (fragment if separator else None)
+
+
+def _canonical_contract_rows(view: _TreeView) -> dict[str, str]:
+    """Contract ID -> row digest, read from the canonical interface register.
+
+    Independent of the generator: the register's anchored table rows are the
+    authority for which contracts exist, and each row's digest is the exact
+    UTF-8 row without its line terminator.
+    """
+    try:
+        lines = view.read(INTERFACES_PATH).decode("utf-8").splitlines()
+    except UnicodeError as error:
+        raise FullControlExecutionError(
+            "FULL_READINESS_CANONICAL_REGISTER_UNREADABLE"
+        ) from error
+    rows: dict[str, str] = {}
+    for line in lines:
+        match = _CANONICAL_CONTRACT_ROW_RE.match(line)
+        if not match:
+            continue
+        contract_id = match.group(2)
+        if contract_id != f"CTR-{match.group(1)}" or contract_id in rows:
+            raise FullControlExecutionError(
+                f"FULL_READINESS_CANONICAL_REGISTER_INVALID:{contract_id}"
+            )
+        rows[contract_id] = _sha256(line.encode("utf-8"))
+    if not rows:
+        raise FullControlExecutionError("FULL_READINESS_CANONICAL_REGISTER_UNREADABLE")
+    return dict(sorted(rows.items()))
+
+
+def _one_row_for(document: Any, member: str, contract_id: str, label: str) -> dict[str, Any]:
+    rows = document.get(member) if isinstance(document, dict) else None
+    matches = [
+        row
+        for row in (rows if isinstance(rows, list) else ())
+        if isinstance(row, dict) and row.get("contract_id") == contract_id
+    ]
+    if len(matches) != 1:
+        raise FullControlExecutionError(
+            f"FULL_READINESS_EVIDENCE_ROW_UNRESOLVED:{contract_id}:{label}"
+        )
+    return matches[0]
+
+
+def _nested(document: Any, *members: str) -> Any:
+    for member in members:
+        document = document.get(member) if isinstance(document, dict) else None
+    return document
+
+
 class FrozenFullControlPlan:
     """The frozen accepted FULL control plan, bound to its exact bytes."""
 
@@ -208,11 +433,17 @@ class FrozenFullControlPlan:
                     f"FULL_CONTROL_PLAN_DUPLICATE_ROW:{control_id}"
                 )
             rows[control_id] = row
+        source_base_commit = plan.get("source_base_commit")
+        if not isinstance(source_base_commit, str) or not _COMMIT_RE.fullmatch(
+            source_base_commit
+        ):
+            raise FullControlExecutionError("FULL_CONTROL_PLAN_SOURCE_BASE_INVALID")
         self.plan = plan
         self.rows = rows
         self.plan_sha256 = _sha256(raw)
         self.canonical_input_set_digest = plan["canonical_input_set_digest"]
         self.profile_sha256 = plan["profile_sha256"]
+        self.source_base_commit = source_base_commit
 
     def row(self, control_id: str) -> dict[str, Any]:
         try:
@@ -224,12 +455,24 @@ class FrozenFullControlPlan:
 
 
 class FullReadinessRecord:
-    """The applicable validated FULL readiness record for this plan."""
+    """The applicable validated FULL readiness record for this plan.
+
+    Construction IS validation, through the default file-reading path and the
+    ``raw`` path alike: a record that is not the complete, coherent readiness
+    ledger for this plan's source base never becomes execution authority, even
+    when it is exact JCS and every digest over its own bytes was recomputed.
+    ``outputs`` is the generator's fresh output set; see ``_TreeView``.
+    """
 
     def __init__(
-        self, repo: Path, plan: FrozenFullControlPlan, raw: bytes | None = None
+        self,
+        repo: Path,
+        plan: FrozenFullControlPlan,
+        raw: bytes | None = None,
+        outputs: Mapping[str, bytes] | None = None,
     ) -> None:
-        raw = _read(repo, READINESS_PATH) if raw is None else raw
+        view = _TreeView(repo, outputs)
+        raw = view.read(READINESS_PATH) if raw is None else raw
         record = _load_exact_jcs(raw, READINESS_PATH)
         if not isinstance(record, dict):
             raise FullControlExecutionError("FULL_READINESS_NOT_AN_OBJECT")
@@ -241,14 +484,385 @@ class FullReadinessRecord:
             raise FullControlExecutionError("FULL_READINESS_CANONICAL_INPUT_DRIFT")
         if record.get("profile_sha256") != plan.profile_sha256:
             raise FullControlExecutionError("FULL_READINESS_PROFILE_DIGEST_DRIFT")
+        _validate_readiness(view, plan, record)
         self.record = record
         self.readiness_sha256 = _sha256(raw)
+
+
+def _validate_readiness(
+    view: _TreeView, plan: FrozenFullControlPlan, record: dict[str, Any]
+) -> None:
+    """Re-join one FULL readiness record to its independent authorities.
+
+    Nothing is compared with the record itself, and no reference is accepted
+    merely because the bytes it names hash to the digest beside it: a
+    reference that resolves is still wrong if it names another contract's
+    bytes, and a digest is still wrong if the evidence it summarises says
+    something else. So each member is joined to the authority that states it:
+
+    * the source base to the frozen plan;
+    * the shape and the standard dispositions to the generator's own
+      derivations from docs/ and baseline/;
+    * the inventory, row digests, dispositions, invocation, owner and contract
+      class to the canonical interface register;
+    * each artefact to the canonical contract it profiles and to the domain
+      vector that executed against it -- CTR-020's to the frozen plan itself;
+    * each compatibility report to the contract it names and the artefact
+      that binds it;
+    * the admission schema and admission evidence to the admission vector;
+    * the domain vector, selector, fixture and case count to the executed
+      domain vector, its result row and the fixture bytes it names.
+    """
+    if record.get("source_base_commit") != plan.source_base_commit:
+        raise FullControlExecutionError("FULL_READINESS_SOURCE_BASE_DRIFT")
+    canonical = _canonical_contract_rows(view)
+    contracts = record.get("contracts")
+    if not isinstance(contracts, list) or not all(
+        isinstance(row, dict) for row in contracts
+    ):
+        raise FullControlExecutionError("FULL_READINESS_CONTRACT_INVENTORY_INVALID")
+    if [row.get("contract_id") for row in contracts] != list(canonical):
+        raise FullControlExecutionError("FULL_READINESS_CONTRACT_INVENTORY_MISMATCH")
+
+    foundation = _foundation(view.repo)
+    # The canonical derivations below read canon at the generator's source
+    # base; they describe the record's canon only if that is the same commit.
+    if plan.source_base_commit != foundation.SOURCE_BASE_COMMIT:
+        raise FullControlExecutionError("FULL_READINESS_CANONICAL_BASE_DRIFT")
+    try:
+        sources = {
+            source.contract_id: source
+            for source in foundation._contract_sources(view.repo)
+        }
+        standards = foundation._standard_dispositions(
+            view.repo, plan.profile_sha256, FULL_OVERLAY
+        )
+        schema = foundation._full_readiness_schema(len(standards))
+    except (foundation.FoundationError, OSError, subprocess.SubprocessError) as error:
+        raise FullControlExecutionError(
+            f"FULL_READINESS_CANONICAL_INPUT_INVALID:{type(error).__name__}"
+        ) from error
+    # The record is held to the schema derived from canon, not to whatever
+    # schema file sits beside it; a committed schema that differs from that
+    # derivation is itself stale.
+    if view.read(READINESS_SCHEMA_PATH) != foundation._pretty(schema):
+        raise FullControlExecutionError("FULL_READINESS_SCHEMA_DRIFT")
+    try:
+        foundation._validate_schema_instance(record, schema)
+    except foundation.FoundationError as error:
+        raise FullControlExecutionError(
+            f"FULL_READINESS_SCHEMA_INVALID:{error}"
+        ) from error
+    if record["external_standard_dispositions"] != standards:
+        raise FullControlExecutionError("FULL_READINESS_STANDARD_DISPOSITIONS_DRIFT")
+
+    def require_digest(uri: Any, digest: Any, label: str) -> tuple[str, str | None]:
+        path, fragment = _repository_reference(uri, label)
+        if _sha256(view.read(path)) != digest:
+            raise FullControlExecutionError(
+                f"FULL_READINESS_REFERENCE_DIGEST_MISMATCH:{label}"
+            )
+        return path, fragment
+
+    evidence_paths: dict[str, str] = {}
+    for uri_key, digest_key in _READINESS_REFERENCES:
+        evidence_paths[uri_key], _ = require_digest(
+            record[uri_key], record[digest_key], uri_key
+        )
+    parent_path, _ = _repository_reference(
+        record["parent_readiness_uri"], "parent_readiness_uri"
+    )
+    view.read(parent_path)
+    if _sha256(view.read(record["profile_path"])) != record["profile_sha256"]:
+        raise FullControlExecutionError("FULL_READINESS_PROFILE_BYTES_DRIFT")
+
+    for row in contracts:
+        contract_id = row["contract_id"]
+        source = sources[contract_id]
+        if row["canonical_contract_row_sha256"] != canonical[contract_id]:
+            raise FullControlExecutionError(
+                f"FULL_READINESS_CANONICAL_ROW_DRIFT:{contract_id}"
+            )
+        # The contract's class follows from the register, never from the row:
+        # CTR-020, a parent-disabled boundary FULL admits, or an inherited one.
+        materialised = (
+            source.disposition == "DISABLED_GATE" and source.full_disposition == "READY"
+        )
+        case_source = _MATERIALISED if materialised else _INHERITED
+        contract_class = case_source
+        if contract_id == CONTROL_PLAN_CONTRACT:
+            contract_class = CONTROL_PLAN_CONTRACT
+        evidence = row["portable_test_evidence"]
+        paths: dict[str, str] = {}
+        for uri_key, digest_key in _CONTRACT_REFERENCES:
+            paths[uri_key], _ = require_digest(
+                row[uri_key], row[digest_key], f"{contract_id}:{uri_key}"
+            )
+
+        admission_path, fragment = require_digest(
+            evidence["admission_uri"],
+            evidence["admission_report_sha256"],
+            f"{contract_id}:admission_uri",
+        )
+        if (
+            fragment != contract_id
+            or admission_path != evidence_paths["contract_admission_evidence_uri"]
+        ):
+            raise FullControlExecutionError(
+                f"FULL_READINESS_EVIDENCE_SELECTOR_MISMATCH:{contract_id}:admission_uri"
+            )
+        report = view.parsed(admission_path)
+        result_row = _one_row_for(report, "results", contract_id, "admission result")
+        vector_row = _one_row_for(report, "vectors", contract_id, "admission vector")
+        if (
+            _sha256(_jcs(result_row)) != evidence["admission_result_row_sha256"]
+            or result_row.get("selector") != evidence["admission_selector"]
+            or result_row.get("outcome") != evidence["candidate_outcome"]
+            or _sha256(_jcs(vector_row)) != evidence["admission_vector_sha256"]
+            or vector_row.get("base_fixture_sha256")
+            != evidence["admission_fixture_sha256"]
+        ):
+            raise FullControlExecutionError(
+                f"FULL_READINESS_EVIDENCE_ROW_DRIFT:{contract_id}:admission"
+            )
+        # The admission cases ran under one disposition, against one schema and
+        # one contract profile; the row may only claim the ones they ran under.
+        if any(
+            admission.get("execution_disposition") != row["execution_disposition"]
+            or admission.get("parent_execution_disposition")
+            != row["parent_execution_disposition"]
+            for admission in (result_row, vector_row)
+        ):
+            raise FullControlExecutionError(
+                f"FULL_READINESS_ADMISSION_DISPOSITION_DRIFT:{contract_id}"
+            )
+        if (
+            f"repo:{vector_row.get('schema_path')}" != row["admission_schema_uri"]
+            or vector_row.get("schema_sha256") != row["admission_schema_sha256"]
+        ):
+            raise FullControlExecutionError(
+                f"FULL_READINESS_ADMISSION_SCHEMA_BINDING_DRIFT:{contract_id}"
+            )
+        # An inherited row's artefact IS the profile its admission cases bound.
+        # A materialised row's artefact is its FULL profile, which the admission
+        # cases did not bind, and CTR-020's is the plan; both are joined below.
+        if (
+            contract_class == _INHERITED
+            and vector_row.get("profile_binding_sha256") != row["artifact_sha256"]
+        ):
+            raise FullControlExecutionError(
+                f"FULL_READINESS_ARTIFACT_BINDING_DRIFT:{contract_id}:admission_vector"
+            )
+
+        # What the row may claim is ultimately the register's to say, so
+        # evidence re-written together with the record cannot move it either.
+        if row["execution_disposition"] != source.full_disposition:
+            raise FullControlExecutionError(
+                f"FULL_READINESS_DISPOSITION_DRIFT:{contract_id}"
+            )
+        if row["parent_execution_disposition"] != source.disposition:
+            raise FullControlExecutionError(
+                f"FULL_READINESS_PARENT_DISPOSITION_DRIFT:{contract_id}"
+            )
+        if row["active_profile_invoked"] is not (source.full_disposition == "READY"):
+            raise FullControlExecutionError(
+                f"FULL_READINESS_INVOCATION_DRIFT:{contract_id}"
+            )
+        if row["owning_component"] != source.accountable_component:
+            raise FullControlExecutionError(f"FULL_READINESS_OWNER_DRIFT:{contract_id}")
+        if evidence["domain_case_source"] != case_source:
+            raise FullControlExecutionError(
+                f"FULL_READINESS_DOMAIN_CASE_SOURCE_DRIFT:{contract_id}"
+            )
+        for member, expected in _CONTRACT_CLASS_MEMBERS[contract_class].items():
+            declared = evidence[member] if member.startswith("domain_") else row[member]
+            if declared != expected:
+                raise FullControlExecutionError(
+                    f"FULL_READINESS_CONTRACT_CLASS_DRIFT:{contract_id}:{member}"
+                )
+
+        # The artefact must be this contract's: its profile names the contract
+        # and the canonical row it was generated from. CTR-020's artefact is
+        # the control plan, so it must be the frozen plan being executed.
+        artifact: Any = None
+        if contract_class == CONTROL_PLAN_CONTRACT:
+            if row["artifact_sha256"] != plan.plan_sha256:
+                raise FullControlExecutionError(
+                    f"FULL_READINESS_ARTIFACT_BINDING_DRIFT:{contract_id}:control_plan"
+                )
+        else:
+            artifact = view.parsed(paths["artifact_uri"])
+            if (
+                _nested(artifact, "contract_id") != contract_id
+                or _nested(artifact, "canonical_contract_row_sha256")
+                != canonical[contract_id]
+            ):
+                raise FullControlExecutionError(
+                    "FULL_READINESS_ARTIFACT_BINDING_DRIFT:"
+                    f"{contract_id}:canonical_contract"
+                )
+        compatibility = view.parsed(paths["compatibility_evidence_uri"])
+        if _nested(compatibility, "contract_id") != contract_id or (
+            artifact is not None
+            and _nested(artifact, "compatibility", "evidence_sha256")
+            != row["compatibility_evidence_sha256"]
+        ):
+            raise FullControlExecutionError(
+                f"FULL_READINESS_COMPATIBILITY_BINDING_DRIFT:{contract_id}"
+            )
+
+        domain_path, fragment = require_digest(
+            evidence["domain_uri"],
+            evidence["domain_report_sha256"],
+            f"{contract_id}:domain_uri",
+        )
+        expected_domain = evidence_paths[
+            "contract_case_evidence_uri"
+            if materialised
+            else "parent_contract_case_evidence_uri"
+        ]
+        if fragment != contract_id or domain_path != expected_domain:
+            raise FullControlExecutionError(
+                f"FULL_READINESS_EVIDENCE_SELECTOR_MISMATCH:{contract_id}:domain_uri"
+            )
+        domain_report = view.parsed(domain_path)
+        domain_row = _one_row_for(
+            domain_report, "results", contract_id, "domain result"
+        )
+        if _sha256(_jcs(domain_row)) != evidence["domain_result_row_sha256"]:
+            raise FullControlExecutionError(
+                f"FULL_READINESS_EVIDENCE_ROW_DRIFT:{contract_id}:domain"
+            )
+        vectors = (
+            domain_report if materialised else view.parsed(PARENT_CONTRACT_VECTORS_PATH)
+        )
+        domain_vector = _one_row_for(vectors, "vectors", contract_id, "domain vector")
+        _validate_domain_evidence(
+            view,
+            contract_id,
+            evidence,
+            domain_row,
+            domain_vector,
+            materialised,
+            _nested(artifact, "artifacts", "fixture_bundle", "path"),
+        )
+        # The domain cases executed against one profile; the artefact the row
+        # names must be that profile, not another valid one for this contract.
+        if (
+            artifact is not None
+            and domain_vector.get("profile_binding_sha256") != row["artifact_sha256"]
+        ):
+            raise FullControlExecutionError(
+                f"FULL_READINESS_ARTIFACT_BINDING_DRIFT:{contract_id}:domain_vector"
+            )
+
+
+def _validate_domain_evidence(
+    view: _TreeView,
+    contract_id: str,
+    evidence: Mapping[str, Any],
+    result_row: Mapping[str, Any],
+    vector: Mapping[str, Any],
+    materialised: bool,
+    artifact_fixture_path: Any,
+) -> None:
+    """Join the declared domain evidence to the vector that was executed.
+
+    The readiness row summarises the domain evidence as a vector digest, a
+    selector, a fixture digest and a case count. Each is compared with the
+    executed vector, with its result row, and -- for the fixture -- with the
+    bytes the vector names; a summary the evidence does not bear out is
+    refused however consistently the record itself was re-addressed.
+    """
+
+    def drift(relation: str) -> FullControlExecutionError:
+        return FullControlExecutionError(
+            f"FULL_READINESS_DOMAIN_EVIDENCE_DRIFT:{contract_id}:{relation}"
+        )
+
+    if _sha256(_jcs(vector)) != evidence["domain_vector_sha256"]:
+        raise drift("vector_digest")
+    if (
+        vector.get("selector") != evidence["domain_selector"]
+        or result_row.get("selector") != evidence["domain_selector"]
+    ):
+        raise drift("selector")
+    if vector.get("fixture_bundle_sha256") != evidence["domain_fixture_sha256"]:
+        raise drift("declared_fixture")
+    # A materialised FULL vector does not repeat its fixture path; the
+    # artefact that profiles it does, and was bound to its contract above.
+    fixture_path = (
+        artifact_fixture_path if materialised else vector.get("fixture_bundle_path")
+    )
+    if not isinstance(fixture_path, str):
+        raise drift("fixture_content")
+    fixture_path, _ = _repository_reference(
+        f"repo:{fixture_path}", f"{contract_id}:domain_fixture"
+    )
+    if _sha256(view.read(fixture_path)) != evidence["domain_fixture_sha256"]:
+        raise drift("fixture_content")
+    # An inherited result row names the vector and fixture it executed.
+    if not materialised and (
+        result_row.get("vector_sha256") != evidence["domain_vector_sha256"]
+        or result_row.get("fixture_bundle_sha256") != evidence["domain_fixture_sha256"]
+    ):
+        raise drift("result_vector")
+    count_member = (
+        "validated_plan_row_count"
+        if contract_id == CONTROL_PLAN_CONTRACT
+        else "executed_case_count"
+    )
+    if result_row.get(count_member) != evidence["domain_executed_case_count"]:
+        raise drift("case_count")
 
 
 def _require_digest(name: str, value: Any) -> str:
     if not isinstance(value, str) or not _DIGEST_RE.fullmatch(value):
         raise FullControlExecutionError(f"FULL_CONTROL_BINDING_MALFORMED:{name}")
     return value
+
+
+@dataclass(frozen=True)
+class ExecutionContext:
+    """The four bindings only the producing execution can supply.
+
+    Everything else in a result is derived from the frozen plan, the readiness
+    record and the pinned sources. These four are not, so a consumer resolving
+    a handoff states the run, candidate and manifests it expects and a record
+    naming any other one is refused, however well-formed and well-addressed.
+    """
+
+    run_id: str
+    candidate_build_sha256: str
+    executor_manifest_sha256: str
+    producer_manifest_sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.run_id, str) or not _RUN_ID_RE.fullmatch(self.run_id):
+            raise FullControlExecutionError("FULL_CONTROL_BINDING_MALFORMED:RUN_ID")
+        _require_digest("CANDIDATE_BUILD_SHA256", self.candidate_build_sha256)
+        _require_digest("EXECUTOR_MANIFEST_SHA256", self.executor_manifest_sha256)
+        _require_digest("PRODUCER_MANIFEST_SHA256", self.producer_manifest_sha256)
+
+    def bindings(self) -> dict[str, str]:
+        return {
+            "CANDIDATE_BUILD_SHA256": self.candidate_build_sha256,
+            "EXECUTOR_MANIFEST_SHA256": self.executor_manifest_sha256,
+            "PRODUCER_MANIFEST_SHA256": self.producer_manifest_sha256,
+            "RUN_ID": self.run_id,
+        }
+
+
+def source_set_sha256(sources: Iterable[Mapping[str, Any]]) -> str:
+    """The pinned evaluator's source-set digest, re-derived from a result."""
+    return _sha256(
+        _jcs(
+            [
+                {"sha256": source["sha256"], "slot": source["slot"]}
+                for source in sorted(sources, key=lambda value: value["slot"])
+            ]
+        )
+    )
 
 
 def capture_source_slots(
@@ -376,11 +990,12 @@ def execute_control(
     """Execute one frozen FULL control row and return its immutable result."""
     if not _CONTROL_RE.fullmatch(control_id):
         raise FullControlExecutionError(f"FULL_CONTROL_ID_MALFORMED:{control_id}")
-    if not _RUN_ID_RE.fullmatch(run_id):
-        raise FullControlExecutionError("FULL_CONTROL_BINDING_MALFORMED:RUN_ID")
-    _require_digest("CANDIDATE_BUILD_SHA256", candidate_build_sha256)
-    _require_digest("EXECUTOR_MANIFEST_SHA256", executor_manifest_sha256)
-    _require_digest("PRODUCER_MANIFEST_SHA256", producer_manifest_sha256)
+    context = ExecutionContext(
+        run_id=run_id,
+        candidate_build_sha256=candidate_build_sha256,
+        executor_manifest_sha256=executor_manifest_sha256,
+        producer_manifest_sha256=producer_manifest_sha256,
+    )
 
     plan = plan or FrozenFullControlPlan(repo)
     readiness = readiness or FullReadinessRecord(repo, plan)
@@ -498,7 +1113,7 @@ def execute_control(
         "source_set_sha256": base_result["source_set_sha256"],
         "sources": sources,
     }
-    validate_result(result, plan=plan, readiness=readiness)
+    validate_result(result, plan=plan, readiness=readiness, context=context)
     return result
 
 
@@ -507,8 +1122,27 @@ def validate_result(
     *,
     plan: FrozenFullControlPlan,
     readiness: FullReadinessRecord,
+    context: ExecutionContext,
 ) -> None:
-    """Refuse any result that is not bound to exactly this plan and profile."""
+    """Refuse any result that is not exactly the closed type bound to this run.
+
+    Every member is checked, not only the bindings: the member set is closed,
+    the sources are exactly the row's declared slots in declared order, the
+    source-set digest is re-derived from them, and owner, disposition,
+    decision and mutation are the row's own.
+    """
+    if not isinstance(result, Mapping):
+        raise FullControlExecutionError("FULL_CONTROL_RESULT_NOT_AN_OBJECT")
+    members = set(result)
+    if members != _RESULT_MEMBERS:
+        raise FullControlExecutionError(
+            "FULL_CONTROL_RESULT_MEMBER_SET_INVALID:missing="
+            + ",".join(sorted(_RESULT_MEMBERS - members))
+            + ";unknown="
+            + ",".join(sorted(str(name) for name in members - _RESULT_MEMBERS))
+        )
+    if result["schema_version"] != RESULT_SCHEMA_VERSION:
+        raise FullControlExecutionError("FULL_CONTROL_RESULT_SCHEMA_VERSION_INVALID")
     if result.get("media_type") != RESULT_MEDIA_TYPE:
         raise FullControlExecutionError("FULL_CONTROL_RESULT_MEDIA_TYPE_INVALID")
     if result.get("profile_id") != FULL_PROFILE_ID:
@@ -524,8 +1158,14 @@ def validate_result(
         sorted(EXECUTION_BINDINGS)
     ):
         raise FullControlExecutionError("FULL_CONTROL_RESULT_BINDING_SET_INVALID")
+    for name, value in bindings.items():
+        if not isinstance(value, str):
+            raise FullControlExecutionError(f"FULL_CONTROL_BINDING_MALFORMED:{name}")
     control_id = bindings["CONTROL_ID"]
+    if not _CONTROL_RE.fullmatch(control_id):
+        raise FullControlExecutionError("FULL_CONTROL_BINDING_MALFORMED:CONTROL_ID")
     row = plan.row(control_id)
+    spec = row["executable_oracle"]["predicate_spec"]
     if bindings["CONTROL_PLAN_SHA256"] != plan.plan_sha256:
         raise FullControlExecutionError("FULL_CONTROL_RESULT_PLAN_BINDING_INVALID")
     if bindings["CANONICAL_INPUT_SET_DIGEST"] != plan.canonical_input_set_digest:
@@ -548,10 +1188,19 @@ def validate_result(
         "PRODUCER_MANIFEST_SHA256",
     ):
         _require_digest(name, bindings[name])
+    for name, expected in context.bindings().items():
+        if bindings[name] != expected:
+            raise FullControlExecutionError(
+                f"FULL_CONTROL_RESULT_RUN_CONTEXT_MISMATCH:{name}"
+            )
     if result.get("readiness_sha256") != readiness.readiness_sha256:
         raise FullControlExecutionError("FULL_CONTROL_RESULT_READINESS_BINDING_INVALID")
     if result.get("selector") != row["executable_oracle"]["selector"]:
         raise FullControlExecutionError("FULL_CONTROL_RESULT_SELECTOR_INVALID")
+    if result["owning_task"] != row["owning_task"]:
+        raise FullControlExecutionError("FULL_CONTROL_RESULT_OWNER_INVALID")
+    if result["disposition"] != row["disposition"]:
+        raise FullControlExecutionError("FULL_CONTROL_RESULT_DISPOSITION_INVALID")
     expected_uri = row["expected_evidence"]["uri_template"].replace(
         "{candidate_sha256}", bindings["CANDIDATE_BUILD_SHA256"]
     )
@@ -559,15 +1208,86 @@ def validate_result(
         raise FullControlExecutionError("FULL_CONTROL_RESULT_URI_INVALID")
     if result.get("derived_outcome") != "PASS":
         raise FullControlExecutionError("FULL_CONTROL_RESULT_OUTCOME_INVALID")
+    if result["derived_candidate_decision"] != PASS_DECISION:
+        raise FullControlExecutionError("FULL_CONTROL_RESULT_DECISION_INVALID")
+    _validate_result_sources(result, spec)
     mutation = result.get("canonical_mutation")
     if not isinstance(mutation, dict) or mutation.get(
         "observed_outcome_without_mutation"
     ) != "FAIL":
         raise FullControlExecutionError("FULL_CONTROL_RESULT_MUTATION_PROOF_MISSING")
-    if mutation.get("patch_sha256") != row["executable_oracle"]["predicate_spec"][
-        "mutation"
-    ]["patch_sha256"]:
+    if set(mutation) != _RESULT_MUTATION_MEMBERS:
+        raise FullControlExecutionError("FULL_CONTROL_RESULT_MUTATION_MEMBER_SET_INVALID")
+    declared = spec["mutation"]
+    if (
+        mutation["patch_sha256"] != declared["patch_sha256"]
+        or mutation["mutation_id"] != declared["mutation_id"]
+        or mutation["target_source"] != declared["target_source"]
+    ):
         raise FullControlExecutionError("FULL_CONTROL_RESULT_MUTATION_BINDING_INVALID")
+    code = mutation["stable_error_code"]
+    if code != spec["failure_semantics"]["stable_error_code"] and not (
+        isinstance(code, str) and _EVALUATOR_REFUSAL_RE.fullmatch(code)
+    ):
+        raise FullControlExecutionError("FULL_CONTROL_RESULT_MUTATION_OUTCOME_INVALID")
+
+
+def _validate_result_sources(
+    result: Mapping[str, Any], spec: Mapping[str, Any]
+) -> None:
+    """The result's sources are exactly the row's declared slots, in order."""
+    sources = result["sources"]
+    if not isinstance(sources, list) or not all(
+        isinstance(source, dict)
+        and set(source) == _RESULT_SOURCE_MEMBERS
+        and all(isinstance(value, str) for value in source.values())
+        for source in sources
+    ):
+        raise FullControlExecutionError("FULL_CONTROL_RESULT_SOURCES_INVALID")
+    declared = [
+        (source["slot"], source["artifact_type"], source["media_type"])
+        for source in spec["required_sources"]
+    ]
+    observed = [
+        (source["slot"], source["artifact_type"], source["media_type"])
+        for source in sources
+    ]
+    declared_slots = {slot for slot, _type, _media in declared}
+    observed_slots = [slot for slot, _type, _media in observed]
+    missing = sorted(declared_slots - set(observed_slots))
+    invented = sorted(set(observed_slots) - declared_slots)
+    if missing:
+        raise FullControlExecutionError(
+            "FULL_CONTROL_RESULT_SOURCE_SLOT_MISSING:" + ",".join(missing)
+        )
+    if invented:
+        raise FullControlExecutionError(
+            "FULL_CONTROL_RESULT_SOURCE_SLOT_INVENTED:" + ",".join(invented)
+        )
+    if observed != declared:
+        raise FullControlExecutionError("FULL_CONTROL_RESULT_SOURCE_DECLARATION_MISMATCH")
+    for source in sources:
+        _require_digest(f"SOURCE:{source['slot']}", source["sha256"])
+        path = source["capture_path"]
+        pure = PurePosixPath(path)
+        if (
+            not path
+            or "\n" in path
+            or "\r" in path
+            or pure.is_absolute()
+            or ".." in pure.parts
+        ):
+            raise FullControlExecutionError(
+                f"FULL_CONTROL_RESULT_SOURCE_PATH_INVALID:{source['slot']}"
+            )
+    if result["source_set_sha256"] != source_set_sha256(sources):
+        raise FullControlExecutionError("FULL_CONTROL_RESULT_SOURCE_SET_DIGEST_INVALID")
+    _mutation, target, base = _mutation_slots(spec)
+    digests = {source["slot"]: source["sha256"] for source in sources}
+    if target not in digests or base not in digests or digests[target] == digests[base]:
+        raise FullControlExecutionError(
+            f"FULL_CONTROL_RESULT_MUTATION_NOT_EXERCISED:{target}"
+        )
 
 
 def result_bytes(result: Mapping[str, Any]) -> bytes:
@@ -629,8 +1349,15 @@ def resolve_handoff(
     *,
     plan: FrozenFullControlPlan,
     readiness: FullReadinessRecord,
+    context: ExecutionContext,
 ) -> dict[str, Any]:
-    """Verify one record's digest BEFORE parsing its bytes, then validate it."""
+    """Verify one record's digest BEFORE parsing its bytes, then validate it.
+
+    The digest check only proves the bytes are the ones that were addressed.
+    The result is then held to the complete closed type and to the run
+    ``context`` the consumer expects, so a malformed or substituted result
+    that was re-addressed under its own digest is refused all the same.
+    """
     fields = _parse_one_record(block)
     raw = fields["result"].encode("utf-8")
     urn = fields["digest"]
@@ -650,9 +1377,12 @@ def resolve_handoff(
         fields["candidate"]
     ):
         raise FullControlExecutionError("FULL_CONTROL_HANDOFF_CANDIDATE_MALFORMED")
-    if result["bindings"]["CANDIDATE_BUILD_SHA256"] != fields["candidate"]:
+    bindings = result.get("bindings")
+    if not isinstance(bindings, dict) or bindings.get(
+        "CANDIDATE_BUILD_SHA256"
+    ) != fields["candidate"]:
         raise FullControlExecutionError("FULL_CONTROL_HANDOFF_CANDIDATE_MISMATCH")
-    validate_result(result, plan=plan, readiness=readiness)
+    validate_result(result, plan=plan, readiness=readiness, context=context)
     return result
 
 
@@ -661,6 +1391,7 @@ def resolve_handoff_block(
     *,
     plan: FrozenFullControlPlan,
     readiness: FullReadinessRecord,
+    context: ExecutionContext,
 ) -> list[dict[str, Any]]:
     """Resolve every record one task's carrier holds, append-only and bounded."""
     lines = text.split("\n")
@@ -685,7 +1416,8 @@ def resolve_handoff_block(
             f"FULL_CONTROL_HANDOFF_RECORD_LIMIT:{len(blocks)}"
         )
     resolved = [
-        resolve_handoff(block, plan=plan, readiness=readiness) for block in blocks
+        resolve_handoff(block, plan=plan, readiness=readiness, context=context)
+        for block in blocks
     ]
     selectors = [row["selector"] for row in resolved]
     if len(selectors) != len(set(selectors)):
@@ -695,6 +1427,7 @@ def resolve_handoff_block(
 
 __all__ = [
     "EXECUTION_BINDINGS",
+    "ExecutionContext",
     "FrozenFullControlPlan",
     "FullControlExecutionError",
     "FullReadinessRecord",
@@ -711,5 +1444,6 @@ __all__ = [
     "resolve_handoff_block",
     "result_bytes",
     "result_urn",
+    "source_set_sha256",
     "validate_result",
 ]

@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "properties": {
     "canonical_input_set_digest": {
-      "const": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229"
+      "const": "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262"
     },
     "execution_overlay": {
       "const": "SYNTHETIC_E2E_V1"
@@ -13,7 +13,7 @@
       "const": "onboarding-synthetic-v1"
     },
     "profile_sha256": {
-      "const": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0"
+      "const": "544d0e8848e30a2e307f51e970a16cc2a026793394d226d49929e833f3837e01"
     },
     "results": {
       "items": {
@@ -103,7 +103,7 @@
                 "type": "string"
               },
               "profile_sha256": {
-                "const": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0"
+                "const": "544d0e8848e30a2e307f51e970a16cc2a026793394d226d49929e833f3837e01"
               },
               "rejection_case_count": {
                 "type": "integer"
@@ -202,7 +202,7 @@
                 "type": "string"
               },
               "profile_sha256": {
-                "const": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0"
+                "const": "544d0e8848e30a2e307f51e970a16cc2a026793394d226d49929e833f3837e01"
               },
               "selector": {
                 "const": "contract/CTR-020/validated-control-plan-definitions"

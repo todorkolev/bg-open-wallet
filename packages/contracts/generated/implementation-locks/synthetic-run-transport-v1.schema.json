@@ -72,10 +72,10 @@
     "pin_state"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229",
+  "x-bgow-canonical-input-set-sha256": "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262",
   "x-bgow-maximum-bytes": 33554432,
   "x-bgow-owner-path": "infra/platform/local/locks/synthetic-run-transport-v1.lock.json",
-  "x-bgow-profile-sha256": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
+  "x-bgow-profile-sha256": "544d0e8848e30a2e307f51e970a16cc2a026793394d226d49929e833f3837e01",
   "x-bgow-semantic-rules": [
     "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
     "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
@@ -84,5 +84,5 @@
     "TRANSPORT_ROOT_EDGE_IMAGE_COREDNS_IMAGE_AND_PROVIDER_MODULE_ARE_EXACT_RESOLVED_INPUTS",
     "COREDNS_IMAGE_MANIFEST_DIGEST_IS_THE_EXACT_1_14_6_OFFICIAL_BINARY_OR_OCI_DIGEST_AND_IS_MANDATORY"
   ],
-  "x-bgow-source-base-commit": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
+  "x-bgow-source-base-commit": "e448f7a8d6435cc9f47d1c76b99217632a439a9e"
 }

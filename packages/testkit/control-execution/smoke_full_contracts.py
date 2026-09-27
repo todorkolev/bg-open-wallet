@@ -192,6 +192,12 @@ def smoke_vectors_and_regression(plan: kit.FrozenFullControlPlan) -> None:
 
 def smoke_execution_and_handoff(plan: kit.FrozenFullControlPlan) -> None:
     readiness = kit.FullReadinessRecord(REPO, plan)
+    context = kit.ExecutionContext(
+        run_id="AAAAAAAAAAAAAAAAAAAAAA",
+        candidate_build_sha256="b" * 64,
+        executor_manifest_sha256="c" * 64,
+        producer_manifest_sha256="d" * 64,
+    )
     control_id = sorted(
         row["control_id"]
         for row in plan.rows.values()
@@ -212,10 +218,10 @@ def smoke_execution_and_handoff(plan: kit.FrozenFullControlPlan) -> None:
         result = kit.execute_control(
             repo=REPO,
             control_id=control_id,
-            run_id="AAAAAAAAAAAAAAAAAAAAAA",
-            candidate_build_sha256="b" * 64,
-            executor_manifest_sha256="c" * 64,
-            producer_manifest_sha256="d" * 64,
+            run_id=context.run_id,
+            candidate_build_sha256=context.candidate_build_sha256,
+            executor_manifest_sha256=context.executor_manifest_sha256,
+            producer_manifest_sha256=context.producer_manifest_sha256,
             capture_root=root,
             slot_paths=slot_paths,
             plan=plan,
@@ -228,18 +234,31 @@ def smoke_execution_and_handoff(plan: kit.FrozenFullControlPlan) -> None:
     )
     record = kit.render_handoff(result)
     require(
-        kit.resolve_handoff(record, plan=plan, readiness=readiness) == result,
+        kit.resolve_handoff(
+            record, plan=plan, readiness=readiness, context=context
+        )
+        == result,
         "handoff record did not round-trip",
     )
     altered = record.replace('"PASS"', '"FAIL"', 1)
     require(altered != record, "the smoke could not alter the record")
-    try:
-        kit.resolve_handoff(altered, plan=plan, readiness=readiness)
-    except kit.FullControlExecutionError:
-        pass
-    else:
-        raise SmokeFailure("an altered handoff record resolved")
-    print(f"  executed {control_id}, 11 bindings, handoff round-trip and altered-byte refusal")
+    # A result with one declared source dropped, re-addressed under its own
+    # new digest, is malformed however well it is addressed.
+    readdressed = json.loads(kit.result_bytes(result))
+    readdressed["sources"].pop()
+    for candidate_record in (altered, kit.render_handoff(readdressed)):
+        try:
+            kit.resolve_handoff(
+                candidate_record, plan=plan, readiness=readiness, context=context
+            )
+        except kit.FullControlExecutionError:
+            pass
+        else:
+            raise SmokeFailure("an altered or re-addressed handoff record resolved")
+    print(
+        f"  executed {control_id}, 11 bindings, handoff round-trip, altered-byte "
+        "and re-addressed-malformed refusal"
+    )
 
 
 def main() -> int:

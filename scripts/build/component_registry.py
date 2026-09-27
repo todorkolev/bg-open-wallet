@@ -21,7 +21,7 @@ OVERLAY = "SYNTHETIC_E2E_V1"
 FULL_PROFILE_ID = "synthetic-full-v1"
 FULL_OVERLAY = "SYNTHETIC_FULL_V1"
 SCHEMA_PATH = "packages/contracts/generated/implementation-locks/component-manifest-v1.schema.json"
-SCHEMA_SHA256 = "13e18f6690f719d5c8723e6f434b59f64ab2c6c30d9bc8ffc190491ad6ce2841"
+SCHEMA_SHA256 = "af8b1f588850e97994b68aeac8d424e7bc02a32d119907eeaf0dc2b10af5369b"
 EXCLUDED_PREFIXES = (".git/", "automation/", "backlog/", "baseline/", "docs/", "upstream/")
 RECURSIVE_ROOTS = (
     "adapters/", "apps/", "build-logic/", "gradle/", "infra/", "integration/",

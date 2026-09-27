@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "properties": {
     "canonical_input_set_digest": {
-      "const": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229"
+      "const": "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262"
     },
     "compatibility_baseline": {
       "additionalProperties": false,
@@ -1976,7 +1976,7 @@
       "const": "onboarding-synthetic-v1"
     },
     "profile_sha256": {
-      "const": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0"
+      "const": "544d0e8848e30a2e307f51e970a16cc2a026793394d226d49929e833f3837e01"
     },
     "release_admission_state": {
       "const": "G1_CANDIDATE_PENDING_SIGNED_RELEASE_MANIFEST"
@@ -1985,7 +1985,7 @@
       "const": "1.0.0"
     },
     "source_base_commit": {
-      "const": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
+      "const": "e448f7a8d6435cc9f47d1c76b99217632a439a9e"
     }
   },
   "required": [

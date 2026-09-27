@@ -78,9 +78,9 @@
     "trusted_time_proof_jws_sha256"
   ],
   "type": "object",
-  "x-bgow-canonical-input-set-sha256": "0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229",
+  "x-bgow-canonical-input-set-sha256": "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262",
   "x-bgow-maximum-bytes": 262144,
-  "x-bgow-profile-sha256": "40aee8895be1e7a95e21fc54318845d65e8bb6a0a670cff2d1e757e6925d17d0",
+  "x-bgow-profile-sha256": "544d0e8848e30a2e307f51e970a16cc2a026793394d226d49929e833f3837e01",
   "x-bgow-semantic-rules": [
     "STRICT_EXACT_FIELDS_AND_RFC8785_JCS_WITH_NO_UNKNOWN_DUPLICATE_NULL_FLOAT_OR_PLACEHOLDER",
     "G1_MATERIALIZES_SCHEMA_AND_EXECUTED_NONDEPLOYABLE_FIXTURES_ONLY",
@@ -89,5 +89,5 @@
     "REQUEST_BINDS_ACCEPTED_QUALIFICATION_AND_TOOLCHAINS_LOCKS_ARTIFACT_AND_VERIFIED_TRUSTED_TIME",
     "DEPENDENCY_DAG_IS_ACYCLIC_REQUEST_TO_RESULT_TO_PLATFORM_DSSE_TO_NATIVE_EVIDENCE"
   ],
-  "x-bgow-source-base-commit": "3ef9bf8510ffca34a5c8013e5b84bd6e2506f096"
+  "x-bgow-source-base-commit": "e448f7a8d6435cc9f47d1c76b99217632a439a9e"
 }
