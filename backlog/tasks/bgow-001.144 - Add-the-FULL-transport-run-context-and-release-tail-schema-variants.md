@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: To Do
+status: In Progress
 assignee:
-  - '@bgow-144-rebind-opus55-a10-20260926'
+  - '@bgow-162-implementation-opus55-a1'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-27 22:24'
+updated_date: '2026-09-27 22:49'
 labels:
   - implementation
 milestone: m-0
@@ -231,33 +231,17 @@ The control-result carrier may be read from a Demo Pending predecessor only for 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 13
-Worker branch: codex/bgow-001-144-attempt-13
-Assigned plan commit P: e448f7a8d6435cc9f47d1c76b99217632a439a9e
-Verification commands: `git diff --check`; `automation/bin/swarm verify-candidate BGOW-001.144 --base A13 --candidate C13`; focused AC9/AC10 handoff and readiness tests with unmutated controls and can-fail mutations; the declared foundation, reproducibility, sealed Kotlin, and actual image/security producer checks. The main manager owns `make verify` after a fresh exact-C PASS.
+Attempt: 14
+Worker branch: codex/bgow-001-144-attempt-14
+Verification commands: `automation/bin/swarm verify-candidate BGOW-001.144 --base A14 --candidate C14`; `git diff --check`; focused AC9/AC10 handoff/readiness controls with unmutated passes and can-fail mutations; declared foundation, reproducibility, sealed Kotlin and image/security producer checks. Manager-owned `make verify` runs on exact C14 in the project devcontainer after independent PASS.
 
-Rework from attempt 9: C9=f97c625c9c793ae651d999ab6797154e0fc7e5b3 remains unintegrated. Independent verdict: REWORK, 2 BLOCKING and 1 NON-BLOCKING. Review report: `/home/user/bgow-scratch/evidence/BGOW-001.144/9/bgow_144_a9_review/REVIEW.md` (SHA-256 `dbf64583c2a71e20df7d3d32873971c86d951609b4a8b7cca047b779687809f9`); evidence directory `/home/user/bgow-scratch/evidence/BGOW-001.144/9/bgow_144_a9_review/`. Worker report: `/home/vscode/bgow-scratch/evidence/BGOW-001.144/9/bgow-144-rebind-opus55-a9-20260926/REPORT.md`.
+Exact-P review: P=47d0cb40cbe82610c85edb06c4dc4eaf99f9fc53 PASS, fresh gpt-6-sol max; `/home/user/.agent-workers/workers/bgow-144-plan-review-p47d0/final.md` (SHA-256 8ad1b18567bb66a97b04e7f33e2899401aae2d612a2f6a28c1e3f6eee3a57c68). Nonblocking N1 disposition: manager skill generic dependency wording says Done, while `automation/decisions.py` permits this ordinary engineering task with `.162` Demo Pending; exact dispatch preflight is green. No task blocker or scope change; wording cleanup is outside this product task.
 
-- R1 BLOCKING, AC9: handoff resolution must validate the complete typed result and exact declared source set. Reject missing/invented slots, unknown members, wrong schema version, changed manifest/derived decision even when content digests are recomputed.
-- R2 BLOCKING, AC9/AC10: validate FULL readiness contents and bindings before execution. Reject empty contract inventory, stale CTR-038 artifact digest, or wrong source base; none may produce PASS.
-- R3 NON-BLOCKING: the maximum-30-record round-trip test currently uses four owners. Align its body to the one-task owner in BGOW-001.127 and a literal count of 30.
+Recovery: C13=bcc9dcab8491ae2feda1e4e85a894f0b0bec6d1d is integrated and its exact prior-contract review PASS is `/home/user/bgow-scratch/evidence/BGOW-001.144/13/bgow_144_c13_review/REVIEW.md` (SHA-256 dd4d8da06ac63847d42831b541190b423d2d904b7be6c3df7218b89deb30fe08). The task changed after C13 in 12422c9b, 8a5cdbfe, 01b84bc1 and b0332755 (dependency, AC5 and staged-handoff/final-walkthrough contract). C13's PASS does not transfer. `.162` exact-C3 `make verify` now passes, but does not substitute for `.144` exact-C14 gates.
 
-Repeat-review areas to provide to the next reviewer: AC9/AC10 refusal-oracle enforcement; owner-specific hard cardinality and test discrimination for the 30-record round trip. Both repeat prior-review areas. Keep the reviewed Plan and scope80 unchanged; preserve all unrelated tests and the E2E control sources.
+Prior review areas to recheck for regressions: complete typed AC9 handoff/source-set refusal (C9 R1); AC9/AC10 readiness joins for artifact/schema/domain/disposition with digest-recomputed mutations (C11 R2); exact 30-record owner/cardinality round trip (R3). C13 review reported these closed with no findings.
 
-Repeated-finding cause assessment: prior proofs exercised stale-digest refusal and the generic record limit, but did not mutate a validly re-digested malformed handoff/readiness body through the actual resolution and file-reading paths. The validators therefore established integrity bindings without enforcing the required typed source set and readiness evidence relationships. In attempt 10, establish a passing control first, then mutate one semantic property at a time and recompute all relevant content digests so the intended refusal is reached. The 30-record test must carry exactly BGOW-001.127's records and retain a literal expected count of 30.
-
-Recovery plan review at 92cdc89575165c65750677d6eb89f4f68cad2d6b returned PASS; non-blocking finding backlog/README.md:5 incorrectly says the populated ledger is empty. Disposition: outside BGOW-001.144 scope; defer to an explicit maintenance follow-up after the campaign, with no dispatch impact.
-
-Review of attempt 11: C11=c63cf4bd20bc07084a5a49cf933b3ec2e7f4ebd5 remains unintegrated. Independent verdict: REWORK, 1 BLOCKING, 0 NON-BLOCKING. Report: /home/user/bgow-scratch/evidence/BGOW-001.144/11/bgow_144_c11_review/REVIEW.md (SHA-256 1bed8ae66bfdbba4a821a0d2dedccd21e276cf5dc38521c29fc24566bd4afd43).
-
-- R2 BLOCKING, AC9/AC10, repeat: after a passing control, four digest-recomputed readiness mutations passed through raw and default-file paths: substitute CTR-036 artifact or admission-schema references for CTR-038; alter CTR-038 domain-fixture digest; mark disabled CTR-041 READY/active. `_validate_readiness` checks references individually but omits joins to independent admission vectors, domain-fixture evidence and disabled-control disposition. The prior empty-inventory, stale-artifact-digest and wrong-source-base cases now refuse.
-- Repeat-area disposition: R2 repeats the previous AC9/AC10 readiness-binding area; previous R1 complete handoff/source-set cases are addressed; R3 is addressed with BGOW-001.127's exact 30 controls and literal cardinality.
-
-Bounded repeated-finding triage after exact C11 review: (1) Proportionate: yes; AC9/AC10 require coherent evidence-bound readiness and fail-closed execution, while the synthetic profile makes no production claim. (2) Ownership overlap: no; `.144` owns the declared `packages/testkit/control-execution` consumer/validator; `.137` owns later final-readiness generation, which does not own runtime binding enforcement. (3) Canonical-document cause: no; AC9/AC10 and `docs/delivery/onboarding-implementation-plan.md` require profile/digest-bound readiness and say candidate READY is not accepted automatically; no contradictory requirement was found. (4) Achievable: yes; the canonical admission vectors, contract rows, referenced artifacts and existing domain evidence provide independent expected bindings, and exact-C controls reproduced four false-positive mutations. (5) Conclusion: genuine implementation defect in the already reviewed scope. Preserve P, Plan, AC/DoD and all 80 scope entries; join artifact/schema/domain/disposition fields to their existing evidence authorities, with passing controls and recomputed-digest refusals through raw and default-file execution.
-
-Checkpoint sequencing: this Rework checkpoint records Attempt 12; `validate_active_checkpoint` requires the next active checkpoint A13 to record Attempt 13 from this durable parent. No candidate is based on an Attempt-12 checkpoint.
-
-Manager gate blocker 2026-09-27: C13 is integrated and independent review PASS, but devcontainer make verify exits at :attest-e2e:attestTest because the unchanged test TLS certificate expires 2026-09-24 while JVM validation uses actual 2026-09-27. This path is outside this task's 80-entry scope. Follow-up BGOW-001.162 fixes the isolated fixture; no .144 scope or plan changes.
+Inspect the already integrated code at A14 and implement only the smallest meaningful remaining delta within declared scope; do not replay C13. C14 must be one nonempty commit directly on A14. If no legitimate in-scope delta meets the current contract, report the exact mismatch/blocker; do not invent scope or make an empty commit.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
