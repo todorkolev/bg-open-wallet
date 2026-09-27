@@ -1,6 +1,6 @@
 project_name: "BG Open Wallet"
 default_status: "To Do"
-statuses: ["To Do", "In Progress", "Rework", "Blocked", "Done"]
+statuses: ["To Do", "In Progress", "Rework", "Blocked", "Demo Pending", "Done"]
 labels: ["campaign", "controlled-change", "foundation", "feature", "implementation", "integration", "security"]
 date_format: yyyy-mm-dd
 max_column_width: 30

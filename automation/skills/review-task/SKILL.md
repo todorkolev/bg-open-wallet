@@ -21,6 +21,14 @@ description: Independently review one exact BGOW candidate against its committed
 4. Re-run applicable commands in a clean context. Inspect acceptance criteria,
    affected consumers, negative/failure/security paths, compatibility, secrets
    and evidence.
+   Do not require an intermediate human demo. Assess engineering acceptance on
+   the exact candidate. Verify that each deferred AC explicitly assigns a demo
+   or observation to a human/reviewer, or requires a human-facing demonstration;
+   engineering ACs that only mention deferred IDs or the final walkthrough stay
+   checked. When reviewing a final Demo Pending→Done history, verify the exact
+   same candidate, preserved staged summary, task-only checkpoint and one
+   human-result/evidence-locator row for every deferred AC; Demo Pending itself
+   remains unfinished and cannot satisfy INDEX, FINAL or campaign completion.
 5. Verify each guard by performing the escape it claims to block. Confirm every
    negative case fails for its stated reason rather than merely failing, and
    that each test's name and comment match what its body exercises.

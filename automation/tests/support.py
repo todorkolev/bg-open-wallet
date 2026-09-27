@@ -6,7 +6,7 @@ from pathlib import Path
 
 CONFIG = '''project_name: "Test"
 default_status: "To Do"
-statuses: ["To Do", "In Progress", "Rework", "Blocked", "Done"]
+statuses: ["To Do", "In Progress", "Rework", "Blocked", "Demo Pending", "Done"]
 labels: ["campaign", "controlled-change", "foundation", "feature", "implementation", "integration", "security"]
 remote_operations: false
 auto_commit: false

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,6 +28,42 @@ from support import (  # noqa: E402
 )
 from validate import validate_active_history, validate_done_history  # noqa: E402
 from verify_candidate import verify  # noqa: E402
+
+
+def iam_deferral_line(
+    kind: str,
+    candidate: str,
+    category: str = "test evidence",
+    *,
+    condition_id: str = "IAM-1-test-condition",
+    recorded_candidate: str | None = None,
+) -> str:
+    result = {"staging": "STAGED", "settlement": "SETTLED"}[kind]
+    record = {
+        "schema": "bgow.iam-deferral-settlement.v1",
+        "owner_task": "BGOW-001.01",
+        "reviewed_candidate": recorded_candidate or candidate,
+        "artefact_needed": category,
+        "conditions": [
+            {
+                "artefact_needed": category,
+                "condition": condition_id,
+                "owner": "BGOW-001.01",
+                "disposition": "OPEN",
+            }
+        ],
+        "evidence": [
+            {
+                "kind": "IN_TREE_TEST",
+                "selector": "automation/tests/test_candidate.py::final_demo",
+                "digest": "a" * 64,
+            }
+        ],
+        "result": result,
+    }
+    payload = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return f"IAM deferral {kind}: urn:sha256:{digest} {payload}"
 
 
 class CandidateVerificationTests(unittest.TestCase):
@@ -957,6 +995,245 @@ class CandidateVerificationTests(unittest.TestCase):
         done_head = commit_all(self.repo, "chore: record reviewed task completion")
         ledger = load_backlog(self.repo, ref=done_head)
         self.assertEqual(validate_done_history(self.repo, ledger, done_head), [])
+
+    def _demo_pending_checkpoint(
+        self, *, with_staged_iam_deferral: bool = False
+    ) -> tuple[Path, str, str, str]:
+        git(self.repo, "reset", "--hard", self.plan_base)
+        task_path = write_task(
+            self.repo,
+            "BGOW-001.01",
+            plan="Implement and test.",
+            modified_files=("packages/example",),
+        )
+        planned = task_path.read_text(encoding="utf-8").replace(
+            "- [ ] #1 Observable result",
+            "- [ ] #1 A human demonstrates the result in the demo environment.",
+        )
+        task_path.write_text(planned, encoding="utf-8")
+        commit_all(self.repo, "chore: plan final-demo acceptance")
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            notes=active_notes(),
+            plan="Implement and test.",
+            modified_files=("packages/example",),
+        )
+        active_text = task_path.read_text(encoding="utf-8").replace(
+            "- [ ] #1 Observable result",
+            "- [ ] #1 A human demonstrates the result in the demo environment.",
+        )
+        task_path.write_text(active_text, encoding="utf-8")
+        base = commit_all(self.repo, "chore: activate final-demo task")
+        self.active_base = base
+
+        candidate = self.candidate("packages/example/final-demo.txt")
+        verify(self.repo, "BGOW-001.01", base, candidate)
+        git(self.repo, "merge", "--ff-only", candidate)
+        pending_summary = done_summary(candidate, assigned_base=base) + "\nDeferred human-demo ACs: #1"
+        if with_staged_iam_deferral:
+            pending_summary += "\n" + iam_deferral_line("staging", candidate)
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Demo Pending",
+            checked=True,
+            notes=active_notes(),
+            plan="Implement and test.",
+            modified_files=("packages/example",),
+            summary=pending_summary,
+        )
+        pending_text = task_path.read_text(encoding="utf-8").replace(
+            "- [x] #1 Observable result",
+            "- [ ] #1 A human demonstrates the result in the demo environment.",
+        )
+        task_path.write_text(pending_text, encoding="utf-8")
+        pending = commit_all(self.repo, "chore: record demo-pending checkpoint")
+        self.assertEqual(load_backlog(self.repo, ref=pending).tasks["BGOW-001.01"].status, "Demo Pending")
+        return task_path, candidate, pending, pending_summary
+
+    def test_demo_pending_and_final_demo_replay_against_the_same_candidate(self) -> None:
+        task_path, _candidate, _pending, pending_summary = self._demo_pending_checkpoint()
+        downstream_path = self.repo / "services/example/unrelated-downstream-work.txt"
+        downstream_path.write_text("downstream engineering continues\n", encoding="utf-8")
+        commit_all(self.repo, "feat: continue unrelated downstream engineering")
+
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Done",
+            checked=True,
+            notes=active_notes(),
+            plan="Implement and test.",
+            modified_files=("packages/example",),
+            summary=pending_summary + "\nDemo evidence: #1 PASS final-walkthrough-record.json",
+        )
+        done_text = task_path.read_text(encoding="utf-8").replace(
+            "- [x] #1 Observable result",
+            "- [x] #1 A human demonstrates the result in the demo environment.",
+        )
+        task_path.write_text(done_text, encoding="utf-8")
+        done = commit_all(self.repo, "chore: close final-demo acceptance")
+        ledger = load_backlog(self.repo, ref=done)
+        self.assertEqual(validate_done_history(self.repo, ledger, done), [])
+
+    def test_final_demo_closure_preserves_and_settles_staged_iam_deferrals(self) -> None:
+        task_path, candidate, _pending, pending_summary = self._demo_pending_checkpoint(
+            with_staged_iam_deferral=True
+        )
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Done",
+            checked=True,
+            notes=active_notes(),
+            plan="Implement and test.",
+            modified_files=("packages/example",),
+            summary=(
+                pending_summary
+                + "\nDemo evidence: #1 PASS final-walkthrough-record.json\n"
+                + iam_deferral_line("settlement", candidate)
+            ),
+        )
+        done_text = task_path.read_text(encoding="utf-8").replace(
+            "- [x] #1 Observable result",
+            "- [x] #1 A human demonstrates the result in the demo environment.",
+        )
+        task_path.write_text(done_text, encoding="utf-8")
+        done = commit_all(self.repo, "chore: close demo and settle staged IAM evidence")
+        ledger = load_backlog(self.repo, ref=done)
+        self.assertEqual(validate_done_history(self.repo, ledger, done), [])
+
+    def test_final_demo_closure_rejects_missing_or_mismatched_iam_settlement(self) -> None:
+        task_path, candidate, pending, pending_summary = self._demo_pending_checkpoint(
+            with_staged_iam_deferral=True
+        )
+
+        def close_with(settlement: str | None) -> list[str]:
+            git(self.repo, "reset", "--hard", pending)
+            summary = pending_summary + "\nDemo evidence: #1 PASS final-walkthrough-record.json"
+            if settlement is not None:
+                summary += "\n" + settlement
+            write_task(
+                self.repo,
+                "BGOW-001.01",
+                status="Done",
+                checked=True,
+                notes=active_notes(),
+                plan="Implement and test.",
+                modified_files=("packages/example",),
+                summary=summary,
+            )
+            done_text = task_path.read_text(encoding="utf-8").replace(
+                "- [x] #1 Observable result",
+                "- [x] #1 A human demonstrates the result in the demo environment.",
+            )
+            task_path.write_text(done_text, encoding="utf-8")
+            done = commit_all(self.repo, "chore: close demo with IAM settlement")
+            return validate_done_history(self.repo, load_backlog(self.repo, ref=done), done)
+
+        missing_errors = close_with(None)
+        self.assertTrue(
+            any("must settle every staged IAM deferral" in error for error in missing_errors)
+        )
+
+        changed_record_errors = close_with(
+            iam_deferral_line(
+                "settlement", candidate, condition_id="IAM-1-changed-condition"
+            )
+        )
+        self.assertTrue(
+            any("must preserve each staged IAM deferral" in error for error in changed_record_errors)
+        )
+
+        wrong_candidate_errors = close_with(
+            iam_deferral_line("settlement", candidate, recorded_candidate="f" * 40)
+        )
+        self.assertTrue(
+            any("invalid settlement IAM deferral carrier" in error for error in wrong_candidate_errors)
+        )
+
+    def test_incomplete_final_demo_closure_is_rejected_after_demo_pending(self) -> None:
+        task_path, _candidate, _pending, pending_summary = self._demo_pending_checkpoint()
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Done",
+            checked=True,
+            notes=active_notes(),
+            plan="Implement and test.",
+            modified_files=("packages/example",),
+            summary=pending_summary,
+        )
+        incomplete_text = task_path.read_text(encoding="utf-8").replace(
+            "- [x] #1 Observable result",
+            "- [x] #1 A human demonstrates the result in the demo environment.",
+        )
+        task_path.write_text(incomplete_text, encoding="utf-8")
+        incomplete = commit_all(self.repo, "chore: attempt final-demo closure without evidence")
+        with self.assertRaisesRegex(
+            BacklogError, "Done demo evidence must exactly cover its deferred ACs"
+        ):
+            load_backlog(self.repo, ref=incomplete)
+
+    def test_direct_done_cannot_skip_pending_human_demo_checkpoint(self) -> None:
+        git(self.repo, "reset", "--hard", self.plan_base)
+        task_path = write_task(
+            self.repo,
+            "BGOW-001.01",
+            plan="Implement and test.",
+            modified_files=("packages/example",),
+        )
+        task_path.write_text(
+            task_path.read_text(encoding="utf-8").replace(
+                "- [ ] #1 Observable result",
+                "- [ ] #1 A human demonstrates the result in the demo environment.",
+            ),
+            encoding="utf-8",
+        )
+        commit_all(self.repo, "chore: plan final-demo acceptance")
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="In Progress",
+            notes=active_notes(),
+            plan="Implement and test.",
+            modified_files=("packages/example",),
+        )
+        task_path.write_text(
+            task_path.read_text(encoding="utf-8").replace(
+                "- [ ] #1 Observable result",
+                "- [ ] #1 A human demonstrates the result in the demo environment.",
+            ),
+            encoding="utf-8",
+        )
+        base = commit_all(self.repo, "chore: activate final-demo task")
+        self.active_base = base
+        candidate = self.candidate("packages/example/final-demo.txt")
+        verify(self.repo, "BGOW-001.01", base, candidate)
+        git(self.repo, "merge", "--ff-only", candidate)
+        write_task(
+            self.repo,
+            "BGOW-001.01",
+            status="Done",
+            checked=True,
+            notes=active_notes(),
+            plan="Implement and test.",
+            modified_files=("packages/example",),
+            summary=done_summary(candidate, assigned_base=base),
+        )
+        task_path.write_text(
+            task_path.read_text(encoding="utf-8").replace(
+                "- [x] #1 Observable result",
+                "- [x] #1 A human demonstrates the result in the demo environment.",
+            ),
+            encoding="utf-8",
+        )
+        done = commit_all(self.repo, "chore: forge direct final-demo completion")
+        ledger = load_backlog(self.repo, ref=done)
+        errors = validate_done_history(self.repo, ledger, done)
+        self.assertTrue(any("pending human-demo ACs require a Demo Pending checkpoint" in error for error in errors))
 
     def test_done_checkpoint_rejects_unreviewed_side_change(self) -> None:
         candidate = self.candidate("packages/example/new.txt")

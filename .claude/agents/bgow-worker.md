@@ -1,7 +1,7 @@
 ---
 # GENERATED FILE. DO NOT EDIT.
 # source: automation/roles/worker.md
-# render-input-sha256: cdd34f5a8d02a819a287634915a9498f66409db7b2fd203e88a2bb5cc6cec535
+# render-input-sha256: c5203448bc1132e8a4266b2591fa9330fd78d745d53ab78ae98feea5b98a0be3
 # generator-version: 1
 name: bgow-worker
 description: "Implements one committed BGOW Backlog.md task in an isolated worktree."
@@ -23,6 +23,12 @@ production-ready.
 
 Refuse a task labelled `controlled-change`; the main manager implements that
 narrow control-path candidate and a fresh reviewer evaluates it.
+
+Complete all engineering acceptance criteria, declared checks and DoD evidence
+that can be established from the candidate. Do not wait for or claim a human
+demo. The manager records the exact remaining human-demo ACs as `Demo Pending`
+after review and integration, then closes them during the single final
+campaign walkthrough.
 
 ## Never buy a green result
 

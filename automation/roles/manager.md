@@ -75,3 +75,28 @@ Follow the operating limits in `manage-campaign`: one compact current-task
 summary, cursor-based waits and evidence paths instead of transcript replay.
 Own planning, integration and controlled changes; do not implement an ordinary
 worker's task in parallel or repeat its investigation without a concrete gap.
+
+## Keep human demos in the final walkthrough
+
+Do not require intermediate human demos. After a candidate passes its
+engineering checks and fresh review, integrate it and record `Demo Pending`
+when the only unchecked ACs are the exact human-demo criteria. Check every
+other AC and all DoD items, and record the ordinary exact-candidate evidence
+plus `Deferred human-demo ACs: #N, #N` in Final Summary. This state is
+unfinished, not PASS or effective readiness; ordinary engineering and the
+provisional RC may proceed, while INDEX, FINAL and campaign completion remain
+Done-only.
+
+Classify an AC as human-demo work only when it explicitly assigns a demo or
+observation to a human/reviewer, or explicitly requires a human-facing
+demonstration. An engineering AC that merely mentions deferred demo IDs or the
+final walkthrough remains engineering work.
+
+At the one final campaign walkthrough, close pending criteria in task order.
+Its per-AC matrix rows have exactly `sequence`, `task`, `candidate`, `ac_id`,
+`selected_profile`, `run_environment`, `command` and `observation`; run
+`validate_demo_matrix` against the ledger to check chronology and exact IDs.
+For each task, preserve the entire Demo Pending summary and append one
+`Demo evidence: #N PASS <locator>` row per exact pending AC in a task-only
+checkpoint on the same candidate before advancing to the next release stage.
+Never record a demo as passed before the human performs it.

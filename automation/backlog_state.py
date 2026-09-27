@@ -9,6 +9,8 @@ human-oriented CLI output or import Backlog.md internals.
 from __future__ import annotations
 
 import contextvars
+import hashlib
+import json
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -25,6 +27,45 @@ TASK_ID_RE = re.compile(r"^BGOW-[0-9]{3,}(?:\.[0-9]{2,})*$")
 MILESTONE_ID_RE = re.compile(r"^m-[0-9]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 CHECKBOX_RE = re.compile(r"^- \[([ xX])\](?:\s+#\d+)?\s+(.+?)\s*$", re.MULTILINE)
+NUMBERED_AC_RE = re.compile(r"^- \[([ xX])\]\s+#([1-9][0-9]*)\s+(.+?)\s*$", re.MULTILINE)
+DEFERRED_DEMO_AC_RE = re.compile(
+    r"^Deferred human-demo ACs:\s*((?:#[1-9][0-9]*(?:, #[1-9][0-9]*)*))\s*$",
+    re.MULTILINE,
+)
+DEMO_EVIDENCE_RE = re.compile(
+    r"^Demo evidence:\s+#([1-9][0-9]*) PASS (\S+)\s*$", re.MULTILINE
+)
+DEFERRED_DEMO_LABEL_RE = re.compile(r"^Deferred human-demo ACs:", re.MULTILINE)
+DEMO_EVIDENCE_LABEL_RE = re.compile(r"^Demo evidence:", re.MULTILINE)
+IAM_DEFERRAL_ROW_RE = re.compile(
+    r"^IAM deferral (?P<kind>staging|settlement): urn:sha256:"
+    r"(?P<digest>[0-9a-f]{64}) (?P<payload>\{.*\})$"
+)
+IAM_DEFERRAL_MEMBERS = frozenset(
+    {
+        "schema",
+        "owner_task",
+        "reviewed_candidate",
+        "artefact_needed",
+        "conditions",
+        "evidence",
+        "result",
+    }
+)
+IAM_DEFERRAL_SCHEMA = "bgow.iam-deferral-settlement.v1"
+HUMAN_DEMO_ACTION_RE = re.compile(
+    r"\b(?:(?:a|an|one|the|each)\s+human"
+    r"(?:\s+and\s+(?:(?:a|an|the)\s+)?(?:independent\s+)?reviewer)?\s+"
+    r"(?:executes?|performs?|demonstrates?|confirms?|observes?|runs?|completes?|"
+    r"brings?|obtains?|presents?|browses?|follows?|installs?|activates?|reads?|"
+    r"repeats?|verifies?|checks?|uses?|records?|exercises?|inspects?)"
+    r"|(?:executed|performed|demonstrated|confirmed|observed|run|completed|followed)\s+"
+    r"by\s+(?:a|an|one|the)\s+human|human[- ]facing\s+demonstration)\b",
+    re.IGNORECASE,
+)
+HUMAN_DEMO_CONTEXT_RE = re.compile(
+    r"\b(?:demo|demonstrat\w*|walkthrough|human[- ]visible)\b", re.IGNORECASE
+)
 SECTION_BOUNDARY_RE = re.compile(
     r"^<!-- SECTION:[A-Z0-9_-]+:(?:BEGIN|END) -->\s*$",
     re.MULTILINE,
@@ -95,7 +136,8 @@ CONTROLLED_CHANGE_ALLOWED_SCOPES = (
     "docs/threat-models",
     "docs/data-inventories",
 )
-EXPECTED_STATUSES = ("To Do", "In Progress", "Rework", "Blocked", "Done")
+EXPECTED_STATUSES = ("To Do", "In Progress", "Rework", "Blocked", "Demo Pending", "Done")
+LEGACY_STATUSES = ("To Do", "In Progress", "Rework", "Blocked", "Done")
 EXPECTED_DEFINITION_OF_DONE = (
     "Declared verification commands pass",
     "Independent review passes for the exact candidate commit",
@@ -374,6 +416,12 @@ class Task:
     def is_controlled_change(self) -> bool:
         return "controlled-change" in self.labels
 
+    @property
+    def requires_done_dependencies(self) -> bool:
+        return bool(EVIDENCE_GATE_RE.findall(self.section("Description"))) or (
+            "FINAL" in RELEASE_GATE_RE.findall(self.section("Description"))
+        )
+
     def section(self, name: str) -> str:
         visible = _mask_fenced_code(self.sections.get(name.casefold(), ""))
         return SECTION_BOUNDARY_RE.sub("", visible).strip()
@@ -409,7 +457,14 @@ def validate_task_contract_transition(
 
     if before.id != after.id or before.path != after.path:
         raise BacklogError("task state transition changes task identity or path")
-    if phase not in {"active", "done", "campaign_done"}:
+    if phase not in {
+        "active",
+        "demo_pending",
+        "done",
+        "done_legacy",
+        "demo_done",
+        "campaign_done",
+    }:
         raise ValueError(f"unsupported task transition phase: {phase}")
 
     immutable_keys = sorted(
@@ -475,14 +530,99 @@ def validate_task_contract_transition(
                 f"{before.path}: reviewed planning state lacks Implementation Plan"
             )
         mutable_sections = {"implementation notes"}
+    elif phase == "demo_pending":
+        if before.status not in {"In Progress", "Rework"} or after.status != "Demo Pending":
+            raise BacklogError(
+                f"{after.path}: Demo Pending checkpoint must transition an active task"
+            )
+        mutable_sections = {"final summary"}
+    elif phase == "demo_done":
+        if before.status != "Demo Pending" or after.status != "Done":
+            raise BacklogError(
+                f"{after.path}: final-demo checkpoint must transition Demo Pending to Done"
+            )
+        mutable_sections = {"final summary"}
+        previous_summary = SECTION_BOUNDARY_RE.sub(
+            "", before.sections.get("final summary", "")
+        ).strip()
+        final_summary = SECTION_BOUNDARY_RE.sub(
+            "", after.sections.get("final summary", "")
+        ).strip()
+        if not final_summary.startswith(previous_summary):
+            raise BacklogError(
+                f"{after.path}: final-demo evidence must preserve the Demo Pending summary"
+            )
+        additions = final_summary[len(previous_summary):]
+        if not additions.startswith("\n"):
+            raise BacklogError(
+                f"{after.path}: final-demo evidence must be appended to the prior summary"
+            )
+        deferred_ids = _deferred_demo_ids(before, previous_summary, required=True)
+        demo_rows = _demo_evidence_rows(after, final_summary, required=True)
+        if [identifier for identifier, _locator in demo_rows] != deferred_ids:
+            raise BacklogError(
+                f"{after.path}: final-demo evidence must cover each pending AC exactly once"
+            )
+        addition_lines = additions.strip().splitlines()
+        expected_demo_lines = [
+            f"Demo evidence: #{identifier} PASS {locator}"
+            for identifier, locator in demo_rows
+        ]
+        if [line for line in addition_lines if line.startswith("Demo evidence:")] != expected_demo_lines:
+            raise BacklogError(
+                f"{after.path}: final-demo checkpoint may append only its exact evidence rows"
+            )
+        evidence = {
+            name: _one_field(previous_summary, pattern, before.path, name, before.id)
+            for name, pattern in EVIDENCE_PATTERNS.items()
+        }
+        if evidence["candidate"] != evidence["reviewed_candidate"]:
+            raise BacklogError(f"{after.path}: reviewer did not bind the candidate commit")
+        staged = _iam_deferral_rows(
+            before,
+            previous_summary.splitlines(),
+            kind="staging",
+            candidate=evidence["reviewed_candidate"],
+        )
+        settled = _iam_deferral_rows(
+            after,
+            addition_lines,
+            kind="settlement",
+            candidate=evidence["reviewed_candidate"],
+        )
+        if staged.keys() != settled.keys():
+            raise BacklogError(
+                f"{after.path}: final-demo checkpoint must settle every staged IAM deferral exactly once"
+            )
+        for category, staged_record in staged.items():
+            expected_settlement = {**staged_record, "result": "SETTLED"}
+            if settled[category] != expected_settlement:
+                raise BacklogError(
+                    f"{after.path}: final-demo checkpoint must preserve each staged IAM deferral"
+                )
+        if len(addition_lines) != len(expected_demo_lines) + len(settled):
+            raise BacklogError(
+                f"{after.path}: final-demo checkpoint may append only exact evidence and settlement rows"
+            )
     else:
         if before.status == "Done" or after.status != "Done":
             raise BacklogError(
                 f"{after.path}: {phase} checkpoint must transition status to Done"
             )
-        if phase == "done" and before.status not in {"In Progress", "Rework"}:
+        if phase in {"done", "done_legacy"} and before.status not in {"In Progress", "Rework"}:
             raise BacklogError(
                 f"{after.path}: Done checkpoint predecessor must be active"
+            )
+        if phase == "done" and (
+            DEFERRED_DEMO_LABEL_RE.search(after.section("Final Summary"))
+            or DEMO_EVIDENCE_LABEL_RE.search(after.section("Final Summary"))
+        ):
+            raise BacklogError(
+                f"{after.path}: a direct Done checkpoint cannot claim deferred demo evidence"
+            )
+        if phase == "done" and _unchecked_human_demo_ids(before):
+            raise BacklogError(
+                f"{after.path}: pending human-demo ACs require a Demo Pending checkpoint before Done"
             )
         mutable_sections = {"final summary"}
 
@@ -734,6 +874,121 @@ def _one_field(
     return match.group(1)
 
 
+def _deferred_demo_ids(task: Task, summary: str, *, required: bool = False) -> list[int]:
+    labels = DEFERRED_DEMO_LABEL_RE.findall(summary)
+    matches = DEFERRED_DEMO_AC_RE.findall(summary)
+    if len(labels) != len(matches) or len(matches) > 1 or (required and len(matches) != 1):
+        raise BacklogError(f"{task.path}: invalid or duplicate Deferred human-demo ACs field")
+    if not matches:
+        return []
+    identifiers = [int(value) for value in re.findall(r"#([1-9][0-9]*)", matches[0])]
+    if identifiers != sorted(set(identifiers)):
+        raise BacklogError(f"{task.path}: deferred human-demo AC identifiers must be unique and ordered")
+    criteria = NUMBERED_AC_RE.findall(task.section("Acceptance Criteria"))
+    by_id = {int(identifier) for _mark, identifier, _text in criteria}
+    if len(by_id) != len(criteria):
+        raise BacklogError(f"{task.path}: numbered acceptance criteria must have unique identifiers")
+    human_demo_ids = _human_demo_ids(task)
+    unknown = sorted(set(identifiers) - by_id)
+    non_demo = sorted(set(identifiers) - human_demo_ids)
+    if unknown or non_demo:
+        raise BacklogError(
+            f"{task.path}: deferred identifiers must name human-demo acceptance criteria"
+        )
+    return identifiers
+
+
+def _human_demo_ids(task: Task) -> set[int]:
+    return {
+        int(identifier)
+        for _mark, identifier, text in NUMBERED_AC_RE.findall(
+            task.section("Acceptance Criteria")
+        )
+        if HUMAN_DEMO_ACTION_RE.search(text)
+        and HUMAN_DEMO_CONTEXT_RE.search(text)
+    }
+
+
+def _unchecked_human_demo_ids(task: Task) -> list[int]:
+    human_demo_ids = _human_demo_ids(task)
+    return sorted(
+        int(identifier)
+        for mark, identifier, _text in NUMBERED_AC_RE.findall(
+            task.section("Acceptance Criteria")
+        )
+        if mark.casefold() != "x" and int(identifier) in human_demo_ids
+    )
+
+
+def _demo_evidence_rows(
+    task: Task, summary: str, *, required: bool = False
+) -> list[tuple[int, str]]:
+    labels = DEMO_EVIDENCE_LABEL_RE.findall(summary)
+    rows = [(int(identifier), locator) for identifier, locator in DEMO_EVIDENCE_RE.findall(summary)]
+    if len(labels) != len(rows) or len(rows) != len(set(identifier for identifier, _ in rows)):
+        raise BacklogError(f"{task.path}: invalid or duplicate Demo evidence rows")
+    if required and not rows:
+        raise BacklogError(f"{task.path}: final-demo checkpoint lacks Demo evidence")
+    return rows
+
+
+def _iam_deferral_rows(
+    task: Task,
+    lines: Iterable[str],
+    *,
+    kind: str,
+    candidate: str,
+) -> dict[str, dict[str, Any]]:
+    rows: dict[str, dict[str, Any]] = {}
+    expected_result = {"staging": "STAGED", "settlement": "SETTLED"}[kind]
+    for line in lines:
+        if not line.startswith("IAM deferral "):
+            continue
+        match = IAM_DEFERRAL_ROW_RE.fullmatch(line)
+        if match is None or match.group("kind") != kind:
+            raise BacklogError(f"{task.path}: invalid {kind} IAM deferral carrier")
+        payload = match.group("payload")
+        try:
+            record = json.loads(payload)
+            canonical = json.dumps(
+                record,
+                ensure_ascii=False,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        except (TypeError, ValueError):
+            raise BacklogError(f"{task.path}: invalid {kind} IAM deferral carrier") from None
+        if (
+            not isinstance(record, dict)
+            or canonical != payload
+            or hashlib.sha256(payload.encode("utf-8")).hexdigest() != match.group("digest")
+            or set(record) != IAM_DEFERRAL_MEMBERS
+            or record.get("schema") != IAM_DEFERRAL_SCHEMA
+            or record.get("owner_task") != task.id
+            or record.get("reviewed_candidate") != candidate
+            or record.get("result") != expected_result
+            or not isinstance(record.get("artefact_needed"), str)
+            or not record["artefact_needed"].strip()
+            or not isinstance(record.get("conditions"), list)
+            or not record["conditions"]
+            or not isinstance(record.get("evidence"), list)
+            or not record["evidence"]
+        ):
+            raise BacklogError(f"{task.path}: invalid {kind} IAM deferral carrier")
+        category = record["artefact_needed"]
+        if category in rows:
+            raise BacklogError(f"{task.path}: duplicate {kind} IAM deferral category")
+        rows[category] = record
+    return rows
+
+
+def allows_demo_pending_dependencies(task: Task) -> bool:
+    """Only non-final tasks may advance while predecessor demos are pending."""
+
+    return not task.requires_done_dependencies
+
+
 def _safe_branch(value: str) -> bool:
     if (
         len(value) > 128
@@ -825,6 +1080,41 @@ def _validate_task(task: Task, statuses: set[str]) -> None:
         }
         if not _safe_branch(active["worker_branch"]):
             raise BacklogError(f"{task.path}: worker_branch is not a safe Git branch name")
+    if metadata["status"] == "Demo Pending":
+        if task.is_campaign:
+            raise BacklogError(f"{task.path}: campaign task cannot be Demo Pending")
+        summary = task.section("Final Summary")
+        deferred = _deferred_demo_ids(task, summary, required=True)
+        acceptance_items = NUMBERED_AC_RE.findall(task.section("Acceptance Criteria"))
+        if len(acceptance_items) != len(acceptance) or len(
+            {identifier for _mark, identifier, _text in acceptance_items}
+        ) != len(acceptance_items):
+            raise BacklogError(
+                f"{task.path}: Demo Pending requires uniquely numbered acceptance criteria"
+            )
+        unchecked = sorted(
+            int(identifier)
+            for mark, identifier, _text in acceptance_items
+            if mark.casefold() != "x"
+        )
+        if unchecked != deferred:
+            raise BacklogError(
+                f"{task.path}: only the exact deferred human-demo ACs may remain unchecked"
+            )
+        if any(mark.casefold() != "x" for mark, _text in done):
+            raise BacklogError(f"{task.path}: Demo Pending requires every DoD item checked")
+        if _demo_evidence_rows(task, summary):
+            raise BacklogError(f"{task.path}: Demo Pending cannot claim final-demo evidence")
+        evidence = {
+            name: _one_field(summary, pattern, task.path, name, task.id)
+            for name, pattern in EVIDENCE_PATTERNS.items()
+        }
+        if evidence["candidate"] != evidence["reviewed_candidate"]:
+            raise BacklogError(f"{task.path}: reviewer did not bind the candidate commit")
+        if evidence["candidate"] != evidence["integration"]:
+            raise BacklogError(
+                f"{task.path}: integrated commit differs from the reviewed candidate"
+            )
     if metadata["status"] == "Done":
         if any(mark.casefold() != "x" for mark, _text in acceptance + done):
             record_or_raise(
@@ -848,14 +1138,19 @@ def _validate_task(task: Task, statuses: set[str]) -> None:
                 raise BacklogError(
                     f"{task.path}: integrated commit differs from the reviewed candidate"
                 )
+            deferred = _deferred_demo_ids(task, summary)
+            demo_rows = _demo_evidence_rows(task, summary)
+            if [identifier for identifier, _locator in demo_rows] != deferred:
+                raise BacklogError(
+                    f"{task.path}: Done demo evidence must exactly cover its deferred ACs"
+                )
     if "campaign" in labels and metadata.get("parent_task_id"):
         raise BacklogError(f"{task.path}: campaign task cannot be a subtask")
 
 
-def _validate_config(config: dict[str, Any]) -> None:
+def _validate_config(config: dict[str, Any], *, allow_legacy_statuses: bool = False) -> None:
     expected = {
         "default_status": "To Do",
-        "statuses": list(EXPECTED_STATUSES),
         "remote_operations": False,
         "auto_commit": False,
         "filesystem_only": False,
@@ -869,6 +1164,11 @@ def _validate_config(config: dict[str, Any]) -> None:
     for name, value in expected.items():
         if config.get(name) != value:
             raise BacklogError(f"backlog.config.yml: {name} must be {value!r}")
+    statuses = config.get("statuses")
+    if statuses != list(EXPECTED_STATUSES) and not (
+        allow_legacy_statuses and statuses == list(LEGACY_STATUSES)
+    ):
+        raise BacklogError(f"backlog.config.yml: statuses must be {list(EXPECTED_STATUSES)!r}")
     labels = _string_list(config.get("labels"), "backlog.config.yml: labels")
     missing_labels = sorted(
         {"campaign", "controlled-change", "foundation", FEATURE_LABEL} - set(labels)
@@ -1263,7 +1563,7 @@ def _load_backlog(repo: Path | str, *, ref: str | None = None) -> Backlog:
             _git(root, "show", f"{ref}:backlog.config.yml").decode("utf-8"),
             "backlog.config.yml",
         )
-    _validate_config(config)
+    _validate_config(config, allow_legacy_statuses=ref is not None)
     statuses = set(EXPECTED_STATUSES)
 
     outside = _outside_task_markdown(root, ref)
@@ -1284,6 +1584,13 @@ def _load_backlog(repo: Path | str, *, ref: str | None = None) -> Backlog:
         if task.id in tasks:
             raise BacklogError(f"{path}: duplicate task id {task.id}")
         tasks[task.id] = task
+
+    if "Demo Pending" not in config["statuses"] and any(
+        task.status == "Demo Pending" for task in tasks.values()
+    ):
+        raise BacklogError(
+            "backlog.config.yml: Demo Pending task requires the current status configuration"
+        )
 
     known = set(tasks)
     campaigns = [task.id for task in tasks.values() if task.is_campaign]
@@ -1349,12 +1656,22 @@ def _load_backlog(repo: Path | str, *, ref: str | None = None) -> Backlog:
     for task_id in sorted(tasks):
         visit(task_id)
     for task in tasks.values():
-        if task.is_campaign or task.status not in {"In Progress", "Rework", "Done"}:
+        if task.is_campaign or task.status not in {
+            "In Progress",
+            "Rework",
+            "Demo Pending",
+            "Done",
+        }:
             continue
         open_dependencies = sorted(
             dependency
             for dependency in task.dependencies
             if tasks[dependency].status != "Done"
+            and not (
+                task.status != "Done"
+                and tasks[dependency].status == "Demo Pending"
+                and allows_demo_pending_dependencies(task)
+            )
         )
         if open_dependencies:
             record_or_raise(

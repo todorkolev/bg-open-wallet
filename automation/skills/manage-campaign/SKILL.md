@@ -277,8 +277,33 @@ approval. Never delegate campaign ownership or create a supervisor service.
    campaign `HEAD` is still `A`, and fast-forward exactly `A` to `C`. If `HEAD`
    moved, reject `C` as stale and create/review a new attempt; do not silently
    rebase an already reviewed SHA.
-6. After the fast-forward, use `automation/bin/backlog task edit` to check AC
-   and DoD, set `Done`, and write exactly one each of `Attempt: N`, `Assigned
+6. After the fast-forward, use `automation/bin/backlog task edit` to record the
+   task's accepted state. If only explicitly identified human-demo ACs remain,
+   require each deferred criterion to assign a demo or observation to a
+   human/reviewer or explicitly require a human-facing demonstration; an
+   engineering criterion that only refers to demo IDs or the final walkthrough
+   remains checked.
+   check every other AC and all DoD items, set `Demo Pending`, and write exactly
+   one each of `Attempt: N`, `Assigned
+   base: A`, `Candidate commit: C`, `Reviewed candidate: C`, `Review verdict:
+   PASS`, `Verification result: PASS` and `Integration commit: C`, plus
+   `Deferred human-demo ACs: #N, #N`, in Final Summary. Record the checkpoint as
+   one task-only commit directly on C. It remains unfinished; only ordinary
+   engineering and provisional RC work may depend on it. INDEX and FINAL remain
+   gated on Done.
+
+   During the single final owner-run walkthrough, record each task's listed demo
+   AC in the ordered per-AC matrix with exact `sequence`, `task`, `candidate`,
+   `ac_id`, `selected_profile`, `run_environment`, `command` and `observation`
+   fields; run `validate_demo_matrix` against the ledger. Close each task's demo
+   ACs with one task-only checkpoint on the current campaign branch after
+   confirming its parent descends from that task's Demo Pending checkpoint.
+   Check those ACs, set `Done`, preserve the complete staged summary and append
+   one `Demo evidence: #N PASS <locator>` row per deferred AC. Keep the exact
+   candidate and evidence lineage unchanged. Tasks with no deferred human-demo
+   AC may use the ordinary direct Done checkpoint below.
+
+   The direct Done checkpoint writes exactly one each of `Attempt: N`, `Assigned
    base: A`, `Candidate commit: C`, `Reviewed candidate: C`, `Review verdict:
    PASS`, `Verification result: PASS` and `Integration commit: C` in Final
    Summary. Preserve the exact reviewed metadata, Description, references,

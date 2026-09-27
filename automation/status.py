@@ -76,6 +76,11 @@ def summarize(repo: Path | str) -> dict[str, object]:
         state, next_action = "BLOCKED", "Resolve task-specific governance decisions."
     elif counts["Blocked"] and not counts["To Do"]:
         state, next_action = "BLOCKED", "Record the exact residual blocker; do not claim completion."
+    elif counts["Demo Pending"]:
+        state, next_action = (
+            "DEMO_PENDING",
+            "Continue eligible work; close recorded human-demo criteria in the final campaign walkthrough.",
+        )
     else:
         state, next_action = "WAITING", "No To Do task currently has all prerequisites closed."
 

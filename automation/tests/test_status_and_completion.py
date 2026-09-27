@@ -17,7 +17,7 @@ from completion import check as check_completion  # noqa: E402
 from decisions import Decision  # noqa: E402
 from status import summarize  # noqa: E402
 from support import commit_all, done_summary, init_repo  # noqa: E402
-from validate import validate_done_history  # noqa: E402
+from validate import validate_demo_matrix, validate_done_history  # noqa: E402
 
 
 def task(
@@ -103,6 +103,78 @@ class StatusTests(unittest.TestCase):
             "status.coverage", return_value={"complete": True}
         ), patch("status.load_decisions", return_value={}):
             self.assertEqual(summarize(self.repo)["state"], "DIRTY")
+
+    def test_demo_pending_is_visible_and_does_not_block_eligible_work(self) -> None:
+        campaign = task("BGOW-001", "To Do", campaign=True)
+        pending = task("BGOW-001.01", "Demo Pending")
+        ready = task("BGOW-001.02", "To Do", dependencies=(pending.id,))
+        ledger = Backlog(
+            config={}, tasks={item.id: item for item in (campaign, pending, ready)}
+        )
+        with patch("status.load_backlog", return_value=ledger), patch(
+            "status.coverage", return_value={"complete": True}
+        ), patch("status.load_decisions", return_value={}):
+            report = summarize(self.repo)
+        self.assertEqual(report["state"], "READY")
+        self.assertEqual(report["task_counts"]["Demo Pending"], 1)
+        self.assertEqual(report["runnable_task_ids"], [ready.id])
+
+        waiting = Backlog(config={}, tasks={campaign.id: campaign, pending.id: pending})
+        with patch("status.load_backlog", return_value=waiting), patch(
+            "status.coverage", return_value={"complete": True}
+        ), patch("status.load_decisions", return_value={}):
+            self.assertEqual(summarize(self.repo)["state"], "DEMO_PENDING")
+
+    def test_demo_matrix_smoke_checks_format_and_exact_pending_ac_identities(self) -> None:
+        candidate = "a" * 40
+        pending = Task(
+            path="backlog/tasks/bgow-001.01 - task.md",
+            metadata={"id": "BGOW-001.01", "status": "Demo Pending", "labels": []},
+            body="",
+            sections={
+                "acceptance criteria": "- [ ] #6 A human demonstrates the result in the demo environment.",
+                "final summary": (
+                    done_summary(candidate) + "\nDeferred human-demo ACs: #6"
+                ),
+            },
+        )
+        ledger = Backlog(config={}, tasks={pending.id: pending})
+        row = {
+            "sequence": 3,
+            "task": pending.id,
+            "candidate": candidate,
+            "ac_id": 6,
+            "selected_profile": "SYNTHETIC_E2E_V1",
+            "run_environment": "isolated synthetic demo",
+            "command": "make demo-smoke",
+            "observation": "evidence/demo-6.json",
+        }
+        self.assertEqual(validate_demo_matrix([row], ledger), [])
+        self.assertTrue(
+            any("exactly match the ledger" in error for error in validate_demo_matrix([{
+                **row, "ac_id": 7
+            }], ledger))
+        )
+        self.assertTrue(
+            any("field set" in error for error in validate_demo_matrix([{
+                **row, "unexpected": True
+            }], ledger))
+        )
+        self.assertTrue(
+            any("exactly match the ledger" in error for error in validate_demo_matrix([{
+                **row, "candidate": "b" * 40
+            }], ledger))
+        )
+        self.assertTrue(
+            any("duplicate task/candidate/AC" in error for error in validate_demo_matrix([
+                row, {**row, "sequence": 4}
+            ], ledger))
+        )
+        self.assertTrue(
+            any("non-increasing sequence" in error for error in validate_demo_matrix([
+                {**row, "sequence": 4}, row
+            ], ledger))
+        )
 
     def test_unrelated_open_p0_is_diagnostic_at_final_review(self) -> None:
         campaign = task("BGOW-001", "Done", campaign=True)
@@ -376,6 +448,19 @@ class CompletionTests(unittest.TestCase):
         self.assertFalse(report["complete"])
         self.assertIn("FINAL_REVIEW_NOT_BOUND_TO_IMPLEMENTATION_COMMIT", report["blockers"])
         self.assertIn("CURRENT_DOC_COVERAGE_INCOMPLETE", report["blockers"])
+        self.assertIn("UNFINISHED_TASKS", report["blockers"])
+
+    def test_demo_pending_always_blocks_campaign_completion(self) -> None:
+        ledger = self.ledger(self.reviewed, "Demo Pending")
+        with patch(
+            "completion.load_backlog", side_effect=self.completion_backlog_loader(ledger)
+        ), patch(
+            "completion.coverage", return_value={"complete": True, "missing_count": 0}
+        ), patch("completion.load_decisions", return_value={}), patch(
+            "completion._repository_gate", return_value=self.passing_gate()
+        ):
+            report = check_completion(self.repo)
+        self.assertFalse(report["complete"])
         self.assertIn("UNFINISHED_TASKS", report["blockers"])
 
     def test_forged_done_candidate_is_rejected_from_history(self) -> None:

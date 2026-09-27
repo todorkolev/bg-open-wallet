@@ -17,8 +17,16 @@ automation/bin/backlog task create "Title" --parent BGOW-001 \
 automation/bin/backlog task edit BGOW-001 --status "In Progress"
 ```
 
-The only workflow statuses are `To Do`, `In Progress`, `Rework`, `Blocked` and
-`Done`. Tasks stay under `backlog/tasks/` for the entire campaign: do not use
+The workflow statuses are `To Do`, `In Progress`, `Rework`, `Blocked`,
+`Demo Pending` and `Done`. `Demo Pending` records an integrated, independently
+reviewed candidate whose only unchecked criteria are the exact human-demo ACs
+listed in its Final Summary; its DoD and every other AC are checked. This is
+unfinished work, never PASS or effective readiness. Ordinary engineering and
+provisional RC tasks may depend on it. INDEX, FINAL and campaign completion
+require every dependency and task to be Done. The final walkthrough closes
+each pending AC with a task-only checkpoint on the same candidate and appends
+its exact result and evidence locator. Tasks stay under `backlog/tasks/` for
+the entire campaign: do not use
 Backlog.md's draft, archive or complete/move commands. This keeps recovery and
 completion checks on one visible ledger.
 
@@ -27,6 +35,22 @@ control paths use the `controlled-change` label and are implemented by the main
 manager in an isolated candidate worktree, followed by the same fresh review
 and evidence gates. Even that mode cannot change `backlog/tasks/` or
 `backlog/milestones/` inside its candidate.
+
+Before each candidate is integrated, only engineering criteria and their
+evidence are assessed. Human demonstrations are collected together in one
+final owner-run walkthrough. A final human-demo AC must remain unchecked in
+`Demo Pending`; its exact ID is listed on the summary line
+`Deferred human-demo ACs: #N, #N`. The pending summary retains all seven exact
+candidate/review/integration fields used by Done tasks. After the demo, the
+manager checks those ACs and appends one `Demo evidence: #N PASS <locator>` row
+per ID while preserving the staged summary. Ledger validation replays both
+task-only checkpoints against the same candidate.
+
+The matrix's per-AC demo rows use exactly these fields: `sequence`, `task`,
+`candidate`, `ac_id`, `selected_profile`, `run_environment`, `command` and
+`observation`. `automation/validate.py::validate_demo_matrix` checks the row
+shape, chronology and exact task/candidate/AC set from pending and completed
+demo records.
 
 The manager uses dependencies, current `docs/`/`baseline/` references,
 acceptance criteria, Definition of Done, implementation plan, notes, modified

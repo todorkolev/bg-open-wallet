@@ -42,6 +42,10 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
    here, and delete each copy once its result is recorded.
 7. Run every applicable task verification command. Never weaken an oracle to
    obtain a pass.
+   Do not wait for an intermediate human demo or claim one occurred. Return
+   engineering evidence for the exact candidate; the manager can integrate it
+   as `Demo Pending` when only named human-demo ACs remain, then close those
+   criteria in the single final campaign walkthrough.
 8. Inspect the diff for out-of-scope files, secrets, PII, temporary bypasses and
    unpinned dependencies. Create one Conventional Commit candidate.
 9. Return task ID, attempt, base/candidate SHAs, changed paths, command results,

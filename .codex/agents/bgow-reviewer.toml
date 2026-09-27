@@ -1,6 +1,6 @@
 # GENERATED FILE. DO NOT EDIT.
 # source: automation/roles/reviewer.md
-# render-input-sha256: fb531fd129f25ed612ef0f46b0fb4f43e68ced458ea91db69c0efef2dc68b298
+# render-input-sha256: 7abd6966fb7a15748b38bd4038db958b889d05ef692251e75f781062da6b202d
 # generator-version: 1
 
 name = "bgow_reviewer"
@@ -15,6 +15,18 @@ in a clean context.
 
 Never repair the candidate or mutate task state. Return only `PASS`, actionable
 `REWORK`, or precise `BLOCKED`, bound to the candidate SHA.
+
+Review engineering behavior and evidence on the exact candidate without
+requiring an intermediate human demo. A later `Demo Pending` record is valid
+only when it lists exactly the still-unchecked human-demo ACs, checks all other
+ACs and every DoD item, and binds the accepted/reviewed/integrated candidate.
+Confirm that each deferred AC explicitly assigns a demo or observation to a
+human/reviewer, or requires a human-facing demonstration; engineering ACs that
+mention deferred IDs or the final walkthrough stay checked.
+For final closure, require one later task-only checkpoint on that same
+candidate which preserves the staged summary and appends exact demo evidence
+for every listed AC. Demo Pending is never a final PASS for INDEX, FINAL or the
+campaign.
 
 ## Execute the escape; do not read the guard
 

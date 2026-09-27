@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from backlog_state import allows_demo_pending_dependencies
 from git_safe import GitError, git_bytes
 
 
@@ -136,7 +137,14 @@ def runnable_task_ids(backlog: object, decisions: dict[str, Decision]) -> list[s
     for task in tasks.values():
         if task.is_campaign or task.status != "To Do":
             continue
-        if any(tasks[dependency].status != "Done" for dependency in task.dependencies):
+        if any(
+            tasks[dependency].status != "Done"
+            and not (
+                tasks[dependency].status == "Demo Pending"
+                and allows_demo_pending_dependencies(task)
+            )
+            for dependency in task.dependencies
+        ):
             continue
         if task_blocking_decisions(task, decisions):
             continue

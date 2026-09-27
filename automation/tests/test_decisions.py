@@ -27,7 +27,12 @@ def task(
     campaign: bool = False,
     dependencies: tuple[str, ...] = (),
     blocking: str = "none",
+    evidence_gate: str | None = None,
+    release_gate: str | None = None,
 ) -> Task:
+    gate = (
+        f"\nEvidence gate: {evidence_gate}" if evidence_gate else ""
+    ) + (f"\nRelease gate: {release_gate}" if release_gate else "")
     return Task(
         path=f"backlog/tasks/{task_id.lower()} - task.md",
         metadata={
@@ -38,7 +43,7 @@ def task(
             "dependencies": list(dependencies),
         },
         body="",
-        sections={"description": f"Blocking decisions: {blocking}"},
+        sections={"description": f"Blocking decisions: {blocking}{gate}"},
     )
 
 
@@ -105,11 +110,25 @@ class DecisionTests(unittest.TestCase):
         )
         self.assertEqual(runnable_task_ids(globally_blocked, decisions), [])
 
+    def test_demo_pending_dependencies_are_provisional_except_index_and_final(self) -> None:
+        decisions = {}
+        campaign = task("BGOW-001", campaign=True)
+        pending = task("BGOW-001.01", "Demo Pending")
+        ordinary = task("BGOW-001.02", dependencies=(pending.id,))
+        rc = task("BGOW-001.03", dependencies=(pending.id,), release_gate="RC")
+        index = task("BGOW-001.04", dependencies=(pending.id,), evidence_gate="INDEX")
+        final = task("BGOW-001.05", dependencies=(pending.id,), release_gate="FINAL")
+        backlog = Backlog(
+            config={},
+            tasks={item.id: item for item in (campaign, pending, ordinary, rc, index, final)},
+        )
+        self.assertEqual(runnable_task_ids(backlog, decisions), [ordinary.id, rc.id])
+
     def test_active_done_and_campaign_states_reject_declared_open_decisions(self) -> None:
         decisions = {
             "Q-01": Decision("Q-01", "P1", "OPEN", "UNASSIGNED", "—"),
         }
-        for status in ("In Progress", "Rework", "Done"):
+        for status in ("In Progress", "Rework", "Demo Pending", "Done"):
             with self.subTest(status=status):
                 campaign = task("BGOW-001", campaign=True)
                 work = task("BGOW-001.01", status, blocking="Q-01")

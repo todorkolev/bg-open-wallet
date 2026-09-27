@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from support import CONFIG, active_notes, done_summary, write_task
+from support import CONFIG, active_notes, commit_all, done_summary, init_repo, write_task
 
 import sys
 
@@ -18,7 +18,9 @@ from backlog_state import (  # noqa: E402
     IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
     Backlog,
     BacklogError,
+    NUMBERED_AC_RE,
     Task,
+    _human_demo_ids,
     load_backlog,
 )
 from current_spec import (  # noqa: E402
@@ -252,6 +254,189 @@ class BacklogStateTests(unittest.TestCase):
             summary=done_summary(candidate, assigned_base="0" * 40),
         )
         self.assertEqual(load_backlog(self.root).tasks["BGOW-001.01"].status, "Done")
+
+    def test_demo_pending_requires_only_named_human_demo_ac_and_all_dod_checked(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        candidate = "1" * 40
+        summary = done_summary(candidate, assigned_base="0" * 40) + "\nDeferred human-demo ACs: #1"
+        path = write_task(
+            self.root,
+            "BGOW-001.01",
+            status="Demo Pending",
+            checked=True,
+            plan="Implement and test.",
+            summary=summary,
+        )
+        original = path.read_text(encoding="utf-8").replace(
+            "- [x] #1 Observable result",
+            "- [ ] #1 A human demonstrates the result in the demo environment.",
+        )
+        path.write_text(original, encoding="utf-8")
+        self.assertEqual(load_backlog(self.root).tasks["BGOW-001.01"].status, "Demo Pending")
+
+        path.write_text(
+            original.replace("#1 A human demonstrates the result", "#1 Observable"),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "human-demo acceptance criteria"):
+            load_backlog(self.root)
+
+    def test_human_demo_eligibility_requires_a_human_performing_the_demo(self) -> None:
+        source_ledger = load_backlog(ROOT)
+        source_task = source_ledger.tasks["BGOW-001.163"]
+        source_criteria = {
+            int(identifier): text
+            for _mark, identifier, text in NUMBERED_AC_RE.findall(
+                source_task.section("Acceptance Criteria")
+            )
+        }
+        self.assertEqual(_human_demo_ids(source_task), {6})
+        self.assertIn(5, _human_demo_ids(source_ledger.tasks["BGOW-001.144"]))
+        self.assertIn(6, _human_demo_ids(source_ledger.tasks["BGOW-001.46"]))
+        self.assertIn(6, _human_demo_ids(source_ledger.tasks["BGOW-001.150"]))
+
+        write_task(self.root, "BGOW-001", campaign=True)
+        path = write_task(
+            self.root,
+            "BGOW-001.01",
+            status="Demo Pending",
+            checked=True,
+            plan="Implement and test.",
+            summary=(
+                done_summary("6" * 40)
+                + "\nDeferred human-demo ACs: #1"
+            ),
+        )
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                "- [x] #1 Observable result",
+                f"- [ ] #1 {source_criteria[1]}",
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "deferred identifiers must name human-demo"):
+            load_backlog(self.root)
+
+    def test_demo_pending_rejects_unchecked_dod_duplicate_ids_and_demo_evidence(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        candidate = "2" * 40
+        path = write_task(
+            self.root,
+            "BGOW-001.01",
+            status="Demo Pending",
+            checked=True,
+            plan="Implement and test.",
+            summary=done_summary(candidate) + "\nDeferred human-demo ACs: #1",
+        )
+        original = path.read_text(encoding="utf-8").replace(
+            "- [x] #1 Observable result",
+            "- [ ] #1 A human demonstrates the result in the demo environment.",
+        )
+        path.write_text(
+            original.replace(
+                "- [x] #1 Tests and independent review pass",
+                "- [ ] #1 Tests and independent review pass",
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "every DoD item checked"):
+            load_backlog(self.root)
+
+        path.write_text(
+            original.replace("Deferred human-demo ACs: #1", "Deferred human-demo ACs: #1, #1"),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "unique and ordered"):
+            load_backlog(self.root)
+
+        path.write_text(
+            original + "\nDemo evidence: #1 PASS forged-demo-proof",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "cannot claim final-demo evidence"):
+            load_backlog(self.root)
+
+    def test_demo_pending_rejects_checked_deferred_ac_and_other_unchecked_ac(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        path = write_task(
+            self.root,
+            "BGOW-001.01",
+            status="Demo Pending",
+            checked=True,
+            plan="Implement and test.",
+            summary=done_summary("3" * 40) + "\nDeferred human-demo ACs: #1",
+        )
+        text = path.read_text(encoding="utf-8").replace(
+            "- [x] #1 Observable result",
+            "- [ ] #1 A human demonstrates the result in the demo environment.\n- [ ] #2 Engineering check",
+        )
+        path.write_text(text, encoding="utf-8")
+
+        checked_deferred = text.replace(
+            "- [ ] #1 A human demonstrates the result",
+            "- [x] #1 A human demonstrates the result",
+        ).replace("- [ ] #2 Engineering check", "- [x] #2 Engineering check")
+        path.write_text(checked_deferred, encoding="utf-8")
+        with self.assertRaisesRegex(BacklogError, "only the exact deferred"):
+            load_backlog(self.root)
+
+        path.write_text(text, encoding="utf-8")
+        with self.assertRaisesRegex(BacklogError, "only the exact deferred"):
+            load_backlog(self.root)
+
+        path.write_text(
+            text.replace("- [ ] #2 Engineering check", "- [x] #2 Engineering check"),
+            encoding="utf-8",
+        )
+        load_backlog(self.root)
+
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                "Deferred human-demo ACs: #1", "Deferred human-demo ACs: #1\nDeferred human-demo ACs: #1"
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "invalid or duplicate Deferred"):
+            load_backlog(self.root)
+
+    def test_active_ordinary_dependency_can_use_demo_pending_but_index_cannot(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        pending_path = write_task(
+            self.root,
+            "BGOW-001.01",
+            status="Demo Pending",
+            checked=True,
+            plan="Implement and test.",
+            summary=done_summary("4" * 40) + "\nDeferred human-demo ACs: #1",
+        )
+        pending_path.write_text(
+            pending_path.read_text(encoding="utf-8").replace(
+                "- [x] #1 Observable result",
+                "- [ ] #1 A human demonstrates the result in the demo environment.",
+            ),
+            encoding="utf-8",
+        )
+        write_task(
+            self.root,
+            "BGOW-001.02",
+            status="In Progress",
+            dependencies=("BGOW-001.01",),
+            notes=active_notes(),
+            plan="Implement and test.",
+        )
+        load_backlog(self.root)
+
+        write_task(
+            self.root,
+            "BGOW-001.02",
+            status="In Progress",
+            dependencies=("BGOW-001.01",),
+            notes=active_notes(),
+            plan="Implement and test.",
+            evidence_gate="INDEX",
+        )
+        with self.assertRaisesRegex(BacklogError, "unfinished dependencies"):
+            load_backlog(self.root)
 
     def test_done_campaign_requires_every_non_campaign_task_to_be_done(self) -> None:
         candidate = "1" * 40
@@ -798,7 +983,7 @@ class BacklogStateTests(unittest.TestCase):
             ('backlog_directory: "backlog"', 'backlog_directory: "alternate"', "backlog_directory"),
             ("zero_padded_ids: 3", "zero_padded_ids: 1", "zero_padded_ids"),
             (
-                'statuses: ["To Do", "In Progress", "Rework", "Blocked", "Done"]',
+                'statuses: ["To Do", "In Progress", "Rework", "Blocked", "Demo Pending", "Done"]',
                 'statuses: ["To Do", "In Progress", "Review", "Done"]',
                 "statuses",
             ),
@@ -810,6 +995,39 @@ class BacklogStateTests(unittest.TestCase):
                 with self.assertRaisesRegex(BacklogError, field):
                     load_backlog(self.root)
         (self.root / "backlog.config.yml").write_text(CONFIG, encoding="utf-8")
+
+    def test_legacy_status_config_is_read_only_for_history_and_cannot_enable_demo_pending(self) -> None:
+        init_repo(self.root)
+        legacy = CONFIG.replace(
+            'statuses: ["To Do", "In Progress", "Rework", "Blocked", "Demo Pending", "Done"]',
+            'statuses: ["To Do", "In Progress", "Rework", "Blocked", "Done"]',
+        )
+        (self.root / "backlog.config.yml").write_text(legacy, encoding="utf-8")
+        write_task(self.root, "BGOW-001", campaign=True)
+        write_task(self.root, "BGOW-001.01")
+        historical = commit_all(self.root, "chore: record legacy workflow")
+        load_backlog(self.root, ref=historical)
+        with self.assertRaisesRegex(BacklogError, "statuses must be"):
+            load_backlog(self.root)
+
+        pending = write_task(
+            self.root,
+            "BGOW-001.01",
+            status="Demo Pending",
+            checked=True,
+            plan="Implement and test.",
+            summary=done_summary("5" * 40) + "\nDeferred human-demo ACs: #1",
+        )
+        pending.write_text(
+            pending.read_text(encoding="utf-8").replace(
+                "- [x] #1 Observable result",
+                "- [ ] #1 A human demonstrates the result in the demo environment.",
+            ),
+            encoding="utf-8",
+        )
+        invalid_history = commit_all(self.root, "chore: forge pending state in legacy config")
+        with self.assertRaisesRegex(BacklogError, "requires the current status configuration"):
+            load_backlog(self.root, ref=invalid_history)
 
 
 class CurrentSpecTests(unittest.TestCase):

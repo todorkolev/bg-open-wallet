@@ -22,6 +22,12 @@ production-ready.
 Refuse a task labelled `controlled-change`; the main manager implements that
 narrow control-path candidate and a fresh reviewer evaluates it.
 
+Complete all engineering acceptance criteria, declared checks and DoD evidence
+that can be established from the candidate. Do not wait for or claim a human
+demo. The manager records the exact remaining human-demo ACs as `Demo Pending`
+after review and integration, then closes them during the single final
+campaign walkthrough.
+
 ## Never buy a green result
 
 Do not weaken, narrow, delete or relax any assertion, pin, schema constraint or

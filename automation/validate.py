@@ -10,12 +10,14 @@ import sys
 from pathlib import Path
 
 from backlog_state import (
-    load_task_snapshot,
     ACTIVE_PATTERNS,
     Backlog,
     BacklogError,
+    _deferred_demo_ids,
+    _unchecked_human_demo_ids,
     EVIDENCE_PATTERNS,
     load_backlog,
+    load_task_snapshot,
     read_task_snapshot,
     validate_task_contract_transition,
 )
@@ -226,11 +228,75 @@ def validate_decision_states(backlog: Backlog, decisions: dict[str, Decision]) -
         except DecisionError as exc:
             errors.append(str(exc))
             continue
-        if unresolved and task.status in {"In Progress", "Rework", "Done"}:
+        if unresolved and task.status in {"In Progress", "Rework", "Demo Pending", "Done"}:
             errors.append(
                 f"{task.path}: {task.status} task has unresolved declared decisions: "
                 + ", ".join(unresolved)
             )
+    return errors
+
+
+def validate_demo_matrix(rows: object, backlog: Backlog) -> list[str]:
+    """Smoke-check the final walkthrough's per-AC evidence rows against the ledger."""
+
+    if not isinstance(rows, list):
+        return ["final walkthrough demo matrix must be a list"]
+    keys = {
+        "sequence",
+        "task",
+        "candidate",
+        "ac_id",
+        "selected_profile",
+        "run_environment",
+        "command",
+        "observation",
+    }
+    expected: set[tuple[str, str, int]] = set()
+    errors: list[str] = []
+    for task in backlog.tasks.values():
+        if task.is_campaign or task.status not in {"Demo Pending", "Done"}:
+            continue
+        summary = task.section("Final Summary")
+        try:
+            identifiers = _deferred_demo_ids(task, summary)
+        except BacklogError as exc:
+            errors.append(str(exc))
+            continue
+        candidate = EVIDENCE_PATTERNS["candidate"].search(summary)
+        if identifiers and candidate is None:
+            errors.append(f"{task.path}: demo matrix source has no candidate binding")
+            continue
+        if candidate is not None:
+            expected.update((task.id, candidate.group(1), identifier) for identifier in identifiers)
+
+    actual: list[tuple[str, str, int]] = []
+    previous_sequence = 0
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or set(row) != keys:
+            errors.append(f"demo matrix row {index + 1} has an invalid field set")
+            continue
+        sequence = row["sequence"]
+        if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence <= previous_sequence:
+            errors.append(f"demo matrix row {index + 1} has a non-increasing sequence")
+        elif isinstance(sequence, int):
+            previous_sequence = sequence
+        if any(not isinstance(row[name], str) or not row[name].strip() for name in (
+            "task", "candidate", "selected_profile", "run_environment", "command", "observation"
+        )):
+            errors.append(f"demo matrix row {index + 1} has an empty required value")
+            continue
+        if not re.fullmatch(r"[0-9a-f]{40}", row["candidate"]):
+            errors.append(f"demo matrix row {index + 1} has an invalid candidate SHA")
+            continue
+        ac_id = row["ac_id"]
+        if not isinstance(ac_id, int) or isinstance(ac_id, bool) or ac_id <= 0:
+            errors.append(f"demo matrix row {index + 1} has an invalid AC identifier")
+            continue
+        actual.append((row["task"], row["candidate"], ac_id))
+    if len(actual) != len(set(actual)):
+        errors.append("demo matrix contains duplicate task/candidate/AC rows")
+    if set(actual) != expected:
+        errors.append("demo matrix task, candidate and AC identities do not exactly match the ledger")
     return errors
 
 
@@ -240,7 +306,7 @@ def validate_done_history(
     head: str,
     errata: ErrataIndex | None = None,
 ) -> list[str]:
-    """Replay every Done task's recorded evidence from its assigned base.
+    """Replay each Demo Pending/Done lifecycle from its assigned base.
 
     A coded failure answered by ``errata`` is an observation, not an exit: the
     remaining checks for that task still run. Without an index nothing is
@@ -257,7 +323,7 @@ def _validate_done_history(
 ) -> list[str]:
     errors: list[str] = []
     for task in backlog.tasks.values():
-        if task.is_campaign or task.status != "Done":
+        if task.is_campaign or task.status not in {"Demo Pending", "Done"}:
             continue
         summary = task.section("Final Summary")
         base_match = EVIDENCE_PATTERNS["assigned_base"].search(summary)
@@ -267,7 +333,7 @@ def _validate_done_history(
         candidate = candidate_match.group(1) if candidate_match else None
         final_attempt = int(attempt_match.group(1)) if attempt_match else None
         if base is None or candidate is None or final_attempt is None:
-            errors.append(f"{task.path}: Done task has no replayable attempt/base/candidate evidence")
+            errors.append(f"{task.path}: task state has no replayable attempt/base/candidate evidence")
             continue
         try:
             replay = verify_candidate(
@@ -282,6 +348,15 @@ def _validate_done_history(
             continue
         if replay["attempt"] != final_attempt:
             errors.append(f"{task.path}: final attempt does not match assigned-base attempt")
+        try:
+            candidate_backlog = load_backlog(root, ref=candidate)
+            candidate_task = candidate_backlog.tasks.get(task.id)
+            if candidate_task is None:
+                raise BacklogError(f"{task.path}: candidate does not contain its task")
+            demo_status_supported = "Demo Pending" in candidate_backlog.config.get("statuses", ())
+        except (BacklogError, OSError, ValueError) as exc:
+            errors.append(f"{task.path}: candidate task state cannot be read: {exc}")
+            continue
         # The state commit is the newest commit in HEAD that touched the task
         # file, and the range is every touch between the candidate and it. Both
         # ask Git for the full history in topological order: the simplified walk
@@ -309,7 +384,7 @@ def _validate_done_history(
             except (BacklogError, OSError, ValueError) as exc:
                 errors.append(f"{task.path}: {exc}")
         if state_log.returncode or not state_commit:
-            errors.append(f"{task.path}: Done state commit is missing from HEAD")
+            errors.append(f"{task.path}: task state commit is missing from HEAD")
         else:
             parent_line = run_git(
                 root,
@@ -324,7 +399,56 @@ def _validate_done_history(
                 state_history = parent_line.stdout.decode("ascii").split()
             except UnicodeError:
                 state_history = []
-            if parent_line.returncode or state_history != [state_commit, candidate]:
+            parent_by_touch: list[list[str]] = []
+            for touch in touches:
+                line = run_git(root, "rev-list", "--parents", "-n", "1", touch, check=False)
+                try:
+                    parent_by_touch.append(line.stdout.decode("ascii").split())
+                except UnicodeError:
+                    parent_by_touch.append([])
+            first_status = _snapshot_status(root, task.path, touches[0]) if touches else None
+            demo_summary = task.section("Final Summary")
+            demo_lifecycle = (
+                task.status == "Demo Pending"
+                or first_status == "Demo Pending"
+                or re.search(r"^Deferred human-demo ACs:", demo_summary, re.MULTILINE)
+                is not None
+                or (demo_status_supported and bool(_unchecked_human_demo_ids(candidate_task)))
+            )
+            expected_count = (
+                1
+                if task.status == "Demo Pending" or first_status != "Demo Pending"
+                else 2
+            )
+            chain_shape = bool(touches) and touches[-1] == state_commit
+            if demo_lifecycle:
+                chain_shape = chain_shape and len(touches) == expected_count
+                if expected_count == 2:
+                    pending_parents = parent_by_touch[0] if len(parent_by_touch) == 2 else []
+                    done_parents = parent_by_touch[1] if len(parent_by_touch) == 2 else []
+                    chain_shape = chain_shape and pending_parents == [touches[0], candidate]
+                    chain_shape = chain_shape and len(done_parents) == 2 and done_parents[0] == touches[1]
+                    if len(done_parents) == 2 and done_parents[0] == touches[1]:
+                        ancestry = run_git(
+                            root,
+                            "merge-base",
+                            "--is-ancestor",
+                            touches[0],
+                            done_parents[1],
+                            check=False,
+                        )
+                        chain_shape = chain_shape and ancestry.returncode == 0
+                elif len(touches) == 1:
+                    chain_shape = chain_shape and parent_by_touch == [[touches[0], candidate]]
+            else:
+                chain_shape = chain_shape and len(touches) == 1
+                if len(touches) == 1:
+                    chain_shape = chain_shape and parent_by_touch == [[touches[0], candidate]]
+            if (
+                parent_line.returncode
+                or not chain_shape
+                or state_history != (parent_by_touch[-1] if parent_by_touch else [])
+            ):
                 # A later touch that left the recorded evidence untouched is a
                 # commit-shape defect; one that replaced it is a supersession and
                 # must prove its chronology. Which of the two it is has to be
@@ -333,16 +457,10 @@ def _validate_done_history(
                 # otherwise turn a replaced Done record into a shape defect and
                 # skip every chronological proof.
                 range_refs = touches or [f"{state_commit}^", state_commit]
-                # "One non-merge commit" degrades to "a chain of non-merge
-                # commits" once a record can legitimise more than one, so every
-                # commit in that chain is asked the same question.
-                touch_parents = []
-                for ref in touches:
-                    line = run_git(root, "rev-list", "--parents", "-n", "1", ref, check=False)
-                    try:
-                        touch_parents.append(line.stdout.decode("ascii").split())
-                    except UnicodeError:
-                        touch_parents.append([])
+                # The pending checkpoint and final closure are the only two
+                # task-file touches in this lifecycle. Unrelated campaign
+                # commits may sit between them, but each task touch remains
+                # subject to the same evidence and task-only checks.
                 evidences = [_evidence_at(root, ref, task.path) for ref in range_refs]
                 superseded = all(item is not None for item in evidences) and any(
                     earlier != later for earlier, later in zip(evidences, evidences[1:])
@@ -352,15 +470,15 @@ def _validate_done_history(
                 # every one of those commits.
                 narratives = [_summary_at(root, ref, task.path) for ref in range_refs]
                 shape = BacklogError(
-                    f"{task.path}: Done state must be one non-merge commit "
-                    "directly on candidate",
+                    f"{task.path}: Done state must be one non-merge commit directly on candidate "
+                    "or a Demo Pending checkpoint followed by a task-only closure descended from it",
                     code="DONE_RECORD_SUPERSEDED" if superseded else "DONE_STATE_COMMIT_SHAPE",
                     task=task.id,
                     commit=state_commit,
                     context={
                         "parents": list(state_history),
                         "touches": touches,
-                        "touch_parents": touch_parents,
+                        "touch_parents": parent_by_touch,
                         "candidate": candidate,
                         "evidences": evidences,
                         "summaries": narratives,
@@ -425,11 +543,6 @@ def _validate_done_history(
                 # in between and restored before HEAD would be validated by
                 # nobody.
                 try:
-                    candidate_task = load_backlog(root, ref=candidate).tasks.get(task.id)
-                    if candidate_task is None:
-                        raise BacklogError(
-                            f"{task.path}: Done transition cannot resolve both task states"
-                        )
                     touches = _touches_after(root, task.path, candidate, state_commit)
                     if state_commit not in touches:
                         raise BacklogError(
@@ -441,7 +554,12 @@ def _validate_done_history(
                         f"contract: {exc}"
                     )
                     touches = []
-                for touch in touches:
+                previous_task = candidate_task
+                if demo_lifecycle and len(touches) != expected_count:
+                    errors.append(
+                        f"{task.path}: expected {expected_count} state checkpoint(s) after the candidate"
+                    )
+                for touch in (touches if previous_task is not None else []):
                     # One touch at a time: a defect at an early one must not hide
                     # what the later ones did. The state commit keeps being read
                     # through the whole ledger, as it always was; the touches
@@ -450,19 +568,29 @@ def _validate_done_history(
                     try:
                         validate_task_file_modes(root, task.path, candidate, touch)
                         with at_ref(touch):
-                            if touch == state_commit:
+                            if demo_lifecycle or touch == state_commit:
                                 touched_task = load_backlog(root, ref=touch).tasks.get(task.id)
-                                if touched_task is None:
-                                    raise BacklogError(
-                                        f"{task.path}: Done transition cannot resolve both task states"
-                                    )
                             else:
                                 touched_task = load_task_snapshot(root, task.path, ref=touch)
+                            if touched_task is None:
+                                raise BacklogError(
+                                    f"{task.path}: task-state transition cannot resolve both states"
+                                )
+                            if demo_lifecycle and previous_task.status in {"In Progress", "Rework"} and touched_task.status == "Demo Pending":
+                                phase = "demo_pending"
+                            elif demo_lifecycle and previous_task.status == "Demo Pending" and touched_task.status == "Done":
+                                phase = "demo_done"
+                            elif not demo_lifecycle and not demo_status_supported:
+                                phase = "done_legacy"
+                            else:
+                                phase = "done"
                             validate_task_contract_transition(
-                                candidate_task,
+                                previous_task if demo_lifecycle else candidate_task,
                                 touched_task,
-                                phase="done",
+                                phase=phase,
                             )
+                            if demo_lifecycle:
+                                previous_task = touched_task
                     except (BacklogError, OSError, ValueError) as exc:
                         errors.append(
                             f"{task.path}: Done state rewrites the reviewed planning "
@@ -474,6 +602,13 @@ def _validate_done_history(
         if ancestor.returncode:
             errors.append(f"{task.path}: reviewed candidate is not integrated in HEAD")
     return errors
+
+
+def _snapshot_status(root: Path, path: str, ref: str) -> str | None:
+    try:
+        return read_task_snapshot(root, path, ref=ref).status
+    except (BacklogError, OSError, ValueError):
+        return None
 
 
 def validate_record_state(root: Path, backlog: Backlog, head: str) -> list[str]:
