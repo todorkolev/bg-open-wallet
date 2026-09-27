@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.162
 title: Fix expired TLS certificates in the synthetic attestation E2E fixture
-status: In Progress
+status: To Do
 assignee:
   - '@bgow-162-implementation-opus55-a1'
 created_date: '2026-09-27 02:48'
-updated_date: '2026-09-27 04:10'
+updated_date: '2026-09-27 04:40'
 labels:
   - implementation
 milestone: m-0
@@ -67,13 +67,7 @@ Change only AttestationFixtures.kt. Keep Canon.now and the application MutableCl
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Candidate base: this recovery checkpoint; the exact commit SHA is recorded at dispatch.
-Worker branch: codex/bgow-001-162-attempt-1
-Verification commands: ./gradlew :attest-e2e:attestTest; make verify
-Implementation worker: bgow-162-implementation-opus55-a1
-Dispatch recovery: container worker bgow-144-rebind-opus55-a10-20260926 failed before source edits because its OAuth session expired. Host Claude CLI authentication is valid.
-Scope: integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/AttestationFixtures.kt only.
+Attempt 1 was not accepted for review: its candidate checkpoint could not pass verify-candidate because the prior active task state lacked required Verification commands metadata. Preserve candidate 9c777001f10a990d2030a400a276df0e63397fd3 and its test evidence; retry from a valid To Do predecessor.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -89,5 +83,11 @@ author: Codex manager
 created: 2026-09-27 03:30
 ---
 Planning review REWORK closed from P=8a5cdbfe3e93210d1a1fb70571297d70ec3cf2b4. RP-162-01: .162 now maps directly to SRV-021/ACC-003; .160 and .161 map support-only to GOV-002/SUP-001/ACC-035 and reference those canonical ID sources. RP-162-02: AC4 records the required human walkthrough, independent repeat and focused suite as automated smoke. One-file product scope remains unchanged. Review report: /home/user/bgow-scratch/evidence/planning/8a5cdbfe3e93210d1a1fb70571297d70ec3cf2b4/bgow_recovery_plan_162/review.md (SHA-256 321b8fb1a1cf74e11e817a4ada007ba3d33b8a6991adb91fed261d651a787b51).
+---
+
+author: Codex manager
+created: 2026-09-27 04:40
+---
+Attempt 1 recovery: verify-candidate rejected the candidate before code review because the active checkpoint chain was invalid; the earlier active task parent lacked Verification commands. The code candidate 9c777001f10a990d2030a400a276df0e63397 and its focused test passed, but the candidate was not reviewed or integrated. Causal correction: return to To Do and start attempt 2 with all active-checkpoint metadata present before worker dispatch.
 ---
 <!-- COMMENTS:END -->
