@@ -5,7 +5,7 @@ status: Rework
 assignee:
   - '@codex-manager'
 created_date: '2026-09-27 09:45'
-updated_date: '2026-09-27 13:58'
+updated_date: '2026-09-27 15:30'
 labels:
   - controlled-change
   - automation
@@ -80,8 +80,12 @@ Add a fail-closed Demo Pending state for tasks whose exact candidate, every non-
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-163-attempt-2
-Verification commands: automation/bin/swarm verify-candidate BGOW-001.163 --base A --candidate C; focused Demo Pending state-transition tests; make verify-automation; git diff --check
-Repeat review areas: delayed Demo Pending-to-Done closure after unrelated campaign commits; human-demo AC eligibility must reject engineering criteria; incomplete final closure must fail after a valid Demo Pending checkpoint; checked deferred-AC regression must exercise the checked-ID case
+Attempt: 3
+Worker branch: codex/bgow-001-163-attempt-3
+Verification commands: automation/bin/swarm verify-candidate BGOW-001.163 --base A --candidate C; focused Demo Pending and final-demo transition tests; make verify-automation; git diff --check
+Repeat review areas: delayed Demo Pending-to-Done closure after unrelated commits; exact human-demo eligibility including .150 AC6 while excluding engineering ACs; incomplete final closure; checked deferred-ID refusal in isolation; append-only IAM deferral settlement compatibility
+Rework cause triage after attempts 1-2:
+- Eligibility relied on literal demo-context words after detecting a human action. This missed the explicitly human-visible final-release observation in .150 AC6. Expand only for the existing human-visible observation marker and lock the actual .150/.144/.46/.163 eligibility boundary in tests.
+- The checked-deferred test also left a non-deferred engineering AC unchecked, so its refusal did not prove the checked deferred ID was rejected. Isolate the deferred ID with all other criteria checked and assert the exact refusal.
+- The final-demo transition allowed only Demo evidence rows, despite current .150 and owner contracts requiring preserved STAGED rows plus appended SETTLED carriers. Allow only exact deferred-demo evidence and well-formed settlement rows, and test both accepted owner closure and refusal of malformed or incomplete additions.
 <!-- SECTION:NOTES:END -->
