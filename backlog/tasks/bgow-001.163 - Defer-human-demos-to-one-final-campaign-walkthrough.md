@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.163
 title: Defer human demos to one final campaign walkthrough
-status: In Progress
+status: Rework
 assignee:
   - '@codex-manager'
 created_date: '2026-09-27 09:45'
-updated_date: '2026-09-27 12:06'
+updated_date: '2026-09-27 13:58'
 labels:
   - controlled-change
   - automation
@@ -80,7 +80,8 @@ Add a fail-closed Demo Pending state for tasks whose exact candidate, every non-
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-163-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-163-attempt-2
 Verification commands: automation/bin/swarm verify-candidate BGOW-001.163 --base A --candidate C; focused Demo Pending state-transition tests; make verify-automation; git diff --check
+Repeat review areas: delayed Demo Pending-to-Done closure after unrelated campaign commits; human-demo AC eligibility must reject engineering criteria; incomplete final closure must fail after a valid Demo Pending checkpoint; checked deferred-AC regression must exercise the checked-ID case
 <!-- SECTION:NOTES:END -->
