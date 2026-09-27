@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.163
 title: Defer human demos to one final campaign walkthrough
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex-manager'
 created_date: '2026-09-27 09:45'
-updated_date: '2026-09-27 11:41'
+updated_date: '2026-09-27 12:06'
 labels:
   - controlled-change
   - automation
@@ -75,3 +76,11 @@ acceptance_ids: ACC-035
 <!-- SECTION:PLAN:BEGIN -->
 Add a fail-closed Demo Pending state for tasks whose exact candidate, every non-demo acceptance criterion, Definition of Done, declared verification, independent review and integration have passed while named human-demo ACs remain unchecked. Record the exact deferred AC identifiers in the task Final Summary; replay both the A→C→Demo Pending checkpoint and the later Demo Pending→Done checkpoint against the same candidate, allowing no unlisted unchecked criteria or unchecked DoD item. Permit Demo Pending dependencies only for ordinary engineering and provisional RC materialization; keep BGOW-001.46, BGOW-001.47 and campaign completion gated on full Done so the final human evidence, index signing, immutable cutover and post-teardown review retain their required order. Stage exact technical carrier results in append-only Demo Pending summaries for explicitly revised consumers without turning them into PASS, settled owner rows or effective READY. The one final owner-run campaign walkthrough uses a complete ordered matrix, covers all pending flows and repeats, demonstrates RC before INDEX, demonstrates the generated INDEX before the horizon, and ends with the actual post-teardown observation; as each task-specific demonstration is completed in that same walkthrough, the manager records its task-only Demo Pending→Done evidence checkpoint before advancing to the next release stage. Update the ledger state machine, dependency/status/replay/completion checks, focused tests, manager/worker/reviewer instructions and generated role adapters. Leave canonical docs and baseline unchanged. Run focused state-transition tests, make verify-automation and git diff --check.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-163-attempt-1
+Verification commands: automation/bin/swarm verify-candidate BGOW-001.163 --base A --candidate C; focused Demo Pending state-transition tests; make verify-automation; git diff --check
+<!-- SECTION:NOTES:END -->
