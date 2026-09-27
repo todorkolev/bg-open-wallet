@@ -132,7 +132,13 @@ internal fun mdocCerts(now: Instant, runId: String, trustProjectionKey: KeyPair 
     return MdocCerts(material, signer, teardown, activation)
 }
 
+// The JDK TLS verifier checks transport validity against the real system date,
+// not the fixed application clock, so these bounds are fixed and not derived from it.
+private val tlsNotBefore: Instant = Instant.parse("2026-01-01T00:00:00Z")
+private val tlsNotAfter: Instant = Instant.parse("2036-01-01T00:00:00Z")
+
 internal fun tlsCerts(now: Instant): TlsCerts {
+    check(!now.isBefore(tlsNotBefore) && now.isBefore(tlsNotAfter)) { "transport validity must cover $now" }
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
     val rootKey = attestEcKey()
     val edgeKey = attestEcKey()
@@ -141,8 +147,8 @@ internal fun tlsCerts(now: Instant): TlsCerts {
     val extensions = JcaX509ExtensionUtils()
     val root = JcaX509CertificateConverter().setProvider("BC").getCertificate(
         JcaX509v3CertificateBuilder(
-            rootName, BigInteger.valueOf(301), Date.from(now.minusSeconds(60)),
-            Date.from(now.plusSeconds(31L * 86400)), rootName, rootKey.public,
+            rootName, BigInteger.valueOf(301), Date.from(tlsNotBefore),
+            Date.from(tlsNotAfter), rootName, rootKey.public,
         ).apply {
             addExtension(Extension.basicConstraints, true, BasicConstraints(0))
             addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
@@ -150,8 +156,8 @@ internal fun tlsCerts(now: Instant): TlsCerts {
     )
     val edge = JcaX509CertificateConverter().setProvider("BC").getCertificate(
         JcaX509v3CertificateBuilder(
-            rootName, BigInteger.valueOf(302), Date.from(now.minusSeconds(30)),
-            Date.from(now.plusSeconds(31L * 86400)), edgeName, edgeKey.public,
+            rootName, BigInteger.valueOf(302), Date.from(tlsNotBefore),
+            Date.from(tlsNotAfter), edgeName, edgeKey.public,
         ).apply {
             addExtension(Extension.basicConstraints, true, BasicConstraints(false))
             addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
