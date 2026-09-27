@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@bgow-162-implementation-opus55-a1'
 created_date: '2026-09-27 02:48'
-updated_date: '2026-09-27 03:46'
+updated_date: '2026-09-27 04:08'
 labels:
   - implementation
 milestone: m-0
@@ -72,6 +72,8 @@ Attempt base: clean reviewed plan P=0dcc46189a3a0a8d03917fcae4e747b1e9de61b4; ac
 Candidate branch: codex/bgow-001-162-attempt-1
 Implementation worker: bgow-162-implementation-opus55-a1
 Scope: integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/AttestationFixtures.kt only.
+
+Dispatch recovery: the isolated container Claude turn failed at launch because that container's OAuth session had expired; it made no source changes. The host Claude CLI is logged in, so this worker will run in the local profile. This recovery checkpoint is the exact candidate base. Worker branch: codex/bgow-001-162-attempt-1.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
