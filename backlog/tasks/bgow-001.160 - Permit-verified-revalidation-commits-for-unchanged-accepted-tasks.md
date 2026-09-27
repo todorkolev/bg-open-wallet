@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - codex-root-manager
 created_date: '2026-09-22 02:55'
-updated_date: '2026-09-26 18:27'
+updated_date: '2026-09-27 03:29'
 labels:
   - implementation
   - controlled-change
@@ -21,6 +21,8 @@ references:
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - docs/evidence/README.md
   - docs/architecture/release-profiles.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/acceptance-criteria.md
 modified_files:
   - automation/verify_candidate.py
   - automation/tests/test_candidate.py
@@ -39,7 +41,9 @@ Work package: WP-10
 Blocking decisions: none
 
 Outcome: a previously accepted ordinary task reopened only for dependency/input revalidation can reach a fresh exact-candidate acceptance without a fabricated product change. An explicit reviewed revalidation assignment admits a distinct empty candidate commit while preserving the existing checkpoint, review, verification and integration gates.
-Ownership: manager-only controlled change of the existing campaign runtime. This closes planning-review F1 at 62e80b83b01043b0e3fdd1f33b3192ca10eaeada; it creates no product capability or new foundation gate.
+requirement_ids: GOV-002; SUP-001
+acceptance_ids: ACC-035
+Ownership: manager-only controlled change of the existing campaign runtime. This closes planning-review F1 at 62e80b83b01043b0e3fdd1f33b3192ca10eaeada; it creates no product capability or new foundation gate. These IDs describe only role-separated review and exact candidate verification support.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

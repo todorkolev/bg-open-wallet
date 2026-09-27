@@ -4,7 +4,7 @@ title: Align campaign automation with the FULL profile final review contract
 status: To Do
 assignee: []
 created_date: '2026-09-26 17:54'
-updated_date: '2026-09-26 18:27'
+updated_date: '2026-09-27 03:29'
 labels:
   - controlled-change
   - automation
@@ -19,6 +19,8 @@ references:
   - baseline/test-profiles/onboarding-synthetic-v1.yaml
   - docs/evidence/README.md
   - docs/architecture/release-profiles.md
+  - docs/requirements/cross-cutting.md
+  - docs/requirements/acceptance-criteria.md
 modified_files:
   - automation/README.md
 parent_task_id: BGOW-001
@@ -33,8 +35,9 @@ Work package: WP-99
 Blocking decisions: none
 
 Outcome: make campaign instructions apply the current selected-profile final review contract consistently. SYNTHETIC_FULL_V1 follows DEC-030 fresh native procedural TECHNICAL, SECURITY and PRIVACY assessments; SYNTHETIC_E2E_V1 retains its external-keyholder ceremonies and authenticated verdict requirements. Resolve the accepted BGOW-001.130 manager-owned automation handoff before the release tail without changing canonical requirements, schemas or product source.
-
-Ownership refinement: BGOW-001.160 owns the already-scoped manager-skill repair; this task owns only the remaining automation/README.md counterpart. The prior BGOW-001.130 handoff establishes the defect, not a new runtime input required for this text repair.
+requirement_ids: GOV-002; SUP-001
+acceptance_ids: ACC-035
+Ownership refinement: BGOW-001.160 owns the already-scoped manager-skill repair; this task owns only the remaining automation/README.md counterpart. The prior BGOW-001.130 handoff establishes the defect, not a new runtime input required for this text repair. These IDs describe only role-separated review and exact candidate verification support; this task claims no product capability.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
