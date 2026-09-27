@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-11 06:36'
-updated_date: '2026-09-27 11:02'
+updated_date: '2026-09-27 11:38'
 labels:
   - feature
   - implementation
@@ -68,7 +68,7 @@ journey_ids: J-22
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Replay the parent component-runtime and integrated-runtime key and control-plane matrices against the running FULL composition with the real broker, SPIRE, Keycloak, iam-controller, evidence and operations units, collect content-addressed results per deferred-condition category, and hand one carrier record per category for the exact 299 rows. Self-validate with the accepted BGOW-001.150 simulated-Done validator before acceptance, and block rather than relabel any unproducible row.
+Replay the parent component-runtime and integrated-runtime key and control-plane matrices against the running FULL composition with the real broker, SPIRE, Keycloak, iam-controller, evidence and operations units, collect content-addressed results per deferred-condition category, and hand one carrier record per category for the exact 299 rows. Self-validate each exact carrier with the accepted BGOW-001.150 staged-engineering validator before Demo Pending; after the final walkthrough, preserve the staged bytes in Done and append SETTLED records validated by simulated-Done. Block rather than relabel any unproducible row.
 
 Collect and self-validate carrier records through staged-engineering mode so downstream technical owners may proceed before the one final human walkthrough. Keep every source binding exact; a Demo Pending record is never described as a settled owner row. Final Done re-evaluation occurs only after the recorded human-demo AC is closed.
 

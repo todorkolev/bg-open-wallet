@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-26 18:51'
+updated_date: '2026-09-27 11:33'
 labels:
   - feature
   - implementation
@@ -63,7 +63,7 @@ journey_ids: J-03; J-04; J-16
 - [ ] #2 Trust, status and time projections publish immediate changes and the unchanged heartbeat within their pinned intervals from the running services, consumers refresh use-independently, and a stale or unknown projection fails closed; the no-phone-home property is asserted against the running composition
 - [ ] #3 A smoke drive calls each health endpoint through the edge, reads one signed trust projection, one status list and one typed validation result, and is part of the declared verification
 - [ ] #4 This task delivers no surface of its own; its result becomes human-visible as the typed verifier result and the offline freshness decision these services produce in the verifier portal live task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
-- [ ] #5 For exactly these selected FULL controls - DAT-001-C08 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.134/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. The worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, and the manager records them verbatim in this task's append-only Done Final Summary. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
+- [ ] #5 For exactly these selected FULL controls - DAT-001-C08 - this task materialises every required source slot from the candidate's real behaviour, uses selector task/BGOW-001.134/control/<lowercase-control-id>/oracle-v1, runs the accepted BGOW-001.144 FULL evaluator, proves the declared canonical mutation changes the accepted predicate to FAIL, and emits one immutable typed result per control with CANDIDATE_BUILD_SHA256, CANONICAL_INPUT_SET_DIGEST, CONTROL_ID, CONTROL_PLAN_SHA256, EVALUATOR_ANCHOR_SHA256, EXECUTION_ANCHOR_SHA256, EXECUTOR_MANIFEST_SHA256, PREDICATE_SPEC_SHA256, PRODUCER_MANIFEST_SHA256, PROFILE_SHA256 and RUN_ID bound to the exact accepted candidate. At Demo Pending, the worker hands the exact single-line JCS result bytes, selector, urn:sha256 digest and candidate to the manager, who records them verbatim in this task's append-only Demo Pending Final Summary as a staged engineering handoff, not human-demo PASS or final-index evidence; after the final walkthrough, the Done Final Summary preserves the same bytes. Missing slots, stale or cross-profile inputs, a digest mismatch, an unproven mutation or E2E evidence substitution fail the task.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -78,7 +78,7 @@ journey_ids: J-03; J-04; J-16
 <!-- SECTION:PLAN:BEGIN -->
 Add the missing Dockerfiles, entry points and health endpoints, route each through the edge, and prove publication, refresh and typed validation against the running composition with a smoke drive that also asserts the no-phone-home property.
 
-Execute the accepted BGOW-001.144 FULL controls for DAT-001-C08 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for the append-only Done record.
+Execute the accepted BGOW-001.144 FULL controls for DAT-001-C08 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for staged recording in the append-only Demo Pending Final Summary; preserve those exact bytes in the Done Final Summary after the final walkthrough.
 
 Wire the accepted BGOW-001.81 services/trust-publication/FullTrustPublication without weakening its structural closure: the published root set stays projected from the verified run bootstrap at the inherited nine-root cardinality and active trust-domain order, and X509_UNDER_PUBLISHED_ROOT stays separate from SIGNED_TRUST_PROJECTION_KEY_HISTORY, so an RP-access chain and a signed issuer or status key history are never published through each other's path. Assess this task's own declared namespace boundary against that wiring and record the result either way: if the service's publication inputs make PublicationRefusal.WRONG_NAMESPACE reachable, prove the refusal; if they do not, record it as an unreached constant. No safety claim follows from the constant, and this handoff adds no new security obligation or scope.
 

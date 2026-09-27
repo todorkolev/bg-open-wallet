@@ -4,7 +4,7 @@ title: Align campaign automation with the FULL profile final review contract
 status: To Do
 assignee: []
 created_date: '2026-09-26 17:54'
-updated_date: '2026-09-27 10:52'
+updated_date: '2026-09-27 11:38'
 labels:
   - controlled-change
   - automation
@@ -44,7 +44,7 @@ Ownership refinement: BGOW-001.160 owns the already-scoped manager-skill repair;
 <!-- AC:BEGIN -->
 - [ ] #1 The scoped README instructions agree with the freshly accepted BGOW-001.160 manager skill, including BGOW-001.163 Demo Pending/final-walkthrough semantics, and distinguish the selected FULL and parent E2E profiles consistently with current canonical profile and evidence rules. FULL final acceptance uses fresh native procedural assessments bound to the exact final candidate, request digest and ordered TECHNICAL, SECURITY and PRIVACY scopes; it does not require external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes.
 - [ ] #2 The parent SYNTHETIC_E2E_V1 ceremonies, caller-pinned trust set, keyholder challenge and authenticated verdict requirements remain applicable to that selected profile. No implicit profile fallback, production claim, weaker exact-commit review or task evidence is introduced; Demo Pending is never Done/PASS, and INDEX, FINAL and campaign completion remain gated on full Done evidence.
-- [ ] #3 As one named segment of the final campaign walkthrough, a human follows the profile-selected instructions against the declared FULL final-review flow and confirms that controller-exported purge evidence and observer-produced terminal evidence keep their canonical ownership; an independent reviewer repeats it and one automated smoke check verifies the profile branches and declared automation gates.
+- [ ] #3 As the pre-INDEX instructions/ownership segment of the one final campaign walkthrough, a human follows the profile-selected FULL final-review instructions and confirms the documented ownership split between controller-exported purge evidence and observer-produced terminal evidence; this does not claim that the post-cutover observation has run. BGOW-001.47 AC6 demonstrates the actual accepted roots and archive after cutover. An independent reviewer repeats the required demonstrations, and one automated smoke check verifies the profile branches and declared automation gates.
 <!-- AC:END -->
 
 ## Definition of Done

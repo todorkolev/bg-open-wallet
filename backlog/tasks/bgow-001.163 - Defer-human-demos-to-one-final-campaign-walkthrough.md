@@ -4,7 +4,7 @@ title: Defer human demos to one final campaign walkthrough
 status: To Do
 assignee: []
 created_date: '2026-09-27 09:45'
-updated_date: '2026-09-27 11:00'
+updated_date: '2026-09-27 11:41'
 labels:
   - controlled-change
   - automation
@@ -60,7 +60,7 @@ acceptance_ids: ACC-035
 - [ ] #3 Demo Pending satisfies dependency readiness for ordinary downstream engineering and provisional BGOW-001.45 RC materialization. Evidence-index BGOW-001.46 and final-review BGOW-001.47 remain strict Done gates, preserving the accepted-result, signing and immutable-horizon order; every completion path counts Demo Pending as unfinished and cannot report campaign completion until all pending demo criteria are closed.
 - [ ] #4 As each task's pending demo ACs are executed within the one final owner-run campaign walkthrough, that task can become Done only through a task-only evidence checkpoint that checks those ACs and records the exact demo result and evidence locator; replay validates both state transitions against the same exact candidate.
 - [ ] #5 Canonical docs/ and baseline/ demo requirements are unchanged. Positive and negative automation tests cover eligibility, provisional dependency readiness, strict INDEX/FINAL readiness, incomplete final-demo closure and successful exact-evidence closure; make verify-automation and git diff --check pass.
-- [ ] #6 One owner-run final campaign walkthrough covers every Demo Pending task and every exact pending human-demo AC, with each task, candidate, selected profile, run/environment, command and observation listed in a single ordered evidence matrix. It begins only after all implementation and RC candidates, automated smoke drives and independent reviews are ready; it exercises the live Tier A/Tier B and RC flows before INDEX, demonstrates the produced index and completes BGOW-001.46 before the immutable horizon, then observes BGOW-001.47 using its actual accepted post-teardown roots and archive after cutover. A fresh independent reviewer repeats the required demonstrations; no clone fixture substitutes for accepted-run teardown evidence, no flow is called PASS before execution, and no intermediate human demo is required.
+- [ ] #6 The bounded human demonstration for this task takes place in the pre-INDEX segment of the single final campaign walkthrough. A human confirms the real campaign's Demo Pending task list and exact pending AC identifiers against the ordered evidence matrix, demonstrates an actual Demo Pending eligibility/checkpoint and its task-only evidence closure against the same candidate, and confirms the matrix assigns RC/INDEX before the immutable horizon and the .47 actual-root observation after cutover. This step makes no claim that later stages have run; an independent reviewer repeats this bounded procedure, and one automated smoke check validates the matrix format and exact pending AC identities.
 <!-- AC:END -->
 
 ## Definition of Done
