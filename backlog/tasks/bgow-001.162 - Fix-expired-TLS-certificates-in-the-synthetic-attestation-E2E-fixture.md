@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.162
 title: Fix expired TLS certificates in the synthetic attestation E2E fixture
-status: In Progress
+status: Demo Pending
 assignee:
   - '@bgow-162-implementation-opus55-a1'
 created_date: '2026-09-27 02:48'
-updated_date: '2026-09-27 17:05'
+updated_date: '2026-09-27 22:09'
 labels:
   - implementation
 milestone: m-0
@@ -45,17 +45,17 @@ acceptance_ids: ACC-003
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The attestation E2E TLS root and leaf use deterministic explicit validity bounds that remain valid on the current date and throughout the campaign horizon; fixture construction does not use ambient wall-clock time or a rolling 31-day expiry.
-- [ ] #2 The initial and daily real-chain E2E path passes TLS 1.3 and HTTP/2 with certificate-chain, SAN, key-usage and validity checks enabled; no trust-manager bypass or weakened certificate verification is introduced.
-- [ ] #3 The fixed Canon.now application clock, mdoc signer/CRL validity behavior, all existing attestation E2E assertions and test names remain unchanged; only AttestationFixtures.kt changes.
+- [x] #1 The attestation E2E TLS root and leaf use deterministic explicit validity bounds that remain valid on the current date and throughout the campaign horizon; fixture construction does not use ambient wall-clock time or a rolling 31-day expiry.
+- [x] #2 The initial and daily real-chain E2E path passes TLS 1.3 and HTTP/2 with certificate-chain, SAN, key-usage and validity checks enabled; no trust-manager bypass or weakened certificate verification is introduced.
+- [x] #3 The fixed Canon.now application clock, mdoc signer/CRL validity behavior, all existing attestation E2E assertions and test names remain unchanged; only AttestationFixtures.kt changes.
 - [ ] #4 A human runs the existing initial and daily attestation flow in the FULL demo environment and confirms successful TLS 1.3/HTTP/2 operation with certificate-chain, SAN, key-usage and validity checks enabled. A fresh reviewer independently repeats the walkthrough; the focused :attest-e2e:attestTest is the automated smoke drive. Record the exact candidate, environment, command, result and human execution.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Focused attestation E2E verification and the required repository verification pass.
-- [ ] #2 Fresh independent review passes on the exact candidate commit.
-- [ ] #3 The reviewed candidate is integrated and task status/evidence are recorded.
+- [x] #1 Focused attestation E2E verification and the required repository verification pass.
+- [x] #2 Fresh independent review passes on the exact candidate commit.
+- [x] #3 The reviewed candidate is integrated and task status/evidence are recorded.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -100,3 +100,18 @@ created: 2026-09-27 07:54
 Manager disposition 2026-09-27: attempt 2 candidate 5b0c9ab90a749c8473f1a5eb5b7bbde4d2428091 received independent BLOCKED review solely for F-01 / AC4: the required human FULL demo and fresh reviewer repeat are still absent. Owner will complete the human demo later. Exact-C automated control and M1/M2 passed; no code finding. Preserve the candidate unintegrated; do not mark AC4 or DoD complete. Review report: /home/user/bgow-scratch/evidence/BGOW-001.162/2/bgow-162-native-review-g6sol-a1/review.md (SHA-256 49c8ffa1d79ffdd6959a60a7c9cbb422d51fe9ac1caaa307cb0e0da92640fbca).
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: 1e010e53bdd31957cb11a2b94176b7b2ea05907d
+Candidate commit: 2c5c3f4397e5aa0a29ffc0ccb67f0564f06a577f
+Reviewed candidate: 2c5c3f4397e5aa0a29ffc0ccb67f0564f06a577f
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 2c5c3f4397e5aa0a29ffc0ccb67f0564f06a577f
+Deferred human-demo ACs: #4
+
+Repository gate evidence: `make verify` passed in the project devcontainer at exact candidate C3; `git diff --check` exit code 0. The complete log is `/home/user/bgow-scratch/evidence/BGOW-001.162/3/manager-codex-bgow-supervision-20260927/make-verify-c3-container-exact.log` (SHA-256 `9c3fb99ecc700e7b4c9d5d25c6b276493f689d7c8f75a9faf831c8a0cb994634`); `make_verify_exit_code=0`, completed 2026-09-27T22:01:52Z. AC #4 remains unchecked for the final human walkthrough.
+<!-- SECTION:FINAL_SUMMARY:END -->
