@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@bgow-162-implementation-opus55-a1'
 created_date: '2026-09-27 02:48'
-updated_date: '2026-09-27 04:09'
+updated_date: '2026-09-27 04:10'
 labels:
   - implementation
 milestone: m-0
@@ -68,11 +68,11 @@ Change only AttestationFixtures.kt. Keep Canon.now and the application MutableCl
 
 <!-- SECTION:NOTES:BEGIN -->
 Attempt: 1
-Reviewed plan checkpoint P: 0dcc46189a3a0a8d03917fcae4e747b1e9de61b4.
-Container worker bgow-144-rebind-opus55-a10-20260926 failed before source edits because its OAuth session expired. The host Claude CLI is logged in.
-Candidate base: this recovery checkpoint.
+Candidate base: this recovery checkpoint; the exact commit SHA is recorded at dispatch.
 Worker branch: codex/bgow-001-162-attempt-1
+Verification commands: ./gradlew :attest-e2e:attestTest; make verify
 Implementation worker: bgow-162-implementation-opus55-a1
+Dispatch recovery: container worker bgow-144-rebind-opus55-a10-20260926 failed before source edits because its OAuth session expired. Host Claude CLI authentication is valid.
 Scope: integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/AttestationFixtures.kt only.
 <!-- SECTION:NOTES:END -->
 
