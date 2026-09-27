@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.163
 title: Defer human demos to one final campaign walkthrough
-status: Rework
+status: Demo Pending
 assignee:
   - '@codex-manager'
 created_date: '2026-09-27 09:45'
-updated_date: '2026-09-27 15:30'
+updated_date: '2026-09-27 16:22'
 labels:
   - controlled-change
   - automation
@@ -56,19 +56,19 @@ acceptance_ids: ACC-035
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A distinct Demo Pending state is recorded only after the exact candidate has passed all engineering acceptance criteria, verification and independent review and is integrated; the Final Summary records the exact still-unchecked human-demo AC identifiers.
-- [ ] #2 Every listed demo AC remains unchecked, every unlisted AC and every DoD item is checked, and ledger validation replays the exact candidate plus the Demo Pending state checkpoint and rejects missing, extra, duplicate or already-checked deferred AC identifiers.
-- [ ] #3 Demo Pending satisfies dependency readiness for ordinary downstream engineering and provisional BGOW-001.45 RC materialization. Evidence-index BGOW-001.46 and final-review BGOW-001.47 remain strict Done gates, preserving the accepted-result, signing and immutable-horizon order; every completion path counts Demo Pending as unfinished and cannot report campaign completion until all pending demo criteria are closed.
-- [ ] #4 As each task's pending demo ACs are executed within the one final owner-run campaign walkthrough, that task can become Done only through a task-only evidence checkpoint that checks those ACs and records the exact demo result and evidence locator; replay validates both state transitions against the same exact candidate.
-- [ ] #5 Canonical docs/ and baseline/ demo requirements are unchanged. Positive and negative automation tests cover eligibility, provisional dependency readiness, strict INDEX/FINAL readiness, incomplete final-demo closure and successful exact-evidence closure; make verify-automation and git diff --check pass.
+- [x] #1 A distinct Demo Pending state is recorded only after the exact candidate has passed all engineering acceptance criteria, verification and independent review and is integrated; the Final Summary records the exact still-unchecked human-demo AC identifiers.
+- [x] #2 Every listed demo AC remains unchecked, every unlisted AC and every DoD item is checked, and ledger validation replays the exact candidate plus the Demo Pending state checkpoint and rejects missing, extra, duplicate or already-checked deferred AC identifiers.
+- [x] #3 Demo Pending satisfies dependency readiness for ordinary downstream engineering and provisional BGOW-001.45 RC materialization. Evidence-index BGOW-001.46 and final-review BGOW-001.47 remain strict Done gates, preserving the accepted-result, signing and immutable-horizon order; every completion path counts Demo Pending as unfinished and cannot report campaign completion until all pending demo criteria are closed.
+- [x] #4 As each task's pending demo ACs are executed within the one final owner-run campaign walkthrough, that task can become Done only through a task-only evidence checkpoint that checks those ACs and records the exact demo result and evidence locator; replay validates both state transitions against the same exact candidate.
+- [x] #5 Canonical docs/ and baseline/ demo requirements are unchanged. Positive and negative automation tests cover eligibility, provisional dependency readiness, strict INDEX/FINAL readiness, incomplete final-demo closure and successful exact-evidence closure; make verify-automation and git diff --check pass.
 - [ ] #6 The bounded human demonstration for this task takes place in the pre-INDEX segment of the single final campaign walkthrough. A human confirms the real campaign's Demo Pending task list and exact pending AC identifiers against the ordered evidence matrix, demonstrates an actual Demo Pending eligibility/checkpoint and its task-only evidence closure against the same candidate, and confirms the matrix assigns RC/INDEX before the immutable horizon and the .47 actual-root observation after cutover. This step makes no claim that later stages have run; an independent reviewer repeats this bounded procedure, and one automated smoke check validates the matrix format and exact pending AC identities.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -89,3 +89,16 @@ Rework cause triage after attempts 1-2:
 - The checked-deferred test also left a non-deferred engineering AC unchecked, so its refusal did not prove the checked deferred ID was rejected. Isolate the deferred ID with all other criteria checked and assert the exact refusal.
 - The final-demo transition allowed only Demo evidence rows, despite current .150 and owner contracts requiring preserved STAGED rows plus appended SETTLED carriers. Allow only exact deferred-demo evidence and well-formed settlement rows, and test both accepted owner closure and refusal of malformed or incomplete additions.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 3
+Assigned base: cd638ed97b9dac0bfdedc1f44172f1ea13c65a5f
+Candidate commit: 299130c803d7ab196240fcad0a682ac40485fedb
+Reviewed candidate: 299130c803d7ab196240fcad0a682ac40485fedb
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 299130c803d7ab196240fcad0a682ac40485fedb
+Deferred human-demo ACs: #6
+<!-- SECTION:FINAL_SUMMARY:END -->
