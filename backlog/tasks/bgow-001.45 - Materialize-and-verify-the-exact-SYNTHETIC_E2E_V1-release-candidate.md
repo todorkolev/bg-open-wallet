@@ -4,7 +4,7 @@ title: Materialize and verify the exact SYNTHETIC_FULL_V1 release candidate
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-27 03:01'
+updated_date: '2026-09-27 09:46'
 labels:
   - feature
   - implementation
@@ -12,7 +12,6 @@ labels:
   - security
 milestone: m-0
 dependencies:
-  - BGOW-001.80
   - BGOW-001.01
   - BGOW-001.02
   - BGOW-001.03
@@ -23,12 +22,74 @@ dependencies:
   - BGOW-001.08
   - BGOW-001.09
   - BGOW-001.10
+  - BGOW-001.100
+  - BGOW-001.101
+  - BGOW-001.102
+  - BGOW-001.103
+  - BGOW-001.104
+  - BGOW-001.105
+  - BGOW-001.106
+  - BGOW-001.107
+  - BGOW-001.108
+  - BGOW-001.109
   - BGOW-001.11
+  - BGOW-001.110
+  - BGOW-001.111
+  - BGOW-001.112
+  - BGOW-001.113
+  - BGOW-001.114
+  - BGOW-001.115
+  - BGOW-001.116
+  - BGOW-001.117
+  - BGOW-001.118
+  - BGOW-001.119
   - BGOW-001.12
+  - BGOW-001.120
+  - BGOW-001.121
+  - BGOW-001.122
+  - BGOW-001.123
+  - BGOW-001.124
+  - BGOW-001.125
+  - BGOW-001.126
+  - BGOW-001.127
+  - BGOW-001.128
+  - BGOW-001.129
   - BGOW-001.13
+  - BGOW-001.130
+  - BGOW-001.131
+  - BGOW-001.132
+  - BGOW-001.133
+  - BGOW-001.134
+  - BGOW-001.135
+  - BGOW-001.136
+  - BGOW-001.137
+  - BGOW-001.138
+  - BGOW-001.139
   - BGOW-001.14
+  - BGOW-001.140
+  - BGOW-001.141
+  - BGOW-001.142
+  - BGOW-001.143
+  - BGOW-001.144
+  - BGOW-001.145
+  - BGOW-001.146
+  - BGOW-001.147
+  - BGOW-001.148
+  - BGOW-001.149
   - BGOW-001.15
+  - BGOW-001.151
+  - BGOW-001.152
+  - BGOW-001.153
+  - BGOW-001.154
+  - BGOW-001.155
+  - BGOW-001.156
+  - BGOW-001.157
+  - BGOW-001.158
+  - BGOW-001.159
   - BGOW-001.16
+  - BGOW-001.161
+  - BGOW-001.162
+  - BGOW-001.163
   - BGOW-001.17
   - BGOW-001.18
   - BGOW-001.19
@@ -85,6 +146,7 @@ dependencies:
   - BGOW-001.75
   - BGOW-001.76
   - BGOW-001.77
+  - BGOW-001.80
   - BGOW-001.81
   - BGOW-001.82
   - BGOW-001.83
@@ -104,67 +166,6 @@ dependencies:
   - BGOW-001.97
   - BGOW-001.98
   - BGOW-001.99
-  - BGOW-001.100
-  - BGOW-001.101
-  - BGOW-001.102
-  - BGOW-001.103
-  - BGOW-001.104
-  - BGOW-001.105
-  - BGOW-001.106
-  - BGOW-001.107
-  - BGOW-001.108
-  - BGOW-001.109
-  - BGOW-001.110
-  - BGOW-001.111
-  - BGOW-001.112
-  - BGOW-001.113
-  - BGOW-001.114
-  - BGOW-001.115
-  - BGOW-001.116
-  - BGOW-001.117
-  - BGOW-001.118
-  - BGOW-001.119
-  - BGOW-001.120
-  - BGOW-001.121
-  - BGOW-001.122
-  - BGOW-001.123
-  - BGOW-001.124
-  - BGOW-001.125
-  - BGOW-001.126
-  - BGOW-001.127
-  - BGOW-001.128
-  - BGOW-001.129
-  - BGOW-001.130
-  - BGOW-001.131
-  - BGOW-001.132
-  - BGOW-001.133
-  - BGOW-001.134
-  - BGOW-001.135
-  - BGOW-001.136
-  - BGOW-001.137
-  - BGOW-001.138
-  - BGOW-001.139
-  - BGOW-001.140
-  - BGOW-001.141
-  - BGOW-001.142
-  - BGOW-001.143
-  - BGOW-001.144
-  - BGOW-001.145
-  - BGOW-001.146
-  - BGOW-001.147
-  - BGOW-001.148
-  - BGOW-001.149
-  - BGOW-001.151
-  - BGOW-001.152
-  - BGOW-001.153
-  - BGOW-001.154
-  - BGOW-001.155
-  - BGOW-001.156
-  - BGOW-001.157
-  - BGOW-001.158
-  - BGOW-001.159
-  - BGOW-001.161
-  - BGOW-001.162
 references:
   - baseline/change-watch.md
   - baseline/conformance-profile.md
