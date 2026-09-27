@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.162
 title: Fix expired TLS certificates in the synthetic attestation E2E fixture
-status: Blocked
+status: To Do
 assignee:
   - '@bgow-162-implementation-opus55-a1'
 created_date: '2026-09-27 02:48'
-updated_date: '2026-09-27 07:54'
+updated_date: '2026-09-27 16:55'
 labels:
   - implementation
 milestone: m-0
