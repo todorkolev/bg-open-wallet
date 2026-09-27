@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.162
 title: Fix expired TLS certificates in the synthetic attestation E2E fixture
-status: To Do
+status: In Progress
 assignee:
-  - '@bgow-144-rebind-opus55-a10-20260926'
+  - '@bgow-162-implementation-opus55-a1'
 created_date: '2026-09-27 02:48'
-updated_date: '2026-09-27 03:30'
+updated_date: '2026-09-27 03:46'
 labels:
   - implementation
 milestone: m-0
@@ -63,6 +63,16 @@ acceptance_ids: ACC-003
 <!-- SECTION:PLAN:BEGIN -->
 Change only AttestationFixtures.kt. Keep Canon.now and the application MutableClock fixed. Give the synthetic transport root and leaf a deterministic fixed validity interval whose start precedes the canonical test instant and whose end remains comfortably in the future. Preserve signing, trust chain, SAN, key usage and the actual JVM TLS verifier. A human walkthrough and independent repeat use the existing initial and daily attestation flow in the FULL demo environment; the focused :attest-e2e:attestTest is the automated smoke drive. Record the exact candidate, environment, command, result and human execution. Run this targeted check before expensive gates; after exact-candidate PASS, run make verify in the project's devcontainer.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Attempt base: clean reviewed plan P=0dcc46189a3a0a8d03917fcae4e747b1e9de61b4; active checkpoint A is this task-state commit.
+Candidate branch: codex/bgow-001-162-attempt-1
+Implementation worker: bgow-162-implementation-opus55-a1
+Scope: integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/AttestationFixtures.kt only.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
