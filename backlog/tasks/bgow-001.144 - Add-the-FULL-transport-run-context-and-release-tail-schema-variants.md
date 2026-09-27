@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: In Progress
+status: Blocked
 assignee:
   - '@bgow-144-rebind-opus55-a10-20260926'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-27 00:42'
+updated_date: '2026-09-27 02:49'
 labels:
   - implementation
 milestone: m-0
@@ -253,4 +253,15 @@ Review of attempt 11: C11=c63cf4bd20bc07084a5a49cf933b3ec2e7f4ebd5 remains unint
 Bounded repeated-finding triage after exact C11 review: (1) Proportionate: yes; AC9/AC10 require coherent evidence-bound readiness and fail-closed execution, while the synthetic profile makes no production claim. (2) Ownership overlap: no; `.144` owns the declared `packages/testkit/control-execution` consumer/validator; `.137` owns later final-readiness generation, which does not own runtime binding enforcement. (3) Canonical-document cause: no; AC9/AC10 and `docs/delivery/onboarding-implementation-plan.md` require profile/digest-bound readiness and say candidate READY is not accepted automatically; no contradictory requirement was found. (4) Achievable: yes; the canonical admission vectors, contract rows, referenced artifacts and existing domain evidence provide independent expected bindings, and exact-C controls reproduced four false-positive mutations. (5) Conclusion: genuine implementation defect in the already reviewed scope. Preserve P, Plan, AC/DoD and all 80 scope entries; join artifact/schema/domain/disposition fields to their existing evidence authorities, with passing controls and recomputed-digest refusals through raw and default-file execution.
 
 Checkpoint sequencing: this Rework checkpoint records Attempt 12; `validate_active_checkpoint` requires the next active checkpoint A13 to record Attempt 13 from this durable parent. No candidate is based on an Attempt-12 checkpoint.
+
+Manager gate blocker 2026-09-27: C13 is integrated and independent review PASS, but devcontainer make verify exits at :attest-e2e:attestTest because the unchanged test TLS certificate expires 2026-09-24 while JVM validation uses actual 2026-09-27. This path is outside this task's 80-entry scope. Follow-up BGOW-001.162 fixes the isolated fixture; no .144 scope or plan changes.
 <!-- SECTION:NOTES:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+created: 2026-09-27 02:49
+---
+C13 is integrated and independently reviewed, but manager make verify failed on the unchanged, out-of-scope attestation TLS fixture: Canon.now=2026-08-24T12:00:05Z makes tlsCerts expire 2026-09-24; current system date is 2026-09-27. See /home/user/bgow-scratch/evidence/BGOW-001.144/13/manager/make-verify-devcontainer.log (SHA-256 43dd410ba221386c5f31403298dd7cb32d562fd41c07878911292eb91a143b3b). Preserve C13 and the fixed 80-path plan; unblock only after BGOW-001.162 repairs the separate test fixture and the current full gate passes.
+---
+<!-- COMMENTS:END -->
