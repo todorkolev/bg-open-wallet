@@ -5,13 +5,14 @@ status: To Do
 assignee:
   - codex-root-manager
 created_date: '2026-09-22 02:55'
-updated_date: '2026-09-27 03:29'
+updated_date: '2026-09-27 10:51'
 labels:
   - implementation
   - controlled-change
 milestone: m-0
 dependencies:
   - BGOW-001.144
+  - BGOW-001.163
 references:
   - docs/delivery/work-packages.md
   - docs/delivery/quality-gates.md
@@ -52,7 +53,7 @@ Ownership: manager-only controlled change of the existing campaign runtime. This
 - [ ] #2 The candidate remains a distinct single non-merge commit with sole parent the exact active checkpoint A, and the campaign HEAD remains A during validation/review. candidate == base stays invalid. Existing task-only checkpoint, monotonic attempt, immutable planning contract, file-mode and ancestry checks remain enforced; revalidation creates no bypass around them.
 - [ ] #3 A revalidation candidate has an empty tracked diff against A. A nonempty revalidation candidate is refused; any required source repair returns to the manager for an ordinary revised plan. Ordinary tasks without the explicit revalidation label still reject empty candidates, and campaign/controlled-change tasks are not admitted through this ordinary-task mode. No permission, forbidden scope or source-write allowance is widened.
 - [ ] #4 Successful verification reports the revalidation mode and the prior Done checkpoint/candidate used for eligibility, while reporting zero changed paths honestly. It does not claim code changes or reuse an earlier verdict. New manager verification of all declared checks, a fresh independent review of all current AC/DoD on exact C, fast-forward to exact C and the normal task-only Done commit remain required.
-- [ ] #5 The existing manager, implementer and reviewer skills explain the bounded mode and its unchanged evidence obligations without a new service, ledger, schema family or alternate completion protocol. The task state still uses Backlog CLI and the existing A/C/Done sequence; no direct To Do-to-Done shortcut or equality of candidate and base is introduced.
+- [ ] #5 The existing manager, implementer and reviewer skills explain the bounded mode and its unchanged evidence obligations without a new service, ledger, schema family or alternate completion protocol. The task state still uses Backlog CLI and the exact A/C lifecycle; when only named human-demo ACs remain it uses Demo Pending and permits Done only after exact final-demo evidence, with no direct To Do-to-Done shortcut or equality of candidate and base.
 - [ ] #6 Focused regression tests demonstrate a permitted historical-contract-preserving empty candidate and intended-site refusals for missing prior acceptance, changed obligations/scope, ordinary empty candidates, nonempty revalidation and candidate-equals-base. Existing checkpoint/ancestry/scope/attempt tests and every existing test name are retained; make verify-automation and git diff --check pass on the exact candidate.
 - [ ] #7 The declared manage-campaign skill applies the selected FULL final review contract consistently with DEC-030: fresh native procedural TECHNICAL, SECURITY and PRIVACY assessments bind the exact final candidate and request digest; FULL does not require external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes. Parent E2E ceremonies and authenticated verdicts remain required for that selected profile. No profile fallback, production claim or weaker exact-commit, task evidence, controller/observer ownership or completion gate is introduced; a human instruction walkthrough, independent repeat and one automated profile-branch smoke prove this distinction.
 <!-- AC:END -->
@@ -68,6 +69,8 @@ Ownership: manager-only controlled change of the existing campaign runtime. This
 
 <!-- SECTION:PLAN:BEGIN -->
 Revalidate all six retained bounded ordinary-task revalidation obligations against the current implementation without transferring historical acceptance. Repair the independently identified RP-01 instruction defect in the already-scoped manage-campaign skill: selected SYNTHETIC_FULL_V1 activation, FINAL and completion instructions follow the current DEC-030 procedural review contract, while the parent E2E profile retains its authenticated external ceremonies. Keep serial A/C/Done gates, manager ownership, every existing candidate/history/scope/attempt refusal and all prior test properties unchanged. This is a genuine nonempty manager-owned controlled documentation candidate, not empty controlled revalidation or a new admission mode. Execute focused retained regression checks and a minimal profile-branch smoke, then exact-candidate make verify-automation and fresh independent review. The README counterpart is separately owned by BGOW-001.161.
+
+This task follows BGOW-001.163. Preserve its Demo Pending eligibility, staged technical handoffs and strict Done-only INDEX/FINAL/completion gates in the manager and worker instructions while closing the selected-profile final-review contract; do not replace the final-demo lifecycle with the earlier A/C/Done-only wording.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

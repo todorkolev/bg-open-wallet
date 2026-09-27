@@ -4,7 +4,7 @@ title: Aggregate and sign the accepted implementation evidence index
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-11 06:36'
+updated_date: '2026-09-27 10:52'
 labels:
   - feature
   - controlled-change
@@ -79,6 +79,8 @@ risk_ids: R-01-R-29
 Before the immutable run horizon, use the accepted evidence tooling and the current project run signers to validate every prior task and RC record of both overlays, the candidate-cut record and proof and the external artifact, transparency, witness and archive evidence, then generate exactly the unsigned index and its two DSSE siblings. Record each row against the exact accepted candidate, inputs, command and result, and record an unresolved control with its honest missing input instead of a fabricated pass. Trace one row back to its producing task as a human and let the reviewer repeat it. Finish the fresh review and Done before the automatic teardown. Change no other file; a missed deadline or binding mismatch invalidates the run rather than enabling post-teardown signing. No external keyholder, MobSF result or DSSE qualification result is a prerequisite. Consume and verify the frozen BGOW-001.144 FULL control plan and the final accepted FULL readiness instance, each with its exact producing-candidate, fresh-review and Done lineage, bind their digests in the selected-profile index and reject a missing, stale, cross-profile or incomplete join. Preserve the separate E2E lineage when indexing its historical evidence; produce no missing upstream readiness evidence in this task.
 
 Use the accepted BGOW-001.144 FULL plan as the sole row set and join exactly one independently accepted result per row from the declared implementation owner or .45 absence execution. Validate all bindings, mutation proof and lineage before signing the index; never promote generated readiness or E2E evidence into a FULL result.
+
+Do not dispatch or sign this index while any required upstream task remains Demo Pending: the one final campaign walkthrough first executes and closes pending upstream demos (including the exact RC Tier A/Tier B run), then this task generates and demonstrates the index, passes fresh review and reaches Done before the immutable horizon. The later .47 post-teardown observation is the terminal phase of that same walkthrough.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

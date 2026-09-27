@@ -4,7 +4,7 @@ title: Defer human demos to one final campaign walkthrough
 status: To Do
 assignee: []
 created_date: '2026-09-27 09:45'
-updated_date: '2026-09-27 09:46'
+updated_date: '2026-09-27 11:00'
 labels:
   - controlled-change
   - automation
@@ -36,6 +36,7 @@ modified_files:
   - automation/tests
   - .codex/agents
   - .claude/agents
+  - automation/roles/worker.md
 parent_task_id: BGOW-001
 type: chore
 ordinal: 163000
@@ -56,9 +57,10 @@ acceptance_ids: ACC-035
 <!-- AC:BEGIN -->
 - [ ] #1 A distinct Demo Pending state is recorded only after the exact candidate has passed all engineering acceptance criteria, verification and independent review and is integrated; the Final Summary records the exact still-unchecked human-demo AC identifiers.
 - [ ] #2 Every listed demo AC remains unchecked, every unlisted AC and every DoD item is checked, and ledger validation replays the exact candidate plus the Demo Pending state checkpoint and rejects missing, extra, duplicate or already-checked deferred AC identifiers.
-- [ ] #3 Demo Pending satisfies task dependency readiness so downstream engineering can proceed, while status and completion checks count it as unfinished and cannot report campaign completion until all pending demo criteria are closed.
-- [ ] #4 After the final owner-run demo, a Demo Pending task can become Done only through a task-only evidence checkpoint that checks its pending ACs and records the final demo result and evidence locator; replay validates both state transitions against the same exact candidate.
-- [ ] #5 Canonical docs/ and baseline/ demo requirements are unchanged. Positive and negative automation tests cover eligibility, dependency readiness, incomplete final-demo closure and successful exact-evidence closure; make verify-automation and git diff --check pass.
+- [ ] #3 Demo Pending satisfies dependency readiness for ordinary downstream engineering and provisional BGOW-001.45 RC materialization. Evidence-index BGOW-001.46 and final-review BGOW-001.47 remain strict Done gates, preserving the accepted-result, signing and immutable-horizon order; every completion path counts Demo Pending as unfinished and cannot report campaign completion until all pending demo criteria are closed.
+- [ ] #4 As each task's pending demo ACs are executed within the one final owner-run campaign walkthrough, that task can become Done only through a task-only evidence checkpoint that checks those ACs and records the exact demo result and evidence locator; replay validates both state transitions against the same exact candidate.
+- [ ] #5 Canonical docs/ and baseline/ demo requirements are unchanged. Positive and negative automation tests cover eligibility, provisional dependency readiness, strict INDEX/FINAL readiness, incomplete final-demo closure and successful exact-evidence closure; make verify-automation and git diff --check pass.
+- [ ] #6 One owner-run final campaign walkthrough covers every Demo Pending task and every exact pending human-demo AC, with each task, candidate, selected profile, run/environment, command and observation listed in a single ordered evidence matrix. It begins only after all implementation and RC candidates, automated smoke drives and independent reviews are ready; it exercises the live Tier A/Tier B and RC flows before INDEX, demonstrates the produced index and completes BGOW-001.46 before the immutable horizon, then observes BGOW-001.47 using its actual accepted post-teardown roots and archive after cutover. A fresh independent reviewer repeats the required demonstrations; no clone fixture substitutes for accepted-run teardown evidence, no flow is called PASS before execution, and no intermediate human demo is required.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -71,5 +73,5 @@ acceptance_ids: ACC-035
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Implement the smallest fail-closed Demo Pending lifecycle in the ledger. Keep human-demo ACs unchecked and explicitly named after exact-C engineering review and integration; permit downstream task readiness from this state while every completion path continues to require Done. Validate the exact candidate evidence and the Demo Pending state checkpoint. At the final owner demo, require one task-only Demo Pending-to-Done checkpoint with all deferred ACs checked and a human-readable evidence locator, and replay both state transitions against the same candidate. Update the workflow docs, skills and generated role adapters to explain this exact distinction without changing canonical docs or baseline. Add focused positive and negative ledger, readiness, status, history and completion tests. Run the smallest relevant tests first, then make verify-automation and git diff --check.
+Add a fail-closed Demo Pending state for tasks whose exact candidate, every non-demo acceptance criterion, Definition of Done, declared verification, independent review and integration have passed while named human-demo ACs remain unchecked. Record the exact deferred AC identifiers in the task Final Summary; replay both the A→C→Demo Pending checkpoint and the later Demo Pending→Done checkpoint against the same candidate, allowing no unlisted unchecked criteria or unchecked DoD item. Permit Demo Pending dependencies only for ordinary engineering and provisional RC materialization; keep BGOW-001.46, BGOW-001.47 and campaign completion gated on full Done so the final human evidence, index signing, immutable cutover and post-teardown review retain their required order. Stage exact technical carrier results in append-only Demo Pending summaries for explicitly revised consumers without turning them into PASS, settled owner rows or effective READY. The one final owner-run campaign walkthrough uses a complete ordered matrix, covers all pending flows and repeats, demonstrates RC before INDEX, demonstrates the generated INDEX before the horizon, and ends with the actual post-teardown observation; as each task-specific demonstration is completed in that same walkthrough, the manager records its task-only Demo Pending→Done evidence checkpoint before advancing to the next release stage. Update the ledger state machine, dependency/status/replay/completion checks, focused tests, manager/worker/reviewer instructions and generated role adapters. Leave canonical docs and baseline unchanged. Run focused state-transition tests, make verify-automation and git diff --check.
 <!-- SECTION:PLAN:END -->

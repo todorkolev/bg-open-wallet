@@ -4,7 +4,7 @@ title: Align campaign automation with the FULL profile final review contract
 status: To Do
 assignee: []
 created_date: '2026-09-26 17:54'
-updated_date: '2026-09-27 03:29'
+updated_date: '2026-09-27 10:52'
 labels:
   - controlled-change
   - automation
@@ -42,9 +42,9 @@ Ownership refinement: BGOW-001.160 owns the already-scoped manager-skill repair;
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The scoped README instructions agree with the freshly accepted BGOW-001.160 manager skill and distinguish the selected FULL and parent E2E profiles consistently with current canonical profile and evidence rules. FULL final acceptance uses fresh native procedural assessments bound to the exact final candidate, request digest and ordered TECHNICAL, SECURITY and PRIVACY scopes; it does not require external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes.
-- [ ] #2 The parent SYNTHETIC_E2E_V1 ceremonies, caller-pinned trust set, keyholder challenge and authenticated verdict requirements remain applicable to that selected profile. No implicit profile fallback, production claim, weaker exact-commit review, task evidence or completion gate is introduced.
-- [ ] #3 A human follows the profile-selected instructions against the declared FULL final-review demo flow and confirms that controller-exported purge evidence and observer-produced terminal evidence keep their canonical ownership; an independent reviewer repeats the walkthrough and one automated smoke check verifies the profile branches and the declared automation gates.
+- [ ] #1 The scoped README instructions agree with the freshly accepted BGOW-001.160 manager skill, including BGOW-001.163 Demo Pending/final-walkthrough semantics, and distinguish the selected FULL and parent E2E profiles consistently with current canonical profile and evidence rules. FULL final acceptance uses fresh native procedural assessments bound to the exact final candidate, request digest and ordered TECHNICAL, SECURITY and PRIVACY scopes; it does not require external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes.
+- [ ] #2 The parent SYNTHETIC_E2E_V1 ceremonies, caller-pinned trust set, keyholder challenge and authenticated verdict requirements remain applicable to that selected profile. No implicit profile fallback, production claim, weaker exact-commit review or task evidence is introduced; Demo Pending is never Done/PASS, and INDEX, FINAL and campaign completion remain gated on full Done evidence.
+- [ ] #3 As one named segment of the final campaign walkthrough, a human follows the profile-selected instructions against the declared FULL final-review flow and confirms that controller-exported purge evidence and observer-produced terminal evidence keep their canonical ownership; an independent reviewer repeats it and one automated smoke check verifies the profile branches and declared automation gates.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -58,4 +58,6 @@ Ownership refinement: BGOW-001.160 owns the already-scoped manager-skill repair;
 
 <!-- SECTION:PLAN:BEGIN -->
 Read the current selected FULL profile, canonical evidence rules and the freshly accepted BGOW-001.160 manager-skill instructions directly. Close the remaining RP-01 README counterpart so its profile-selected activation, FINAL and completion instructions agree with the accepted skill. Preserve parent E2E ceremonies and all exact-commit, serial-candidate, ownership and retention constraints. Verify with make verify-automation and git diff --check, an independent human instruction walkthrough and the smallest runnable profile-branch smoke within the declared README scope. Return one genuine nonempty README candidate for fresh independent review; no duplicate skill repair or new source admission mode.
+
+This README candidate follows the accepted BGOW-001.163 lifecycle through BGOW-001.160: explain that Demo Pending preserves unchecked human ACs and permits only provisional engineering dependencies, while INDEX, FINAL and campaign completion still require Done. Present the staged final campaign walkthrough in the exact release order and keep parent E2E ceremonies, ownership and retention unchanged.
 <!-- SECTION:PLAN:END -->
