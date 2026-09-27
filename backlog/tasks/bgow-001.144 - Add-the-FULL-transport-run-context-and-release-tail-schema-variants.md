@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: Rework
+status: In Progress
 assignee:
   - '@bgow-144-rebind-opus55-a10-20260926'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-27 00:40'
+updated_date: '2026-09-27 00:42'
 labels:
   - implementation
 milestone: m-0
@@ -228,7 +228,7 @@ For this exact reviewed scalar erratum, rebind foundation.py PROFILE_SHA256 and 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 12
+Attempt: 13
 Worker branch: codex/bgow-001-144-attempt-13
 Assigned plan commit P: e448f7a8d6435cc9f47d1c76b99217632a439a9e
 Verification commands: `git diff --check`; `automation/bin/swarm verify-candidate BGOW-001.144 --base A13 --candidate C13`; focused AC9/AC10 handoff and readiness tests with unmutated controls and can-fail mutations; the declared foundation, reproducibility, sealed Kotlin, and actual image/security producer checks. The main manager owns `make verify` after a fresh exact-C PASS.
