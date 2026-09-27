@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: In Progress
+status: Rework
 assignee:
-  - bgow-144-rebind-opus55-a10-20260926
+  - '@bgow-144-rebind-opus55-a10-20260926'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-27 00:03'
+updated_date: '2026-09-27 00:40'
 labels:
   - implementation
 milestone: m-0
@@ -228,10 +228,10 @@ For this exact reviewed scalar erratum, rebind foundation.py PROFILE_SHA256 and 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 11
-Worker branch: codex/bgow-001-144-attempt-11
+Attempt: 12
+Worker branch: codex/bgow-001-144-attempt-13
 Assigned plan commit P: e448f7a8d6435cc9f47d1c76b99217632a439a9e
-Verification commands: `git diff --check`; `automation/bin/swarm verify-candidate BGOW-001.144 --base A11 --candidate C11`; focused AC9/AC10 handoff and readiness tests with unmutated controls and can-fail mutations; the declared foundation, reproducibility, sealed Kotlin, and actual image/security producer checks. The main manager owns `make verify` after a fresh exact-C PASS.
+Verification commands: `git diff --check`; `automation/bin/swarm verify-candidate BGOW-001.144 --base A13 --candidate C13`; focused AC9/AC10 handoff and readiness tests with unmutated controls and can-fail mutations; the declared foundation, reproducibility, sealed Kotlin, and actual image/security producer checks. The main manager owns `make verify` after a fresh exact-C PASS.
 
 Rework from attempt 9: C9=f97c625c9c793ae651d999ab6797154e0fc7e5b3 remains unintegrated. Independent verdict: REWORK, 2 BLOCKING and 1 NON-BLOCKING. Review report: `/home/user/bgow-scratch/evidence/BGOW-001.144/9/bgow_144_a9_review/REVIEW.md` (SHA-256 `dbf64583c2a71e20df7d3d32873971c86d951609b4a8b7cca047b779687809f9`); evidence directory `/home/user/bgow-scratch/evidence/BGOW-001.144/9/bgow_144_a9_review/`. Worker report: `/home/vscode/bgow-scratch/evidence/BGOW-001.144/9/bgow-144-rebind-opus55-a9-20260926/REPORT.md`.
 
@@ -244,4 +244,13 @@ Repeat-review areas to provide to the next reviewer: AC9/AC10 refusal-oracle enf
 Repeated-finding cause assessment: prior proofs exercised stale-digest refusal and the generic record limit, but did not mutate a validly re-digested malformed handoff/readiness body through the actual resolution and file-reading paths. The validators therefore established integrity bindings without enforcing the required typed source set and readiness evidence relationships. In attempt 10, establish a passing control first, then mutate one semantic property at a time and recompute all relevant content digests so the intended refusal is reached. The 30-record test must carry exactly BGOW-001.127's records and retain a literal expected count of 30.
 
 Recovery plan review at 92cdc89575165c65750677d6eb89f4f68cad2d6b returned PASS; non-blocking finding backlog/README.md:5 incorrectly says the populated ledger is empty. Disposition: outside BGOW-001.144 scope; defer to an explicit maintenance follow-up after the campaign, with no dispatch impact.
+
+Review of attempt 11: C11=c63cf4bd20bc07084a5a49cf933b3ec2e7f4ebd5 remains unintegrated. Independent verdict: REWORK, 1 BLOCKING, 0 NON-BLOCKING. Report: /home/user/bgow-scratch/evidence/BGOW-001.144/11/bgow_144_c11_review/REVIEW.md (SHA-256 1bed8ae66bfdbba4a821a0d2dedccd21e276cf5dc38521c29fc24566bd4afd43).
+
+- R2 BLOCKING, AC9/AC10, repeat: after a passing control, four digest-recomputed readiness mutations passed through raw and default-file paths: substitute CTR-036 artifact or admission-schema references for CTR-038; alter CTR-038 domain-fixture digest; mark disabled CTR-041 READY/active. `_validate_readiness` checks references individually but omits joins to independent admission vectors, domain-fixture evidence and disabled-control disposition. The prior empty-inventory, stale-artifact-digest and wrong-source-base cases now refuse.
+- Repeat-area disposition: R2 repeats the previous AC9/AC10 readiness-binding area; previous R1 complete handoff/source-set cases are addressed; R3 is addressed with BGOW-001.127's exact 30 controls and literal cardinality.
+
+Bounded repeated-finding triage after exact C11 review: (1) Proportionate: yes; AC9/AC10 require coherent evidence-bound readiness and fail-closed execution, while the synthetic profile makes no production claim. (2) Ownership overlap: no; `.144` owns the declared `packages/testkit/control-execution` consumer/validator; `.137` owns later final-readiness generation, which does not own runtime binding enforcement. (3) Canonical-document cause: no; AC9/AC10 and `docs/delivery/onboarding-implementation-plan.md` require profile/digest-bound readiness and say candidate READY is not accepted automatically; no contradictory requirement was found. (4) Achievable: yes; the canonical admission vectors, contract rows, referenced artifacts and existing domain evidence provide independent expected bindings, and exact-C controls reproduced four false-positive mutations. (5) Conclusion: genuine implementation defect in the already reviewed scope. Preserve P, Plan, AC/DoD and all 80 scope entries; join artifact/schema/domain/disposition fields to their existing evidence authorities, with passing controls and recomputed-digest refusals through raw and default-file execution.
+
+Checkpoint sequencing: this Rework checkpoint records Attempt 12; `validate_active_checkpoint` requires the next active checkpoint A13 to record Attempt 13 from this durable parent. No candidate is based on an Attempt-12 checkpoint.
 <!-- SECTION:NOTES:END -->
