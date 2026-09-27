@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: In Progress
+status: Rework
 assignee:
   - '@bgow-162-implementation-opus55-a1'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-27 22:49'
+updated_date: '2026-09-27 23:52'
 labels:
   - implementation
 milestone: m-0
@@ -231,17 +231,15 @@ The control-result carrier may be read from a Demo Pending predecessor only for 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 14
-Worker branch: codex/bgow-001-144-attempt-14
-Verification commands: `automation/bin/swarm verify-candidate BGOW-001.144 --base A14 --candidate C14`; `git diff --check`; focused AC9/AC10 handoff/readiness controls with unmutated passes and can-fail mutations; declared foundation, reproducibility, sealed Kotlin and image/security producer checks. Manager-owned `make verify` runs on exact C14 in the project devcontainer after independent PASS.
+Attempt: 15
+Worker branch: codex/bgow-001-144-attempt-15
+Verification commands: automation/bin/swarm verify-candidate BGOW-001.144 --base A15 --candidate C15; git diff --check; focused AC9/AC10 handoff and readiness controls with passing unmutated controls and can-fail mutations; declared producers only where affected. Manager-owned make verify remains after independent PASS.
 
-Exact-P review: P=47d0cb40cbe82610c85edb06c4dc4eaf99f9fc53 PASS, fresh gpt-6-sol max; `/home/user/.agent-workers/workers/bgow-144-plan-review-p47d0/final.md` (SHA-256 8ad1b18567bb66a97b04e7f33e2899401aae2d612a2f6a28c1e3f6eee3a57c68). Nonblocking N1 disposition: manager skill generic dependency wording says Done, while `automation/decisions.py` permits this ordinary engineering task with `.162` Demo Pending; exact dispatch preflight is green. No task blocker or scope change; wording cleanup is outside this product task.
+Rework from C14=de982463c05c928893eecf85d093c90bd87a7496, direct child of A14=90aeac92b8ca58045252295ef68edab03242b8a5. Fresh independent review: REWORK, 2 blocking / 1 non-blocking. Exact report: /home/user/bgow-scratch/evidence/BGOW-001.144/14/bgow_144_c14_review/REVIEW.md (SHA-256 1aef3529fff31892619d836f33d1e77638e6f39f6aa067d65f4f7fc78ef640be).
 
-Recovery: C13=bcc9dcab8491ae2feda1e4e85a894f0b0bec6d1d is integrated and its exact prior-contract review PASS is `/home/user/bgow-scratch/evidence/BGOW-001.144/13/bgow_144_c13_review/REVIEW.md` (SHA-256 dd4d8da06ac63847d42831b541190b423d2d904b7be6c3df7218b89deb30fe08). The task changed after C13 in 12422c9b, 8a5cdbfe, 01b84bc1 and b0332755 (dependency, AC5 and staged-handoff/final-walkthrough contract). C13's PASS does not transfer. `.162` exact-C3 `make verify` now passes, but does not substitute for `.144` exact-C14 gates.
+Blocking AC9 areas to close and directly reproduce: (1) locate carrier records only in the canonical ledger ## Final Summary section; reject records moved into ## Comments, duplicate/ambiguous summary markers and malformed/duplicate status frontmatter; use the ledger's status semantics. (2) bind every result owning_task to the carrier task's frontmatter id, and require identical task identity across Demo Pending→Done preservation. Exercise the exact .128/.127 mismatch and valid same-task transition.
 
-Prior review areas to recheck for regressions: complete typed AC9 handoff/source-set refusal (C9 R1); AC9/AC10 readiness joins for artifact/schema/domain/disposition with digest-recomputed mutations (C11 R2); exact 30-record owner/cardinality round trip (R3). C13 review reported these closed with no findings.
-
-Inspect the already integrated code at A14 and implement only the smallest meaningful remaining delta within declared scope; do not replay C13. C14 must be one nonempty commit directly on A14. If no legitimate in-scope delta meets the current contract, report the exact mismatch/blocker; do not invent scope or make an empty commit.
+Retain and recheck earlier review areas: typed AC9 handoff/source-set refusal; AC9/AC10 readiness joins for artifact/schema/domain/disposition under digest-recomputed mutations; exact 30-record owner/cardinality behavior. C14 reviewer confirmed final-use denial for a 30-record staged carrier and reordering refusal. Also correct or directly test C14 proof-label mismatches T02 and C02 (T02 currently tests denial of engineering use; C02 uses one record and cannot test reorder). Do not weaken or remove assertions/tests. Preserve AC5 as deferred for the campaign-wide final human walkthrough.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
