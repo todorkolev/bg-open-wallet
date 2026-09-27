@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.144
 title: Add the FULL runtime schemas and control-execution contracts
-status: Blocked
+status: To Do
 assignee:
   - '@bgow-144-rebind-opus55-a10-20260926'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-27 11:38'
+updated_date: '2026-09-27 22:24'
 labels:
   - implementation
 milestone: m-0
@@ -266,5 +266,11 @@ Manager gate blocker 2026-09-27: C13 is integrated and independent review PASS, 
 created: 2026-09-27 02:49
 ---
 C13 is integrated and independently reviewed, but manager make verify failed on the unchanged, out-of-scope attestation TLS fixture: Canon.now=2026-08-24T12:00:05Z makes tlsCerts expire 2026-09-24; current system date is 2026-09-27. See /home/user/bgow-scratch/evidence/BGOW-001.144/13/manager/make-verify-devcontainer.log (SHA-256 43dd410ba221386c5f31403298dd7cb32d562fd41c07878911292eb91a143b3b). Preserve C13 and the fixed 80-path plan; unblock only after BGOW-001.162 repairs the separate test fixture and the current full gate passes.
+---
+
+author: Codex manager
+created: 2026-09-27 22:24
+---
+Recovery 2026-09-27: attempt 13 C13=bcc9dcab8491ae2feda1e4e85a894f0b0bec6d1d received independent PASS and is integrated, but it cannot close the current contract because commits 12422c9b, 8a5cdbfe, 01b84bc1 and b0332755 changed this task after C13: BGOW-001.162 became a dependency, AC5 now belongs to the single final walkthrough, and the control-result handoff explicitly distinguishes Demo Pending engineering from human/INDEX/FINAL evidence. BGOW-001.162 is now Demo Pending after exact-C make verify PASS. Reopen for a fresh clean P and attempt 14; preserve current requirements and declared scope. Carry the prior review areas (AC9/AC10 evidence joins and exact 30-record owner cardinality); C13's code findings were closed, but all current obligations require exact-candidate proof.
 ---
 <!-- COMMENTS:END -->
