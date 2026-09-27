@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.162
 title: Fix expired TLS certificates in the synthetic attestation E2E fixture
-status: To Do
+status: In Progress
 assignee:
   - '@bgow-162-implementation-opus55-a1'
 created_date: '2026-09-27 02:48'
-updated_date: '2026-09-27 16:55'
+updated_date: '2026-09-27 17:05'
 labels:
   - implementation
 milestone: m-0
@@ -67,13 +67,10 @@ Change only AttestationFixtures.kt. Keep Canon.now and the application MutableCl
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Candidate base: this valid recovery checkpoint; manager dispatch records its SHA.
-Worker branch: codex/bgow-001-162-attempt-2
+Attempt: 3
+Worker branch: codex/bgow-001-162-attempt-3
 Verification commands: ./gradlew :attest-e2e:attestTest; make verify
-Implementation worker: bgow-162-implementation-opus55-a1
-Causal correction: attempt 1 candidate 9c777001f10a990d2030a400a276df0e63397fd3 passed the implementation's focused test but was rejected by verify-candidate before review because an earlier active checkpoint lacked Verification commands. No code finding was raised; repeat only the candidate on the valid checkpoint.
-Scope: integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/AttestationFixtures.kt only.
+Causal correction: Attempt 2 fixed the expired certificate and the exact-candidate independent review found no code defects; it returned BLOCKED only because human-only AC #4 lacked a demo, and make verify was unproven. Defer human AC #4 to the final campaign walkthrough under BGOW-001.163; keep it unchecked and make no human-pass claim. The later Blocked-state checkpoint changed this task after attempt 2, so reproduce the same one-file fix as a new single commit on this attempt base; do not reuse the stale candidate SHA. Run the focused synthetic test, then the full devcontainer gate after fresh exact-candidate review.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
