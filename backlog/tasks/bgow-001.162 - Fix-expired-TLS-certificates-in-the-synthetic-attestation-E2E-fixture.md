@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.162
 title: Fix expired TLS certificates in the synthetic attestation E2E fixture
-status: To Do
+status: In Progress
 assignee:
   - '@bgow-162-implementation-opus55-a1'
 created_date: '2026-09-27 02:48'
-updated_date: '2026-09-27 04:40'
+updated_date: '2026-09-27 04:42'
 labels:
   - implementation
 milestone: m-0
@@ -67,7 +67,13 @@ Change only AttestationFixtures.kt. Keep Canon.now and the application MutableCl
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt 1 was not accepted for review: its candidate checkpoint could not pass verify-candidate because the prior active task state lacked required Verification commands metadata. Preserve candidate 9c777001f10a990d2030a400a276df0e63397fd3 and its test evidence; retry from a valid To Do predecessor.
+Attempt: 2
+Candidate base: this valid recovery checkpoint; manager dispatch records its SHA.
+Worker branch: codex/bgow-001-162-attempt-2
+Verification commands: ./gradlew :attest-e2e:attestTest; make verify
+Implementation worker: bgow-162-implementation-opus55-a1
+Causal correction: attempt 1 candidate 9c777001f10a990d2030a400a276df0e63397fd3 passed the implementation's focused test but was rejected by verify-candidate before review because an earlier active checkpoint lacked Verification commands. No code finding was raised; repeat only the candidate on the valid checkpoint.
+Scope: integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/AttestationFixtures.kt only.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
