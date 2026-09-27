@@ -1,23 +1,25 @@
 ---
 id: BGOW-001.162
 title: Fix expired TLS certificates in the synthetic attestation E2E fixture
-status: In Progress
+status: To Do
 assignee:
   - '@bgow-144-rebind-opus55-a10-20260926'
 created_date: '2026-09-27 02:48'
+updated_date: '2026-09-27 02:59'
 labels:
   - implementation
 milestone: m-0
-dependencies: []
+dependencies:
+  - BGOW-001.02
 references:
+  - baseline/README.md
+  - baseline/test-profiles/synthetic-full-v1.yaml
   - >-
     integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/Canon.kt
   - >-
     integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/RealChain.kt
   - >-
     integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/RawH2Client.kt
-  - >-
-    /home/user/bgow-scratch/evidence/BGOW-001.144/13/manager/make-verify-devcontainer.log
 modified_files:
   - >-
     integration/attestation/src/test/kotlin/bg/openwallet/integration/attestation/AttestationFixtures.kt
@@ -30,7 +32,10 @@ ordinal: 162000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Work package: WP-10 test-infrastructure maintenance. C13 passed independent review, but the required devcontainer make verify failed at :attest-e2e:attestTest. The unchanged attestation fixture fixes Canon.now at 2026-08-24T12:00:05Z; tlsCerts(now) sets both TLS certificates to expire after 31 days, on 2026-09-24. The JVM validates the in-process TLS chain against the actual 2026-09-27 system clock, so the full repository gate is now time-brittle. Make the synthetic TLS fixtures deterministic and valid throughout the supported campaign test horizon, while preserving the injected application clock and strict certificate validation. This test-only path is outside BGOW-001.144's fixed 80-entry scope and must remain a separate task.
+Work package: WP-10
+Blocking decisions: none
+
+Outcome: Repair the synthetic attestation E2E TLS fixtures after the required devcontainer `make verify` reached `:attest-e2e:attestTest` and failed because the fixed 2026-08-24 application clock produced certificates expiring on 2026-09-24 while JVM TLS validity checks used the actual 2026-09-27 system date. Use deterministic validity bounds that cover the supported campaign test horizon without ambient wall-clock time or rolling expiry, preserving strict TLS verification and the fixed application clock. This test-infrastructure follow-up is outside the fixed 80-path scope of BGOW-001.144.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -52,3 +57,13 @@ Work package: WP-10 test-infrastructure maintenance. C13 passed independent revi
 <!-- SECTION:PLAN:BEGIN -->
 Change only AttestationFixtures.kt. Keep Canon.now and the application MutableClock fixed. Give the synthetic transport root and leaf a deterministic fixed validity interval whose start precedes the canonical test instant and whose end remains comfortably in the future. Preserve signing, trust chain, SAN, key usage and the actual JVM TLS verifier. Run the targeted :attest-e2e:attestTest before expensive manager gates; after exact-candidate PASS, run make verify in the project's devcontainer.
 <!-- SECTION:PLAN:END -->
+
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: Codex manager
+created: 2026-09-27 02:57
+---
+Pre-dispatch recovery correction: the original task draft included an absolute evidence-log path in references, which the backlog validator rejects. Return to To Do and review this corrected plan at a clean P before a fresh single-file active checkpoint. The failure evidence remains in /home/user/bgow-scratch/evidence/BGOW-001.144/13/manager/make-verify-devcontainer.log (SHA-256 43dd410ba221386c5f31403298dd7cb32d562fd41c07878911292eb91a143b3b).
+---
+<!-- COMMENTS:END -->

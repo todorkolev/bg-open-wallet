@@ -5,12 +5,13 @@ status: Blocked
 assignee:
   - '@bgow-144-rebind-opus55-a10-20260926'
 created_date: '2026-09-09 09:04'
-updated_date: '2026-09-27 02:49'
+updated_date: '2026-09-27 03:04'
 labels:
   - implementation
 milestone: m-0
 dependencies:
   - BGOW-001.129
+  - BGOW-001.162
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
