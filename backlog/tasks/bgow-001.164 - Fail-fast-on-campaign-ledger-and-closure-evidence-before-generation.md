@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.164
 title: Fail fast on campaign ledger and closure evidence before generation
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - bgow-164-implementation-opus55-a1
 created_date: '2026-09-28 09:16'
-updated_date: '2026-09-28 10:06'
+updated_date: '2026-09-28 11:24'
 labels:
   - controlled-change
   - automation
@@ -71,3 +72,15 @@ For a triggered candidate, the worker writes Phase B and logs in its existing ex
 
 The regular exact-C reviewer gets the Phase B locator and independently recorded digest, verifies exact C tree bytes against the packet, and decides semantic completeness; there is no second review stage. Recovery rechecks packet bytes, controls and source/C identity. Add standard-library tests and one CLI smoke for valid/invalid pre-work and pre-candidate cases, including a sentinel proving cheap failures precede expensive work. The worker runs focused tests, make verify-automation and `git diff --check A C` (or `git show --check C`) once on exact C. Keep all current repository gates, exact-C review, final human AC and Demo Pending lifecycle intact; add no service, monitor, extra full suite or review gate.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-164-attempt-1
+Verification commands: python3 -m unittest automation/tests/test_preflight.py; make verify-automation; git diff --check A C; automation/bin/swarm verify-candidate BGOW-001.164 --base A --candidate C; exact-C CLI smoke with argv and results in Phase B packet
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.164/1/bgow-161-implementation-opus55-a1/CRCP-PHASE-A-r2.md
+CRCP Phase A SHA-256: 79dbd05e52e0965cdc2c965b3822878b73bc8b438f1765610d43004abc85a80e
+Pre-work bootstrap: do not start implementation until exact-A branch/worktree and readable evidence mount are validated inside a task-scoped pinned devcontainer and make dev-doctor exits 0. The shared container fails with Claude Code 2.1.283 versus the repository pin 2.1.218; no code, test suite, build, or generation has started.
+<!-- SECTION:NOTES:END -->
