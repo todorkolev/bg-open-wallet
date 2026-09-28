@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.164
 title: Fail fast on campaign ledger and closure evidence before generation
-status: In Progress
+status: Rework
 assignee:
-  - bgow-164-implementation-opus55-a1
+  - bgow-164-implementation-opus55-host-a2
 created_date: '2026-09-28 09:16'
-updated_date: '2026-09-28 11:24'
+updated_date: '2026-09-28 14:16'
 labels:
   - controlled-change
   - automation
@@ -76,11 +76,15 @@ The regular exact-C reviewer gets the Phase B locator and independently recorded
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-164-attempt-1
-Verification commands: python3 -m unittest automation/tests/test_preflight.py; make verify-automation; git diff --check A C; automation/bin/swarm verify-candidate BGOW-001.164 --base A --candidate C; exact-C CLI smoke with argv and results in Phase B packet
+Attempt: 2
+Worker branch: codex/bgow-001-164-attempt-2
+Verification commands: python3 -m unittest automation/tests/test_preflight.py; make verify-automation; git diff --check A2 C2; automation/bin/swarm verify-candidate BGOW-001.164 --base A2 --candidate C2; focused changed-control CLI smoke
 CRCP Phase A: TRIGGERED
-CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.164/1/bgow-161-implementation-opus55-a1/CRCP-PHASE-A-r2.md
-CRCP Phase A SHA-256: 79dbd05e52e0965cdc2c965b3822878b73bc8b438f1765610d43004abc85a80e
-Pre-work bootstrap: do not start implementation until exact-A branch/worktree and readable evidence mount are validated inside a task-scoped pinned devcontainer and make dev-doctor exits 0. The shared container fails with Claude Code 2.1.283 versus the repository pin 2.1.218; no code, test suite, build, or generation has started.
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.164/2/bgow-164-implementation-opus55-host-a1/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: cf6f3d8950190ba8eedd1cdf19b2388729caf488154012077643dc0b5114a3bc
+Previous attempt: 1; candidate C1=68137a78ba0531920567186f910209f58eae4698; fresh exact-C review REWORK, report /home/user/bgow-scratch/evidence/BGOW-001.164/1/bgow-164-candidate-review-g6sol-max-a1/REVIEW.md
+Review finding B-01 (BLOCKING): pre-work accepted stale campaign HEAD and independent clone at A; bind campaign HEAD and registered worker worktree before the doctor.
+Review finding B-02 (BLOCKING): pre-candidate accepted an unrelated actual blocker when the declared rule appeared only in log text; validate the actual JSON blocker set.
+Repeated review areas: F3 lifecycle/identity (C10); F2 causal evidence relation (C9/C11). F1 consumer coverage did not repeat.
+Pre-work bootstrap: use the existing task-scoped pinned devcontainer from the registered attempt-2 worktree; run the plan's generic dispatch preflight and make dev-doctor once before focused work.
 <!-- SECTION:NOTES:END -->
