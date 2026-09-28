@@ -170,6 +170,39 @@ INDEX and has `modified_files` equal to exactly
 WP-90 or WP-99 implementation slices are necessarily before RC. The validator
 rejects missing, duplicate, misplaced, widened or reordered gates and scopes.
 
+The campaign resolves one exact profile from the explicit build/deployment
+input and current governing documents, keeps it through activation, final
+acceptance and completion, and never infers it or falls back at runtime. Both
+profiles keep and complete the RC → INDEX → FINAL task graph above under their
+current committed task contracts; see
+[selected profile and final review](skills/manage-campaign/SKILL.md#selected-profile-and-final-review).
+
+For `SYNTHETIC_FULL_V1` ([DEC-030](../docs/governance/decisions/DEC-030.md)),
+each final-acceptance point, FINAL and campaign completion, freezes one review
+request bound to its exact candidate. Three separate fresh native reviewer
+contexts then give procedural assessments, one per ordered `TECHNICAL`,
+`SECURITY` and `PRIVACY` scope. Each names its scope, the exact candidate SHA
+and the review-request SHA-256, returns `PASS` and is labelled
+`synthetic engineering only`; an assessment of another candidate or request is
+rejected and repeated. FINAL needs those three `PASS` assessments and its fresh
+exact-candidate review before `Done`, and campaign completion obtains three
+fresh ones on the exact final commit. FULL needs no external institutional
+keyholders, reviewer trust sets, keyholder challenges or signed
+`FINAL_REVIEW_VERDICT_DSSE_V1` envelopes, but keeps the ordinary fresh
+exact-candidate review, all task evidence and every applicable
+domain/security/privacy, hermetic-pin, test, SBOM/provenance, accessibility,
+demo/smoke, controller/observer-ownership and completion gate. Ownership is
+split as in the parent: the sealed teardown controller closure exports the
+purge/non-resurrection evidence, while the fresh isolated `.47` observer
+produces only the static, GONE and offline archive-reverification terminal
+evidence and verifies that export offline. The FULL run-context and FINAL task
+contracts bind where that export is stored, with no E2E external handoff
+store. These are engineering assessments, not certification or production
+approval.
+
+For an explicitly selected `SYNTHETIC_E2E_V1` campaign, the following parent
+release tail remains mandatory; internal FULL assessments never replace its
+external keyholder, trust-set and signed-verdict ceremonies.
 For `Release gate: RC`, candidate `C` exists before external/content-addressed
 distributables, SBOM, provenance and the manifest naming `source_commit=C` are
 generated; those bytes never enter tree `C`. Transparency/witness `ACC-014`
@@ -235,6 +268,7 @@ assess repository against the task's criteria → task edit → commit checkpoin
           → worker creates candidate C from A
              campaign HEAD stays A while C is validated and reviewed
           PASS → fast-forward A to exact C → task edit Done → state commit
+                 (Demo Pending when only explicit human-demo ACs remain)
         REWORK → keep C unintegrated → new attempt checkpoint → new candidate
    2nd REWORK → bounded triage before any further attempt
 ```
@@ -289,6 +323,37 @@ an intermediate commit, executable task-file mode or unreviewed contract/work
 in a state transition. Text before the first H2 section is invalid. Headings,
 checkboxes and evidence-like fields inside Markdown code fences are treated as
 examples, never as ledger control data.
+
+When the only unchecked criteria of an integrated, independently reviewed
+candidate are explicit human-demo ACs, the same task-only checkpoint on `C`
+records `Demo Pending` instead of `Done`. Every other AC and DoD item is
+checked, and Final Summary adds `Deferred human-demo ACs: #N, #N` to the seven
+fields above. Such an AC assigns a demonstration or observation to a
+human/reviewer or explicitly requires a human-facing demonstration; manager or
+reviewer reading and automated smoke are engineering evidence, never
+substitutes for that demonstration. `Demo Pending` is unfinished work, never
+`Done`, `PASS` or effective readiness. Only ordinary engineering and the
+provisional RC may depend on it; INDEX, FINAL and campaign completion require
+every dependency and task to be `Done`.
+
+All human demonstrations run in one final owner-run campaign walkthrough,
+recorded in one chronological per-AC matrix of `sequence`, `task`,
+`candidate`, `ac_id`, `selected_profile`, `run_environment`, `command` and
+`observation` rows that `validate_demo_matrix` checks against the ledger. The
+walkthrough starts once every implementation and RC candidate, automated smoke
+drive and independent review is ready, then follows the release order. Before
+INDEX it runs the Tier A, Tier B, RC and task-specific pending demonstrations,
+including instruction/ownership walkthroughs that claim nothing about later
+stages. It then demonstrates the produced evidence index and completes INDEX
+`Done` before the immutable horizon. After the automatic cutover, under
+`BGOW-001.47` AC6, the owner confirms the actual accepted static/GONE roots,
+controller purge evidence and offline archive against their recorded digests;
+FINAL `Done`, the completion review and campaign `Done` follow. As each task's
+demonstration closes, and before the next release stage, one task-only
+checkpoint descended from its `Demo Pending` checkpoint checks those ACs, sets
+`Done`, keeps the same candidate and staged summary, and appends one
+`Demo evidence: #N PASS <locator>` row per deferred AC. No demonstration is
+recorded before the human performs it.
 
 There is no Backlog `Review` commit before integration, because that
 would move campaign `HEAD` away from `A` and make the exact fast-forward
@@ -391,8 +456,11 @@ process. Worktrees isolate ordinary diffs, not malicious code.
   unless a future explicit controlled workflow defines their trust boundary;
 - every candidate is exactly one non-merge commit directly on its assigned
   base, so a clean net diff cannot hide forbidden intermediate history;
-- every `Done` checkpoint is exactly one non-merge, task-file-only commit
-  directly on its reviewed candidate;
+- every direct `Done` or `Demo Pending` checkpoint is exactly one non-merge,
+  task-file-only commit directly on its reviewed candidate; a final-walkthrough
+  closure to `Done` is task-only, descends from that `Demo Pending` checkpoint
+  and keeps its candidate, and `Demo Pending` never satisfies INDEX, FINAL or
+  campaign completion;
 - final closure semantically reviews every current `docs/` and `baseline/` file,
   including requirements, acceptance criteria, contracts, capabilities,
   components, integrations, journeys, risks and work packages;
@@ -405,7 +473,8 @@ P1/P2 governance decisions remain visible in preflight and block only tasks
 that declare or activate their production-promotion, provider or disabled
 capability scope. The current register has no unresolved P0 decision for
 `SYNTHETIC_E2E_V1`; tasks with `Blocking decisions: none` are runnable only
-inside its exact synthetic boundary and after their applicable DOR gates.
+inside the selected profile's exact synthetic boundary and after their
+applicable DOR gates.
 
 ## Recorded bookkeeping corrections
 
