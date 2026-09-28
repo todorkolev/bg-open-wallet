@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.160
 title: Permit verified revalidation commits for unchanged accepted tasks
-status: Rework
+status: To Do
 assignee:
   - codex-root-manager
 created_date: '2026-09-22 02:55'
-updated_date: '2026-09-28 04:17'
+updated_date: '2026-09-28 05:30'
 labels:
   - implementation
   - controlled-change
@@ -55,7 +55,7 @@ Ownership: manager-only controlled change of the existing campaign runtime. This
 - [ ] #4 Successful verification reports the revalidation mode and the prior Done checkpoint/candidate used for eligibility, while reporting zero changed paths honestly. It does not claim code changes or reuse an earlier verdict. New manager verification of all declared checks, a fresh independent review of all current AC/DoD on exact C, fast-forward to exact C and the normal task-only Done commit remain required.
 - [ ] #5 The existing manager, implementer and reviewer skills explain the bounded mode and its unchanged evidence obligations without a new service, ledger, schema family or alternate completion protocol. The task state still uses Backlog CLI and the exact A/C lifecycle; when only named human-demo ACs remain it uses Demo Pending and permits Done only after exact final-demo evidence, with no direct To Do-to-Done shortcut or equality of candidate and base.
 - [ ] #6 Focused regression tests demonstrate a permitted historical-contract-preserving empty candidate and intended-site refusals for missing prior acceptance, changed obligations/scope, ordinary empty candidates, nonempty revalidation and candidate-equals-base. Existing checkpoint/ancestry/scope/attempt tests and every existing test name are retained; make verify-automation and git diff --check pass on the exact candidate.
-- [ ] #7 The declared manage-campaign skill applies the selected FULL final review contract consistently with DEC-030: fresh native procedural TECHNICAL, SECURITY and PRIVACY assessments bind the exact final candidate and request digest; FULL does not require external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes. Parent E2E ceremonies and authenticated verdicts remain required for that selected profile. No profile fallback, production claim or weaker exact-commit, task evidence, controller/observer ownership or completion gate is introduced; a human instruction walkthrough, independent repeat and one automated profile-branch smoke prove this distinction.
+- [ ] #7 The declared manage-campaign skill applies the selected FULL final review contract consistently with DEC-030: fresh native procedural TECHNICAL, SECURITY and PRIVACY assessments bind the exact final candidate and request digest; FULL does not require external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes. Parent E2E ceremonies and authenticated verdict requirements remain required for that selected profile. No profile fallback, production claim or weaker exact-commit, task evidence, controller/observer ownership or completion gate is introduced. A human performs and records the instruction walkthrough of both selected profile branches during the single final owner-run campaign walkthrough; an independent reviewer repeat and one automated profile-branch smoke prove this distinction.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -68,19 +68,15 @@ Ownership: manager-only controlled change of the existing campaign runtime. This
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Revalidate all six retained bounded ordinary-task revalidation obligations against the current implementation without transferring historical acceptance. Repair the independently identified RP-01 instruction defect in the already-scoped manage-campaign skill: selected SYNTHETIC_FULL_V1 activation, FINAL and completion instructions follow the current DEC-030 procedural review contract, while the parent E2E profile retains its authenticated external ceremonies. Keep serial A/C/Done gates, manager ownership, every existing candidate/history/scope/attempt refusal and all prior test properties unchanged. This is a genuine nonempty manager-owned controlled documentation candidate, not empty controlled revalidation or a new admission mode. Execute focused retained regression checks and a minimal profile-branch smoke, then exact-candidate make verify-automation and fresh independent review. The README counterpart is separately owned by BGOW-001.161.
-
-This task follows BGOW-001.163. Preserve its Demo Pending eligibility, staged technical handoffs and strict Done-only INDEX/FINAL/completion gates in the manager and worker instructions while closing the selected-profile final-review contract; do not replace the final-demo lifecycle with the earlier A/C/Done-only wording.
+Replan only the deferred-evidence boundary exposed by the Demo Pending dependency gate. AC7 already requires a human instruction walkthrough, but its noun-only wording is not recognized as a deferrable human-demo action. Clarify that the owner performs and records both selected-profile instruction branches during the single final campaign walkthrough; this is the sole deferred human-demo criterion. Complete and verify all other AC7 engineering obligations first: selected-profile FULL and E2E contract, exact candidate/request binding, the fresh role assessments, independent review repeat and automated branch smoke. Update the declared manage-campaign skill so manager/reviewer reading and smoke do not replace that owner walkthrough. Preserve AC1-6, current profile-specific RC/INDEX/FINAL task graph and markers, exact A/C lifecycle, ownership, all technical and release gates, and Done-only INDEX/FINAL/completion. Then integrate the exact reviewed candidate and use the ordinary evidence-bearing Demo Pending checkpoint for AC7; do not mark it Done before the final human evidence. No canonical docs, baseline, validator or scope changes.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-160-attempt-3-manager
-Verification commands: python3 -B -m unittest discover -s automation/tests -p test_candidate.py -v; automation/bin/swarm verify-candidate BGOW-001.160 --base A3 --candidate C3; make verify-automation; git diff --check; FULL marked-plan and missing-marker smoke
+Superseded attempt 2: base A2=45db604503305d037a29b627496106798f13d36c; candidate C2=e1ed60cb8fe0797d247fb96fed168cc524fb1416 received exact-candidate REWORK for RP-01 because the FULL instructions conflated external E2E ceremonies with the required RC/INDEX/FINAL marker graph. Review: /home/user/bgow-scratch/evidence/BGOW-001.160/2/bgow_160_c2_review/REVIEW.md (SHA-256 53621ea952ab919be2ac04076b8b1f887aa97b34a27bfe9b98843ca8c4522dd1). The causal triage preserved the marker graph and limited only external keyholder, trust-set and signed-verdict ceremonies to E2E.
 
-Rework from C2=e1ed60cb8fe0797d247fb96fed168cc524fb1416. Fresh exact-C2 review: REWORK, one blocking RP-01 finding. Report: /home/user/bgow-scratch/evidence/BGOW-001.160/2/bgow_160_c2_review/REVIEW.md (SHA-256 53621ea952ab919be2ac04076b8b1f887aa97b34a27bfe9b98843ca8c4522dd1).
+Superseded attempt 3: base A3=b9095937891a007c0bc1db625e4589b81ebf2f37; candidate C3=828d81a0b278f1331db8e837af6f5cd9b0abfa15 was integrated and received exact-C PASS with zero findings. Review: /home/user/bgow-scratch/evidence/BGOW-001.160/3/bgow_160_c3_review/REVIEW.md (SHA-256 371346701c4d6e9e837e23645a2b45a57166debf8f864988174aaf7d09e3be4c). Manager exact-C checks: 44 focused tests; make verify-automation, 254 tests; git diff --check; FULL marker negative smoke; profile-branch smoke all passed. Manager evidence: /home/user/bgow-scratch/evidence/BGOW-001.160/3/manager/MANAGER-EVIDENCE.md (SHA-256 8b2552fb6e573a18245718da43bbf06e42f7116f174a09d06c4fc1950ae15f2a). The attempted Done checkpoint was refused by make verify-automation because dependencies .144 and .163 are Demo Pending.
 
-Bounded causal triage: attempt 2 conflated the external E2E RC/INDEX/FINAL ceremonies with the required release-gate task graph. The current validator and FULL-specific RC/INDEX/FINAL tasks require the marker triad and task completion; omitting the markers fails plan validation. FULL exempts only the external institutional keyholder, trust-set and signed FINAL_REVIEW_VERDICT_DSSE_V1 ceremonies. Attempt 3 preserves the required markers, graph, current profile-specific task scopes and Done gates while limiting those external ceremonies to E2E. No validator/task-contract changes or gate relaxation. Recheck AC1-6 and exercise a marked FULL-plan control plus an exact marker-removal negative, then rerun the final-review branch smoke.
+Replan rationale: AC7 requires a human instruction walkthrough, but the task text did not express a human action that the existing Demo Pending classifier recognizes. The revised AC preserves the same walkthrough and explicitly assigns it to the owner during the single final campaign demo. Only that criterion will be deferred; no gate or dependency is relaxed.
 <!-- SECTION:NOTES:END -->
