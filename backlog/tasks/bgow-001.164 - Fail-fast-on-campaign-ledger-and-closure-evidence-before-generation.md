@@ -4,19 +4,17 @@ title: Fail fast on campaign ledger and closure evidence before generation
 status: To Do
 assignee: []
 created_date: '2026-09-28 09:16'
-updated_date: '2026-09-28 09:26'
+updated_date: '2026-09-28 09:55'
 labels:
   - controlled-change
   - automation
-  - feature
 milestone: m-0
 dependencies:
-  - BGOW-001.03
+  - BGOW-001.02
 references:
-  - docs/governance/decisions/DEC-030.md
-  - docs/evidence/README.md
-  - docs/requirements/cross-cutting.md
-  - docs/requirements/acceptance-criteria.md
+  - docs/delivery/work-packages.md
+  - docs/delivery/quality-gates.md
+  - .devcontainer/README.md
 modified_files:
   - automation/preflight.py
   - automation/tests/test_preflight.py
@@ -31,20 +29,25 @@ ordinal: 164000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Work package: WP-99
+Work package: WP-10
 Blocking decisions: none
 Outcome: extend the existing campaign preflight so lifecycle, dependency, workdir and environment errors are rejected before expensive generation/build work, and known findings/affected-consumer omissions are consolidated before candidate creation.
 requirement_ids: GOV-002; SUP-001
 acceptance_ids: ACC-035
-These IDs describe coordinator/worker/reviewer separation and reproducible negative-test evidence only; this task adds no product capability.
+These references describe indirect workflow support and negative-test evidence only; this task makes no product, certification or compliance claim.
+Ownership: per the owner’s explicit delegation, a worker prepares evidence, code and tests; the coordinator alone owns task Notes, ledger, campaign branch and acceptance, and a fresh reviewer assesses exact C.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A task-bound pre-work mode in the existing preflight validates the committed task/A/attempt sequence, current dependency eligibility, expected branch and clean worker worktree, and the supported environment probe from the intended workdir before any generation/build starts. Invalid inputs fail closed before a sentinel expensive command can run; generic plan/dispatch behavior remains compatible.
-- [ ] #2 Before candidate creation, the worker freezes a content-addressed Phase B CRCP packet with exact task/A/attempt identity; dispositions for all known open or recurrent finding roots; changed-input to actual consumer and affected-user mapping; transferred-evidence identity; focused passing positive controls; digest-recomputed causal negative controls that fail through supported paths; and the exact-C gate plan. Existing preflight checks packet reference, digest, identity, required structure and recorded control outcomes, and rejects missing, mismatched or changed bytes.
-- [ ] #3 Coordinator and worker instructions use committed task Notes for Phase A and the existing evidence directory for Phase B. Automation verifies identity, sequence, environment receipt and declared coverage fields but makes no claim that semantic completeness is mechanical; the normal fresh exact-C reviewer checks that. Required repository gates and independent review remain intact, with no service, monitor, universal rework plan review or additional full-suite gate.
-- [ ] #4 Focused tests prove valid pre-work and CRCP acceptance plus cheap rejection for stale/under-counted attempts, ineligible dependencies, wrong/dirty worktree, failed environment probe, absent or changed packet, missing finding-to-consumer links, and absent or non-causal negative-control evidence.
+- [ ] #1 Every attempt uses the existing swarm preflight in a task-bound pre-work mode before generation/build. It verifies the committed A and next attempt sequence, task state, dependency eligibility under current Demo Pending rules, recorded worker branch/base, repository/worktree identity and clean status, readable evidence mount, and the supported devcontainer/toolchain probe from the same intended workdir. A mismatch fails closed before a sentinel expensive operation can run; generic plan/dispatch behavior stays compatible.
+- [ ] #2 CRCP is triggered by REWORK, a contract/canonical input change, a failed aggregate, or known open/recurrent findings. A clean ordinary first attempt records an explicit no-finding decision without a full packet or added plan review. For a triggered task, the worker prepares Phase A read-only against exact P/task/next-attempt before A; it records history/contract delta, finding roots and dispositions, changed-input-to-consumer/user coverage, required relations and causal-proof plan, and worktree/dependency/Demo Pending/immutable-section/tool-runtime receipts. It does not claim a future A identity.
+- [ ] #3 Before candidate creation on a triggered task, the worker freezes Phase B in the existing external scratch evidence directory under $HOME/bgow-scratch/evidence/<task>/<attempt>/<agent-id>/. The packet and independently recorded SHA-256 bind task/A/attempt and Phase A; list actual consumers/users and dispositions, transferred evidence byte identities, commands/arguments, input and environment/toolchain identities, exit results and log digests, focused passing positive controls, digest-recomputed causal negative controls, the staged-source digest and exact-C gate plan. The exact-C reviewer receives the same locator/digest, compares source bytes to C and reevaluates semantic closure; recovery rechecks the packet and hashes.
+- [ ] #4 The existing pre-candidate preflight validates packet locator/digest, task/A/attempt identity, required structure and declared control outcomes, then recomputes the staged source digest immediately before C. Pre-work mode requires a clean worktree; pre-candidate mode permits only the intended fully staged diff and rejects unstaged or untracked changes. Missing, stale, altered or structurally incomplete evidence fails closed before candidate commit.
+- [ ] #5 Coordinator and worker instructions use committed task Notes for the Phase A locator/digest and existing external scratch evidence for Phase B. Automation proves identity, lineage, environment and declared coverage fields, not semantic completeness. The normal fresh exact-C review remains the sole semantic assessment. Do not add a service, monitor, universal rework plan review or extra full-suite gate; preserve all current required gates.
+- [ ] #6 Focused tests cover accepted no-finding and triggered receipts; stale/under-counted attempts; dependency, branch, workdir, clean-tree and environment failures; missing/changed Phase A and Phase B packets; missing finding-to-consumer links; changed staged bytes; and absent or non-causal negative-control evidence. Each cheap failure is shown to stop before the sentinel expensive command.
+- [ ] #7 One automated CLI smoke on exact C exercises valid and invalid task-bound pre-work and pre-candidate flows and the declared automation gates, with exact inputs, command and result recorded.
+- [ ] #8 In the single final pre-INDEX campaign walkthrough, a human exercises the pre-work and pre-candidate flows against valid and deliberately invalid synthetic receipts in the declared run environment and records exact C, inputs, command and observations. An independent reviewer repeats the bounded procedure. This is the only deferred human AC; it makes no claim that later release stages ran.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -52,19 +55,19 @@ These IDs describe coordinator/worker/reviewer separation and reproducible negat
 - [ ] #1 Declared verification commands pass
 - [ ] #2 Independent review passes for the exact candidate commit
 - [ ] #3 Accepted commit is integrated and recorded
-- [ ] #4 The worker-indexed Phase A and Phase B CRCP evidence binds exact task/base/attempt and packet bytes, and explicitly maps the reported .144 A3–A6 consumers, C9/C11 relation family and C10 attempt-count rejection to focused controls.
+- [ ] #4 Worker and reviewer evidence for any triggered Phase A/Phase B packet is stored outside the checkout with exact locator and independently recorded SHA-256; the .144 A3–A6, C9/C11 and C10 findings are mapped to focused controls.
 <!-- DOD:END -->
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Read the current repository preflight, task-ledger parser, environment doctor, manager and implementation-worker instructions, and the current canonical evidence/governance references. Treat the owner-provided retrospective as process evidence; current docs/ and baseline/ remain product truth.
+This is a WP-10 automation/runtime task, so depend on the B10 foundation (.02); the existing WP-99 RC task .45 now directly depends on .164 so automation source work completes before RC. Keep the declared scope limited to preflight.py, its focused tests and the manager/implement-task instructions.
 
-Keep the existing preflight command and its generic plan/dispatch behavior. Add the smallest task-bound pre-work option that reads the committed task checkpoint and rejects an invalid attempt sequence, task state or dependency eligibility, mismatched branch/base, wrong or dirty worktree, and failed supported environment probe from the intended workdir before any expensive generation/build command can run. Preserve current dependency/Demo Pending rules.
+The existing campaign preflight remains the single entry point. Add one task-bound pre-work path used on every attempt before generation/build: parse the committed ledger at exact A, enforce monotonic attempt and eligible task/dependency state under current Demo Pending policy, compare the recorded branch/base and worktree identity, require a clean worker tree and a visible evidence mount, and run the existing devcontainer/toolchain doctor from that same workdir. It records the exact runtime result and fails cheaply; it does not start generation/build or infer provider credentials. Generic plan/dispatch callers keep their current behavior. For this task, until the new path exists, bootstrap with the current generic dispatch preflight plus make dev-doctor before focused work, and record that limitation honestly.
 
-Before activation, have the implementation worker prepare a Phase A CRCP receipt from the exact reviewed plan and prior findings: history/contract delta, open or recurrent roots, changed-input-to-consumer/user map, validation relationships and causal-proof plan, clean-tree/attempt/dependency/Demo Pending and immutable-section checks, and tool-runtime receipt. The coordinator remains the only writer of task Notes and commits the receipt reference and digest in checkpoint A.
+A CRCP is required only after REWORK, contract/canonical input changes, failed aggregate, or a known open/recurrent finding. For an ordinary first attempt, use a short explicit no-finding decision; do not impose an additional plan review. Under the owner’s explicit delegation, the implementation worker prepares triggered Phase A as read-only evidence after P and before A, keyed to P/task/next attempt, with no code/tests/generation. The coordinator checks it and records its locator and independent SHA-256 in A Notes. A future A cannot be self-referenced; after A, the worker’s pre-work command validates the actual ledger sequence against that receipt.
 
-Before C, the worker freezes a Phase B CRCP packet in the existing evidence directory. Bind it to task, A and attempt; list the actual affected consumers/users and dispositions for known findings; identify any transferred evidence by byte identity; record focused passing positive controls, digest-recomputed causal negative controls through supported paths, and the exact-C gate plan. Add a cheap candidate-preflight mode in the existing command to verify packet digest, identity, required fields and declared outcomes, rejecting absent, stale, altered or incomplete structural evidence before candidate creation. The automation checks identity, lineage and declared references; the normal fresh exact-C reviewer decides semantic completeness.
+For a triggered candidate, the worker writes Phase B and logs in its existing external evidence directory `$HOME/bgow-scratch/evidence/<task>/<attempt>/<agent-id>/`, never in the checkout. Store packet and digest sidecar separately. Include the report’s four .144 consumers (reproducibility digest, transport fixture, Kotlin overlay literal, release edge count), the C9/C11 readiness-relationship family, C10 attempt under-count, actual affected consumers/users, disposition, input/evidence provenance, positive controls and digest-recomputed causal negatives. Each control records exact argv, input digests, pinned environment/toolchain identity, exit/result and log SHA-256. Bind the staged source diff to the packet by digest. The pre-candidate mode requires all intended source changes staged, no unstaged/untracked checkout changes, and recomputes that digest immediately before C; the pre-work mode continues to require a clean tree.
 
-Update only the manager and implement-task instructions needed to make Phase A/Phase B responsibilities explicit. Add focused tests for accepted receipts and each cheap rejection, including a sentinel proving expensive work is not invoked. Keep required repository gates and independent exact-C review unchanged; add no service, monitor, universal rework plan review or extra full-suite gate. Run the declared focused tests, make verify-automation and git diff --check on exact C.
+The regular exact-C reviewer gets the Phase B locator and independently recorded digest, verifies the exact C tree against the packet, and decides semantic completeness; there is no second review stage. Recovery rechecks packet bytes, controls and source/C identity. Add standard-library tests and one CLI smoke for valid/invalid pre-work and pre-candidate cases, including a sentinel that proves cheap failures precede expensive work. The worker runs focused tests, make verify-automation and git diff --check once on exact C. Keep all current repository gates, exact-C review, final human AC and Demo Pending lifecycle intact; add no service, monitor, extra full suite or review gate.
 <!-- SECTION:PLAN:END -->
