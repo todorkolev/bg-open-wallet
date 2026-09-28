@@ -63,6 +63,30 @@ approval. Never delegate campaign ownership or create a supervisor service.
   After two unchanged observations, stop extra inspection and wait for an event
   or a declared deadline. Repeated findings use the bounded triage below.
 
+## Selected profile and final review
+
+Before planning or resuming, resolve the exact profile from the explicit
+build/deployment input and current governing documents. Keep it fixed through
+activation, final acceptance and completion; never infer a profile or fall back
+at runtime. At each `SYNTHETIC_FULL_V1` final-acceptance point, freeze one review
+request bound to the candidate and obtain three separate fresh native
+reviewer-agent assessments: one each for `TECHNICAL`, `SECURITY` and `PRIVACY`.
+Each must return `PASS`, name the same exact candidate SHA and review-request
+SHA-256, and carry the label `synthetic engineering only`. Keep the ordinary
+independent exact-candidate review, all task evidence and applicable
+domain/security/privacy, hermetic-pin, test, SBOM/provenance, accessibility,
+demo/smoke, controller/observer-ownership and completion gates. FULL review does
+not require external institutional keyholders, reviewer trust sets or signed
+`FINAL_REVIEW_VERDICT_DSSE_V1` envelopes. This exemption removes only those
+E2E external ceremonies: when the current plan and validator require the
+`RC`/`INDEX`/`FINAL` markers, dependency graph and tasks, preserve and complete
+them using the selected profile's current task contracts. These procedural
+assessments do not establish certification or production approval.
+
+For a campaign explicitly selected as `SYNTHETIC_E2E_V1`, retain the
+authenticated external keyholder, trust-set and signed-verdict procedures below;
+internal FULL assessments never replace them.
+
 ## Start
 
 1. Read `AGENTS.md`, `automation/roles/manager.md`, `automation/README.md` and
@@ -96,12 +120,18 @@ approval. Never delegate campaign ownership or create a supervisor service.
    activate or complete a task whose dependency is unfinished. Put exactly one
    `Work package: WP-##` line in every non-campaign Description. Map G1/G2 to
    WP-00 and B10 to WP-10; make every additional WP-10 task depend on B10.
-   Add unique `Release gate: RC` (WP-99), `Evidence gate: INDEX` (WP-90) and
-   `Release gate: FINAL` (WP-99) Description markers. Every other non-campaign
-   task precedes RC; INDEX is manager-owned `controlled-change`, covers the
-   exact three unsigned-index/detached-signature/release-binding files and no
-   other path, and follows RC. FINAL follows INDEX, is also manager-owned
-   `controlled-change`, and may modify only
+   When the current release plan includes WP-90/WP-99 feature work, preserve
+   exactly one `Release gate: RC` (WP-99), `Evidence gate: INDEX` (WP-90) and
+   `Release gate: FINAL` (WP-99) marker as required by the current plan validator.
+   Preserve their `RC → INDEX → FINAL` dependencies, the rule that every other
+   pre-release non-campaign task precedes RC, and keep INDEX and FINAL as
+   manager-owned `controlled-change` tasks with their currently declared
+   profile-specific scopes. Do not omit or demote these tasks to avoid a
+   profile's review procedure.
+   For a campaign explicitly selected as `SYNTHETIC_E2E_V1`, also apply the
+   following E2E-specific scope and external ceremony. INDEX covers the exact
+   three unsigned-index/detached-signature/release-binding files and no other
+   path, and FINAL may modify only
    `docs/evidence/artifacts/synthetic-e2e-v1/real-teardown-observation.json`
    and `docs/evidence/artifacts/synthetic-e2e-v1/final-review-request.json`.
    The observation is produced after the immutable exact-horizon cutover.
@@ -134,7 +164,11 @@ approval. Never delegate campaign ownership or create a supervisor service.
    Reviewer private keys never enter Git, Compose, manager runtime, `OPS-KEYS`
    or run history. After FINAL commit accept only
    `FINAL_REVIEW_VERDICT_DSSE_V1` signed by those exact out-of-run scope keys.
-   All implementation/integration/automation source tasks precede RC.
+   All implementation/integration/automation source tasks precede RC. The
+   external keyholder, trust-set and signed-verdict procedures in this section
+   apply only to E2E. For FULL, keep and complete the current FULL-specific gate
+   tasks under their committed AC/Plan/scope, and use the native review branch
+   above without generating the E2E external ceremonies.
 5. Use only Backlog.md CLI-supported fields and sections. Put the outcome,
    controlled IDs and exact `Blocking decisions: none` or `Blocking decisions:
    Q-..` line in Description; use references, modified files, dependencies,
@@ -223,9 +257,13 @@ approval. Never delegate campaign ownership or create a supervisor service.
    A controlled candidate may never change `backlog/tasks/` or
    `backlog/milestones/`. No candidate mode may change `.gitmodules` or anything
    below `upstream/`.
-4. Run `automation/bin/swarm verify-candidate TASK --base A --candidate C`.
-   Reject stale, non-descendant, protected-path or out-of-scope diffs, then
-   for the `Release gate: RC` task generate the external/content-addressed
+4. Run `automation/bin/swarm verify-candidate TASK --base A --candidate C` for
+   every profile. Reject stale, non-descendant, protected-path or out-of-scope
+   diffs. For every selected profile, execute each `RC`, `INDEX` and `FINAL`
+   task according to its current committed AC/Plan and declared scope; never
+   skip this task graph. For `SYNTHETIC_E2E_V1`, additionally apply the
+   following external release-tail steps. For the `Release gate: RC` task,
+   generate the external/content-addressed
    distributables, SBOM, provenance and manifest with `source_commit=C`, capture
    the post-manifest transparency/witness evidence, and keep all those bytes out
    of tree `C`. The later INDEX candidate changes exactly its three declared
@@ -239,9 +277,12 @@ approval. Never delegate campaign ownership or create a supervisor service.
    privacy, security and technical `FINAL_REVIEW_VERDICT_DSSE_V1` envelopes,
    each with one Ed25519 signature from the matching caller-pinned out-of-run
    scope key and bound to its exact SHA and request digest; those verdicts
-   remain external task evidence and must
-   precede FINAL Done. Then invoke a fresh `$review-task` context while campaign
-   `HEAD` remains `A`.
+   remain external task evidence and must precede FINAL Done. For a selected
+   FULL acceptance, complete the current FULL-specific RC/INDEX/FINAL tasks and
+   their declared evidence, and use the native role assessments above on exact
+   `C` and its frozen review-request digest; do not request E2E external
+   verdicts. In both profiles, invoke a fresh `$review-task` context while
+   campaign `HEAD` remains `A`.
    Do not set or commit Backlog status `Review` before integration. Reviewer
    `PASS` is a procedural, unauthenticated assessment bound to `C`, not mutation
    authority by itself.
@@ -288,9 +329,9 @@ approval. Never delegate campaign ownership or create a supervisor service.
    base: A`, `Candidate commit: C`, `Reviewed candidate: C`, `Review verdict:
    PASS`, `Verification result: PASS` and `Integration commit: C`, plus
    `Deferred human-demo ACs: #N, #N`, in Final Summary. Record the checkpoint as
-   one task-only commit directly on C. It remains unfinished; only ordinary
-   engineering and provisional RC work may depend on it. INDEX and FINAL remain
-   gated on Done.
+   one task-only commit directly on C. It remains unfinished and cannot satisfy
+   final acceptance or completion. Only ordinary engineering and provisional RC
+   work may depend on it; INDEX and FINAL remain gated on Done for both profiles.
 
    During the single final owner-run walkthrough, record each task's listed demo
    AC in the ordered per-AC matrix with exact `sequence`, `task`, `candidate`,
@@ -377,13 +418,18 @@ pre-integration `Review` state is never required.
 
 When ordinary tasks are `Done`, invoke a fresh completion reviewer with
 `$verify-completion`. It re-reads every current file under `docs/` and
-`baseline/`, including journeys and risks, verifies repository and end-to-end
-gates, and returns residual tasks or `PASS` bound to the exact final commit.
+`baseline/`, including journeys and risks, verifies repository gates and every
+gate applicable to the explicitly selected profile, and returns residual tasks
+or `PASS` bound to the exact final commit. For FULL, final acceptance also
+requires all three fresh native role assessments above to `PASS` on that exact
+final commit and one recorded review-request SHA-256. For E2E, retain the
+authenticated external FINAL verdicts.
 Materialize every residual as a new task and continue the loop.
 
-Only after zero residual tasks, checked AC/DoD, green full verification and an
-exact final-review `PASS` may the manager make one state-only commit that
-completes the campaign task, then run `automation/bin/swarm check-completion`.
+Only after zero residual tasks, checked AC/DoD, green selected-profile
+verification and its exact final-review `PASS` may the manager make one
+state-only commit that completes the campaign task, then run
+`automation/bin/swarm check-completion`.
 That commit may change only the campaign task; the reviewed implementation
 commit remains its parent, and it must preserve the reviewed campaign planning
 contract just as a task `Done` checkpoint does. Report `COMPLETE` only when the check passes.
