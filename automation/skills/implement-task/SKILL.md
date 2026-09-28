@@ -9,6 +9,19 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
    base SHA, branch and allowed paths supplied by the manager.
    Refuse the task if it is labelled `controlled-change`; the main manager owns
    that narrow execution mode.
+   Before any generation, build or focused work, create your evidence
+   directory DIR (step 9) and run
+   `automation/bin/swarm preflight --phase pre-work --task TASK --base A --evidence DIR`
+   from your checkout inside the supported devcontainer; keep its report in
+   DIR. That checkout is the worktree the manager registered for you, never a
+   clone or the campaign root, and campaign `HEAD` must still be A. On a
+   non-zero exit report the blockers instead of working around them.
+   When the manager asks for a CRCP Phase A before A, prepare it read-only
+   against the task path's last commit, naming the task, that commit's full
+   SHA and `Next attempt: N`. Record history and contract delta, finding roots
+   and dispositions, changed-input consumer and user coverage, required
+   relations, the causal-proof plan and worktree, dependency, Demo Pending,
+   immutable-section and tool-runtime receipts; claim no A identity.
 2. Read the task's current `docs/` and `baseline/` references at that base. If
    they are missing, contradictory or stale relative to the campaign branch,
    return `BLOCKED`/`STALE_TASK`; do not reinterpret them.
@@ -47,7 +60,22 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
    as `Demo Pending` when only named human-demo ACs remain, then close those
    criteria in the single final campaign walkthrough.
 8. Inspect the diff for out-of-scope files, secrets, PII, temporary bypasses and
-   unpinned dependencies. Create one Conventional Commit candidate.
+   unpinned dependencies. Stage exactly that diff. When A Notes record
+   `CRCP Phase A: TRIGGERED`, first freeze Phase B as `DIR/CRCP-PHASE-B.json`
+   with a `CRCP-PHASE-B.json.sha256` sidecar. Its JSON keys are `schema`
+   (`bgow.crcp-phase-b.v1`), `task`, `base`, `attempt`, `phase_a` (the Notes
+   `locator` and `sha256`), `findings` (`id`, `consumers`, `disposition`),
+   `consumers` (each changed path to its consumers), `actors`, `journeys`,
+   `evidence` (absolute `locator` and `sha256` of each transferred file),
+   `controls` (`id`, `finding`, `kind`, `argv`, `inputs` digests,
+   `environment`, `exit`, `log` under DIR and `log_sha256`, plus the intended
+   `rule` of each digest-recomputed negative), `changed_paths`,
+   `staged_diff_sha256` and `gate_plan`. Give every finding a positive and a
+   causal negative control; a negative's log is its unedited preflight JSON
+   report, not ready and with `blockers` exactly `[rule]`. Never record
+   personal identifiers, credentials or payloads. Then rerun the pre-work
+   command with `--phase pre-candidate` from the same worktree and create one
+   Conventional Commit candidate only after it exits 0.
 9. Return task ID, attempt, base/candidate SHAs, changed paths, command results,
    evidence and blockers. Return `READY_FOR_REVIEW`, never `PASS`, `DONE` or
    `COMPLETE`. Keep the completion message normally within 400 words; retain full

@@ -220,7 +220,17 @@ internal FULL assessments never replace them.
    `Done`; never keep a second implementation task or candidate active.
 2. Through `automation/bin/backlog task edit`, record `In Progress`, assignee,
    attempt `1` for first dispatch or exactly the previous durable attempt plus
-   one for every rework, worker branch and verification commands in Notes. Do
+   one for every rework, worker branch and verification commands in Notes.
+   Notes also carry exactly one CRCP receipt. Only a clean ordinary first
+   attempt, after comparing available prior findings, records
+   `CRCP Phase A: NONE; no known open or recurrent findings`. REWORK, a
+   contract/canonical input change, a failed aggregate or a known open or
+   recurrent finding instead records `CRCP Phase A: TRIGGERED`,
+   `CRCP Phase A locator: <absolute path>` and
+   `CRCP Phase A SHA-256: <digest>`, using your own digest of the worker's
+   read-only Phase A. That receipt is prepared before A against the task
+   path's last commit, names the task, that commit's full SHA and
+   `Next attempt: N`, and claims no A identity. Do
    not add or edit Plan, Description/decisions, references, dependencies,
    labels, modified paths or AC/DoD: they are the exact contract already
    reviewed at `P`. Commit this active-task checkpoint as exactly one non-merge
@@ -244,6 +254,24 @@ internal FULL assessments never replace them.
    either mode `C` must be exactly one non-merge commit whose parent is `A`.
    Keep the campaign branch and `HEAD`
    exactly at `A`; do not mutate Backlog.md while implementation or review runs.
+   Every attempt, in either mode, starts with
+   `automation/bin/swarm preflight --phase pre-work --task TASK --base A --evidence DIR`
+   from the exact worker checkout inside the supported devcontainer, where DIR
+   is `$HOME/bgow-scratch/evidence/<task>/<attempt>/<agent-id>/`. That checkout
+   is the worker worktree you registered in this repository, never a clone or
+   the campaign root, and campaign `HEAD` stays A. It checks the ledger at A,
+   attempt sequence, dependency and Demo Pending eligibility, checkout, branch,
+   worktree registration, campaign `HEAD`, clean tree, evidence directory and
+   CRCP receipt, and only then runs `make dev-doctor` from that checkout. No
+   generation, build or focused work starts unless it exits 0. Immediately
+   before committing C, stage exactly the intended diff and rerun it with
+   `--phase pre-candidate`; a triggered task first freezes Phase B as
+   `DIR/CRCP-PHASE-B.json` with a `CRCP-PHASE-B.json.sha256` sidecar, where each
+   negative control's log is its unedited preflight JSON report refusing with
+   exactly its declared rule. Both phases prove identity, lineage, environment
+   and declared coverage fields from local Git metadata and evidence bytes,
+   never semantic completeness; they are not a fence against a deliberately
+   forged repository.
    An ordinary task with the exact reviewed label `revalidation` may use a
    distinct empty commit (`git commit --allow-empty`). Its most recent historical
    Done state for that same task supplies eligibility and candidate/checkpoint
@@ -282,13 +310,20 @@ internal FULL assessments never replace them.
    their declared evidence, and use the native role assessments above on exact
    `C` and its frozen review-request digest; do not request E2E external
    verdicts. In both profiles, invoke a fresh `$review-task` context while
-   campaign `HEAD` remains `A`.
+   campaign `HEAD` remains `A`. For a triggered task, give that reviewer the
+   Phase B locator and your own SHA-256 of its bytes; the reviewer checks them
+   and that each negative log is the unedited refusal of exactly its rule,
+   reproduces `staged_diff_sha256` with
+   `git diff-tree -r -z --no-renames A C | sha256sum` and remains the sole
+   semantic assessment. For a `NONE` receipt, the reviewer compares that claim
+   with the available prior findings instead.
    Do not set or commit Backlog status `Review` before integration. Reviewer
    `PASS` is a procedural, unauthenticated assessment bound to `C`, not mutation
    authority by itself.
 5. On `REWORK`, keep `C` unintegrated, preserve the reviewed contract and
    replace Notes with the next monotonic attempt/branch/verification dispatch
-   data, then commit a new `Rework` checkpoint/base. Carry into those Notes the
+   data and a `TRIGGERED` CRCP receipt (step 2), then commit a new `Rework`
+   checkpoint/base. Carry into those Notes the
    areas in which this review raised findings: they are the input the next
    reviewer needs to see a repeat, and nothing else persists them across a
    recovery. A needed Plan/scope/AC
@@ -411,9 +446,11 @@ surviving candidate may still be unintegrated. If `HEAD` is candidate `C`, the
 manager may have crashed after fast-forward and before the `Done` state commit.
 In both cases verify exact `A → C` ancestry and the candidate diff against the
 task at `A` (replay `automation/bin/swarm verify-candidate` from a clean
-worktree whose `HEAD` is `A` when necessary), then always repeat the independent
-review. Only after a fresh `PASS` may the manager fast-forward an unintegrated
-`C` or, when `HEAD == C`, write the missing evidence-bearing `Done` commit.
+worktree whose `HEAD` is `A` when necessary), recheck any Phase A and Phase B
+bytes against their recorded digests and the staged-diff digest against `A..C`,
+then always repeat the independent review. Only after a fresh `PASS` may the
+manager fast-forward an unintegrated `C` or, when `HEAD == C`, write the missing
+evidence-bearing `Done` commit.
 Otherwise record the interrupted attempt and create a new checkpoint. Missing
 evidence is never inferred from a process, chat or old worktree, and a
 pre-integration `Review` state is never required.
