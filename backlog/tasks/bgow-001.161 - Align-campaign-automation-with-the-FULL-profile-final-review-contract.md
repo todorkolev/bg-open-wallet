@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.161
 title: Align campaign automation with the FULL profile final review contract
-status: In Progress
+status: Demo Pending
 assignee: []
 created_date: '2026-09-26 17:54'
-updated_date: '2026-09-28 07:52'
+updated_date: '2026-09-28 08:48'
 labels:
   - controlled-change
   - automation
@@ -42,16 +42,16 @@ Ownership refinement: BGOW-001.160 owns the already-scoped manager-skill repair;
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The scoped README instructions agree with the freshly accepted BGOW-001.160 manager skill, including BGOW-001.163 Demo Pending/final-walkthrough semantics, and distinguish the selected FULL and parent E2E profiles consistently with current canonical profile and evidence rules. FULL final acceptance uses fresh native procedural assessments bound to the exact final candidate, request digest and ordered TECHNICAL, SECURITY and PRIVACY scopes; it does not require external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes.
-- [ ] #2 The parent SYNTHETIC_E2E_V1 ceremonies, caller-pinned trust set, keyholder challenge and authenticated verdict requirements remain applicable to that selected profile. No implicit profile fallback, production claim, weaker exact-commit review or task evidence is introduced; Demo Pending is never Done/PASS, and INDEX, FINAL and campaign completion remain gated on full Done evidence.
+- [x] #1 The scoped README instructions agree with the freshly accepted BGOW-001.160 manager skill, including BGOW-001.163 Demo Pending/final-walkthrough semantics, and distinguish the selected FULL and parent E2E profiles consistently with current canonical profile and evidence rules. FULL final acceptance uses fresh native procedural assessments bound to the exact final candidate, request digest and ordered TECHNICAL, SECURITY and PRIVACY scopes; it does not require external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes.
+- [x] #2 The parent SYNTHETIC_E2E_V1 ceremonies, caller-pinned trust set, keyholder challenge and authenticated verdict requirements remain applicable to that selected profile. No implicit profile fallback, production claim, weaker exact-commit review or task evidence is introduced; Demo Pending is never Done/PASS, and INDEX, FINAL and campaign completion remain gated on full Done evidence.
 - [ ] #3 As the pre-INDEX instructions/ownership segment of the one final campaign walkthrough, a human follows the profile-selected FULL final-review instructions and confirms the documented ownership split between controller-exported purge evidence and observer-produced terminal evidence; this does not claim that the post-cutover observation has run. BGOW-001.47 AC6 demonstrates the actual accepted roots and archive after cutover. An independent reviewer repeats the required demonstrations, and one automated smoke check verifies the profile branches and declared automation gates.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -74,3 +74,16 @@ Worker branch: codex/bgow-001-161-attempt-1
 Verification commands: make verify-automation; git diff --check; exact-candidate automated smoke of both profile branches and declared automation gates
 Repeat review areas: FULL versus E2E ceremonies; exact candidate/request/scope binding; Demo Pending versus Done and INDEX/FINAL gates; controller-exported purge versus observer-produced terminal evidence; AC3 owner demo deferral and .47 post-cutover root/archive boundary
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 1
+Assigned base: 883ee283e120acf36b45afc28898e87db8c3b637
+Candidate commit: bbd03dd24e1c34db6e99c0fcd84da96e0141e0f6
+Reviewed candidate: bbd03dd24e1c34db6e99c0fcd84da96e0141e0f6
+Review verdict: PASS
+Verification result: PASS
+Integration commit: bbd03dd24e1c34db6e99c0fcd84da96e0141e0f6
+Deferred human-demo ACs: #3
+<!-- SECTION:FINAL_SUMMARY:END -->
