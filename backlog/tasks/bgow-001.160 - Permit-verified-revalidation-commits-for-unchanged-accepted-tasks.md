@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.160
 title: Permit verified revalidation commits for unchanged accepted tasks
-status: To Do
+status: In Progress
 assignee:
-  - codex-root-manager
+  - '@codex-root-manager'
 created_date: '2026-09-22 02:55'
-updated_date: '2026-09-28 05:30'
+updated_date: '2026-09-28 05:53'
 labels:
   - implementation
   - controlled-change
@@ -79,4 +79,10 @@ Superseded attempt 2: base A2=45db604503305d037a29b627496106798f13d36c; candidat
 Superseded attempt 3: base A3=b9095937891a007c0bc1db625e4589b81ebf2f37; candidate C3=828d81a0b278f1331db8e837af6f5cd9b0abfa15 was integrated and received exact-C PASS with zero findings. Review: /home/user/bgow-scratch/evidence/BGOW-001.160/3/bgow_160_c3_review/REVIEW.md (SHA-256 371346701c4d6e9e837e23645a2b45a57166debf8f864988174aaf7d09e3be4c). Manager exact-C checks: 44 focused tests; make verify-automation, 254 tests; git diff --check; FULL marker negative smoke; profile-branch smoke all passed. Manager evidence: /home/user/bgow-scratch/evidence/BGOW-001.160/3/manager/MANAGER-EVIDENCE.md (SHA-256 8b2552fb6e573a18245718da43bbf06e42f7116f174a09d06c4fc1950ae15f2a). The attempted Done checkpoint was refused by make verify-automation because dependencies .144 and .163 are Demo Pending.
 
 Replan rationale: AC7 requires a human instruction walkthrough, but the task text did not express a human action that the existing Demo Pending classifier recognizes. The revised AC preserves the same walkthrough and explicitly assigns it to the owner during the single final campaign demo. Only that criterion will be deferred; no gate or dependency is relaxed.
+
+Attempt: 4
+Worker branch: codex/bgow-001-160-attempt-4-manager
+Verification commands: automation/bin/swarm verify-candidate BGOW-001.160 --base A4 --candidate C4; make verify-automation; git diff --check; profile-branch and final-walkthrough-boundary smoke
+Repeat review areas: preserve the required RC/INDEX/FINAL marker graph and profile-specific task scopes; prove only AC7 is deferred human evidence and do not transfer C3 review acceptance.
+Exact plan: P=1642f1ed2b7a7c4686b36c071f032d9c614e247d; fresh planning PASS report /home/user/bgow-scratch/evidence/BGOW-001.160/P4-review/bgow_160_p4_review/REVIEW.md (SHA-256 dc7fd8413b71b5c14e5135ef349db55389dabdf3e6fc956e0fbf3b9e08cbfb48).
 <!-- SECTION:NOTES:END -->
