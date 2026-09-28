@@ -4,7 +4,7 @@ title: Align campaign automation with the FULL profile final review contract
 status: To Do
 assignee: []
 created_date: '2026-09-26 17:54'
-updated_date: '2026-09-28 07:25'
+updated_date: '2026-09-28 07:34'
 labels:
   - controlled-change
   - automation
@@ -61,7 +61,7 @@ Read the current selected FULL profile, canonical evidence rules and the freshly
 
 This README candidate follows the accepted BGOW-001.163 lifecycle through BGOW-001.160: explain that Demo Pending preserves unchecked human ACs and permits only provisional engineering dependencies, while INDEX, FINAL and campaign completion still require Done. Present the staged final campaign walkthrough in the exact release order and keep parent E2E ceremonies, ownership and retention unchanged.
 
-Validate the exact candidate with make verify-automation, git diff --check and the smallest runnable profile-branch smoke within the declared README scope. Before acceptance, a fresh independent reviewer must repeat the required profile-selected instructions/ownership demonstration against the exact candidate and verify the profile branches and declared automation gates. This reviewer demonstration and automated smoke are engineering evidence for the task; they do not satisfy the owner-run human walkthrough.
+Validate the exact candidate with make verify-automation, git diff --check and one automated smoke check within the declared README scope. The automated smoke itself must exercise both selected-profile branches and verify the declared automation gates. Before acceptance, a fresh independent reviewer must repeat the required profile-selected instructions/ownership demonstration against the exact candidate and independently assess the smoke and gates. This reviewer demonstration and automated smoke are engineering evidence for the task; they do not satisfy the owner-run human walkthrough.
 
 After the candidate passes and is integrated, record Demo Pending with AC1–2, all engineering portions of AC3, and DoD1–3 evidenced; leave AC3 unchecked because its owner-run human instruction/ownership walkthrough remains the sole deferred human action. That walkthrough occurs in the one final pre-INDEX campaign demo. It confirms the documented split between controller-exported purge evidence and observer-produced terminal evidence, and does not claim that the post-cutover observation has run. BGOW-001.47 AC6 demonstrates the actual accepted roots and archive after cutover. INDEX, FINAL and campaign completion remain gated on full Done evidence.
 <!-- SECTION:PLAN:END -->
