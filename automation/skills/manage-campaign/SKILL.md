@@ -324,6 +324,10 @@ internal FULL assessments never replace them.
    human/reviewer or explicitly require a human-facing demonstration; an
    engineering criterion that only refers to demo IDs or the final walkthrough
    remains checked.
+   A criterion that explicitly requires a human to perform and record a final
+   walkthrough stays unchecked until that human supplies the exact demo
+   evidence; manager or reviewer reading and automated smoke are engineering
+   evidence, not substitutes.
    check every other AC and all DoD items, set `Demo Pending`, and write exactly
    one each of `Attempt: N`, `Assigned
    base: A`, `Candidate commit: C`, `Reviewed candidate: C`, `Review verdict:
