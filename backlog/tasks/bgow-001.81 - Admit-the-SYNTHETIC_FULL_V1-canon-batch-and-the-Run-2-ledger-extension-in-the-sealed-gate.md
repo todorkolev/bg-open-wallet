@@ -3,11 +3,11 @@ id: BGOW-001.81
 title: >-
   Admit the exact SYNTHETIC_FULL_V1 component topology and re-derive every
   frozen literal
-status: To Do
+status: In Progress
 assignee:
-  - codex-gpt-5.6-sol-high
+  - bgow-162-implementation-opus55-a1
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-26 18:27'
+updated_date: '2026-09-28 19:43'
 labels:
   - implementation
   - revalidation
@@ -175,9 +175,17 @@ RP-03 dependency/input revalidation: retain the latest accepted source behavior 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 3
-Worker branch: codex/bgow-001-81-attempt-3
-Verification commands: make verify (including run-target.sh verify and verify-build-foundation); git diff --check; focused current-C registry/native-lock/profile/absence/artifact-inventory/OPS-KEYS/trust-publication/RP-access-CA checks and task smoke drive
+Attempt: 4
+Worker branch: codex/bgow-001-81-attempt-4
+Verification commands: make verify (one aggregate, including verify-build-foundation and scripts/build/run-target.sh verify); git diff --check; focused exact-C controls for the declared AC and task smoke drive
+Assigned worker: bgow-162-implementation-opus55-a1 (Claude Opus 5.5, xhigh; verified actual model)
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.81/4/bgow-162-implementation-opus55-a1/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: eebdbf138003aa1b599cdc4530aa8e5abc3c6011ef4c16adf4ac919ec6d2a72c
+Phase A binds P 16905d44b7ec7ed265059a57403450dfef595f87, task-path last commit 0befd871e5fe8969b92cf26d56658cb09c0b5cc5 and next attempt 4; it claims no A identity. Exact-P semantic review passed and dispatch preflight was ready; neither is repeated.
+Phase A disposition: RP-03 is a canonical-input revalidation trigger; .144 rebound the six affected .81 pins, which match at P. 57 scoped paths changed under accepted .82/.130/.83/.144; no source repair is needed. Retain historical N1-N4/L1. This checkpoint supersedes the attempt-3 notes; the DNS-count wording remains nonblocking under the .86 derivation.
+Revalidation contract: create one distinct empty candidate whose sole parent is A4; no source or test edits. Revalidate every current AC/DoD and report exact-C evidence.
+Environment prerequisite E1: Phase A found the required bgow-build-foundation:cb4a5bbd71c31d4d1b7c6358 image, accepted .82 JDK tree and offline caches absent. After A4, run the supported dev-doctor/preflight and a read-only availability/space assessment. Do not provision/build the missing environment until its disk requirement is sized against the available space (about 27 GiB free in Phase A). Continue only checks that do not require the missing toolchain; report the exact blocker if required checks cannot run.
 
 Reopened for RP-03: the deterministic APP-IOS committed-credential replay erratum restores the unchanged CTR-026 and machine-profile single UTC-minute validity rule. Canonical source identities and their affected dependency closure require fresh exact-candidate acceptance; old PASS remains historical only.
 Superseded task revision: ae57da690d24b58701842fd1d672f5b28058b859
