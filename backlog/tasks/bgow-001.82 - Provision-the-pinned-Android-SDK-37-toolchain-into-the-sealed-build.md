@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: To Do
+status: In Progress
 assignee:
-  - gpt-5.6-sol-high
+  - bgow82_plan_review
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-26 18:27'
+updated_date: '2026-09-28 22:47'
 labels:
   - implementation
   - revalidation
@@ -124,6 +124,23 @@ RP-03 dependency/input revalidation: retain the latest accepted source behavior 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 7
+Worker branch: codex/bgow-001-82-attempt-7
+Verification commands: make verify; make verify-android-toolchain; git diff --check
+Worker identity: bgow82_plan_review (native Codex gpt-6-sol, xhigh)
+Reviewed plan P: 0befd871e5fe8969b92cf26d56658cb09c0b5cc5; independent plan review PASS, zero blocking or omitted findings, two non-blocking notes. Report: /home/user/bgow-scratch/evidence/planning/20260928-bgow-82-rp03/REPORT.md SHA-256 6e35cd69912af225cc7337749550fb707d346a852bde94bd46bd2e3e755d3931.
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/vscode/bgow-scratch/evidence/BGOW-001.82/7/bgow82_plan_review/CRCP-PHASE-A.v2.md
+CRCP Phase A SHA-256: e6cb6ac456da878a27e3aef30d6ee00114a8fdfa3ec996b6873b9f5f03950178
+Phase A trigger: current-canon/input revalidation after accepted BGOW-001.144 C15 and .81 C4; compare from task-path P 0befd871e5fe8969b92cf26d56658cb09c0b5cc5; Next attempt: 7. Phase A finds no task-local source repair. All 20 declared .82 source paths are unchanged since .144 C15; previous C5 review gaps and aggregate qualification failure were closed by accepted C6, whose later inputs are revalidated rather than credited. Current canonical digest eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262.
+Pre-work correction: the original checkpoint A7 a55f0dd7bbf35dc7324b5b3eb7a9ca44cc404c0a stopped before source work because its Phase-A receipt lacked the validator-required literal “Next attempt: 7” (PHASE_A_BINDING_MISMATCH). No candidate, build, or product check was produced. The corrected immutable v2 receipt above rebinds the same unstarted attempt; rerun required pre-work against the corrected A before any implementation work.
+Dependency receipt: .58/.60/.74 Done; .81 Demo Pending with only human AC #9 open, admitted to downstream engineering by .163. .82's human AC #7 stays unchecked and is recorded Demo Pending only after all engineering AC/DoD pass; close it only at final owner walkthrough.
+Revalidation controls: produce a distinct empty sole-child C7 only if all current task obligations pass without a task-local repair. Recheck all current AC/DoD, including Android/JDK/adoption refusals, offline missing-coordinate refusal, KVM refusal and ready-state probe, AC9 selected-FULL literal byte identity, AC10 generated-output/pin closure, image reproducibility and current qualification consumer. Do not transfer C6 PASS or old receipts. If any source repair is needed, stop and return for ordinary revised planning before writing.
+Disk receipt: scoped cleanup record /home/user/bgow-scratch/evidence/BGOW-001.81/4/bgow-162-implementation-opus55-a1/DISK-RISK-CLEANUP.md SHA-256 2a32ad9f15cf165d5e51fb746306613a5a55729f3c56b653328b00b1e8b1911a. Fresh host df after cleanup: 21,661,466,624 B free (~20.17 GiB); prior same-tree full-gate peak decline was 4.41 GiB, while the separate Android target's peak is not bounded by that receipt. Before each heavy gate, remeasure, estimate that gate's expected peak plus 10 GiB reserve, and stop before it if the reserve cannot be preserved. No gate ran during cleanup. Latest manager measurement after the 22:14 UTC warning: 21,600,374,784 B free (~20.12 GiB), above 20 GiB; no additional cleanup or tests were needed. Recheck expected cost plus the 10 GiB reserve before any heavy gate.
+Independent candidate review must be fresh and exact C7. Main campaign HEAD remains A7 through validation/review; manager integrates only after PASS. The plan review's non-blocking notes: preserve superseded notes as history; explicitly record AC #7 as Demo Pending when eligible.
+
+Prior Implementation Notes, preserved verbatim as fenced history (not current dispatch):
+``````````text
 Attempt: 6
 Worker branch: codex/bgow-001-82-attempt-6
 Verification commands: make verify; make verify-android-toolchain; git diff --check
@@ -343,4 +360,5 @@ Worker packet /home/vscode/bgow-scratch/evidence/BGOW-001.82/6/bgow-81-revalidat
 
 Execution limits: no bulk archive re-download; seven exact pins were independently matched to retained official downloaded-byte measurements and complete installed payloads verified. Runtime is one Linux x86_64/KVM host and pinned emulator; no physical-device, ARM, human/demo, Tier-B, certification, production or platform-assurance claim. Review PASS is procedural evidence; downstream tasks must read current docs and consume actual accepted source/locks rather than treating this summary as a frozen specification.
 ```````
+``````````
 <!-- SECTION:NOTES:END -->
