@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.160
 title: Permit verified revalidation commits for unchanged accepted tasks
-status: To Do
+status: In Progress
 assignee:
   - codex-root-manager
 created_date: '2026-09-22 02:55'
-updated_date: '2026-09-27 10:51'
+updated_date: '2026-09-28 03:30'
 labels:
   - implementation
   - controlled-change
@@ -76,42 +76,9 @@ This task follows BGOW-001.163. Preserve its Demo Pending eligibility, staged te
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-160-attempt-1
+Attempt: 2
+Worker branch: codex/bgow-001-160-attempt-2-manager
 Verification commands: python3 -B -m unittest discover -s automation/tests -p test_candidate.py -v; make verify-automation; git diff --check
 
-Reopened for RP-03: the deterministic APP-IOS committed-credential replay erratum restores the unchanged CTR-026 and machine-profile single UTC-minute validity rule. Canonical source identities and their affected dependency closure require fresh exact-candidate acceptance; old PASS remains historical only.
-Superseded task revision: ae57da690d24b58701842fd1d672f5b28058b859
-Superseded task blob SHA256: 829fe42eda9bf38c59a0bb97e990551daa206757ff38fae438348bc95d73a5f1
-Superseded canonical snapshot: 0c5e127de3fa0252cdefa89cae527d64896ef9c6073788d12dfd26c40bbdd229
-Superseded task archive: /home/vscode/bgow-scratch/evidence/recovery-20260926/rp03-reopening/BGOW-001.160.superseded.md
-
-Immutable superseded evidence; not current completion:
-````text
-Previous implementation notes:
-Attempt: 1
-Worker branch: codex/bgow-001-160-attempt-1
-Verification commands: python3 -B -m unittest discover -s automation/tests -p test_candidate.py -v; make verify-automation; git diff --check
-
-Manager-owned controlled-change execution in isolated worktree .worktrees/bgow-160-manager-a1; exact five-file scope and reviewed contract at 06734c79401aebea615e2229dd9994c7063bf8b9 remain unchanged. Dependency BGOW-001.144 is freshly accepted at 29b490327ab1dac03fe5f78cdfe06ff8eb55da37. Current verifier unconditionally rejects empty tracked diffs; existing Git history reader, Task representations and checkbox normalization will be reused. P7 reviewer F5 disposition: the admission label is exactly revalidation, matching BGOW-001.81. Prior acceptance establishes eligibility only; all current verification and exact-candidate independent review remain mandatory. No product/canonical/ledger edits in the candidate, no ordinary-scope widening, no direct Done shortcut. Review availability is pending the user's provider fallback preference after Claude's weekly limit; this does not authorize a substitute model.
-
-Previous final summary:
-Attempt: 1
-Assigned base: d7c88a448cace9e5a5c5a418c9b4146e6abe8456
-Candidate commit: 39baf994b36b6c01a9fd86c3ec11f8c6155f3b44
-Reviewed candidate: 39baf994b36b6c01a9fd86c3ec11f8c6155f3b44
-Review verdict: PASS
-Verification result: PASS
-Integration commit: 39baf994b36b6c01a9fd86c3ec11f8c6155f3b44
-
-Added the bounded ordinary-task revalidation mode using the exact reviewed revalidation label and existing Git/Backlog history. The most recent same-task Done record supplies eligibility and checkpoint/candidate traceability only; Description, AC/DoD text (checkbox marks excepted) and ordered source scope remain unchanged. A distinct single empty commit directly on the active checkpoint is required. Ordinary empty candidates, nonempty revalidation, candidate equality and campaign/controlled-change use remain refused. All prior checkpoint, ancestry, attempt, contract, object-mode and protected-scope guards are preserved. The three existing skills retain fresh current-candidate checks, independent review, fast-forward and the normal Done checkpoint. No product, canonical, dependency or ledger source changed in the candidate.
-
-Fresh independent reviewer bgow-160-candidate-review-codex-a1 returned PASS with zero blocking, non-blocking, security or contract findings. Full report: /home/vscode/bgow-scratch/evidence/BGOW-001.160/1/bgow-160-candidate-review-codex-a1/FINAL_REPORT.md; SHA256 c9940af2341f3d5c7bba5e9b212da7b3013ace1020b2dad421036cd14d27b2e6. Root read it fully. AgentWorkers status independently reported actually-used gpt-5.6-sol with high effort, as the user authorized temporarily through 2026-09-23T08:00:00Z.
-
-Manager exact-candidate make verify-automation and diff-check passed, with clean candidate and campaign at the assigned checkpoint: /home/vscode/bgow-scratch/evidence/BGOW-001.160/1/manager/official-gates.json. Aggregate log SHA256 87c26cf07b1e6ef13eeb5e3a60a0cc6416d28049c812f20fa7e9d2f013d2903d. All 29 prior test names are retained, with ten additions (39 total). Nine manager causal mutants were caught; the reviewer independently passed 21 focused controls, caught four causal mutants and confirmed the campaign-mode refusal. Two manager mutants specifically prove the intended refusal reason while other guards still reject the input; no stronger claim is made.
-
-The initial missing ignored Backlog runtime failed before tests and remains archived; an identical-lock existing Backlog1.48.0 runtime was copied without download, then the gate passed. No failure was rewritten as success.
-
-Handoff to BGOW-001.81: its actual unchanged contract matches latest historical Done bc2872b6724edc99170f74548c661a3e75f457e1 and candidate bb1586ac6af6cbabde8610ba38c8e06d6ff92ec4. That proves eligibility only. Attempt3 must create a distinct empty candidate, run every current AC/DoD check and obtain fresh independent review; no source edit, direct Done or old-PASS shortcut. If a repair is required, return to a reviewed ordinary plan without the revalidation label. This task's acceptance supplies no new qualification or production assurance.
-````
+Manager-controlled candidate. The task was reopened after its earlier acceptance; that acceptance is eligibility/history only. Preserve the existing bounded ordinary-task revalidation behavior and all refusal controls while correcting the selected-FULL final-review instructions required by current DEC-030 and the reviewed RP-01 finding. Revalidate the prior six revalidation obligations, then run the required human instruction walkthrough, fresh independent repeat and profile-branch smoke on exact C. Keep parent-profile authenticated external review ceremonies; FULL requires fresh native TECHNICAL, SECURITY and PRIVACY assessments bound to the exact final candidate and request digest, but no external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes.
 <!-- SECTION:NOTES:END -->
