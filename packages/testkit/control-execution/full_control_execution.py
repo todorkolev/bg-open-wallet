@@ -22,7 +22,11 @@ It does four things and refuses to do any of them partially:
   refused;
 * emits exactly one RFC 8785 JCS result carrying all eleven declared bindings to
   the exact candidate, plus an append-only Backlog ``Final Summary`` carrier for
-  it whose digest is verified before the bytes are ever parsed.
+  it whose digest is verified before the bytes are ever parsed. The carrier is
+  read as the ledger reads a task file -- only its ``## Final Summary``, only
+  records its own task owns -- and a ``Demo Pending`` carrier is a staged
+  engineering handoff only, refused as final evidence, whose ``Done``
+  checkpoint must be the same task carrying the same record bytes.
 
 A digest only proves the bytes were not altered after they were addressed; a
 malformed result re-addressed under its own digest is still malformed. So a
@@ -56,6 +60,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Mapping
 
+import yaml
+
 _REPO_MARKER = "scripts/contracts/control_evaluator.py"
 
 CONTROL_PLAN_PATH = "packages/testkit/control-plans/synthetic-full-v1.json"
@@ -85,6 +91,14 @@ RESULT_SCHEMA_VERSION = "1.0.0"
 PASS_DECISION = "CONTROL_PREDICATE_SATISFIED"
 HANDOFF_FENCE = "bgow-full-control-result"
 HANDOFF_MAXIMUM_RECORDS = 30
+#: A carrier is the Final Summary of a task in one of these ledger statuses. A
+#: Demo Pending carrier is staged: it serves exact candidate/review-bound
+#: engineering only, never the evidence index, FINAL or a human-demo
+#: acceptance, until its owner has passed the final walkthrough and is Done.
+STAGED_CARRIER_STATUS = "Demo Pending"
+DONE_CARRIER_STATUS = "Done"
+ENGINEERING_USE = "ENGINEERING"
+FINAL_EVIDENCE_USE = "FINAL_EVIDENCE"
 
 #: The eleven bindings every FULL control result must carry. The plan row
 #: declares the same list; a row that declares a different set is refused rather
@@ -112,6 +126,18 @@ _SLOT_RE = re.compile(r"\A[A-Z][A-Z0-9_]{0,63}\Z")
 _EVALUATOR_REFUSAL_RE = re.compile(r"\ACONTROL_EVALUATOR_[A-Z0-9_]+(?::[^\n\r]*)?\Z")
 _CANONICAL_CONTRACT_ROW_RE = re.compile(r'\A\| <a id="ctr-(\d{3})"></a>(CTR-\d{3}) \|')
 _HANDOFF_FIELD_ORDER = ("selector", "digest", "candidate", "result")
+#: The ledger's task-file grammar (automation/backlog_state.py): an H2 heading,
+#: a CommonMark code-fence opener, and the Backlog.md summary boundaries, which
+#: older tasks name SUMMARY and current ones FINAL_SUMMARY.
+_H2_RE = re.compile(r"^##\s+(.+?)\s*$", re.M)
+_FENCE_OPENER_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_SUMMARY_MARKER_RE = re.compile(r"SECTION:(?:FINAL_)?SUMMARY:")
+_SUMMARY_BOUNDED_RE = re.compile(
+    r"<!-- SECTION:((?:FINAL_)?SUMMARY):BEGIN -->(\n(?:.*\n)?)<!-- SECTION:\1:END -->",
+    re.S,
+)
+#: Any line that looks like it opens a handoff record, however indented.
+_HANDOFF_OPENER_LIKE_RE = re.compile(r"\s*(?:`{3,}|~{3,})\s*" + re.escape(HANDOFF_FENCE))
 
 #: The closed member sets of one result. ``execute_control`` emits exactly these
 #: and ``validate_result`` accepts exactly these.
@@ -1386,6 +1412,41 @@ def resolve_handoff(
     return result
 
 
+def _handoff_blocks(text: str) -> list[str]:
+    """The exact fenced record blocks a carrier holds, in order.
+
+    Other code blocks are tracked as CommonMark (and the ledger) reads them, so
+    a record inside one, or a near-miss opener, is an ambiguous boundary and
+    refused rather than read or skipped.
+    """
+    opener = f"```{HANDOFF_FENCE}"
+    blocks: list[str] = []
+    current: list[str] | None = None
+    other_closer: re.Pattern[str] | None = None
+    for line in text.split("\n"):
+        if current is not None:
+            if line == opener:
+                raise FullControlExecutionError("FULL_CONTROL_HANDOFF_NESTED_FENCE")
+            current.append(line)
+            if line == "```":
+                blocks.append("\n".join(current))
+                current = None
+        elif _HANDOFF_OPENER_LIKE_RE.match(line) and (
+            other_closer is not None or line != opener
+        ):
+            raise FullControlExecutionError("FULL_CONTROL_HANDOFF_FENCE_AMBIGUOUS")
+        elif other_closer is not None:
+            if other_closer.fullmatch(line):
+                other_closer = None
+        elif line == opener:
+            current = [line]
+        elif fence := _FENCE_OPENER_RE.match(line):
+            other_closer = _fence_closer(fence.group(1))
+    if current is not None:
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_UNTERMINATED_FENCE")
+    return blocks
+
+
 def resolve_handoff_block(
     text: str,
     *,
@@ -1394,21 +1455,7 @@ def resolve_handoff_block(
     context: ExecutionContext,
 ) -> list[dict[str, Any]]:
     """Resolve every record one task's carrier holds, append-only and bounded."""
-    lines = text.split("\n")
-    blocks: list[str] = []
-    current: list[str] | None = None
-    for line in lines:
-        if line == f"```{HANDOFF_FENCE}":
-            if current is not None:
-                raise FullControlExecutionError("FULL_CONTROL_HANDOFF_NESTED_FENCE")
-            current = [line]
-        elif current is not None:
-            current.append(line)
-            if line == "```":
-                blocks.append("\n".join(current))
-                current = None
-    if current is not None:
-        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_UNTERMINATED_FENCE")
+    blocks = _handoff_blocks(text)
     if not blocks:
         raise FullControlExecutionError("FULL_CONTROL_HANDOFF_NO_RECORDS")
     if len(blocks) > HANDOFF_MAXIMUM_RECORDS:
@@ -1425,13 +1472,172 @@ def resolve_handoff_block(
     return resolved
 
 
+class _LedgerYamlLoader(yaml.SafeLoader):
+    """The ledger's front-matter loader: a duplicate key is invalid, not last-wins."""
+
+
+def _unique_mapping(loader: _LedgerYamlLoader, node: yaml.MappingNode, deep: bool = False):
+    mapping: dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in mapping:
+            raise yaml.constructor.ConstructorError(
+                None, None, f"duplicate key {key!r}", key_node.start_mark
+            )
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_LedgerYamlLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping
+)
+
+
+def _task_carrier(task_text: str) -> tuple[str, str, str]:
+    """A task file's id, status and Final Summary records, read as the ledger does.
+
+    Front matter is strict YAML, split at the ledger's delimiters. Sections are
+    the H2 headings outside code blocks; content before the first one or a
+    repeated section is malformed. The carrier is ONLY the ``Final Summary``
+    section, so a record moved to Comments is no longer carried. Its Backlog.md
+    BEGIN/END boundaries are either absent or exactly one matching pair
+    enclosing it; a summary boundary anywhere else is ambiguous.
+    """
+    if not task_text.startswith("---\n") or "\n---\n" not in task_text[4:]:
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_CARRIER_FRONTMATTER_INVALID")
+    front, body = task_text[4:].split("\n---\n", 1)
+    try:
+        metadata = yaml.load(front, Loader=_LedgerYamlLoader)
+    except (yaml.YAMLError, TypeError) as error:
+        raise FullControlExecutionError(
+            "FULL_CONTROL_HANDOFF_CARRIER_FRONTMATTER_INVALID"
+        ) from error
+    if not isinstance(metadata, dict):
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_CARRIER_FRONTMATTER_INVALID")
+    task_id, status = metadata.get("id"), metadata.get("status")
+    if not isinstance(task_id, str) or not _TASK_RE.fullmatch(task_id):
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_CARRIER_ID_INVALID")
+    if status not in (STAGED_CARRIER_STATUS, DONE_CARRIER_STATUS):
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_CARRIER_STATUS_INVALID")
+    headings = list(_H2_RE.finditer(_mask_code_blocks(body)))
+    if not headings or body[: headings[0].start()].strip():
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_CARRIER_SECTIONS_INVALID")
+    sections: dict[str, str] = {}
+    for index, heading in enumerate(headings):
+        name = heading.group(1).strip().casefold()
+        if name in sections:
+            raise FullControlExecutionError("FULL_CONTROL_HANDOFF_CARRIER_SECTIONS_INVALID")
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(body)
+        sections[name] = body[heading.end() : end].strip()
+    summary = sections.get("final summary")
+    markers = len(_SUMMARY_MARKER_RE.findall(body))
+    if summary is None or markers not in (0, 2):
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_FINAL_SUMMARY_INVALID")
+    if markers:
+        bounded = _SUMMARY_BOUNDED_RE.fullmatch(summary)
+        if bounded is None:
+            raise FullControlExecutionError("FULL_CONTROL_HANDOFF_FINAL_SUMMARY_INVALID")
+        summary = bounded.group(2)
+    return task_id, status, summary
+
+
+def _fence_closer(mark: str) -> re.Pattern[str]:
+    """The CommonMark closing fence for an opening ``mark``."""
+    return re.compile(rf" {{0,3}}{re.escape(mark[0])}{{{len(mark)},}}[ \t]*")
+
+
+def _mask_code_blocks(text: str) -> str:
+    """Blank every code-block line, keeping offsets, as the ledger does."""
+    masked: list[str] = []
+    closer: re.Pattern[str] | None = None
+    for line in text.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        if closer is None:
+            fence = _FENCE_OPENER_RE.match(content)
+            if fence is None:
+                masked.append(line)
+                continue
+            closer = _fence_closer(fence.group(1))
+        elif closer.fullmatch(content):
+            closer = None
+        masked.append(" " * len(content) + line[len(content) :])
+    return "".join(masked)
+
+
+def resolve_task_carrier(
+    task_text: str,
+    *,
+    use: str,
+    plan: FrozenFullControlPlan,
+    readiness: FullReadinessRecord,
+    context: ExecutionContext,
+) -> list[dict[str, Any]]:
+    """Resolve the records a Demo Pending or Done task's Final Summary carries.
+
+    The task's own status decides what the records may be used for, not the
+    caller: a Demo Pending carrier resolves for ``ENGINEERING_USE`` only and is
+    refused as ``FINAL_EVIDENCE_USE`` however valid its records are. Every
+    record must be one of the carrier task's own controls.
+    """
+    if use not in (ENGINEERING_USE, FINAL_EVIDENCE_USE):
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_USE_INVALID")
+    task_id, status, summary = _task_carrier(task_text)
+    if status == STAGED_CARRIER_STATUS and use != ENGINEERING_USE:
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_STAGED_NOT_FINAL_EVIDENCE")
+    resolved = resolve_handoff_block(
+        summary, plan=plan, readiness=readiness, context=context
+    )
+    for result in resolved:
+        if result["owning_task"] != task_id:
+            raise FullControlExecutionError(
+                f"FULL_CONTROL_HANDOFF_CARRIER_OWNER_MISMATCH:{result['owning_task']}"
+            )
+    return resolved
+
+
+def verify_staged_carrier_preserved(
+    staged_task_text: str,
+    done_task_text: str,
+    *,
+    plan: FrozenFullControlPlan,
+    readiness: FullReadinessRecord,
+    context: ExecutionContext,
+) -> list[dict[str, Any]]:
+    """The Done checkpoint is the same task carrying the staged record bytes.
+
+    Closing the final walkthrough appends demo evidence only; a record that is
+    altered, dropped, reordered or added there, or a Done task other than the
+    one that staged it, was never the reviewed handoff. Returns the Done
+    carrier's records resolved as final evidence.
+    """
+    staged_id, staged_status, staged = _task_carrier(staged_task_text)
+    done_id, done_status, done = _task_carrier(done_task_text)
+    if staged_status != STAGED_CARRIER_STATUS or done_status != DONE_CARRIER_STATUS:
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_CARRIER_TRANSITION_INVALID")
+    if done_id != staged_id:
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_CARRIER_TASK_CHANGED")
+    if _handoff_blocks(done) != _handoff_blocks(staged):
+        raise FullControlExecutionError("FULL_CONTROL_HANDOFF_STAGED_BYTES_NOT_PRESERVED")
+    return resolve_task_carrier(
+        done_task_text,
+        use=FINAL_EVIDENCE_USE,
+        plan=plan,
+        readiness=readiness,
+        context=context,
+    )
+
+
 __all__ = [
+    "DONE_CARRIER_STATUS",
+    "ENGINEERING_USE",
     "EXECUTION_BINDINGS",
     "ExecutionContext",
+    "FINAL_EVIDENCE_USE",
     "FrozenFullControlPlan",
     "FullControlExecutionError",
     "FullReadinessRecord",
     "HANDOFF_MAXIMUM_RECORDS",
+    "STAGED_CARRIER_STATUS",
     "capture_source_slots",
     "execute_control",
     "exercise_canonical_mutation",
@@ -1442,8 +1648,10 @@ __all__ = [
     "repository_root",
     "resolve_handoff",
     "resolve_handoff_block",
+    "resolve_task_carrier",
     "result_bytes",
     "result_urn",
     "source_set_sha256",
     "validate_result",
+    "verify_staged_carrier_preserved",
 ]

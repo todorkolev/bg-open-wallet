@@ -83,6 +83,33 @@ def _shadow_repository(root: Path, replacements: dict[str, bytes]) -> Path:
     return root
 
 
+SUMMARY_BEGIN = "<!-- SECTION:FINAL_SUMMARY:BEGIN -->"
+SUMMARY_END = "<!-- SECTION:FINAL_SUMMARY:END -->"
+
+
+def _task(status: str, summary: str, task_id: str, comments: str = "") -> str:
+    """One Backlog task file, as the ledger writes it, carrying ``summary``.
+
+    ``task_id`` is required: a carrier is always one named task, and every
+    record it carries has to be that task's own.
+    """
+    return (
+        f"---\nid: {task_id}\ntitle: Carrier\nstatus: {status}\n"
+        "labels:\n  - implementation\n---\n\n"
+        "## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nx\n"
+        "<!-- SECTION:DESCRIPTION:END -->\n\n"
+        f"## Final Summary\n\n{SUMMARY_BEGIN}\n"
+        f"Deferred human-demo ACs: #5\n\n{summary}\n{SUMMARY_END}\n\n"
+        f"## Comments\n\n{comments}\n"
+    )
+
+
+def _refenced(record: str, fence: str, gap: str) -> str:
+    """``record`` opened and closed by another, self-consistent fence."""
+    lines = record.split("\n")
+    return "\n".join([f"{fence}{gap}{kit.HANDOFF_FENCE}", *lines[1:-1], fence])
+
+
 def _contract(record: dict, contract_id: str) -> dict:
     (row,) = [row for row in record["contracts"] if row["contract_id"] == contract_id]
     return row
@@ -151,6 +178,22 @@ class FullControlExecutionTests(unittest.TestCase):
         return kit.resolve_handoff(
             record, plan=self.plan, readiness=self.readiness, context=context
         )
+
+    def _carrier(self, task_text: str, use: str):
+        return kit.resolve_task_carrier(
+            task_text, use=use, plan=self.plan, readiness=self.readiness, context=CONTEXT
+        )
+
+    def _preserved(self, staged: str, done: str):
+        return kit.verify_staged_carrier_preserved(
+            staged, done, plan=self.plan, readiness=self.readiness, context=CONTEXT
+        )
+
+    def _assert_refused(self, pattern: str, call, *args) -> None:
+        with self.subTest(pattern=pattern), self.assertRaisesRegex(
+            kit.FullControlExecutionError, pattern
+        ):
+            call(*args)
 
     def _assert_readdressed_result_refused(self, mutate, pattern: str) -> None:
         """Mutate one valid result, re-address it under its own new digest.
@@ -321,6 +364,245 @@ class FullControlExecutionTests(unittest.TestCase):
         self.assertEqual(
             owned, sorted(row["bindings"]["CONTROL_ID"] for row in resolved)
         )
+        # The same thirty records staged by MAXIMUM_OWNER's Demo Pending
+        # checkpoint: engineering reads all of them, final evidence none.
+        staged = _task(kit.STAGED_CARRIER_STATUS, block, MAXIMUM_OWNER)
+        self.assertEqual(results, self._carrier(staged, kit.ENGINEERING_USE))
+        self._assert_refused(
+            "HANDOFF_STAGED_NOT_FINAL_EVIDENCE",
+            self._carrier, staged, kit.FINAL_EVIDENCE_USE,
+        )
+        # Its Done checkpoint carries them unchanged, now as final evidence.
+        done = _task(
+            kit.DONE_CARRIER_STATUS, block + "\n\nDemo evidence: #5 PASS walkthrough",
+            MAXIMUM_OWNER,
+        )
+        self.assertEqual(results, self._preserved(staged, done))
+        self.assertEqual(results, self._carrier(done, kit.FINAL_EVIDENCE_USE))
+        # The same thirty with two of them swapped are not the staged bytes.
+        swapped = [results[1], results[0], *results[2:]]
+        self._assert_refused(
+            "HANDOFF_STAGED_BYTES_NOT_PRESERVED",
+            self._preserved, staged,
+            _task(kit.DONE_CARRIER_STATUS, kit.render_handoff_block(swapped), MAXIMUM_OWNER),
+        )
+
+    def test_a_demo_pending_carrier_is_a_staged_engineering_handoff_only(self) -> None:
+        result = self._execute()
+        record = kit.render_handoff(result)
+        owner = result["owning_task"]
+        staged = _task(kit.STAGED_CARRIER_STATUS, record, owner)
+        self.assertEqual([result], self._carrier(staged, kit.ENGINEERING_USE))
+        self._assert_refused(
+            "HANDOFF_STAGED_NOT_FINAL_EVIDENCE",
+            self._carrier, staged, kit.FINAL_EVIDENCE_USE,
+        )
+        done = _task(kit.DONE_CARRIER_STATUS, record, owner)
+        self.assertEqual([result], self._carrier(done, kit.FINAL_EVIDENCE_USE))
+        self.assertEqual([result], self._carrier(done, kit.ENGINEERING_USE))
+        self._assert_refused("HANDOFF_USE_INVALID", self._carrier, done, "HUMAN_DEMO")
+
+    def test_a_carrier_holds_only_its_own_tasks_records(self) -> None:
+        # The reviewer's case: DAT-001-C01 is BGOW-001.128's control, and a
+        # BGOW-001.127 task does not carry it, in either status or use.
+        result = self._execute()
+        self.assertEqual(("DAT-001-C01", "BGOW-001.128"), (self.control_id, result["owning_task"]))
+        record = kit.render_handoff(result)
+        for status in (kit.STAGED_CARRIER_STATUS, kit.DONE_CARRIER_STATUS):
+            carrier = _task(status, record, "BGOW-001.127")
+            self._assert_refused(
+                "HANDOFF_CARRIER_OWNER_MISMATCH:BGOW-001.128",
+                self._carrier, carrier, kit.ENGINEERING_USE,
+            )
+        self._assert_refused(
+            "HANDOFF_CARRIER_OWNER_MISMATCH:BGOW-001.128",
+            self._carrier,
+            _task(kit.DONE_CARRIER_STATUS, record, "BGOW-001.127"),
+            kit.FINAL_EVIDENCE_USE,
+        )
+        self.assertEqual(
+            [result],
+            self._carrier(_task(kit.DONE_CARRIER_STATUS, record, "BGOW-001.128"),
+                          kit.FINAL_EVIDENCE_USE),
+        )
+
+    def test_the_done_checkpoint_must_be_the_same_task_carrying_the_staged_bytes(
+        self,
+    ) -> None:
+        result = self._execute()
+        record = kit.render_handoff(result)
+        staged = _task(kit.STAGED_CARRIER_STATUS, record, "BGOW-001.128")
+        done = _task(
+            kit.DONE_CARRIER_STATUS, record + "\n\nDemo evidence: #5 PASS x", "BGOW-001.128"
+        )
+        self.assertEqual([result], self._preserved(staged, done))
+        # The reviewer's case: .128 staged it, a .127 Done checkpoint did not.
+        self._assert_refused(
+            "HANDOFF_CARRIER_TASK_CHANGED",
+            self._preserved, staged, done.replace("id: BGOW-001.128", "id: BGOW-001.127"),
+        )
+        # Nor may both ends be relabelled to a task that does not own it.
+        self._assert_refused(
+            "HANDOFF_CARRIER_OWNER_MISMATCH",
+            self._preserved,
+            *(text.replace("id: BGOW-001.128", "id: BGOW-001.127") for text in (staged, done)),
+        )
+        # Another valid, correctly addressed record is still not the staged one.
+        rerun = deepcopy(result)
+        rerun["bindings"]["RUN_ID"] = "BBBBBBBBBBBBBBBBBBBBBB"
+        other = kit.render_handoff(rerun)
+        for summary in (other, "", record + "\n" + other, other + "\n" + record):
+            self._assert_refused(
+                "HANDOFF_STAGED_BYTES_NOT_PRESERVED",
+                self._preserved, staged, _task(kit.DONE_CARRIER_STATUS, summary, "BGOW-001.128"),
+            )
+        # Two staged records reordered at Done.
+        self._assert_refused(
+            "HANDOFF_STAGED_BYTES_NOT_PRESERVED",
+            self._preserved,
+            _task(kit.STAGED_CARRIER_STATUS, record + "\n" + other, "BGOW-001.128"),
+            _task(kit.DONE_CARRIER_STATUS, other + "\n" + record, "BGOW-001.128"),
+        )
+        # The Done record moved out of the Final Summary into Comments.
+        self._assert_refused(
+            "HANDOFF_STAGED_BYTES_NOT_PRESERVED",
+            self._preserved, staged,
+            _task(kit.DONE_CARRIER_STATUS, "", "BGOW-001.128", comments=record),
+        )
+        # Both moved there: nothing was staged, so nothing is preserved.
+        self._assert_refused(
+            "HANDOFF_NO_RECORDS",
+            self._preserved,
+            _task(kit.STAGED_CARRIER_STATUS, "", "BGOW-001.128", comments=record),
+            _task(kit.DONE_CARRIER_STATUS, "", "BGOW-001.128", comments=record),
+        )
+        for before, after in (
+            (kit.DONE_CARRIER_STATUS, kit.DONE_CARRIER_STATUS),
+            (kit.STAGED_CARRIER_STATUS, kit.STAGED_CARRIER_STATUS),
+            (kit.DONE_CARRIER_STATUS, kit.STAGED_CARRIER_STATUS),
+        ):
+            self._assert_refused(
+                "HANDOFF_CARRIER_TRANSITION_INVALID",
+                self._preserved,
+                _task(before, record, "BGOW-001.128"),
+                _task(after, record, "BGOW-001.128"),
+            )
+
+    def test_a_carrier_is_only_the_ledgers_final_summary_section(self) -> None:
+        result = self._execute()
+        record = kit.render_handoff(result)
+        owner = result["owning_task"]
+        done = _task(kit.DONE_CARRIER_STATUS, record, owner)
+        begin_line = SUMMARY_BEGIN + "\n"
+        # The reviewer's case: the record relocated from the Final Summary to
+        # Comments is not carried, whatever a scan of the whole file finds.
+        moved = _task(kit.DONE_CARRIER_STATUS, "", owner, comments=record)
+        self.assertIn(record, moved)
+        self._assert_refused("HANDOFF_NO_RECORDS", self._carrier, moved, kit.FINAL_EVIDENCE_USE)
+        # A heading inside a code block is not a section, as the ledger reads it.
+        fenced = done.replace(
+            "\nx\n", "\n```text\n## Final Summary\n## Comments\n```\n", 1
+        )
+        self.assertEqual([result], self._carrier(fenced, kit.FINAL_EVIDENCE_USE))
+        # An older task's Final Summary has no Backlog.md boundaries at all;
+        # the ledger still reads it, and so does the carrier.
+        unmarked = done.replace(begin_line, "", 1).replace(SUMMARY_END + "\n", "", 1)
+        self.assertNotIn("SECTION:FINAL_SUMMARY", unmarked)
+        self.assertEqual([result], self._carrier(unmarked, kit.FINAL_EVIDENCE_USE))
+        # Older Backlog.md versions named the same pair SUMMARY.
+        legacy = done.replace("SECTION:FINAL_SUMMARY:", "SECTION:SUMMARY:")
+        self.assertEqual([result], self._carrier(legacy, kit.FINAL_EVIDENCE_USE))
+        # Naming the record fence in prose opens nothing.
+        prose = _task(kit.DONE_CARRIER_STATUS, f"One `{kit.HANDOFF_FENCE}` record:\n{record}", owner)
+        self.assertEqual([result], self._carrier(prose, kit.FINAL_EVIDENCE_USE))
+        cases = {
+            "HANDOFF_FINAL_SUMMARY_INVALID": (
+                done.replace(begin_line, begin_line * 2, 1),
+                done.replace(SUMMARY_END, SUMMARY_END + "\n" + SUMMARY_END, 1),
+                done.replace(SUMMARY_END + "\n", "", 1),
+                done.replace(begin_line, "", 1),
+                _task(kit.DONE_CARRIER_STATUS, record, owner, comments=f"{SUMMARY_BEGIN}\n{SUMMARY_END}"),
+                done.replace("## Final Summary", "## Summary", 1),
+                # A pair that does not enclose the section it sits in.
+                done.replace("## Final Summary\n\n", "## Final Summary\n\nstray\n", 1),
+                # A mismatched pair, and both pairs nested in one section.
+                done.replace(SUMMARY_END, "<!-- SECTION:SUMMARY:END -->", 1),
+                done.replace(begin_line, begin_line + "<!-- SECTION:SUMMARY:BEGIN -->\n", 1)
+                .replace(SUMMARY_END, "<!-- SECTION:SUMMARY:END -->\n" + SUMMARY_END, 1),
+            ),
+            "HANDOFF_CARRIER_SECTIONS_INVALID": (
+                done.replace("## Comments", "## Final Summary", 1),
+                done.replace("---\n\n## Description", "---\nstray\n## Description", 1),
+            ),
+            # Well-formed Markdown whose record boundary is not the exact one:
+            # inside another code block, indented, or opened by another fence.
+            "HANDOFF_FENCE_AMBIGUOUS": tuple(
+                _task(kit.DONE_CARRIER_STATUS, summary, owner)
+                for summary in (
+                    f"~~~text\n{record}\n~~~",
+                    "\n".join("    " + line for line in record.split("\n")),
+                    " " + record,
+                    _refenced(record, "````", " "),
+                    _refenced(record, "~~~", ""),
+                )
+            ),
+            "HANDOFF_NESTED_FENCE": (
+                _task(kit.DONE_CARRIER_STATUS, record.removesuffix("```") + record, owner),
+            ),
+        }
+        # An unterminated record swallows the rest of the file, END included,
+        # exactly as the ledger reads it.
+        cases["HANDOFF_FINAL_SUMMARY_INVALID"] += (
+            _task(kit.DONE_CARRIER_STATUS, record.removesuffix("```"), owner),
+        )
+        self._assert_refused(
+            "HANDOFF_UNTERMINATED_FENCE",
+            lambda: kit.resolve_handoff_block(
+                record.removesuffix("```"),
+                plan=self.plan, readiness=self.readiness, context=CONTEXT,
+            ),
+        )
+        for pattern, texts in cases.items():
+            for text in texts:
+                self.assertNotEqual(done, text)
+                self._assert_refused(pattern, self._carrier, text, kit.ENGINEERING_USE)
+
+    def test_a_carriers_front_matter_is_read_with_the_ledgers_semantics(self) -> None:
+        result = self._execute()
+        record = kit.render_handoff(result)
+        owner = result["owning_task"]
+        done = _task(kit.DONE_CARRIER_STATUS, record, owner)
+        # A quoted value is the same status to a YAML reader.
+        quoted = done.replace("status: Done\n", "status: 'Done'\n", 1)
+        self.assertEqual([result], self._carrier(quoted, kit.FINAL_EVIDENCE_USE))
+        staged = _task(kit.STAGED_CARRIER_STATUS, record, owner)
+        cases = {
+            "HANDOFF_CARRIER_FRONTMATTER_INVALID": (
+                # The reviewer's case: a quoted duplicate key, which the ledger's
+                # strict loader rejects rather than letting the last one win.
+                staged.replace("status: Demo Pending\n", "status: Demo Pending\n'status': Done\n", 1),
+                done.replace("status: Done\n", "status: Done\nstatus: Done\n", 1),
+                done.replace(f"id: {owner}\n", f"id: {owner}\n\"id\": {owner}\n", 1),
+                done.removeprefix("---\n"),
+                "\n" + done,
+                done.replace("\n---\n", "\n--\n", 1),
+                done.replace("status: Done\n", "status: [Done\n", 1),
+                "---\n- Done\n---\n" + done.split("\n---\n", 1)[1],
+            ),
+            "HANDOFF_CARRIER_STATUS_INVALID": (
+                _task("In Progress", record, owner),
+                _task("done", record, owner),
+                done.replace("status: Done\n", "", 1),
+            ),
+            "HANDOFF_CARRIER_ID_INVALID": (
+                done.replace(f"id: {owner}\n", "", 1),
+                done.replace(f"id: {owner}\n", "id: 128\n", 1),
+            ),
+        }
+        for pattern, texts in cases.items():
+            for text in texts:
+                self.assertNotEqual(done, text)
+                self._assert_refused(pattern, self._carrier, text, kit.ENGINEERING_USE)
 
     def test_thirty_one_records_are_refused(self) -> None:
         result = self._execute()

@@ -12,7 +12,8 @@ observe: the five schemas are closed, the FULL variants carry neither the
 members they are defined by NOT carrying nor the parent profile, the control
 plan has the exact accepted shape and ownership, the FULL vector and
 regression corpora agree with it, and one control executes and round-trips
-through the digest-verified Backlog handoff carrier.
+through the digest-verified Backlog handoff carrier, which a Demo Pending task
+may stage for engineering but never offer as final evidence.
 
 Exit status is the result. Any refusal is printed and fails the drive.
 """
@@ -255,9 +256,50 @@ def smoke_execution_and_handoff(plan: kit.FrozenFullControlPlan) -> None:
             pass
         else:
             raise SmokeFailure("an altered or re-addressed handoff record resolved")
+    # The same record staged in its owner's Demo Pending Final Summary serves
+    # engineering only; as final evidence, or in another task, it is refused.
+    owner = result["owning_task"]
+
+    def carrier(status: str, task_id: str) -> str:
+        return (
+            f"---\nid: {task_id}\nstatus: {status}\n---\n\n## Final Summary\n\n"
+            f"<!-- SECTION:FINAL_SUMMARY:BEGIN -->\n{record}\n"
+            "<!-- SECTION:FINAL_SUMMARY:END -->\n"
+        )
+
+    staged = carrier(kit.STAGED_CARRIER_STATUS, owner)
+    bound = {"plan": plan, "readiness": readiness, "context": context}
+    require(
+        kit.resolve_task_carrier(staged, use=kit.ENGINEERING_USE, **bound) == [result],
+        "a Demo Pending carrier did not resolve for engineering",
+    )
+    require(
+        kit.verify_staged_carrier_preserved(
+            staged, carrier(kit.DONE_CARRIER_STATUS, owner), **bound
+        )
+        == [result],
+        "the owner's Done checkpoint did not preserve its staged record",
+    )
+    other = "BGOW-001.127" if owner != "BGOW-001.127" else "BGOW-001.128"
+    for refused in (
+        lambda: kit.resolve_task_carrier(staged, use=kit.FINAL_EVIDENCE_USE, **bound),
+        lambda: kit.resolve_task_carrier(
+            carrier(kit.DONE_CARRIER_STATUS, other), use=kit.FINAL_EVIDENCE_USE, **bound
+        ),
+    ):
+        try:
+            refused()
+        except kit.FullControlExecutionError:
+            pass
+        else:
+            raise SmokeFailure(
+                "a Demo Pending carrier resolved as final evidence, or another "
+                "task carried the record"
+            )
     print(
         f"  executed {control_id}, 11 bindings, handoff round-trip, altered-byte "
-        "and re-addressed-malformed refusal"
+        "and re-addressed-malformed refusal, staged carrier engineering-only, "
+        f"owner-bound to {owner}"
     )
 
 
