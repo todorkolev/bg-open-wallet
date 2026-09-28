@@ -4,7 +4,7 @@ title: Materialize and verify the exact SYNTHETIC_FULL_V1 release candidate
 status: To Do
 assignee: []
 created_date: '2026-07-22 09:11'
-updated_date: '2026-09-27 11:41'
+updated_date: '2026-09-28 09:27'
 labels:
   - feature
   - implementation
@@ -166,6 +166,7 @@ dependencies:
   - BGOW-001.97
   - BGOW-001.98
   - BGOW-001.99
+  - BGOW-001.164
 references:
   - baseline/change-watch.md
   - baseline/conformance-profile.md
