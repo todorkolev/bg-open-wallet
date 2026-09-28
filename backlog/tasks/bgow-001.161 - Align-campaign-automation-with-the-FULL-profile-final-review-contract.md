@@ -1,10 +1,10 @@
 ---
 id: BGOW-001.161
 title: Align campaign automation with the FULL profile final review contract
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-09-26 17:54'
-updated_date: '2026-09-28 07:34'
+updated_date: '2026-09-28 07:52'
 labels:
   - controlled-change
   - automation
@@ -65,3 +65,12 @@ Validate the exact candidate with make verify-automation, git diff --check and o
 
 After the candidate passes and is integrated, record Demo Pending with AC1–2, all engineering portions of AC3, and DoD1–3 evidenced; leave AC3 unchecked because its owner-run human instruction/ownership walkthrough remains the sole deferred human action. That walkthrough occurs in the one final pre-INDEX campaign demo. It confirms the documented split between controller-exported purge evidence and observer-produced terminal evidence, and does not claim that the post-cutover observation has run. BGOW-001.47 AC6 demonstrates the actual accepted roots and archive after cutover. INDEX, FINAL and campaign completion remain gated on full Done evidence.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker branch: codex/bgow-001-161-attempt-1
+Verification commands: make verify-automation; git diff --check; exact-candidate automated smoke of both profile branches and declared automation gates
+Repeat review areas: FULL versus E2E ceremonies; exact candidate/request/scope binding; Demo Pending versus Done and INDEX/FINAL gates; controller-exported purge versus observer-produced terminal evidence; AC3 owner demo deferral and .47 post-cutover root/archive boundary
+<!-- SECTION:NOTES:END -->
