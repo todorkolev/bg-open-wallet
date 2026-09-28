@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.160
 title: Permit verified revalidation commits for unchanged accepted tasks
-status: In Progress
+status: Rework
 assignee:
   - codex-root-manager
 created_date: '2026-09-22 02:55'
-updated_date: '2026-09-28 03:30'
+updated_date: '2026-09-28 04:17'
 labels:
   - implementation
   - controlled-change
@@ -76,9 +76,11 @@ This task follows BGOW-001.163. Preserve its Demo Pending eligibility, staged te
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 2
-Worker branch: codex/bgow-001-160-attempt-2-manager
-Verification commands: python3 -B -m unittest discover -s automation/tests -p test_candidate.py -v; make verify-automation; git diff --check
+Attempt: 3
+Worker branch: codex/bgow-001-160-attempt-3-manager
+Verification commands: python3 -B -m unittest discover -s automation/tests -p test_candidate.py -v; automation/bin/swarm verify-candidate BGOW-001.160 --base A3 --candidate C3; make verify-automation; git diff --check; FULL marked-plan and missing-marker smoke
 
-Manager-controlled candidate. The task was reopened after its earlier acceptance; that acceptance is eligibility/history only. Preserve the existing bounded ordinary-task revalidation behavior and all refusal controls while correcting the selected-FULL final-review instructions required by current DEC-030 and the reviewed RP-01 finding. Revalidate the prior six revalidation obligations, then run the required human instruction walkthrough, fresh independent repeat and profile-branch smoke on exact C. Keep parent-profile authenticated external review ceremonies; FULL requires fresh native TECHNICAL, SECURITY and PRIVACY assessments bound to the exact final candidate and request digest, but no external institutional keyholders, reviewer trust sets or signed FINAL_REVIEW_VERDICT_DSSE_V1 envelopes.
+Rework from C2=e1ed60cb8fe0797d247fb96fed168cc524fb1416. Fresh exact-C2 review: REWORK, one blocking RP-01 finding. Report: /home/user/bgow-scratch/evidence/BGOW-001.160/2/bgow_160_c2_review/REVIEW.md (SHA-256 53621ea952ab919be2ac04076b8b1f887aa97b34a27bfe9b98843ca8c4522dd1).
+
+Bounded causal triage: attempt 2 conflated the external E2E RC/INDEX/FINAL ceremonies with the required release-gate task graph. The current validator and FULL-specific RC/INDEX/FINAL tasks require the marker triad and task completion; omitting the markers fails plan validation. FULL exempts only the external institutional keyholder, trust-set and signed FINAL_REVIEW_VERDICT_DSSE_V1 ceremonies. Attempt 3 preserves the required markers, graph, current profile-specific task scopes and Done gates while limiting those external ceremonies to E2E. No validator/task-contract changes or gate relaxation. Recheck AC1-6 and exercise a marked FULL-plan control plus an exact marker-removal negative, then rerun the final-review branch smoke.
 <!-- SECTION:NOTES:END -->
