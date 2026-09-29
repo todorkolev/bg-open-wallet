@@ -3,11 +3,11 @@ id: BGOW-001.151
 title: >-
   Run the typed OPS-KEYS broker over domain-isolated SoftHSM2 tokens and the
   OpenBao seal boundary
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-29 18:17'
+updated_date: '2026-09-29 18:45'
 labels:
   - feature
   - implementation
@@ -111,4 +111,11 @@ Superseded CRCP Phase A SHA-256: 3725359fba134d6aa1c34f8da62317aa129bc9162e658db
 The attempt-2 implementation worktree and receipts remain preserved at `/home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-2` and `/home/user/bgow-scratch/evidence/BGOW-001.151/2/`. Initial pre-work found no known contract blocker, but the later bounded exact-contract diagnosis established that required workspace validation consumes root `go.work.sum`, omitted from the prior scope. No candidate C or full task gate was produced. The focused diagnosis could not run its isolated Go test because the container has no Go binary (exit 127), and it performed no toolchain pull. See `/home/user/bgow-scratch/evidence/BGOW-001.151/2/bgow151_continue/READONLY-CONTRACT-DIAGNOSIS.json` (SHA-256 `ff0f242c17a5d06973923433f819df2cdef9079ea12279b45733d05e99343d8d`). The next activation remains attempt 3 after the consolidated plan P passes its required validation and independent review; prepare a fresh CRCP Phase A against that committed contract.
 
 Plan REWORK — B1 (registered module checksum lock omitted by plan), exact P `3a82e7c736967de386d0bed3578b8da241bcbd29`; the review found `infra/iam/spire-keymanager/go.sum` missing from the permitted SPIRE dependency-closure checksums and found the prior nine-row `go.work.sum` deletion unproven. Review: `/home/user/bgow-scratch/evidence/BGOW-001.151/plan-3/bgow151_plan_review/REVIEW.md`, SHA-256 `43be9acfccfa0a72cbbfb48e1e3213ae8f84cf352c04ae88d6fa3c079e9ee6a`. Attempt-2 worktree and receipts remain preserved under `.worktrees/bgow-001.151-attempt-2` and `/home/user/bgow-scratch/evidence/BGOW-001.151/2/`.
+
+Attempt: 3
+Worker branch: codex/bgow-001-151-attempt-3
+Verification commands: infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm verify-candidate BGOW-001.151 --base A --candidate C
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/3/crcp-phase-a/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: db1a663421de7aafe9095738b9f0899373e01bcc5fdf1ce8390070ecfa42cfa4
 <!-- SECTION:NOTES:END -->
