@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-11 06:36'
-updated_date: '2026-09-11 08:22'
+updated_date: '2026-09-29 22:44'
 labels:
   - feature
   - implementation
@@ -61,6 +61,7 @@ journey_ids: J-20; J-22
 - [ ] #3 The operations-service unit (release artifact oci-operations-service) runs the audit-ingest, detection-router and obs-lifecycle profiles for the allowlisted CTR-037 signals. It keeps the 30-day operational and 180-day security-audit expiry, the protected audit journal and the DSSE closure into OPS-EVIDENCE, and pins by digest any third-party collector it needs. BGOW-001.136 adds the SVC-INCIDENT profile to this same unit rather than a second image.
 - [ ] #4 A static credential, an unknown SVID, a payload field, a mutation by AUDITOR and a cross-domain join are each refused with a typed reason, each with its own test. Each unit declares its stores and teardown surfaces for the BGOW-001.148 inventory. All prior test names and oracles are retained, and the count of test names is not lower than at the base; a deleted or weakened test is a lost regression. Each unit joins the demo composition only through its bounded Compose profile in infra/iam, infra/evidence or infra/observability, which the BGOW-001.86 bring-up starts; this task writes no infra/platform or scripts/platform path.
 - [ ] #5 A human executes one MAKER then CHECKER privileged approval decided by the running iam-controller, following its evidence record in the evidence-service and its audit event in the operations-service, in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 Before this task’s engineering acceptance, produce distinct content-addressed live consumer results for BGOW-001.151 Plan matrix rows #04 SHARED_WITNESS_IDENTITY_POLICY_CONTROL_OR_ADMIN_DOMAIN_REJECTED, #09 WRONG_ARTEFACT_ID_AND_DSSE_PAYLOAD_TYPE_PAIR_REJECTED and #19 ROTATION_WITHOUT_DISTINCT_APPROVAL_REJECTED. Run the actual Keycloak-backed iam-controller and evidence-service over SPIFFE mTLS with the broker and witness admin boundaries: a shared witness identity/policy/control/admin grant is refused; an evidence DSSE artefact ID/payload-type mismatch is refused without batch acceptance; and a single-role, same-principal or otherwise non-distinct MAKER/CHECKER rotation cannot authorize or bypass broker policy. Prove corresponding valid separated and typed operations first, then capture exact candidate/run/profile, attempted escape, reason and unchanged privilege/evidence/key state. A broker-only subresult or an IAM fixture cannot close these consumer rows.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -74,4 +75,6 @@ journey_ids: J-20; J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Package the accepted IAM governance, evidence runtime and observability profiles as their three canonical execution units, each with its own PostgreSQL store, SVID identity and bounded Compose profile, and route every privileged decision, evidence submission and audit signal through them with the broker as the only signer. Prove every refusal and teardown surface against the running units.
+
+Extend this task’s existing three-unit smoke with named live results #04/#09/#19 from AC6. Use the actual IAM controller, Keycloak, broker and evidence service for witness-admin separation, evidence DSSE type binding and two-distinct-role rotation. Retain the present AC1–AC5 governance and human-demo behavior; hand candidate-bound causal results to .156 and .45 before this task is accepted.
 <!-- SECTION:PLAN:END -->

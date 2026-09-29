@@ -3,11 +3,11 @@ id: BGOW-001.151
 title: >-
   Run the typed OPS-KEYS broker over domain-isolated SoftHSM2 tokens and the
   OpenBao seal boundary
-status: In Progress
+status: To Do
 assignee:
   - '@codex-manager'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-29 18:45'
+updated_date: '2026-09-29 22:44'
 labels:
   - feature
   - implementation
@@ -47,7 +47,7 @@ ordinal: 83500
 Work package: WP-90
 Blocking decisions: none
 
-Outcome: the key-broker execution unit runs over digest-pinned, domain-isolated SoftHSM2 tokens as the sole general PKCS#11 caller, with the transport-edge token and the OpenBao seal boundary exactly as OPS-KEYS requires; applications reach keys only through the typed remote broker API, and the complete key-provider runtime-test and negative-oracle registries run against the real running services, so BGOW-001.85 binds executed results rather than absent ones.
+Outcome: the key-broker execution unit runs over digest-pinned, domain-isolated SoftHSM2 tokens as the sole general PKCS#11 caller, with the transport-edge token and the OpenBao seal boundary exactly as OPS-KEYS requires; applications reach keys only through the typed remote broker API, and all nine key-provider runtime tests plus every exact provider-side negative subresult in the Plan matrix run against real broker, SoftHSM2, OpenBao and task-local edge boundaries. The 33 canonical names/order and their exact later owner sets stay intact; consumer results are PENDING_CONSUMER until their listed owner accepts a live causal result, and BGOW-001.45 refuses incomplete registry closure before engineering acceptance.
 requirement_ids: SRV-013; SRV-030; SEC-001; OPS-001; SUP-001
 acceptance_ids: ACC-013; ACC-038; ACC-041; ACC-058
 contract_ids: CTR-036; CTR-021
@@ -59,7 +59,7 @@ journey_ids: J-22
 <!-- AC:BEGIN -->
 - [ ] #1 The key-broker execution unit (release artifact oci-key-broker) runs as an OCI image under the WP-10 OCI rules and is the sole general PKCS#11 caller. It loads the digest-pinned SoftHSM2 module and holds isolated token profiles for every canonical non-seal domain and for the distinct application/identity, projection, release, transparency-log, three witness and evidence broker domains. Every key is generated from the OS CSPRNG with CKA_EXTRACTABLE=false and has no backup, export or fallback. The transport-tls-edge single-key token and its PIN, delivered 0600 on tmpfs, serve only the BGOW-001.86 edge for TLS 1.3 CertificateVerify. The openbao-seal token is reachable only by the digest-pinned OpenBao 2.6.x through the pinned PKCS#11 plugin, for auto-unseal and wrapping only; a one-use run-scoped manager initializer is destroyed after use, and the placeholder OpenBao binding in infra/iam/compose.yaml is replaced or removed. The manager-side steps - the run-scoped 256-bit OS-CSPRNG seal PIN, the one-use initializer and the 0600 tmpfs secret delivery - are delivered as OPS-KEYS artefacts inside this task's declared paths and driven by this task's own smoke drive; BGOW-001.86 wires them into the WP-10 platform lifecycle, and this task writes no scripts/platform path.
 - [ ] #2 Applications reach keys only through a typed remote API: opaque key-ID sign, MAC, decrypt and key-agreement operations over mTLS whose authorization is bound to the verified workload identity accepted in BGOW-001.63. A typed remote client exposes the existing opaque operation interface, and both it and the existing in-process key-material implementation (at c1cf4ea9, bg.openwallet.infra.keys.TypedKeyBroker) implement one extracted opaque operation interface. The interface, its value types and the remote client form a deployable client closure that contains no in-process key-material class; the key-broker unit's image and every class reachable from its entry point exclude the in-process implementation, the remote client never falls back to it, and a test proves both. A guard in this task's declared paths fails if any registered component other than OPS-KEYS gains a main-source or compiled main-class reference to the in-process implementation beyond the six consumers that hold one at c1cf4ea9: ADP-RP-ACCESS-CA, OPS-EVIDENCE, SVC-RPREG, SVC-STATUS, SVC-TRUST and SVC-VAL. This task migrates no consumer: BGOW-001.134 migrates SVC-STATUS, SVC-TRUST and SVC-VAL, BGOW-001.135 migrates SVC-RPREG and ADP-RP-ACCESS-CA, BGOW-001.153 migrates OPS-EVIDENCE, and BGOW-001.87 enforces that no deployable unit contains or reaches the in-process implementation; test source sets and non-deployable integration harnesses may keep using it. A change this task needs outside its declared paths blocks the task with the exact path named before any write.
-- [ ] #3 The complete synthetic-key-provider-v1 runtime_test_registry (all 9 entries) and negative_oracle_registry run against the real running broker, SoftHSM2 tokens and OpenBao. Their results and the OpenBao and provider image pull receipts, each binding the registry manifest, config and layer digests, are content-addressed and bound to the exact candidate. These are the inputs BGOW-001.85 binds. For the SPIRE KeyManager plugin dependency closure only, this task may change `infra/iam/spire-keymanager/go.mod`, its OPS-IAM-registered native lock `infra/iam/spire-keymanager/go.sum`, and the OPS-IAM-registered root lock `go.work.sum`, as needed to resolve and verify that module in the root Go workspace. Every changed dependency and added checksum must be supported by the resolved closure and candidate-bound workspace verification. Preserve every checksum row present at the task base in both sum files; do not remove or change unrelated rows, module metadata, locks, or pins. This task must not write `infra/key-management/locks/synthetic-key-provider-v1.lock.json`, which BGOW-001.85 owns.
+- [ ] #3 All nine synthetic-key-provider-v1 runtime_test_registry entries run against the real running broker, SoftHSM2 tokens, OpenBao and task-local edge signer, as their exact names require. Keep all 33 canonical negative_oracle_registry names/order and the exact owner/subresult matrix in this task’s reviewed Plan. For every row emit a candidate-bound live provider subresult naming the attempted escape or positive partition/key-history precondition, exact expected and actual refusal or observation, and content digest; a missing, failed, partial, simulated or wrong-reason provider subresult blocks this task. A row with no later owner becomes LIVE_PASS only when its complete causal refusal is proven here. Every other row remains PENDING_CONSUMER with exactly the Plan matrix’s later owner set and missing action; a broker-only probe can never mark its consumer result PASS. The nine runtime results, all 33 provider subresults and the OpenBao/provider image pull receipts bind exact registry manifest, config, layer digests and candidate and are handed to BGOW-001.85 and BGOW-001.45. BGOW-001.85 checks the exact owner allocation without claiming pending consumer results; BGOW-001.45 closes all rows before its engineering acceptance. For the SPIRE KeyManager plugin dependency closure only, this task may change `infra/iam/spire-keymanager/go.mod`, its OPS-IAM-registered native lock `infra/iam/spire-keymanager/go.sum`, and the OPS-IAM-registered root lock `go.work.sum`, as needed to resolve and verify that module in the root Go workspace. Every changed dependency and added checksum must be supported by the resolved closure and candidate-bound workspace verification. Preserve every checksum row present at the task base in both sum files; do not remove or change unrelated rows, module metadata, locks, or pins. This task must not write `infra/key-management/locks/synthetic-key-provider-v1.lock.json`, which BGOW-001.85 owns.
 - [ ] #4 The task declares its token, OpenBao and broker-state teardown surfaces for the BGOW-001.148 inventory, and a token, unseal material or broker state surviving teardown fails the drive. All prior test names and oracles are retained, and the count of test names is not lower than at the base; a deleted or weakened test is a lost regression.
 - [ ] #5 A human executes an opaque key-ID signing request through the running broker over mTLS, a refused wrong-workload request and an inspection of the SoftHSM2 tokens and the OpenBao seal showing no exportable key in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
 - [ ] #6 The early live startup follows the canonical order: manager seal-token initialization, OpenBao, OPS-KEYS restricted bootstrap mode, pinned SPIRE through the project Go KeyManager plugin and the first broker SVID, then atomic destruction of the run/profile/audience-bound bootstrap credential and disablement of its endpoint before any realm, transport or run-bootstrap operation. The credential permits only spire-upstream-ca CA operations; normal typed operations use verified SPIFFE mTLS. Real positive and missing, expired, revoked or reused bootstrap-credential refusals prove this boundary, with no file, in-process, direct-SPIRE-PKCS11 or workload-socket fallback. All existing normal-operation runtime tests, negatives and teardown acceptance remain mandatory before engineering completion.
@@ -79,7 +79,45 @@ Package the existing typed broker as the key-broker OCI unit over digest-pinned 
 
 Deliver the early live identity producer needed by this task's own ordinary typed-operation smoke: manager seal-token initialization, pinned OpenBao, the broker's restricted bootstrap mode, and pinned SPIRE server/agent through the project Go KeyManager plugin in infra/iam/spire and infra/iam/spire-keymanager. The run/profile/audience-bound one-use credential authorizes only spire-upstream-ca CA operations; after the first broker SVID, atomically destroy it and disable the bootstrap endpoint. Then execute normal broker operations only over verified SPIFFE mTLS. Resolve and retain exact SPIRE image/plugin source, pull and build provenance for BGOW-001.152 to consume. This is a real producer implementation, not a claim that the existing IAM scaffolds or in-process G2 material supply it.
 
-Before this task is accepted, run all nine provider runtime-test entries and all 33 negative oracles against the real services, including the pinned edge TLS 1.3 signer and missing-edge-PIN refusal in this task's component smoke under infra/key-management. Bootstrap-only success cannot defer normal-SVID mTLS, wrong-workload refusal, provider or teardown failures. Hand the real runtime/pull receipts and ordinary typed-operation interface to BGOW-001.85 for real transport-root/lock production, and the early SPIRE/KeyManager producer to BGOW-001.152 for its unchanged full workload, edge/helper, rollover and restore qualification. No scripts/platform edit or demo-domain service acceptance is claimed here.
+Before this task is accepted, run all nine provider runtime-test entries and every live provider subresult in the exact matrix below, including pinned edge TLS 1.3 signing and separate missing-PIN/provider/token/key refusals under infra/key-management. Preserve the focused attempt-3 receipts only as diagnostic provenance until candidate-bound results succeed. Bootstrap-only success cannot defer normal-SVID mTLS, wrong-workload refusal, provider, key-agreement/MAC/decrypt, nonce/lifecycle, partition or task-local teardown failures. Hand the real runtime/pull receipts and typed operation interface to BGOW-001.85 and the early SPIRE/KeyManager producer to BGOW-001.152. Later owners receive only exact pending consumer obligations in this matrix; they cannot borrow a `.151` subresult as whole-oracle PASS. No scripts/platform edit or demo-domain service acceptance is claimed here.
+
+The exact inherited negative-oracle owner/subresult matrix below is part of this reviewed task contract. The row number and full name are the canonical `baseline/test-profiles/onboarding-synthetic-v1.yaml` order. Every row requires the listed live `.151` provider subresult; `none` means that subresult completes the whole oracle. Each later ID requires a separate accepted causal consumer subresult before that task may pass its own engineering AC. No row may be reassigned or omitted by an evidence producer without a new reviewed task-plan correction.
+
+| # | Exact canonical negative oracle | Mandatory live .151 provider subresult | Required later consumer owner(s) |
+|---:|---|---|---|
+| 01 | `UNBOUND_OR_MISMATCHED_ARTEFACT_KEY_REFERENCE_REJECTED` | catalogue/key-ID/purpose refusal | BGOW-001.45 |
+| 02 | `UNKNOWN_KEY_CLASS_OWNER_OR_DOMAIN_REJECTED` | catalogue admission and broker namespace | none |
+| 03 | `TRANSPORT_TLS_EDGE_BROKER_BOUNDARY_OR_NON_EDGE_DIRECT_PKCS11_BOUNDARY_REJECTED` | isolated edge signer and other-token ACL | BGOW-001.86 |
+| 04 | `SHARED_WITNESS_IDENTITY_POLICY_CONTROL_OR_ADMIN_DOMAIN_REJECTED` | three separate token/private-object/broker-domain refusals | BGOW-001.153,BGOW-001.156 |
+| 05 | `VERIFICATION_MATERIAL_REMOVED_BEFORE_MAX_REFERENCED_ARTEFACT_EXPIRY_REJECTED` | key-history retention and premature-destroy refusal | BGOW-001.134,BGOW-001.45 |
+| 06 | `RELEASE_VERIFICATION_HISTORY_DELETION_REJECTED` | release-key public-history retention | BGOW-001.45 |
+| 07 | `STABLE_ARTEFACT_ID_USED_AS_JOSE_KID_REJECTED` | distinct logical/version IDs exposed by broker | BGOW-001.134,BGOW-001.45 |
+| 08 | `UNKNOWN_NOT_PREPUBLISHED_OR_NON_CURRENT_SIGNING_KEY_VERSION_REJECTED` | key lifecycle/private-sign refusal | BGOW-001.134,BGOW-001.45 |
+| 09 | `WRONG_ARTEFACT_ID_AND_DSSE_PAYLOAD_TYPE_PAIR_REJECTED` | exact key/artefact binding inventory | BGOW-001.153,BGOW-001.45 |
+| 10 | `BOOTSTRAP_SPKI_DIGEST_SIGNATURE_OR_RELEASE_BINDING_MISMATCH_REJECTED` | one-use bootstrap key and SPKI projection | BGOW-001.86,BGOW-001.45 |
+| 11 | `RUNTIME_INVENTORY_PROJECTION_DRIFT_REJECTED` | key catalogue versus actual SoftHSM token inventory | BGOW-001.156 |
+| 12 | `AMBIGUOUS_OR_EXCESS_DECRYPT_OVERLAP_REJECTED` | broker symmetric version policy | none |
+| 13 | `PLAINTEXT_OR_PRIVATE_EXPORT_REJECTED` | remote API and CKA_EXTRACTABLE=false | none |
+| 14 | `WRONG_CALLER_PURPOSE_DOMAIN_OR_TOKEN_REJECTED` | verified SVID mTLS authorization | none |
+| 15 | `DUPLICATE_PUBLIC_KEY_ACROSS_PURPOSES_REJECTED` | real key generation and inventory uniqueness | none |
+| 16 | `DETERMINISTIC_RUNTIME_KEY_MATERIAL_REJECTED` | OS-CSPRNG generation and reseed | none |
+| 17 | `AES_GCM_NONCE_REUSE_REJECTED` | typed AES-GCM operation/state | none |
+| 18 | `DISABLED_EXPIRED_REVOKED_OR_DESTROYED_KEY_REJECTED` | broker lifecycle refusal | BGOW-001.134 |
+| 19 | `ROTATION_WITHOUT_DISTINCT_APPROVAL_REJECTED` | broker must reject unapproved activation | BGOW-001.153,BGOW-001.156 |
+| 20 | `OLD_KEY_SIGNING_AFTER_CUTOVER_REJECTED` | retired version sign refusal | BGOW-001.134,BGOW-001.156 |
+| 21 | `DECRYPT_AFTER_BOUNDED_OVERLAP_REJECTED` | broker decrypt lifetime | none |
+| 22 | `RESTORE_OR_PROVIDER_FALLBACK_REJECTED` | provider outage/restart/restore no fallback | BGOW-001.156 |
+| 23 | `DIRECT_APPLICATION_OR_WRAPPER_PKCS11_ACCESS_REJECTED` | client image/class closure and hostile wrapper | BGOW-001.156 |
+| 24 | `OPENBAO_PLUGIN_GENERAL_SIGNING_ROUTE_REJECTED` | pinned plugin seal-only path | none |
+| 25 | `SEAL_INITIALIZER_OR_PLUGIN_TOKEN_PARTITION_ESCAPE_REJECTED` | one-use initializer/plugin/broker partitions | none |
+| 26 | `SEAL_PIN_PERSISTENCE_EXPOSURE_OR_NON_0600_TMPFS_DELIVERY_REJECTED` | seal artefact/smoke mount refusal | BGOW-001.86 |
+| 27 | `MISSING_WRONG_OR_LOST_SEAL_PIN_REQUIRES_WHOLE_RUN_REBUILD` | OpenBao wrong/missing/lost PIN refusal | BGOW-001.86 |
+| 28 | `FINAL_STATUS_TOMBSTONE_MISSING_LATE_RESIGNED_OR_NONIDENTICAL_REJECTED` | status signer purpose/version/time authorization subresult only | BGOW-001.134,BGOW-001.156 |
+| 29 | `POST_TEARDOWN_STATUS_SIGN_ALLOCATE_ISSUE_OR_REACTIVATE_REJECTED` | broker final signer seal subresult only | BGOW-001.134,BGOW-001.156 |
+| 30 | `PROJECT_EXTERNAL_C2SP_KEY_OR_PRIVATE_OBJECT_REUSE_REJECTED` | six distinct project/external signer objects in three tokens | BGOW-001.134 |
+| 31 | `WRONG_C2SP_KEY_NAME_TYPE_KEY_ID_VERSION_OR_TIMESTAMP_REJECTED` | C2SP key class/ID/version inventory and signing | BGOW-001.134,BGOW-001.45 |
+| 32 | `FEWER_THAN_TWO_VALID_WITNESS_DOMAINS_BLOCKS_RELEASE` | three live broker witness signers/partitions only | BGOW-001.45 |
+| 33 | `SYNTHETIC_KEY_OR_ROOT_IN_NON_SYNTHETIC_PROFILE_REJECTED` | provider selected-profile startup refusal | BGOW-001.45 |
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -112,10 +150,12 @@ The attempt-2 implementation worktree and receipts remain preserved at `/home/us
 
 Plan REWORK — B1 (registered module checksum lock omitted by plan), exact P `3a82e7c736967de386d0bed3578b8da241bcbd29`; the review found `infra/iam/spire-keymanager/go.sum` missing from the permitted SPIRE dependency-closure checksums and found the prior nine-row `go.work.sum` deletion unproven. Review: `/home/user/bgow-scratch/evidence/BGOW-001.151/plan-3/bgow151_plan_review/REVIEW.md`, SHA-256 `43be9acfccfa0a72cbbfb48e1e3213ae8f84cf352c04ae88d6fa3c079e9ee6a`. Attempt-2 worktree and receipts remain preserved under `.worktrees/bgow-001.151-attempt-2` and `/home/user/bgow-scratch/evidence/BGOW-001.151/2/`.
 
-Attempt: 3
-Worker branch: codex/bgow-001-151-attempt-3
-Verification commands: infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm verify-candidate BGOW-001.151 --base A --candidate C
-CRCP Phase A: TRIGGERED
-CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/3/crcp-phase-a/CRCP-PHASE-A.md
-CRCP Phase A SHA-256: db1a663421de7aafe9095738b9f0899373e01bcc5fdf1ce8390070ecfa42cfa4
+Superseded attempt: 3 (contract correction before candidate; WIP and evidence retained)
+Superseded worker branch: codex/bgow-001-151-attempt-3
+Superseded verification commands: infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm verify-candidate BGOW-001.151 --base A --candidate C
+Superseded CRCP Phase A: TRIGGERED
+Superseded CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/3/crcp-phase-a/CRCP-PHASE-A.md
+Superseded CRCP Phase A SHA-256: db1a663421de7aafe9095738b9f0899373e01bcc5fdf1ce8390070ecfa42cfa4
+Superseded base: e5b484d0e302433a6d5885e9d1531b74792704ef
+Contract correction proposal: /home/user/bgow-scratch/evidence/BGOW-001.151/3/contract-triage-2214/REPAIR-PACKET.md
 <!-- SECTION:NOTES:END -->
