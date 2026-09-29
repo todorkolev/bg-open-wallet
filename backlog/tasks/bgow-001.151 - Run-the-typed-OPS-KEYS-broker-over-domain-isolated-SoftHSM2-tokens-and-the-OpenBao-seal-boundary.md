@@ -3,11 +3,11 @@ id: BGOW-001.151
 title: >-
   Run the typed OPS-KEYS broker over domain-isolated SoftHSM2 tokens and the
   OpenBao seal boundary
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-29 14:43'
+updated_date: '2026-09-29 15:09'
 labels:
   - feature
   - implementation
@@ -84,6 +84,9 @@ Before this task is accepted, run all nine provider runtime-test entries and all
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Superseded attempt 1 history — preserved verbatim:
+`````text
+
 Attempt: 1
 Worker branch: codex/bgow-001-151-attempt-1
 Verification commands: infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm verify-candidate BGOW-001.151 --base A --candidate C
@@ -95,4 +98,14 @@ Verification: task-owned live SoftHSM2/OpenBao/mTLS smoke and all nine runtime t
 Scope is only infra/key-management and infra/iam/compose.yaml. No consumer migration and no implementation lock in this task. If a required change falls outside scope, stop before writing that path and record the exact blocker.
 
 Recovery 2026-09-26: no candidate commit or acceptance exists for the interrupted first attempt. Uncommitted source remains preserved in .worktrees/bgow-001-151-a1 and must be reassessed and adopted against a fresh active checkpoint only after the current recovery plan passes independent review. Claude Opus 5.5 xhigh is selected for resumed implementation; its Agent Workers access currently fails with revoked OAuth authentication. This note is not verification evidence.
+`````
+
+Attempt: 2
+Worker branch: codex/bgow-001-151-attempt-2
+Verification commands: infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm verify-candidate BGOW-001.151 --base A --candidate C
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/2/crcp-phase-a/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: 3725359fba134d6aa1c34f8da62317aa129bc9162e658dbd9103562067efc99a
+
+Attempt 1 uncommitted source and its stale worktree metadata remain preserved; attempt 2 must use a fresh registered worktree from its exact A. Phase A found no task-contract blocker; worker credentials and execution resources remain to be checked before use.
 <!-- SECTION:NOTES:END -->
