@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.165
 title: Fail pre-work on unavailable pinned source and Backlog CLI
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@bgow165_native_impl'
 created_date: '2026-09-29 09:41'
-updated_date: '2026-09-29 09:42'
+updated_date: '2026-09-29 10:10'
 labels:
   - controlled-change
   - automation
@@ -60,3 +61,15 @@ Observed in BGOW-001.130 attempt 7: pre-work reported ready at 02:01:28 UTC; ver
 <!-- SECTION:PLAN:BEGIN -->
 Keep the existing task-bound pre-work receipt as the single readiness control. It establishes that the two named pinned source checkouts and the worker-local pinned Backlog CLI are usable at the exact assigned checkpoint before the doctor runs; missing or inconsistent inputs make the receipt fail with an actionable blocker. Demonstrate accepted and causal rejected cases in the existing focused fixture, including that rejected cases stop before the doctor sentinel. Do not initialize, fetch or install prerequisites from the check; do not broaden the required submodule set or change the other preflight phases. Preserve make verify-automation, git diff --check, the ordinary candidate lifecycle and fresh exact-C independent review.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker identity: /root/bgow165_native_impl (native Codex gpt-6-sol max)
+Worker branch: codex/bgow-001.165-attempt-1
+Verification commands: focused preflight tests; make verify-automation; git diff --check
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.165/1/bgow-165-phase-a-research/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: 7883fc51ac2b52c08f2a0c77006a41e8f80093a9598a9816bafb357cc26da021
+<!-- SECTION:NOTES:END -->
