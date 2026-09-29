@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@codex-manager'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-26 18:27'
+updated_date: '2026-09-29 13:34'
 labels:
   - implementation
   - revalidation
@@ -66,7 +66,13 @@ journey_ids: J-01; J-04; J-10
 <!-- SECTION:PLAN:BEGIN -->
 Add the emulator lifecycle and readiness probe to the platform scripts and the demo composition, extend the qualification harness with the emulator input class beside the physical one, and wire run-scoped DNS and trust into the emulator. Prove readiness and teardown with an adb-driven smoke drive and prove that an emulator result cannot be recorded against a physical-hardware row.
 
-RP-03 dependency/input revalidation: retain the latest accepted source behavior and every unchanged Description/AC/DoD/scope obligation. The newly accepted BGOW-001.144 binding closure is the current base input, not a transferred old PASS. Use the reviewed revalidation label only for a distinct empty candidate after confirming no task-local source repair is needed, then run every current obligation and obtain fresh independent exact-candidate review. If source repair is needed, return for an ordinary revised plan before writing. Reuse cached toolchain/input bytes only by verified digest; actual execution receipts bind the new candidate.
+RP-03 dependency/input revalidation: retain the latest accepted source behavior and every unchanged Description/AC/DoD/scope obligation. The newly accepted BGOW-001.144 binding closure is the current base input, not a transferred old PASS. Reuse cached toolchain/input bytes only by verified digest; bind fresh execution receipts to the new exact candidate. Keep the declared product paths `scripts/platform`, `integration/mobile/android-qualification` and `infra/platform` unchanged.
+
+Before task-bound pre-work or doctor, explicitly prepare the registered worker's **own checkout**: materialize the A-pinned gitlinks `upstream/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications` at `b53874f1477a76f00a91c87cfd3f18abea572e65` and `upstream/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog` at `9b9bd9aa4dc9ef9127ac74f08b644917dce05dfc`, verify that their respectively consumed `docs/technical-specifications/ts3-wallet-unit-attestation.md` and `rulebooks/pid/pid-rulebook.md` are readable UTF-8, and confirm that **that checkout's** `automation/bin/backlog --version` is exactly `1.48.0`. Use supported checkout setup before the receipt; do not substitute a global CLI or fetch, initialize or install ad hoc in preflight. Only then invoke task-bound pre-work, which may run doctor after the input checks.
+
+For AC #4, prove this task's own automated emulator smoke during engineering. BGOW-001.90 supplies the Android application shell and reaches the activation **entry point**; that alone is not completed activation. The human AC is satisfied only when a person follows the runbook in the single final walkthrough and completes the Wallet Unit activation flow owned by BGOW-001.91 **through the .90 shell on this KVM emulator**, with reviewer confirmation. After the other ACs and DoD pass, stage BGOW-001.83 as `Demo Pending` with AC #4 open; close it only on that walkthrough evidence.
+
+Preserve the emulator-lane output and ownership boundary for direct successors BGOW-001.45, .85, .151, .86, .90 and .94, and the AC #5 BLE capability or exact named blocker for indirect consumers .95 and .112. This handoff adds no .83 source scope. Use the `revalidation` label only if the existing Description/AC/DoD wording and declared source scope remain byte-identical to the historical accepted contract (ignoring checkbox state) and no task-local source repair is needed; then a distinct empty candidate may receive fresh current checks and independent exact-candidate review. If source repair is needed, return for ordinary revised planning before writing.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
