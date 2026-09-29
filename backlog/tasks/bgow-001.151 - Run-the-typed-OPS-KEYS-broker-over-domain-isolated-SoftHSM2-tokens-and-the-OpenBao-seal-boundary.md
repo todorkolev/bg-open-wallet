@@ -3,11 +3,11 @@ id: BGOW-001.151
 title: >-
   Run the typed OPS-KEYS broker over domain-isolated SoftHSM2 tokens and the
   OpenBao seal boundary
-status: To Do
+status: In Progress
 assignee:
-  - '@codex-manager'
+  - '@bgow151_continue'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-29 22:44'
+updated_date: '2026-09-29 22:59'
 labels:
   - feature
   - implementation
@@ -158,4 +158,12 @@ Superseded CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/3
 Superseded CRCP Phase A SHA-256: db1a663421de7aafe9095738b9f0899373e01bcc5fdf1ce8390070ecfa42cfa4
 Superseded base: e5b484d0e302433a6d5885e9d1531b74792704ef
 Contract correction proposal: /home/user/bgow-scratch/evidence/BGOW-001.151/3/contract-triage-2214/REPAIR-PACKET.md
+
+Attempt: 4
+Worker identity: /root/bgow151_continue (native Codex worker)
+Worker branch: codex/bgow-001-151-attempt-4
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.151 --base A4 --evidence /home/user/bgow-scratch/evidence/BGOW-001.151/4/bgow151_continue; infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm verify-candidate BGOW-001.151 --base A4 --candidate C4
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/4/bgow151_contract_triage/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: afdb71da1145112037e410b1b16cdb15e941afd4ed9f72f7b9b0e7f574d180d5
 <!-- SECTION:NOTES:END -->
