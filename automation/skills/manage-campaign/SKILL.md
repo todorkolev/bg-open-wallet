@@ -285,7 +285,20 @@ internal FULL assessments never replace them.
    `Next attempt: N`, and claims no A identity. Do
    not add or edit Plan, Description/decisions, references, dependencies,
    labels, modified paths or AC/DoD: they are the exact contract already
-   reviewed at `P`. Commit this active-task checkpoint as exactly one non-merge
+   reviewed at `P`. Replace the active dispatch fields instead of blindly
+   appending a second set. Preserve prior evidence in a fenced archival block
+   or with explicit `Superseded` labels; keep exactly one unfenced current
+   Attempt, Worker branch and Verification commands field.
+   Before committing `A`, have a worker check the actual staged activation
+   draft while campaign HEAD remains `P`: `load_backlog(repo)` must parse its
+   proposed `In Progress`/`Rework` state, and
+   `validate_task_contract_transition(before_at_P, draft, phase="active")`
+   must pass. Compare its attempt with `_previous_attempt(repo, P, task, path)`
+   plus one (or 1 when absent), and confirm the index contains only that regular
+   task file and agrees with the inspected working-tree bytes. A clean To Do
+   plan check does not exercise the active-field parser. Fix any refusal in the
+   draft before `A`; retain the ordinary exact-A pre-work checks afterward.
+   Commit this active-task checkpoint as exactly one non-merge
    commit that changes only the assigned `100644` task file. Call the resulting
    commit `A` and only now read its full SHA; `A` cannot self-reference itself
    inside the checkpoint. Candidate verification rejects a mixed-file, merge,
