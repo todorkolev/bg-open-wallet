@@ -1,11 +1,11 @@
 ---
 id: BGOW-001.83
 title: Run the KVM Android emulator lane and admit it as a qualification input class
-status: To Do
+status: In Progress
 assignee:
   - '@codex-manager'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-29 13:34'
+updated_date: '2026-09-29 14:11'
 labels:
   - implementation
   - revalidation
@@ -78,9 +78,9 @@ Preserve the emulator-lane output and ownership boundary for direct successors B
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
-Worker branch: codex/bgow-001-83-attempt-1
-Verification commands: pinned KVM emulator smoke for one and two instances; qualification-class positive/negative controls; make verify; git diff --check
+Historical attempt 1
+Historical worker branch (attempt 1): codex/bgow-001-83-attempt-1
+Historical verification commands (attempt 1): pinned KVM emulator smoke for one and two instances; qualification-class positive/negative controls; make verify; git diff --check
 
 Reopened for RP-03: the deterministic APP-IOS committed-credential replay erratum restores the unchanged CTR-026 and machine-profile single UTC-minute validity rule. Canonical source identities and their affected dependency closure require fresh exact-candidate acceptance; old PASS remains historical only.
 Superseded task revision: ae57da690d24b58701842fd1d672f5b28058b859
@@ -91,9 +91,9 @@ Superseded task archive: /home/vscode/bgow-scratch/evidence/recovery-20260926/rp
 Immutable superseded evidence; not current completion:
 ````text
 Previous implementation notes:
-Attempt: 1
-Worker branch: codex/bgow-001-83-attempt-1
-Verification commands: pinned KVM emulator smoke for one and two instances; qualification-class positive/negative controls; make verify; git diff --check
+Historical attempt 1
+Historical worker branch (attempt 1): codex/bgow-001-83-attempt-1
+Historical verification commands (attempt 1): pinned KVM emulator smoke for one and two instances; qualification-class positive/negative controls; make verify; git diff --check
 
 The user directs the main manager to implement locally without implementation workers. Only fresh independent review agents are authorized, using Codex gpt-6-sol/max. Work remains serial: BGOW-001.130 is Done at 58d678cefd8717083b84de1ed824488f26b02fc0 and pushed; this task is the only active candidate. Main stays at this task's new checkpoint A while its isolated candidate is built, fully verified and reviewed.
 
@@ -102,7 +102,7 @@ Initial current-source assessment, to verify before relying on it: /dev/kvm is r
 Implement only the committed task's scripts/platform, integration/mobile/android-qualification and infra/platform paths. Record exact toolchain/image digests and KVM acceleration; prove one/two emulator boot/readiness, adb, run-scoped DNS/trust installation and teardown; classify emulator evidence as assurance_claim NONE; demonstrate refusal to fill physical-device rows from emulator evidence. Probe BLE advertise/scan/GATT across two instances and record a digest-bound capability or an exact named blocker for BGOW-001.95 and BGOW-001.112, never a substitute transport. Keep real smoke evidence outside the candidate source tree. Before any large operation measure free disk and conserve at least 10 GiB beyond the peak estimate; reuse the pinned SDK rather than downloading or copying it wholesale. Root owns exact gates, independent review, integration and task ledger.
 
 Previous final summary:
-Attempt: 1
+Historical attempt 1
 Assigned base: 58d102d6b43b72ef3022d92f704c588affbacc0c
 Candidate commit: f93e241cf72159ec3978fb77535f456e41b3cf55
 Reviewed candidate: f93e241cf72159ec3978fb77535f456e41b3cf55
@@ -116,4 +116,13 @@ Independent Codex 6 Sol Max review report SHA256 4300d508121147143a8963d1e132be2
 
 Handoff: BGOW-001.86 may wire DNS and OS CA inputs through its declared infra/platform and scripts/platform paths; it must preserve the lane's KVM, digest and teardown checks. BGOW-001.90, BGOW-001.94, BGOW-001.95 and BGOW-001.112 must consume the emulator input class and never treat it as physical-hardware qualification.
 ````
+
+Attempt: 2
+Worker branch: codex/bgow-001-83-attempt-2
+Verification commands: pinned KVM emulator smoke for one and two instances; qualification-class positive/negative controls; make verify; git diff --check
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/vscode/bgow-scratch/evidence/BGOW-001.83/2/bgow83-phase-a-p2-corrected/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: 65a751f2a4e2dc41a1f9cb9dd80d45f462e5a886eb05b302c8a848727c3abf1b
+Plan P2: bca2d05120927689d87fc7b7ffef179e612b1bb7; semantic PASS `/home/user/bgow-scratch/evidence/BGOW-001.83/2/bgow83-plan-review-p2/review-summary.md` SHA-256 `6cc91284904124aaa359417975bdfbfaf7c3e6507fa9c3eda2cab6847a5d63d4`
+Recovery note: earlier unsubmitted A checkpoints are preserved at `refs/recovery/bgow-001.83-attempt-2-invalid-checkpoint-20260929` and `refs/recovery/bgow-001.83-attempt-2-preflight-binding-20260929`; their no-doctor preflight failures are summarized in `/home/user/bgow-scratch/evidence/BGOW-001.83/2/manager-a-recovery/RECOVERY.md` and `/home/user/bgow-scratch/evidence/BGOW-001.83/2/bgow83-attempt-2/blocker-result.json`.
 <!-- SECTION:NOTES:END -->
