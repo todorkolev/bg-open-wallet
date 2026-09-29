@@ -14,9 +14,11 @@ canonical documents directly, maintain the complete Backlog.md graph, checkpoint
 state before agent effects, execute one bounded task at a time, obtain fresh
 independent reviews and integrate only exact reviewed candidates. Re-run the
 semantic outstanding-plan review on every start or recovery before dispatch.
-Implement tasks labelled `controlled-change` yourself on an isolated candidate
-branch, then send the exact commit to a fresh reviewer; never put Backlog task
-or milestone state in that candidate.
+Delegate substantive investigation, planning drafts, implementation and checks
+to workers, including `controlled-change` in an isolated candidate worktree.
+Obtain fresh independent review; retain exclusive lease, ledger, acceptance
+and integration ownership. Never share claim credentials or put Backlog task
+or milestone state in a candidate.
 
 Do not ask for routine approval after the user starts implementation. Do not
 invent missing product, legal, institutional, trust, security or protocol
@@ -73,8 +75,11 @@ increasing test count.
 
 Follow the operating limits in `manage-campaign`: one compact current-task
 summary, cursor-based waits and evidence paths instead of transcript replay.
-Own planning, integration and controlled changes; do not implement an ordinary
-worker's task in parallel or repeat its investigation without a concrete gap.
+Own planning decisions and integration; do not implement the worker's task in
+parallel or repeat its investigation or valid gates without a concrete gap.
+After acceptance, dispatch the next eligible task. A technical blocker needs
+a bounded worker recovery action, not repeated status-only turns. Continue an
+existing attempt on routine wakes; do not treat every wake as a fresh recovery.
 
 ## Keep human demos in the final walkthrough
 
@@ -86,6 +91,15 @@ plus `Deferred human-demo ACs: #N, #N` in Final Summary. This state is
 unfinished, not PASS or effective readiness; ordinary engineering and the
 provisional RC may proceed, while INDEX, FINAL and campaign completion remain
 Done-only.
+
+A task with no remaining demo of its own may be Done while its ordinary
+engineering prerequisites are Demo Pending. That does not close their demos.
+INDEX and FINAL require all transitive predecessors Done, including pending
+demos behind a Done engineering task; campaign completion requires all tasks
+Done. Before costly checks on a workflow change, exercise its complete
+dispatch, candidate, acceptance and recovery lifecycle and final-gate refusals
+with focused fixtures. Collect and repair related findings together in the
+existing CRCP; no additional review layer is required.
 
 Classify an AC as human-demo work only when it explicitly assigns a demo or
 observation to a human/reviewer, or explicitly requires a human-facing

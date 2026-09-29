@@ -47,15 +47,24 @@ approval. Never delegate campaign ownership or create a supervisor service.
   supported, send `/compact` and wait for completion before a new task. Do not
   compact or interrupt an active attempt just to reduce context. Candidate
   reviewers remain fresh. Preserve the user's provider/model/effort selection.
-- Before repeating a successful manager-run deterministic check, consult its
+- Before repeating a successful manager-owned, worker-executed check, consult its
   evidence: exact commit, command and arguments, check code/config and input
   digests, environment/toolchain identity, exit code, completion time and log
   path/digest. Reuse only a complete, readable result with every binding still
   valid, and record the reused evidence. Unknown or changed inputs/environment,
   missing/failed/interrupted results and expiring or live external checks require
-  execution. Worker self-reports do not replace manager checks. Never reuse
+  execution by a worker. The manager verifies the bound receipts; an unsupported
+  worker self-report is insufficient. Never reuse
   evidence across candidate SHAs or override an explicit rerun requirement.
   Independent reviewer checks, recovery replay and release gates still apply.
+- Delegate substantive investigation, planning drafts, implementation and checks,
+  including controlled changes, to workers. Keep lease credentials, ledger,
+  acceptance and integration exclusively with the manager. Before expensive
+  gates on a workflow change, test its full dispatch-to-accepted-completion
+  lifecycle, claim recovery and final-gate refusals with cheap focused fixtures.
+  Collect related findings and repair them together using the existing CRCP.
+  Aim for one initial candidate and one consolidated repair, not a fixed cap;
+  additional attempts need a new causal hypothesis or new evidence.
 - Apply the same input discipline to expensive generation: inspect the recorded
   inputs and output digests before restarting it, and never claim completion
   until its exit and outputs are verified. Preserve a running operation when
@@ -117,7 +126,8 @@ internal FULL assessments never replace them.
    gate: G1`, `Foundation gate: B10` and `Foundation gate: G2`. Make B10 depend
    transitively on G1 and G2 on both. Label every task implementing
    `WP-20`–`WP-99` as `feature` and make it depend transitively on G2; never
-   activate or complete a task whose dependency is unfinished. Put exactly one
+   activate or complete a task whose dependency is unfinished engineering.
+   The Demo Pending exception below never closes a deferred demo. Put exactly one
    `Work package: WP-##` line in every non-campaign Description. Map G1/G2 to
    WP-00 and B10 to WP-10; make every additional WP-10 task depend on B10.
    When the current release plan includes WP-90/WP-99 feature work, preserve
@@ -217,7 +227,11 @@ internal FULL assessments never replace them.
 
 1. Reconcile the committed Backlog.md ledger and Git. This first lean runtime is
    strictly serial: select one unblocked `To Do` task whose dependencies are
-   `Done`; never keep a second implementation task or candidate active.
+   `Done` or, for ordinary engineering, controlled changes and provisional RC,
+   `Demo Pending`. Such a task may finish `Done` when all its own criteria are
+   met. INDEX and FINAL require every transitive predecessor `Done`; campaign
+   completion requires every task `Done`. Never keep a second implementation
+   task or candidate active, and never stop eligible engineering for a demo.
 2. Through `automation/bin/backlog task edit`, record `In Progress`, assignee,
    attempt `1` for first dispatch or exactly the previous durable attempt plus
    one for every rework, worker branch and verification commands in Notes.
@@ -247,10 +261,10 @@ internal FULL assessments never replace them.
 2b. Supply the reviewer with the areas in which the previous review of this task
    raised findings, so a repeat is visible to someone who cannot see the
    history.
-3. For an ordinary task, dispatch one native worker with `$implement-task` and
-   give it the exact task at `A`, base `A` and allowed paths. For a task labelled
-   `controlled-change`, the main manager creates `C` in an isolated worktree;
-   this is required control-path work, not delegated campaign ownership. In
+3. Dispatch one native worker with `$implement-task` and give it the exact task
+   at `A`, base `A` and allowed paths. For a task labelled `controlled-change`,
+   the worker creates `C` using only its declared control paths in an isolated
+   worktree; the manager retains state and integration ownership. In
    either mode `C` must be exactly one non-merge commit whose parent is `A`.
    Keep the campaign branch and `HEAD`
    exactly at `A`; do not mutate Backlog.md while implementation or review runs.
@@ -341,15 +355,17 @@ internal FULL assessments never replace them.
    it. Ask, in order, whether the requirement is proportionate to its threat
    model; whether the cause is an ownership or boundary overlap; whether a
    canonical document is the cause; whether the property is achievable at all;
-   and only then whether it is a genuine defect against a proportionate
-   requirement. Only the last is yours to settle alone. The first four change
-   scope, architecture, a controlled document or a claim, so propose and wait
-   rather than attempting again while you wait.
+   and only then whether it is a defect against a proportionate requirement.
+   Delegate this bounded investigation and consolidate its findings. Repair
+   implementation and ownership defects within the unchanged authorized
+   contract autonomously. Escalate only an actual nondelegable decision, a
+   canonical change, weakened acceptance or dropped capability; identifying
+   a technical cause alone is not an approval boundary.
    Before every candidate, compare changed tests with the previous candidate;
    require a property-to-test mapping for removed or consolidated cases so that
    a green suite cannot conceal lost coverage.
    On `PASS`, confirm applicable checks using still-valid manager evidence under
-   **Coordination limits**, execute any missing or invalidated checks, verify
+   **Coordination limits**, have a worker execute missing or invalidated checks, verify
    campaign `HEAD` is still `A`, and fast-forward exactly `A` to `C`. If `HEAD`
    moved, reject `C` as stale and create/review a new attempt; do not silently
    rebase an already reviewed SHA.
@@ -402,6 +418,8 @@ internal FULL assessments never replace them.
    Extra
    prose there must not create a second match of the active evidence fields
    above, each of which must appear exactly once.
+   After acceptance, continue with the next eligible task without a routine
+   owner checkpoint. Human demonstrations remain in the one final walkthrough.
 
 Every task plan states outcomes and constraints rather than prescribing an
 implementation mechanism. Where a clause does prescribe one, it says why that
@@ -431,6 +449,12 @@ fresh exact-`P` semantic review and dispatch preflight before any new task.
 Never retrieve or implement an older snapshot.
 
 ## Recover
+
+An ordinary wake or completed worker turn is not an interruption: continue the
+known attempt using its current bound evidence and compact summary. Do not
+restart planning or duplicate a running gate/review without changed inputs,
+missing evidence or an actual interruption. A technical blocker calls for a
+bounded worker recovery action; use `recover-run` for a loader/claim circularity.
 
 On interruption, ignore prior chat/session/PID/worktree memory. Read the
 campaign branch, committed Backlog.md tasks and actual commits. After an expired

@@ -39,6 +39,11 @@ def summarize(repo: Path | str) -> dict[str, object]:
         if unresolved:
             task_decision_blockers[task.id] = unresolved
     runnable = runnable_task_ids(backlog, decisions)
+    active_ids = {
+        task.id
+        for task in backlog.tasks.values()
+        if not task.is_campaign and task.status in {"In Progress", "Rework"}
+    }
 
     if dirty:
         state, next_action = "DIRTY", "Commit or discard repository changes before campaign work."
@@ -60,12 +65,7 @@ def summarize(repo: Path | str) -> dict[str, object]:
             state, next_action = "BLOCKED", "Resolve the remaining governance decisions."
         else:
             state, next_action = "FINAL_REVIEW", "Re-read current docs and perform independent completion review."
-    elif counts["In Progress"] or counts["Rework"]:
-        active_ids = {
-            task.id
-            for task in backlog.tasks.values()
-            if not task.is_campaign and task.status in {"In Progress", "Rework"}
-        }
+    elif active_ids:
         if active_ids & set(task_decision_blockers):
             state, next_action = "BLOCKED", "The active task has an unresolved governance decision."
         else:

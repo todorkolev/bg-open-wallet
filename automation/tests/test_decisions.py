@@ -124,6 +124,17 @@ class DecisionTests(unittest.TestCase):
         )
         self.assertEqual(runnable_task_ids(backlog, decisions), [ordinary.id, rc.id])
 
+    def test_final_runnability_checks_pending_ancestors_through_done_tasks(self) -> None:
+        pending = task("BGOW-001.01", "Demo Pending")
+        engineering = task("BGOW-001.02", "Done", dependencies=(pending.id,))
+        rc = task("BGOW-001.03", dependencies=(engineering.id,), release_gate="RC")
+        index = task("BGOW-001.04", dependencies=(engineering.id,), evidence_gate="INDEX")
+        final = task("BGOW-001.05", dependencies=(engineering.id,), release_gate="FINAL")
+        ledger = Backlog(config={}, tasks={t.id: t for t in (pending, engineering, rc, index, final)})
+        self.assertEqual(runnable_task_ids(ledger, {}), [rc.id])
+        pending.metadata["status"] = "Done"
+        self.assertEqual(runnable_task_ids(ledger, {}), [rc.id, index.id, final.id])
+
     def test_active_done_and_campaign_states_reject_declared_open_decisions(self) -> None:
         decisions = {
             "Q-01": Decision("Q-01", "P1", "OPEN", "UNASSIGNED", "—"),

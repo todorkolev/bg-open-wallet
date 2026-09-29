@@ -28,6 +28,8 @@ from support import (  # noqa: E402
 )
 from validate import validate_active_history, validate_done_history  # noqa: E402
 from verify_candidate import verify  # noqa: E402
+from decisions import runnable_task_ids  # noqa: E402
+from manager_claim import _operate  # noqa: E402
 
 
 def iam_deferral_line(
@@ -1077,6 +1079,39 @@ class CandidateVerificationTests(unittest.TestCase):
         done = commit_all(self.repo, "chore: close final-demo acceptance")
         ledger = load_backlog(self.repo, ref=done)
         self.assertEqual(validate_done_history(self.repo, ledger, done), [])
+
+    def test_demo_pending_predecessor_allows_dependent_done_and_claim_recovery(self) -> None:
+        pending_path, _, _, _ = self._demo_pending_checkpoint()
+        pending_bytes = pending_path.read_bytes()
+        contract = {
+            "controlled_change": True,
+            "dependencies": ("BGOW-001.01",),
+            "modified_files": ("automation/status.py",),
+            "plan": "Repair the declared control path without a human demonstration.",
+        }
+        write_task(self.repo, "BGOW-001.02", **contract)
+        commit_all(self.repo, "chore: plan dependent engineering")
+        self.assertEqual(runnable_task_ids(load_backlog(self.repo), {}), ["BGOW-001.02"])
+        notes = active_notes(branch="worker/BGOW-001.02/attempt-1")
+        write_task(self.repo, "BGOW-001.02", status="In Progress", notes=notes, **contract)
+        base = commit_all(self.repo, "chore: activate dependent engineering")
+        self.active_base = base
+        candidate = self.candidate("automation/status.py")
+        verify(self.repo, "BGOW-001.02", base, candidate)
+        git(self.repo, "merge", "--ff-only", candidate)
+        write_task(
+            self.repo, "BGOW-001.02", status="Done", checked=True, notes=notes,
+            summary=done_summary(candidate, assigned_base=base), **contract,
+        )
+        completed = commit_all(self.repo, "chore: accept dependent engineering")
+        ledger = load_backlog(self.repo, ref=completed)
+        self.assertEqual(ledger.tasks["BGOW-001.02"].status, "Done")
+        self.assertEqual(pending_path.read_bytes(), pending_bytes)
+        self.assertEqual(validate_done_history(self.repo, ledger, completed), [])
+        # Exercise the same committed-ledger binding used to recover the real manager.
+        claim = _operate("acquire", self.repo, "BGOW-001", "manager-test", "token-test", 60, now=100)
+        self.assertTrue(claim["acquired"])
+        self.assertEqual(claim["claim"]["acquired_head"], completed)
 
     def test_final_demo_closure_preserves_and_settles_staged_iam_deferrals(self) -> None:
         task_path, candidate, _pending, pending_summary = self._demo_pending_checkpoint(

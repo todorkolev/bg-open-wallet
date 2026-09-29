@@ -105,7 +105,7 @@ class StatusTests(unittest.TestCase):
             self.assertEqual(summarize(self.repo)["state"], "DIRTY")
 
     def test_demo_pending_is_visible_and_does_not_block_eligible_work(self) -> None:
-        campaign = task("BGOW-001", "To Do", campaign=True)
+        campaign = task("BGOW-001", "In Progress", campaign=True)
         pending = task("BGOW-001.01", "Demo Pending")
         ready = task("BGOW-001.02", "To Do", dependencies=(pending.id,))
         ledger = Backlog(

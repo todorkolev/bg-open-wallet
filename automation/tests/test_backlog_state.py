@@ -471,6 +471,34 @@ class BacklogStateTests(unittest.TestCase):
         )
         self.assertEqual(load_backlog(self.root).campaign.status, "Done")
 
+    def test_final_gates_reject_pending_ancestor_behind_done_engineering(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        pending = write_task(
+            self.root, "BGOW-001.01", status="Demo Pending", checked=True,
+            summary=done_summary("4" * 40) + "\nDeferred human-demo ACs: #1",
+        )
+        pending.write_text(pending.read_text().replace(
+            "- [x] #1 Observable result",
+            "- [ ] #1 A human demonstrates the result in the demo environment.",
+        ))
+        write_task(
+            self.root, "BGOW-001.02", status="Done", checked=True,
+            dependencies=("BGOW-001.01",), summary=done_summary("5" * 40),
+        )
+        load_backlog(self.root)
+        for gate in ({"evidence_gate": "INDEX"}, {"release_gate": "FINAL"}):
+            for status in ("In Progress", "Done"):
+                with self.subTest(gate=gate, status=status):
+                    write_task(
+                        self.root, "BGOW-001.03", status=status,
+                        dependencies=("BGOW-001.02",), checked=status == "Done",
+                        notes=active_notes(), summary=done_summary("6" * 40), **gate,
+                    )
+                    with self.assertRaisesRegex(
+                        BacklogError, "unfinished dependencies: BGOW-001.01"
+                    ):
+                        load_backlog(self.root)
+
     def test_contradictory_duplicate_evidence_is_rejected(self) -> None:
         write_task(self.root, "BGOW-001", campaign=True)
         candidate = "1" * 40

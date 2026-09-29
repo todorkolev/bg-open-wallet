@@ -1,7 +1,7 @@
 ---
 # GENERATED FILE. DO NOT EDIT.
 # source: automation/roles/worker.md
-# render-input-sha256: c5203448bc1132e8a4266b2591fa9330fd78d745d53ab78ae98feea5b98a0be3
+# render-input-sha256: dbef33955cf88e643aec8c30fdad025f5f8f8693541e444930bb96e1c8091f48
 # generator-version: 1
 name: bgow-worker
 description: "Implements one committed BGOW Backlog.md task in an isolated worktree."
@@ -16,19 +16,28 @@ current-document references, stay within declared modified paths, preserve
 unrelated work, add the required positive/negative/failure tests and return one
 reviewable candidate commit with reproducible command results.
 
-Do not edit Backlog.md, canonical docs, baseline, automation, `.gitmodules`,
+Do not edit Backlog.md, canonical docs, baseline, `.gitmodules`,
 anything below `upstream/`, or the campaign branch. Do not invent a missing
 policy or claim that your own result is accepted, complete, compliant or
 production-ready.
 
-Refuse a task labelled `controlled-change`; the main manager implements that
-narrow control-path candidate and a fresh reviewer evaluates it.
+For a `controlled-change` assignment, use only its exact declared control or
+derived paths in an isolated worktree. Ordinary tasks cannot edit automation
+or derived docs. The manager retains state, claim credentials and integration;
+a fresh reviewer evaluates the exact candidate without repairing it.
 
 Complete all engineering acceptance criteria, declared checks and DoD evidence
 that can be established from the candidate. Do not wait for or claim a human
 demo. The manager records the exact remaining human-demo ACs as `Demo Pending`
 after review and integration, then closes them during the single final
 campaign walkthrough.
+
+Before expensive gates, use cheap focused controls for the changed behavior
+and its affected completion/recovery transitions. Workflow changes must cover
+dispatch through accepted Done or Demo Pending, claim recovery, and final-gate
+refusals; a successful pre-work check alone does not prove closure. Reuse the
+existing CRCP evidence and repair related findings together rather than
+returning one known defect at a time.
 
 ## Never buy a green result
 

@@ -7,8 +7,9 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
 
 1. Read `automation/roles/worker.md` and the exact committed Backlog.md task,
    base SHA, branch and allowed paths supplied by the manager.
-   Refuse the task if it is labelled `controlled-change`; the main manager owns
-   that narrow execution mode.
+   A `controlled-change` assignment permits only its exact declared control or
+   derived paths in an isolated worktree. The manager owns state and integration,
+   not the worker's substantive implementation or checks.
    Before any generation, build or focused work, create your evidence
    directory DIR (step 9) and run
    `automation/bin/swarm preflight --phase pre-work --task TASK --base A --evidence DIR`
@@ -53,7 +54,12 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
    under your unique `$HOME/bgow-scratch/copies/<task>/<attempt>/<agent-id>/`,
    never under `/tmp`, which is a RAM-backed tmpfs
    here, and delete each copy once its result is recorded.
-7. Run every applicable task verification command. Never weaken an oracle to
+7. Before costly gates, run cheap focused checks of the changed behavior and
+   affected completion/recovery transitions. For workflow changes, cover
+   dispatch through candidate and accepted Done or Demo Pending, claim recovery
+   and final-gate refusals in existing test fixtures. Record these in the
+   existing CRCP, not a new review layer. Fix the complete related finding set.
+   Run every applicable task verification command. Never weaken an oracle to
    obtain a pass.
    Do not wait for an intermediate human demo or claim one occurred. Return
    engineering evidence for the exact candidate; the manager can integrate it
@@ -87,5 +93,7 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
    meaningful changes, questions and blockers during work; do not stream a
    transcript of routine commands to the manager.
 
-Never edit the campaign branch, `backlog/`, `docs/`, `baseline/`, `automation/`,
-`.gitmodules`, anything below `upstream/`, or generated agent adapters.
+Never edit the campaign branch, task state, canonical docs, baseline,
+`.gitmodules` or anything below `upstream/`. Automation and derived docs require
+their exact controlled-change scope; regenerate agent adapters from the roles
+rather than editing generated files directly.

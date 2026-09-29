@@ -21,9 +21,10 @@ The workflow statuses are `To Do`, `In Progress`, `Rework`, `Blocked`,
 `Demo Pending` and `Done`. `Demo Pending` records an integrated, independently
 reviewed candidate whose only unchecked criteria are the exact human-demo ACs
 listed in its Final Summary; its DoD and every other AC are checked. This is
-unfinished work, never PASS or effective readiness. Ordinary engineering and
-provisional RC tasks may depend on it. INDEX, FINAL and campaign completion
-require every dependency and task to be Done. The final walkthrough closes
+unfinished work, never PASS or effective readiness. Ordinary engineering,
+controlled changes and provisional RC may depend on it through their own Done
+state when all their own criteria are met. INDEX and FINAL require all transitive
+predecessors Done; campaign completion requires every task Done. The final walkthrough closes
 each pending AC with a task-only checkpoint on the same candidate and appends
 its exact result and evidence locator. Tasks stay under `backlog/tasks/` for
 the entire campaign: do not use
@@ -31,10 +32,11 @@ Backlog.md's draft, archive or complete/move commands. This keeps recovery and
 completion checks on one visible ledger.
 
 Ordinary nested tasks are implemented by workers. Required changes to declared
-control paths use the `controlled-change` label and are implemented by the main
-manager in an isolated candidate worktree, followed by the same fresh review
+control paths use the `controlled-change` label and are implemented by an assigned
+worker in an isolated candidate worktree, followed by the same fresh review
 and evidence gates. Even that mode cannot change `backlog/tasks/` or
-`backlog/milestones/` inside its candidate.
+`backlog/milestones/` inside its candidate. The manager exclusively owns claims,
+ledger acceptance and integration; workers never receive claim credentials.
 
 Before each candidate is integrated, only engineering criteria and their
 evidence are assessed. Human demonstrations are collected together in one
@@ -59,7 +61,8 @@ files and final summary. Each task description records exactly one
 validator checks it separately. The exact G1/B10/G2 tasks have the `foundation`
 label and matching `Foundation gate: G1|B10|G2` Description line. Every task
 implementing `WP-20`–`WP-99` has the `feature` label and a transitive G2
-dependency; an active or Done task cannot have an unfinished dependency. Every
+dependency; an active or Done task cannot depend on unfinished engineering.
+The Demo Pending exception and transitive final-gate rule above apply. Every
 non-campaign task also has exactly one `Work package: WP-##` Description line;
 arbitrary WP prose does not satisfy plan coverage. Every non-campaign `Done`
 task records:

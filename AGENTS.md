@@ -12,20 +12,22 @@
   `automation/bin/backlog` for task mutations. During a campaign only the main
   manager changes task state or the campaign branch. Never use Backlog.md task
   `archive` or `complete`; record the required evidence and use `task edit`.
-- The main session is the manager. It may dispatch native workers and fresh
-  reviewers, but it must not delegate overall campaign ownership to a subagent
+- The main session is the manager. Delegate substantive investigation, planning
+  drafts, implementation, checks and independent review to workers. The manager
+  alone owns the lease, ledger, acceptance and integration; never share its
+  credentials or delegate overall campaign ownership to a subagent
   or start a repository supervisor service. The first lean runtime is serial:
   at most one implementation task and candidate are active at a time.
-- A task labelled `controlled-change` is implemented by the main manager on an
+- A task labelled `controlled-change` is implemented by an assigned worker on an
   isolated candidate branch, then reviewed in a fresh context. This is the only
   task mode that may touch declared `automation/`, agent adapter, Backlog
   configuration or derived `docs/evidence/artifacts/`, `docs/threat-models/`
   and `docs/data-inventories/` paths. It may never change `baseline/`, canonical
   requirements/governance docs, `backlog/tasks/` or `backlog/milestones/`.
 - A worker changes only its assigned branch/worktree and the paths declared by
-  its committed task. It never edits `docs/`, `baseline/`, `automation/` or
-  `backlog/`. A reviewer evaluates the exact candidate commit and never repairs
-  it.
+  its committed task. Only `controlled-change` permits its exact declared
+  control/derived paths; canonical docs, baseline and task state stay forbidden.
+  A reviewer evaluates the exact candidate commit and never repairs it.
 - Before worker dispatch, commit the active-task checkpoint `A`; only then read
   `A` as the attempt base. Keep campaign `HEAD` at `A` while candidate `C` is
   validated and independently reviewed. Fast-forward `A` to exact `C` only
@@ -37,6 +39,16 @@
   with every current file under `docs/` and `baseline/`, including journeys and
   risks. Mechanical ID/path coverage is only a smoke check. If documentation
   changes, update the remaining plan; never fall back to a frozen snapshot.
+- Continue the authorized engineering campaign without intermediate human
+  demos or routine approvals. An accepted `Demo Pending` predecessor permits
+  ordinary engineering, including controlled changes and provisional RC, to
+  finish `Done` when that task has no pending demo of its own. INDEX and FINAL
+  require every transitive predecessor `Done`; campaign completion remains
+  all-Done. Collect human evidence only in the single final walkthrough.
+- A technical failure starts bounded worker recovery. Before costly gates,
+  exercise changed behavior and affected acceptance/recovery transitions with
+  cheap focused checks; consolidate related findings using the existing CRCP.
+  Do not repeat valid exact-candidate gates or restart active work on a wakeup.
 - Report `COMPLETE` only after every task, acceptance item, Definition of Done,
   current-document coverage check, repository gate and independent final review
   passes on the exact final commit. Otherwise continue or report exact

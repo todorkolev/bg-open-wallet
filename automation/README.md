@@ -141,8 +141,9 @@ The committed plan makes the foundation order executable. Exactly one task is
 marked `Foundation gate: G1`, one `Foundation gate: B10` and one `Foundation
 gate: G2` in Description. B10 depends transitively on G1; G2 depends
 transitively on both; every task covering `WP-20`–`WP-99` carries the `feature`
-label and depends transitively on G2. An active or Done task may not have an
-unfinished dependency. Backlog loading and therefore status, validation,
+label and depends transitively on G2. An active or Done engineering task may
+depend on `Demo Pending`, but not unfinished engineering. INDEX and FINAL
+require all transitive predecessors Done. Backlog loading and therefore status, validation,
 dispatch preflight and completion fail closed when this invariant is absent,
 mislabeled, bypassed or orphaned.
 
@@ -332,9 +333,11 @@ fields above. Such an AC assigns a demonstration or observation to a
 human/reviewer or explicitly requires a human-facing demonstration; manager or
 reviewer reading and automated smoke are engineering evidence, never
 substitutes for that demonstration. `Demo Pending` is unfinished work, never
-`Done`, `PASS` or effective readiness. Only ordinary engineering and the
-provisional RC may depend on it; INDEX, FINAL and campaign completion require
-every dependency and task to be `Done`.
+`Done`, `PASS` or effective readiness. Ordinary engineering, controlled changes
+and provisional RC may depend on it through their own completion: a dependent
+with all its own criteria met may be `Done` without closing the predecessor's
+demo. INDEX and FINAL require every transitive predecessor `Done`, including a
+pending demo behind a Done task; campaign completion requires every task `Done`.
 
 All human demonstrations run in one final owner-run campaign walkthrough,
 recorded in one chronological per-AC matrix of `sequence`, `task`,
@@ -367,8 +370,9 @@ replays the `A → C` checks and review before integrating or recording the
 missing evidence state.
 
 Ordinary tasks use a bounded worker. A task labelled `controlled-change` uses
-the same `A → C → review → fast-forward → Done` sequence, but the main manager
-creates `C` in an isolated worktree. This narrow mode covers required WP-10,
+the same `A → C → review → fast-forward → Done` sequence: an assigned worker
+creates `C` in an isolated worktree while the manager retains exclusive lease,
+ledger, acceptance and integration ownership. This narrow mode covers required WP-10,
 WP-90 and WP-99 control-path changes under automation, generated agent paths,
 Backlog configuration and the derived evidence/threat-model/data-inventory
 directories named by the delivery plan. It still requires an independent
@@ -443,7 +447,7 @@ process. Worktrees isolate ordinary diffs, not malicious code.
 - execution is serial, with one active implementation task/candidate;
 - every worker starts from an exact committed task/base and stays within its
   declared paths;
-- required control-path work uses the explicit manager-executed
+- required control-path work uses the explicit manager-owned, worker-executed
   `controlled-change` mode and still receives a fresh independent review;
 - the plan validator rejects missing/orphaned G1/B10/G2 foundation tasks and
   every missing/mislabeled feature task or feature task without a transitive G2

@@ -989,6 +989,27 @@ def allows_demo_pending_dependencies(task: Task) -> bool:
     return not task.requires_done_dependencies
 
 
+def unfinished_dependencies(task: Task, tasks: dict[str, Task]) -> list[str]:
+    """Keep engineering eligibility through closure; final gates require all ancestors Done."""
+
+    pending = list(task.dependencies)
+    seen: set[str] = set()
+    unfinished: set[str] = set()
+    while pending:
+        identifier = pending.pop()
+        if identifier in seen:
+            continue
+        seen.add(identifier)
+        dependency = tasks[identifier]
+        if dependency.status != "Done" and not (
+            dependency.status == "Demo Pending" and allows_demo_pending_dependencies(task)
+        ):
+            unfinished.add(identifier)
+        if task.requires_done_dependencies:
+            pending.extend(dependency.dependencies)
+    return sorted(unfinished)
+
+
 def _safe_branch(value: str) -> bool:
     if (
         len(value) > 128
@@ -1663,16 +1684,7 @@ def _load_backlog(repo: Path | str, *, ref: str | None = None) -> Backlog:
             "Done",
         }:
             continue
-        open_dependencies = sorted(
-            dependency
-            for dependency in task.dependencies
-            if tasks[dependency].status != "Done"
-            and not (
-                task.status != "Done"
-                and tasks[dependency].status == "Demo Pending"
-                and allows_demo_pending_dependencies(task)
-            )
-        )
+        open_dependencies = unfinished_dependencies(task, tasks)
         if open_dependencies:
             record_or_raise(
                 BacklogError(
