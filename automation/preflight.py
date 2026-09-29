@@ -41,6 +41,14 @@ from verify_candidate import _contains, validate_active_checkpoint
 
 
 EXPECTED_BACKLOG_VERSION = "1.48.0"
+PINNED_SOURCE_PATHS = (
+    "upstream/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications",
+    "upstream/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog",
+)
+PINNED_SOURCE_DOCUMENTS = {
+    PINNED_SOURCE_PATHS[0]: "docs/technical-specifications/ts3-wallet-unit-attestation.md",
+    PINNED_SOURCE_PATHS[1]: "rulebooks/pid/pid-rulebook.md",
+}
 TASK_BOUND_PHASES = ("pre-work", "pre-candidate")
 DEV_DOCTOR = ("make", "dev-doctor")
 CRCP_NONE = "NONE; no known open or recurrent findings"
@@ -156,6 +164,52 @@ def _sha256(path: Path) -> str | None:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         return None
+
+
+def _pre_work_inputs(root: Path, base: str) -> list[str]:
+    """Read the two A gitlinks and local Backlog CLI without provisioning either."""
+
+    blockers: list[str] = []
+    for relative in PINNED_SOURCE_PATHS:
+        entry = run_git(root, "ls-tree", base, "--", relative, check=False)
+        match = re.fullmatch(
+            rf"160000 commit ([0-9a-f]{{40}})\t{re.escape(relative)}\n?",
+            entry.stdout.decode("ascii", "replace"),
+        )
+        if entry.returncode or match is None:
+            blockers.append(f"SOURCE_GITLINK_INVALID:{relative}")
+            continue
+        checkout = root / relative
+        if not checkout.is_dir() or checkout.is_symlink():
+            blockers.append(f"SOURCE_CHECKOUT_UNAVAILABLE:{relative}")
+            continue
+        top = run_git(checkout, "rev-parse", "--show-toplevel", check=False)
+        head = run_git(checkout, "rev-parse", "--verify", "HEAD^{commit}", check=False)
+        if top.returncode or Path(top.stdout.decode("utf-8", "replace").strip()).resolve() != checkout:
+            blockers.append(f"SOURCE_CHECKOUT_UNAVAILABLE:{relative}")
+        elif head.returncode or head.stdout.decode("ascii", "replace").strip() != match[1]:
+            blockers.append(f"SOURCE_PIN_MISMATCH:{relative}")
+        else:
+            document = checkout / PINNED_SOURCE_DOCUMENTS[relative]
+            try:
+                document.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                blockers.append(f"SOURCE_DOCUMENT_UNAVAILABLE:{relative}/{PINNED_SOURCE_DOCUMENTS[relative]}")
+
+    wrapper = root / "automation/bin/backlog"
+    binary = root / "automation/node_modules/.bin/backlog"
+    try:
+        local = binary.resolve(strict=True).is_relative_to(root / "automation/node_modules")
+        usable = (
+            wrapper.is_file() and not wrapper.is_symlink() and os.access(wrapper, os.X_OK)
+            and binary.is_file() and os.access(binary, os.X_OK) and local
+        )
+        version = _run(root, [str(wrapper), "--version"]) if usable else None
+    except (OSError, UnicodeError):
+        version = None
+    if version is None or version.returncode or version.stdout.strip() != EXPECTED_BACKLOG_VERSION:
+        blockers.append("LOCAL_BACKLOG_CLI_MISSING_OR_WRONG_VERSION")
+    return blockers
 
 
 def _notes(notes: str, label: str) -> list[str]:
@@ -424,6 +478,10 @@ def check_task(
     if phase == "pre-candidate":
         if not blockers:
             blockers.extend(_candidate(root, task, base, attempt, directory, report))
+        return finish()
+    if not blockers:
+        blockers.extend(_pre_work_inputs(root, base))
+    if blockers:
         return finish()
     if git("status", "--porcelain=v1", "--untracked-files=all") != "":
         blockers.append("DIRTY_WORKTREE")

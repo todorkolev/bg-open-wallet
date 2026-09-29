@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -118,6 +119,14 @@ TASK = "BGOW-001.02"
 BRANCH = "worker/BGOW-001.02/attempt-1"
 NONE = "CRCP Phase A: NONE; no known open or recurrent findings"
 RULE = "CHECKPOINT_ATTEMPT_UNDERCOUNT"
+SOURCES = (
+    "upstream/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications",
+    "upstream/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog",
+)
+DOCUMENTS = {
+    SOURCES[0]: "docs/technical-specifications/ts3-wallet-unit-attestation.md",
+    SOURCES[1]: "rulebooks/pid/pid-rulebook.md",
+}
 
 
 def sha256(path: Path) -> str:
@@ -133,6 +142,10 @@ def refusal(*blockers: str, ready: bool = False, **fields: object) -> str:
 
 class Fixture(ExitStack):
     """A campaign checkout at exact A, its worker worktree and external evidence."""
+
+    def __init__(self, non_gitlink: str | None = None) -> None:
+        super().__init__()
+        self.non_gitlink = non_gitlink
 
     def __enter__(self) -> "Fixture":
         super().__enter__()
@@ -154,6 +167,35 @@ class Fixture(ExitStack):
         )
         (self.repo / "packages/example").mkdir(parents=True)
         (self.repo / "packages/example/original.txt").write_text("base\n", encoding="utf-8")
+        (self.repo / ".gitignore").write_text("automation/node_modules/\n", encoding="utf-8")
+        wrapper = self.repo / "automation/bin/backlog"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_text(
+            '#!/bin/sh\nexec "$(dirname "$0")/../node_modules/.bin/backlog" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        self.sources = {}
+        for relative in SOURCES:
+            target = self.repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if relative == self.non_gitlink:
+                target.write_text("not a gitlink\n", encoding="utf-8")
+                continue
+            source = self.root / "sources" / Path(relative).name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.mkdir()
+            init_repo(source)
+            (source / "pin.txt").write_text(relative + "\n", encoding="utf-8")
+            document = source / DOCUMENTS[relative]
+            document.parent.mkdir(parents=True)
+            document.write_text(
+                "| `1.5.2` |\n" if relative == SOURCES[0] else "| 1.6 |\n",
+                encoding="utf-8",
+            )
+            commit_all(source, "pin")
+            subprocess.run(["git", "clone", "-q", str(source), str(target)], check=True)
+            self.sources[relative] = source
         write_task(self.repo, "BGOW-001", campaign=True)
         self.dependency("Done")
         self.task("To Do")
@@ -162,7 +204,17 @@ class Fixture(ExitStack):
         self.phase_a = self.receipt(f"Task {TASK}, P {self.plan}\nNext attempt: 1\n")
         self.activate()
         git(self.repo, "worktree", "add", "-q", "-b", BRANCH, str(self.worker), self.base)
+        for relative, source in self.sources.items():
+            target = self.worker / relative
+            subprocess.run(["git", "clone", "-q", str(source), str(target)], check=True)
+        self.cli_script('printf "1.48.0\\n"')
         return self
+
+    def cli_script(self, command: str) -> None:
+        binary = self.worker / "automation/node_modules/.bin/backlog"
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_text(f"#!/bin/sh\n{command}\n", encoding="utf-8")
+        binary.chmod(0o755)
 
     def directory(self, attempt: int, agent: str = "worker") -> Path:
         path = self.root / "home/bgow-scratch/evidence" / TASK / str(attempt) / agent
@@ -488,8 +540,115 @@ class TaskBoundPreflightTests(unittest.TestCase):
     def test_pre_work_accepts_receipts_and_stops_cheap_failures_first(self) -> None:
         self.check_cases("pre-work", PRE_WORK)
 
+    def test_pre_work_requires_exact_pinned_sources_and_local_cli(self) -> None:
+        with Fixture() as fixture:
+            code, report = fixture.run("pre-work")
+            self.assertEqual((code, report["blockers"]), (0, []))
+            self.assertTrue(fixture.doctor.exists())
+            self.assertTrue(fixture.sentinel.exists())
+
+        for relative in SOURCES:
+            for name, change, rule in (
+                ("missing", lambda path: shutil.rmtree(path),
+                 f"SOURCE_CHECKOUT_UNAVAILABLE:{relative}"),
+                ("uninitialized", lambda path: (shutil.rmtree(path), path.mkdir()),
+                 f"SOURCE_CHECKOUT_UNAVAILABLE:{relative}"),
+                ("wrong pin", self._move_source_head,
+                 f"SOURCE_PIN_MISMATCH:{relative}"),
+            ):
+                with self.subTest(source=relative, case=name), Fixture() as fixture:
+                    change(fixture.worker / relative)
+                    self.assert_input_refusal(fixture, rule)
+            with self.subTest(source=relative, case="not a gitlink"), Fixture(
+                non_gitlink=relative
+            ) as fixture:
+                self.assert_input_refusal(fixture, f"SOURCE_GITLINK_INVALID:{relative}")
+
+        for name, change in (
+            ("wrapper missing", lambda f: (f.worker / "automation/bin/backlog").unlink()),
+            ("binary missing", lambda f: (f.worker / "automation/node_modules/.bin/backlog").unlink()),
+            ("invocation fails", lambda f: f.cli_script("exit 7")),
+            ("wrong version", lambda f: f.cli_script('printf "1.47.0\\n"')),
+            ("global binary", self._point_cli_outside_checkout),
+        ):
+            with self.subTest(cli=name), Fixture() as fixture:
+                change(fixture)
+                self.assert_input_refusal(fixture, "LOCAL_BACKLOG_CLI_MISSING_OR_WRONG_VERSION")
+
+    def test_pre_work_rejects_missing_docs_consumed_by_pinned_sources(self) -> None:
+        for relative in SOURCES:
+            for case in ("sparse", "partial", "invalid UTF-8"):
+                with self.subTest(source=relative, case=case), Fixture() as fixture:
+                    checkout = fixture.worker / relative
+                    document = checkout / DOCUMENTS[relative]
+                    pinned_head = git(checkout, "rev-parse", "HEAD")
+                    if case == "sparse":
+                        git(checkout, "sparse-checkout", "set", "--cone", "unrelated")
+                    else:
+                        git(checkout, "update-index", "--skip-worktree", DOCUMENTS[relative])
+                        if case == "partial":
+                            document.unlink()
+                        else:
+                            document.write_bytes(b"\xff")
+                    self.assertEqual(document.exists(), case == "invalid UTF-8")
+                    self.assertEqual(git(checkout, "rev-parse", "HEAD"), pinned_head)
+                    self.assertIn(pinned_head, git(fixture.worker, "ls-tree", fixture.base,
+                                                    "--", relative))
+                    self.assertEqual(git(fixture.worker, "status", "--porcelain=v1"), "")
+                    self.assert_input_refusal(
+                        fixture, f"SOURCE_DOCUMENT_UNAVAILABLE:{relative}/{DOCUMENTS[relative]}"
+                    )
+
+    def test_pre_work_rejects_undecodable_local_cli_version(self) -> None:
+        with Fixture() as fixture:
+            code, report = fixture.run("pre-work")
+            self.assertEqual((code, report["blockers"]), (0, []), report)
+            self.assertTrue(fixture.doctor.exists())
+            self.assertTrue(fixture.sentinel.exists())
+
+            fixture.doctor.unlink()
+            fixture.sentinel.unlink()
+            fixture.cli_script(r"printf '\377'")
+            version = subprocess.run(
+                [str(fixture.worker / "automation/bin/backlog"), "--version"],
+                capture_output=True, check=False,
+            )
+            self.assertEqual((version.returncode, version.stdout), (0, b"\xff"))
+            self.assert_input_refusal(fixture, "LOCAL_BACKLOG_CLI_MISSING_OR_WRONG_VERSION")
+
+    def assert_input_refusal(self, fixture: Fixture, rule: str) -> None:
+        code, report = fixture.run("pre-work")
+        self.assertEqual((code, report["ready"], report["blockers"]),
+                         (1, False, [rule]), report)
+        self.assertFalse(fixture.doctor.exists())
+        self.assertFalse(fixture.sentinel.exists())
+
+    @staticmethod
+    def _move_source_head(path: Path) -> None:
+        git(path, "config", "user.name", "Automation Test")
+        git(path, "config", "user.email", "automation@example.invalid")
+        (path / "later.txt").write_text("later\n", encoding="utf-8")
+        commit_all(path, "later")
+
+    @staticmethod
+    def _point_cli_outside_checkout(fixture: Fixture) -> None:
+        binary = fixture.worker / "automation/node_modules/.bin/backlog"
+        global_binary = fixture.root / "global-backlog"
+        global_binary.write_text('#!/bin/sh\nprintf "1.48.0\\n"\n', encoding="utf-8")
+        global_binary.chmod(0o755)
+        binary.unlink()
+        binary.symlink_to(global_binary)
+
     def test_pre_candidate_binds_staged_bytes_and_phase_b(self) -> None:
         self.check_cases("pre-candidate", PRE_CANDIDATE)
+
+    def test_pre_candidate_does_not_recheck_local_cli(self) -> None:
+        with Fixture() as fixture:
+            fixture.stage()
+            fixture.freeze()
+            (fixture.worker / "automation/node_modules/.bin/backlog").unlink()
+            code, report = fixture.run("pre-candidate")
+            self.assertEqual((code, report["blockers"]), (0, []), report)
 
     def test_reviewer_reproduces_the_staged_digest_from_a_to_c(self) -> None:
         with Fixture() as fixture:
