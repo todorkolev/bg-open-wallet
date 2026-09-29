@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@bgow165_native_impl'
 created_date: '2026-09-29 09:41'
-updated_date: '2026-09-29 10:10'
+updated_date: '2026-09-29 10:47'
 labels:
   - controlled-change
   - automation
@@ -65,11 +65,13 @@ Keep the existing task-bound pre-work receipt as the single readiness control. I
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Attempt: 1
+Prior candidate C1: e97891192c3e706744f18ec77e2653fa9591f251, rejected by independent review. Review summary: /home/user/bgow-scratch/evidence/BGOW-001.165/1/bgow165-exact-c-review/review-summary.md (SHA-256 b64775a3092221fd108f4b7759b889df23d72ab66e1c13a9b42275c8d38d2877). Blocking F1: sparse checkout can omit docs-consumed source while gitlink and HEAD remain valid; review evidence: /home/user/bgow-scratch/evidence/BGOW-001.165/1/bgow165-exact-c-review/sparse-checkout-escape.json. Non-blocking F2: Phase B must state why preflight cannot provision unavailable inputs.
+Attempt: 2
 Worker identity: /root/bgow165_native_impl (native Codex gpt-6-sol max)
-Worker branch: codex/bgow-001.165-attempt-1
+Worker branch: codex/bgow-001.165-attempt-2
 Verification commands: focused preflight tests; make verify-automation; git diff --check
 CRCP Phase A: TRIGGERED
-CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.165/1/bgow-165-phase-a-research/CRCP-PHASE-A.md
-CRCP Phase A SHA-256: 7883fc51ac2b52c08f2a0c77006a41e8f80093a9598a9816bafb357cc26da021
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.165/2/bgow165-rework-research/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: 68adccb5a1ae389adb6bbe9d1d477a88a0c9a7f1613c63e0d3faa8a30d0b8622
+Rework scope: before doctor, require both exact docs-consumed files to be present and readable as UTF-8 after gitlink/pin checks. Preserve local CLI and generic phase behavior. Phase B must include the non-provisioning rationale.
 <!-- SECTION:NOTES:END -->
