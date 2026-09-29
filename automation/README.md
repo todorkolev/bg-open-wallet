@@ -404,9 +404,12 @@ resume dispatch.
 
 ## Useful commands
 
-During campaign creation, commit the complete draft plan first, then run
+During campaign creation, commit the complete draft plan first, then have a worker run
 `swarm validate` from that clean commit; repeat edit/commit/validate after every
-mechanical finding. Obtain a semantic-review `PASS` explicitly bound to
+mechanical finding. The strict
+[Plan-only validation route](skills/manage-campaign/SKILL.md#plan-only-validation)
+may retain verified unchanged-input unit evidence while a worker still validates
+current ledger/history/docs and preflight. Obtain a semantic-review `PASS` explicitly bound to
 the unchanged green commit, following the full-review and correction-follow-up
 rules in [Start step 7](skills/manage-campaign/SKILL.md#start), and only
 then run

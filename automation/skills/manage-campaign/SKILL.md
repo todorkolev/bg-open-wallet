@@ -72,6 +72,43 @@ approval. Never delegate campaign ownership or create a supervisor service.
   After two unchanged observations, stop extra inspection and wait for an event
   or a declared deadline. Repeated findings use the bounded triage below.
 
+## Plan-only validation
+
+Within an uninterrupted planning round, a worker may retain a prior successful
+automation unit-test receipt when every intervening commit changes only the
+Implementation Plan of one existing task that stays `To Do`, plus its Backlog
+`updated_date`. Inspect the actual commits, not only their net diff. No other
+metadata or sections may change: in particular no status, assignee, labels,
+dependencies, references, scope, AC/DoD, Notes or accepted evidence. Source,
+tests/fixtures, configuration, canonical docs/baseline, pins and the execution
+environment must remain unchanged. This exception concerns plan `P` only; it
+never supplies evidence for a new implementation/revalidation candidate or a
+release/completion gate.
+
+The worker verifies the prior receipt's exact commit, command, successful exit,
+log/digest and completion time, and establishes that every input consumed by
+the unit suite and its environment/toolchain is unchanged. Record that provenance
+and the affected-input comparison beside the new `P` checks; never relabel the
+old aggregate as a fresh PASS on `P`. Missing, failed, unreadable or uncertain
+evidence, any changed consumed input, or a broader diff requires the ordinary
+full validation. Do not suppress a current failure.
+
+From the exact clean current `P`, the worker still runs these existing commands:
+
+```sh
+test "$(automation/bin/backlog --version)" = "1.48.0"
+python3 automation/validators/check_markdown.py
+python3 automation/validate.py
+make verify-docs
+```
+
+This preserves current ledger, complete acceptance-history replay, generated
+adapters, canonical inventory and docs checks; history replay is not skipped.
+After the current-`P` semantic review below, a worker runs the existing dispatch
+preflight on that same clean `P`. The manager checks the bound receipts and owns
+lease, ledger and dispatch effects. The same reviewer may assess the exact `P`
+diff and affected closure under Start step 7; its previous PASS is not reused.
+
 ## Selected profile and final review
 
 Before planning or resuming, resolve the exact profile from the explicit
@@ -192,10 +229,11 @@ internal FULL assessments never replace them.
    every mode; ordinary tasks also cannot scope canonical docs/baseline or
    automation/agent/control paths; controlled scopes stay inside their exact
    allowlist. Never use Backlog task `archive` or `complete`.
-6. Commit the complete draft plan and call that exact clean commit `P`. Run
+6. Commit the complete draft plan and call that exact clean commit `P`. Have a worker run
    `automation/bin/swarm validate` against committed `P`; historical candidate
    replay and ledger checks require a clean worktree. On any mechanical finding,
-   edit the plan, commit a new `P` and repeat until validation is green.
+   edit the plan, commit a new `P` and repeat until validation is green. Only the
+   strict Plan-only validation route above may retain unchanged unit evidence.
 7. Against exact clean `P`, have a fresh planning reviewer compare the
    outstanding graph with every current `docs/` and `baseline/` file, including
    requirements, acceptance criteria, contracts, capabilities, components,
@@ -214,7 +252,7 @@ internal FULL assessments never replace them.
    disposition at the next permitted checkpoint; they alone do not force another
    planning round. Dispatch requires an explicit current-`P` `PASS` with no
    unresolved blocking findings; do not edit the plan after that `PASS`.
-8. From the same clean reviewed `P`, run
+8. From the same clean reviewed `P`, have a worker run
    `automation/bin/swarm preflight --phase dispatch`; this phase deliberately
    reads the committed plan at `HEAD` and must be green before the first task is
    activated. Only then acquire the renewable repository manager claim;

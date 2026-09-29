@@ -63,3 +63,8 @@
 - Run `make verify-docs` for system-document changes,
   `make verify-automation` for automation or backlog changes, and `make verify`
   plus `git diff --check` for cross-package changes.
+  The sole planning exception is the strict
+  [To Do Implementation Plan-only route](automation/skills/manage-campaign/SKILL.md#plan-only-validation):
+  a worker runs current ledger/history/docs validation and preflight while
+  retaining explicitly verified unchanged-input unit evidence. The manager
+  collects those receipts; it does not run substantive validation itself.
