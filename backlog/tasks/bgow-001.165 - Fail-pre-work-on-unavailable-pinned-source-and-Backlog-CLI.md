@@ -1,0 +1,62 @@
+---
+id: BGOW-001.165
+title: Fail pre-work on unavailable pinned source and Backlog CLI
+status: To Do
+assignee: []
+created_date: '2026-09-29 09:41'
+updated_date: '2026-09-29 09:42'
+labels:
+  - controlled-change
+  - automation
+milestone: m-0
+dependencies:
+  - BGOW-001.02
+  - BGOW-001.164
+references:
+  - baseline/versions.lock
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+  - .devcontainer/README.md
+modified_files:
+  - automation/preflight.py
+  - automation/tests/test_preflight.py
+parent_task_id: BGOW-001
+priority: high
+type: chore
+ordinal: 165000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-10
+Blocking decisions: none
+Outcome: the existing task-bound pre-work receipt confirms that the two pinned source gitlinks consumed by the current documentation gate are materialized at the exact commits recorded by checkpoint A, and that the worker checkout's Backlog CLI resolves locally at the pinned version 1.48.0. Missing or mismatched inputs fail before the existing doctor and any chained generation or build; the check does not provision or alter inputs.
+requirement_ids: GOV-002; SUP-001
+acceptance_ids: ACC-035
+
+Observed in BGOW-001.130 attempt 7: pre-work reported ready at 02:01:28 UTC; verify-docs then rejected two unmaterialized pinned gitlinks at 02:14:23 UTC and verify-automation rejected the missing worktree-local Backlog CLI 1.48.0 at 02:20:12 UTC. Both refusals preceded product build.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The task-bound pre-work receipt verifies these exact source gitlinks in the assigned worker checkout: upstream/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications and upstream/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog. Each must be materialized at the commit recorded by its mode-160000 entry at A. Missing, uninitialized, non-gitlink or mismatched checkouts return an explicit blocker naming the path; unrelated root submodules are not required.
+- [ ] #2 The same receipt verifies that automation/bin/backlog in the assigned worker checkout resolves to the checkout-local Backlog CLI and that --version returns exactly 1.48.0. A missing wrapper/binary, non-zero invocation or different version fails closed with an explicit blocker; no global CLI fallback is accepted.
+- [ ] #3 Both checks run before make dev-doctor or any chained generation/build. A rejected receipt does not invoke the doctor or the caller's expensive-operation sentinel, and the preflight never initializes/fetches submodules, installs dependencies or changes pins.
+- [ ] #4 Focused positive and causal-negative tests demonstrate a valid receipt and failures for each absent/uninitialized/wrong-pin source checkout and for a missing or wrong-version local CLI; every negative case proves the doctor sentinel was not reached.
+- [ ] #5 The existing single pre-work flow, generic plan/dispatch and pre-candidate behavior, required automation gate and fresh independent exact-C review remain in force; no additional service, monitor or full-suite gate is introduced.
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+- [ ] #4 Focused receipt controls and their exact inputs/results are recorded with the candidate evidence.
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Keep the existing task-bound pre-work receipt as the single readiness control. It establishes that the two named pinned source checkouts and the worker-local pinned Backlog CLI are usable at the exact assigned checkpoint before the doctor runs; missing or inconsistent inputs make the receipt fail with an actionable blocker. Demonstrate accepted and causal rejected cases in the existing focused fixture, including that rejected cases stop before the doctor sentinel. Do not initialize, fetch or install prerequisites from the check; do not broaden the required submodule set or change the other preflight phases. Preserve make verify-automation, git diff --check, the ordinary candidate lifecycle and fresh exact-C independent review.
+<!-- SECTION:PLAN:END -->
