@@ -7,14 +7,13 @@ status: To Do
 assignee:
   - '@codex-manager'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-26 17:55'
+updated_date: '2026-09-29 14:43'
 labels:
   - feature
   - implementation
   - security
 milestone: m-0
 dependencies:
-  - BGOW-001.83
   - BGOW-001.130
   - BGOW-001.05
   - BGOW-001.22
@@ -29,9 +28,13 @@ references:
   - docs/governance/decisions/DEC-030.md
   - baseline/versions.lock
   - docs/requirements/acceptance-criteria.md
+  - docs/components/ops-iam.md
+  - docs/components/ops-platform.md
 modified_files:
   - infra/key-management
   - infra/iam/compose.yaml
+  - infra/iam/spire
+  - infra/iam/spire-keymanager
 parent_task_id: BGOW-001
 type: task
 ordinal: 83500
@@ -58,6 +61,7 @@ journey_ids: J-22
 - [ ] #3 The complete synthetic-key-provider-v1 runtime_test_registry (all 9 entries) and negative_oracle_registry run against the real running broker, SoftHSM2 tokens and OpenBao. Their results and the OpenBao and provider image pull receipts, each binding the registry manifest, config and layer digests, are content-addressed and bound to the exact candidate. They are the inputs BGOW-001.85 binds; this task writes no implementation lock.
 - [ ] #4 The task declares its token, OpenBao and broker-state teardown surfaces for the BGOW-001.148 inventory, and a token, unseal material or broker state surviving teardown fails the drive. All prior test names and oracles are retained, and the count of test names is not lower than at the base; a deleted or weakened test is a lost regression.
 - [ ] #5 A human executes an opaque key-ID signing request through the running broker over mTLS, a refused wrong-workload request and an inspection of the SoftHSM2 tokens and the OpenBao seal showing no exportable key in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
+- [ ] #6 The early live startup follows the canonical order: manager seal-token initialization, OpenBao, OPS-KEYS restricted bootstrap mode, pinned SPIRE through the project Go KeyManager plugin and the first broker SVID, then atomic destruction of the run/profile/audience-bound bootstrap credential and disablement of its endpoint before any realm, transport or run-bootstrap operation. The credential permits only spire-upstream-ca CA operations; normal typed operations use verified SPIFFE mTLS. Real positive and missing, expired, revoked or reused bootstrap-credential refusals prove this boundary, with no file, in-process, direct-SPIRE-PKCS11 or workload-socket fallback. All existing normal-operation runtime tests, negatives and teardown acceptance remain mandatory before engineering completion.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -71,6 +75,10 @@ journey_ids: J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Package the existing typed broker as the key-broker OCI unit over digest-pinned SoftHSM2 with one isolated token profile per canonical domain, wire the transport-edge token and the OpenBao seal boundary exactly as OPS-KEYS requires, and add a typed mTLS client bound to the verified workload identity beside the unchanged in-process implementation; the packaging tasks migrate their consumers and BGOW-001.87 enforces the global no-in-process-key-material invariant. Execute the complete key-provider runtime-test and negative-oracle registries against the running services and hand their content-addressed results and pull receipts to BGOW-001.85; write no lock. The manager-side seal steps stay in this task's own root for BGOW-001.86 to wire into the platform lifecycle; any required change outside scope stops the task with the exact path named.
+
+Deliver the early live identity producer needed by this task's own ordinary typed-operation smoke: manager seal-token initialization, pinned OpenBao, the broker's restricted bootstrap mode, and pinned SPIRE server/agent through the project Go KeyManager plugin in infra/iam/spire and infra/iam/spire-keymanager. The run/profile/audience-bound one-use credential authorizes only spire-upstream-ca CA operations; after the first broker SVID, atomically destroy it and disable the bootstrap endpoint. Then execute normal broker operations only over verified SPIFFE mTLS. Resolve and retain exact SPIRE image/plugin source, pull and build provenance for BGOW-001.152 to consume. This is a real producer implementation, not a claim that the existing IAM scaffolds or in-process G2 material supply it.
+
+Before this task is accepted, run all nine provider runtime-test entries and all 33 negative oracles against the real services, including the pinned edge TLS 1.3 signer and missing-edge-PIN refusal in this task's component smoke under infra/key-management. Bootstrap-only success cannot defer normal-SVID mTLS, wrong-workload refusal, provider or teardown failures. Hand the real runtime/pull receipts and ordinary typed-operation interface to BGOW-001.85 for real transport-root/lock production, and the early SPIRE/KeyManager producer to BGOW-001.152 for its unchanged full workload, edge/helper, rollover and restore qualification. No scripts/platform edit or demo-domain service acceptance is claimed here.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

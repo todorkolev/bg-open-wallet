@@ -6,13 +6,12 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-21 07:27'
+updated_date: '2026-09-29 14:43'
 labels:
   - implementation
 milestone: m-0
 dependencies:
   - BGOW-001.85
-  - BGOW-001.83
   - BGOW-001.54
   - BGOW-001.09
 references:
@@ -57,6 +56,7 @@ journey_ids: J-22
 - [ ] #5 The platform lifecycle in scripts/platform starts the BGOW-001.151 key-broker and OpenBao as the manager: it creates the run-scoped 256-bit OS-CSPRNG seal PIN, runs the BGOW-001.151 one-use initializer, delivers the seal PIN only to the OpenBao PKCS#11 plugin and the edge PIN only to the edge process as read-only 0600 tmpfs secrets, and destroys both at teardown. No workload or candidate code receives the Docker socket or either PIN, and a PIN or unseal material surviving teardown fails the drive.
 - [ ] #6 The FULL demo bring-up is one manager-owned documented command that starts the edge and DNS plus exactly the runtime services declared by the bounded Compose profiles in the selected profile's active component roots, and stops them with teardown. A runtime task joins the demo composition by contributing its bounded Compose profile in its own component root, with no infra/platform or scripts/platform edit for that purpose; a profile with a workload Docker socket, host network, privileged mode or an undeclared network, secret or volume is refused with its component named. BGOW-001.87 completes this bring-up into the all-host live drive.
 - [ ] #7 Under the FULL selection the CoreDNS zone, the edge SAN inventory and the routed host map are derived from exactly the selected profile's exact HTTPS DNS authority list read from baseline, never from a hard-coded name set, while the E2E selection keeps exactly its 24 authorities. A FULL surface whose authority is absent from that list is refused and blocks the task that needs it with the authority named; no task invents an authority.
+- [ ] #8 The platform produces real canonical run-bootstrap/genesis material through the BGOW-001.151 post-bootstrap normal-SPIFFE broker and the accepted BGOW-001.85 lock/root bindings: initial CURRENT keys and sequence-zero registry/status/time bytes, the exact one-use bootstrap JWS and independent signer-SPKI pin, exact out-of-band root DER, terminal bootstrap-key history and the initial trust projection. The signed run horizon, private-key destruction and scoped client verification are enforced before traffic; missing, foreign, fixture-produced or expired material is refused. A documented reproducible bring-up supplies legitimate current-run DNS/host/root/bootstrap inputs for BGOW-001.83 without borrowing a future BGOW-001.128 acceptance, weakening teardown or claiming a human demonstration.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -72,4 +72,8 @@ journey_ids: J-22
 Replace the always-503 edge with a routed host map over the accepted locks and pinned images, give an undeployed host a typed response instead of a blanket 503, wire host and emulator resolution and trust, and prove every name with a resolve-handshake-fetch smoke drive. Demo-grade host exposure outside the repository stays out of scope. Own the manager-side lifecycle of the BGOW-001.151 broker and OpenBao seal, the FULL bring-up that starts the active component roots' bounded Compose profiles, and the selected-profile authority derivation for the zone, SAN set and host map.
 
 Carry the accepted BGOW-001.144 edge-certificate SAN refusals forward unweakened: condition family 13 — missing_dns_san, extra_dns_san, wildcard_san, ip_san, uri_san, email_san, case_changed_san, non_profile_san — stays declared and registered against the FULL-selected authority list, and its declared-versus-registered closure stays green. Extend the same family with the two refusals AC7's derived SAN inventory still lacks: an authority that is not ASCII-lowercase, and a SAN inventory that is not the selected profile's exact ascending unique order, are each refused before the edge serves, each with its own registered condition and mutation.
+
+Implement the real platform run-bootstrap/genesis orchestration in this task's declared scripts/platform and infra/platform paths, using BGOW-001.151's post-bootstrap normal-SPIFFE typed operations and BGOW-001.85's accepted locks/root. Produce the canonical initial CURRENT keys/certificates, immutable sequence-zero registry/status/time bytes and exact nine-root/key-history bootstrap; retain the independent signer-SPKI pin and exact out-of-band root DER bindings. Enforce the signed generated_at/run_start/expires_at ordering, one-use bootstrap signing, durable JWS write, private-key destruction and terminal history row, then the required initial trust projection at run start. Existing fixture bootstrap.py outputs and future BGOW-001.128 release-context acceptance are not live producer inputs. This task supplies the real producer route; it does not assert that the current scaffold already implements it.
+
+Use current existing emulator-lane source to prove this task's own exact-candidate real DNS/TLS and Android scoped-installation/teardown smoke, without borrowing old BGOW-001.83 acceptance. Preserve KVM/digest checks, physical-row distinction, exact authority/root checks and all current negatives. The public edge uses the real transport key boundary; any deployed upstream requires exact SPIFFE mTLS and may never receive a plaintext/static-credential fallback. A genuinely unpackaged host retains only the existing typed NOT_DEPLOYED response; no running service is hidden behind it. BGOW-001.152 retains its full edge/helper and all-workload rollover/restore qualification. Hand a reproducible validated bring-up route and current-run DNS/host/bootstrap/root evidence to BGOW-001.83; after teardown create a fresh legitimate run rather than retaining forbidden state or reusing expired evidence.
 <!-- SECTION:PLAN:END -->

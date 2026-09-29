@@ -1,17 +1,18 @@
 ---
 id: BGOW-001.83
 title: Run the KVM Android emulator lane and admit it as a qualification input class
-status: In Progress
+status: To Do
 assignee:
   - '@codex-manager'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-29 14:11'
+updated_date: '2026-09-29 14:43'
 labels:
   - implementation
   - revalidation
 milestone: m-0
 dependencies:
   - BGOW-001.130
+  - BGOW-001.86
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -72,12 +73,19 @@ Before task-bound pre-work or doctor, explicitly prepare the registered worker's
 
 For AC #4, prove this task's own automated emulator smoke during engineering. BGOW-001.90 supplies the Android application shell and reaches the activation **entry point**; that alone is not completed activation. The human AC is satisfied only when a person follows the runbook in the single final walkthrough and completes the Wallet Unit activation flow owned by BGOW-001.91 **through the .90 shell on this KVM emulator**, with reviewer confirmation. After the other ACs and DoD pass, stage BGOW-001.83 as `Demo Pending` with AC #4 open; close it only on that walkthrough evidence.
 
-Preserve the emulator-lane output and ownership boundary for direct successors BGOW-001.45, .85, .151, .86, .90 and .94, and the AC #5 BLE capability or exact named blocker for indirect consumers .95 and .112. This handoff adds no .83 source scope. Use the `revalidation` label only if the existing Description/AC/DoD wording and declared source scope remain byte-identical to the historical accepted contract (ignoring checkbox state) and no task-local source repair is needed; then a distinct empty candidate may receive fresh current checks and independent exact-candidate review. If source repair is needed, return for ordinary revised planning before writing.
+Preserve the emulator-lane output and ownership boundary for direct successors BGOW-001.45, .90 and .94, and the AC #5 BLE capability or exact named blocker for indirect consumers .95 and .112. BGOW-001.151, .85 and .86 supply the prerequisite runtime inputs for this revalidation; BGOW-001.152 follows it to retain serial shared-root ownership. This handoff adds no .83 source scope. Use the `revalidation` label only if the existing Description/AC/DoD wording and declared source scope remain byte-identical to the historical accepted contract (ignoring checkbox state) and no task-local source repair is needed; then a distinct empty candidate may receive fresh current checks and independent exact-candidate review. If source repair is needed, return for ordinary revised planning before writing.
+
+Run this revalidation after BGOW-001.151 supplies the real normal-SPIFFE broker/bootstrap boundary, BGOW-001.85 supplies accepted provider/transport locks, and BGOW-001.86 supplies the real DNS/TLS and run-bootstrap producers. Verify a legitimate current run's independent bootstrap pin, exact root and DNS/host bindings, then execute every current automated AC, including the full one/two-AVD smoke, BLE capability probe and teardown. Use the reproducible bring-up route to create fresh valid inputs when a previous run has ended; do not reuse expired run evidence, retain forbidden teardown state, substitute a fixture authority or wait for BGOW-001.128 release acceptance. The only deferrable result is human AC #4 after all engineering checks and independent exact-candidate review pass.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt 2 retired for input-order replanning at A 8ddbd346c7d4c2eb4b199fa868da3376bdecf4bf. No candidate was created; no source/task change or live emulator acceptance was produced. SDK/JDK, KVM and focused checks do not close the missing current-run DNS/root/bootstrap smoke. Final worker report: /home/user/bgow-scratch/evidence/BGOW-001.83/2/bgow83-attempt-2-corrected/FINAL-RESULT.md; SHA-256 5d6708ddd4508342089824db550305b307076f5ffd9fddb8eed5dc6fe9b7478e. Preserve all referenced receipts. The next activation derives its monotonic attempt from Git history; this is no completion or demo assertion.
+
+Superseded dispatch notes, retained verbatim:
+
+`````text
 Historical attempt 1
 Historical worker branch (attempt 1): codex/bgow-001-83-attempt-1
 Historical verification commands (attempt 1): pinned KVM emulator smoke for one and two instances; qualification-class positive/negative controls; make verify; git diff --check
@@ -125,4 +133,5 @@ CRCP Phase A locator: /home/vscode/bgow-scratch/evidence/BGOW-001.83/2/bgow83-ph
 CRCP Phase A SHA-256: 65a751f2a4e2dc41a1f9cb9dd80d45f462e5a886eb05b302c8a848727c3abf1b
 Plan P2: bca2d05120927689d87fc7b7ffef179e612b1bb7; semantic PASS `/home/user/bgow-scratch/evidence/BGOW-001.83/2/bgow83-plan-review-p2/review-summary.md` SHA-256 `6cc91284904124aaa359417975bdfbfaf7c3e6507fa9c3eda2cab6847a5d63d4`
 Recovery note: earlier unsubmitted A checkpoints are preserved at `refs/recovery/bgow-001.83-attempt-2-invalid-checkpoint-20260929` and `refs/recovery/bgow-001.83-attempt-2-preflight-binding-20260929`; their no-doctor preflight failures are summarized in `/home/user/bgow-scratch/evidence/BGOW-001.83/2/manager-a-recovery/RECOVERY.md` and `/home/user/bgow-scratch/evidence/BGOW-001.83/2/bgow83-attempt-2/blocker-result.json`.
+`````
 <!-- SECTION:NOTES:END -->

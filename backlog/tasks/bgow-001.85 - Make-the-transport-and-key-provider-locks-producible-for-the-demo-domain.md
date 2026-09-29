@@ -4,14 +4,13 @@ title: Produce the synthetic transport and key-provider locks for the demo domai
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 06:36'
+updated_date: '2026-09-29 14:43'
 labels:
   - implementation
 milestone: m-0
 dependencies:
   - BGOW-001.81
   - BGOW-001.144
-  - BGOW-001.83
   - BGOW-001.05
   - BGOW-001.22
   - BGOW-001.62
@@ -44,7 +43,7 @@ Work package: WP-10
 Blocking decisions: none
 
 Outcome: the synthetic transport lock and the key-provider lock are written from real digest-pinned edge, DNS and provider artefacts instead of being frozen absent, the admission-order cycle between them is resolved by a documented owner order, and the oracles that asserted their absence assert their validity.
-Ownership: This task follows the emulator lane because both produce inside the shared scripts/platform root and the ledger orders every shared-root writer.
+Ownership: The current producer order is BGOW-001.151, BGOW-001.85, BGOW-001.86, then BGOW-001.83 revalidation and BGOW-001.152 full identity qualification. It keeps shared-root writers serial while producing the real transport inputs before the emulator live smoke.
 requirement_ids: SRV-014; SRV-030; SEC-001; OPS-001; SUP-001
 acceptance_ids: ACC-013; ACC-014; ACC-038; ACC-058
 contract_ids: CTR-021; CTR-036
@@ -71,4 +70,6 @@ journey_ids: J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Decide and document the lock admission order, produce both locks from the real digest-pinned artefacts using the CoreDNS field the contract producer added, and invert the absence oracles into validity oracles with a tamper negative. This task owns the locks; the running edge belongs to the demo-domain task.
+
+Consume BGOW-001.151's completed real provider runtime/pull receipts and post-bootstrap normal-SPIFFE typed broker operations to produce the actual transport root/edge material and accepted provider/transport locks in the declared owner order. Require the first broker SVID and destroyed bootstrap credential before transport operations; no fixture or not-yet-qualified provider result substitutes for these inputs. Hand exact root, image and lock bindings to BGOW-001.86, which owns the running DNS/edge and run-bootstrap orchestration. Shared scripts/platform work precedes BGOW-001.83 revalidation in this round.
 <!-- SECTION:PLAN:END -->

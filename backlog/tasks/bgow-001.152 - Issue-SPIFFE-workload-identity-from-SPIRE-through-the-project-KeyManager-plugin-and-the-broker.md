@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-11 06:36'
-updated_date: '2026-09-11 08:22'
+updated_date: '2026-09-29 14:44'
 labels:
   - feature
   - implementation
@@ -16,6 +16,7 @@ dependencies:
   - BGOW-001.151
   - BGOW-001.86
   - BGOW-001.130
+  - BGOW-001.83
 references:
   - docs/components/ops-iam.md
   - docs/components/ops-keys.md
@@ -54,7 +55,7 @@ journey_ids: J-22
 <!-- AC:BEGIN -->
 - [ ] #1 SPIRE server and agent are pinned by exact image digest and pulled into the offline closure with a pull receipt that binds the registry manifest, config and layer digests. This accepted evidence resolves the FULL SPIRE_IMAGE_PULL_RUN release-disposition row; a refusal, missing-pin, floating, placeholder or zero-digest receipt is not admissible.
 - [ ] #2 The SPIRE server CA signs only through the project Go KeyManager plugin, which calls the BGOW-001.151 broker workload-identity domain with the spire-upstream-ca key. The run-scoped bootstrap credential is destroyed after the first SVID, there is no disk- or memory-held CA key and no direct SPIRE CA PKCS#11 access, and the plugin is the reproducible extension-spire-keymanager artefact (release artifact extension-spire-keymanager-plugin) with its source, SBOM and provenance inputs.
-- [ ] #3 Registration entries exist for exactly the active FULL workload set, with no static leaf template. X.509 SVIDs are valid for at most 24 hours and rotate before expiry, and workload attestation uses no Docker socket. The broker and the edge switch to SVID mTLS in this task; every other Kotlin and Go workload switches in the task that packages it through that task's key-custody and SPIFFE mTLS criteria, and BGOW-001.87 verifies all running workloads together. This task provides the SPIFFE Helper file-SVID and atomic-reload mechanism for Nginx and third-party daemons and applies it to the edge.
+- [ ] #3 Registration entries exist for exactly the active FULL workload set, with no static leaf template. X.509 SVIDs are valid for at most 24 hours and rotate before expiry, and workload attestation uses no Docker socket. This task verifies and preserves the broker SVID mTLS path established by BGOW-001.151 and owns the edge SVID mTLS and SPIFFE Helper integration; every other Kotlin and Go workload switches in the task that packages it through that task's key-custody and SPIFFE mTLS criteria, and BGOW-001.87 verifies all running workloads together. This task provides the SPIFFE Helper file-SVID and atomic-reload mechanism for Nginx and third-party daemons and applies it to the edge.
 - [ ] #4 The edge routes every static authority/path mapping to its upstream over SPIFFE mTLS with exact upstream SPIFFE-ID authorization, trusts no forwarded identity and has no plaintext or file fallback. A missing, expired, cross-trust-domain or wrong upstream identity, a static credential and a reused bootstrap credential are each refused, each with its own test. All prior test names and oracles are retained, and the count of test names is not lower than at the base; a deleted or weakened test is a lost regression.
 - [ ] #5 If SPIRE workload attestation cannot work without a workload Docker socket, the task stops BLOCKED with evidence instead of weakening the attestation or socket boundary.
 - [ ] #6 A human executes inspecting the SVIDs issued to the running workloads with their at-most-24-hour validity and rotation, and observing the edge refuse a wrong-identity upstream hop, in the demo environment following the runbook; the reviewer confirms it, and one automated smoke drive performs the same steps and is part of the declared verification
@@ -71,5 +72,7 @@ journey_ids: J-22
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Pin and pull SPIRE, build the project Go KeyManager plugin on the BGOW-001.130 Go module registration and run the SPIRE server CA through it and the broker workload-identity domain. Register exactly the active FULL workloads, attest them without a workload socket, move the broker and the edge to SVID mTLS, leaving each other workload's switch to the task that packages it, and switch every edge upstream to exact SPIFFE-ID mTLS. Stop BLOCKED with evidence if socket-free attestation is impossible.
+Pin and pull SPIRE, build the project Go KeyManager plugin on the BGOW-001.130 Go module registration and run the SPIRE server CA through it and the broker workload-identity domain. Register exactly the active FULL workloads, attest them without a workload socket, verify and preserve the broker SVID mTLS path established by BGOW-001.151 and move the edge to SVID mTLS, leaving each other workload's switch to the task that packages it, and switch every edge upstream to exact SPIFFE-ID mTLS. Stop BLOCKED with evidence if socket-free attestation is impossible.
+
+Consume the real early SPIRE/KeyManager/first-broker-SVID producer delivered by BGOW-001.151; its early startup is not postponed until this task and its accepted receipts are not a substitute for this task's exact-candidate integration checks. After BGOW-001.86 and BGOW-001.83, retain every existing AC: complete active-workload registration, broker/edge SVID mTLS, edge/upstream authorization and SPIFFE Helper, all client/bundle rollover, cold-start/restore/rotation/outage/no-export and bootstrap negatives, teardown and the final human demo. The explicit BGOW-001.83 prerequisite preserves its original ordering before this task and every later shared-root writer.
 <!-- SECTION:PLAN:END -->
