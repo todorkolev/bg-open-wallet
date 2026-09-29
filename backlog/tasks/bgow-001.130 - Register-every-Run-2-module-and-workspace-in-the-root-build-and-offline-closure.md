@@ -3,11 +3,11 @@ id: BGOW-001.130
 title: >-
   Register every Run 2 module and workspace in the root build and offline
   closure
-status: In Progress
+status: Demo Pending
 assignee:
   - '@bgow130_revalidation_worker'
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-29 01:33'
+updated_date: '2026-09-29 04:03'
 labels:
   - implementation
   - revalidation
@@ -103,20 +103,20 @@ journey_ids: J-14; J-15; J-17; J-18; J-19; J-24
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The provider-registry, catalogue, provider-notification, payment-SCA, identity-matching and Kotlin/WebFlux operator-portal backend-for-frontend registrations and buildable descriptors accepted in BGOW-001.81 are preserved and verified in the root build, then extended only where this task's remaining configuration requires it. The existing :app-and project remains the wallet core library at apps/android-wallet with its existing domain regressions retained; :app-and-app is registered at apps/android-wallet/app and consumes :app-and without moving or duplicating its domain logic; :app-verifier-android is registered at apps/verifier/android alongside the existing verifier web application. Both Android child projects have their own build.gradle.kts and minimal src/main/AndroidManifest.xml within this candidate, so each registration compiles and reaches its empty test source set. A registered path without its descriptor, or a descriptor without its registration, fails the build
-- [ ] #2 The root npm workspace list and package-lock.json carry the operator-portal frontend, the mailbox-viewer and the iOS web-rendering packages, each with its own package.json written here, and every site that froze the previous workspace closure is extended in the same candidate - the lock verifier's exact npm closure, the node-check and workspace test scripts, the evidence inputs, the staging and entrypoint assumptions, and the two package tests that assert the singleton workspace set in the RP SDK and the self-care portal. A site left asserting the old set fails the gate, and that failure is demonstrated before the fix
-- [ ] #3 An unqualified gate task (for example run_gradle check and the npm workspace test script) provably reaches every newly registered module, including both halves of the operator portal - the Kotlin/WebFlux backend-for-frontend and its npm frontend: the candidate records the executed task list or dry-run output naming each module, not merely the presence of a hook
-- [ ] #4 Every dependency the new modules need is in the verified offline closure with an exact version and digest; a coordinate missing from the closure fails the build instead of reaching the network
-- [ ] #5 Every module this task registers has its buildable configuration inside this task's declared paths. The wallet core stays at its existing root; no additional core child project is introduced. Android child manifests contain only the minimal application declaration needed to build the empty modules, with no flow permissions, activities or domain implementation; the actual wallet and verifier shells remain BGOW-001.90 and BGOW-001.94. Adding the configuration regenerates the source-input digests of every qualified mobile root it touches. Any further required configuration path outside the declared scope blocks this task with the exact path named before a write; no registration is left unbuildable for a later task to repair
+- [x] #1 The provider-registry, catalogue, provider-notification, payment-SCA, identity-matching and Kotlin/WebFlux operator-portal backend-for-frontend registrations and buildable descriptors accepted in BGOW-001.81 are preserved and verified in the root build, then extended only where this task's remaining configuration requires it. The existing :app-and project remains the wallet core library at apps/android-wallet with its existing domain regressions retained; :app-and-app is registered at apps/android-wallet/app and consumes :app-and without moving or duplicating its domain logic; :app-verifier-android is registered at apps/verifier/android alongside the existing verifier web application. Both Android child projects have their own build.gradle.kts and minimal src/main/AndroidManifest.xml within this candidate, so each registration compiles and reaches its empty test source set. A registered path without its descriptor, or a descriptor without its registration, fails the build
+- [x] #2 The root npm workspace list and package-lock.json carry the operator-portal frontend, the mailbox-viewer and the iOS web-rendering packages, each with its own package.json written here, and every site that froze the previous workspace closure is extended in the same candidate - the lock verifier's exact npm closure, the node-check and workspace test scripts, the evidence inputs, the staging and entrypoint assumptions, and the two package tests that assert the singleton workspace set in the RP SDK and the self-care portal. A site left asserting the old set fails the gate, and that failure is demonstrated before the fix
+- [x] #3 An unqualified gate task (for example run_gradle check and the npm workspace test script) provably reaches every newly registered module, including both halves of the operator portal - the Kotlin/WebFlux backend-for-frontend and its npm frontend: the candidate records the executed task list or dry-run output naming each module, not merely the presence of a hook
+- [x] #4 Every dependency the new modules need is in the verified offline closure with an exact version and digest; a coordinate missing from the closure fails the build instead of reaching the network
+- [x] #5 Every module this task registers has its buildable configuration inside this task's declared paths. The wallet core stays at its existing root; no additional core child project is introduced. Android child manifests contain only the minimal application declaration needed to build the empty modules, with no flow permissions, activities or domain implementation; the actual wallet and verifier shells remain BGOW-001.90 and BGOW-001.94. Adding the configuration regenerates the source-input digests of every qualified mobile root it touches. Any further required configuration path outside the declared scope blocks this task with the exact path named before a write; no registration is left unbuildable for a later task to repair
 - [ ] #6 This task delivers no surface of its own; its result becomes human-visible as the provider-registry, catalogue, operator-portal and Android flows these registrations make buildable in the Tier A demo scenario task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
-- [ ] #7 The SPIRE KeyManager Go module is registered at infra/iam/spire-keymanager in the root go.work with its own go.mod and go.sum, and the bounded JDK 21 / Kotlin 2.3.10 Keycloak-extension build is registered in the root build, separate from the JDK 25 application toolchain line, for the OPS-KEYS provider at infra/iam/keycloak-ops-keys-provider and for the ABCA extension at services/pid-provider/abca-extension. The go-spiffe, java-spiffe and Keycloak 26.6.2 SPI dependency closures are in the verified offline closure with exact versions and digests, and a missing coordinate fails without reaching the network, which is demonstrated. These registrations are buildable empty modules; the plugin and extension implementations remain with BGOW-001.152, BGOW-001.84 and BGOW-001.154.
+- [x] #7 The SPIRE KeyManager Go module is registered at infra/iam/spire-keymanager in the root go.work with its own go.mod and go.sum, and the bounded JDK 21 / Kotlin 2.3.10 Keycloak-extension build is registered in the root build, separate from the JDK 25 application toolchain line, for the OPS-KEYS provider at infra/iam/keycloak-ops-keys-provider and for the ABCA extension at services/pid-provider/abca-extension. The go-spiffe, java-spiffe and Keycloak 26.6.2 SPI dependency closures are in the verified offline closure with exact versions and digests, and a missing coordinate fails without reaching the network, which is demonstrated. These registrations are buildable empty modules; the plugin and extension implementations remain with BGOW-001.152, BGOW-001.84 and BGOW-001.154.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -156,3 +156,22 @@ Phase A records the RP-03/.144 canonical-input rebind, current consumers and use
 Before creating/using the worker checkout or any heavy command, measure current shared-disk free bytes and compare expected worktree/build cost plus a 10 GiB reserve. Stop before heavy work if it does not fit. Run task-bound pre-work in the registered worktree inside devcontainer fa2385b377cb before generation/build.
 Previous exact-C6 review: 0 blocking, 2 nonblocking (the mocked JDK invocation description and a test comment count); neither changes an assertion/runtime claim. Current-P planning review e96b5e29791171347824453e5ba896f9ed8f2eea: PASS, 0 blocking, 1 nonblocking handoff note for .130 Final Summary.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 7
+Assigned base: 0499c035eb8f193ddc8032ac529d0a843a710883
+Candidate commit: 717c790cfb21824236fea65edf4c6585dcd3d4fc
+Reviewed candidate: 717c790cfb21824236fea65edf4c6585dcd3d4fc
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 717c790cfb21824236fea65edf4c6585dcd3d4fc
+Deferred human-demo ACs: #6
+
+C7 is a distinct empty direct child of A7 and is integrated. The exact-C make verify passed once; its complete log and gate receipt are bound to C7.
+Verification log: /home/vscode/bgow-scratch/evidence/BGOW-001.130/7/bgow130-revalidation-worker/make-verify-retry2.log SHA-256 bdcb5fefdad80454b72bfa0734cbb9c0ed5f67f44d0a36d3dbc4cd6b61002087.
+Independent review: /home/vscode/bgow-scratch/evidence/BGOW-001.130/7/bgow130-c7-review-gpt6sol/FULL-REVIEW.md SHA-256 c200d32a71b303f816df55ae59a4aa98343095adc596bb972613cb2444585865.
+Non-blocking findings (0 blocking): N1, scripts/build/test_android_toolchain.py:144, the test name says it executes JDK 21 although it mocks subprocess; N2, scripts/build/test_release_tooling.py:5354, the comment miscounts workspace links. Both repeat C6 and do not affect assertions or runtime. C5 AC#3 false workspace-reachability finding did not recur.
+Limit: cold refetch of the unchanged Ubuntu web archive remains UNPROVEN; the exact-C gate verified cached content-addressed bytes.
+<!-- SECTION:FINAL_SUMMARY:END -->
