@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@bgow165_native_impl'
 created_date: '2026-09-29 09:41'
-updated_date: '2026-09-29 10:47'
+updated_date: '2026-09-29 11:21'
 labels:
   - controlled-change
   - automation
@@ -65,13 +65,14 @@ Keep the existing task-bound pre-work receipt as the single readiness control. I
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Prior candidate C1: e97891192c3e706744f18ec77e2653fa9591f251, rejected by independent review. Review summary: /home/user/bgow-scratch/evidence/BGOW-001.165/1/bgow165-exact-c-review/review-summary.md (SHA-256 b64775a3092221fd108f4b7759b889df23d72ab66e1c13a9b42275c8d38d2877). Blocking F1: sparse checkout can omit docs-consumed source while gitlink and HEAD remain valid; review evidence: /home/user/bgow-scratch/evidence/BGOW-001.165/1/bgow165-exact-c-review/sparse-checkout-escape.json. Non-blocking F2: Phase B must state why preflight cannot provision unavailable inputs.
-Attempt: 2
+Attempt 1 candidate C1 e97891192c3e706744f18ec77e2653fa9591f251 was REWORK for sparse-checkout source readability; C2 closed that finding. Review evidence: /home/user/bgow-scratch/evidence/BGOW-001.165/1/bgow165-exact-c-review/review-summary.md.
+Attempt 2 candidate C2 5e23b4c000f76c44ac5a0754440a78b1d58b2317 was REWORK for malformed local CLI version output. Review summary: /home/user/bgow-scratch/evidence/BGOW-001.165/2/bgow165-exact-c2-review/review-summary.md (SHA-256 49868cd3ff86163b84d88aa95cef7432544c88245268813fc81d499280131e95). Blocking: exit-0 CLI stdout byte FF raises UnicodeDecodeError before JSON blocker; doctor and caller sentinel remain absent. C1 findings are closed.
+Attempt: 3
 Worker identity: /root/bgow165_native_impl (native Codex gpt-6-sol max)
-Worker branch: codex/bgow-001.165-attempt-2
+Worker branch: codex/bgow-001.165-attempt-3
 Verification commands: focused preflight tests; make verify-automation; git diff --check
 CRCP Phase A: TRIGGERED
-CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.165/2/bgow165-rework-research/CRCP-PHASE-A.md
-CRCP Phase A SHA-256: 68adccb5a1ae389adb6bbe9d1d477a88a0c9a7f1613c63e0d3faa8a30d0b8622
-Rework scope: before doctor, require both exact docs-consumed files to be present and readable as UTF-8 after gitlink/pin checks. Preserve local CLI and generic phase behavior. Phase B must include the non-provisioning rationale.
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.165/3/bgow165-rework-research/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: 793a13cc308d9f176a6dc4ea097d27f5c4f0f684c2d1460a4f1972aac8f262e5
+Rework scope: catch UnicodeDecodeError at the local Backlog --version check and return existing LOCAL_BACKLOG_CLI_MISSING_OR_WRONG_VERSION blocker; add a same-fixture valid control and causal invalid-UTF8 negative proving JSON refusal before doctor/sentinel. Preserve all C2 controls and Phase B no-provisioning rationale.
 <!-- SECTION:NOTES:END -->
