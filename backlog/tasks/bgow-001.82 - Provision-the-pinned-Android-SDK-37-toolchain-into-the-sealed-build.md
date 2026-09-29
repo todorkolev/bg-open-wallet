@@ -3,11 +3,11 @@ id: BGOW-001.82
 title: >-
   Provision the pinned Android SDK 37, emulator and FULL dependency closure into
   the build
-status: In Progress
+status: Demo Pending
 assignee:
   - bgow82_plan_review
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-28 22:47'
+updated_date: '2026-09-29 01:00'
 labels:
   - implementation
   - revalidation
@@ -78,23 +78,23 @@ journey_ids: J-01; J-10
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The toolchains lock, its closed schema, the lock verifier, the licence verifier and the evidence generator grow together to carry the Android SDK platform 37, build-tools, platform-tools, command-line tools, emulator and system-images;android-37.0;google_apis;x86_64 rows by exact version and digest; every site that froze the six-tool closure is extended in the same candidate and none is left contradicting another. The same candidate adds the ANDROID toolchain row at version 2.4.0 and a Temurin JDK 21 distribution row by exact digest for the Android qualification binding (Kotlin 2.4.0, AGP 9.2.1, Gradle 9.5.0, Temurin JDK 21 and JVM target 17), plus exact platform-tools adb and build-tools apksigner binary digests. The Kotlin/JDK/AGP reconciliation keeps JDK 21 for Android and the existing JDK 25 row for server builds rather than collapsing them.
-- [ ] #2 gradle/verification-metadata.xml, gradle/libs.versions.toml and the provisioning manifest carry every AGP 9.2.1, Kotlin 2.4.0, AndroidX, Compose and multipaz-longfellow 0.100.0 coordinate the FULL modules need, mirrored into the offline dependency volume; a coordinate missing from the closure fails the build instead of reaching the network, and that failure is demonstrated
-- [ ] #3 Before the multipaz-longfellow, Longfellow, circuits-v7 and libzk coordinates enter the verified closure, the supply-chain half of the scoped DEC-030 adoption exception is closed for them as required by the accepted scoped DEC-030 exception and the canonical adoption map in docs/upstream/README.md: the immutable upstream commit, the exact native payload and circuit artefact digests, the transitive licence and SBOM closure and the compatibility evidence are recorded as an accepted adoption record. A coordinate whose commit, payload digest, licence row or SBOM row is missing or unresolved fails the build rather than being admitted as a pin, and that refusal is demonstrated; the security and maintenance review and the negative-suite admission are closed by the Tier B contract producer before the first dependent product build
-- [ ] #4 A gate target passes /dev/kvm through to the workload, boots the pinned system image headless to a ready state with adb reachable, and refuses with a typed reason instead of falling back to software emulation when KVM is absent; the KVM device is wired only into that target and does not widen the read-only, capability-dropped posture of the ordinary verify target
-- [ ] #5 A throwaway Android library module and a throwaway Compose application module compile hermetically inside the gate and a probe APK installs and launches on the emulator over adb; both probes are removed or kept only as build-foundation probes and never become product code
-- [ ] #6 Image reproducibility is unchanged (two builds produce the same descriptor), the image-licence check and the evidence generator record the new toolchain rows, and the Kotlin/JDK/AGP matrix is reconciled into one tested combination rather than two competing compiler pins
+- [x] #1 The toolchains lock, its closed schema, the lock verifier, the licence verifier and the evidence generator grow together to carry the Android SDK platform 37, build-tools, platform-tools, command-line tools, emulator and system-images;android-37.0;google_apis;x86_64 rows by exact version and digest; every site that froze the six-tool closure is extended in the same candidate and none is left contradicting another. The same candidate adds the ANDROID toolchain row at version 2.4.0 and a Temurin JDK 21 distribution row by exact digest for the Android qualification binding (Kotlin 2.4.0, AGP 9.2.1, Gradle 9.5.0, Temurin JDK 21 and JVM target 17), plus exact platform-tools adb and build-tools apksigner binary digests. The Kotlin/JDK/AGP reconciliation keeps JDK 21 for Android and the existing JDK 25 row for server builds rather than collapsing them.
+- [x] #2 gradle/verification-metadata.xml, gradle/libs.versions.toml and the provisioning manifest carry every AGP 9.2.1, Kotlin 2.4.0, AndroidX, Compose and multipaz-longfellow 0.100.0 coordinate the FULL modules need, mirrored into the offline dependency volume; a coordinate missing from the closure fails the build instead of reaching the network, and that failure is demonstrated
+- [x] #3 Before the multipaz-longfellow, Longfellow, circuits-v7 and libzk coordinates enter the verified closure, the supply-chain half of the scoped DEC-030 adoption exception is closed for them as required by the accepted scoped DEC-030 exception and the canonical adoption map in docs/upstream/README.md: the immutable upstream commit, the exact native payload and circuit artefact digests, the transitive licence and SBOM closure and the compatibility evidence are recorded as an accepted adoption record. A coordinate whose commit, payload digest, licence row or SBOM row is missing or unresolved fails the build rather than being admitted as a pin, and that refusal is demonstrated; the security and maintenance review and the negative-suite admission are closed by the Tier B contract producer before the first dependent product build
+- [x] #4 A gate target passes /dev/kvm through to the workload, boots the pinned system image headless to a ready state with adb reachable, and refuses with a typed reason instead of falling back to software emulation when KVM is absent; the KVM device is wired only into that target and does not widen the read-only, capability-dropped posture of the ordinary verify target
+- [x] #5 A throwaway Android library module and a throwaway Compose application module compile hermetically inside the gate and a probe APK installs and launches on the emulator over adb; both probes are removed or kept only as build-foundation probes and never become product code
+- [x] #6 Image reproducibility is unchanged (two builds produce the same descriptor), the image-licence check and the evidence generator record the new toolchain rows, and the Kotlin/JDK/AGP matrix is reconciled into one tested combination rather than two competing compiler pins
 - [ ] #7 This task delivers no surface of its own; its result becomes human-visible as the Android wallet activation flow that this toolchain builds and runs in the Android wallet application shell task, where a human executes it in the demo environment following the runbook and the reviewer confirms it. One automated smoke drive over this task's own outputs is part of the declared verification
-- [ ] #8 Re-derive the two existing BouncyCastle and SVC-PID descriptive source-line anchors in gradle/libs.versions.toml against the current referenced canonical rows, closing .143 F1. These are comment-only traceability bindings; preserve the corresponding dependency values except for the separately required FULL coordinate updates, and verify the normal dependency-cache and build closure after the whole-file digest changes. No comment is treated as an executable policy oracle.
-- [ ] #9 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
-- [ ] #10 If this candidate changes any foundation generator input or generated output, packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json is regenerated and the REPRODUCIBILITY_SHA256 pin in packages/testkit/onboarding/oracle/result/run-result.mjs is set to its raw SHA-256 with no other byte of run-result.mjs changed; otherwise both stay byte-identical. The sealed-lane generated-output drift check passes on the exact candidate.
+- [x] #8 Re-derive the two existing BouncyCastle and SVC-PID descriptive source-line anchors in gradle/libs.versions.toml against the current referenced canonical rows, closing .143 F1. These are comment-only traceability bindings; preserve the corresponding dependency values except for the separately required FULL coordinate updates, and verify the normal dependency-cache and build closure after the whole-file digest changes. No comment is treated as an executable policy oracle.
+- [x] #9 The accepted BGOW-001.144 selected-FULL control plan, schema, predicate specifications, evaluator anchors, vectors and execution/result contract remain byte-identical in this candidate. Any in-scope generator or package change that would alter those bytes fails and is returned for plan re-allocation before implementation; this task neither regenerates the plan nor invalidates already accepted owner evidence.
+- [x] #10 If this candidate changes any foundation generator input or generated output, packages/testkit/onboarding/manifests/foundation-reproducibility-v1.json is regenerated and the REPRODUCIBILITY_SHA256 pin in packages/testkit/onboarding/oracle/result/run-result.mjs is set to its raw SHA-256 with no other byte of run-result.mjs changed; otherwise both stay byte-identical. The sealed-lane generated-output drift check passes on the exact candidate.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Declared verification commands pass
-- [ ] #2 Independent review passes for the exact candidate commit
-- [ ] #3 Accepted commit is integrated and recorded
+- [x] #1 Declared verification commands pass
+- [x] #2 Independent review passes for the exact candidate commit
+- [x] #3 Accepted commit is integrated and recorded
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -362,3 +362,18 @@ Execution limits: no bulk archive re-download; seven exact pins were independent
 ```````
 ``````````
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Attempt: 7
+Assigned base: 96311a1859c5a029e79ebd6ead0313216513a567
+Candidate commit: 334dd656bd6520ad44da3d988e76bf1adcc75d81
+Reviewed candidate: 334dd656bd6520ad44da3d988e76bf1adcc75d81
+Review verdict: PASS
+Verification result: PASS
+Integration commit: 334dd656bd6520ad44da3d988e76bf1adcc75d81
+Deferred human-demo ACs: #7
+
+Accepted after the exact-candidate independent review. `make verify` exited 0; log: `/home/user/bgow-scratch/evidence/BGOW-001.82/7/manager/make-verify-c7.log` (SHA-256 `2f295faab33537a362965afb289353dced9ac64e5229bfdb7c4f6c1f1568b47a`). The restored-root `make verify-android-toolchain` exited 0; log: `/home/user/bgow-scratch/evidence/BGOW-001.82/7/bgow82_plan_review/recovery/make-verify-android-toolchain-c7-recovered.log` (SHA-256 `d432185d9c391ccd6f0c98da4eaf4d76232137d4c4e4c54cedd5cff53630f101`). Review: `/home/user/bgow-scratch/evidence/BGOW-001.82/7/bgow82_c7_review_recovered/REVIEW.md` (SHA-256 `d83bda63e079487cc9ee3e7ae5c1d49436ed3f3bca788f78f59c13419390e6e1`). Toolchain and disk receipts: `/home/user/bgow-scratch/evidence/BGOW-001.82/7/bgow82_plan_review/recovery/RESULT.json`. AC #7 remains for the final human demo.
+<!-- SECTION:FINAL_SUMMARY:END -->
