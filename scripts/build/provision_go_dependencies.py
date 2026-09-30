@@ -7,8 +7,9 @@ checked here against repository-owned bytes before Go reads it: `go.work` names
 the modules, each module's `go.sum` and the workspace `go.work.sum` name every
 admitted `module version` pair and its exact `h1:` digest, and this verifier
 requires the store to contain exactly the objects those checksums admit, each
-one matching its recorded digest. A coordinate the checksums do not name is a
-refusal, not a fetch: the sealed workload has no network at all.
+one matching its recorded digest, except that the digest-less proxy ``.info``
+of an admitted coordinate may be absent. A coordinate the checksums do not name
+is a refusal, not a fetch: the sealed workload has no network at all.
 """
 
 from __future__ import annotations
@@ -105,7 +106,9 @@ def expected_objects(rows: dict[tuple[str, str, str], str]) -> dict[str, tuple[s
 
     ``.info`` carries no recorded digest of its own; it is admitted only for a
     coordinate whose ``go.mod`` digest is recorded, so it can never introduce a
-    module the checksums do not already name.
+    module the checksums do not already name. It is optional (``None``): Go
+    reads it only for a version the build list selects, and the sealed run
+    fails closed on availability if a selected version lacks it.
     """
 
     objects: dict[str, tuple[str, str, str] | None] = {}
@@ -128,11 +131,14 @@ def verify(workspace: Path, repository: Path) -> None:
     unexpected = sorted(present - set(objects))
     if unexpected:
         fail(f"the Go module store carries unadmitted objects: {unexpected[:5]}")
-    missing = sorted(set(objects) - present)
+    optional = {relative for relative, row in objects.items() if row is None}
+    missing = sorted(set(objects) - optional - present)
     if missing:
         fail(f"the Go module store is missing admitted objects: {missing[:5]}")
     for relative, row in sorted(objects.items()):
         path = repository / relative
+        if row is None and not path.is_symlink() and not path.exists():
+            continue
         if path.is_symlink() or not path.is_file():
             fail(f"the Go module store object is not a regular file: {relative}")
         if row is None:

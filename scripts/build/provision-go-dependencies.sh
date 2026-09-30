@@ -101,17 +101,21 @@ docker run \
   --entrypoint /bin/sh \
   "$go_image" \
   -eu -c '
-    # Fetch exactly the module archives the committed go.sum files already
-    # record, then resolve the workspace so the graph go.mod files go.work.sum
-    # records are fetched too. Downloading "all" would pull archives no
-    # repository-owned checksum admits, and the store verification refuses
-    # those rather than silently widening the closure.
+    # Fetch exactly the module archives the committed go.sum files and the
+    # root go.work.sum already record, then resolve the workspace so the graph
+    # go.mod files go.work.sum records are fetched too. Downloading "all" would
+    # pull archives no repository-owned checksum admits, and the store
+    # verification refuses those rather than silently widening the closure.
     for module in $(sed -nE "s#^[[:space:]]*\./([^[:space:]]+)[[:space:]]*\$#\1#p" go.work); do
       [ -f "$module/go.sum" ] || continue
       coordinates="$(awk "NF == 3 && \$2 !~ /\/go\.mod\$/ { print \$1 \"@\" \$2 }" "$module/go.sum")"
       [ -n "$coordinates" ] || continue
       (cd "$module" && GOWORK=off go mod download $coordinates)
     done
+    if [ -f go.work.sum ]; then
+      workspace_coordinates="$(awk "NF == 3 && \$2 !~ /\/go\.mod\$/ { print \$1 \"@\" \$2 }" go.work.sum)"
+      [ -z "$workspace_coordinates" ] || go mod download $workspace_coordinates
+    fi
     go list -m all >/dev/null
   '
 
