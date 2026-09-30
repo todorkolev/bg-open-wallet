@@ -3,11 +3,11 @@ id: BGOW-001.151
 title: >-
   Run the typed OPS-KEYS broker over domain-isolated SoftHSM2 tokens and the
   OpenBao seal boundary
-status: To Do
+status: In Progress
 assignee:
   - '@bgow151_continue'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-30 04:39'
+updated_date: '2026-09-30 05:06'
 labels:
   - feature
   - implementation
@@ -173,5 +173,14 @@ Superseded candidate: none; no C, exact-candidate aggregate gate or independent 
 Superseded source worktree: /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-4
 Superseded evidence root: /home/user/bgow-scratch/evidence/BGOW-001.151/4/
 Plan correction R2: /home/user/bgow-scratch/evidence/BGOW-001.151/4/temporal-input-route/PROPOSAL-R2.md
-Next attempt: 5, only after new clean P validation, independent exact-P PASS, dispatch preflight and fresh TRIGGERED CRCP Phase A.
+Superseded P2 activation condition (fulfilled): Next attempt: 5, only after new clean P validation, independent exact-P PASS, dispatch preflight and fresh TRIGGERED CRCP Phase A.
+
+Attempt: 5
+Worker identity: /root/bgow151_continue (native Codex worker; same source author)
+Worker branch: codex/bgow-001-151-attempt-5
+Expected worker worktree: /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-5 (container: /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-5)
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.151 --base A5 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/5/bgow151_continue; infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.151 --base A5 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/5/bgow151_continue; automation/bin/swarm verify-candidate BGOW-001.151 --base A5 --candidate C5
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/5/bgow151_exact_p_review/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: b622d59b232c1d640dda15801c417ba59dcfe11c0d49b6bb5b43b7af7b02b9cc
 <!-- SECTION:NOTES:END -->
