@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.166
 title: Provision the full pinned Go module closure for the sealed build
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@bgow-166-implementation-sonnet55-a1'
 created_date: '2026-09-30 15:31'
-updated_date: '2026-09-30 16:08'
+updated_date: '2026-09-30 16:30'
 labels:
   - implementation
   - build
@@ -70,3 +71,17 @@ Planned verification commands, recorded verbatim in Notes at activation: focused
 
 Resource forecast on the shared /dev/md3 (10 GiB reserve plus the committed growth of other active operations): worker worktree about 206 MB, new cache volume about 106 MB, control Go volume about 48 MB removed afterwards, evidence at most 64 MiB, run log about 2.4 MB, RAM staging about 230 MB in tmpfs, plus a BuildKit contingency measured by the sampler. A full make verify is not part of this task; its historical exact-C peak is 4.73 GB and it is only added if the plan review requires it.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker identity: bgow-166-implementation-sonnet55-a1 (Agent Workers Claude Sonnet 5.5 xhigh; host-authenticated local profile)
+Worker branch: codex/bgow-001-166-attempt-1
+Expected worker worktree: /home/user/work/bg-open-wallet/.worktrees/bgow-001.166-attempt-1 (container: /workspaces/bg-open-wallet/.worktrees/bgow-001.166-attempt-1)
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.166 --base A1 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.166/1/bgow-166-implementation-sonnet55-a1; focused unittest module scripts/build/test_go_dependency_provisioning.py; bash -n on every scripts/build shell script; controls R-C1 to R-C4; python3 -B -m unittest discover -s scripts/build -p test_*.py; ./scripts/build/run-target.sh verify; git diff --check; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.166 --base A1 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.166/1/bgow-166-implementation-sonnet55-a1; automation/bin/swarm verify-candidate BGOW-001.166 --base A1 --candidate C1
+Reviewed Plan verification list (verbatim, expanded above only by the pre-work step and the --phase/--task/--base/--evidence/--candidate flags): focused unittest module scripts/build/test_go_dependency_provisioning.py; bash -n on every scripts/build shell script; controls R-C1 to R-C4; python3 -B -m unittest discover -s scripts/build -p test_*.py; ./scripts/build/run-target.sh verify; git diff --check; automation/bin/swarm preflight pre-candidate; automation/bin/swarm verify-candidate
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.166/1/dispatch-preparation/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: 7a6a6524315805953264f9193e68ec47b127672f70b5f5c32641b9e3490e927b
+<!-- SECTION:NOTES:END -->
