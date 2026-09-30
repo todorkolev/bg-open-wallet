@@ -5,9 +5,9 @@ title: >-
   OpenBao seal boundary
 status: In Progress
 assignee:
-  - '@bgow151_continue'
+  - '@bgow-151-implementation-opus55-a6'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-30 05:06'
+updated_date: '2026-09-30 08:22'
 labels:
   - feature
   - implementation
@@ -175,12 +175,28 @@ Superseded evidence root: /home/user/bgow-scratch/evidence/BGOW-001.151/4/
 Plan correction R2: /home/user/bgow-scratch/evidence/BGOW-001.151/4/temporal-input-route/PROPOSAL-R2.md
 Superseded P2 activation condition (fulfilled): Next attempt: 5, only after new clean P validation, independent exact-P PASS, dispatch preflight and fresh TRIGGERED CRCP Phase A.
 
-Attempt: 5
-Worker identity: /root/bgow151_continue (native Codex worker; same source author)
-Worker branch: codex/bgow-001-151-attempt-5
-Expected worker worktree: /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-5 (container: /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-5)
-Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.151 --base A5 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/5/bgow151_continue; infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.151 --base A5 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/5/bgow151_continue; automation/bin/swarm verify-candidate BGOW-001.151 --base A5 --candidate C5
+Superseded attempt: 5 (actor handoff after preserved WIP; no C5)
+Superseded worker identity: /root/bgow151_continue (native Codex worker; same source author)
+Superseded worker branch: codex/bgow-001-151-attempt-5
+Superseded worker worktree: /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-5 (container: /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-5)
+Superseded verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.151 --base A5 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/5/bgow151_continue; infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.151 --base A5 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/5/bgow151_continue; automation/bin/swarm verify-candidate BGOW-001.151 --base A5 --candidate C5
+Superseded CRCP Phase A: TRIGGERED
+Superseded CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/5/bgow151_exact_p_review/CRCP-PHASE-A.md
+Superseded CRCP Phase A SHA-256: b622d59b232c1d640dda15801c417ba59dcfe11c0d49b6bb5b43b7af7b02b9cc
+Superseded base: 1eb6d3bc98028be71b18ffac28284f04aa6fa590
+Superseded candidate: none; no C5, Phase B, full exact-candidate gate or independent C review.
+Superseded A5 handoff: /home/user/bgow-scratch/evidence/BGOW-001.151/5/bgow151_continue/A5-RECOVERY-HANDOFF.json
+Superseded A5 handoff SHA-256: d259a5f3f126a35af8c9ca4962e6214513eb819f616ba7567ff347cdd3a32457
+Superseded A5 WIP manifest: /home/user/bgow-scratch/evidence/BGOW-001.151/5/bgow151_continue/A5-WIP-MANIFEST.tsv
+Superseded A5 WIP manifest SHA-256: 7665e8b23cd5d494e478df4271c151205ed630b7ebe0e903e12427a5fe7cd51f
+Superseded A5 WIP: 56 dirty source files preserved in the attempt-5 worktree; focused evidence retained, no PASS transfer.
+
+Attempt: 6
+Worker identity: bgow-151-implementation-opus55-a6 (Agent Workers Claude Opus 5.5 xhigh; host-authenticated local profile)
+Worker branch: codex/bgow-001-151-attempt-6
+Expected worker worktree: /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-6 (container: /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-6)
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.151 --base A6 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/6/bgow-151-implementation-opus55-a6; infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.151 --base A6 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/6/bgow-151-implementation-opus55-a6; automation/bin/swarm verify-candidate BGOW-001.151 --base A6 --candidate C6
 CRCP Phase A: TRIGGERED
-CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/5/bgow151_exact_p_review/CRCP-PHASE-A.md
-CRCP Phase A SHA-256: b622d59b232c1d640dda15801c417ba59dcfe11c0d49b6bb5b43b7af7b02b9cc
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/6/bgow151_exact_p_review/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: 5321806d77968ede8b88194e7d51b526be69c26e98dbf0172a3c766e5c6d8a6a
 <!-- SECTION:NOTES:END -->
