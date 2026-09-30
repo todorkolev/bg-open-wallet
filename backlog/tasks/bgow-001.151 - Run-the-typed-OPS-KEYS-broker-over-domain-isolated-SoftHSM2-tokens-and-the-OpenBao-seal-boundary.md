@@ -3,11 +3,11 @@ id: BGOW-001.151
 title: >-
   Run the typed OPS-KEYS broker over domain-isolated SoftHSM2 tokens and the
   OpenBao seal boundary
-status: In Progress
+status: To Do
 assignee:
   - '@bgow-151-implementation-opus55-a6'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-30 08:22'
+updated_date: '2026-09-30 15:31'
 labels:
   - feature
   - implementation
@@ -19,6 +19,7 @@ dependencies:
   - BGOW-001.22
   - BGOW-001.63
   - BGOW-001.70
+  - BGOW-001.166
 references:
   - docs/components/ops-keys.md
   - docs/architecture/implementation-technology-stack.md
@@ -191,12 +192,18 @@ Superseded A5 WIP manifest: /home/user/bgow-scratch/evidence/BGOW-001.151/5/bgow
 Superseded A5 WIP manifest SHA-256: 7665e8b23cd5d494e478df4271c151205ed630b7ebe0e903e12427a5fe7cd51f
 Superseded A5 WIP: 56 dirty source files preserved in the attempt-5 worktree; focused evidence retained, no PASS transfer.
 
-Attempt: 6
-Worker identity: bgow-151-implementation-opus55-a6 (Agent Workers Claude Opus 5.5 xhigh; host-authenticated local profile)
-Worker branch: codex/bgow-001-151-attempt-6
-Expected worker worktree: /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-6 (container: /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-6)
-Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.151 --base A6 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/6/bgow-151-implementation-opus55-a6; infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.151 --base A6 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/6/bgow-151-implementation-opus55-a6; automation/bin/swarm verify-candidate BGOW-001.151 --base A6 --candidate C6
-CRCP Phase A: TRIGGERED
-CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/6/bgow151_exact_p_review/CRCP-PHASE-A.md
-CRCP Phase A SHA-256: 5321806d77968ede8b88194e7d51b526be69c26e98dbf0172a3c766e5c6d8a6a
+Superseded attempt: 6 (Go module-store scope stop before any acceptance; candidate C8 and all evidence retained)
+Superseded worker identity: bgow-151-implementation-opus55-a6 (Agent Workers Claude Opus 5.5 xhigh; host-authenticated local profile)
+Superseded worker branch: codex/bgow-001-151-attempt-6
+Superseded source worktree: /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-6 (container: /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-6)
+Superseded verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.151 --base A6 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/6/bgow-151-implementation-opus55-a6; infra/key-management/smoke.sh; make verify; git diff --check; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.151 --base A6 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/6/bgow-151-implementation-opus55-a6; automation/bin/swarm verify-candidate BGOW-001.151 --base A6 --candidate C6
+Superseded CRCP Phase A: TRIGGERED
+Superseded CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/6/bgow151_exact_p_review/CRCP-PHASE-A.md
+Superseded CRCP Phase A SHA-256: 5321806d77968ede8b88194e7d51b526be69c26e98dbf0172a3c766e5c6d8a6a
+Superseded base: 7450616a124d3a433c7c5d94031e964bceb1c1bb
+Superseded candidate: 1ee871e04054f737990b2c0a78319a5454b2e850 (C8, sole commit on A6, tree 922d0a5f7635c2a7c4802661335a38ca5b83e0b4, branch codex/bgow-001-151-attempt-6). Unintegrated: exact-C unit 38/38, five images, smoke and source-security receipts exist; Go module-store provision, make verify, verify-candidate and the independent exact-C review are not passed or not run. No PASS transfers to any later candidate.
+Superseded evidence root: /home/user/bgow-scratch/evidence/BGOW-001.151/6/
+Go closure scope stop: the Go store repair needs scripts/build/provision-go-dependencies.sh and scripts/build/provision_go_dependencies.py, outside this task's declared scope (receipt /home/user/bgow-scratch/evidence/BGOW-001.151/6/bgow-151-implementation-opus55-a6/container-mirror-16/exact-c8-gate/RECEIPT-go-closure.json, SHA-256 68acf8e6ed7b08b9bbbdaaad5df6105233ea95e3ae21bca5809248a910fd0aec). Repair task: BGOW-001.166. Route analysis: /home/user/bgow-scratch/evidence/BGOW-001.151/6/go-store-recovery-plan/GO-RECOVERY-ROUTE.md (SHA-256 36209fab99f54c58046845e87f14c62e5f372f8250cb04315bfec97ddce02084).
+Carry into attempt 7: go.work.sum equals go.work.sum.proposed (SHA-256 c1ae3806d5d323f7fe5eba0a0f76a1d8e52e79cb06fab08b44c73eafd8dda4ae; 29 rows, the 12 base rows kept, 17 go.mod rows added, none removed); the frozen C8 diff is re-applied as one new commit on the new checkpoint; every candidate-bound gate reruns on that exact commit.
+Next attempt: 7, only after BGOW-001.166 is Done, new clean P validation, independent exact-P PASS, dispatch preflight and fresh TRIGGERED CRCP Phase A.
 <!-- SECTION:NOTES:END -->
