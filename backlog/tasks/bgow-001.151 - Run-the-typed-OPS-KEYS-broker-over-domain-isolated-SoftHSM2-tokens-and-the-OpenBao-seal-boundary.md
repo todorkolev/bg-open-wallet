@@ -3,11 +3,11 @@ id: BGOW-001.151
 title: >-
   Run the typed OPS-KEYS broker over domain-isolated SoftHSM2 tokens and the
   OpenBao seal boundary
-status: To Do
+status: In Progress
 assignee:
-  - '@bgow-151-implementation-opus55-a6'
+  - '@bgow-151-implementation-sonnet55-a7'
 created_date: '2026-09-11 06:35'
-updated_date: '2026-09-30 19:14'
+updated_date: '2026-09-30 19:48'
 labels:
   - feature
   - implementation
@@ -207,5 +207,21 @@ Superseded candidate: 1ee871e04054f737990b2c0a78319a5454b2e850 (C8, sole commit 
 Superseded evidence root: /home/user/bgow-scratch/evidence/BGOW-001.151/6/
 Go closure scope stop: the Go store repair needs scripts/build/provision-go-dependencies.sh and scripts/build/provision_go_dependencies.py, outside this task's declared scope (receipt /home/user/bgow-scratch/evidence/BGOW-001.151/6/bgow-151-implementation-opus55-a6/container-mirror-16/exact-c8-gate/RECEIPT-go-closure.json, SHA-256 68acf8e6ed7b08b9bbbdaaad5df6105233ea95e3ae21bca5809248a910fd0aec). Repair task: BGOW-001.166. Route analysis: /home/user/bgow-scratch/evidence/BGOW-001.151/6/go-store-recovery-plan/GO-RECOVERY-ROUTE.md (SHA-256 36209fab99f54c58046845e87f14c62e5f372f8250cb04315bfec97ddce02084).
 Carry into attempt 7: go.work.sum equals go.work.sum.proposed (SHA-256 c1ae3806d5d323f7fe5eba0a0f76a1d8e52e79cb06fab08b44c73eafd8dda4ae; 29 rows, the 12 base rows kept, 17 go.mod rows added, none removed); the frozen C8 diff is re-applied as one new commit on the new checkpoint; every candidate-bound gate reruns on that exact commit.
-Next attempt: 7, only after BGOW-001.166 is Done, new clean P validation, independent exact-P PASS, dispatch preflight and fresh TRIGGERED CRCP Phase A.
+Superseded P activation condition (fulfilled): Next attempt: 7, only after BGOW-001.166 is Done, new clean P validation, independent exact-P PASS, dispatch preflight and fresh TRIGGERED CRCP Phase A.
+
+Attempt: 7
+Worker identity: bgow-151-implementation-sonnet55-a7 (Agent Workers Claude Sonnet 5.5 xhigh; host-authenticated local profile)
+Worker branch: codex/bgow-001-151-attempt-7
+Expected worker worktree: /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-7 (container: /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-7)
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.151 --base A7 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/7/bgow-151-implementation-sonnet55-a7; python3 -B /home/vscode/bgow-scratch/evidence/BGOW-001.151/7/dispatch-p-11a4984f/CHECK-C9-PORT.py --base A7 --candidate C9 --declared-wiring WIRING-PATHS; infra/key-management/smoke.sh EVIDENCE C9; make provision-go-dependencies (expect state=provisioned for bgow-b10-go-2e700261af026e1b0832b05a, then state=existing); make verify; git diff --check; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.151 --base A7 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.151/7/bgow-151-implementation-sonnet55-a7; automation/bin/swarm verify-candidate BGOW-001.151 --base A7 --candidate C9
+Execution environment: pinned CLI prefix /home/vscode/bgow-scratch/toolchains/bgow-166-agent-clis/bin first on PATH, VIRTUAL_ENV=/workspaces/bg-open-wallet/.venv, empty DOCKER_CONFIG for pulls and builds (credential helper exits 255); every container command via docker exec -u vscode --workdir <worktree> fa2385b377cb.
+Candidate construction: C9 is one non-merge commit directly on A7: (a) the mechanical C8 port (A6..C8 tree delta, 67 paths, C8 1ee871e04054f737990b2c0a78319a5454b2e850), (b) go.work.sum byte-identical to go.work.sum.proposed, (c) the A6 parent-binding literals in infra/key-management/smoke.sh, prepare_registry_manifest.py, registry_smoke.py and emit_registry.py replaced by the real A7 SHA and the word A7 (8 lines, nothing else), (d) the authored FULL-selected catalogue wiring required by the Plan. The wiring paths are declared (WIRING-PATHS, recorded in Phase B), stay inside the declared scope, never touch go.work.sum, infra/iam/spire-keymanager/go.mod|go.sum or the BGOW-001.85 lock, and are checked by CHECK-C9-PORT.py separately from the mechanical port. Nothing transfers from C8 or BGOW-001.166; every candidate-bound gate, the general review and the source-security review rerun on exact C9.
+Authored wiring obligations: the broker takes an explicit build/deployment profile selection and refuses to start on a missing or unknown one (no default to the parent; DEC-030 select_at BUILD_AND_DEPLOYMENT, runtime_fallback PROHIBITED) with a causal test; E2E loads exactly the parent and no FULL row; FULL loads the parent plus the seven BGOW-001.81 key rows and seven artefact bindings, each key in its own domain/token; the runtime inventory and runtime tests enumerate the selected rows; absent, extra, unknown or cross-purpose FULL rows are refused; the seven new domains appear in the teardown declaration for BGOW-001.148 and BGOW-001.128; the 33-row registry emission stays independent and the five FULL oracle names are counted only if actually exercised, never as registry rows or live PASS.
+Go sum delta: against A7 go.work.sum (11 rows, SHA-256 a583812dcca89132e954cfcd7be6f8d41c221e3db75db62129a1f364f04e79bf) C9 has 29 rows = 11 kept + 18 added (17 go.mod rows and the genproto zip row), none removed; against C8 it adds the 17 go.mod rows. The carried line above, 12 base rows, counts C8 rows.
+Go sum proposed: SHA-256 c1ae3806d5d323f7fe5eba0a0f76a1d8e52e79cb06fab08b44c73eafd8dda4ae at /home/vscode/bgow-scratch/evidence/BGOW-001.151/6/bgow-151-implementation-opus55-a6/exact-c8-go-fixproof/go.work.sum.proposed (host: /home/user/bgow-scratch/evidence/BGOW-001.151/6/bgow-151-implementation-opus55-a6/container-mirror-16/exact-c8-go-fixproof/go.work.sum.proposed). Provision first: manifest 2e700261af026e1b0832b05a3e16ead21b6d34ba23d6deb9bff91327bd954633, 2421 recorded digests over 4806 objects, before make verify.
+Reviews carried: exact-P review /home/user/bgow-scratch/evidence/BGOW-001.151/7/current-plan-review-p2/REVIEW.md (SHA-256 db8fa8a77da909e41b8ac9c8edd33d153570b1d0d1d601096144877852cefd42) closed B1 and carries NB-1..NB-12; the heavy gates are admitted stage by stage after a fresh per-stage forecast and the full make verify is not admitted by this checkpoint.
+Human demo: AC #5 remains the pending human demo for the single final walkthrough and does not block ordinary engineering; the automated twin runs in smoke.sh.
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.151/7/dispatch-p-11a4984f/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: f290f0d1dc66b0ee9e2e9abbef22fc1a0341508344abfaebf999bd6d275f88af
 <!-- SECTION:NOTES:END -->
