@@ -4,7 +4,7 @@ title: Provision the full pinned Go module closure for the sealed build
 status: To Do
 assignee: []
 created_date: '2026-09-30 15:31'
-updated_date: '2026-09-30 15:31'
+updated_date: '2026-09-30 16:08'
 labels:
   - implementation
   - build
@@ -48,6 +48,7 @@ Observed in BGOW-001.151 attempt 6, exact C8 1ee871e04054f737990b2c0a78319a5454b
 - [ ] #4 Focused real controls run once, in scratch, before the ordinary gates and are recorded with exact inputs, commands, exit codes and digests. R-C1 provisions with the repaired scripts from a scratch tree holding the frozen C8 descriptors (go.work, the four go.mod files, infra/iam/spire-keymanager/go.sum SHA-256 9fcb2962ac16a92ae81708e900f2070147d96b3f9d44191cbb1dbb10c79770f9, and go.work.sum equal to go.work.sum.proposed SHA-256 c1ae3806d5d323f7fe5eba0a0f76a1d8e52e79cb06fab08b44c73eafd8dda4ae, manifest digest 2e700261af026e1b0832b05a3e16ead21b6d34ba23d6deb9bff91327bd954633) into a uniquely named bgow-b10-go control volume and reports state=provisioned, Go module store OK: 2421 recorded digests over 4806 objects, then state=existing. R-C2 runs, in the sealed no-network shape (GOPROXY=file:///dependencies/go, volume read-only, GOSUMDB=off, GOTOOLCHAIN=local), go list -m -f main-dir all, go vet and go test -count=1 over the four workspace modules of the frozen C8 tree successfully. R-C3 shows the retained volume bgow-b10-go-f433399890d06bf61bf30e44 still verifies as state=existing. R-C4 shows the unchanged original verifier still refuses the same C8 store for the absent .info objects. The control volume is removed afterwards; if R-C2 fails the task stops and returns the exact failure without relaxing anything further.
 - [ ] #5 The declared verification commands, git diff --check, automation/bin/swarm verify-candidate and a fresh independent exact-candidate review pass. The candidate changes only the three declared paths: no container-entrypoint.sh, foundation image input, pin, go.sum, go.work.sum, Makefile or other test changes.
 - [ ] #6 The Final Summary records the successor constraint for BGOW-001.151 attempt 7: carry go.work.sum equal to go.work.sum.proposed (17 added go.mod rows, 12 base rows kept, none removed), provision volume bgow-b10-go-2e700261af026e1b0832b05a with these scripts, and rerun every candidate-bound gate on its own exact commit.
+- [ ] #7 This task delivers no surface of its own; its result becomes human-visible only through the human-executed demo flows of BGOW-001.151 (AC #5) and the Tier A demo scenario BGOW-001.107, run in the demo environment following the runbook and confirmed by the reviewer in the single final walkthrough, and this task records no human execution of its own. One automated smoke drive over this task's own outputs (the R-C1 provisioning and the R-C2 sealed offline Go run of AC #4) is part of the declared verification
 <!-- AC:END -->
 
 ## Definition of Done
