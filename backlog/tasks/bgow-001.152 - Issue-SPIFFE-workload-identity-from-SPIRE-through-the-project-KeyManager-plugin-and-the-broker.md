@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-11 06:36'
-updated_date: '2026-09-29 14:44'
+updated_date: '2026-10-01 16:43'
 labels:
   - feature
   - implementation
@@ -32,6 +32,10 @@ modified_files:
   - infra/iam/compose.yaml
   - infra/key-management
   - infra/platform
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 86100
@@ -75,4 +79,8 @@ journey_ids: J-22
 Pin and pull SPIRE, build the project Go KeyManager plugin on the BGOW-001.130 Go module registration and run the SPIRE server CA through it and the broker workload-identity domain. Register exactly the active FULL workloads, attest them without a workload socket, verify and preserve the broker SVID mTLS path established by BGOW-001.151 and move the edge to SVID mTLS, leaving each other workload's switch to the task that packages it, and switch every edge upstream to exact SPIFFE-ID mTLS. Stop BLOCKED with evidence if socket-free attestation is impossible.
 
 Consume the real early SPIRE/KeyManager/first-broker-SVID producer delivered by BGOW-001.151; its early startup is not postponed until this task and its accepted receipts are not a substitute for this task's exact-candidate integration checks. After BGOW-001.86 and BGOW-001.83, retain every existing AC: complete active-workload registration, broker/edge SVID mTLS, edge/upstream authorization and SPIFFE Helper, all client/bundle rollover, cold-start/restore/rotation/outage/no-export and bootstrap negatives, teardown and the final human demo. The explicit BGOW-001.83 prerequisite preserves its original ordering before this task and every later shared-root writer.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
+
+Producer-set rule (review finding B1): BGOW-001.168 precedes this task and re-emits the .151 producer registry for the rebuilt broker image. If this task changes the bytes that build the key-broker image, it re-emits that registry under the BGOW-001.168 AC 7 rule before acceptance, naming the BGOW-001.168 digest it supersedes, so consumers bind one CURRENT accepted upstream producer set and no past pin is mixed.
 <!-- SECTION:PLAN:END -->

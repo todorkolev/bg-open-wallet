@@ -5,7 +5,7 @@ status: To Do
 assignee:
   - '@codex-manager'
 created_date: '2026-09-08 15:03'
-updated_date: '2026-09-29 14:43'
+updated_date: '2026-10-01 16:42'
 labels:
   - implementation
   - revalidation
@@ -23,10 +23,16 @@ references:
   - docs/delivery/quality-gates.md
   - docs/components/app-and.md
   - docs/architecture/deployment.md
+  - docs/components/ops-platform.md
+  - docs/components/app-verifier.md
 modified_files:
   - scripts/platform
   - integration/mobile/android-qualification
   - infra/platform
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 83000
@@ -76,6 +82,8 @@ For AC #4, prove this task's own automated emulator smoke during engineering. BG
 Preserve the emulator-lane output and ownership boundary for direct successors BGOW-001.45, .90 and .94, and the AC #5 BLE capability or exact named blocker for indirect consumers .95 and .112. BGOW-001.151, .85 and .86 supply the prerequisite runtime inputs for this revalidation; BGOW-001.152 follows it to retain serial shared-root ownership. This handoff adds no .83 source scope. Use the `revalidation` label only if the existing Description/AC/DoD wording and declared source scope remain byte-identical to the historical accepted contract (ignoring checkbox state) and no task-local source repair is needed; then a distinct empty candidate may receive fresh current checks and independent exact-candidate review. If source repair is needed, return for ordinary revised planning before writing.
 
 Run this revalidation after BGOW-001.151 supplies the real normal-SPIFFE broker/bootstrap boundary, BGOW-001.85 supplies accepted provider/transport locks, and BGOW-001.86 supplies the real DNS/TLS and run-bootstrap producers. Verify a legitimate current run's independent bootstrap pin, exact root and DNS/host bindings, then execute every current automated AC, including the full one/two-AVD smoke, BLE capability probe and teardown. Use the reproducible bring-up route to create fresh valid inputs when a previous run has ended; do not reuse expired run evidence, retain forbidden teardown state, substitute a fixture authority or wait for BGOW-001.128 release acceptance. The only deferrable result is human AC #4 after all engineering checks and independent exact-candidate review pass.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes

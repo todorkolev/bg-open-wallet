@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-11 06:37'
+updated_date: '2026-10-01 16:42'
 labels:
   - feature
   - implementation
@@ -28,6 +28,7 @@ references:
   - docs/components/ops-obs.md
   - docs/components/ops-evidence.md
   - docs/components/app-operator.md
+  - docs/components/ops-iam.md
 modified_files:
   - infra/observability
   - infra/evidence
@@ -70,4 +71,6 @@ journey_ids: J-20; J-22
 
 <!-- SECTION:PLAN:BEGIN -->
 Give the observability and evidence components the queryable protected read model their CTR-037 and CTR-038 rows describe, with backend-side field allowlisting, redaction, AUDITOR write denial and no cross-domain join. Prove each denial and the teardown purge; the viewer module belongs to the operator portal task.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->

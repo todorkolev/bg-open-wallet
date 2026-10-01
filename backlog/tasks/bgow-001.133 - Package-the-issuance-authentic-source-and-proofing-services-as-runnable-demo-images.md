@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-09-27 11:33'
+updated_date: '2026-10-01 16:42'
 labels:
   - feature
   - implementation
@@ -33,12 +33,18 @@ references:
   - docs/components/svc-attest.md
   - docs/architecture/deployment.md
   - docs/delivery/operations.md
+  - docs/components/adp-reg.md
+  - docs/components/adp-idproof.md
 modified_files:
   - services/pid-provider
   - services/attestation-provider
   - adapters/authentic-sources
   - adapters/identity-proofing
   - infra/platform
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 133000
@@ -84,4 +90,6 @@ Add the missing Dockerfiles, entry points and health endpoints following the thr
 Execute the accepted BGOW-001.144 FULL controls for SRV-021-C02, SRV-021-C03, SRV-021-C04, SRV-021-C08 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for staged recording in the append-only Demo Pending Final Summary; preserve those exact bytes in the Done Final Summary after the final walkthrough.
 
 After BGOW-001.134's authenticated private CTR-010 lifecycle boundary is available, repair the inherited committed-credential terminal paths in services/attestation-provider and drive AC6 against the running service and real status boundary. Expiry/divergence must not bypass cleanup when committed state exists, and late-slot response deletion alone is insufficient: verify run failure, raw deletion and exact committed-unclaimed INVALID/outbox commit. Use the existing immediate association INVALID/cascade operation, preserving fixed terminal/padding/non-revival semantics and normal scheduled retirement. Hand exact-candidate immutable service observations and commit receipts to BGOW-001.142; retain the complete live issuance drive with the composition owner and the existing four AC5 typed-control ownerships.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->

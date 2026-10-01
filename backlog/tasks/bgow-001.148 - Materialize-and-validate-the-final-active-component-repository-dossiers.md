@@ -4,7 +4,7 @@ title: Materialize and validate the final active-component repository dossiers
 status: To Do
 assignee: []
 created_date: '2026-09-11 01:53'
-updated_date: '2026-09-21 19:15'
+updated_date: '2026-10-01 16:43'
 labels:
   - implementation
 milestone: m-0
@@ -95,6 +95,10 @@ modified_files:
   - packages/testkit/onboarding/oracle/result/run-result.mjs
   - scripts/contracts/test_foundation.py
   - integration/mobile/android-qualification/source-inputs.tsv
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 148000
@@ -142,4 +146,6 @@ journey_ids: J-22; J-27
 Enumerate the effective selected-profile registry after every component writer and before final Android qualification, inspect each final implementation and produce its concise repository dossier and kind-specific referenced artefacts. Add the strict gate in scripts/build and make verify, validate every data inventory against the shared closed schema, compare HTTP interfaces with real route registration, and run the gate over all 39 registry roots. Preserve component manifests, frozen package/control artefacts and final readiness byte-for-byte. Treat any mismatch with real behavior as a producer defect rather than documenting an unimplemented claim. Record the exact 35 inventory digests for the topology-seal handoff.
 
 Update the exhaustive Android source projection after all scoped app dossier files are final. Place component instructions and the cross-component synthetic SEV-1 sequence in the already scoped VERIFICATION.md dossiers, with infra/platform/VERIFICATION.md as the integrated entry point; instructions describe existing implemented behavior and do not add runtime behavior or amend canonical operations policy. Include the explicit synthetic tee_required=false deployment-profile declaration in each dossier's Security/privacy metadata and its strict gate. The FULL processing/field registers are finalized by BGOW-001.137 before readiness freeze and are not rewritten here.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->

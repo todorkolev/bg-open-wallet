@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-11 06:36'
-updated_date: '2026-09-29 22:44'
+updated_date: '2026-10-01 16:43'
 labels:
   - feature
   - implementation
@@ -35,6 +35,10 @@ modified_files:
   - infra/iam/compose.yaml
   - infra/evidence
   - infra/observability
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 86200
@@ -77,4 +81,6 @@ journey_ids: J-20; J-22
 Package the accepted IAM governance, evidence runtime and observability profiles as their three canonical execution units, each with its own PostgreSQL store, SVID identity and bounded Compose profile, and route every privileged decision, evidence submission and audit signal through them with the broker as the only signer. Prove every refusal and teardown surface against the running units.
 
 Extend this task’s existing three-unit smoke with named live results #04/#09/#19 from AC6. Use the actual IAM controller, Keycloak, broker and evidence service for witness-admin separation, evidence DSSE type binding and two-distinct-role rotation. Retain the present AC1–AC5 governance and human-demo behavior; hand candidate-bound causal results to .156 and .45 before this task is accepted.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->

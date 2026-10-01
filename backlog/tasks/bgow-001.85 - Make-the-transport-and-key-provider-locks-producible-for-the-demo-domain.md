@@ -4,7 +4,7 @@ title: Produce the synthetic transport and key-provider locks for the demo domai
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-30 04:39'
+updated_date: '2026-10-01 16:42'
 labels:
   - implementation
 milestone: m-0
@@ -15,6 +15,7 @@ dependencies:
   - BGOW-001.22
   - BGOW-001.62
   - BGOW-001.151
+  - BGOW-001.168
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -31,6 +32,10 @@ modified_files:
   - infra/platform
   - scripts/platform
   - integration/release
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 85000
@@ -73,5 +78,7 @@ Decide and document the lock admission order, produce both locks from the real d
 
 Consume BGOW-001.151's completed real provider runtime/pull receipts and post-bootstrap normal-SPIFFE typed broker operations to produce the actual transport root/edge material and accepted provider/transport locks in the declared owner order. Require the first broker SVID and destroyed bootstrap credential before transport operations; no fixture or not-yet-qualified provider result substitutes for these inputs. Hand exact root, image and lock bindings to BGOW-001.86, which owns the running DNS/edge and run-bootstrap orchestration. Shared scripts/platform work precedes BGOW-001.83 revalidation in this round.
 
-Read the committed BGOW-001.151 Plan matrix and its candidate-bound 33-row result manifest. Compare exact canonical name/order, all 26 live provider results, seven distinct PENDING_PRODUCER records and complete non-live capability receipts, plus the exact later provider and consumer owner sets; bind that comparison, .151 image/candidate and manifest digest durably in this task’s accepted evidence. No pending temporal row may be reported as PASS, and its contract-only test may not substitute for a live result. Any root/certificate material selected before .86 is prospective until .86 verifies and durably writes the same signed run horizon; mismatch rejects the run and its dependent inputs. Do not infer a consumer PASS from a name copied into the provider lock or invent a new lock-schema field. Keep the existing nine real-runtime-result admission and hand the accepted manifest digest to BGOW-001.45.
+Read the committed BGOW-001.151 Plan matrix and its candidate-bound 33-row result manifest. Compare exact canonical name/order, all 26 live provider results, seven distinct PENDING_PRODUCER records and complete non-live capability receipts, plus the exact later provider and consumer owner sets; bind that comparison, the CURRENT accepted upstream producer set (the .151 image/candidate and manifest digest as re-emitted by BGOW-001.168, naming the .151 digest it supersedes) durably in this task’s accepted evidence. No pending temporal row may be reported as PASS, and its contract-only test may not substitute for a live result. Any root/certificate material selected before .86 is prospective until .86 verifies and durably writes the same signed run horizon; mismatch rejects the run and its dependent inputs. Do not infer a consumer PASS from a name copied into the provider lock or invent a new lock-schema field. Keep the existing nine real-runtime-result admission and hand the accepted manifest digest to BGOW-001.45.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->

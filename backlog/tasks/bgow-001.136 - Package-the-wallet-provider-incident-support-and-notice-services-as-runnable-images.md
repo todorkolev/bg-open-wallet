@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-09-27 11:33'
+updated_date: '2026-10-01 16:43'
 labels:
   - feature
   - implementation
@@ -34,12 +34,18 @@ references:
   - docs/components/svc-incident.md
   - docs/components/adp-support.md
   - docs/architecture/data-and-events.md
+  - docs/components/adp-incident-notif.md
+  - docs/components/pkg-testkit.md
 modified_files:
   - services/wallet-provider
   - services/incident-orchestration
   - adapters/support-reporting
   - adapters/incident-notifications
   - infra/platform
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 136000
@@ -85,4 +91,6 @@ Add the missing images, entry points and health endpoints, route each host throu
 Execute the accepted BGOW-001.144 FULL controls for WAL-024-C01 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for staged recording in the append-only Demo Pending Final Summary; preserve those exact bytes in the Done Final Summary after the final walkthrough.
 
 Consume BGOW-001.157's accepted limiter behavior and limitations in the support demo smoke: the budget is purpose-local and unprofiled, RATE_LIMITED refusals do not consume or extend it, and later pipeline refusals may consume budget. Correct the overbroad source-comment wording identified as R-1 when editing adapters/support-reporting; do not change behavior merely to make that old comment true. Keep logical expiry/lazy overwrite and the absence of reporter-specific fairness or DoS claims explicit.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->

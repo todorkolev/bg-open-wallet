@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 08:21'
+updated_date: '2026-10-01 16:42'
 labels:
   - feature
   - implementation
@@ -29,11 +29,17 @@ references:
   - docs/components/svc-preg.md
   - docs/architecture/interfaces.md
   - docs/architecture/data-and-events.md
+  - docs/components/svc-status.md
+  - docs/components/ops-iam.md
 modified_files:
   - services/provider-registry
   - services/status-service
   - infra/platform
   - integration/provider-registry-catalogue
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 103000
@@ -78,4 +84,6 @@ journey_ids: J-18
 Implement the service over the generated CTR-040 suite and the patterns proven for the RP registry, with the registrar workflow, record versioning, discovery projection and provider status. Separate local-discovery admission from TS2 dispatch eligibility and prove all four category outcomes plus the concurrency, withdrawal and retention negatives. Deliver the component dossier and interface artefact.
 
 Apply the same principal-key approval contract as the RP registrar to provider changes: verify two independently signed commands at SVC-PREG and prove every identity, key, binding, expiry and replay refusal before committing lifecycle state.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->

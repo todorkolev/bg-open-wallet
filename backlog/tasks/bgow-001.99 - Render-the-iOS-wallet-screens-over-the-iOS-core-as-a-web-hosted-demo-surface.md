@@ -4,7 +4,7 @@ title: Render the iOS wallet screens over the iOS core as a web-hosted demo surf
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-26 18:27'
+updated_date: '2026-10-01 16:42'
 labels:
   - feature
   - implementation
@@ -33,6 +33,10 @@ modified_files:
   - apps/ios-wallet
   - infra/platform
   - integration/mobile/ios-qualification
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 99000
@@ -74,4 +78,6 @@ journey_ids: J-01; J-02; J-03; J-06; J-07
 Host the iOS core behind a thin web rendering of its screens, choosing and proving one bridge so the rendering really exercises the Swift core, keep the honest labelling, and prove the flows with the axe gate and a smoke drive. This is the accepted iOS ceiling for this environment, not an app.
 
 Live transport must enforce the inherited CTR-026 single first-next UTC-minute committed-credential replay while access token, KA, c_nonce and original proof remain valid, with terminal invalidation and cleanup on a missed slot or divergence. The current Swift recoverAmbiguousBatch helper only accepts cached response bytes; it is not permission for another network exchange. Preserve local exact-byte idempotency while proving the live admission boundary in this task's Swift bridge and tests.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->

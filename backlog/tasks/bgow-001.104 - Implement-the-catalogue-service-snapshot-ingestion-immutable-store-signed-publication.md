@@ -4,7 +4,7 @@ title: Implement the common catalogue service with release-bound immutable snaps
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 08:21'
+updated_date: '2026-10-01 16:42'
 labels:
   - feature
   - implementation
@@ -24,10 +24,16 @@ references:
   - docs/delivery/quality-gates.md
   - docs/components/svc-catalog.md
   - docs/architecture/data-and-events.md
+  - docs/components/svc-preg.md
+  - docs/components/pkg-contracts.md
 modified_files:
   - services/catalogue
   - infra/platform
   - integration/provider-registry-catalogue
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 104000
@@ -74,4 +80,6 @@ journey_ids: J-14; J-18
 Implement the catalogue over its generated CTR-031 contracts with the ingestion worker, immutable store, release-bound read API and four-eyes overlay workflow the dossier names. Bind every published byte to the existing signed release manifest instead of introducing a signer. Prove the six staleness and conflict outcomes, the retention, purge, no-backup and prohibited-data bounds, and keep the G1 embedded manifest untouched. Each consumer's admission of a verified snapshot is accepted in that consumer's own task.
 
 Make the provider projection an authenticated, versioned catalogue input with explicit missing, stale, withdrawn, rollback and role-conflict refusals, while preserving the separation between discovery exposure, qualification and dispatch eligibility.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->

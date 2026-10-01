@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-27 11:33'
+updated_date: '2026-10-01 16:42'
 labels:
   - feature
   - implementation
@@ -29,11 +29,16 @@ references:
   - docs/components/app-operator.md
   - docs/components/svc-incident.md
   - docs/components/ops-keys.md
+  - docs/components/ops-iam.md
 modified_files:
   - apps/operator-portal
   - services/incident-orchestration
   - infra/iam
   - infra/key-management
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 101000
@@ -77,4 +82,6 @@ journey_ids: J-20; J-22
 Add two isolated modules over the running incident orchestration and privileged governance services, keep every negative property Run 1 proved, add the missing-authority, deadline-continuity and partial-action cases, and prove the flows with a smoke drive and the runbook.
 
 Execute the accepted BGOW-001.144 FULL controls for SRV-028-C01, SRV-028-C02, SRV-028-C03 against this task's real candidate outputs. Capture every declared slot, run the predicate and mutation, and hand the exact JCS bytes plus selector, content digest and candidate to the manager for staged recording in the append-only Demo Pending Final Summary; preserve those exact bytes in the Done Final Summary after the final walkthrough.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->

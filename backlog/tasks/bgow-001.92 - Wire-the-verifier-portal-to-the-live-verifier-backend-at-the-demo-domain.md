@@ -4,7 +4,7 @@ title: Wire the verifier portal to the live verifier backend at the demo domain
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-09 09:06'
+updated_date: '2026-10-01 16:42'
 labels:
   - feature
   - implementation
@@ -30,6 +30,10 @@ modified_files:
   - packages/rp-sdk
   - infra/platform
   - integration/mobile/android-qualification
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 92000
@@ -70,4 +74,6 @@ journey_ids: J-03; J-16
 
 <!-- SECTION:PLAN:BEGIN -->
 Replace the portal's fabricated result path with live backend and SDK calls over the running verifier service and durable run-scoped state, keep the frozen channel and state sets, and prove the negative result, the RP_REVOKED refusal and the axe gate. The wallet side of the journey is delivered by the Android presentation task.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->

@@ -4,7 +4,7 @@ title: Deploy the holder/recovery Keycloak realm in the SVC-WP boundary
 status: To Do
 assignee: []
 created_date: '2026-09-11 06:36'
-updated_date: '2026-09-11 09:55'
+updated_date: '2026-10-01 16:43'
 labels:
   - feature
   - implementation
@@ -30,6 +30,10 @@ modified_files:
   - services/wallet-provider
   - apps/selfcare-portal
   - infra/platform
+  - >-
+    integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt
+  - >-
+    integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json
 parent_task_id: BGOW-001
 type: task
 ordinal: 86400
@@ -69,4 +73,6 @@ journey_ids: J-07
 
 <!-- SECTION:PLAN:BEGIN -->
 Derive the holder/recovery Keycloak realm in the SVC-WP boundary with a separate database, keys and administrators and the OPS-KEYS provider, and move holder and recovery authentication behind it while preserving every DEC-029 parameter and Run 1 regression. Stop BLOCKED with evidence if DEC-029 exactness cannot hold.
+
+Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 <!-- SECTION:PLAN:END -->
