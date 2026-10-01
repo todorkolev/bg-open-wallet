@@ -3,10 +3,11 @@ id: BGOW-001.168
 title: >-
   Enforce the catalogue and class key lifetimes of record, ephemeral, AEAD-30
   and MAC-30 keys in the typed OPS-KEYS broker
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@bgow-168-implementation-opus55-a1'
 created_date: '2026-10-01 16:42'
-updated_date: '2026-10-01 16:42'
+updated_date: '2026-10-01 19:41'
 labels:
   - feature
   - implementation
@@ -70,6 +71,17 @@ Admit the twelve rows' lifetimes from the catalogue/baseline, persist `created_a
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker identity: bgow-168-implementation-opus55-a1 (Claude Opus 5.5 xhigh, first implementation attempt; native registered worktree; host-authenticated local profile)
+Worker branch: codex/bgow-001-168-attempt-1
+Expected worker worktree: REUSED carrier /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-12 (container Git cwd; host alias /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-12); the directory name is historical (BGOW-001.151 attempt 12; its closure branch codex/bgow-001-167-closure stays at the integrated R); the checked-out branch is codex/bgow-001-168-attempt-1 created from A1
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.168 --base A1 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.168/1/bgow-168-implementation-opus55-a1; run_gradle :ops-keys:opsKeysTest :ops-keys:opsKeysCompiledBoundary = gradle --console=plain --dependency-verification=strict --no-daemon --offline --project-cache-dir /work/gradle-project :ops-keys:opsKeysTest :ops-keys:opsKeysCompiledBoundary inside the sealed scripts/build/run-target.sh lane via an out-of-tree focused-opskeys target (derivation /home/vscode/bgow-scratch/evidence/BGOW-001.151/12/bgow-151-implementation-sonnet55-a7/pk/make-focused-lane-v4.py sha256 60eec0dc43dc08561eb5e0270ba0178604c5bbc0238cd846bf4a788a02a560f5 --preset opskeys, no repository edit, run-target.sh has no such target at R) and the authoritative superset scripts/build/run-target.sh verify (gradle check) only when ROOT admits it; git diff --check A1..C1; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.168 --base A1 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.168/1/bgow-168-implementation-opus55-a1; automation/bin/swarm verify-candidate BGOW-001.168 --base A1 --candidate C1; make verify only when ROOT admits it
+Task identity: every <NEW_ID> in the committed Plan means BGOW-001.168; the frozen Plan, ACs and scope are not rewritten.
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/vscode/bgow-scratch/evidence/BGOW-001.168/1/phase-a-sonnet55-a1/PHASE-A.md
+CRCP Phase A SHA-256: 79275d5383e6641301ba9edb6a6828fcb00fdc9fac091d24c7801f61535ace0c
+Accepted Demo Pending dependency BGOW-001.151 (C14 bfadd839) permits ordinary engineering; BGOW-001.167 AC 6 human walkthrough stays pending and is not touched by this task.
+Plan provenance (committed at P2 12db2060c4724d8ed1c679bdf6e6bf463fd81a0e, preserved verbatim; not dispatch fields):
 Plan provenance (external evidence; not an attempt, not a review and not a dispatch): contract text from the external draft TASK-CONTRACT-DRAFT-v2.md sha256 d6188d1f57ba67d6d2f4fe3ed2fee9ec34e02a34f3f93d8e8c7fd44bc267fdca (basis BGOW-001.151 Final Summary D9; independent scope clarification REPORT.md sha256 f0c7b72662ca5b601c2e2b3eae0c1a343f6b12f12912067fdfd0a3d7100da665, decision DEFERRABLE, five tightenings), re-read against main 89335cd97fd45684de21bef4c250096f30059a5d where docs/ and baseline/ are byte-identical to A12 1c1a9862 and the cited lines hold at the accepted .151 candidate C14 bfadd839.
 Scheduling: no TTL value, approval or policy is added. The BGOW-001.134 dependency list was extended with this task in the same plan commit so that the producer precedes its consumer; the BGOW-001.45 dependency list was extended in the same commit.
 P1 review round 1 (report sha256 5120b3578eb0b01489f16544b23f77f6321214706c3026b5a3b56754cab205e6) findings B1 and U7 are closed by this task's AC 7 (producer-set lineage) and AC 9 (AEAD-30/MAC-30).
