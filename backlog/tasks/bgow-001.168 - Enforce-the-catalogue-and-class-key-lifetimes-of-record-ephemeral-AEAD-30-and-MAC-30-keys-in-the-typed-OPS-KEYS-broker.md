@@ -3,11 +3,11 @@ id: BGOW-001.168
 title: >-
   Enforce the catalogue and class key lifetimes of record, ephemeral, AEAD-30
   and MAC-30 keys in the typed OPS-KEYS broker
-status: To Do
+status: In Progress
 assignee:
   - '@bgow-168-implementation-sonnet55-a2'
 created_date: '2026-10-01 16:42'
-updated_date: '2026-10-01 20:46'
+updated_date: '2026-10-01 21:07'
 labels:
   - feature
   - implementation
@@ -71,6 +71,14 @@ Admit the twelve rows' lifetimes from the catalogue/baseline, persist `created_a
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker identity: bgow-168-implementation-sonnet55-a2 (Claude Sonnet 5.5 xhigh; formal-counter attempt after the attempt-1 reset and the reviewed MAC plan repair P' 17a4bd703fe9dd8eeee1bd6030a47e5a4e0c3c3a; native registered worktree; host-authenticated local profile)
+Worker branch: codex/bgow-001-168-attempt-2
+Expected worker worktree: REUSED carrier /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-12 (container Git cwd; host alias /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-12); directory name is historical
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.168 --base A2 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.168/2/bgow-168-implementation-sonnet55-a2; run_gradle :ops-keys:opsKeysTest :ops-keys:opsKeysCompiledBoundary = gradle --console=plain --dependency-verification=strict --no-daemon --offline --project-cache-dir /work/gradle-project :ops-keys:opsKeysTest :ops-keys:opsKeysCompiledBoundary inside the sealed scripts/build/run-target.sh lane via an out-of-tree focused-opskeys target (derivation /home/vscode/bgow-scratch/evidence/BGOW-001.151/12/bgow-151-implementation-sonnet55-a7/pk/make-focused-lane-v4.py sha256 60eec0dc43dc08561eb5e0270ba0178604c5bbc0238cd846bf4a788a02a560f5 --preset opskeys, no repository edit, run-target.sh has no such target at R) and the authoritative superset scripts/build/run-target.sh verify (gradle check) only when ROOT admits it; git diff --check A2..C2; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.168 --base A2 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.168/2/bgow-168-implementation-sonnet55-a2; automation/bin/swarm verify-candidate BGOW-001.168 --base A2 --candidate C2; make verify only when ROOT admits it
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/vscode/bgow-scratch/evidence/BGOW-001.168/2/phase-a-sonnet55-a2/PHASE-A.md
+CRCP Phase A SHA-256: ca591539f4952bed7fd676991408491ddd401aa9c8ef7ca46efd043d4efffc03
 Accepted Demo Pending dependency BGOW-001.151 (C14 bfadd839) permits ordinary engineering; BGOW-001.167 AC 6 human walkthrough stays pending and is not touched by this task.
 Plan provenance (committed at P2 12db2060c4724d8ed1c679bdf6e6bf463fd81a0e, preserved verbatim; not dispatch fields):
 Plan provenance (external evidence; not an attempt, not a review and not a dispatch): contract text from the external draft TASK-CONTRACT-DRAFT-v2.md sha256 d6188d1f57ba67d6d2f4fe3ed2fee9ec34e02a34f3f93d8e8c7fd44bc267fdca (basis BGOW-001.151 Final Summary D9; independent scope clarification REPORT.md sha256 f0c7b72662ca5b601c2e2b3eae0c1a343f6b12f12912067fdfd0a3d7100da665, decision DEFERRABLE, five tightenings), re-read against main 89335cd97fd45684de21bef4c250096f30059a5d where docs/ and baseline/ are byte-identical to A12 1c1a9862 and the cited lines hold at the accepted .151 candidate C14 bfadd839.
