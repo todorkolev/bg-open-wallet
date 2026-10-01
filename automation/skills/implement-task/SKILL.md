@@ -22,7 +22,19 @@ description: Implement exactly one manager-assigned BGOW Backlog.md task at an e
    SHA and `Next attempt: N`. Record history and contract delta, finding roots
    and dispositions, changed-input consumer and user coverage, required
    relations, the causal-proof plan and worktree, dependency, Demo Pending,
-   immutable-section and tool-runtime receipts; claim no A identity.
+   immutable-section and tool-runtime receipts, plus one compact row per repair
+   family, in the Phase A record or in a compact annex linked from it by locator
+   and SHA-256: canonical invariant or acceptance citation; frozen AC IDs and
+   their old-candidate status; affected callers and sibling source/test/fixture
+   paths; proposed mechanism; executed old-candidate counterexample and a
+   legitimate positive control; for a trust boundary, a negative control or
+   mutation red; declared fence disposition; owner and remaining validation. A
+   remedy without an executed red/green is a hypothesis: observe it cheaply only
+   in an isolated, explicitly authorized diagnostic scope, never by editing an
+   undeclared path or weakening isolation, and check sibling suite and fixture
+   identity/lifecycle assumptions before editing a shared invariant. A required
+   path outside the declared fence goes to the reviewed plan route before any
+   dependent edit. Claim no A identity.
 2. Read the task's current `docs/` and `baseline/` references at that base. If
    they are missing, contradictory or stale relative to the campaign branch,
    return `BLOCKED`/`STALE_TASK`; do not reinterpret them.

@@ -65,6 +65,24 @@ approval. Never delegate campaign ownership or create a supervisor service.
   Collect related findings and repair them together using the existing CRCP.
   Aim for one initial candidate and one consolidated repair, not a fixed cap;
   additional attempts need a new causal hypothesis or new evidence.
+- An engineering iteration is a pinned candidate's gate/review cycle that fails
+  on a product finding. Setup, capacity, evidence, metadata and fence-only
+  rollovers keep their historical formal counters, are not product iterations,
+  and neither count caps or resets attempts; derive both from canonical history.
+  After two failed iterations the next narrow source dispatch needs a bounded
+  whole-task diagnosis (the bounded triage below is that diagnosis when it
+  covers the whole task; the plan check follows it), an independently checked
+  coherent repair plan with the per-family rows, and an executable
+  scope/setup/fence; new evidence may still justify it. A repeated finding key,
+  product or not, still needs the repeat disposition with a changed mechanism
+  and a falsifier before another dispatch. A review of exact C before a costly
+  gate, with C committed and campaign HEAD still A, uses the ordinary verdicts:
+  REWORK with every substantiated BLOCKING finding, otherwise BLOCKED naming
+  each pending gate (record NON-BLOCKING findings for the next candidate); never
+  PASS, never acceptance. After the gates, review the same unchanged C again
+  with a fresh reviewer; reuse valid exact-input receipts under the receipt rule
+  above, and the verdict still covers every acceptance criterion, DoD item and
+  required gate.
 - Apply the same input discipline to expensive generation: inspect the recorded
   inputs and output digests before restarting it, and never claim completion
   until its exit and outputs are verified. Preserve a running operation when
