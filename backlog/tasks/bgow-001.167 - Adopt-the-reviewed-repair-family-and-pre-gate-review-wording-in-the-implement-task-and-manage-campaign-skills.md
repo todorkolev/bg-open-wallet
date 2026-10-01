@@ -3,10 +3,11 @@ id: BGOW-001.167
 title: >-
   Adopt the reviewed repair-family and pre-gate review wording in the
   implement-task and manage-campaign skills
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@bgow-167-implementation-opus55-a1'
 created_date: '2026-10-01 15:10'
-updated_date: '2026-10-01 16:43'
+updated_date: '2026-10-01 17:22'
 labels:
   - controlled-change
   - automation
@@ -66,6 +67,16 @@ After the exact-C PASS and fast-forward the task is Demo Pending until the singl
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker identity: bgow-167-implementation-opus55-a1 (Claude Opus 5.5 xhigh; native registered worktree; host-authenticated local profile)
+Worker branch: codex/bgow-001-167-attempt-1
+Expected worker worktree: REUSED carrier /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-12 (container Git cwd; host alias /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-12); the directory name is historical (BGOW-001.151 attempt 12, C14 bfadd839 preserved on its own branch); the checked-out branch is codex/bgow-001-167-attempt-1 created from A1
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.167 --base A1 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.167/1/bgow-167-implementation-opus55-a1; patch -p1 --dry-run of PROPOSED-WORKFLOW-v4.patch (sha256 b9e200f6b9faa305b9da7943e752580349a9f8231cefa9d09c3b72dd1f886adc) on the A1 pre-images and blob equality 86d66a9e/7c135f30 -> 50c0cd30/0d11fee1; python3 automation/generators/render_agent_definitions.py --check; make verify-automation; git diff --check; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.167 --base A1 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.167/1/bgow-167-implementation-opus55-a1; automation/bin/swarm verify-candidate BGOW-001.167 --base A1 --candidate C1
+Reviewed Plan verification list (verbatim intent): the cheap patch/blob and adapter checks of AC 4 first, then ONE make verify-automation, git diff --check, then the pre-candidate preflight and verify-candidate; no separate swarm validate on the same candidate.
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.167/1/dispatch-preparation/reuse/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: e2b62f97c29b99e42ddf0fb2fe91c4b88efa6d16d85069e028aa6f48489961f5
+Plan provenance (committed at P2 12db2060c4724d8ed1c679bdf6e6bf463fd81a0e, preserved verbatim; not dispatch fields):
 Process lineage (external evidence; this is plan provenance, not an attempt and not a review of this task): patch (devcontainer fa2385b377cb as user vscode; the host copy under /home/user/bgow-scratch/ has the equal sha256) /home/vscode/bgow-scratch/evidence/BGOW-001.151/12/owner-consolidated-review/v4-local-proposal/PROPOSED-WORKFLOW-v4.patch sha256 b9e200f6b9faa305b9da7943e752580349a9f8231cefa9d09c3b72dd1f886adc; finding disposition 39f1a55cd388c447a3901b1605fc268a91db2bd604c5a5dc70ca1339c8419bef; independent proposal review PASS .../independent-local-proposal-review/v4/REPORT-V4.md sha256 970c12cb0b72074441622d29d00b68529269512a4db684d71fb4d867780923d7 (after REWORK reviews of v2 and v3, both closed in v4).
 Pre-images at main 92b194a6a72fb4d00a30eb0196fb4cf02ce57bea: implement-task blob 86d66a9e20d27b44295737cc0f4dc00cf1a06a36, manage-campaign blob 7c135f3008cfc9bbc95b629c4caa38eb8da5d9e8, identical at A12 1c1a9862dc1c844b05ea8681b6b316c88e8af999; the worker revalidates both at A.
 Scheduling: this plan commit exists only because BGOW-001.151 left the active slot; the adoption cycle runs before the next eligible dispatch. The BGOW-001.45 dependency list was extended with this task in the same plan commit.
