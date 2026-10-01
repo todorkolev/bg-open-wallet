@@ -1,0 +1,70 @@
+---
+id: BGOW-001.167
+title: >-
+  Adopt the reviewed repair-family and pre-gate review wording in the
+  implement-task and manage-campaign skills
+status: To Do
+assignee: []
+created_date: '2026-10-01 15:10'
+updated_date: '2026-10-01 15:10'
+labels:
+  - controlled-change
+  - automation
+milestone: m-0
+dependencies:
+  - BGOW-001.02
+  - BGOW-001.165
+references:
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+modified_files:
+  - automation/skills/implement-task/SKILL.md
+  - automation/skills/manage-campaign/SKILL.md
+parent_task_id: BGOW-001
+type: chore
+ordinal: 166000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-10
+Blocking decisions: none
+Outcome: the implement-task and manage-campaign skills carry, byte for byte, the independently reviewed v4 repair-family and pre-gate review wording: a per-family repair row with isolation, sibling-fixture and out-of-fence rules; the engineering-iteration definition; the two-failure consequence with the existing bounded triage as the whole-task diagnosis; a changed mechanism and falsifier for a repeated finding key before another dispatch; a pre-gate review that returns only the existing PASS, REWORK or BLOCKED verdicts; and a fresh reviewer for the final re-review of the unchanged candidate. No other path, role, verdict token, schema, runtime, model or permission rule changes.
+requirement_ids: GOV-002; SUP-001
+acceptance_ids: ACC-035
+
+Basis: the external proposal patch b9e200f6b9faa305b9da7943e752580349a9f8231cefa9d09c3b72dd1f886adc, independently reviewed PASS (report sha256 970c12cb0b72074441622d29d00b68529269512a4db684d71fb4d867780923d7). That proposal PASS authorizes nothing; this task is the adoption route.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Byte-exact adoption. The pre-images recorded at A are the implement-task blob 86d66a9e20d27b44295737cc0f4dc00cf1a06a36 (last touched 56b05d5f) and the manage-campaign blob 7c135f3008cfc9bbc95b629c4caa38eb8da5d9e8 (last touched 559c9ba0); both were identical at A12 1c1a9862 and at main 92b194a6 when this contract was prepared. If either differs at A, re-run the patch check and send the real delta to review before dispatch. The candidate's two post-image blobs equal 50c0cd300aefc9e59e7963ac20a426c1a71e8e6a (implement-task) and 0d11fee1cd6dd06cddad2a95526a714b5055d5fc (manage-campaign), i.e. the reviewed patch b9e200f6b9faa305b9da7943e752580349a9f8231cefa9d09c3b72dd1f886adc applied to those pre-images (patch -p1, 31 added lines: 13 added/1 removed and 18 added/0 removed); a different pre-image gives different expected blobs, recomputed and re-reviewed.
+- [ ] #2 Scope. `git diff --name-only A C` is exactly automation/skills/implement-task/SKILL.md and automation/skills/manage-campaign/SKILL.md; no role, review-task, security-reviewer, generated adapter, test, schema, config, ledger, docs, baseline or .gitmodules/upstream change; no new verdict token, role, schema, framework, daemon, timer, resume semantics, or model/permission/routing change. C is one non-merge commit on A.
+- [ ] #3 The reviewed wording holds in the final text (read-checks, not runtime proof): a pre-gate review with only NON-BLOCKING findings returns BLOCKED naming each pending gate, never REWORK; any substantiated BLOCKING finding returns REWORK listing all blockers; a pre-gate review is never PASS or acceptance; PASS comes only from the later review of the same unchanged C by a fresh reviewer covering every AC, DoD item and required gate; a repeated finding key, product or not, needs a changed mechanism and falsifier before another dispatch; the bounded triage is the whole-task diagnosis when it covers the whole task, and the plan check follows; the wording reads "C committed and campaign HEAD still A"; receipts are reused only under the existing receipt rule, never across SHAs; counters are derived from canonical history, never capped or reset; each repair row carries invariant/AC citation, frozen AC IDs and old status, callers and siblings, mechanism, executed counterexample, positive control, trust-boundary negative or mutation red, fence disposition, owner and remaining validation, with the Phase A record or a linked annex by locator and SHA-256, isolated authorized observation only, a sibling fixture check before a shared-invariant edit, and an out-of-fence path routed to the reviewed plan route.
+- [ ] #4 Checks run once each on the candidate, in this order. First the truly cheap checks, recorded: the patch check on the A pre-images (or the blob equality of AC 1) and `python3 automation/generators/render_agent_definitions.py --check` (adapters unchanged, none regenerated). Then ONE mandatory `make verify-automation` with native exit 0, and `git diff --check` exit 0. The repository's `verify-automation` target is the Backlog CLI 1.48.0 version check plus `./automation/bin/swarm validate`; the worker records the target definition at A, and its single run is the swarm validation of the candidate, so `swarm validate` is not run separately on the same candidate. If the target at A no longer runs `swarm validate`, the worker runs it once separately and records why. No result is reused across SHAs. The strict To Do Plan-only unit-retention route does not apply to this instruction-text candidate. The task-bound `swarm preflight --phase pre-work` runs at activation (exact A, worker checkout), not at P. P is validated by one worker `make verify-automation` of the committed clean P, which runs the `swarm validate` that Start step 6 requires, followed by the fresh exact-P semantic review and the dispatch preflight.
+- [ ] #5 A fresh independent exact-C review (new context; not the worker, not the BGOW-001.151 C14 reviewers, not a continuation of any proposal reviewer) compares `git diff A C` to the patch hash and the blob IDs, re-checks AC 3 against AGENTS.md, automation/roles/reviewer.md lines 74-76 and the manage-campaign pre-image lines 397-398 (a NON-BLOCKING finding does not by itself return a candidate), and returns PASS, REWORK or BLOCKED only, bound to C.
+- [ ] #6 The task has no human-demo criterion and no Demo Pending of its own; an accepted Demo Pending predecessor neither blocks it nor adds a human checkpoint. No waiver, fake Done or fabricated demo.
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+- [ ] #4 Expected and actual blobs, the patch hash, the review comparison and the check logs are recorded with the candidate evidence.
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Adopt the already independently reviewed wording byte-exactly and add nothing. At A the worker records the two pre-image blobs and computes the expected post-image blobs; applies the reviewed patch with `patch -p1` or `git apply` in the isolated worktree; commits one Conventional Commit, for example `chore(automation): adopt reviewed repair-family and pre-gate review wording`; runs the cheap patch/blob and adapter checks of AC 4 first, then one `make verify-automation` (the version check plus `swarm validate`; no separate `swarm validate` on the same candidate) and `git diff --check`; and freezes logs and hashes under `$HOME/bgow-scratch/evidence/<task>/<attempt>/<agent-id>/`. Any wording change is a real delta: it needs a new proposal review and, when it changes this contract, a new plan commit, never an in-task edit. Capacity: one worker worktree of about 200 MB plus evidence under 64 MiB, charged by ROOT at activation against the free space then current; no build, image or full repository gate.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Process lineage (external evidence; this is plan provenance, not an attempt and not a review of this task): patch /home/vscode/bgow-scratch/evidence/BGOW-001.151/12/owner-consolidated-review/v4-local-proposal/PROPOSED-WORKFLOW-v4.patch sha256 b9e200f6b9faa305b9da7943e752580349a9f8231cefa9d09c3b72dd1f886adc; finding disposition 39f1a55cd388c447a3901b1605fc268a91db2bd604c5a5dc70ca1339c8419bef; independent proposal review PASS .../independent-local-proposal-review/v4/REPORT-V4.md sha256 970c12cb0b72074441622d29d00b68529269512a4db684d71fb4d867780923d7 (after REWORK reviews of v2 and v3, both closed in v4).
+Pre-images at main 92b194a6a72fb4d00a30eb0196fb4cf02ce57bea: implement-task blob 86d66a9e20d27b44295737cc0f4dc00cf1a06a36, manage-campaign blob 7c135f3008cfc9bbc95b629c4caa38eb8da5d9e8, identical at A12 1c1a9862dc1c844b05ea8681b6b316c88e8af999; the worker revalidates both at A.
+Scheduling: this plan commit exists only because BGOW-001.151 left the active slot; the adoption cycle runs before the next eligible dispatch. The BGOW-001.45 dependency list was extended with this task in the same plan commit.
+<!-- SECTION:NOTES:END -->
