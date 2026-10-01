@@ -83,7 +83,7 @@ class ControlPlaneComposition private constructor(
 
         private val EXPECTED_COMPONENTS = listOf(
             ComponentBinding("OPS-PLATFORM", "infra/platform/compose.yaml", "39cbe75ced5331b7c4c73e116b0d12eef3e3954d1de60a1dbc919e665e92ed5c", "ops-platform"),
-            ComponentBinding("OPS-IAM", "infra/iam/compose.yaml", "f54867053706c43c597a99c49babe6143b36f6e5d313a9233663cec3b974fb28", "ops-iam"),
+            ComponentBinding("OPS-IAM", "infra/iam/compose.yaml", "6402f63ae19b59660d17713eb18437a247b999fe228a7202bbfcdc847b7d4bf0", "ops-iam"),
             ComponentBinding("OPS-KEYS", "infra/key-management/compose.yaml", "6ee74f276e7fbb34bbb5809d5e6a6797dd605062130426aec30b822e06909dfb", "ops-keys"),
             ComponentBinding("OPS-OBS", "infra/observability/compose.yaml", "81443733e56c11905e22c9b8848f957940ef6e6e80d7e4042557147517bdc2bd", "ops-obs"),
             ComponentBinding("OPS-EVIDENCE", "infra/evidence/compose.yaml", "2bad721071207b5266b98c088fe3613698cb2f66fd445836aa8a1e1d8ad62864", "ops-evidence"),

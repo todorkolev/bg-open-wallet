@@ -12,6 +12,13 @@ data object JsonNull : JsonValue
 
 class StrictJson private constructor(private val source: String) {
     private var offset = 0
+    private var depth = 0
+
+    // Bounded nesting: recursive descent on hostile input must not overflow the stack.
+    private inline fun <T> nested(block: () -> T): T {
+        if (++depth > MAX_DEPTH) fail("nesting too deep")
+        try { return block() } finally { depth-- }
+    }
 
     private fun fail(message: String): Nothing = throw IllegalArgumentException("JSON byte $offset: $message")
 
@@ -28,8 +35,8 @@ class StrictJson private constructor(private val source: String) {
         whitespace()
         if (offset >= source.length) fail("expected value")
         return when (source[offset]) {
-            '{' -> objectValue()
-            '[' -> arrayValue()
+            '{' -> nested { objectValue() }
+            '[' -> nested { arrayValue() }
             '"' -> JsonString(stringValue())
             't' -> { literal("true"); JsonBoolean(true) }
             'f' -> { literal("false"); JsonBoolean(false) }
@@ -214,3 +221,5 @@ internal fun JsonValue.objectValue(): JsonObject = this as? JsonObject ?: error(
 internal fun JsonValue.arrayValue(): JsonArray = this as? JsonArray ?: error("expected JSON array")
 internal fun JsonValue.stringValue(): String = (this as? JsonString)?.value ?: error("expected JSON string")
 internal fun JsonValue.integerValue(): Long = (this as? JsonInteger)?.value ?: error("expected JSON integer")
+
+private const val MAX_DEPTH = 64

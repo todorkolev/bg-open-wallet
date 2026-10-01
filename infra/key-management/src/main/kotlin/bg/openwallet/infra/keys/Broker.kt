@@ -2,23 +2,19 @@ package bg.openwallet.infra.keys
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.net.URI
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.Signature
-import java.security.cert.CertPathValidator
 import java.security.cert.CertificateFactory
-import java.security.cert.PKIXParameters
-import java.security.cert.TrustAnchor
 import java.security.cert.X509Certificate
-import java.time.Duration
 import java.time.Instant
 import java.util.Base64
-import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.KeyAgreement
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -26,80 +22,11 @@ import javax.crypto.Mac
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import java.security.spec.X509EncodedKeySpec
 
-enum class KeyStatus { CURRENT, NEXT, RETIRED_VALIDATION_ONLY, REVOKED, DESTROYED }
 enum class OpaqueOperation { SIGN, CA_SIGN, MAC, DERIVE, ENCRYPT, DECRYPT, TLS_SERVER_HANDSHAKE_SIGN }
 
-enum class KeyBrokerRefusalReason {
-    UNKNOWN_KEY,
-    EMPTY_CERTIFICATE_CHAIN,
-    MALFORMED_CERTIFICATE,
-    REVERSED_CERTIFICATE_CHAIN,
-    SELF_SIGNED_CERTIFICATE,
-    EXPIRED_CREDENTIAL,
-    NOT_YET_VALID_CREDENTIAL,
-    CA_LEAF_CREDENTIAL,
-    EXCESSIVE_CREDENTIAL_LIFETIME,
-    MISSING_DIGITAL_SIGNATURE_USAGE,
-    MISSING_URI_SAN,
-    MULTIPLE_URI_SANS,
-    INVALID_SPIFFE_ID,
-    UNVERIFIABLE_CREDENTIAL,
-    WRONG_IDENTITY,
-    WRONG_DOMAIN,
-    WRONG_PURPOSE,
-    NON_CURRENT_KEY_STATUS,
-    WRONG_OPERATION,
-    KEY_REUSE,
-    INVALID_PLAINTEXT_SIZE,
-    PLAINTEXT_DIGEST_MISMATCH,
-    MALFORMED_WRAPPED_KEY,
-    AUTHENTICATION_FAILED,
-}
-
-class KeyBrokerRefusalException internal constructor(
-    val reason: KeyBrokerRefusalReason,
-    cause: Throwable? = null,
-) : IllegalStateException("key broker refused: ${reason.name}", cause)
-
 internal data class KeyBrokerEnforcement(val workloadAuthorisation: Boolean = true)
-
-data class Approval(val role: String, val subject: String)
-
-class OpaqueSignature internal constructor(
-    val keyVersionId: String,
-    signature: ByteArray,
-    publicKeySpki: ByteArray,
-) {
-    private val storedSignature = signature.clone()
-    private val storedPublicKeySpki = publicKeySpki.clone()
-    val signature: ByteArray get() = storedSignature.clone()
-    val publicKeySpki: ByteArray get() = storedPublicKeySpki.clone()
-}
-
-/**
- * Persistent envelope returned by per-object custody. It contains only
- * ciphertext, nonces and a wrapped DEK; neither the DEK nor the custody key is
- * representable on the public surface.
- */
-class OpaqueWrappedObject(
-    val logicalKeyId: String,
-    val keyVersionId: String,
-    objectNonce: ByteArray,
-    ciphertext: ByteArray,
-    wrappingNonce: ByteArray,
-    wrappedDek: ByteArray,
-) {
-    private val storedObjectNonce = objectNonce.clone()
-    private val storedCiphertext = ciphertext.clone()
-    private val storedWrappingNonce = wrappingNonce.clone()
-    private val storedWrappedDek = wrappedDek.clone()
-
-    val objectNonce: ByteArray get() = storedObjectNonce.clone()
-    val ciphertext: ByteArray get() = storedCiphertext.clone()
-    val wrappingNonce: ByteArray get() = storedWrappingNonce.clone()
-    val wrappedDek: ByteArray get() = storedWrappedDek.clone()
-}
 
 private sealed interface KeyMaterial {
     val versionId: String
@@ -124,9 +51,10 @@ class TypedKeyBroker(
     private val catalogue: KeyCatalogue,
     private val random: SecureRandom = SecureRandom(),
     private val clock: () -> Instant = Instant::now,
-) {
+) : OpaqueKeyOperations {
     private val keys = ConcurrentHashMap<String, StoredKey>()
     private val destroyedKeys = ConcurrentHashMap.newKeySet<String>()
+    private val agreements = ConcurrentHashMap<String, AgreementLease>()
     private val provisioningLock = Any()
     private var workloadTrustRoot: X509Certificate? = null
     private var workloadIssuer: WorkloadSvidIssuer? = null
@@ -158,7 +86,7 @@ class TypedKeyBroker(
         issuer
     }
 
-    fun sign(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): OpaqueSignature {
+    override fun sign(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): OpaqueSignature {
         return signWithEnforcement(svid, keyId, purpose, domain, payload, KeyBrokerEnforcement())
     }
 
@@ -184,7 +112,7 @@ class TypedKeyBroker(
         return OpaqueSignature(material.versionId, signer.sign(), material.pair.public.encoded.clone())
     }
 
-    fun mac(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): ByteArray {
+    override fun mac(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): ByteArray {
         val input = payload.clone()
         val key = authorised(svid, keyId, purpose, domain, KeyBrokerEnforcement())
         val material = key.material as? KeyMaterial.Symmetric ?: refused(KeyBrokerRefusalReason.WRONG_OPERATION)
@@ -199,7 +127,7 @@ class TypedKeyBroker(
      * inside OPS-KEYS. Plaintext is consumed once from a bounded stream; no DEK
      * or provider key object crosses the broker boundary.
      */
-    fun wrap(
+    override fun wrap(
         svid: WorkloadSvid,
         keyId: String,
         purpose: String,
@@ -271,7 +199,7 @@ class TypedKeyBroker(
     }
 
     /** Unwraps and decrypts inside OPS-KEYS; only bounded object plaintext leaves. */
-    fun unwrap(
+    override fun unwrap(
         svid: WorkloadSvid,
         wrapped: OpaqueWrappedObject,
         purpose: String,
@@ -321,11 +249,109 @@ class TypedKeyBroker(
         }
     }
 
+    override fun agreementPublic(
+        svid: WorkloadSvid, keyId: String, purpose: String, domain: String,
+        expectedPartyV: ByteArray, advertisedEnc: Set<String>,
+    ): OpaqueAgreementPublic {
+        if (expectedPartyV.size !in 1..1024 || advertisedEnc.isEmpty() ||
+            !advertisedEnc.all { it in setOf("A128GCM", "A256GCM") }) {
+            refused(KeyBrokerRefusalReason.INVALID_AGREEMENT)
+        }
+        val definition = resolveAgreementDefinition(keyId, purpose, domain)
+        if (verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+        val key = synchronized(provisioningLock) {
+            if (keyId in destroyedKeys || keys.containsKey(keyId)) refused(KeyBrokerRefusalReason.KEY_REUSE)
+            createStored(definition).also {
+                keys[keyId] = it
+                agreements[keyId] = AgreementLease(expectedPartyV, advertisedEnc.toSet(), clock())
+            }
+        }
+        val pair = (key.material as KeyMaterial.Asymmetric).pair
+        val (x, y) = JoseAgreementEnvelope.publicCoordinates(pair.public.encoded)
+        return OpaqueAgreementPublic(key.material.versionId, x, y)
+    }
+
+    override fun decryptAgreement(
+        svid: WorkloadSvid, keyId: String, purpose: String, domain: String, compactJwe: ByteArray,
+    ): ByteArray {
+        val key = authorised(svid, keyId, purpose, domain, KeyBrokerEnforcement())
+        if (key.definition.keyClass != KeyClass.EPHEMERAL_P256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        val lease = agreements[keyId] ?: refused(KeyBrokerRefusalReason.INVALID_AGREEMENT)
+        synchronized(lease) {
+            if (lease.expired(clock())) {
+                expireAgreement(keyId, key)
+                refused(KeyBrokerRefusalReason.AGREEMENT_EXPIRED)
+            }
+            val envelope = try {
+                JoseAgreementEnvelope.parse(compactJwe, keyId, lease.partyV, lease.advertisedEnc)
+            } catch (failure: Exception) { refused(KeyBrokerRefusalReason.INVALID_AGREEMENT, failure) }
+            lease.bind(envelope.ciphertextDigestHex)
+            return try {
+                val material = key.material as KeyMaterial.Asymmetric
+                val peer = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(envelope.peerSpki))
+                val agreement = KeyAgreement.getInstance("ECDH")
+                agreement.init(material.pair.private)
+                agreement.doPhase(peer, true)
+                val shared = agreement.generateSecret()
+                val bits = if (envelope.enc == "A128GCM") 128 else 256
+                val algorithm = envelope.enc.toByteArray(Charsets.US_ASCII)
+                val info = java.nio.ByteBuffer.allocate(4 + algorithm.size + 4 + envelope.apu.size + 4 + envelope.apv.size + 4)
+                    .putInt(algorithm.size).put(algorithm)
+                    .putInt(envelope.apu.size).put(envelope.apu)
+                    .putInt(envelope.apv.size).put(envelope.apv)
+                    .putInt(bits).array()
+                val digest = MessageDigest.getInstance("SHA-256")
+                digest.update(byteArrayOf(0, 0, 0, 1))
+                digest.update(shared)
+                digest.update(info)
+                shared.fill(0)
+                val derived = digest.digest()
+                val cek = derived.copyOf(bits / 8)
+                derived.fill(0)
+                try {
+                    val decryptor = Cipher.getInstance("AES/GCM/NoPadding")
+                    decryptor.init(Cipher.DECRYPT_MODE, SecretKeySpec(cek, "AES"), GCMParameterSpec(128, envelope.iv))
+                    decryptor.updateAAD(envelope.aad)
+                    decryptor.doFinal(envelope.ciphertextAndTag)
+                } finally { cek.fill(0) }
+            } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+        }
+    }
+
+    override fun finishAgreement(
+        svid: WorkloadSvid, keyId: String, purpose: String, domain: String, ciphertextDigestHex: String,
+    ): Boolean {
+        val key = authorised(svid, keyId, purpose, domain, KeyBrokerEnforcement())
+        if (key.definition.keyClass != KeyClass.EPHEMERAL_P256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        val lease = agreements[keyId] ?: refused(KeyBrokerRefusalReason.INVALID_AGREEMENT)
+        synchronized(lease) {
+            if (lease.expired(clock())) {
+                expireAgreement(keyId, key)
+                refused(KeyBrokerRefusalReason.AGREEMENT_EXPIRED)
+            }
+            if (lease.digest.get() != ciphertextDigestHex || !ciphertextDigestHex.matches(Regex("[0-9a-f]{64}"))) {
+                refused(KeyBrokerRefusalReason.CIPHERTEXT_ALREADY_BOUND)
+            }
+            if (!key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.DESTROYED)) return false
+            keys.remove(keyId, key)
+            agreements.remove(keyId, lease)
+            destroyedKeys += keyId
+            return true
+        }
+    }
+
+    private fun expireAgreement(keyId: String, key: StoredKey) {
+        key.status.set(KeyStatus.DESTROYED)
+        keys.remove(keyId, key)
+        agreements.remove(keyId)
+        destroyedKeys += keyId
+    }
+
     /** Validates an SVID against this run's PKIX root for a downstream exact policy. */
     fun verifiedWorkloadIdentity(svid: WorkloadSvid): String = verifiedSpiffeId(svid)
 
     /** Destroys one resolved per-object custody key without a plaintext fallback. */
-    fun destroyForCryptoErasure(
+    override fun destroyForCryptoErasure(
         svid: WorkloadSvid,
         keyId: String,
         purpose: String,
@@ -343,13 +369,19 @@ class TypedKeyBroker(
         return true
     }
 
-    fun revoke(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
+    /** AEAD-30 rotation is admitted only by the token-backed execution unit. */
+    override fun rotateEnvelope(
+        svid: WorkloadSvid, keyId: String, purpose: String, domain: String,
+        approvals: Set<Approval>,
+    ): String = refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+
+    override fun revoke(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
         val key = keys[keyId] ?: return false
         if (!identityMatches(svid, domain, key.definition) || !distinctApproval(approvals, "MAKER", "CHECKER")) return false
         return key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.REVOKED)
     }
 
-    fun destroy(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
+    override fun destroy(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
         val key = keys[keyId] ?: return false
         if (!identityMatches(svid, domain, key.definition) || !distinctApproval(approvals, "KEY_CUSTODIAN", "CHECKER")) return false
         while (true) {
@@ -363,7 +395,7 @@ class TypedKeyBroker(
         }
     }
 
-    fun status(keyId: String): KeyStatus? = keys[keyId]?.status?.get()
+    override fun status(keyId: String): KeyStatus? = keys[keyId]?.status?.get()
         ?: KeyStatus.DESTROYED.takeIf { keyId in destroyedKeys }
 
     private fun authorised(
@@ -392,76 +424,11 @@ class TypedKeyBroker(
         requestedDomain == definition.domain &&
             runCatching { verifiedSpiffeId(svid) }.getOrNull() == authorisedSpiffeId(definition)
 
-    private fun verifiedSpiffeId(svid: WorkloadSvid): String {
-        val root = workloadTrustRoot ?: refused(KeyBrokerRefusalReason.UNVERIFIABLE_CREDENTIAL)
-        val encodedChain = svid.certificateChainDer()
-        if (encodedChain.isEmpty()) refused(KeyBrokerRefusalReason.EMPTY_CERTIFICATE_CHAIN)
-        val certificates = try {
-            encodedChain.map(::parseCertificate)
-        } catch (failure: Exception) {
-            refused(KeyBrokerRefusalReason.MALFORMED_CERTIFICATE, failure)
-        }
-        val leaf = certificates.first()
-        if (certificates.size > 1 && leaf.basicConstraints >= 0) {
-            refused(KeyBrokerRefusalReason.REVERSED_CERTIFICATE_CHAIN)
-        }
-        if (leaf.subjectX500Principal == leaf.issuerX500Principal && runCatching { leaf.verify(leaf.publicKey) }.isSuccess) {
-            refused(KeyBrokerRefusalReason.SELF_SIGNED_CERTIFICATE)
-        }
-        val now = clock()
-        if (now.isAfter(leaf.notAfter.toInstant())) refused(KeyBrokerRefusalReason.EXPIRED_CREDENTIAL)
-        if (now.isBefore(leaf.notBefore.toInstant())) refused(KeyBrokerRefusalReason.NOT_YET_VALID_CREDENTIAL)
-        if (leaf.basicConstraints != -1) refused(KeyBrokerRefusalReason.CA_LEAF_CREDENTIAL)
-        if (Duration.between(leaf.notBefore.toInstant(), leaf.notAfter.toInstant()) > Duration.ofHours(24)) {
-            refused(KeyBrokerRefusalReason.EXCESSIVE_CREDENTIAL_LIFETIME)
-        }
-        if (leaf.keyUsage?.getOrNull(0) != true) refused(KeyBrokerRefusalReason.MISSING_DIGITAL_SIGNATURE_USAGE)
-        val uriSans = try {
-            leaf.subjectAlternativeNames.orEmpty()
-                .filter { it.size >= 2 && it[0] == 6 }
-                .map { it[1] as? String ?: refused(KeyBrokerRefusalReason.INVALID_SPIFFE_ID) }
-        } catch (failure: KeyBrokerRefusalException) {
-            throw failure
-        } catch (failure: Exception) {
-            refused(KeyBrokerRefusalReason.INVALID_SPIFFE_ID, failure)
-        }
-        if (uriSans.isEmpty()) refused(KeyBrokerRefusalReason.MISSING_URI_SAN)
-        if (uriSans.size > 1) refused(KeyBrokerRefusalReason.MULTIPLE_URI_SANS)
-        val identity = try {
-            URI(uriSans.single())
-        } catch (failure: Exception) {
-            refused(KeyBrokerRefusalReason.INVALID_SPIFFE_ID, failure)
-        }
-        if (
-            identity.scheme != "spiffe" || identity.host == null || identity.userInfo != null ||
-            identity.port != -1 || identity.query != null || identity.fragment != null
-        ) {
-            refused(KeyBrokerRefusalReason.INVALID_SPIFFE_ID)
-        }
-        val parameters = PKIXParameters(setOf(TrustAnchor(root, null))).apply {
-            isRevocationEnabled = false
-            date = Date.from(now)
-        }
-        try {
-            val path = CertificateFactory.getInstance("X.509").generateCertPath(certificates)
-            CertPathValidator.getInstance("PKIX").validate(path, parameters)
-        } catch (failure: Exception) {
-            refused(KeyBrokerRefusalReason.UNVERIFIABLE_CREDENTIAL, failure)
-        }
-        return identity.toASCIIString()
-    }
-
-    private fun authorisedSpiffeId(definition: StaticKeyDefinition): String = when (definition.keyId) {
-        "transparency-log-signer", "transparency-log-c2sp-note-signer" ->
-            "spiffe://bg-open-wallet.test/transparency/log"
-        "witness-release-operator", "witness-release-operator-c2sp" ->
-            "spiffe://bg-open-wallet.test/witness/release-operator"
-        "witness-independent-review", "witness-independent-review-c2sp" ->
-            "spiffe://bg-open-wallet.test/witness/independent-review"
-        "witness-audit", "witness-audit-c2sp" ->
-            "spiffe://bg-open-wallet.test/witness/audit"
-        else -> "spiffe://bg-open-wallet.test/${definition.serviceOwner.lowercase()}"
-    }
+    private fun verifiedSpiffeId(svid: WorkloadSvid): String =
+        WorkloadIdentityVerifier(
+            workloadTrustRoot ?: refused(KeyBrokerRefusalReason.UNVERIFIABLE_CREDENTIAL),
+            clock,
+        ).verifiedSpiffeId(svid)
 
     private fun resolvePerRecordDefinition(keyId: String, purpose: String, domain: String): StaticKeyDefinition {
         val pattern = catalogue.pattern(keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
@@ -469,6 +436,14 @@ class TypedKeyBroker(
         if (domain !in pattern.domains || pattern.domains.size != 1) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
         if (purpose != pattern.purpose) refused(KeyBrokerRefusalReason.WRONG_PURPOSE)
         return StaticKeyDefinition(keyId, pattern.purpose, pattern.keyClass, pattern.serviceOwner, domain)
+    }
+
+    private fun resolveAgreementDefinition(keyId: String, purpose: String, domain: String): StaticKeyDefinition {
+        val pattern = catalogue.pattern(keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        if (pattern.keyClass != KeyClass.EPHEMERAL_P256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        if (pattern.domains != setOf(domain)) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
+        if (purpose != pattern.purpose) refused(KeyBrokerRefusalReason.WRONG_PURPOSE)
+        return StaticKeyDefinition(keyId, purpose, pattern.keyClass, pattern.serviceOwner, domain)
     }
 
     private fun distinctApproval(approvals: Set<Approval>, first: String, second: String): Boolean {

@@ -35,6 +35,27 @@ data class PatternKeyDefinition(
     val domains: Set<String>,
     val policy: Map<String, JsonValue>,
 ) {
+    /** A row override replaces the 15-minute AEAD-30 default; it never stacks with it. */
+    fun decryptOverlapMinutes(): Long {
+        require(keyClass == KeyClass.ENVELOPE_AEAD_AES256) { "decrypt overlap applies only to AEAD-30" }
+        val minutes = policy["decrypt_overlap_minutes"]
+        val hours = policy["decrypt_overlap_hours"]
+        require(minutes == null || hours == null) { "ambiguous decrypt overlap" }
+        val duration = when {
+            minutes != null -> (minutes as? JsonInteger)?.value
+                ?: throw IllegalArgumentException("invalid decrypt overlap minutes")
+            hours != null -> {
+                val value = (hours as? JsonInteger)?.value
+                    ?: throw IllegalArgumentException("invalid decrypt overlap hours")
+                require(value in 1L..24L) { "excess decrypt overlap" }
+                value * 60
+            }
+            else -> 15L
+        }
+        require(duration in 1L..1440L) { "excess decrypt overlap" }
+        return duration
+    }
+
     fun matches(logicalKeyId: String): Boolean {
         val open = keyIdPattern.indexOf('{')
         if (open < 0) return logicalKeyId == keyIdPattern
@@ -58,7 +79,21 @@ data class ArtefactBinding(val artefactId: String, val keyId: String, val operat
  */
 enum class KeySelection(val profileId: String, val executionOverlay: String) {
     SYNTHETIC_E2E_V1("onboarding-synthetic-v1", "SYNTHETIC_E2E_V1"),
-    SYNTHETIC_FULL_V1("synthetic-full-v1", "SYNTHETIC_FULL_V1"),
+    SYNTHETIC_FULL_V1("synthetic-full-v1", "SYNTHETIC_FULL_V1");
+
+    companion object {
+        /**
+         * The running broker's only selection input is an explicit build/deployment
+         * profile id (DEC-030: `select_at: BUILD_AND_DEPLOYMENT`, `runtime_fallback:
+         * PROHIBITED`). A missing, blank or unknown value is refused; there is no
+         * default, in particular never the parent E2E selection.
+         */
+        fun fromProfileId(profileId: String?): KeySelection {
+            require(!profileId.isNullOrBlank()) { "missing broker configuration: BGOW_PROFILE_ID" }
+            return entries.singleOrNull { it.profileId == profileId }
+                ?: throw IllegalArgumentException("synthetic key provider refused outside the synthetic profile")
+        }
+    }
 }
 
 enum class SelectedCatalogueRefusal {
@@ -77,6 +112,9 @@ enum class SelectedCatalogueRefusal {
     UNKNOWN_CHAIN_KIND,
     UNPUBLISHED_ROOT_REFERENCE,
     UNKNOWN_OWNER_OR_CLASS,
+    EXTRA_SELECTED_KEY_ROW,
+    UNBOUND_OR_EXTRA_ARTEFACT_BINDING,
+    FULL_ROW_UNDER_E2E_SELECTION,
 }
 
 class SelectedCatalogueRefused(val reason: SelectedCatalogueRefusal) : IllegalArgumentException(reason.name)
@@ -145,16 +183,33 @@ class KeyCatalogue private constructor(
 
     fun onlineActorLeaf(actorId: String): OnlineActorLeaf? = onlineActorLeaves.singleOrNull { it.actorId == actorId }
 
+    /** Whether the selected catalogue declares the token domain; a broker starts only for a declared one. */
+    fun declaresDomain(domain: String): Boolean =
+        staticKeys.any { it.domain == domain } || patternKeys.any { domain in it.domains }
+
+    /** An E2E-selected catalogue carries no FULL key row and no FULL artefact binding. */
+    private fun rejectFullRows() {
+        if (staticKeys.any { it.keyId in REQUIRED_FULL_KEY_ADDITIONS } ||
+            artefactBindings.any { it.keyId in REQUIRED_FULL_KEY_ADDITIONS }
+        ) {
+            throw SelectedCatalogueRefused(SelectedCatalogueRefusal.FULL_ROW_UNDER_E2E_SELECTION)
+        }
+    }
+
     init {
         // The selected-profile refusals are decided first, so a delta defect is
         // reported with its own typed reason instead of a generic cardinality error.
-        if (selection == KeySelection.SYNTHETIC_FULL_V1) validateFullSelection()
+        if (selection == KeySelection.SYNTHETIC_FULL_V1) validateFullSelection() else rejectFullRows()
         require(staticById.size == staticKeys.size) { "static catalogue cardinality or uniqueness" }
         require(patternKeys.size == 29 && patternKeys.map { it.keyIdPattern }.toSet().size == 29) {
             "pattern catalogue cardinality or uniqueness"
         }
         require(staticKeys.all { it.domain.isNotBlank() && it.serviceOwner.isNotBlank() && it.purpose.isNotBlank() })
         require(patternKeys.all { it.domains.isNotEmpty() && it.serviceOwner.isNotBlank() && it.purpose.isNotBlank() })
+        require((staticKeys.map { it.serviceOwner } + patternKeys.map { it.serviceOwner })
+            .all { it in KNOWN_SERVICE_OWNERS }) { "unknown service owner" }
+        patternKeys.filter { it.keyClass == KeyClass.ENVELOPE_AEAD_AES256 }
+            .forEach(PatternKeyDefinition::decryptOverlapMinutes)
         val supply = staticById["supply-chain-tool-signer"]
         require(supply?.domain == "supply-chain-tooling") { "supply-chain signer domain" }
         require(supplyChainBinding == ArtefactBinding("RELEASE_SUPPLY_CHAIN_TOOL_IMAGE", "supply-chain-tool-signer", "SIGN")) {
@@ -211,6 +266,18 @@ class KeyCatalogue private constructor(
             if (staticById[binding.keyId] == null) throw SelectedCatalogueRefused(SelectedCatalogueRefusal.UNKNOWN_BOUND_KEY)
         }
         validateFullPublications()
+        // The addition set is exactly the seven accepted key rows with exactly one SIGN binding each.
+        // An absent row is already refused above (the publication and binding checks name it); an
+        // extra or unknown row and any extra, missing or non-SIGN binding are refused here.
+        if (selectedStaticKeyAdditions.any { it.keyId !in REQUIRED_FULL_KEY_ADDITIONS }) {
+            throw SelectedCatalogueRefused(SelectedCatalogueRefusal.EXTRA_SELECTED_KEY_ROW)
+        }
+        val added = artefactBindings.drop(1)
+        if (added.map { it.keyId }.toSet() != REQUIRED_FULL_KEY_ADDITIONS.toSet() ||
+            added.size != REQUIRED_FULL_KEY_ADDITIONS.size || added.any { it.operation != "SIGN" }
+        ) {
+            throw SelectedCatalogueRefused(SelectedCatalogueRefusal.UNBOUND_OR_EXTRA_ARTEFACT_BINDING)
+        }
         require(negativeOracles.size > 33 && negativeOracles.toSet().size == negativeOracles.size) {
             "negative oracle registry"
         }
@@ -279,6 +346,17 @@ class KeyCatalogue private constructor(
         const val PARENT_STATIC_KEY_COUNT: Int = 45
         const val PARENT_TRUST_ROOT_COUNT: Int = 9
 
+        /** Exactly the seven BGOW-001.81 key rows the FULL selection adds, each in its own domain. */
+        val REQUIRED_FULL_KEY_ADDITIONS: List<String> = listOf(
+            "membership-credential-signer",
+            "membership-status-signer",
+            "provider-status-signer",
+            "browser-intermediary-request-signer",
+            "membership-rp-a-request-signer",
+            "membership-rp-b-request-signer",
+            "payment-rp-request-signer",
+        )
+
         /** Exactly the four FULL online RP request-object/JAR signing actors. */
         val REQUIRED_FULL_ONLINE_ACTORS: List<String> = listOf(
             "RP-SYN-BROWSER-INTERMEDIARY",
@@ -297,6 +375,23 @@ class KeyCatalogue private constructor(
         private val SELECTED_FULL_OWNERS: Set<String> =
             setOf("ADP-SCA", "SVC-ATTEST", "SVC-RPREG", "SVC-STATUS", "SVC-VERIFIER")
 
+        private val KNOWN_SERVICE_OWNERS: Set<String> = setOf(
+            "ADP-INCIDENT-NOTIF", "ADP-RP-ACCESS-CA", "ADP-SCA", "ADP-SUPPORT",
+            "OPS-EVIDENCE", "OPS-IAM", "OPS-KEYS", "OPS-OBS", "OPS-PLATFORM",
+            "PKG-TESTKIT", "SVC-ATTEST", "SVC-INCIDENT", "SVC-PID", "SVC-RPREG",
+            "SVC-STATUS", "SVC-TLOG", "SVC-TRUST", "SVC-VAL", "SVC-VERIFIER",
+            "SVC-WIT", "SVC-WP",
+        )
+
+        /**
+         * The broker unit's loader: the catalogue of exactly the explicitly selected profile from the
+         * image's catalogue directory. An E2E selection reads `catalogue.json` only; a FULL selection
+         * adds `catalogue-full-v1.json`. The running broker never calls the one-argument [load].
+         */
+        fun loadSelected(directory: Path, profileId: String?): KeyCatalogue =
+            load(directory.resolve("catalogue.json"), KeySelection.fromProfileId(profileId))
+
+        /** Parent E2E catalogue for tests and tools; it is not a broker default and no broker path calls it. */
         fun load(path: Path): KeyCatalogue = load(path, KeySelection.SYNTHETIC_E2E_V1)
 
         fun load(

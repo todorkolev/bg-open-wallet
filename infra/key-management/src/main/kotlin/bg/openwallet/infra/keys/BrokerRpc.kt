@@ -1,0 +1,478 @@
+package bg.openwallet.infra.keys
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.security.cert.X509Certificate
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
+
+/** One bounded request per mutually authenticated TLS 1.3 connection. No SVID assertion is on the wire. */
+class RemoteKeyBrokerClient(
+    private val tls: SSLContext,
+    private val address: InetSocketAddress,
+    private val serverSpiffeId: String,
+) : OpaqueKeyOperations, TemporalRunOperations {
+    private fun <T> call(
+        svid: WorkloadSvid?,
+        operation: Int,
+        write: DataOutputStream.() -> Unit,
+        read: DataInputStream.() -> T,
+    ): T {
+        val socket = tls.socketFactory.createSocket() as SSLSocket
+        socket.use {
+            it.enabledProtocols = arrayOf("TLSv1.3")
+            it.soTimeout = 10_000
+            it.connect(address, 10_000)
+            it.startHandshake()
+            val local = it.session.localCertificates?.firstOrNull() as? X509Certificate
+                ?: throw IOException("mTLS client certificate missing")
+            if (svid != null && !local.encoded.contentEquals(svid.certificateChainDer().firstOrNull())) {
+                throw IOException("caller SVID differs from the mTLS certificate")
+            }
+            val server = it.session.peerCertificates.firstOrNull() as? X509Certificate
+                ?: throw IOException("mTLS broker certificate missing")
+            if (!server.hasOnlySpiffeId(serverSpiffeId)) throw IOException("wrong broker identity")
+            val output = DataOutputStream(it.outputStream)
+            output.writeInt(WIRE_MAGIC)
+            output.writeByte(operation)
+            output.run(write)
+            output.flush()
+            val input = DataInputStream(it.inputStream)
+            return when (input.readUnsignedByte()) {
+                0 -> input.run(read)
+                1 -> throw KeyBrokerRefusalException(KeyBrokerRefusalReason.valueOf(input.readUTF()))
+                else -> throw IOException("broker protocol failure")
+            }
+        }
+    }
+
+    override fun sign(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray) =
+        call(svid, 1, {
+            writeUTF(keyId); writeUTF(purpose); writeUTF(domain); writeBounded(payload)
+        }, {
+            OpaqueSignature(readUTF(), readBounded(), readBounded())
+        })
+
+    override fun mac(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray) =
+        call(svid, 2, {
+            writeUTF(keyId); writeUTF(purpose); writeUTF(domain); writeBounded(payload)
+        }, { readBounded() })
+
+    override fun wrap(
+        svid: WorkloadSvid,
+        keyId: String,
+        purpose: String,
+        domain: String,
+        authenticatedData: ByteArray,
+        plaintext: java.io.InputStream,
+        expectedPlaintextSha256: String,
+        maximumPlaintextBytes: Long,
+    ): OpaqueWrappedObject {
+        require(maximumPlaintextBytes in 1..MAX_BYTES.toLong())
+        val bytes = plaintext.readNBytes(maximumPlaintextBytes.toInt() + 1)
+        if (bytes.size > maximumPlaintextBytes) throw KeyBrokerRefusalException(KeyBrokerRefusalReason.INVALID_PLAINTEXT_SIZE)
+        return call(svid, 3, {
+            writeUTF(keyId); writeUTF(purpose); writeUTF(domain)
+            writeBounded(authenticatedData); writeBounded(bytes)
+            writeUTF(expectedPlaintextSha256); writeLong(maximumPlaintextBytes)
+        }, { readWrapped() })
+    }
+
+    override fun unwrap(
+        svid: WorkloadSvid,
+        wrapped: OpaqueWrappedObject,
+        purpose: String,
+        domain: String,
+        authenticatedData: ByteArray,
+        maximumPlaintextBytes: Long,
+    ) = call(svid, 4, {
+        writeWrapped(wrapped); writeUTF(purpose); writeUTF(domain)
+        writeBounded(authenticatedData); writeLong(maximumPlaintextBytes)
+    }, { readBounded() })
+
+    override fun destroyForCryptoErasure(svid: WorkloadSvid, keyId: String, purpose: String, domain: String) =
+        call(svid, 5, { writeUTF(keyId); writeUTF(purpose); writeUTF(domain) }, { readBoolean() })
+
+    override fun rotateEnvelope(svid: WorkloadSvid, keyId: String, purpose: String, domain: String,
+                                approvals: Set<Approval>) =
+        call(svid, 12, {
+            writeUTF(keyId); writeUTF(purpose); writeUTF(domain); writeApprovals(approvals)
+        }, { readUTF() })
+
+    override fun revoke(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>) =
+        call(svid, 6, { writeUTF(keyId); writeUTF(domain); writeApprovals(approvals) }, { readBoolean() })
+
+    override fun destroy(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>) =
+        call(svid, 7, { writeUTF(keyId); writeUTF(domain); writeApprovals(approvals) }, { readBoolean() })
+
+    override fun status(keyId: String): KeyStatus? = call(
+        null, 8, { writeUTF(keyId) },
+        { readUTF().takeIf(String::isNotEmpty)?.let(KeyStatus::valueOf) },
+    )
+
+    override fun agreementPublic(
+        svid: WorkloadSvid, keyId: String, purpose: String, domain: String,
+        expectedPartyV: ByteArray, advertisedEnc: Set<String>,
+    ) = call(svid, 9, {
+        require(advertisedEnc.size in 1..2 && advertisedEnc.all { it in setOf("A128GCM", "A256GCM") })
+        writeUTF(keyId); writeUTF(purpose); writeUTF(domain)
+        writeBounded(expectedPartyV)
+        writeByte(advertisedEnc.size)
+        advertisedEnc.sorted().forEach { writeUTF(it) }
+    }, {
+        OpaqueAgreementPublic(readUTF(), readBounded(), readBounded())
+    })
+
+    override fun decryptAgreement(
+        svid: WorkloadSvid, keyId: String, purpose: String, domain: String, compactJwe: ByteArray,
+    ) = call(svid, 10, {
+        writeUTF(keyId); writeUTF(purpose); writeUTF(domain); writeBounded(compactJwe)
+    }, { readBounded() })
+
+    override fun finishAgreement(
+        svid: WorkloadSvid, keyId: String, purpose: String, domain: String, ciphertextDigestHex: String,
+    ) = call(svid, 11, {
+        writeUTF(keyId); writeUTF(purpose); writeUTF(domain); writeUTF(ciphertextDigestHex)
+    }, { readBoolean() })
+
+    override fun prepareProspective(svid: WorkloadSvid, horizon: RunHorizon, lockSha256: String) =
+        call(svid, 13, {
+            writeUTF(horizon.profileId); writeUTF(horizon.executionOverlay); writeUTF(horizon.runId)
+            writeUTF(horizon.generatedAt.toString()); writeUTF(horizon.runStart.toString())
+            writeUTF(horizon.expiresAt.toString()); writeUTF(lockSha256)
+        }, { readBoolean() })
+
+    override fun preparedPublic(svid: WorkloadSvid, keyId: String) =
+        call(svid, 18, { writeUTF(keyId) }, { PreparedSignerPublic(readUTF(), readBounded()) })
+
+    override fun bindBootstrapInputs(svid: WorkloadSvid, inputs: BootstrapInputs) =
+        call(svid, 14, {
+            writeUTF(inputs.signerVersionId); writeBounded(inputs.signerSpki)
+            writeUTF(inputs.trustRootRowsSha256); writeUTF(inputs.lockSha256)
+            for (name in GENESIS_NAMES) writeUTF(inputs.sequenceZeroDigests[name] ?: "")
+        }, { readBoolean() })
+
+    override fun signBootstrap(svid: WorkloadSvid, payload: ByteArray) =
+        call(svid, 15, { writeBounded(payload) }, { readBounded().toString(Charsets.US_ASCII) })
+
+    override fun retireBootstrap(svid: WorkloadSvid, compactJws: String) =
+        call(svid, 16, { writeBounded(compactJws.toByteArray(Charsets.US_ASCII)) }, { readBoolean() })
+
+    override fun acceptBootstrap(svid: WorkloadSvid, compactJws: String) =
+        call(svid, 17, { writeBounded(compactJws.toByteArray(Charsets.US_ASCII)) }, { readBoolean() })
+
+    override fun stageTrustNext(svid: WorkloadSvid) =
+        call(svid, 19, {}, { PreparedSignerPublic(readUTF(), readBounded()) })
+
+    override fun recordInitialProjection(svid: WorkloadSvid, compactJws: String) =
+        call(svid, 20, { writeBounded(compactJws.toByteArray(Charsets.US_ASCII)) }, { readBoolean() })
+
+    override fun cutoverTrust(svid: WorkloadSvid, expectedVersionId: String) =
+        call(svid, 21, { writeUTF(expectedVersionId) }, { readBoolean() })
+
+    override fun finalSign(svid: WorkloadSvid, keyId: String, keyVersionId: String,
+        purpose: String, domain: String, payload: ByteArray) =
+        call(svid, 22, {
+            writeUTF(keyId); writeUTF(keyVersionId); writeUTF(purpose); writeUTF(domain); writeBounded(payload)
+        }, { OpaqueSignature(readUTF(), readBounded(), readBounded()) })
+
+    override fun retainSignedReference(svid: WorkloadSvid, compactProof: String) =
+        call(svid, 23, { writeBounded(compactProof.toByteArray(Charsets.US_ASCII)) }, { readBoolean() })
+
+    override fun canRemoveVerification(svid: WorkloadSvid, keyVersionId: String) =
+        call(svid, 24, { writeUTF(keyVersionId) }, { readBoolean() })
+
+    override fun acceptTimeAnchor(svid: WorkloadSvid, compactAnchor: String) =
+        call(svid, 25, { writeBounded(compactAnchor.toByteArray(Charsets.US_ASCII)) }, { readBoolean() })
+
+    override fun acceptTimeChain(svid: WorkloadSvid, compactAnchors: List<String>) =
+        call(svid, 27, {
+            require(compactAnchors.size in 1..MAX_CHAIN_LINKS && compactAnchors.sumOf { it.length } <= MAX_CHAIN_BYTES)
+            writeInt(compactAnchors.size)
+            compactAnchors.forEach {
+                require(it.length <= MAX_LINK_BYTES)
+                writeBounded(it.toByteArray(Charsets.US_ASCII))
+            }
+        }, { readBoolean() })
+
+    override fun signGenesis(svid: WorkloadSvid, artefactId: String, payload: ByteArray) =
+        call(svid, 26, { writeUTF(artefactId); writeBounded(payload) },
+            { readBounded().toString(Charsets.US_ASCII) })
+
+}
+
+/** The backend is injected by the runtime entry point; this transport contains no key material. */
+class BrokerRpcServer(
+    tls: SSLContext,
+    address: InetSocketAddress,
+    private val operations: OpaqueKeyOperations,
+) : AutoCloseable {
+    private val socket = tls.serverSocketFactory.createServerSocket() as SSLServerSocket
+    private val running = AtomicBoolean(true)
+
+    init {
+        socket.needClientAuth = true
+        socket.enabledProtocols = arrayOf("TLSv1.3")
+        socket.bind(address)
+    }
+
+    fun localPort(): Int = socket.localPort
+
+    fun serve() {
+        while (running.get()) {
+            val peer = try { socket.accept() as SSLSocket } catch (failure: IOException) {
+                if (!running.get()) return
+                throw failure
+            }
+            try {
+                peer.use { handle(it) }
+            } catch (_: IOException) {
+                // A malformed or unauthenticated connection cannot stop the broker listener.
+            } catch (_: RuntimeException) {
+                // Nor can a request whose fields fail to parse (any authenticated peer may send one).
+            } catch (_: StackOverflowError) {
+                // Nor can hostile nesting.
+            }
+        }
+    }
+
+    private fun handle(peer: SSLSocket) {
+        peer.enabledProtocols = arrayOf("TLSv1.3")
+        peer.soTimeout = 10_000
+        peer.startHandshake()
+        val chain = peer.session.peerCertificates.map {
+            (it as? X509Certificate)?.encoded ?: throw IOException("non-X509 peer certificate")
+        }
+        val svid = WorkloadSvid(chain)
+        val leaf = peer.session.peerCertificates.first() as X509Certificate
+        val input = DataInputStream(peer.inputStream)
+        val output = DataOutputStream(peer.outputStream)
+        if (input.readInt() != WIRE_MAGIC) throw IOException("broker protocol version mismatch")
+        try {
+            val response = ByteArrayOutputStream()
+            val result = DataOutputStream(response)
+            when (input.readUnsignedByte()) {
+                1 -> operations.sign(svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded()).let {
+                    result.writeUTF(it.keyVersionId); result.writeBounded(it.signature); result.writeBounded(it.publicKeySpki)
+                }
+                2 -> result.writeBounded(operations.mac(svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded()))
+                3 -> operations.wrap(
+                    svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded(),
+                    ByteArrayInputStream(input.readBounded()), input.readUTF(), input.readLong(),
+                ).let(result::writeWrapped)
+                4 -> operations.unwrap(
+                    svid, input.readWrapped(), input.readUTF(), input.readUTF(), input.readBounded(), input.readLong(),
+                ).let(result::writeBounded)
+                5 -> result.writeBoolean(operations.destroyForCryptoErasure(svid, input.readUTF(), input.readUTF(), input.readUTF()))
+                6 -> result.writeBoolean(operations.revoke(svid, input.readUTF(), input.readUTF(), input.readApprovals()))
+                7 -> result.writeBoolean(operations.destroy(svid, input.readUTF(), input.readUTF(), input.readApprovals()))
+                8 -> result.writeUTF(operations.status(input.readUTF())?.name.orEmpty())
+                9 -> {
+                    val keyId = input.readUTF()
+                    val purpose = input.readUTF()
+                    val domain = input.readUTF()
+                    val partyV = input.readBounded()
+                    val count = input.readUnsignedByte()
+                    if (count !in 1..2) throw IOException("invalid advertised encryption count")
+                    val advertised = (0 until count).map { input.readUTF() }.toSet()
+                    if (advertised.size != count) throw IOException("duplicate advertised encryption")
+                    operations.agreementPublic(svid, keyId, purpose, domain, partyV, advertised).let {
+                        result.writeUTF(it.keyVersionId)
+                        result.writeBounded(it.x)
+                        result.writeBounded(it.y)
+                    }
+                }
+                10 -> result.writeBounded(operations.decryptAgreement(
+                    svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded(),
+                ))
+                11 -> result.writeBoolean(operations.finishAgreement(
+                    svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readUTF(),
+                ))
+                12 -> result.writeUTF(operations.rotateEnvelope(
+                    svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readApprovals(),
+                ))
+                13 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    result.writeBoolean(temporal.prepareProspective(svid, RunHorizon(
+                        input.readUTF(), input.readUTF(), input.readUTF(),
+                        Instant.parse(input.readUTF()), Instant.parse(input.readUTF()),
+                        Instant.parse(input.readUTF())), input.readUTF()))
+                }
+                14 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    val version = input.readUTF()
+                    val spki = input.readBounded(MAX_TEMPORAL_BYTES)
+                    val roots = input.readUTF()
+                    val lock = input.readUTF()
+                    val genesis = GENESIS_NAMES.associateWith { input.readUTF() }
+                    result.writeBoolean(temporal.bindBootstrapInputs(svid,
+                        BootstrapInputs(version, spki, roots, lock, genesis)))
+                }
+                15 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    result.writeBounded(temporal.signBootstrap(svid, input.readBounded(MAX_TEMPORAL_BYTES))
+                        .toByteArray(Charsets.US_ASCII))
+                }
+                16 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    result.writeBoolean(temporal.retireBootstrap(svid,
+                        input.readBounded(MAX_TEMPORAL_BYTES).toString(Charsets.US_ASCII)))
+                }
+                17 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    result.writeBoolean(temporal.acceptBootstrap(svid,
+                        input.readBounded(MAX_TEMPORAL_BYTES).toString(Charsets.US_ASCII)))
+                }
+                18 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    temporal.preparedPublic(svid, input.readUTF()).let {
+                        result.writeUTF(it.keyVersionId); result.writeBounded(it.spki)
+                    }
+                }
+                19 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    temporal.stageTrustNext(svid).let {
+                        result.writeUTF(it.keyVersionId); result.writeBounded(it.spki)
+                    }
+                }
+                20 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    result.writeBoolean(temporal.recordInitialProjection(svid,
+                        input.readBounded(MAX_TEMPORAL_BYTES).toString(Charsets.US_ASCII)))
+                }
+                21 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    result.writeBoolean(temporal.cutoverTrust(svid, input.readUTF()))
+                }
+                22 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    temporal.finalSign(svid, input.readUTF(), input.readUTF(), input.readUTF(),
+                        input.readUTF(), input.readBounded(MAX_TEMPORAL_BYTES)).let {
+                        result.writeUTF(it.keyVersionId); result.writeBounded(it.signature)
+                        result.writeBounded(it.publicKeySpki)
+                    }
+                }
+                23 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    result.writeBoolean(temporal.retainSignedReference(svid,
+                        input.readBounded(MAX_TEMPORAL_BYTES).toString(Charsets.US_ASCII)))
+                }
+                24 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    result.writeBoolean(temporal.canRemoveVerification(svid, input.readUTF()))
+                }
+                25 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    result.writeBoolean(temporal.acceptTimeAnchor(svid,
+                        input.readBounded(MAX_LINK_BYTES).toString(Charsets.US_ASCII)))
+                }
+                26 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    result.writeBounded(temporal.signGenesis(svid, input.readUTF(), input.readBounded(MAX_GENESIS_BYTES))
+                        .toByteArray(Charsets.US_ASCII))
+                }
+                27 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    val count = input.readInt()
+                    if (count !in 1..MAX_CHAIN_LINKS) throw IOException("invalid time chain length")
+                    // Only the two producers may deliver a chain, and that is decided before a single frame is
+                    // read; every frame and the whole chain are then bounded, so nothing attacker-sized is buffered.
+                    if (!CHAIN_PRODUCERS.any(leaf::hasOnlySpiffeId)) {
+                        throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_IDENTITY)
+                    }
+                    var total = 0
+                    val links = (0 until count).map {
+                        val link = input.readBounded(MAX_LINK_BYTES)
+                        total += link.size
+                        if (total > MAX_CHAIN_BYTES) throw IOException("time chain exceeds its total byte bound")
+                        link.toString(Charsets.US_ASCII)
+                    }
+                    result.writeBoolean(temporal.acceptTimeChain(svid, links))
+                }
+                else -> throw IOException("unknown broker operation")
+            }
+            output.writeByte(0)
+            output.write(response.toByteArray())
+        } catch (refusal: KeyBrokerRefusalException) {
+            output.writeByte(1)
+            output.writeUTF(refusal.reason.name)
+        }
+        output.flush()
+    }
+
+    override fun close() {
+        running.set(false)
+        socket.close()
+    }
+}
+
+private const val WIRE_MAGIC = 0x42474b31
+private const val MAX_BYTES = 16 * 1024 * 1024
+private const val MAX_LINK_BYTES = 16_384    // the anchor verifier's own limit (a real anchor is under 1 KiB)
+private const val MAX_GENESIS_BYTES = 262_144
+private const val MAX_TEMPORAL_BYTES = 1 shl 20  // every other manager/producer frame (bootstrap payload <= 1 MB)
+// One complete restart chain (30-day run at the 15-minute heartbeat, genesis and final head), bounded in links and
+// total bytes; the same two numbers as TemporalRunState (this file must compile alone in the client closure).
+private const val MAX_CHAIN_LINKS = 2_882
+private const val MAX_CHAIN_BYTES = 4 shl 20
+private val CHAIN_PRODUCERS = listOf("spiffe://bg-open-wallet.test/ops-platform", "spiffe://bg-open-wallet.test/svc-trust")
+private val GENESIS_NAMES = listOf("PROJECTION_RP_REGISTRY", "STATUS_PID_PAIR_SNAPSHOT", "TRUSTED_TIME_SIGNED_ANCHOR")
+
+private fun DataOutputStream.writeBounded(value: ByteArray) {
+    require(value.size <= MAX_BYTES)
+    writeInt(value.size)
+    write(value)
+}
+
+private fun DataInputStream.readBounded(limit: Int = MAX_BYTES): ByteArray {
+    val length = readInt()
+    if (length !in 0..limit) throw IOException("broker frame exceeds limit")
+    return ByteArray(length).also { readFully(it) }
+}
+
+private fun DataOutputStream.writeWrapped(value: OpaqueWrappedObject) {
+    writeUTF(value.logicalKeyId); writeUTF(value.keyVersionId)
+    writeBounded(value.objectNonce); writeBounded(value.ciphertext)
+    writeBounded(value.wrappingNonce); writeBounded(value.wrappedDek)
+}
+
+private fun DataInputStream.readWrapped() = OpaqueWrappedObject(
+    readUTF(), readUTF(), readBounded(), readBounded(), readBounded(), readBounded(),
+)
+
+private fun DataOutputStream.writeApprovals(approvals: Set<Approval>) {
+    require(approvals.size <= 8)
+    writeByte(approvals.size)
+    approvals.forEach { writeUTF(it.role); writeUTF(it.subject) }
+}
+
+private fun DataInputStream.readApprovals(): Set<Approval> {
+    val count = readUnsignedByte()
+    if (count > 8) throw IOException("too many approvals")
+    return (0 until count).map { Approval(readUTF(), readUTF()) }.toSet()
+}
+
+private fun X509Certificate.hasOnlySpiffeId(expected: String): Boolean =
+    subjectAlternativeNames.orEmpty().filter { it.size >= 2 && it[0] == 6 }.map { it[1] } == listOf(expected)

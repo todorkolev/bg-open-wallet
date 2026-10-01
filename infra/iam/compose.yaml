@@ -1,5 +1,6 @@
-# Compose pin-placement fixture: the referenced Dockerfile and runtime broker
-# are absent, and no resolvable image reference is admitted for these bindings.
+# Compose pin-placement fixture for OPS-IAM components whose runtime is owned
+# by later packaging tasks. The OpenBao seal service is driven by the
+# OPS-KEYS smoke until BGOW-001.86 wires the platform lifecycle.
 name: bgow-ops-iam
 services:
   keycloak:
@@ -18,12 +19,11 @@ services:
     security_opt:
       - "no-new-privileges:true"
   openbao:
-    # The canonical exact version/digest is PENDING. This service exists only
-    # so the Compose model can express the seal-secret placement owned by the
-    # OpenBao process. BGOW-001.44 owns resolution of the exact image digest.
-    build:
-      context: "."
-      dockerfile: "Dockerfile"
+    # Digest-pinned OpenBao image of the OPS-KEYS seal boundary (the pin of infra/key-management/Dockerfile.openbao). This file is a
+    # pin-placement fixture: it never pulls or starts anything. The running seal is the real pinned OpenBao with the PKCS#11 plugin and
+    # the SoftHSM2 seal token, driven by the OPS-KEYS smoke until BGOW-001.86 wires the platform lifecycle.
+    image: "ghcr.io/openbao/openbao@sha256:e29524ba7c3f20d01f562c481e3eccbad6c91df45a2f2531433da4951e408cff"
+    pull_policy: "never"
     profiles:
       - "scaffold"
     network_mode: "none"
@@ -33,14 +33,6 @@ services:
       - "ALL"
     security_opt:
       - "no-new-privileges:true"
-    tmpfs:
-      - "/run/secrets:rw,noexec,nosuid,nodev,mode=0700,uid=1000,gid=1000"
-    secrets:
-      - source: "a"
-        target: "/run/secrets/openbao-seal-pin"
-        uid: "1000"
-        gid: "1000"
-        mode: "0600"
   edge:
     # The exact Nginx runtime pin is unresolved. BGOW-001.44 owns resolution of
     # the exact image digest; this service records its Compose placement.
@@ -94,7 +86,5 @@ services:
     security_opt:
       - "no-new-privileges:true"
 secrets:
-  a:
-    file: "fixtures/materialized/secret-a.fixture"
   b:
     file: "fixtures/materialized/secret-b.fixture"

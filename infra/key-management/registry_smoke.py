@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Fail-closed verifier for the task-local, live OPS-KEYS smoke receipts."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+
+ROOT = Path(__file__).resolve().parents[2]
+BASELINE = ROOT / "baseline/test-profiles/onboarding-synthetic-v1.yaml"
+TASK = next((ROOT / "backlog/tasks").glob("bgow-001.151 - *.md"))
+BASE = "1c1a9862dc1c844b05ea8681b6b316c88e8af999"
+PENDING_PRODUCER = {
+    5: ("BGOW-001.134", "authenticated maximum referenced artefact expiry"),
+    6: ("BGOW-001.45", "real release verification history and deletion attempt"),
+    8: ("BGOW-001.134", "signed NEXT prepublication and non-current key-version attempt"),
+    18: ("BGOW-001.134", "real signed expiry and disabled/revoked/destroyed key attempt"),
+    20: ("BGOW-001.134", "real accepted trust projection chain through exact +24h cutover"),
+    28: ("BGOW-001.134", "real final status/trust/time signer request at authenticated teardown"),
+    29: ("BGOW-001.134", "real post-teardown private-use and reactivation attempt"),
+}
+
+
+# Drives whose result names the executed shipped-image production class tree, and the ones that construct the real
+# broker with a test clock and nonce source (baseline injectable_clock_at_g2); rows built on them say so.
+IMAGE_CLASS_DRIVES = ("envelope-token", "envelope-restart", "key-uniqueness")
+INJECTED_DRIVES = {"envelope-token": ("INJECTED_TEST_CLOCK", "INJECTED_TEST_RNG"),
+                   "envelope-restart": ("INJECTED_TEST_CLOCK", "INJECTED_TEST_RNG"),
+                   "key-uniqueness": ("INJECTED_TEST_CLOCK",)}
+# The seven non-live temporal controls run the real broker classes with an injected test clock.
+CONTRACT_LABELS = ["INJECTED_TEST_CLOCK"]
+# A runtime drive that opens its run through activate_run uses a task-local horizon, roots, lock and bootstrap
+# (NON_LIVE_CONTRACT_ONLY): the canonical signed genesis and producers are BGOW-001.86/.134, never simulated as live.
+SETUP_LABEL = "TASK_LOCAL_NON_LIVE_RUN_SETUP"
+
+
+def control_labels(drive_name: str, result: dict) -> list[str]:
+    """The input scope a control's result honestly carries: injected test inputs and/or a task-local run setup."""
+    labels = list(INJECTED_DRIVES.get(drive_name, ()))
+    if "task_local_run_inputs" in result:
+        labels.append(SETUP_LABEL)
+    return labels
+
+
+def contract_classes(contract: dict) -> str:
+    found = {mode.get("image_production_classes_sha256") for mode in contract.get("modes", {}).values()}
+    if len(found) != 1 or not re.fullmatch(r"[0-9a-f]{64}", str(next(iter(found)))):
+        raise ValueError("non-live temporal modes did not all execute one shipped-image class tree")
+    return next(iter(found))
+
+
+def contract_image(contract: dict) -> str:
+    found = {mode.get("broker_image_manifest_digest") for mode in contract.get("modes", {}).values()}
+    if len(found) != 1 or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(next(iter(found)))):
+        raise ValueError("non-live temporal modes did not all run one recorded broker image")
+    return next(iter(found))
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def registry() -> tuple[list[str], list[str], list[str], list[set[str]]]:
+    baseline = BASELINE.read_text()
+    task = TASK.read_text()
+    runtime = re.search(r"    required_runtime_key_tests:\n((?:      - [A-Z0-9_]+\n)+)", baseline)
+    negative = re.search(r"  negative_oracles:\n((?:    - [A-Z0-9_]+\n)+)", baseline)
+    if runtime is None or negative is None:
+        raise ValueError("baseline provider registry is missing")
+    runtime_names = re.findall(r"^      - ([A-Z0-9_]+)$", runtime.group(1), re.M)
+    negative_names = re.findall(r"^    - ([A-Z0-9_]+)$", negative.group(1), re.M)
+    rows = re.findall(r"^\| (\d{2}) \| `([A-Z0-9_]+)` \| ([^|]+) \| ([^|]+) \|$", task, re.M)
+    if len(runtime_names) != 9 or len(negative_names) != 33 or len(rows) != 33:
+        raise ValueError("provider registry or reviewed owner matrix count changed")
+    if [(int(number), name) for number, name, _, _ in rows] != list(enumerate(negative_names, 1)):
+        raise ValueError("reviewed provider matrix differs from canonical baseline order")
+    if any(not obligation.strip() for _, _, obligation, _ in rows):
+        raise ValueError("reviewed provider obligation is empty")
+    owners = []
+    obligations = []
+    for _, _, obligation, field in rows:
+        obligations.append(obligation.strip())
+        value = field.strip()
+        owner_set = set() if value == "none" else set(value.split(","))
+        if value != "none" and (not owner_set or any(not re.fullmatch(r"BGOW-001\.\d+", owner) for owner in owner_set)):
+            raise ValueError("invalid reviewed consumer owner set")
+        owners.append(owner_set)
+    for index, (producer, _) in PENDING_PRODUCER.items():
+        if "PENDING_PRODUCER" not in obligations[index - 1] or producer not in obligations[index - 1]:
+            raise ValueError(f"provider {index:02d} producer-pending owner differs from reviewed task")
+    return runtime_names, negative_names, obligations, owners
+
+
+def verified_receipt(path: Path, evidence: Path, index: int, name: str, metadata: dict, kind: str) -> dict:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"missing {kind} live receipt: {path}")
+    row = json.loads(path.read_text())
+    for field in ("candidate", "baseline_sha256", "config_sha256", "image_set_sha256"):
+        if row.get(field) != metadata[field]:
+            raise ValueError(f"{kind} {index:02d} has wrong {field}")
+    if row.get("index") != index or row.get("name") != name:
+        raise ValueError(f"{kind} {index:02d} name/order mismatch")
+    if row.get("provider_result") != "PASS" or row.get("exit_code") != 0 or row.get("teardown") != "PASS":
+        raise ValueError(f"{kind} {index:02d} did not complete a live provider control")
+    for field in ("run_id", "attempt", "expected", "actual", "reason"):
+        if not isinstance(row.get(field), str) or not row[field].strip():
+            raise ValueError(f"{kind} {index:02d} lacks causal {field}")
+    log = Path(row.get("log_path", ""))
+    if (not log.is_absolute() or not log.is_relative_to(evidence.resolve()) or
+            log.is_symlink() or not log.is_file() or not log.read_bytes()):
+        raise ValueError(f"{kind} {index:02d} lacks live log")
+    if digest(log) != row.get("log_sha256"):
+        raise ValueError(f"{kind} {index:02d} log digest mismatch")
+    classes, labels = set(), set()
+    broker = metadata["images"]["broker"]["manifest_digest"]
+    for control in json.loads(log.read_text()).get("controls", []):
+        cited = Path(control["path"])
+        if cited.is_symlink() or not cited.is_file() or digest(cited) != control.get("sha256"):
+            raise ValueError(f"{kind} {index:02d} cites a control file that changed")
+        drive = cited.relative_to(evidence / "drive").parts[0]
+        result = json.loads(cited.read_text())
+        if drive in IMAGE_CLASS_DRIVES:
+            if not re.fullmatch(r"[0-9a-f]{64}", control.get("image_production_classes_sha256", "")):
+                raise ValueError(f"{kind} {index:02d} lacks the executed shipped-image class digest")
+            # The class tree was recomputed from the image that ran; that image must be the manifest's broker.
+            if (control.get("broker_image_manifest_digest") != broker or
+                    result.get("broker_image_manifest_digest") != broker or
+                    result.get("image_production_classes_sha256") != control["image_production_classes_sha256"]):
+                raise ValueError(f"{kind} {index:02d} ran an image that is not the manifest's broker image")
+            classes.add(control["image_production_classes_sha256"])
+        expected = control_labels(drive, result)
+        if control.get("input_labels") != (expected or None):
+            raise ValueError(f"{kind} {index:02d} hides its injected or task-local inputs")
+        labels.update(expected)
+    if (row.get("executed_image_classes_sha256") != (next(iter(classes)) if len(classes) == 1 else None) or
+            row.get("broker_image_manifest_digest") != (broker if classes else None) or
+            row.get("input_labels") != (sorted(labels) or None)):
+        raise ValueError(f"{kind} {index:02d} class digest, image or input labels differ from its controls")
+    if any(token in json.dumps(row).upper() for token in ("SIMULATED_PASS", "PARTIAL_PROBE", "FOCUSED_PASS")):
+        raise ValueError(f"{kind} {index:02d} carries partial/simulated evidence")
+    return row
+
+
+def verified_pending(path: Path, evidence: Path, index: int, name: str, metadata: dict) -> dict:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"missing provider {index:02d} pending receipt")
+    row = json.loads(path.read_text())
+    for field in ("candidate", "baseline_sha256", "config_sha256", "image_set_sha256"):
+        if row.get(field) != metadata[field]:
+            raise ValueError(f"provider {index:02d} pending {field} mismatch")
+    producer, missing = PENDING_PRODUCER[index]
+    if (row.get("index") != index or row.get("name") != name or
+            row.get("provider_result") != "PENDING_PRODUCER" or row.get("state") != "PENDING_PRODUCER" or
+            row.get("later_provider_owner") != producer or row.get("missing_authenticated_input") != missing or
+            any(field in row for field in ("exit_code", "actual", "native_exit", "live_pass"))):
+        raise ValueError(f"provider {index:02d} overclaims a live result")
+    log = Path(row.get("log_path", ""))
+    if (not log.is_absolute() or not log.is_relative_to(evidence.resolve()) or
+            log.is_symlink() or not log.is_file() or digest(log) != row.get("log_sha256")):
+        raise ValueError(f"provider {index:02d} pending log missing or changed")
+    contract = Path(row.get("non_live_contract_path", ""))
+    if (contract != evidence / "drive" / "temporal-contract.json" or contract.is_symlink() or
+            not contract.is_file() or digest(contract) != row.get("non_live_contract_sha256")):
+        raise ValueError(f"provider {index:02d} non-live contract binding mismatch")
+    proof = json.loads(contract.read_text())
+    if (row.get("executed_image_classes_sha256") != contract_classes(proof) or
+            row.get("broker_image_manifest_digest") != contract_image(proof) or
+            contract_image(proof) != metadata["images"]["broker"]["manifest_digest"] or
+            row.get("input_labels") != CONTRACT_LABELS):
+        raise ValueError(f"provider {index:02d} lacks the executed class digest, its manifest image or the injected-clock label")
+    exit_path = evidence / "drive" / "temporal-contract.exit"
+    if (proof.get("candidate") != metadata["candidate"] or
+            proof.get("result") != "NON_LIVE_CONTRACT_ONLY" or proof.get("native_exit") != 0 or
+            proof.get("teardown") != "PASS" or proof.get("controls", {}).get(f"{index:02d}") != "PASS" or
+            exit_path.is_symlink() or not exit_path.is_file() or exit_path.read_text() != "0\n" or
+            digest(exit_path) != row.get("non_live_contract_exit_sha256")):
+        raise ValueError(f"provider {index:02d} lacks complete non-live capability proof")
+    return row
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--evidence", required=True, type=Path)
+    parser.add_argument("--candidate", required=True)
+    args = parser.parse_args()
+    if not re.fullmatch(r"[0-9a-f]{40}", args.candidate) or args.candidate == BASE:
+        raise ValueError("one committed candidate C directly after A12 is required")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    parent = subprocess.check_output(["git", "rev-parse", "HEAD^"], cwd=ROOT, text=True).strip()
+    if head != args.candidate or parent != BASE:
+        raise ValueError("smoke does not run against exact A12 -> C")
+    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT):
+        raise ValueError("candidate checkout is dirty")
+    runtime, negative, obligations, owners = registry()
+    meta_path = args.evidence / "manifest.json"
+    metadata = json.loads(meta_path.read_text())
+    if metadata.get("candidate") != head or metadata.get("baseline_sha256") != digest(BASELINE):
+        raise ValueError("manifest has wrong candidate or canonical registry digest")
+    for field in ("config_sha256", "image_set_sha256"):
+        if not re.fullmatch(r"[0-9a-f]{64}", metadata.get(field, "")):
+            raise ValueError(f"manifest lacks {field}")
+    images = metadata.get("images")
+    if not isinstance(images, dict) or set(images) != {"broker", "seal_init", "openbao", "spire", "edge"}:
+        raise ValueError("manifest lacks exact five runtime images")
+    for image in images.values():
+        if not isinstance(image, dict) or not re.fullmatch(r"sha256:[0-9a-f]{64}", image.get("manifest_digest", "")):
+            raise ValueError("runtime image manifest digest is missing")
+        immutable = image.get("immutable_reference", "")
+        if (not re.fullmatch(r"[A-Za-z0-9._/-]+@sha256:[0-9a-f]{64}", immutable) or
+                immutable.rsplit("@", 1)[1] != image["manifest_digest"]):
+            raise ValueError("runtime image has no exact immutable descriptor reference")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image.get("config_digest", "")) or not image.get("layer_digests"):
+            raise ValueError("runtime image config/layer digests are missing")
+        if any(not re.fullmatch(r"sha256:[0-9a-f]{64}", item) for item in image["layer_digests"]):
+            raise ValueError("runtime image layer digest is invalid")
+    canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    if hashlib.sha256(canonical(images)).hexdigest() != metadata["image_set_sha256"]:
+        raise ValueError("runtime image set digest does not match its exact image records")
+    configs = metadata.get("config_files")
+    if not isinstance(configs, dict) or not configs:
+        raise ValueError("manifest lacks exact config files")
+    for relative, recorded in configs.items():
+        path = ROOT / relative
+        if (relative != "infra/iam/compose.yaml" and
+                not relative.startswith(("infra/key-management/", "infra/iam/spire/", "infra/iam/spire-keymanager/")) or
+                path.is_symlink() or not path.is_file() or digest(path) != recorded):
+            raise ValueError(f"config file missing or changed: {relative}")
+    if hashlib.sha256(canonical(configs)).hexdigest() != metadata["config_sha256"]:
+        raise ValueError("config set digest does not match exact source files")
+    executed_classes: set[str] = set()
+    for index, name in enumerate(runtime, 1):
+        receipt = verified_receipt(args.evidence / "runtime" / f"{index:02d}.json", args.evidence,
+                                   index, name, metadata, "runtime")
+        if receipt.get("executed_image_classes_sha256"):
+            executed_classes.add(receipt["executed_image_classes_sha256"])
+    pending = []
+    pending_producer = []
+    for index, (name, obligation, owner_set) in enumerate(zip(negative, obligations, owners), 1):
+        if index in PENDING_PRODUCER:
+            row = verified_pending(args.evidence / "provider" / f"{index:02d}.json", args.evidence,
+                                   index, name, metadata)
+            if row.get("attempt") != obligation or set(row.get("later_owners", [])) != owner_set:
+                raise ValueError(f"provider {index:02d} pending obligation/consumer owner mismatch")
+            executed_classes.add(row["executed_image_classes_sha256"])
+            pending_producer.append({"index": index, "name": name,
+                                     "later_provider_owner": row["later_provider_owner"],
+                                     "missing_authenticated_input": row["missing_authenticated_input"]})
+            continue
+        row = verified_receipt(args.evidence / "provider" / f"{index:02d}.json", args.evidence,
+                               index, name, metadata, "provider")
+        if row.get("executed_image_classes_sha256"):
+            executed_classes.add(row["executed_image_classes_sha256"])
+        if row.get("attempt") != obligation:
+            raise ValueError(f"provider {index:02d} does not identify its reviewed causal attempt")
+        if set(row.get("later_owners", [])) != owner_set:
+            raise ValueError(f"provider {index:02d} later-owner allocation mismatch")
+        expected_state = "PENDING_CONSUMER" if owner_set else "LIVE_PASS"
+        if row.get("state") != expected_state:
+            raise ValueError(f"provider {index:02d} overclaims or lacks consumer state")
+        if owner_set and not row.get("missing_consumer_action"):
+            raise ValueError(f"provider {index:02d} lacks consumer obligation")
+        if owner_set:
+            pending.append({"index": index, "name": name, "owners": sorted(owner_set),
+                            "missing_action": row["missing_consumer_action"]})
+    if len(executed_classes) > 1:
+        raise ValueError("live drives executed different shipped-image class trees")
+    result = {"candidate": head, "baseline_sha256": metadata["baseline_sha256"],
+              "config_sha256": metadata["config_sha256"], "image_set_sha256": metadata["image_set_sha256"],
+              "runtime_live_pass": len(runtime), "provider_live_pass": len(negative) - len(PENDING_PRODUCER),
+              "provider_pending_producer": pending_producer, "pending_consumer": pending,
+              "result": "PROVIDER_PARTIAL_PENDING_PRODUCER_AND_CONSUMER"}
+    (args.evidence / "registry-result.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    print(json.dumps(result, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

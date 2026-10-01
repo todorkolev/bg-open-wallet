@@ -1,0 +1,18 @@
+openssl_conf = openssl_init
+
+[openssl_init]
+providers = providers
+
+[providers]
+default = default_provider
+pkcs11 = pkcs11_provider
+
+[default_provider]
+activate = 1
+
+[pkcs11_provider]
+module = /usr/lib/x86_64-linux-gnu/ossl-modules/pkcs11.so
+pkcs11-module-path = /usr/lib/softhsm/libsofthsm2.so
+pkcs11-module-token-pin = file:/run/secrets/transport-edge-pin
+pkcs11-module-block-operations = rand
+activate = 1

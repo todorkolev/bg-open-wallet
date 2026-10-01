@@ -1,0 +1,2 @@
+# A unified diff keeps a single space on empty context lines; those bytes are digest-pinned by Dockerfile.edge.
+nginx-worker-openssl-cleanup.patch -whitespace

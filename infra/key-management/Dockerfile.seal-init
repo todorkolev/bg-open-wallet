@@ -1,0 +1,14 @@
+FROM docker.io/library/debian@sha256:f3034a6ec3c1205360777c4aae76234998866ad18806ae62b63a3f84ccad782b AS softhsm
+RUN apt-get update -qq && \
+    apt-get install -y --no-install-recommends softhsm2=2.6.1-2.1 libsofthsm2=2.6.1-2.1 opensc=0.23.0-0.3+deb12u2 && \
+    rm -rf /var/lib/apt/lists/* && \
+    echo '4c1399b423bb2c1461f945b656dc1e0de0612b7b82d9cbf18ba84e2a4c3de842  /usr/bin/softhsm2-util' | sha256sum -c - && \
+    echo 'c7285123b96a6e877f62cf6de066af86e77b80e48c29793d75892be1c914c2b8  /usr/bin/pkcs11-tool' | sha256sum -c - && \
+    echo '10a23f17bc75e66a55c3a7b727ad00b6a5f3573da8841ab799e6da9cc201db7e  /usr/lib/softhsm/libsofthsm2.so' | sha256sum -c -
+
+FROM softhsm
+RUN --network=none mkdir -p /var/lib/softhsm/tokens && chown 1000:1000 /var/lib/softhsm /var/lib/softhsm/tokens
+COPY infra/key-management/softhsm-seal.conf /opt/bgow/softhsm2.conf
+USER 1000:1000
+ENV SOFTHSM2_CONF=/opt/bgow/softhsm2.conf
+ENTRYPOINT ["/usr/bin/softhsm2-util"]

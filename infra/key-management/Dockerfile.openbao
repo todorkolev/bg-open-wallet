@@ -1,0 +1,26 @@
+FROM ghcr.io/openbao/openbao@sha256:e29524ba7c3f20d01f562c481e3eccbad6c91df45a2f2531433da4951e408cff AS upstream
+
+FROM docker.io/library/debian@sha256:f3034a6ec3c1205360777c4aae76234998866ad18806ae62b63a3f84ccad782b AS softhsm
+RUN apt-get update -qq && \
+    apt-get install -y --no-install-recommends softhsm2=2.6.1-2.1 libsofthsm2=2.6.1-2.1 && \
+    rm -rf /var/lib/apt/lists/* && \
+    echo '4c1399b423bb2c1461f945b656dc1e0de0612b7b82d9cbf18ba84e2a4c3de842  /usr/bin/softhsm2-util' | sha256sum -c - && \
+    echo '10a23f17bc75e66a55c3a7b727ad00b6a5f3573da8841ab799e6da9cc201db7e  /usr/lib/softhsm/libsofthsm2.so' | sha256sum -c -
+
+FROM softhsm AS plugin
+ADD --checksum=sha256:5a6a00f2419e042b7911ee9692a83d8968954ba8e4d78d3463bf175b5d2a09ee \
+    https://github.com/openbao/openbao-plugins/releases/download/kms-pkcs11-v0.1.0/openbao-plugin-kms-pkcs11_linux_amd64_v1.tar.gz \
+    /tmp/openbao-plugin-kms-pkcs11.tar.gz
+RUN mkdir -p /opt/bgow/plugins && \
+    tar -xzf /tmp/openbao-plugin-kms-pkcs11.tar.gz -C /opt/bgow/plugins && \
+    mv /opt/bgow/plugins/openbao-plugin-kms-pkcs11_linux_amd64_v1 /opt/bgow/plugins/openbao-plugin-kms-pkcs11 && \
+    echo '55245882727535579e710672f0eae1bcdddc846006db857baaa6e09e33d40faf  /opt/bgow/plugins/openbao-plugin-kms-pkcs11' | sha256sum -c - && \
+    chmod 0755 /opt/bgow/plugins/openbao-plugin-kms-pkcs11
+
+FROM softhsm
+COPY --from=upstream /usr/bin/bao /usr/local/bin/bao
+COPY infra/key-management/softhsm-openbao.conf /opt/bgow/softhsm2.conf
+COPY --from=plugin /opt/bgow/plugins /opt/bgow/plugins
+USER 1000:1000
+ENV SOFTHSM2_CONF=/opt/bgow/softhsm2.conf
+ENTRYPOINT ["/usr/local/bin/bao", "server", "-config=/etc/openbao/openbao.hcl"]

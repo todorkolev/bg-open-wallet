@@ -1,0 +1,214 @@
+package bg.openwallet.infra.keys
+
+import java.io.InputStream
+import java.time.Duration
+import java.time.Instant
+
+enum class KeyStatus { CURRENT, NEXT, RETIRED_VALIDATION_ONLY, REVOKED, DESTROYED }
+
+enum class KeyBrokerRefusalReason {
+    UNKNOWN_KEY,
+    EMPTY_CERTIFICATE_CHAIN,
+    MALFORMED_CERTIFICATE,
+    REVERSED_CERTIFICATE_CHAIN,
+    SELF_SIGNED_CERTIFICATE,
+    EXPIRED_CREDENTIAL,
+    NOT_YET_VALID_CREDENTIAL,
+    CA_LEAF_CREDENTIAL,
+    EXCESSIVE_CREDENTIAL_LIFETIME,
+    MISSING_DIGITAL_SIGNATURE_USAGE,
+    MISSING_URI_SAN,
+    MULTIPLE_URI_SANS,
+    INVALID_SPIFFE_ID,
+    UNVERIFIABLE_CREDENTIAL,
+    WRONG_IDENTITY,
+    WRONG_DOMAIN,
+    WRONG_PURPOSE,
+    NON_CURRENT_KEY_STATUS,
+    WRONG_OPERATION,
+    KEY_REUSE,
+    INVALID_PLAINTEXT_SIZE,
+    PLAINTEXT_DIGEST_MISMATCH,
+    MALFORMED_WRAPPED_KEY,
+    AUTHENTICATION_FAILED,
+    INVALID_AGREEMENT,
+    AGREEMENT_EXPIRED,
+    CIPHERTEXT_ALREADY_BOUND,
+    ROTATION_NOT_DUE,
+    ROTATION_REQUIRED,
+    MISSING_DISTINCT_APPROVAL,
+    DECRYPT_OVERLAP_EXPIRED,
+    NONCE_REUSE,
+    UNPROVEN_VERIFICATION_HORIZON,
+    UNVERIFIED_RUN_HORIZON,
+    TEMPORAL_REPLAY,
+    MISSED_EXACT_TIME,
+    INVALID_REFERENCE,
+    REFERENCE_HORIZON_ACTIVE,
+    UNAUTHENTICATED_TIME,
+    INVALID_GENESIS_OBJECT,
+}
+
+class KeyBrokerRefusalException internal constructor(
+    val reason: KeyBrokerRefusalReason,
+    cause: Throwable? = null,
+) : IllegalStateException("key broker refused: ${reason.name}", cause)
+
+data class Approval(val role: String, val subject: String)
+
+class OpaqueSignature internal constructor(
+    val keyVersionId: String,
+    signature: ByteArray,
+    publicKeySpki: ByteArray,
+) {
+    private val storedSignature = signature.clone()
+    private val storedPublicKeySpki = publicKeySpki.clone()
+    val signature: ByteArray get() = storedSignature.clone()
+    val publicKeySpki: ByteArray get() = storedPublicKeySpki.clone()
+}
+
+class OpaqueWrappedObject(
+    val logicalKeyId: String,
+    val keyVersionId: String,
+    objectNonce: ByteArray,
+    ciphertext: ByteArray,
+    wrappingNonce: ByteArray,
+    wrappedDek: ByteArray,
+) {
+    private val storedObjectNonce = objectNonce.clone()
+    private val storedCiphertext = ciphertext.clone()
+    private val storedWrappingNonce = wrappingNonce.clone()
+    private val storedWrappedDek = wrappedDek.clone()
+
+    val objectNonce: ByteArray get() = storedObjectNonce.clone()
+    val ciphertext: ByteArray get() = storedCiphertext.clone()
+    val wrappingNonce: ByteArray get() = storedWrappingNonce.clone()
+    val wrappedDek: ByteArray get() = storedWrappedDek.clone()
+}
+
+/** Only P-256 public coordinates and an immutable version ID cross the broker boundary. */
+class OpaqueAgreementPublic internal constructor(
+    val keyVersionId: String,
+    x: ByteArray,
+    y: ByteArray,
+) {
+    private val storedX = x.clone()
+    private val storedY = y.clone()
+    val x: ByteArray get() = storedX.clone()
+    val y: ByteArray get() = storedY.clone()
+}
+
+/** The manager selects this immutable triple before any run key is generated. */
+data class RunHorizon(
+    val profileId: String,
+    val executionOverlay: String,
+    val runId: String,
+    val generatedAt: Instant,
+    val runStart: Instant,
+    val expiresAt: Instant,
+) {
+    fun validate() {
+        // One of the two selected synthetic profiles; the running broker additionally requires its own selection.
+        require((profileId == "onboarding-synthetic-v1" && executionOverlay == "SYNTHETIC_E2E_V1") ||
+            (profileId == "synthetic-full-v1" && executionOverlay == "SYNTHETIC_FULL_V1"))
+        require(runId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")))
+        require(generatedAt.nano == 0 && runStart.nano == 0 && expiresAt.nano == 0)
+        require(generatedAt < runStart && runStart < expiresAt)
+        require(Duration.between(generatedAt, runStart) <= Duration.ofMinutes(15))
+        val duration = Duration.between(runStart, expiresAt)
+        require(duration > Duration.ofHours(24) && duration <= Duration.ofDays(30))
+    }
+}
+
+/** Public inputs only; the broker compares them with the prepared run and its token objects. */
+class BootstrapInputs(
+    val signerVersionId: String,
+    signerSpki: ByteArray,
+    val trustRootRowsSha256: String,
+    val lockSha256: String,
+    sequenceZeroDigests: Map<String, String>,
+) {
+    private val storedSignerSpki = signerSpki.clone()
+    private val storedDigests = sequenceZeroDigests.toMap()
+    val signerSpki: ByteArray get() = storedSignerSpki.clone()
+    val sequenceZeroDigests: Map<String, String> get() = storedDigests.toMap()
+}
+
+class PreparedSignerPublic internal constructor(val keyVersionId: String, spki: ByteArray) {
+    private val storedSpki = spki.clone()
+    val spki: ByteArray get() = storedSpki.clone()
+}
+
+/** These management calls exist only on the normal SPIFFE-authenticated broker endpoint. */
+interface TemporalRunOperations {
+    fun prepareProspective(svid: WorkloadSvid, horizon: RunHorizon, lockSha256: String): Boolean
+    fun preparedPublic(svid: WorkloadSvid, keyId: String): PreparedSignerPublic
+    fun bindBootstrapInputs(svid: WorkloadSvid, inputs: BootstrapInputs): Boolean
+    fun signBootstrap(svid: WorkloadSvid, payload: ByteArray): String
+    fun retireBootstrap(svid: WorkloadSvid, compactJws: String): Boolean
+    fun acceptBootstrap(svid: WorkloadSvid, compactJws: String): Boolean
+    fun stageTrustNext(svid: WorkloadSvid): PreparedSignerPublic
+    fun recordInitialProjection(svid: WorkloadSvid, compactJws: String): Boolean
+    fun cutoverTrust(svid: WorkloadSvid, expectedVersionId: String): Boolean
+    fun finalSign(svid: WorkloadSvid, keyId: String, keyVersionId: String,
+        purpose: String, domain: String, payload: ByteArray): OpaqueSignature
+    fun retainSignedReference(svid: WorkloadSvid, compactProof: String): Boolean
+    fun canRemoveVerification(svid: WorkloadSvid, keyVersionId: String): Boolean
+    fun acceptTimeAnchor(svid: WorkloadSvid, compactAnchor: String): Boolean
+    /** Contiguous chain from the durable head (or sequence zero); only the last link needs to be fresh. */
+    fun acceptTimeChain(svid: WorkloadSvid, compactAnchors: List<String>): Boolean
+    /** One-use pre-verification signature of a sequence-zero object by this domain's own run key. */
+    fun signGenesis(svid: WorkloadSvid, artefactId: String, payload: ByteArray): String
+}
+
+/** No caller can select a provider, token, private handle or fallback. */
+interface OpaqueKeyOperations {
+    fun sign(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): OpaqueSignature
+    fun mac(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): ByteArray
+    fun wrap(
+        svid: WorkloadSvid,
+        keyId: String,
+        purpose: String,
+        domain: String,
+        authenticatedData: ByteArray,
+        plaintext: InputStream,
+        expectedPlaintextSha256: String,
+        maximumPlaintextBytes: Long,
+    ): OpaqueWrappedObject
+    fun unwrap(
+        svid: WorkloadSvid,
+        wrapped: OpaqueWrappedObject,
+        purpose: String,
+        domain: String,
+        authenticatedData: ByteArray,
+        maximumPlaintextBytes: Long,
+    ): ByteArray
+    fun agreementPublic(
+        svid: WorkloadSvid,
+        keyId: String,
+        purpose: String,
+        domain: String,
+        expectedPartyV: ByteArray,
+        advertisedEnc: Set<String>,
+    ): OpaqueAgreementPublic
+    fun decryptAgreement(
+        svid: WorkloadSvid,
+        keyId: String,
+        purpose: String,
+        domain: String,
+        compactJwe: ByteArray,
+    ): ByteArray
+    fun finishAgreement(
+        svid: WorkloadSvid,
+        keyId: String,
+        purpose: String,
+        domain: String,
+        ciphertextDigestHex: String,
+    ): Boolean
+    fun destroyForCryptoErasure(svid: WorkloadSvid, keyId: String, purpose: String, domain: String): Boolean
+    fun rotateEnvelope(svid: WorkloadSvid, keyId: String, purpose: String, domain: String,
+                       approvals: Set<Approval>): String
+    fun revoke(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean
+    fun destroy(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean
+    fun status(keyId: String): KeyStatus?
+}

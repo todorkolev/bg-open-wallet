@@ -40,6 +40,28 @@ private fun expectFailure(label: String, operation: () -> Unit) {
     }
 }
 
+private fun testEnvelopeDecryptOverlapPolicy() {
+    fun row(policy: Map<String, JsonValue>) = PatternKeyDefinition(
+        "syn-data-test", "TEST_DATA_ENCRYPTION", KeyClass.ENVELOPE_AEAD_AES256,
+        "PKG-TESTKIT", setOf("testkit-data"), policy,
+    )
+    checkThat(row(emptyMap()).decryptOverlapMinutes() == 15L, "AEAD-30 class default is 15 minutes")
+    checkThat(row(mapOf("decrypt_overlap_minutes" to JsonInteger(60))).decryptOverlapMinutes() == 60L,
+        "minute override replaces default")
+    checkThat(row(mapOf("decrypt_overlap_hours" to JsonInteger(24))).decryptOverlapMinutes() == 1440L,
+        "24-hour upper bound is accepted")
+    expectFailure("ambiguous overlap") {
+        row(mapOf("decrypt_overlap_minutes" to JsonInteger(60),
+            "decrypt_overlap_hours" to JsonInteger(24))).decryptOverlapMinutes()
+    }
+    expectFailure("excess overlap") {
+        row(mapOf("decrypt_overlap_hours" to JsonInteger(25))).decryptOverlapMinutes()
+    }
+    expectFailure("zero overlap") {
+        row(mapOf("decrypt_overlap_minutes" to JsonInteger(0))).decryptOverlapMinutes()
+    }
+}
+
 private fun expectAssertionFailure(label: String, expectedDiagnostic: String, operation: () -> Unit) {
     val failure = try {
         operation()
@@ -1469,8 +1491,43 @@ private fun testNamedBrokerRefusalReasons() {
     assertBrokerRefusal(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) {
         revocableBroker.sign(revocableSvid, definition.keyId, definition.purpose, definition.domain, payload)
     }
+    val agreementNow = arrayOf(now)
+    val agreementBroker = TypedKeyBroker("agreement-expiry-run", catalogue, clock = { agreementNow[0] })
+    val agreementSvid = agreementBroker.provisionStaticCatalogue().issue("spiffe://bg-open-wallet.test/svc-verifier")
+    val agreementKey = "syn-verifier-response-ecdh-named_expiry"
+    val agreementPurpose = "OPENID4VP_RESPONSE_DECRYPTION"
+    agreementBroker.agreementPublic(agreementSvid, agreementKey, agreementPurpose, "verifier-response",
+        "bgow-expiry".toByteArray(), setOf("A128GCM"))
+    agreementNow[0] = now.plus(Duration.ofMinutes(16))
+    assertBrokerRefusal(KeyBrokerRefusalReason.AGREEMENT_EXPIRED) {
+        agreementBroker.decryptAgreement(agreementSvid, agreementKey, agreementPurpose, "verifier-response",
+            "expired.lease.request".toByteArray())
+    }
+    // Reasons only a token-backed broker or the temporal state can produce are
+    // asserted in these task-owned tests; each file must hold its exact assertion.
+    val provenElsewhere = mapOf(
+        "LiveTokenBrokerSmoke.kt" to setOf(KeyBrokerRefusalReason.ROTATION_NOT_DUE,
+            KeyBrokerRefusalReason.ROTATION_REQUIRED, KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL,
+            KeyBrokerRefusalReason.DECRYPT_OVERLAP_EXPIRED, KeyBrokerRefusalReason.NONCE_REUSE,
+            KeyBrokerRefusalReason.UNPROVEN_VERIFICATION_HORIZON),
+        "LiveRemoteClientSmoke.kt" to setOf(KeyBrokerRefusalReason.INVALID_AGREEMENT,
+            KeyBrokerRefusalReason.CIPHERTEXT_ALREADY_BOUND),
+        "TemporalContractTest.kt" to setOf(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON,
+            KeyBrokerRefusalReason.TEMPORAL_REPLAY, KeyBrokerRefusalReason.MISSED_EXACT_TIME,
+            KeyBrokerRefusalReason.INVALID_REFERENCE, KeyBrokerRefusalReason.REFERENCE_HORIZON_ACTIVE,
+            KeyBrokerRefusalReason.UNAUTHENTICATED_TIME, KeyBrokerRefusalReason.INVALID_GENESIS_OBJECT),
+    )
+    provenElsewhere.forEach { (file, reasons) ->
+        val source = Files.readString(moduleRoot.resolve("src/test/kotlin/bg/openwallet/infra/keys/$file"))
+        reasons.forEach { reason ->
+            checkThat(Regex("(refuse[sd]?\\(|reason == )KeyBrokerRefusalReason\\.${reason.name}\\b").containsMatchIn(source),
+                "$file asserts ${reason.name}")
+        }
+    }
     checkThat(
-        cases.map { it.expected }.toSet() + KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS == KeyBrokerRefusalReason.entries.toSet(),
+        cases.map { it.expected }.toSet() + KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS +
+            KeyBrokerRefusalReason.AGREEMENT_EXPIRED + provenElsewhere.values.flatten() ==
+            KeyBrokerRefusalReason.entries.toSet(),
         "every broker refusal reason has an exact assertion",
     )
     println("PROOF every broker refusal cause produced its own typed reason")
@@ -1902,7 +1959,160 @@ private fun testSelectedFullCatalogueRefusals() {
     println("PROOF every selected-catalogue mutation produced its own typed refusal")
 }
 
+private fun refusalMessage(operation: () -> Unit): String? =
+    runCatching(operation).exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+
+/**
+ * The running broker's explicit build/deployment selection (DEC-030, runtime_fallback PROHIBITED): it loads the
+ * catalogue of exactly the selected profile, refuses a missing or unknown selection, never defaults to the parent,
+ * and refuses any FULL row under an E2E selection or an extra/unbound FULL row under the FULL selection.
+ */
+private fun testSelectedProfileStart() {
+    val missing = "missing broker configuration: BGOW_PROFILE_ID"
+    val refused = "synthetic key provider refused outside the synthetic profile"
+    // No default: a missing or blank selection is refused by the selection parser and by the broker's loader.
+    listOf(null, "", " ").forEach { value ->
+        checkThat(refusalMessage { KeySelection.fromProfileId(value) } == missing, "selection '$value' must be refused as missing")
+        checkThat(refusalMessage { KeyCatalogue.loadSelected(moduleRoot, value) } == missing, "load without a selection '$value' must refuse")
+    }
+    listOf("production", "SYNTHETIC_FULL_V1", "SYNTHETIC_E2E_V1", "synthetic-full-v2", "Onboarding-Synthetic-V1",
+        "onboarding-synthetic-v1 ", "synthetic-full-v1\n").forEach { value ->
+        checkThat(refusalMessage { KeySelection.fromProfileId(value) } == refused, "selection '$value' must be refused as unknown")
+        checkThat(refusalMessage { KeyCatalogue.loadSelected(moduleRoot, value) } == refused, "load with selection '$value' must refuse")
+    }
+    checkThat(KeySelection.fromProfileId("onboarding-synthetic-v1") == KeySelection.SYNTHETIC_E2E_V1, "E2E profile id selects E2E")
+    checkThat(KeySelection.fromProfileId("synthetic-full-v1") == KeySelection.SYNTHETIC_FULL_V1, "FULL profile id selects FULL")
+
+    val fullKeys = fullCatalogueAdditions.map { it.keyId }
+    checkThat(KeyCatalogue.REQUIRED_FULL_KEY_ADDITIONS.sorted() == fullKeys.sorted(), "the broker's FULL key set is the independent expectation")
+
+    // E2E: exactly the parent catalogue and no FULL row, and it never reads the FULL file.
+    val e2e = KeyCatalogue.loadSelected(moduleRoot, "onboarding-synthetic-v1")
+    checkThat(e2e.selection == KeySelection.SYNTHETIC_E2E_V1 && e2e.staticKeys.size == 45, "E2E loads the 45 parent keys")
+    checkThat(e2e.negativeOracles.size == 33 && e2e.artefactBindings == listOf(e2e.supplyChainBinding), "E2E parent oracles and bindings")
+    checkThat(fullKeys.all { e2e.static(it) == null }, "no FULL key resolves under E2E")
+    checkThat(fullCatalogueAdditions.none { e2e.declaresDomain(it.namespace) }, "no FULL token domain is declared under E2E")
+    checkThat(e2e.declaresDomain("supply-chain-tooling"), "a parent domain is declared under E2E")
+    val parentOnly = moduleRoot.resolve("build/full-catalogue-fixtures/e2e-parent-only")
+    Files.createDirectories(parentOnly)
+    Files.deleteIfExists(parentOnly.resolve("catalogue-full-v1.json"))
+    Files.copy(moduleRoot.resolve("catalogue.json"), parentOnly.resolve("catalogue.json"), StandardCopyOption.REPLACE_EXISTING)
+    checkThat(KeyCatalogue.loadSelected(parentOnly, "onboarding-synthetic-v1").staticKeys == e2e.staticKeys,
+        "an E2E start needs no FULL file")
+    checkThat(refusalMessage { KeyCatalogue.loadSelected(parentOnly, "synthetic-full-v1") } != null,
+        "a FULL start without the FULL additions is refused")
+
+    // FULL: the parent plus the seven added keys, each alone in its own domain (one token per domain).
+    val full = KeyCatalogue.loadSelected(moduleRoot, "synthetic-full-v1")
+    checkThat(full.selection == KeySelection.SYNTHETIC_FULL_V1 && full.staticKeys.size == 52, "FULL loads 45 + 7 keys")
+    checkThat(full.parentStaticKeys == e2e.staticKeys, "FULL inherits the parent rows unchanged")
+    checkThat(full.selectedStaticKeyAdditions.map { it.keyId }.sorted() == fullKeys.sorted(), "FULL adds exactly the seven keys")
+    fullCatalogueAdditions.forEach { row ->
+        checkThat(full.declaresDomain(row.namespace), "FULL declares ${row.namespace}")
+        checkThat(full.staticKeys.filter { it.domain == row.namespace }.map { it.keyId } == listOf(row.keyId),
+            "${row.keyId} is alone in its own domain")
+    }
+    checkThat(full.artefactBindings.size == 8 && full.artefactBindings.drop(1).all { it.operation == "SIGN" }, "FULL bindings")
+
+    // Any FULL row under an E2E selection is refused with its own typed reason.
+    val e2eWithFullRow = fullCatalogueFixture("e2e-with-full-row")
+    val parent = StrictJson.parse(Files.readAllBytes(e2eWithFullRow.resolve("catalogue.json"))).objectValue()
+    parent.rowsOf("key_catalog").values.add(
+        keyRow("membership-credential-signer", "DEMO_MEMBERSHIP_SD_JWT_VC_SIGNING", "SVC-ATTEST", "membership-issuer"),
+    )
+    Files.write(e2eWithFullRow.resolve("catalogue.json"), CanonicalJson.bytes(parent))
+    val e2eReason = try {
+        KeyCatalogue.load(e2eWithFullRow.resolve("catalogue.json"))
+        null
+    } catch (failure: SelectedCatalogueRefused) {
+        failure.reason
+    }
+    checkThat(e2eReason == SelectedCatalogueRefusal.FULL_ROW_UNDER_E2E_SELECTION, "FULL row under E2E produced $e2eReason")
+
+    // Under FULL: an absent key row, an extra key row and an extra, missing or non-SIGN binding are each refused.
+    expectSelectedRefusal("absent-key-row", SelectedCatalogueRefusal.UNKNOWN_BOUND_KEY) { _, delta ->
+        val rows = delta.rowsOf("key_catalog_additions").values
+        rows.removeAt(rows.indexOfFirst { it.objectValue().members.getValue("key_id").stringValue() == "membership-credential-signer" })
+    }
+    expectSelectedRefusal("extra-key-row", SelectedCatalogueRefusal.EXTRA_SELECTED_KEY_ROW) { _, delta ->
+        delta.rowsOf("key_catalog_additions").values.add(
+            keyRow("extra-unbound-signer", "EXTRA_UNBOUND_SIGNING", "SVC-ATTEST", "extra-unbound"),
+        )
+    }
+    expectSelectedRefusal("unknown-key-row-name", SelectedCatalogueRefusal.EXTRA_SELECTED_KEY_ROW) { _, delta ->
+        // A renamed row keeps every other shape check (owner, class, purpose, namespace) satisfied.
+        delta.rowsOf("key_catalog_additions").values[1].objectValue().members["key_id"] = JsonString("renamed-signer")
+        delta.rowsOf("artefact_binding_additions").values.first { binding ->
+            binding.objectValue().members.getValue("key_id").stringValue() == "membership-credential-signer"
+        }.objectValue().members["key_id"] = JsonString("renamed-signer")
+        delta.rowsOf("issuer_publications").values.first { publication ->
+            publication.objectValue().members.getValue("key_id").stringValue() == "membership-credential-signer"
+        }.objectValue().members["key_id"] = JsonString("renamed-signer")
+    }
+    expectSelectedRefusal("extra-artefact-binding", SelectedCatalogueRefusal.UNBOUND_OR_EXTRA_ARTEFACT_BINDING) { _, delta ->
+        delta.rowsOf("artefact_binding_additions").values.add(
+            JsonObject(
+                linkedMapOf(
+                    "artefact_id" to JsonString("EXTRA_ARTEFACT"),
+                    "key_id" to JsonString("verifier-request-signer"),
+                    "operation" to JsonString("SIGN"),
+                ),
+            ),
+        )
+    }
+    expectSelectedRefusal("missing-artefact-binding", SelectedCatalogueRefusal.UNBOUND_OR_EXTRA_ARTEFACT_BINDING) { _, delta ->
+        delta.rowsOf("artefact_binding_additions").values.removeAt(0)
+    }
+    expectSelectedRefusal("non-sign-artefact-binding", SelectedCatalogueRefusal.UNBOUND_OR_EXTRA_ARTEFACT_BINDING) { _, delta ->
+        delta.rowsOf("artefact_binding_additions").values[0].objectValue().members["operation"] = JsonString("VERIFY")
+    }
+
+    // The run triple of either selection is a valid horizon; a mixed pair is not.
+    val generated = Instant.parse("2030-01-01T00:00:00Z")
+    fun horizon(profile: String, overlay: String) =
+        RunHorizon(profile, overlay, "run-1", generated, generated.plusSeconds(60), generated.plusSeconds(60 + 25 * 3600))
+    horizon("onboarding-synthetic-v1", "SYNTHETIC_E2E_V1").validate()
+    horizon("synthetic-full-v1", "SYNTHETIC_FULL_V1").validate()
+    checkThat(refusalMessage { horizon("onboarding-synthetic-v1", "SYNTHETIC_FULL_V1").validate() } != null, "mixed E2E/FULL horizon refused")
+    checkThat(refusalMessage { horizon("synthetic-full-v1", "SYNTHETIC_E2E_V1").validate() } != null, "mixed FULL/E2E horizon refused")
+    checkThat(refusalMessage { horizon("production", "SYNTHETIC_FULL_V1").validate() } != null, "unknown horizon profile refused")
+
+    // The image entry point and the Dockerfile wire exactly this selection: no default, both catalogues shipped.
+    val entry = Files.readString(moduleRoot.resolve("src/main/kotlin/bg/openwallet/infra/keys/BrokerMain.kt"))
+    checkThat(
+        "KeySelection.fromProfileId(" in entry && "KeyCatalogue.loadSelected(" in entry &&
+            "declaresDomain(domain)" in entry && !entry.contains("KeyCatalogue.load("),
+        "BrokerMain selects the catalogue through the explicit selection only",
+    )
+    val image = Files.readString(moduleRoot.resolve("Dockerfile"))
+    checkThat(!Regex("(?m)^\\s*(ENV|ARG)\\s+BGOW_PROFILE_ID").containsMatchIn(image), "the image ships no default profile selection")
+    checkThat("catalogue.json" in image && "catalogue-full-v1.json" in image, "the image ships both selectable catalogues")
+    println("PROOF selected-profile start: explicit E2E/FULL selection, no default, FULL rows only under FULL")
+}
+
+private fun testJoseConcatKdfAppendixC() {
+    // RFC 7518 Appendix C, Alice/Bob direct ECDH-ES A128GCM published vector.
+    val z = java.util.HexFormat.of().parseHex(
+        "9e56d91d817135d372834283bf84269cfb316ea3da806a48f6daa7798cfe90c4",
+    )
+    val otherInfo = SoftHsmToken.joseConcatOtherInfo(
+        "A128GCM", "Alice".toByteArray(Charsets.US_ASCII), "Bob".toByteArray(Charsets.US_ASCII), 128,
+    )
+    val result = MessageDigest.getInstance("SHA-256")
+        .digest(byteArrayOf(0, 0, 0, 1) + z + otherInfo).copyOf(16)
+    checkThat(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(result) ==
+        "VqqN6vgjbSBcIijNcacQGg", "RFC 7518 Appendix C direct Concat KDF vector")
+    checkThat(runCatching {
+        SoftHsmToken.joseConcatOtherInfo("A128GCM", byteArrayOf(), byteArrayOf(), 256)
+    }.isFailure, "direct agreement refuses an enc/CEK-length mismatch")
+}
+
 private val tests = linkedMapOf<String, () -> Unit>(
+    "temporal-non-live-contract" to ::temporalNonLiveContractTest,
+    "temporal-trusted-clock" to ::temporalTrustedClockTest,
+    "temporal-genesis-and-catch-up" to ::temporalGenesisAndCatchUpTest,
+    "temporal-exact-validity" to ::temporalExactValidityTest,
+    "temporal-complete-recovery" to ::temporalCompleteRecoveryTest,
     "condition-ledger" to ::testConditionLedgerAndDeferrals,
     "front-matter-folded-modified-files" to ::testFoldedModifiedFiles,
     "front-matter-current-yaml-differential" to ::testCurrentFrontMatterDifferentialCorpus,
@@ -1935,9 +2145,15 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "provider-lock-fixture-placeholder" to ::testProviderSchemaFixtureRejectsPlaceholders,
     "provider-lock-missing" to ::testProviderLockMissingFailsClosed,
     "catalogue-broker" to ::testCatalogueAndTypedBroker,
+    "envelope-decrypt-overlap-policy" to ::testEnvelopeDecryptOverlapPolicy,
+    "typed-mtls-broker" to { testBrokerRpc(moduleRoot) },
+    "jose-ecdh-es-rfc7518-appendix-c" to ::testJoseConcatKdfAppendixC,
+    "deployable-client-boundary" to { testDeployableClientBoundary(moduleRoot) },
+    "deployable-boundary-guard-regression" to { testDeliveryBoundaryGuardRegression(moduleRoot) },
     "selected-full-catalogue" to ::testSelectedFullCatalogue,
     "selected-full-actor-leaves" to ::testSelectedFullActorLeaves,
     "selected-full-catalogue-refusals" to ::testSelectedFullCatalogueRefusals,
+    "selected-profile-start" to ::testSelectedProfileStart,
     "per-object-aead-custody" to ::testPerObjectAeadCustody,
     "verified-workload-identity-four-step" to ::testVerifiedWorkloadIdentityFourStepAuthorisation,
     "named-broker-refusal-reasons" to ::testNamedBrokerRefusalReasons,

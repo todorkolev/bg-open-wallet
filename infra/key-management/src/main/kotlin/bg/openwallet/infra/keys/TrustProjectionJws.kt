@@ -1,0 +1,140 @@
+package bg.openwallet.infra.keys
+
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.spec.X509EncodedKeySpec
+import java.time.Instant
+import java.util.Base64
+
+/** Verifies the first public NEXT prepublication before the broker accepts its cutover clock. */
+internal object TrustProjectionJws {
+    private const val TYP = "application/vnd.bg-open-wallet.trust-projection.v1+jws"
+    private val order = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
+    private val encoder = Base64.getUrlEncoder().withoutPadding()
+    private val decoder = Base64.getUrlDecoder()
+    private val envelopeFields = setOf("profile_id", "run_id", "sequence", "issued_at", "expires_at",
+        "previous_digest", "payload_digest", "payload")
+    private val contentFields = setOf("schema_version", "profile_id", "run_id", "bootstrap_digest",
+        "trust_domains", "key_history", "final_teardown_publication")
+
+    fun verifyInitial(compact: String, binding: BootstrapBinding, bootstrapJws: String,
+        currentVersion: String, currentSpki: ByteArray, nextVersion: String, nextSpki: ByteArray): String {
+        require(compact.length in 1..262_144 && compact.all { it.code in 33..126 })
+        val segments = compact.split('.')
+        require(segments.size == 3 && segments.all(String::isNotEmpty))
+        val headerBytes = decode(segments[0])
+        val envelopeBytes = decode(segments[1])
+        val signature = decode(segments[2])
+        require(signature.size == 64)
+        val s = BigInteger(1, signature.copyOfRange(32, 64))
+        require(s.signum() > 0 && s <= order.shiftRight(1))
+        val header = StrictJson.parse(headerBytes).objectValue()
+        require(CanonicalJson.bytes(header).contentEquals(headerBytes) &&
+            header.members.keys == setOf("alg", "kid", "typ") &&
+            header.text("alg") == "ES256" && header.text("kid") == currentVersion &&
+            header.text("typ") == TYP)
+        val verifier = Signature.getInstance("SHA256withECDSAinP1363Format")
+        verifier.initVerify(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(currentSpki)))
+        verifier.update("${segments[0]}.${segments[1]}".toByteArray(Charsets.US_ASCII))
+        require(verifier.verify(signature))
+        val envelope = StrictJson.parse(envelopeBytes).objectValue()
+        require(CanonicalJson.bytes(envelope).contentEquals(envelopeBytes) &&
+            envelope.members.keys == envelopeFields && envelope.members.getValue("sequence").integerValue() == 0L)
+        val horizon = binding.horizon
+        require(envelope.text("profile_id") == horizon.profileId && envelope.text("run_id") == horizon.runId)
+        require(ChainWindow.timestamp(envelope.text("issued_at")) == horizon.runStart &&
+            ChainWindow.timestamp(envelope.text("expires_at")) == horizon.runStart.plus(ChainWindow.validity) &&
+            envelope.text("previous_digest") == "0".repeat(64))
+        val content = envelope.members.getValue("payload").objectValue()
+        require(content.members.keys == contentFields && content.members.getValue("schema_version").integerValue() == 1L &&
+            content.text("profile_id") == horizon.profileId && content.text("run_id") == horizon.runId &&
+            content.text("final_teardown_publication") == "NONE")
+        require(envelope.text("payload_digest") == sha(CanonicalJson.bytes(content)))
+        require(content.text("bootstrap_digest") == sha(bootstrapJws.toByteArray(Charsets.US_ASCII)))
+
+        val bootstrap = StrictJson.parse(RunBootstrapJws.verify(bootstrapJws, binding)).objectValue()
+        val roots = bootstrap.members.getValue("trust_roots").arrayValue().values.map(JsonValue::objectValue)
+        val domains = content.members.getValue("trust_domains").arrayValue().values.map(JsonValue::objectValue)
+        require(domains.size == 9 && roots.size == domains.size)
+        roots.zip(domains).forEach { (root, domain) ->
+            require(domain.members.keys == root.members.keys + "leaf_records" &&
+                domain.members.getValue("leaf_records") is JsonArray)
+            root.members.forEach { (name, value) ->
+                require(CanonicalJson.bytes(value).contentEquals(CanonicalJson.bytes(domain.members.getValue(name))))
+            }
+        }
+
+        val bootstrapHistory = bootstrap.members.getValue("key_history").arrayValue().values
+            .map(JsonValue::objectValue).associateBy { it.text("key_version_id") }
+        val history = content.members.getValue("key_history").arrayValue().values.map(JsonValue::objectValue)
+        require(history.size == bootstrapHistory.size + 1)
+        val seenVersions = HashSet<String>()
+        var previousOrder = Pair("", -1L)
+        var bootstrapRetired = false
+        var currentSeen = false
+        var nextSeen = false
+        history.forEach { row ->
+            val version = row.text("key_version_id")
+            val logical = row.text("logical_key_id")
+            val status = row.text("state")
+            val orderKey = Pair(logical, row.members.getValue("activation_sequence").integerValue())
+            require(seenVersions.add(version) &&
+                (orderKey.first > previousOrder.first ||
+                    (orderKey.first == previousOrder.first && orderKey.second > previousOrder.second)))
+            previousOrder = orderKey
+            when {
+                logical == "synthetic-run-bootstrap-signer" -> {
+                    require(version == binding.signerVersionId && status == "RETIRED_VALIDATION_ONLY")
+                    val original = bootstrapHistory.getValue(version)
+                    require(row.members.keys == original.members.keys &&
+                        row.text("spki_sha256") == original.text("spki_sha256"))
+                    val retiredAt = ChainWindow.timestamp(row.text("signing_not_after"))
+                    require(retiredAt > horizon.generatedAt && retiredAt < horizon.runStart)
+                    bootstrapRetired = true
+                }
+                logical == "trust-projection-signer" && version == currentVersion -> {
+                    require(status == "CURRENT" && row.text("spki_sha256") == sha(currentSpki))
+                    require(CanonicalJson.bytes(row).contentEquals(
+                        CanonicalJson.bytes(bootstrapHistory.getValue(version))))
+                    currentSeen = true
+                }
+                logical == "trust-projection-signer" && version == nextVersion -> {
+                    require(status == "NEXT" && row.text("spki_sha256") == sha(nextSpki) &&
+                        row.members.getValue("activation_sequence").integerValue() == 2L)
+                    val point = (KeyFactory.getInstance("EC").generatePublic(
+                        X509EncodedKeySpec(nextSpki)) as ECPublicKey).w
+                    val jwk = row.members.getValue("public_jwk").objectValue()
+                    require(jwk.members.keys == setOf("kty", "crv", "x", "y") &&
+                        jwk.text("kty") == "EC" && jwk.text("crv") == "P-256" &&
+                        decode(jwk.text("x")).contentEquals(unsigned32(point.affineX)) &&
+                        decode(jwk.text("y")).contentEquals(unsigned32(point.affineY)))
+                    nextSeen = true
+                }
+                else -> {
+                    val original = bootstrapHistory[version] ?: error("unknown projection history row")
+                    require(status == "CURRENT" &&
+                        CanonicalJson.bytes(row).contentEquals(CanonicalJson.bytes(original)))
+                }
+            }
+        }
+        require(bootstrapRetired && currentSeen && nextSeen)
+        return sha(compact.toByteArray(Charsets.US_ASCII))
+    }
+
+    private fun decode(text: String): ByteArray {
+        require(text.matches(Regex("[A-Za-z0-9_-]+")))
+        val result = decoder.decode(text)
+        require(encoder.encodeToString(result) == text)
+        return result
+    }
+    private fun sha(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    private fun unsigned32(value: BigInteger): ByteArray = value.toByteArray().let { bytes ->
+        val tail = bytes.takeLast(32).toByteArray()
+        ByteArray(32 - tail.size) + tail
+    }
+    private fun JsonObject.text(name: String) = members.getValue(name).stringValue()
+}

@@ -10,7 +10,15 @@ val moduleRoot = projectDir
 val mainClasses = layout.buildDirectory.dir("classes/main")
 val testClasses = layout.buildDirectory.dir("classes/test")
 val mainSources = fileTree(moduleRoot.resolve("src/main/kotlin")) { include("**/*.kt") }
+val rawJavaSources = fileTree(moduleRoot.resolve("src/main/java")) { include("**/*.java") }
+val rawClasses = layout.buildDirectory.dir("classes/raw-java")
 val testSources = fileTree(moduleRoot.resolve("src/test/kotlin")) { include("**/*.kt") }
+val clientSources = files(
+    "src/main/kotlin/bg/openwallet/infra/keys/OpaqueKeyOperations.kt",
+    "src/main/kotlin/bg/openwallet/infra/keys/WorkloadSvid.kt",
+    "src/main/kotlin/bg/openwallet/infra/keys/BrokerRpc.kt",
+)
+val clientClasses = layout.buildDirectory.dir("classes/client")
 
 val testRuntime by configurations.creating
 
@@ -18,7 +26,24 @@ dependencies {
     testRuntime("org.yaml:snakeyaml:2.6")
 }
 
+val compileRawJava by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Compiles the pinned-JDK raw PKCS#11 adapter"
+    inputs.files(rawJavaSources)
+    outputs.dir(rawClasses)
+    doFirst {
+        commandLine(
+            "javac", "--add-modules", "jdk.crypto.cryptoki",
+            "--add-exports", "jdk.crypto.cryptoki/sun.security.pkcs11.wrapper=ALL-UNNAMED",
+            "-d", rawClasses.get().asFile.absolutePath,
+            *rawJavaSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
+        )
+        rawClasses.get().asFile.mkdirs()
+    }
+}
+
 val compileKotlin by tasks.registering(JavaExec::class) {
+    dependsOn(compileRawJava)
     group = "build"
     description = "Compiles the typed OPS-KEYS implementation with the pinned build-image compiler"
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
@@ -31,12 +56,39 @@ val compileKotlin by tasks.registering(JavaExec::class) {
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
-            "-classpath", kotlinRuntime.asPath,
+            "-classpath", files(kotlinRuntime, rawClasses).asPath,
             "-d", mainClasses.get().asFile.absolutePath,
             "-jvm-target", "25",
             *mainSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
         )
     }
+}
+
+val compileClientKotlin by tasks.registering(JavaExec::class) {
+    group = "build"
+    description = "Compiles the deployable opaque mTLS client without a key-material implementation"
+    mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
+    classpath = compilerClasspath
+    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
+    inputs.files(clientSources)
+    outputs.dir(clientClasses)
+    doFirst {
+        args(
+            "-Werror", "-no-stdlib", "-no-reflect",
+            "-classpath", kotlinRuntime.asPath,
+            "-d", clientClasses.get().asFile.absolutePath,
+            "-jvm-target", "25",
+            *clientSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
+        )
+    }
+}
+
+val clientJar by tasks.registering(Jar::class) {
+    dependsOn(compileClientKotlin)
+    archiveBaseName.set("ops-keys-client")
+    archiveVersion.set("")
+    destinationDirectory.set(layout.buildDirectory.dir("libs"))
+    from(clientClasses)
 }
 
 val compileTestKotlin by tasks.registering(JavaExec::class) {
@@ -53,7 +105,7 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
-            "-classpath", files(mainClasses, kotlinRuntime, testRuntime).asPath,
+            "-classpath", files(mainClasses, rawClasses, kotlinRuntime, testRuntime).asPath,
             "-d", testClasses.get().asFile.absolutePath,
             "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}",
             "-jvm-target", "25",
@@ -65,14 +117,50 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
 val opsKeysTest by tasks.registering(JavaExec::class) {
     group = "verification"
     description = "Runs tests directly against the compiled OPS-KEYS Kotlin implementation"
-    dependsOn(compileTestKotlin)
+    dependsOn(compileTestKotlin, clientJar)
     mainClass.set("bg.openwallet.infra.keys.OpsKeysTestKt")
-    classpath = files(testClasses, mainClasses, kotlinRuntime, testRuntime)
+    classpath = files(testClasses, mainClasses, rawClasses, kotlinRuntime, testRuntime)
+    jvmArgs("--add-modules=jdk.crypto.cryptoki", "--add-exports=jdk.crypto.cryptoki/sun.security.pkcs11.wrapper=ALL-UNNAMED")
+    workingDir(moduleRoot)
+}
+
+// Post-compilation half of the AC #2 guard: scans exactly the class directories that the compileKotlin task of every
+// registered component (and of every Gradle project nested below one) wrote, after all of them have run.
+// A project counts as registered by its REAL directory (the sealed lane's mirror directories carry no COMPONENT.yaml above a nested project).
+// Every project with a compileKotlin task is exactly one of: registered or nested below a registered component (scanned), or a non-deployable
+// integration harness (AC #2 allows it); any other location fails the build instead of being skipped.
+val registeredCompiles = provider {
+    rootProject.subprojects.flatMap { sub ->
+        val real = sub.projectDir.resolve("build.gradle.kts").canonicalFile.parentFile
+        val tasks = sub.tasks.matching { it.name == "compileKotlin" }.toList()
+        when {
+            sub == project || tasks.isEmpty() -> emptyList()
+            generateSequence(real) { it.parentFile }.any { it.resolve("COMPONENT.yaml").isFile } -> tasks.map { it to real }
+            // The harness exception is by the directory the settings declare (in the sealed lane the root build file is a copy, not a link).
+            sub.projectDir.relativeTo(rootProject.projectDir).invariantSeparatorsPath.startsWith("integration/") -> emptyList()
+            else -> throw GradleException("Gradle project ${sub.path} (${real}) is neither below a registered component nor an integration harness")
+        }
+    }
+}
+
+val opsKeysCompiledBoundary by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Fails if the compiled main classes of any registered component reference the in-process broker"
+    dependsOn(compileTestKotlin)
+    dependsOn(registeredCompiles.map { compiles -> compiles.map { it.first } })
+    mainClass.set("bg.openwallet.infra.keys.CompiledBoundaryKt")
+    classpath = files(testClasses, mainClasses, kotlinRuntime)
+    argumentProviders.add(CommandLineArgumentProvider {
+        registeredCompiles.get().flatMap { (task, real) ->
+            val state = if (task.state.skipped) "SKIPPED" else "RAN"
+            task.outputs.files.files.map { "${it.absolutePath}|${real.absolutePath}|$state" }
+        }.distinct().sorted()
+    })
     workingDir(moduleRoot)
 }
 
 val opsKeysCheck = tasks.named("check") {
-    dependsOn(opsKeysTest)
+    dependsOn(opsKeysTest, opsKeysCompiledBoundary)
 }
 
 rootProject.tasks.named("check") {

@@ -1,0 +1,65 @@
+FROM docker.io/library/debian@sha256:f3034a6ec3c1205360777c4aae76234998866ad18806ae62b63a3f84ccad782b AS provider-build
+RUN apt-get update -qq && \
+    apt-get install -y --no-install-recommends gcc=4:12.2.0-3 gcc-12=12.2.0-14+deb12u1 cpp-12=12.2.0-14+deb12u1 meson=1.0.1-5 ninja-build=1.11.1-2~deb12u1 pkg-config=1.8.1-1 libssl-dev=3.0.22-1~deb12u1 libssl3=3.0.22-1~deb12u1 && \
+    rm -rf /var/lib/apt/lists/*
+RUN apt-get update -qq && \
+    apt-get install -y --no-install-recommends libc6-dev=2.36-9+deb12u14 && \
+    rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:f62771642f24525305233fab01df361a0893912b7e92d2f550f26f131a7b36c2 \
+    https://github.com/openssl-projects/pkcs11-provider/archive/refs/tags/v1.0.tar.gz /tmp/pkcs11-provider.tar.gz
+RUN mkdir -p /src && tar -xzf /tmp/pkcs11-provider.tar.gz -C /src --strip-components=1 && \
+    (meson setup /build /src -Ddefault_pkcs11_module=/usr/lib/softhsm/libsofthsm2.so || \
+      { cat /build/meson-logs/meson-log.txt; exit 1; }) && \
+    ninja -C /build src/pkcs11.so && \
+    sha256sum /build/src/pkcs11.so
+COPY infra/key-management/edge_cert_signer.c /tmp/edge_cert_signer.c
+RUN gcc -std=c11 -O2 -Wall -Wextra -Werror -o /build/edge-cert-signer \
+    /tmp/edge_cert_signer.c -lssl -lcrypto
+RUN apt-get update -qq && \
+    apt-get install -y --no-install-recommends \
+        make=4.3-4.1 patch=2.7.6-7 libpcre2-dev=10.42-1+deb12u1 && \
+    rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:109754dfe8e5169a7a0cf0db6718e7da2db495753308f933f161e525a579a664 \
+    https://nginx.org/download/nginx-1.29.0.tar.gz /tmp/nginx-1.29.0.tar.gz
+COPY infra/key-management/nginx-worker-openssl-cleanup.patch /tmp/nginx-worker-openssl-cleanup.patch
+RUN mkdir -p /src/nginx && \
+    tar -xzf /tmp/nginx-1.29.0.tar.gz -C /src/nginx --strip-components=1 && \
+    cd /src/nginx && \
+    patch -p1 < /tmp/nginx-worker-openssl-cleanup.patch && \
+    ./configure --prefix=/etc/nginx --sbin-path=/usr/sbin/nginx \
+        --modules-path=/usr/lib/nginx/modules --conf-path=/etc/nginx/nginx.conf \
+        --error-log-path=/dev/stderr --http-log-path=/dev/stdout \
+        --pid-path=/tmp/nginx.pid --lock-path=/tmp/nginx.lock \
+        --http-client-body-temp-path=/var/cache/nginx/client_temp \
+        --http-proxy-temp-path=/var/cache/nginx/proxy_temp \
+        --http-fastcgi-temp-path=/var/cache/nginx/fastcgi_temp \
+        --http-uwsgi-temp-path=/var/cache/nginx/uwsgi_temp \
+        --http-scgi-temp-path=/var/cache/nginx/scgi_temp \
+        --with-http_ssl_module --without-http_gzip_module \
+        --with-cc-opt='-O2 -fstack-protector-strong -Wformat -Werror=format-security -D_FORTIFY_SOURCE=2 -fPIC' \
+        --with-ld-opt='-Wl,-z,relro -Wl,-z,now -Wl,--as-needed -pie' && \
+    make -j2 && \
+    sha256sum objs/nginx
+
+FROM docker.io/library/nginx@sha256:8e02d8ee403bdfe5cca7dc90276bf0f7c01080f1013d654de6a1357329bc711f AS runtime-libs
+RUN apt-get update -qq && \
+    apt-get install -y --no-install-recommends libssl3=3.0.22-1~deb12u1 libsofthsm2=2.6.1-2.1 && \
+    rm -rf /var/lib/apt/lists/* && \
+    echo '10a23f17bc75e66a55c3a7b727ad00b6a5f3573da8841ab799e6da9cc201db7e  /usr/lib/softhsm/libsofthsm2.so' | sha256sum -c -
+
+FROM runtime-libs
+COPY --from=provider-build /build/src/pkcs11.so /usr/lib/x86_64-linux-gnu/ossl-modules/pkcs11.so
+COPY --from=provider-build /build/edge-cert-signer /opt/bgow/edge-cert-signer
+COPY --from=provider-build /src/nginx/objs/nginx /usr/sbin/nginx
+COPY --from=provider-build /src/nginx/LICENSE /opt/bgow/licenses/nginx-1.29.0.LICENSE
+COPY infra/key-management/nginx-worker-openssl-cleanup.patch /opt/bgow/provenance/nginx-worker-openssl-cleanup.patch
+COPY infra/key-management/softhsm-broker.conf /opt/bgow/softhsm2.conf
+COPY infra/key-management/edge-openssl.cnf /opt/bgow/openssl.cnf
+ENV OPENSSL_CONF=/opt/bgow/openssl.cnf
+ENV SOFTHSM2_CONF=/opt/bgow/softhsm2.conf
+USER 1000:1000
+LABEL org.opencontainers.image.title="oci-transport-tls-edge-pkcs11"
+LABEL org.opencontainers.image.source="https://nginx.org/download/nginx-1.29.0.tar.gz" \
+      org.opencontainers.image.version="1.29.0" \
+      bgow.nginx.source.sha256="109754dfe8e5169a7a0cf0db6718e7da2db495753308f933f161e525a579a664" \
+      bgow.nginx.patch.sha256="c48db3dee8edd6e013523ecc5c3912b61ca19ace4c609b4d46908124ab7c352e"

@@ -1,0 +1,25 @@
+--- a/src/os/unix/ngx_process_cycle.c
++++ b/src/os/unix/ngx_process_cycle.c
+@@ -9,6 +9,10 @@
+ #include <ngx_core.h>
+ #include <ngx_event.h>
+ #include <ngx_channel.h>
++
++#if (NGX_OPENSSL)
++#include <openssl/crypto.h>
++#endif
+ 
+ 
+ static void ngx_start_worker_processes(ngx_cycle_t *cycle, ngx_int_t n,
+@@ -991,6 +995,11 @@
+ 
+     ngx_destroy_pool(cycle->pool);
+ 
++#if (NGX_OPENSSL)
++    /* Release provider sessions before process-exit C++ static destructors. */
++    OPENSSL_cleanup();
++#endif
++
+     ngx_log_error(NGX_LOG_NOTICE, ngx_cycle->log, 0, "exit");
+ 
+     exit(0);

@@ -1,0 +1,586 @@
+package bg.openwallet.infra.keys
+
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermission
+import java.security.MessageDigest
+import java.time.Instant
+import java.util.Base64
+
+internal enum class TemporalPhase {
+    EMPTY, PREPARED, BOUND, SIGNING, SIGNED, RETIRING, VERIFIED,
+    NEXT_STAGING, NEXT, CUTOVER_PENDING, CUTOVER, FINAL_PENDING, SEALED, ABORTED
+}
+
+internal data class RetainedReference(
+    val maxExpiry: Instant?,
+    val indefiniteRelease: Boolean,
+    val artefactDigests: Set<String>,
+)
+
+/**
+ * Pre-run time only: the platform kernel UTC clock, advanced between reads by the
+ * monotonic clock, refusing a wall step of more than one second. It gates the
+ * window before any signed anchor can exist (prospective preparation, the exact
+ * bootstrap second, retirement, NEXT staging); after the horizon is verified the
+ * only time authority is a signed trusted-time anchor plus the monotonic delta.
+ */
+internal class MonotonicTrustedClock(
+    private val wall: () -> Instant = Instant::now,
+    private val monotonicNanos: () -> Long = System::nanoTime,
+) {
+    private val seedWall = wall()
+    private val seedNanos = monotonicNanos()
+
+    @Synchronized fun now(): Instant {
+        val projected = seedWall.plusNanos(monotonicNanos() - seedNanos)
+        if (java.time.Duration.between(projected, wall()).abs() > java.time.Duration.ofSeconds(1)) {
+            throw KeyBrokerRefusalException(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
+        return projected
+    }
+}
+
+/**
+ * One token-volume run-state record. An uncertain interrupted transition is
+ * deliberately terminal for this run; it can never resume private use by
+ * guessing whether an external signature or token deletion happened.
+ */
+internal class TemporalRunState(
+    private val directory: Path,
+    private val runId: String,
+    private val domain: String,
+    preRunClock: () -> Instant,
+    private val monotonicNanos: () -> Long = System::nanoTime,
+) {
+    private val source = preRunClock
+
+    private class LiveAnchor(val issuedAt: Instant, val expiresAt: Instant, val monotonicAtAccept: Long)
+
+    // The signed anchor and the monotonic reading taken at acceptance are process
+    // memory only: a restart has no time until a strictly newer anchor arrives.
+    private var anchor: LiveAnchor? = null
+    private var lastObserved: Instant? = null
+    private val file = directory.resolve("run-state.json")
+    private val hex = Regex("[0-9a-f]{64}")
+    private val writeOnly = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+    private val directoryMode = writeOnly + PosixFilePermission.OWNER_EXECUTE
+    private var state = load()
+
+    // Run timestamps are canonical UTC seconds. A real system clock normally
+    // has a subsecond component; compare its signed second, not Instant equality.
+    private fun atSecond(expected: Instant): Boolean = trustedNow().epochSecond == expected.epochSecond
+    private fun preRunAtSecond(expected: Instant): Boolean = preRunNow().epochSecond == expected.epochSecond
+
+    // Time is never a request field. A reading below the durable high-water
+    // mark of an accepted transition is a rollback and refuses without change.
+    private fun preRunNow(): Instant = source().also {
+        // Rollback below a durable reading refuses; once an anchor exists the skew rule of
+        // acceptTimeAnchor governs the wall clock instead (an anchor may be dated a little ahead).
+        val highWater = state.timeHighWater
+        if (state.timeSequence == null && highWater != null && it < highWater) {
+            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
+        lastObserved = it
+    }
+
+    // After the horizon is verified the only time is the signed anchor plus the
+    // monotonic delta since it was accepted (SIGNED_UTC_PLUS_MONOTONIC_DELTA).
+    private fun trustedNow(): Instant {
+        val current = anchor ?: denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
+        val now = current.issuedAt.plusNanos(monotonicNanos() - current.monotonicAtAccept)
+        if (now >= current.expiresAt) denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
+        lastObserved = now
+        return now
+    }
+
+    // A reference check is a validity test of signed input, never private-use authority:
+    // before the first anchor the pre-run clock serves it, and never at or after run start.
+    private fun referenceNow(): Instant {
+        if (anchor != null) return trustedNow()
+        return preRunNow().also {
+            if (it >= binding().horizon.runStart) denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
+        }
+    }
+
+    internal data class Snapshot(
+        val phase: TemporalPhase = TemporalPhase.EMPTY,
+        val prospective: RunHorizon? = null,
+        val prospectiveLockSha256: String? = null,
+        val binding: BootstrapBinding? = null,
+        val bootstrapJws: String? = null,
+        val references: Map<String, RetainedReference> = emptyMap(),
+        val nextVersionId: String? = null,
+        val nextSpkiBase64: String? = null,
+        val initialProjectionDigest: String? = null,
+        val cutoverAt: Instant? = null,
+        val finalUsed: Map<String, String> = emptyMap(),
+        val finalSetDigest: String? = null,
+        val timeHighWater: Instant? = null,
+        val timeSequence: Long? = null,
+        val timeDigest: String? = null,
+        val timeIssuedAt: Instant? = null,
+        val genesis: Map<String, String> = emptyMap(),
+    )
+
+    @Synchronized fun phase(): TemporalPhase = state.phase
+    @Synchronized fun prospective(): RunHorizon = state.prospective
+        ?: denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+    @Synchronized fun binding(): BootstrapBinding = state.binding
+        ?: denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+    @Synchronized fun acceptedBootstrapJws(): String = state.bootstrapJws
+        ?: denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+    @Synchronized fun nextVersionId(): String? = state.nextVersionId
+    @Synchronized fun nextPublicSpki(): ByteArray = state.nextSpkiBase64?.let { Base64.getDecoder().decode(it) }
+        ?: denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+    @Synchronized fun retained(keyVersionId: String): RetainedReference? = state.references[keyVersionId]
+
+    @Synchronized fun prepareProspective(horizon: RunHorizon, lockSha256: String) {
+        if (state.phase != TemporalPhase.EMPTY) denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        horizon.validate()
+        if (horizon.runId != runId || preRunNow() > horizon.generatedAt || !lockSha256.matches(hex)) {
+            denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+        }
+        persist(state.copy(phase = TemporalPhase.PREPARED, prospective = horizon,
+            prospectiveLockSha256 = lockSha256))
+    }
+
+    @Synchronized fun bindBootstrapInputs(binding: BootstrapBinding) {
+        if (state.phase != TemporalPhase.PREPARED || binding.horizon != state.prospective ||
+            binding.lockSha256 != state.prospectiveLockSha256 ||
+            !binding.trustRootRowsSha256.matches(hex) ||
+            binding.signerSpki.isEmpty() || preRunNow() > binding.horizon.generatedAt) {
+            denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+        }
+        // Where this broker's own run key signed a sequence-zero object through op 26, the bootstrap may bind
+        // only that digest, never a burned one. An artefact this broker never signed is not compared: no
+        // anchor can then exist for it, so the run stays without authenticated time (a dead run, not a bypass).
+        if (state.genesis.any { (artefact, digest) ->
+                digest == PENDING_GENESIS || binding.sequenceZeroDigests[artefact] != digest }) {
+            denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+        }
+        persist(state.copy(phase = TemporalPhase.BOUND,
+            binding = binding.copy(signerSpki = binding.signerSpki.clone())))
+    }
+
+    /** Burns the one-use genesis signature before the token signs; a crash keeps it burned. */
+    @Synchronized fun beginGenesis(artefact: String) {
+        val horizon = state.prospective
+        if (state.phase != TemporalPhase.PREPARED || horizon == null || state.genesis.containsKey(artefact)) {
+            denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        }
+        if (preRunNow() > horizon.generatedAt) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        persist(state.copy(genesis = state.genesis + (artefact to PENDING_GENESIS)))
+    }
+
+    @Synchronized fun commitGenesis(artefact: String, compact: String) {
+        if (state.phase != TemporalPhase.PREPARED || state.genesis[artefact] != PENDING_GENESIS) {
+            denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(compact.toByteArray(Charsets.US_ASCII)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        persist(state.copy(genesis = state.genesis + (artefact to digest)))
+    }
+
+    @Synchronized fun beginBootstrapSigning() {
+        val horizon = binding().horizon
+        if (domain != "trust-bootstrap" || state.phase != TemporalPhase.BOUND ||
+            !preRunAtSecond(horizon.generatedAt) || preRunNow() >= horizon.runStart) {
+            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
+        // Burn the one-use authorization before token signing. A crash requires a new run.
+        persist(state.copy(phase = TemporalPhase.SIGNING))
+    }
+
+    @Synchronized fun commitBootstrapJws(compact: String) {
+        if (state.phase != TemporalPhase.SIGNING) denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        try { RunBootstrapJws.verify(compact, binding()) }
+        catch (failure: Exception) { denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON, failure) }
+        persist(state.copy(phase = TemporalPhase.SIGNED, bootstrapJws = compact))
+    }
+
+    @Synchronized fun beginBootstrapRetirement(compact: String) {
+        if (domain != "trust-bootstrap" || state.phase != TemporalPhase.SIGNED ||
+            state.bootstrapJws != compact || preRunNow() >= binding().horizon.runStart) {
+            denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        }
+        persist(state.copy(phase = TemporalPhase.RETIRING))
+    }
+
+    @Synchronized fun finishBootstrapRetirement() {
+        if (state.phase != TemporalPhase.RETIRING ||
+            preRunNow().epochSecond <= binding().horizon.generatedAt.epochSecond ||
+            preRunNow() >= binding().horizon.runStart) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        persist(state.copy(phase = TemporalPhase.VERIFIED))
+    }
+
+    @Synchronized fun acceptSignedBootstrap(compact: String) {
+        if (domain == "trust-bootstrap" || state.phase != TemporalPhase.BOUND ||
+            preRunNow() >= binding().horizon.runStart) denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        try { RunBootstrapJws.verify(compact, binding()) }
+        catch (failure: Exception) { denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON, failure) }
+        persist(state.copy(phase = TemporalPhase.VERIFIED, bootstrapJws = compact))
+    }
+
+    /**
+     * Seeds trusted time from a contiguous run of signed chain links (SIGNED_UTC_PLUS_MONOTONIC_DELTA).
+     * Intermediate links are verified with their time predicates deferred (chain, digest, monotonic
+     * issued_at, exact validity and the key row's signing interval); only the last link must be
+     * unexpired and within the profile skew of the pre-run clock, and the run never accepts one before run start.
+     * The head and the seed advance together or not at all.
+     */
+    @Synchronized fun acceptTimeChain(links: List<String>) {
+        requireVerifiedRun()
+        if (domain == "trust-bootstrap" || state.phase == TemporalPhase.SEALED || links.isEmpty() ||
+            links.size > MAX_CHAIN_LINKS || links.sumOf { it.length } > MAX_CHAIN_BYTES) {
+            denied(KeyBrokerRefusalReason.WRONG_OPERATION)
+        }
+        var sequence = state.timeSequence
+        var digest = state.timeDigest
+        var issued = state.timeIssuedAt
+        var last: VerifiedTimeAnchor? = null
+        // The bootstrap is verified once for the whole chain, not once per link.
+        val bootstrap = try {
+            StrictJson.parse(RunBootstrapJws.verify(acceptedBootstrapJws(), binding())).objectValue()
+        } catch (failure: Exception) { denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON, failure) }
+        for (link in links) {
+            last = try {
+                TimeAnchorJws.verify(link, bootstrap, binding(), sequence, digest, issued)
+            } catch (failure: Exception) { denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON, failure) }
+            sequence = last.sequence; digest = last.digest; issued = last.issuedAt
+        }
+        val head = last ?: denied(KeyBrokerRefusalReason.WRONG_OPERATION)
+        val wall = preRunNow()
+        // Head freshness: an expired head, including the final head, never seeds time.
+        if (head.expiresAt <= wall) denied(KeyBrokerRefusalReason.UNAUTHENTICATED_TIME)
+        if (wall < binding().horizon.runStart ||
+            java.time.Duration.between(wall, head.issuedAt).abs() > java.time.Duration.ofMinutes(5)) {
+            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
+        persist(state.copy(timeSequence = head.sequence, timeDigest = head.digest, timeIssuedAt = head.issuedAt))
+        anchor = LiveAnchor(head.issuedAt, head.expiresAt, monotonicNanos())
+        lastObserved = head.issuedAt
+    }
+
+    @Synchronized fun acceptTimeAnchor(compact: String) = acceptTimeChain(listOf(compact))
+
+    /** The one final trusted-time anchor must be the exact next link at the planned teardown; nothing is spent. */
+    @Synchronized fun requireFinalAnchorInput(signingInput: ByteArray, keyVersionId: String) {
+        requireVerifiedRun()
+        try {
+            TimeAnchorJws.requireFinalHeadInput(signingInput, keyVersionId, binding().horizon,
+                state.timeSequence, state.timeDigest)
+        } catch (failure: Exception) { denied(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
+    }
+
+    @Synchronized fun requireVerifiedRun() {
+        if (state.phase !in setOf(TemporalPhase.VERIFIED, TemporalPhase.NEXT,
+                TemporalPhase.CUTOVER, TemporalPhase.FINAL_PENDING, TemporalPhase.SEALED)) {
+            denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+        }
+        val compact = acceptedBootstrapJws()
+        try { RunBootstrapJws.verify(compact, binding()) }
+        catch (failure: Exception) { denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON, failure) }
+    }
+
+    @Synchronized fun requireOrdinaryPrivateUse(keyId: String) {
+        requireVerifiedRun()
+        if (state.phase == TemporalPhase.SEALED || keyId == "synthetic-run-bootstrap-signer" ||
+            state.phase == TemporalPhase.FINAL_PENDING || state.phase == TemporalPhase.CUTOVER_PENDING) {
+            denied(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+        }
+        val now = trustedNow()
+        val horizon = binding().horizon
+        if (now < horizon.runStart || now >= horizon.expiresAt) denied(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+        if (domain == "trust" && state.phase == TemporalPhase.NEXT &&
+            now >= horizon.runStart.plusSeconds(24 * 60 * 60)) {
+            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
+        if (domain == "trust" && state.phase == TemporalPhase.VERIFIED && now >= horizon.runStart) {
+            denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+        }
+    }
+
+    @Synchronized fun retainReference(
+        keyVersionId: String, artefactDigest: String, expiresAt: Instant?, release: Boolean,
+    ) {
+        requireVerifiedRun()
+        if (!artefactDigest.matches(hex) || !keyVersionId.matches(Regex("[A-Za-z0-9_.-]{1,220}")) ||
+            (release && expiresAt != null) || (!release && (expiresAt == null || expiresAt <= referenceNow())) ||
+            state.phase == TemporalPhase.SEALED) {
+            denied(KeyBrokerRefusalReason.INVALID_REFERENCE)
+        }
+        val old = state.references[keyVersionId]
+        if (old?.artefactDigests?.contains(artefactDigest) == true) denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        val next = RetainedReference(
+            maxOfNotNull(old?.maxExpiry, expiresAt),
+            release || old?.indefiniteRelease == true,
+            old?.artefactDigests.orEmpty() + artefactDigest,
+        )
+        persist(state.copy(references = state.references + (keyVersionId to next)))
+    }
+
+    @Synchronized fun requireReferenceExpired(keyVersionId: String) {
+        requireVerifiedRun()
+        val entry = state.references[keyVersionId] ?: denied(KeyBrokerRefusalReason.UNPROVEN_VERIFICATION_HORIZON)
+        if (entry.indefiniteRelease || entry.maxExpiry == null || referenceNow() < entry.maxExpiry) {
+            denied(KeyBrokerRefusalReason.REFERENCE_HORIZON_ACTIVE)
+        }
+    }
+
+    @Synchronized fun beginNextStaging() {
+        requireVerifiedRun()
+        if (domain != "trust" || state.phase != TemporalPhase.VERIFIED ||
+            preRunNow() >= binding().horizon.runStart) denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        persist(state.copy(phase = TemporalPhase.NEXT_STAGING))
+    }
+
+    @Synchronized fun finishNextStaging(versionId: String, publicSpki: ByteArray) {
+        val expected = "trust-projection-signer." + Base64.getUrlEncoder().withoutPadding().encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(publicSpki))
+        if (state.phase != TemporalPhase.NEXT_STAGING || versionId != expected || publicSpki.isEmpty() ||
+            versionId == RunBootstrapJws.initialTrustVersionId(acceptedBootstrapJws(), binding())) {
+            denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        }
+        persist(state.copy(phase = TemporalPhase.NEXT, nextVersionId = versionId,
+            nextSpkiBase64 = Base64.getEncoder().encodeToString(publicSpki)))
+    }
+
+    @Synchronized fun recordInitialProjection(digest: String) {
+        requireVerifiedRun()
+        if (domain != "trust" || state.phase != TemporalPhase.NEXT ||
+            !atSecond(binding().horizon.runStart) || !digest.matches(hex) ||
+            state.initialProjectionDigest != null) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        persist(state.copy(initialProjectionDigest = digest))
+    }
+
+    @Synchronized fun beginCutover(expectedVersionId: String) {
+        requireVerifiedRun()
+        val boundary = binding().horizon.runStart.plusSeconds(24 * 60 * 60)
+        if (domain != "trust" || state.phase != TemporalPhase.NEXT ||
+            state.nextVersionId != expectedVersionId || !atSecond(boundary) ||
+            state.initialProjectionDigest == null ||
+            boundary >= binding().horizon.expiresAt) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        persist(state.copy(phase = TemporalPhase.CUTOVER_PENDING, cutoverAt = boundary))
+    }
+
+    @Synchronized fun finishCutover() {
+        if (state.phase != TemporalPhase.CUTOVER_PENDING) {
+            denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        }
+        persist(state.copy(phase = TemporalPhase.CUTOVER))
+    }
+
+    @Synchronized fun reserveFinalOperation(keyId: String, payloadDigest: String) {
+        requireVerifiedRun()
+        val expected = when (domain) {
+            "wia-status" -> "wia-status-signer"
+            "ka-status" -> "ka-status-signer"
+            "pid-status" -> "pid-status-signer"
+            "poa-status" -> "poa-status-signer"
+            "trust" -> "trust-projection-signer"
+            "trusted-time" -> "trusted-time-signer"
+            else -> denied(KeyBrokerRefusalReason.WRONG_OPERATION)
+        }
+        if (keyId != expected || !payloadDigest.matches(hex) || state.finalUsed.containsKey(keyId) ||
+            state.phase !in setOf(TemporalPhase.VERIFIED, TemporalPhase.NEXT, TemporalPhase.CUTOVER) ||
+            !atSecond(binding().horizon.expiresAt)) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        // A crash after this point cannot produce a second final signature.
+        persist(state.copy(phase = TemporalPhase.FINAL_PENDING,
+            finalUsed = state.finalUsed + (keyId to payloadDigest)))
+    }
+
+    @Synchronized fun sealFinalSet(finalSetDigest: String) {
+        if (state.phase != TemporalPhase.FINAL_PENDING || state.finalUsed.size != 1 ||
+            !finalSetDigest.matches(hex)) denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        persist(state.copy(phase = TemporalPhase.SEALED, finalSetDigest = finalSetDigest))
+    }
+
+    @Synchronized fun abort() {
+        if (state.phase == TemporalPhase.SEALED || state.phase == TemporalPhase.ABORTED) {
+            denied(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+        }
+        persist(state.copy(phase = TemporalPhase.ABORTED))
+    }
+
+    private fun persist(next: Snapshot) {
+        try {
+            Files.createDirectories(directory)
+            if (Files.isSymbolicLink(directory) || Files.isSymbolicLink(file)) error("temporal state symlink")
+            Files.setPosixFilePermissions(directory, directoryMode)
+            val stamped = next.copy(timeHighWater = maxOfNotNull(next.timeHighWater, lastObserved))
+            val bytes = encode(stamped)
+            val temp = Files.createTempFile(directory, "run-state-", ".tmp")
+            try {
+                Files.setPosixFilePermissions(temp, writeOnly)
+                FileChannel.open(temp, StandardOpenOption.WRITE).use { channel ->
+                    val buffer = ByteBuffer.wrap(bytes)
+                    while (buffer.hasRemaining()) channel.write(buffer)
+                    channel.force(true)
+                }
+                Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
+            } finally { Files.deleteIfExists(temp) }
+            state = stamped
+        } catch (failure: Exception) { denied(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+    }
+
+    private fun load(): Snapshot {
+        if (!Files.exists(file)) return Snapshot()
+        try {
+            if (Files.isSymbolicLink(directory) || Files.isSymbolicLink(file) ||
+                Files.getPosixFilePermissions(file) != writeOnly || Files.size(file) > 2_000_000) {
+                error("invalid temporal state file")
+            }
+            val bytes = Files.readAllBytes(file)
+            val root = StrictJson.parse(bytes).objectValue()
+            if (!CanonicalJson.bytes(root).contentEquals(bytes) ||
+                root.members.keys != setOf("schema", "run_id", "domain", "phase", "prospective",
+                    "prospective_lock_sha256", "binding", "bootstrap_jws",
+                    "references", "next_version_id", "next_spki", "initial_projection_digest",
+                    "cutover_at", "final_used", "final_set_digest", "time_high_water",
+                    "time_sequence", "time_digest", "time_issued_at", "genesis") ||
+                root.text("schema") != "BGOW-TEMPORAL-4" ||
+                root.text("run_id") != runId || root.text("domain") != domain) error("temporal state binding")
+            val phase = TemporalPhase.valueOf(root.text("phase"))
+            val prospective = root.members.getValue("prospective").let {
+                if (it == JsonNull) null else decodeHorizon(it.objectValue())
+            }
+            val binding = root.members.getValue("binding").let { if (it == JsonNull) null else decodeBinding(it.objectValue()) }
+            val jws = root.optionalText("bootstrap_jws")
+            val references = root.members.getValue("references").objectValue().members.mapValues { (_, value) ->
+                val row = value.objectValue()
+                require(row.members.keys == setOf("max_expiry", "indefinite_release", "artefact_digests"))
+                RetainedReference(row.optionalText("max_expiry")?.let(Instant::parse),
+                    (row.members.getValue("indefinite_release") as JsonBoolean).value,
+                    row.members.getValue("artefact_digests").arrayValue().values.map { it.stringValue() }.toSet())
+            }
+            val finalUsed = root.members.getValue("final_used").objectValue().members.mapValues { it.value.stringValue() }
+            val result = Snapshot(phase, prospective, root.optionalText("prospective_lock_sha256"),
+                binding, jws, references, root.optionalText("next_version_id"),
+                root.optionalText("next_spki"), root.optionalText("initial_projection_digest"),
+                root.optionalText("cutover_at")?.let(Instant::parse), finalUsed,
+                root.optionalText("final_set_digest"),
+                root.optionalText("time_high_water")?.let(Instant::parse),
+                (root.members.getValue("time_sequence") as? JsonInteger)?.value,
+                root.optionalText("time_digest"),
+                root.optionalText("time_issued_at")?.let(Instant::parse),
+                root.members.getValue("genesis").objectValue().members.mapValues { it.value.stringValue() })
+            if (phase != TemporalPhase.EMPTY) {
+                require(prospective != null && prospective.runId == runId)
+                prospective.validate()
+                if (phase != TemporalPhase.PREPARED) {
+                    require(binding != null && binding.horizon == prospective &&
+                        binding.lockSha256 == result.prospectiveLockSha256)
+                    if (jws != null) RunBootstrapJws.verify(jws, binding)
+                }
+            }
+            if (result.nextVersionId != null || result.nextSpkiBase64 != null) {
+                val spki = Base64.getDecoder().decode(requireNotNull(result.nextSpkiBase64))
+                require(result.nextVersionId == "trust-projection-signer." +
+                    Base64.getUrlEncoder().withoutPadding().encodeToString(
+                        MessageDigest.getInstance("SHA-256").digest(spki)))
+            }
+            return result
+        } catch (failure: Exception) { denied(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+    }
+
+    private fun encode(value: Snapshot): ByteArray = CanonicalJson.bytes(JsonObject(linkedMapOf(
+        "schema" to JsonString("BGOW-TEMPORAL-4"),
+        "run_id" to JsonString(runId),
+        "domain" to JsonString(domain),
+        "phase" to JsonString(value.phase.name),
+        "prospective" to (value.prospective?.let(::encodeHorizon) ?: JsonNull),
+        "prospective_lock_sha256" to optional(value.prospectiveLockSha256),
+        "binding" to (value.binding?.let(::encodeBinding) ?: JsonNull),
+        "bootstrap_jws" to optional(value.bootstrapJws),
+        "references" to JsonObject(LinkedHashMap(value.references.mapValues { (_, row) ->
+            JsonObject(linkedMapOf(
+                "max_expiry" to optional(row.maxExpiry?.toString()),
+                "indefinite_release" to JsonBoolean(row.indefiniteRelease),
+                "artefact_digests" to JsonArray(row.artefactDigests.sorted().map(::JsonString).toMutableList()),
+            ))
+        })),
+        "next_version_id" to optional(value.nextVersionId),
+        "next_spki" to optional(value.nextSpkiBase64),
+        "initial_projection_digest" to optional(value.initialProjectionDigest),
+        "cutover_at" to optional(value.cutoverAt?.toString()),
+        "final_used" to JsonObject(LinkedHashMap(value.finalUsed.mapValues { JsonString(it.value) })),
+        "final_set_digest" to optional(value.finalSetDigest),
+        "time_high_water" to optional(value.timeHighWater?.toString()),
+        "time_sequence" to (value.timeSequence?.let(::JsonInteger) ?: JsonNull),
+        "time_digest" to optional(value.timeDigest),
+        "time_issued_at" to optional(value.timeIssuedAt?.toString()),
+        "genesis" to JsonObject(LinkedHashMap(value.genesis.mapValues { JsonString(it.value) })),
+    )))
+
+    private fun encodeHorizon(value: RunHorizon): JsonObject = JsonObject(linkedMapOf(
+        "profile_id" to JsonString(value.profileId),
+        "execution_overlay" to JsonString(value.executionOverlay),
+        "run_id" to JsonString(value.runId),
+        "generated_at" to JsonString(value.generatedAt.toString()),
+        "run_start" to JsonString(value.runStart.toString()),
+        "expires_at" to JsonString(value.expiresAt.toString()),
+    ))
+
+    private fun encodeBinding(value: BootstrapBinding): JsonObject = JsonObject(linkedMapOf(
+        "profile_id" to JsonString(value.horizon.profileId),
+        "execution_overlay" to JsonString(value.horizon.executionOverlay),
+        "run_id" to JsonString(value.horizon.runId),
+        "generated_at" to JsonString(value.horizon.generatedAt.toString()),
+        "run_start" to JsonString(value.horizon.runStart.toString()),
+        "expires_at" to JsonString(value.horizon.expiresAt.toString()),
+        "signer_version_id" to JsonString(value.signerVersionId),
+        "signer_spki" to JsonString(Base64.getEncoder().encodeToString(value.signerSpki)),
+        "trust_root_rows_sha256" to JsonString(value.trustRootRowsSha256),
+        "lock_sha256" to JsonString(value.lockSha256),
+        "sequence_zero_digests" to JsonObject(LinkedHashMap(value.sequenceZeroDigests.mapValues { JsonString(it.value) })),
+    ))
+
+    private fun decodeHorizon(row: JsonObject): RunHorizon {
+        require(row.members.keys == setOf("profile_id", "execution_overlay", "run_id", "generated_at",
+            "run_start", "expires_at"))
+        return RunHorizon(row.text("profile_id"), row.text("execution_overlay"), row.text("run_id"),
+            Instant.parse(row.text("generated_at")), Instant.parse(row.text("run_start")),
+            Instant.parse(row.text("expires_at")))
+    }
+
+    private fun decodeBinding(row: JsonObject): BootstrapBinding {
+        require(row.members.keys == setOf("profile_id", "execution_overlay", "run_id", "generated_at",
+            "run_start", "expires_at", "signer_version_id", "signer_spki",
+            "trust_root_rows_sha256", "lock_sha256", "sequence_zero_digests"))
+        return BootstrapBinding(
+            RunHorizon(row.text("profile_id"), row.text("execution_overlay"), row.text("run_id"),
+                Instant.parse(row.text("generated_at")), Instant.parse(row.text("run_start")),
+                Instant.parse(row.text("expires_at"))),
+            row.text("signer_version_id"),
+            Base64.getDecoder().decode(row.text("signer_spki")),
+            row.text("trust_root_rows_sha256"), row.text("lock_sha256"),
+            row.members.getValue("sequence_zero_digests").objectValue().members.mapValues { it.value.stringValue() })
+    }
+
+    private fun JsonObject.text(name: String): String = members.getValue(name).stringValue()
+    private fun JsonObject.optionalText(name: String): String? = members.getValue(name).let {
+        if (it == JsonNull) null else it.stringValue()
+    }
+    private fun optional(value: String?): JsonValue = value?.let(::JsonString) ?: JsonNull
+    private fun maxOfNotNull(a: Instant?, b: Instant?): Instant? = when {
+        a == null -> b
+        b == null -> a
+        else -> maxOf(a, b)
+    }
+    private fun denied(reason: KeyBrokerRefusalReason, cause: Throwable? = null): Nothing =
+        throw KeyBrokerRefusalException(reason, cause)
+}
+
+private const val PENDING_GENESIS = "PENDING"
+// Complete restart recovery (conformance-profile: from genesis or the exact local head, every required page, no
+// partial acceptance) is one chain, so the bound is the longest legal chain, not the publisher's page size of 120:
+// a 30-day run (RunHorizon) at the 15-minute heartbeat is 2 880 intervals, plus its genesis and its final head.
+// Nothing legal is larger than 4 MiB (an anchor is under 1 KiB); BrokerRpc keeps the same two numbers.
+private const val MAX_CHAIN_LINKS = 2_882
+private const val MAX_CHAIN_BYTES = 4 shl 20
