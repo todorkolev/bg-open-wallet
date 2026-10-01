@@ -55,7 +55,7 @@ IAM_DEFERRAL_MEMBERS = frozenset(
 IAM_DEFERRAL_SCHEMA = "bgow.iam-deferral-settlement.v1"
 HUMAN_DEMO_ACTION_RE = re.compile(
     r"\b(?:(?:a|an|one|the|each)\s+human"
-    r"(?:\s+and\s+(?:(?:a|an|the)\s+)?(?:independent\s+)?reviewer)?\s+"
+    r"(?:\s+and\s+(?:(?:a|an|the)\s+)?(?:independent\s+)?reviewer)?(?:\s*,\s*[^,;.:()]{1,100},)?\s+"
     r"(?:executes?|performs?|demonstrates?|confirms?|observes?|runs?|completes?|"
     r"brings?|obtains?|presents?|browses?|follows?|installs?|activates?|reads?|"
     r"repeats?|verifies?|checks?|uses?|records?|exercises?|inspects?)"

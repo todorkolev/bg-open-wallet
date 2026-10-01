@@ -15,12 +15,14 @@ sys.path.insert(0, str(ROOT / "automation"))
 
 from backlog_state import (  # noqa: E402
     FINAL_REVIEW_ARTIFACT_PATHS,
+    HUMAN_DEMO_ACTION_RE,
     IMPLEMENTATION_EVIDENCE_INDEX_PATHS,
     Backlog,
     BacklogError,
     NUMBERED_AC_RE,
     Task,
     _human_demo_ids,
+    _unchecked_human_demo_ids,
     load_backlog,
 )
 from current_spec import (  # noqa: E402
@@ -311,6 +313,62 @@ class BacklogStateTests(unittest.TestCase):
             path.read_text(encoding="utf-8").replace(
                 "- [x] #1 Observable result",
                 f"- [ ] #1 {source_criteria[1]}",
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(BacklogError, "deferred identifiers must name human-demo"):
+            load_backlog(self.root)
+
+    def test_human_demo_action_accepts_one_interposed_clause_only(self) -> None:
+        clause = "x" * 100
+        for text in (
+            "In the final walkthrough a human, in the declared run environment, reads the wording.",
+            "In that walkthrough the human and an independent reviewer, in the declared run environment, repeat it.",
+            f"In the walkthrough a human, {clause}, observes the result.",
+            "No fake Done until a human demonstrates the result in the final walkthrough.",
+            "this task has no surface of its own, so in that walkthrough a human, in the declared run environment, observes its effects only through the live flows",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNotNone(HUMAN_DEMO_ACTION_RE.search(text))
+        for text in (
+            "A staged handoff, not human-demo PASS; after the final walkthrough the summary is read.",
+            "The service, in the declared run environment, reads the walkthrough log.",
+            "A human-readable report, in the declared run environment, reads the walkthrough log.",
+            "No human, in the declared run environment, reads the walkthrough log.",
+            "A human. In the declared run environment the tool reads the walkthrough log.",
+            "A human, in the declared run environment; reads the walkthrough log.",
+            "A human, in the declared run environment, as owner, reads the walkthrough log.",
+            f"A human, {clause}x, reads the walkthrough log.",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(HUMAN_DEMO_ACTION_RE.search(text))
+        self.assertEqual(_human_demo_ids(load_backlog(ROOT).tasks["BGOW-001.167"]), {6})
+
+    def test_interposed_clause_human_demo_ac_is_guarded_and_deferrable(self) -> None:
+        write_task(self.root, "BGOW-001", campaign=True)
+        path = write_task(
+            self.root,
+            "BGOW-001.01",
+            status="Demo Pending",
+            checked=True,
+            plan="Implement and test.",
+            summary=done_summary("6" * 40, assigned_base="0" * 40) + "\nDeferred human-demo ACs: #1",
+        )
+        base = path.read_text(encoding="utf-8")
+        path.write_text(
+            base.replace(
+                "- [x] #1 Observable result",
+                "- [ ] #1 In the final walkthrough a human, in the declared run environment, reads the result.",
+            ),
+            encoding="utf-8",
+        )
+        task = load_backlog(self.root).tasks["BGOW-001.01"]
+        self.assertEqual(task.status, "Demo Pending")
+        self.assertEqual(_unchecked_human_demo_ids(task), [1])
+        path.write_text(
+            base.replace(
+                "- [x] #1 Observable result",
+                "- [ ] #1 A staged handoff, not human-demo PASS; after the final walkthrough the summary is reviewed.",
             ),
             encoding="utf-8",
         )
