@@ -205,17 +205,23 @@ public final class SoftHsmToken implements AutoCloseable {
 
     /** Recovery may reattach only an existing non-extractable token object. */
     public synchronized void loadExistingSecret(String keyId) throws Exception {
+        loadExistingSecret(keyId, false);
+    }
+
+    public synchronized void loadExistingSecret(String keyId, boolean hmac) throws Exception {
         if (privateHandles.containsKey(keyId)) return;
         byte[] id = MessageDigest.getInstance("SHA-256").digest(keyId.getBytes(StandardCharsets.UTF_8));
         long[] existing = find(CKO_SECRET_KEY, id);
         if (existing.length != 1) throw new SecurityException("existing token secret key is absent or duplicated");
         CK_ATTRIBUTE[] attributes = {
             new CK_ATTRIBUTE(CKA_KEY_TYPE), new CK_ATTRIBUTE(CKA_ENCRYPT), new CK_ATTRIBUTE(CKA_DECRYPT),
+            new CK_ATTRIBUTE(CKA_SIGN),
         };
         pkcs11.C_GetAttributeValue(session, existing[0], attributes);
-        if (attributes[0].getLong() != CKK_AES || !attributes[1].getBoolean() || !attributes[2].getBoolean()) {
-            throw new SecurityException("existing token secret key has wrong operation policy");
-        }
+        boolean policy = hmac
+            ? attributes[0].getLong() == CKK_GENERIC_SECRET && attributes[3].getBoolean()
+            : attributes[0].getLong() == CKK_AES && attributes[1].getBoolean() && attributes[2].getBoolean();
+        if (!policy) throw new SecurityException("existing token secret key has wrong operation policy");
         assertNonExtractable(existing[0]);
         privateHandles.put(keyId, existing[0]);
     }
@@ -346,6 +352,24 @@ public final class SoftHsmToken implements AutoCloseable {
         byte[] id = MessageDigest.getInstance("SHA-256").digest(keyId.getBytes(StandardCharsets.UTF_8));
         for (long publicHandle : find(CKO_PUBLIC_KEY, id)) pkcs11.C_DestroyObject(session, publicHandle);
         publicSpkis.remove(keyId);
+    }
+
+    /**
+     * Destroys every token object of this id, including one an earlier process created and this one never loaded
+     * (a lifecycle sweep after a restart); idempotent, and true only if something was destroyed.
+     */
+    public synchronized boolean destroyIfPresent(String keyId) throws Exception {
+        privateHandles.remove(keyId);
+        publicSpkis.remove(keyId);
+        byte[] id = MessageDigest.getInstance("SHA-256").digest(keyId.getBytes(StandardCharsets.UTF_8));
+        boolean destroyed = false;
+        for (long objectClass : new long[] {CKO_SECRET_KEY, CKO_PRIVATE_KEY, CKO_PUBLIC_KEY}) {
+            for (long[] found = find(objectClass, id); found.length > 0; found = find(objectClass, id)) {
+                for (long handle : found) pkcs11.C_DestroyObject(session, handle);
+                destroyed = true;
+            }
+        }
+        return destroyed;
     }
 
     /** Destroy private signing custody while retaining the public verification object. */

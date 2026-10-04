@@ -173,6 +173,44 @@ timing is not claimed live. Every runtime row whose drive opens its run through 
 `TASK_LOCAL_NON_LIVE_RUN_SETUP`: its horizon, roots, lock and bootstrap are task-local manager inputs
 (`NON_LIVE_CONTRACT_ONLY`), and the canonical signed genesis and producers remain BGOW-001.86/.134.
 
+**Key lifetimes (BGOW-001.168).** Every RECORD-AEAD key and EPHEMERAL-P256 response key the broker instantiates from
+the twelve lifetime-bearing catalogue rows is bound at instantiation to the lifetime its row or class states
+(`expires_at = created_at + lifetime`: four 15 minute rows, five 24 hour hand-off rows, two 180 day rows and the
+15 minute ECDH row; a record row without exactly one positive `lifetime_*` field is refused when the catalogue is
+admitted) and is refused for every operation from that instant. A durable single-instantiation record
+(`.bgow-lifecycle` on the token volume: 0700/0600, atomic and fsynced, written before the token object and never
+erased) holds `created_at`, the original `expires_at` and how the key ended, so a restart neither resets nor extends a
+lifetime and a destroyed or expired id is never re-instantiated or re-adopted from the token; an unexpired key is not
+re-attached after a restart either, it stays unknown to the new broker until it is destroyed at its original expiry.
+The broker destroys the token object itself at expiry through the one destruction path an explicit `destroy`, a
+committed consume or a final compare-and-swap also uses (a 250 ms daemon expiry trigger, and a sweep before it
+serves anything after a restart); an earlier destroy ends the key and expiry then does nothing. Every lifetime reads
+the one platform clock seam, which tests drive independently of the SVID clock. A superseded AEAD-30 key is destroyed
+when its overlap ends. MAC-30 (`pid-provider-abca-mac`) is a durable ring like AEAD-30: `mac` computes with the
+current key until created+23 d, then needs the approved `rotateEnvelope` (distinct MAKER and CHECKER, never an
+automatic successor), and is refused from created+30 d; `macLookup` (typed op 28, the lookup form of `mac`: same class,
+purpose, domain and opaque id) returns the current key's tag first and then at most one verify-only predecessor's tag,
+each 32 octets, until the earlier of rotation+24 h and the predecessor's own 30 days, and refuses entirely (no tag) from
+the current key's day 30 and after a revoke or destroy. The broker bounds the predecessor at 24 h; a caller's own
+association expiry is the caller's to enforce (BGOW-001.154).
+
+Limits and handovers of the lifetimes. A current AEAD-30 or MAC-30 key that was never rotated is refused from created+30 d
+but never destroyed or replaced without the approved `destroy`/`rotateEnvelope` (no automatic successor). Refusal at
+the expiry instant is exact and inline; only the destruction can trail it, by at most one 250 ms tick. The lifecycle
+clock is the trusted platform clock: when it refuses (an invalid reading) nothing is decided, `mac`, `macLookup` and
+every other operation fail closed and the expiry tick decides nothing (the production clock refuses until a restart; a
+start under a refusing clock fails closed too), and once the clock answers the sweep destroys what is due against the
+original `created_at`/`expires_at` (no private clock). The tombstones in `.bgow-lifecycle` are never erased
+(a logical id is instantiated once), so that store, and the small in-memory marker per ended key that keeps its refusal
+reason, grow with the number of keys ever instantiated; the expiry tick only looks at the records that have not ended.
+A crash between destroying a superseded key's object and persisting its ring leaves a ring whose retired version has
+no object once its overlap is over; the next start reads that as the destroyed state and keeps the current key usable
+(a missing current key, or a retired key missing inside its overlap, still refuses the whole ring). A destroyed
+superseded version is refused with `DECRYPT_OVERLAP_EXPIRED` while this process remembers its id and with
+`UNKNOWN_KEY` after a restart (the broker keeps no durable list of destroyed ids); both refuse and return no plaintext.
+The in-process `TypedKeyBroker` double refuses `macLookup` with `WRONG_OPERATION`, enforces no lifetime and still
+serves `mac` for a static HMAC key without a ring, so tests of BGOW-001.154 need the token-backed broker or their own double.
+
 **Executed classes.** The token, envelope, key-uniqueness and temporal-contract drives run the shipped broker
 image's own production classes: `/opt/bgow/classes` leads the class path, the drive refuses to start unless the
 broker classes load from there, and the JVM's class-load log must show every `bg.openwallet.infra.keys` class

@@ -1,6 +1,7 @@
 package bg.openwallet.infra.keys
 
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyFactory
 import java.security.KeyStore
@@ -39,7 +40,29 @@ private fun tlsContext(identity: IssuedWorkloadIdentity, root: X509Certificate):
     }
 }
 
+/** The real broker's wire surface with only the MAC lookup replaced: what the server frames, the client must parse. */
+private class MacLookupDouble(
+    private val backend: OpaqueKeyOperations,
+    private val answer: () -> List<ByteArray>,
+) : OpaqueKeyOperations by backend {
+    override fun macLookup(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray) = answer()
+}
+
+/** Every dispatch arm and client call number of BrokerRpc.kt: unique, the same set on both sides, 1..N without a gap. */
+private fun testBrokerOpcodeParity(moduleRoot: Path) {
+    val source = Files.readString(moduleRoot.resolve("src/main/kotlin/bg/openwallet/infra/keys/BrokerRpc.kt"))
+    val server = source.substring(source.indexOf("private fun handle("))
+    val arms = Regex("(?m)^ {16}(\\d+) ->").findAll(server).map { it.groupValues[1].toInt() }.toList()
+    val calls = Regex("call\\(\\s*(?:svid|null),\\s*(\\d+),").findAll(source).map { it.groupValues[1].toInt() }.toList()
+    check(arms.size == arms.toSet().size) { "duplicate dispatch arm in $arms" }
+    check(calls.size == calls.toSet().size) { "duplicate client call number in $calls" }
+    check(arms.toSet() == calls.toSet()) { "server arms $arms differ from client calls $calls" }
+    check(arms.toSet() == (1..arms.size).toSet()) { "dispatch arms have a gap: ${arms.sorted()}" }
+    check(28 in arms && Regex("28 -> operations\\.macLookup").containsMatchIn(source)) { "macLookup is opcode 28" }
+}
+
 internal fun testBrokerRpc(moduleRoot: Path) {
+    testBrokerOpcodeParity(moduleRoot)
     val catalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
     val broker = TypedKeyBroker("rpc-test-run", catalogue)
     val issuer = broker.provisionStaticCatalogue()
@@ -91,6 +114,40 @@ internal fun testBrokerRpc(moduleRoot: Path) {
             macClient.mac(macIdentity.svid, macDefinition.keyId, "WRONG_PURPOSE", macDefinition.domain, payload)
         }.exceptionOrNull() as? KeyBrokerRefusalException
         check(wrongMacPurpose?.reason == KeyBrokerRefusalReason.WRONG_PURPOSE)
+
+        // macLookup (opcode 28): the lookup form of mac, same transport, a bounded list of one or two 32-octet tags.
+        val noLookup = runCatching {
+            macClient.macLookup(macIdentity.svid, macDefinition.keyId, macDefinition.purpose, macDefinition.domain, payload)
+        }.exceptionOrNull() as? KeyBrokerRefusalException
+        check(noLookup?.reason == KeyBrokerRefusalReason.WRONG_OPERATION) { "the in-process backend has no MAC-30 ring" }
+        val answer = AtomicReference<() -> List<ByteArray>>({ listOf(ByteArray(32) { 1 }, ByteArray(32) { 2 }) })
+        val lookupListener = BrokerRpcServer(tlsContext(serverIdentity, root), InetSocketAddress("127.0.0.1", 0),
+            MacLookupDouble(broker) { answer.get()() })
+        val lookupThread = Thread { runCatching { lookupListener.serve() } }
+        lookupThread.start()
+        try {
+            val lookupClient = RemoteKeyBrokerClient(tlsContext(macIdentity, root),
+                InetSocketAddress("127.0.0.1", lookupListener.localPort()), serverId)
+            fun lookup() = lookupClient.macLookup(macIdentity.svid, macDefinition.keyId, macDefinition.purpose,
+                macDefinition.domain, payload)
+            check(lookup().map { it.toList() } == listOf(ByteArray(32) { 1 }.toList(), ByteArray(32) { 2 }.toList())) {
+                "current tag first, then the predecessor's"
+            }
+            answer.set { listOf(ByteArray(32) { 3 }) }
+            check(lookup().map { it.toList() } == listOf(ByteArray(32) { 3 }.toList())) { "a single tag" }
+            answer.set { listOf(ByteArray(32), ByteArray(32), ByteArray(32)) }
+            check(runCatching { lookup() }.isFailure) { "a third tag crossed the wire" }
+            answer.set { listOf(ByteArray(31)) }
+            check(runCatching { lookup() }.isFailure) { "a short tag crossed the wire" }
+            answer.set { emptyList() }
+            check(runCatching { lookup() }.isFailure) { "an empty lookup crossed the wire" }
+            answer.set { throw KeyBrokerRefusalException(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) }
+            check((runCatching { lookup() }.exceptionOrNull() as? KeyBrokerRefusalException)?.reason ==
+                KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS) { "a refusal keeps its typed reason and returns no tag" }
+        } finally {
+            lookupListener.close()
+            lookupThread.join(5_000)
+        }
 
         val evidenceIdentity = profile("spiffe://bg-open-wallet.test/ops-evidence")
         val evidenceClient = RemoteKeyBrokerClient(tlsContext(evidenceIdentity, root), address, serverId)

@@ -1135,6 +1135,24 @@ class ConnectedRun:
         if decision != 1 or reason != "WRONG_PURPOSE" or consumed != len(refusal):
             raise RuntimeError("remote MAC wrong-purpose refusal failed")
 
+        # CTR-036 macLookup (opcode 28): the lookup form of mac; before any rotation exactly the current tag.
+        decision, payload = self.remote_operation(mac_broker, mac_caller, 28, mac_body)
+        tags = []
+        if decision == 0 and payload:
+            offset = 1
+            for _ in range(payload[0]):
+                tag, offset = read_bounded(payload, offset)
+                tags.append(tag)
+            if offset != len(payload):
+                tags = []
+        if decision != 0 or tags != [mac]:
+            raise RuntimeError("token-backed remote MAC lookup did not return exactly the current MAC")
+        decision, refusal = self.remote_operation(mac_broker, mac_caller, 28,
+            utf(mac_key) + utf("WRONG_PURPOSE") + utf("pid-provider-abca") + bounded(message))
+        reason, consumed = read_utf(refusal, 0) if decision == 1 else ("", 0)
+        if decision != 1 or reason != "WRONG_PURPOSE" or consumed != len(refusal):
+            raise RuntimeError("remote MAC lookup wrong-purpose refusal failed")
+
         evidence_broker, _ = self.brokers["evidence"]
         evidence_caller = self.start_agent("evidence-crypto", SPIFFE_ROOT + "/ops-evidence")
         key_id = "syn-evidence-object-connected_1"

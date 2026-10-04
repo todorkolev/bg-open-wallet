@@ -12,7 +12,25 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "baseline/test-profiles/onboarding-synthetic-v1.yaml"
 TASK = next((ROOT / "backlog/tasks").glob("bgow-001.151 - *.md"))
-BASE = "1c1a9862dc1c844b05ea8681b6b316c88e8af999"
+# The ONE parent pin of every gate and registry consumer (smoke.sh, prepare_registry_manifest.py, emit_registry.py and
+# this file): the BGOW-001.168 attempt-4 checkpoint A4, directly before the candidate C.
+BASE = "1fe3934f4bfd34e0633324f7d92fc52e99714b9e"
+PRODUCER_TASK = "BGOW-001.168"
+# The accepted BGOW-001.151 registry (candidate C14 bfadd839 on A12 1c1a9862) that the re-emitted producer set
+# supersedes (AC 7). The digests are those of the accepted smoke-c14 receipts: manifest_sha256 is the canonical-JSON
+# digest prepare_registry_manifest.py prints, manifest_file_sha256 the bytes of its manifest.json, and
+# registry_result_sha256 the registry digest the .151 Final Summary records for its smoke receipt.
+SUPERSEDED = {
+    "task": "BGOW-001.151",
+    "candidate": "bfadd839b1277f0829bbde2870766baa37d31f67",
+    "base": "1c1a9862dc1c844b05ea8681b6b316c88e8af999",
+    "manifest_sha256": "13ec5b5b7f45993e648544cd9074131a56050405e6bfe64f0c25d7a19a0b7419",
+    "manifest_file_sha256": "934ce510e527d0a88e84be6869967f5c10572f2f851751c826178bccfe297252",
+    "registry_result_sha256": "b7eb76f9b1f87bec77ac397e4eb142546ef18dc34db86d59aeebaa3d99ed7dfa",
+    "image_set_sha256": "280dfd75be490bec322a5326478a299017fa8d6e0412c8c540bc0ffb99592135",
+    "config_sha256": "a30af886c98c3dab1da130105200767172662152010e4e0e1801c77cac09c126",
+    "broker_image_manifest_digest": "sha256:f9b7fc90539d922d1fddf03f1de89a75b0a41b15bc22fc6d0172ab164c579896",
+}
 PENDING_PRODUCER = {
     5: ("BGOW-001.134", "authenticated maximum referenced artefact expiry"),
     6: ("BGOW-001.45", "real release verification history and deletion attempt"),
@@ -61,6 +79,50 @@ def contract_image(contract: dict) -> str:
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def require_exact_parent(candidate: str, head: str, parent: str) -> None:
+    """The one wrong-parent guard: C is HEAD, its parent is exactly BASE (A3), and C is not BASE itself."""
+    if not re.fullmatch(r"[0-9a-f]{40}", candidate) or candidate == BASE:
+        raise ValueError("one committed candidate C directly after A3 is required")
+    if head != candidate or parent != BASE:
+        raise ValueError("not exact A3 -> C")
+
+
+def verified_superseded(directory: Path) -> dict[str, str]:
+    """Qualify the accepted .151 smoke-c14 receipts in `directory` against SUPERSEDED, recomputing every digest."""
+    files = {name: directory / name for name in ("manifest.json", "registry-result.json")}
+    if not directory.is_absolute() or any(path.is_symlink() or not path.is_file() for path in files.values()):
+        raise ValueError("superseded .151 registry needs an absolute directory of regular manifest and registry files")
+    manifest_bytes, result_bytes = (files[name].read_bytes() for name in ("manifest.json", "registry-result.json"))
+    manifest, result = json.loads(manifest_bytes), json.loads(result_bytes)
+    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    recomputed = {"manifest_file_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                  "manifest_sha256": hashlib.sha256(canonical).hexdigest(),
+                  "registry_result_sha256": hashlib.sha256(result_bytes).hexdigest()}
+    for name, value in recomputed.items():
+        if value != SUPERSEDED[name]:
+            raise ValueError(f"superseded .151 registry {name} is not the accepted one")
+    if (manifest.get("candidate"), manifest.get("base"), result.get("candidate")) != (
+            SUPERSEDED["candidate"], SUPERSEDED["base"], SUPERSEDED["candidate"]):
+        raise ValueError("superseded .151 registry is not the accepted C14 on A12")
+    broker = manifest.get("images", {}).get("broker", {}).get("manifest_digest")
+    if (manifest.get("image_set_sha256"), result.get("image_set_sha256"), manifest.get("config_sha256"),
+            result.get("config_sha256"), broker) != (
+            SUPERSEDED["image_set_sha256"], SUPERSEDED["image_set_sha256"], SUPERSEDED["config_sha256"],
+            SUPERSEDED["config_sha256"], SUPERSEDED["broker_image_manifest_digest"]):
+        raise ValueError("superseded .151 registry image or config set is not the accepted one")
+    return dict(SUPERSEDED)
+
+
+def require_superseded(manifest: dict) -> None:
+    """The emitted manifest names exactly the accepted .151 registry it supersedes, and its locator."""
+    named = manifest.get("supersedes")
+    locator = manifest.get("supersedes_locator")
+    if named != SUPERSEDED or not isinstance(locator, str) or not Path(locator).is_absolute():
+        raise ValueError("manifest does not name the accepted .151 registry it supersedes")
+    if manifest.get("task") != PRODUCER_TASK or manifest.get("base") != BASE:
+        raise ValueError("manifest is not bound to this producer task and its A3 parent")
 
 
 def registry() -> tuple[list[str], list[str], list[str], list[set[str]]]:
@@ -186,12 +248,9 @@ def main() -> None:
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--candidate", required=True)
     args = parser.parse_args()
-    if not re.fullmatch(r"[0-9a-f]{40}", args.candidate) or args.candidate == BASE:
-        raise ValueError("one committed candidate C directly after A12 is required")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     parent = subprocess.check_output(["git", "rev-parse", "HEAD^"], cwd=ROOT, text=True).strip()
-    if head != args.candidate or parent != BASE:
-        raise ValueError("smoke does not run against exact A12 -> C")
+    require_exact_parent(args.candidate, head, parent)
     if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT):
         raise ValueError("candidate checkout is dirty")
     runtime, negative, obligations, owners = registry()
@@ -199,6 +258,7 @@ def main() -> None:
     metadata = json.loads(meta_path.read_text())
     if metadata.get("candidate") != head or metadata.get("baseline_sha256") != digest(BASELINE):
         raise ValueError("manifest has wrong candidate or canonical registry digest")
+    require_superseded(metadata)
     for field in ("config_sha256", "image_set_sha256"):
         if not re.fullmatch(r"[0-9a-f]{64}", metadata.get(field, "")):
             raise ValueError(f"manifest lacks {field}")
@@ -271,6 +331,7 @@ def main() -> None:
               "config_sha256": metadata["config_sha256"], "image_set_sha256": metadata["image_set_sha256"],
               "runtime_live_pass": len(runtime), "provider_live_pass": len(negative) - len(PENDING_PRODUCER),
               "provider_pending_producer": pending_producer, "pending_consumer": pending,
+              "supersedes": metadata["supersedes"], "supersedes_locator": metadata["supersedes_locator"],
               "result": "PROVIDER_PARTIAL_PENDING_PRODUCER_AND_CONSUMER"}
     (args.evidence / "registry-result.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(json.dumps(result, sort_keys=True))

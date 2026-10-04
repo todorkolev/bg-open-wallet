@@ -369,6 +369,10 @@ class TypedKeyBroker(
         return true
     }
 
+    /** The MAC-30 replacement ring exists only in the token-backed execution unit. */
+    override fun macLookup(svid: WorkloadSvid, keyId: String, purpose: String, domain: String,
+                           payload: ByteArray): List<ByteArray> = refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+
     /** AEAD-30 rotation is admitted only by the token-backed execution unit. */
     override fun rotateEnvelope(
         svid: WorkloadSvid, keyId: String, purpose: String, domain: String,

@@ -165,6 +165,12 @@ interface TemporalRunOperations {
 interface OpaqueKeyOperations {
     fun sign(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): OpaqueSignature
     fun mac(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): ByteArray
+    /**
+     * The lookup form of [mac]: the current key's 32-octet tag first, then at most one bounded verify-only
+     * predecessor's tag (a MAC-30 key stays verify-only for at most 24 hours after its replacement). Same class,
+     * purpose, domain, opaque id and authorisation as [mac]; no key, handle or version identifier is returned.
+     */
+    fun macLookup(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): List<ByteArray>
     fun wrap(
         svid: WorkloadSvid,
         keyId: String,

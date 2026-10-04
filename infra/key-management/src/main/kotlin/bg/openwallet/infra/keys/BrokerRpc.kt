@@ -65,6 +65,15 @@ class RemoteKeyBrokerClient(
             writeUTF(keyId); writeUTF(purpose); writeUTF(domain); writeBounded(payload)
         }, { readBounded() })
 
+    override fun macLookup(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray) =
+        call(svid, 28, {
+            writeUTF(keyId); writeUTF(purpose); writeUTF(domain); writeBounded(payload)
+        }, {
+            val count = readUnsignedByte()
+            if (count !in 1..2) throw IOException("invalid MAC lookup tag count")
+            (0 until count).map { readBounded(MAC_TAG_BYTES).also { tag -> if (tag.size != MAC_TAG_BYTES) throw IOException("invalid MAC tag length") } }
+        })
+
     override fun wrap(
         svid: WorkloadSvid,
         keyId: String,
@@ -411,6 +420,11 @@ class BrokerRpcServer(
                     }
                     result.writeBoolean(temporal.acceptTimeChain(svid, links))
                 }
+                28 -> operations.macLookup(svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded()).let { tags ->
+                    if (tags.size !in 1..2 || tags.any { it.size != MAC_TAG_BYTES }) throw IOException("invalid MAC lookup result")
+                    result.writeByte(tags.size)
+                    tags.forEach(result::writeBounded)
+                }
                 else -> throw IOException("unknown broker operation")
             }
             output.writeByte(0)
@@ -430,6 +444,7 @@ class BrokerRpcServer(
 
 private const val WIRE_MAGIC = 0x42474b31
 private const val MAX_BYTES = 16 * 1024 * 1024
+private const val MAC_TAG_BYTES = 32       // HMAC-SHA-256
 private const val MAX_LINK_BYTES = 16_384    // the anchor verifier's own limit (a real anchor is under 1 KiB)
 private const val MAX_GENESIS_BYTES = 262_144
 private const val MAX_TEMPORAL_BYTES = 1 shl 20  // every other manager/producer frame (bootstrap payload <= 1 MB)

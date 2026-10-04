@@ -2,6 +2,7 @@ package bg.openwallet.infra.keys
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 
 enum class KeyClass(val wireName: String) {
     SYNTHETIC_CA_P256("synthetic_ca_p256"),
@@ -56,6 +57,26 @@ data class PatternKeyDefinition(
         return duration
     }
 
+    /**
+     * The lifetime the instantiated key version is bound to (`expires_at = created_at + lifetime`, ops-keys.md):
+     * a RECORD-AEAD row's own bounded TTL (exactly one positive `lifetime_minutes`/`_hours`/`_days`), or the
+     * EPHEMERAL-P256 class lifetime. The values come only from the catalogue row and the class.
+     */
+    fun lifetime(): Duration {
+        if (keyClass == KeyClass.EPHEMERAL_P256) return Duration.ofMinutes(EPHEMERAL_P256_LIFETIME_MINUTES)
+        require(keyClass == KeyClass.PER_RECORD_AEAD_AES256) { "lifetime applies only to record and ephemeral rows" }
+        val field = listOf("lifetime_minutes", "lifetime_hours", "lifetime_days").filter { it in policy }
+            .also { require(it.size == 1) { "record row needs exactly one lifetime field" } }.single()
+        val value = (policy.getValue(field) as? JsonInteger)?.value
+        // The bound keeps created_at + lifetime representable; it is not a policy value.
+        require(value != null && value in 1L..Int.MAX_VALUE.toLong()) { "invalid record lifetime" }
+        return when (field) {
+            "lifetime_minutes" -> Duration.ofMinutes(value)
+            "lifetime_hours" -> Duration.ofHours(value)
+            else -> Duration.ofDays(value)
+        }
+    }
+
     fun matches(logicalKeyId: String): Boolean {
         val open = keyIdPattern.indexOf('{')
         if (open < 0) return logicalKeyId == keyIdPattern
@@ -68,6 +89,10 @@ data class PatternKeyDefinition(
         return token.length in 1..128 && token.all { it.isLetterOrDigit() || it == '_' || it == '-' }
     }
 }
+
+/** Class lifetimes of the canon (ops-keys.md): EPHEMERAL-P256 "at most 15 minutes"; MAC-30 old key verify-only "at most 24 hours". */
+internal const val EPHEMERAL_P256_LIFETIME_MINUTES = 15L
+internal const val MAC30_VERIFY_ONLY_OVERLAP_HOURS = 24L
 
 data class ArtefactBinding(val artefactId: String, val keyId: String, val operation: String)
 
@@ -210,6 +235,9 @@ class KeyCatalogue private constructor(
             .all { it in KNOWN_SERVICE_OWNERS }) { "unknown service owner" }
         patternKeys.filter { it.keyClass == KeyClass.ENVELOPE_AEAD_AES256 }
             .forEach(PatternKeyDefinition::decryptOverlapMinutes)
+        // Catalogue integrity, before any cryptographic operation: every record row states its own lifetime.
+        patternKeys.filter { it.keyClass == KeyClass.PER_RECORD_AEAD_AES256 }
+            .forEach(PatternKeyDefinition::lifetime)
         val supply = staticById["supply-chain-tool-signer"]
         require(supply?.domain == "supply-chain-tooling") { "supply-chain signer domain" }
         require(supplyChainBinding == ArtefactBinding("RELEASE_SUPPLY_CHAIN_TOOL_IMAGE", "supply-chain-tool-signer", "SIGN")) {

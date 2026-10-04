@@ -10,9 +10,10 @@ import re
 import subprocess
 import tarfile
 
+from registry_smoke import BASE, PRODUCER_TASK, require_exact_parent, verified_superseded
+
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "1c1a9862dc1c844b05ea8681b6b316c88e8af999"
 IMAGES = {
     "broker": "BGOW_BROKER_IMAGE",
     "seal_init": "BGOW_SEAL_INIT_IMAGE",
@@ -117,11 +118,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--candidate", required=True)
+    parser.add_argument("--supersedes", required=True, type=Path,
+                        help="absolute directory of the accepted .151 smoke-c14 manifest.json and registry-result.json")
     args = parser.parse_args()
     if not args.evidence.is_absolute() or not re.fullmatch(r"[0-9a-f]{40}", args.candidate):
         raise ValueError("absolute evidence and exact candidate SHA required")
-    if checked("git", "rev-parse", "HEAD") != args.candidate or checked("git", "rev-parse", "HEAD^") != BASE:
-        raise ValueError("registry manifest requires one exact A12 -> C")
+    require_exact_parent(args.candidate, checked("git", "rev-parse", "HEAD"), checked("git", "rev-parse", "HEAD^"))
+    superseded = verified_superseded(args.supersedes)
     if checked("git", "status", "--porcelain", "--untracked-files=all"):
         raise ValueError("registry manifest requires clean candidate source")
     if (args.evidence / "manifest.json").exists():
@@ -132,8 +135,11 @@ def main() -> None:
     configs = {relative: sha((ROOT / relative).read_bytes()) for relative in CONFIG_FILES}
     images = {name: image_record(ref) for name, ref in refs.items()}
     manifest = {
+        "task": PRODUCER_TASK,
         "candidate": args.candidate,
         "base": BASE,
+        "supersedes": superseded,
+        "supersedes_locator": str(args.supersedes),
         "baseline_sha256": sha((ROOT / "baseline/test-profiles/onboarding-synthetic-v1.yaml").read_bytes()),
         "config_files": configs,
         "config_sha256": sha(canonical(configs)),

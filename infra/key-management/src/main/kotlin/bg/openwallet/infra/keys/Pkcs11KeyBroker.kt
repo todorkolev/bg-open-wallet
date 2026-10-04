@@ -5,6 +5,7 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
@@ -41,6 +42,22 @@ private class EnvelopeRing(
 ) {
     var retired: EnvelopeVersion? = null
     var retiredUntil: Instant? = null
+}
+
+private enum class KeyLifeEnd { DESTROYED, EXPIRED }
+
+/**
+ * The durable single-instantiation record of one RECORD-AEAD or EPHEMERAL-P256 key: `created_at`, the
+ * `expires_at` assigned once at instantiation (never reset or extended by a restart) and how the key ended. It is
+ * written before the token object exists and is never erased, so a logical id is instantiated at most once.
+ */
+private class KeyLife(
+    val keyId: String,
+    val keyClass: KeyClass,
+    val createdAt: Instant,
+    val expiresAt: Instant,
+) {
+    @Volatile var end: KeyLifeEnd? = null
 }
 
 /** The restricted bootstrap endpoint creates the CA history before normal-mode admission. */
@@ -113,12 +130,24 @@ class Pkcs11KeyBroker(
     }
     private val nextTrustObjectId = "trust-projection-signer#next"
     private val keys = ConcurrentHashMap<String, TokenKey>()
-    private val destroyed = ConcurrentHashMap.newKeySet<String>()
     private val agreements = ConcurrentHashMap<String, AgreementLease>()
     private val envelopes = ConcurrentHashMap<String, EnvelopeRing>()
     private val envelopeVersionIds = ConcurrentHashMap.newKeySet<String>()
     private val envelopeStateDir = Path.of("/var/lib/softhsm/tokens/.bgow-envelope")
     private val staticStateDir = Path.of("/var/lib/softhsm/tokens/.bgow-static")
+    private val lifecycleStateDir = Path.of("/var/lib/softhsm/tokens/.bgow-lifecycle")
+    private val lives = ConcurrentHashMap<String, KeyLife>()
+    private val lifeLock = Any()
+    /** Ids of the records that have not ended: the only ones the expiry tick has to look at. */
+    private val pending = ConcurrentHashMap.newKeySet<String>()
+    private val stopReaper = java.util.concurrent.CountDownLatch(1)
+    private val reaper = Thread(Runnable {
+        // close() ends the wait between ticks, never a tick in flight (an interrupt could break a state write).
+        while (!stopReaper.await(REAP_INTERVAL_MILLIS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            // A failed destruction is retried on the next tick; every operation refuses an expired key regardless.
+            try { reapDue() } catch (_: Exception) { }
+        }
+    }, "bgow-key-lifecycle").apply { isDaemon = true }
     private val volumeOwner = run {
         Files.createDirectories(envelopeStateDir)
         check(!Files.isSymbolicLink(envelopeStateDir)) { "envelope state directory is a link" }
@@ -129,6 +158,184 @@ class Pkcs11KeyBroker(
     }
     private val volumeLock = volumeOwner.tryLock()
         ?: error("one token volume is already owned by another broker")
+
+    init {
+        // A restart re-arms the durable schedule before the broker serves anything: an expired record or
+        // superseded key is destroyed now, an unexpired one at its original expiry. Unreadable state refuses.
+        try {
+            loadLives()
+            loadRings()
+            reapDue()
+        } catch (failure: Throwable) {
+            volumeLock.release()
+            volumeOwner.close()
+            throw failure
+        }
+        reaper.start()
+    }
+
+    private fun keyDigestHex(keyId: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(keyId.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    /** Every lifetime, overlap and expiry decision reads this one platform clock seam; a clock that cannot answer refuses. */
+    private fun lifecycleNow(): Instant = try { lifecycleClock() }
+    catch (refusal: KeyBrokerRefusalException) { throw refusal }
+    catch (failure: Exception) { refused(KeyBrokerRefusalReason.MISSED_EXACT_TIME, failure) }
+
+    private fun persistLife(life: KeyLife) {
+        try {
+            Files.createDirectories(lifecycleStateDir)
+            if (Files.isSymbolicLink(lifecycleStateDir)) error("lifecycle state directory is a link")
+            Files.setPosixFilePermissions(lifecycleStateDir, setOf(
+                PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE))
+            val target = lifecycleStateDir.resolve(keyDigestHex(life.keyId) + ".state")
+            if (Files.isSymbolicLink(target)) error("lifecycle state file is a link")
+            val bytes = (listOf("BGOW-LIFECYCLE-1", life.keyId, life.keyClass.name, life.createdAt.toString(),
+                life.expiresAt.toString(), life.end?.name ?: "CURRENT").joinToString("\n") + "\n")
+                .toByteArray(Charsets.UTF_8)
+            val temporary = Files.createTempFile(lifecycleStateDir, "life-", ".tmp")
+            try {
+                Files.setPosixFilePermissions(temporary, setOf(
+                    PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
+                FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
+                    val buffer = ByteBuffer.wrap(bytes)
+                    while (buffer.hasRemaining()) channel.write(buffer)
+                    channel.force(true)
+                }
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                FileChannel.open(lifecycleStateDir, StandardOpenOption.READ).use { it.force(true) }
+            } finally { Files.deleteIfExists(temporary) }
+        } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+    }
+
+    private fun loadLives() {
+        try {
+            Files.createDirectories(lifecycleStateDir)
+            if (Files.isSymbolicLink(lifecycleStateDir)) error("lifecycle state directory is a link")
+            Files.setPosixFilePermissions(lifecycleStateDir, setOf(
+                PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE))
+            Files.newDirectoryStream(lifecycleStateDir, "*.state").use { entries ->
+                for (target in entries) {
+                    if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || Files.size(target) > 4096 ||
+                        Files.getPosixFilePermissions(target) != setOf(
+                            PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)) {
+                        error("invalid lifecycle state file")
+                    }
+                    val lines = Files.readAllLines(target, Charsets.UTF_8)
+                    if (lines.size != 6 || lines[0] != "BGOW-LIFECYCLE-1") error("unknown lifecycle record version")
+                    val keyId = lines[1]
+                    val pattern = catalogue.pattern(keyId)
+                    if (pattern == null || pattern.domains != setOf(domain) || pattern.keyClass.name != lines[2] ||
+                        pattern.keyClass !in setOf(KeyClass.PER_RECORD_AEAD_AES256, KeyClass.EPHEMERAL_P256) ||
+                        target.fileName.toString() != keyDigestHex(keyId) + ".state") {
+                        error("lifecycle record binding mismatch")
+                    }
+                    val created = Instant.parse(lines[3])
+                    val expires = Instant.parse(lines[4])
+                    if (expires != created.plus(pattern.lifetime())) error("lifecycle record expiry is not the catalogue lifetime")
+                    val life = KeyLife(keyId, pattern.keyClass, created, expires)
+                    life.end = when (lines[5]) {
+                        "CURRENT" -> null
+                        KeyLifeEnd.DESTROYED.name -> KeyLifeEnd.DESTROYED
+                        KeyLifeEnd.EXPIRED.name -> KeyLifeEnd.EXPIRED
+                        else -> error("invalid lifecycle status")
+                    }
+                    if (lives.putIfAbsent(keyId, life) != null) error("duplicate lifecycle record")
+                    if (life.end == null) pending += keyId
+                }
+            }
+        } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+    }
+
+    /** The state files name every ring; loading them lets a restart destroy a superseded key whose overlap ended. */
+    private fun loadRings() {
+        val keyIds = try {
+            Files.newDirectoryStream(envelopeStateDir, "*.state").use { entries ->
+                entries.mapNotNull { Files.newBufferedReader(it, Charsets.UTF_8).use { reader -> reader.readLine(); reader.readLine() } }
+            }
+        } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+        // An unreadable ring stays unloaded and refuses every use: existingEnvelope reloads it and fails closed.
+        keyIds.forEach { keyId -> try { existingEnvelope(keyId) } catch (_: KeyBrokerRefusalException) { } }
+    }
+
+    /**
+     * The one destruction path of a record or ephemeral key: explicit destroy, committed consume, final
+     * compare-and-swap, failure cleanup and expiry all end here. The token object goes first, then the durable
+     * record, so a crash between them leaves only a recorded key without an object (refused, never reused).
+     */
+    private fun endLife(life: KeyLife, how: KeyLifeEnd) {
+        synchronized(lifeLock) {
+            if (life.end != null) return
+            keys.remove(life.keyId)?.status?.set(KeyStatus.DESTROYED)
+            agreements.remove(life.keyId)
+            try { token.destroyIfPresent(life.keyId) }
+            catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+            life.end = how
+            pending -= life.keyId
+            persistLife(life)
+        }
+    }
+
+    /** The life of a key whose `expires_at` has been reached (the instant itself is expired) is ended now. */
+    private fun endedIfDue(keyId: String): KeyLife? {
+        val life = lives[keyId] ?: return null
+        if (life.end == null && !lifecycleNow().isBefore(life.expiresAt)) endLife(life, KeyLifeEnd.EXPIRED)
+        return life.takeIf { it.end != null }
+    }
+
+    /** The expiry trigger: ends every key whose expiry was reached and every superseded ring key whose overlap ended. */
+    private fun reapDue() {
+        val now = lifecycleNow()
+        var failure: Exception? = null
+        for (life in pending.mapNotNull { lives[it] }.filter { it.end == null && !now.isBefore(it.expiresAt) }) {
+            try { endLife(life, KeyLifeEnd.EXPIRED) } catch (e: Exception) { failure = failure ?: e }
+        }
+        for (ring in envelopes.values) {
+            try {
+                synchronized(ring) {
+                    if (ring.retired != null && !now.isBefore(ring.retiredUntil ?: now)) expireRetired(ring)
+                }
+            } catch (e: Exception) { failure = failure ?: e }
+        }
+        failure?.let { throw it }
+    }
+
+    /** An ECDH key that expired keeps the lease's AGREEMENT_EXPIRED; every other ended key is non-current. */
+    private fun endedRefusal(life: KeyLife?): KeyBrokerRefusalReason {
+        if (life == null) return KeyBrokerRefusalReason.UNKNOWN_KEY
+        val end = life.end ?: return KeyBrokerRefusalReason.UNKNOWN_KEY
+        return if (end == KeyLifeEnd.EXPIRED && life.keyClass == KeyClass.EPHEMERAL_P256) {
+            KeyBrokerRefusalReason.AGREEMENT_EXPIRED
+        } else KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS
+    }
+
+    /**
+     * Single instantiation (ops-keys.md "no rotation or reuse"): the durable record, bound to the catalogue
+     * lifetime, exists before the token object, and no record or token object may already exist for the id.
+     */
+    private fun instantiate(definition: StaticKeyDefinition, bind: (Instant) -> Unit = {}): TokenKey {
+        val pattern = catalogue.pattern(definition.keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        synchronized(lifeLock) {
+            if (lives.containsKey(definition.keyId) || keys.containsKey(definition.keyId)) {
+                refused(KeyBrokerRefusalReason.KEY_REUSE)
+            }
+            try { token.requireAbsent(definition.keyId) }
+            catch (failure: SecurityException) { refused(KeyBrokerRefusalReason.KEY_REUSE, failure) }
+            catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+            val created = lifecycleNow()
+            val life = KeyLife(definition.keyId, definition.keyClass, created, created.plus(pattern.lifetime()))
+            persistLife(life)
+            lives[definition.keyId] = life
+            pending += definition.keyId
+            val key = try { materialise(definition) } catch (failure: Exception) {
+                endLife(life, KeyLifeEnd.DESTROYED)
+                refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure)
+            }
+            bind(created)
+            keys[definition.keyId] = key
+            return key
+        }
+    }
 
     private fun staticStatePath(keyId: String): Path {
         val digest = MessageDigest.getInstance("SHA-256").digest(keyId.toByteArray(Charsets.UTF_8))
@@ -167,7 +374,7 @@ class Pkcs11KeyBroker(
         val target = staticStatePath(definition.keyId)
         if (!Files.exists(target)) {
             token.requireAbsent(definition.keyId)
-            val fresh = materialise(definition).copy(createdAt = lifecycleClock())
+            val fresh = materialise(definition).copy(createdAt = lifecycleNow())
             persistStatic(fresh, KeyStatus.CURRENT)
             return fresh
         }
@@ -252,7 +459,13 @@ class Pkcs11KeyBroker(
             val lines = Files.readAllLines(target, Charsets.UTF_8)
             if (lines.size != 14 || lines[0] != "BGOW-ENVELOPE-1" || lines[1] != definition.keyId ||
                 lines[2] != overlap.toMillis().toString()) error("envelope state policy mismatch")
-            fun version(offset: Int, allowed: Set<KeyStatus>): EnvelopeVersion? {
+            val until = lines[13].takeIf { it != "-" }?.let(Instant::parse)
+            // A crash between destroying the superseded object and persisting the ring leaves RETIRED_VALIDATION_ONLY
+            // with no object once its overlap is over: that is the destroyed state, not corruption of the current key.
+            val overlapOver = until != null && !lifecycleNow().isBefore(until)
+            fun objectAbsent(objectId: String): Boolean =
+                try { token.requireAbsent(objectId); true } catch (_: SecurityException) { false }
+            fun version(offset: Int, allowed: Set<KeyStatus>, absentOk: Boolean = false): EnvelopeVersion? {
                 if (lines[offset] == "-") {
                     if ((offset..offset + 4).any { lines[it] != "-" }) error("partial retired envelope state")
                     return null
@@ -269,15 +482,16 @@ class Pkcs11KeyBroker(
                 if (nonces.size != nonces.toSet().size || nonces.any {
                     runCatching { Base64.getDecoder().decode(it).size != 12 }.getOrDefault(true)
                 }) error("invalid consumed nonce history")
-                if (status != KeyStatus.DESTROYED) token.loadExistingSecret(objectId)
+                if (status != KeyStatus.DESTROYED && !(absentOk && objectAbsent(objectId))) {
+                    token.loadExistingSecret(objectId, definition.keyClass == KeyClass.HMAC_SHA256)
+                }
                 envelopeVersionIds += versionId
                 return EnvelopeVersion(TokenKey(definition, versionId, byteArrayOf(), AtomicReference(status)),
                     objectId, createdAt, nonces.toMutableSet())
             }
             val current = version(3, setOf(KeyStatus.CURRENT, KeyStatus.REVOKED, KeyStatus.DESTROYED))
                 ?: error("missing current envelope version")
-            val retired = version(8, setOf(KeyStatus.RETIRED_VALIDATION_ONLY, KeyStatus.DESTROYED))
-            val until = lines[13].takeIf { it != "-" }?.let(Instant::parse)
+            val retired = version(8, setOf(KeyStatus.RETIRED_VALIDATION_ONLY, KeyStatus.DESTROYED), overlapOver)
             if ((retired == null) != (until == null)) error("retired decrypt interval mismatch")
             return EnvelopeRing(definition, overlap, current).also {
                 it.retired = retired
@@ -286,15 +500,22 @@ class Pkcs11KeyBroker(
         } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
     }
 
+    /** A replacement ring is an AEAD-30 pattern row, or the static MAC-30 row (HMAC-SHA-256, 24 h verify-only overlap). */
+    private fun ringSpec(keyId: String): Pair<StaticKeyDefinition, Duration>? {
+        catalogue.pattern(keyId)?.takeIf { it.keyClass == KeyClass.ENVELOPE_AEAD_AES256 && it.domains == setOf(domain) }
+            ?.let { return StaticKeyDefinition(keyId, it.purpose, it.keyClass, it.serviceOwner, domain) to
+                Duration.ofMinutes(it.decryptOverlapMinutes()) }
+        return macRow(keyId)?.let { it to Duration.ofHours(MAC30_VERIFY_ONLY_OVERLAP_HOURS) }
+    }
+
+    private fun macRow(keyId: String): StaticKeyDefinition? =
+        catalogue.static(keyId)?.takeIf { it.keyClass == KeyClass.HMAC_SHA256 && it.domain == domain }
+
     private fun existingEnvelope(keyId: String): EnvelopeRing? {
         envelopes[keyId]?.let { return it }
-        val pattern = catalogue.pattern(keyId) ?: return null
-        if (pattern.keyClass != KeyClass.ENVELOPE_AEAD_AES256 || pattern.domains != setOf(domain) ||
-            !Files.exists(envelopeStatePath(keyId))) return null
-        val definition = StaticKeyDefinition(keyId, pattern.purpose, pattern.keyClass, pattern.serviceOwner, domain)
-        return envelopes.computeIfAbsent(keyId) {
-            loadEnvelope(definition, Duration.ofMinutes(pattern.decryptOverlapMinutes()))
-        }
+        val (definition, overlap) = ringSpec(keyId) ?: return null
+        if (!Files.exists(envelopeStatePath(keyId))) return null
+        return envelopes.computeIfAbsent(keyId) { loadEnvelope(definition, overlap) }
     }
 
     /** After a restart mid-run the manager cannot prepare again; the run's keys are loaded from the token. */
@@ -307,6 +528,13 @@ class Pkcs11KeyBroker(
         catalogue.staticKeys.filter { it.domain == domain }.forEach { definition ->
             require(definition.keyClass != KeyClass.NATIVE_IOS_DISTRIBUTION)
             require(definition.keyId !in setOf("transport-tls-root-ca", "transport-tls-edge-signer", "syn-openbao-seal"))
+            if (definition.keyClass == KeyClass.HMAC_SHA256) {
+                // MAC-30: a durable ring (created_at, replacement, 24 h verify-only predecessor), not a bare token label.
+                envelopes.computeIfAbsent(definition.keyId) {
+                    loadEnvelope(definition, Duration.ofHours(MAC30_VERIFY_ONLY_OVERLAP_HOURS))
+                }
+                return@forEach
+            }
             keys.computeIfAbsent(definition.keyId) {
                 when (definition.keyClass) {
                     KeyClass.ONLINE_SIGNER_P256, KeyClass.SYNTHETIC_CA_P256,
@@ -614,11 +842,59 @@ class Pkcs11KeyBroker(
         }
     }
 
+    /** The MAC-30 mint: computes with the current key only, from creation to day 23 (then it needs the approved rotation). */
     override fun mac(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): ByteArray {
-        val key = authorised(svid, keyId, purpose, domain)
-        if (key.definition.keyClass != KeyClass.HMAC_SHA256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
-        return try { token.hmac(keyId, payload.clone()) }
-        catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+        val ring = macRing(svid, keyId, purpose, domain)
+        synchronized(ring) {
+            val now = lifecycleNow()
+            val current = ring.current
+            if (current.key.status.get() != KeyStatus.CURRENT || now >= current.createdAt.plus(MAX_LIFE)) {
+                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+            }
+            if (now >= current.createdAt.plus(ROTATION_DUE_AFTER)) refused(KeyBrokerRefusalReason.ROTATION_REQUIRED)
+            return try { token.hmac(current.tokenObjectId, payload.clone()) }
+            catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+        }
+    }
+
+    /**
+     * The lookup form of [mac]: the current key's tag, then at most one verify-only predecessor's, until the
+     * earlier of rotation + 24 h and the predecessor's own 30 days. Everything is refused from the current
+     * key's day 30 (a revoked or destroyed current key refuses the predecessor too).
+     */
+    override fun macLookup(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): List<ByteArray> {
+        val ring = macRing(svid, keyId, purpose, domain)
+        synchronized(ring) {
+            val now = lifecycleNow()
+            val current = ring.current
+            if (current.key.status.get() != KeyStatus.CURRENT || now >= current.createdAt.plus(MAX_LIFE)) {
+                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+            }
+            var predecessor = ring.retired
+            if (predecessor != null && now >= (ring.retiredUntil ?: now)) {
+                expireRetired(ring)
+                predecessor = null
+            }
+            return try {
+                listOfNotNull(token.hmac(current.tokenObjectId, payload.clone()),
+                    predecessor?.let { token.hmac(it.tokenObjectId, payload.clone()) })
+            } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+        }
+    }
+
+    /** The authorisation order of [authorised], for the MAC-30 ring; any other key is refused as it always was. */
+    private fun macRing(svid: WorkloadSvid, keyId: String, purpose: String, requestedDomain: String): EnvelopeRing {
+        if (macRow(keyId) == null) {
+            authorised(svid, keyId, purpose, requestedDomain)
+            refused(KeyBrokerRefusalReason.WRONG_OPERATION)  // only the MAC-30 row has a MAC key
+        }
+        val ring = existingEnvelope(keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(ring.definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+        if (requestedDomain != domain) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
+        if (purpose != ring.definition.purpose) refused(KeyBrokerRefusalReason.WRONG_PURPOSE)
+        if (ring.current.key.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+        temporal?.requireOrdinaryPrivateUse(keyId)
+        return ring
     }
 
     override fun wrap(
@@ -639,7 +915,7 @@ class Pkcs11KeyBroker(
         val definition = resolveRecord(keyId, purpose, domain)
         if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         temporal?.requireOrdinaryPrivateUse(keyId)
-        if (keyId in destroyed || keys.containsKey(keyId)) refused(KeyBrokerRefusalReason.KEY_REUSE)
+        if (lives.containsKey(keyId) || keys.containsKey(keyId)) refused(KeyBrokerRefusalReason.KEY_REUSE)
         val bytes = ByteArrayOutputStream()
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(8192)
@@ -653,18 +929,14 @@ class Pkcs11KeyBroker(
         }
         val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
         if (actual != expectedPlaintextSha256) refused(KeyBrokerRefusalReason.PLAINTEXT_DIGEST_MISMATCH)
-        val key = synchronized(keys) {
-            if (keyId in destroyed || keys.containsKey(keyId)) refused(KeyBrokerRefusalReason.KEY_REUSE)
-            materialise(definition).also { keys[keyId] = it }
-        }
+        val key = instantiate(definition)
         val nonce = ByteArray(12).also(random::nextBytes)
         return try {
             val ciphertext = token.encrypt(keyId, nonce, recordAad(authenticatedData, keyId, key.versionId), bytes.toByteArray())
             // The object key itself is non-extractable. No DEK is exported or wrapped.
             OpaqueWrappedObject(keyId, key.versionId, nonce, ciphertext, byteArrayOf(), byteArrayOf())
         } catch (failure: Exception) {
-            keys.remove(keyId, key)
-            token.destroy(keyId)
+            endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
             refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure)
         }
     }
@@ -726,11 +998,11 @@ class Pkcs11KeyBroker(
         }
         synchronized(ring) {
             val version = ring.current
-            val now = lifecycleClock()
-            if (version.key.status.get() != KeyStatus.CURRENT || now >= version.createdAt.plus(Duration.ofDays(30))) {
+            val now = lifecycleNow()
+            if (version.key.status.get() != KeyStatus.CURRENT || now >= version.createdAt.plus(MAX_LIFE)) {
                 refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
             }
-            if (now >= version.createdAt.plus(Duration.ofDays(23))) refused(KeyBrokerRefusalReason.ROTATION_REQUIRED)
+            if (now >= version.createdAt.plus(ROTATION_DUE_AFTER)) refused(KeyBrokerRefusalReason.ROTATION_REQUIRED)
             val nonce = ByteArray(12).also(random::nextBytes)
             val marker = Base64.getEncoder().encodeToString(nonce)
             if (!version.usedNonces.add(marker)) refused(KeyBrokerRefusalReason.NONCE_REUSE)
@@ -758,11 +1030,11 @@ class Pkcs11KeyBroker(
             if (ring.current.key.status.get() != KeyStatus.CURRENT) {
                 refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
             }
-            val now = lifecycleClock()
+            val now = lifecycleNow()
             val current = ring.current
             val version = when (wrapped.keyVersionId) {
                 current.key.versionId -> {
-                    if (current.key.status.get() != KeyStatus.CURRENT || now >= current.createdAt.plus(Duration.ofDays(30))) {
+                    if (current.key.status.get() != KeyStatus.CURRENT || now >= current.createdAt.plus(MAX_LIFE)) {
                         refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
                     }
                     current
@@ -775,7 +1047,9 @@ class Pkcs11KeyBroker(
                     }
                     old
                 }
-                else -> refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+                // A superseded version this process knew keeps DECRYPT_OVERLAP_EXPIRED once its key is destroyed.
+                else -> refused(if (wrapped.keyVersionId in envelopeVersionIds) KeyBrokerRefusalReason.DECRYPT_OVERLAP_EXPIRED
+                    else KeyBrokerRefusalReason.UNKNOWN_KEY)
             }
             if (wrapped.objectNonce.size != 12 || wrapped.ciphertext.size < 16 ||
                 wrapped.ciphertext.size.toLong() > maximumPlaintextBytes + 16 ||
@@ -802,6 +1076,12 @@ class Pkcs11KeyBroker(
         return StaticKeyDefinition(keyId, purpose, pattern.keyClass, pattern.serviceOwner, domain)
     }
 
+    private fun resolveMac(row: StaticKeyDefinition, purpose: String, requestedDomain: String): StaticKeyDefinition {
+        if (requestedDomain != domain) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
+        if (purpose != row.purpose) refused(KeyBrokerRefusalReason.WRONG_PURPOSE)
+        return row
+    }
+
     private fun newEnvelopeVersion(definition: StaticKeyDefinition): EnvelopeVersion {
         val suffix = ByteArray(16).also(random::nextBytes).let {
             Base64.getUrlEncoder().withoutPadding().encodeToString(it)
@@ -809,14 +1089,14 @@ class Pkcs11KeyBroker(
         val versionId = "${definition.keyId}.$suffix"
         if (!envelopeVersionIds.add(versionId)) refused(KeyBrokerRefusalReason.KEY_REUSE)
         val tokenObjectId = "${definition.keyId}#${suffix}"
-        try { token.provisionSecret(tokenObjectId, false) }
+        try { token.provisionSecret(tokenObjectId, definition.keyClass == KeyClass.HMAC_SHA256) }
         catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
-        return EnvelopeVersion(TokenKey(definition, versionId, byteArrayOf()), tokenObjectId, lifecycleClock())
+        return EnvelopeVersion(TokenKey(definition, versionId, byteArrayOf()), tokenObjectId, lifecycleNow())
     }
 
     private fun expireRetired(ring: EnvelopeRing) {
         val retired = ring.retired ?: return
-        try { token.destroy(retired.tokenObjectId) }
+        try { token.destroyIfPresent(retired.tokenObjectId) }
         catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
         retired.key.status.set(KeyStatus.DESTROYED)
         ring.retired = null
@@ -835,12 +1115,8 @@ class Pkcs11KeyBroker(
         val definition = resolveAgreement(keyId, purpose, domain)
         if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         temporal?.requireOrdinaryPrivateUse(keyId)
-        val key = synchronized(keys) {
-            if (keyId in destroyed || keys.containsKey(keyId)) refused(KeyBrokerRefusalReason.KEY_REUSE)
-            materialise(definition).also {
-                keys[keyId] = it
-                agreements[keyId] = AgreementLease(expectedPartyV, advertisedEnc.toSet(), clock())
-            }
+        val key = instantiate(definition) { created ->
+            agreements[keyId] = AgreementLease(expectedPartyV, advertisedEnc.toSet(), created)
         }
         val (x, y) = JoseAgreementEnvelope.publicCoordinates(key.publicSpki)
         return OpaqueAgreementPublic(key.versionId, x, y)
@@ -853,10 +1129,6 @@ class Pkcs11KeyBroker(
         if (key.definition.keyClass != KeyClass.EPHEMERAL_P256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
         val lease = agreements[keyId] ?: refused(KeyBrokerRefusalReason.INVALID_AGREEMENT)
         synchronized(lease) {
-            if (lease.expired(clock())) {
-                expireAgreement(keyId, key)
-                refused(KeyBrokerRefusalReason.AGREEMENT_EXPIRED)
-            }
             val envelope = try {
                 JoseAgreementEnvelope.parse(compactJwe, keyId, lease.partyV, lease.advertisedEnc)
             } catch (failure: Exception) { refused(KeyBrokerRefusalReason.INVALID_AGREEMENT, failure) }
@@ -875,36 +1147,20 @@ class Pkcs11KeyBroker(
         if (key.definition.keyClass != KeyClass.EPHEMERAL_P256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
         val lease = agreements[keyId] ?: refused(KeyBrokerRefusalReason.INVALID_AGREEMENT)
         synchronized(lease) {
-            if (lease.expired(clock())) {
-                expireAgreement(keyId, key)
-                refused(KeyBrokerRefusalReason.AGREEMENT_EXPIRED)
-            }
             if (lease.digest.get() != ciphertextDigestHex || !ciphertextDigestHex.matches(Regex("[0-9a-f]{64}"))) {
                 refused(KeyBrokerRefusalReason.CIPHERTEXT_ALREADY_BOUND)
             }
             if (!key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.DESTROYED)) return false
-            token.destroy(keyId)
-            keys.remove(keyId, key)
-            agreements.remove(keyId, lease)
-            destroyed += keyId
+            endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
             return true
         }
-    }
-
-    private fun expireAgreement(keyId: String, key: TokenKey) {
-        if (key.status.getAndSet(KeyStatus.DESTROYED) != KeyStatus.DESTROYED) token.destroy(keyId)
-        keys.remove(keyId, key)
-        agreements.remove(keyId)
-        destroyed += keyId
     }
 
     override fun destroyForCryptoErasure(svid: WorkloadSvid, keyId: String, purpose: String, domain: String): Boolean {
         val key = authorised(svid, keyId, purpose, domain)
         if (key.definition.keyClass != KeyClass.PER_RECORD_AEAD_AES256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
         if (!key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-        token.destroy(keyId)
-        keys.remove(keyId, key)
-        destroyed += keyId
+        endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
         return true
     }
 
@@ -912,18 +1168,18 @@ class Pkcs11KeyBroker(
         svid: WorkloadSvid, keyId: String, purpose: String, domain: String,
         approvals: Set<Approval>,
     ): String {
-        val definition = resolveEnvelope(keyId, purpose, domain)
+        val definition = macRow(keyId)?.let { resolveMac(it, purpose, domain) } ?: resolveEnvelope(keyId, purpose, domain)
         if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         temporal?.requireOrdinaryPrivateUse(keyId)
         if (!distinctApprovals(approvals, "MAKER", "CHECKER")) refused(KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL)
         val ring = existingEnvelope(keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         synchronized(ring) {
-            val now = lifecycleClock()
+            val now = lifecycleNow()
             val current = ring.current
-            if (current.key.status.get() != KeyStatus.CURRENT || now >= current.createdAt.plus(Duration.ofDays(30))) {
+            if (current.key.status.get() != KeyStatus.CURRENT || now >= current.createdAt.plus(MAX_LIFE)) {
                 refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
             }
-            if (now < current.createdAt.plus(Duration.ofDays(23))) refused(KeyBrokerRefusalReason.ROTATION_NOT_DUE)
+            if (now < current.createdAt.plus(ROTATION_DUE_AFTER)) refused(KeyBrokerRefusalReason.ROTATION_NOT_DUE)
             if (ring.retired != null) {
                 // A second version may not become decryptable while the last one still is.
                 if (now < (ring.retiredUntil ?: now)) refused(KeyBrokerRefusalReason.ROTATION_NOT_DUE)
@@ -932,7 +1188,7 @@ class Pkcs11KeyBroker(
             val next = newEnvelopeVersion(definition)
             current.key.status.set(KeyStatus.RETIRED_VALIDATION_ONLY)
             ring.retired = current
-            ring.retiredUntil = minOf(now.plus(ring.overlap), current.createdAt.plus(Duration.ofDays(30)))
+            ring.retiredUntil = minOf(now.plus(ring.overlap), current.createdAt.plus(MAX_LIFE))
             ring.current = next
             persistEnvelope(keyId, ring)
             return next.key.versionId
@@ -972,7 +1228,7 @@ class Pkcs11KeyBroker(
                 if (ring.current.key.status.get() == KeyStatus.DESTROYED) return false
                 try {
                     token.destroy(ring.current.tokenObjectId)
-                    ring.retired?.let { token.destroy(it.tokenObjectId) }
+                    ring.retired?.let { token.destroyIfPresent(it.tokenObjectId) }
                 } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
                 ring.current.key.status.set(KeyStatus.DESTROYED)
                 ring.retired?.key?.status?.set(KeyStatus.DESTROYED)
@@ -1009,25 +1265,28 @@ class Pkcs11KeyBroker(
                 token.destroyPrivateRetainingPublic(keyId)
             } else {
                 key.status.set(KeyStatus.DESTROYED)
-                token.destroy(keyId)
-                keys.remove(keyId, key)
-                destroyed += keyId
+                endLife(lives[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY), KeyLifeEnd.DESTROYED)
             }
             return true
         }
     }
 
-    override fun status(keyId: String): KeyStatus? = existingEnvelope(keyId)?.current?.key?.status?.get()
-        ?: keys[keyId]?.status?.get()
-        ?: KeyStatus.DESTROYED.takeIf { keyId in destroyed }
+    override fun status(keyId: String): KeyStatus? {
+        endedIfDue(keyId)
+        return existingEnvelope(keyId)?.current?.key?.status?.get()
+            ?: keys[keyId]?.status?.get()
+            ?: KeyStatus.DESTROYED.takeIf { lives[keyId]?.end != null }
+    }
 
     private fun authorised(svid: WorkloadSvid, keyId: String, purpose: String, requestedDomain: String): TokenKey {
-        val key = keys[keyId] ?: refused(if (keyId in destroyed) KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS else KeyBrokerRefusalReason.UNKNOWN_KEY)
+        val key = keys[keyId] ?: refused(endedRefusal(lives[keyId]))
         if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(key.definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
         if (requestedDomain != domain || key.definition.domain != domain) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
         if (purpose != key.definition.purpose) refused(KeyBrokerRefusalReason.WRONG_PURPOSE)
         if (key.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
         temporal?.requireOrdinaryPrivateUse(keyId)
+        // The run-horizon refusal applies first; from expires_at the key is refused and destroyed by the reaper's path.
+        endedIfDue(keyId)?.let { refused(endedRefusal(it)) }
         return key
     }
 
@@ -1076,13 +1335,21 @@ class Pkcs11KeyBroker(
     }
 
     override fun close() {
+        stopReaper.countDown()
+        reaper.join(5_000)
         try { token.close() } finally {
             volumeLock.release()
             volumeOwner.close()
         }
     }
 
-    private companion object { const val MAX_OBJECT_BYTES = 16L * 1024 * 1024 }
+    private companion object {
+        const val MAX_OBJECT_BYTES = 16L * 1024 * 1024
+        const val REAP_INTERVAL_MILLIS = 250L
+        /** AEAD-30 and MAC-30 (ops-keys.md): maximum life 30 days, successor at seven days remaining. */
+        val MAX_LIFE: Duration = Duration.ofDays(30)
+        val ROTATION_DUE_AFTER: Duration = Duration.ofDays(23)
+    }
 }
 
 private fun refused(reason: KeyBrokerRefusalReason, cause: Throwable? = null): Nothing =

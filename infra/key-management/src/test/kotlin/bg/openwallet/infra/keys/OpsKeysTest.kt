@@ -62,6 +62,68 @@ private fun testEnvelopeDecryptOverlapPolicy() {
     }
 }
 
+/** AC 1: the instantiated key's lifetime comes only from its catalogue row or class; a row without one is refused at admission. */
+private fun testRecordLifetimeBinding() {
+    fun row(keyClass: KeyClass, policy: Map<String, JsonValue>) = PatternKeyDefinition(
+        "syn-test-{item}", "TEST_RECORD_ENCRYPTION", keyClass, "PKG-TESTKIT", setOf("testkit-data"), policy,
+    )
+    val record = KeyClass.PER_RECORD_AEAD_AES256
+    checkThat(row(record, mapOf("lifetime_minutes" to JsonInteger(15))).lifetime() == Duration.ofMinutes(15), "minute row")
+    checkThat(row(record, mapOf("lifetime_hours" to JsonInteger(24))).lifetime() == Duration.ofHours(24), "hour row")
+    checkThat(row(record, mapOf("lifetime_days" to JsonInteger(180))).lifetime() == Duration.ofDays(180), "day row")
+    checkThat(row(KeyClass.EPHEMERAL_P256, emptyMap()).lifetime() == Duration.ofMinutes(15), "EPHEMERAL-P256 class lifetime")
+    expectFailure("no lifetime") { row(record, emptyMap()).lifetime() }
+    expectFailure("ambiguous lifetime") {
+        row(record, mapOf("lifetime_minutes" to JsonInteger(15), "lifetime_hours" to JsonInteger(1))).lifetime()
+    }
+    expectFailure("zero lifetime") { row(record, mapOf("lifetime_minutes" to JsonInteger(0))).lifetime() }
+    expectFailure("negative lifetime") { row(record, mapOf("lifetime_days" to JsonInteger(-1))).lifetime() }
+    expectFailure("non-integer lifetime") { row(record, mapOf("lifetime_minutes" to JsonString("15"))).lifetime() }
+    expectFailure("unrepresentable lifetime") { row(record, mapOf("lifetime_days" to JsonInteger(Long.MAX_VALUE))).lifetime() }
+    expectFailure("an envelope row has no lifetime") { row(KeyClass.ENVELOPE_AEAD_AES256, emptyMap()).lifetime() }
+
+    // The twelve catalogue rows, against the stated lifetimes (an oracle independent of the code under test).
+    val catalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
+    val expected = mapOf(
+        "syn-pid-transient-{transaction}" to Duration.ofMinutes(15),
+        "syn-attestation-transient-{transaction}" to Duration.ofMinutes(15),
+        "syn-verifier-transient-{transaction}" to Duration.ofMinutes(15),
+        "syn-selfcare-session-{session}" to Duration.ofMinutes(15),
+        "syn-notification-handoff-{request}" to Duration.ofHours(24),
+        "syn-rights-handoff-{request}" to Duration.ofHours(24),
+        "syn-dpa-handoff-{request}" to Duration.ofHours(24),
+        "syn-support-handoff-{request}" to Duration.ofHours(24),
+        "syn-incident-handoff-{request}" to Duration.ofHours(24),
+        "syn-ops-audit-{batch}" to Duration.ofDays(180),
+        "syn-evidence-object-{object}" to Duration.ofDays(180),
+        "syn-verifier-response-ecdh-{transaction}" to Duration.ofMinutes(15),
+    )
+    val observed = catalogue.patternKeys.filter { it.keyClass != KeyClass.ENVELOPE_AEAD_AES256 }
+        .associate { it.keyIdPattern to it.lifetime() }
+    checkThat(observed == expected, "the twelve catalogue rows are bound to their stated lifetimes: $observed")
+
+    // Admission refuses a record row without exactly one positive lifetime before any cryptographic operation.
+    val original = Files.readString(moduleRoot.resolve("catalogue.json"))
+    val field = "\"domain\":\"pid-transient\",\"lifetime_minutes\":15,"
+    checkThat(original.split(field).size == 2, "the fixture edit hits exactly one row")
+    fun admission(name: String, replacement: String): Path {
+        val directory = moduleRoot.resolve("build/lifetime-catalogue-fixtures/$name")
+        Files.createDirectories(directory)
+        return directory.resolve("catalogue.json").also { Files.writeString(it, original.replace(field, replacement)) }
+    }
+    checkThat(KeyCatalogue.load(admission("control", field)).patternKeys.size == 29, "unmutated fixture control loads")
+    expectFailure("row without a lifetime") { KeyCatalogue.load(admission("missing", "\"domain\":\"pid-transient\",")) }
+    expectFailure("row with two lifetimes") {
+        KeyCatalogue.load(admission("two", "\"domain\":\"pid-transient\",\"lifetime_minutes\":15,\"lifetime_hours\":1,"))
+    }
+    expectFailure("row with a zero lifetime") {
+        KeyCatalogue.load(admission("zero", "\"domain\":\"pid-transient\",\"lifetime_minutes\":0,"))
+    }
+    expectFailure("row with a string lifetime") {
+        KeyCatalogue.load(admission("string", "\"domain\":\"pid-transient\",\"lifetime_minutes\":\"15\","))
+    }
+}
+
 private fun expectAssertionFailure(label: String, expectedDiagnostic: String, operation: () -> Unit) {
     val failure = try {
         operation()
@@ -2146,6 +2208,7 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "provider-lock-missing" to ::testProviderLockMissingFailsClosed,
     "catalogue-broker" to ::testCatalogueAndTypedBroker,
     "envelope-decrypt-overlap-policy" to ::testEnvelopeDecryptOverlapPolicy,
+    "record-lifetime-binding" to ::testRecordLifetimeBinding,
     "typed-mtls-broker" to { testBrokerRpc(moduleRoot) },
     "jose-ecdh-es-rfc7518-appendix-c" to ::testJoseConcatKdfAppendixC,
     "deployable-client-boundary" to { testDeployableClientBoundary(moduleRoot) },

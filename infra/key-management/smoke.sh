@@ -16,9 +16,9 @@ if [[ $evidence != /* || ! $candidate =~ ^[0-9a-f]{40}$ ]]; then
   exit 2
 fi
 if [[ $(git -C "$repository" rev-parse HEAD) != "$candidate" ||
-      $(git -C "$repository" rev-parse HEAD^) != 1c1a9862dc1c844b05ea8681b6b316c88e8af999 ||
+      $(git -C "$repository" rev-parse HEAD^) != $(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import registry_smoke; print(registry_smoke.BASE)' "$source_dir") ||
       -n $(git -C "$repository" status --porcelain --untracked-files=all) ]]; then
-  echo 'smoke requires one clean candidate directly after A12' >&2
+  echo 'smoke requires one clean candidate directly after A3' >&2
   exit 1
 fi
 
@@ -31,7 +31,12 @@ if [[ $classes != /* || ! -f $classes/candidate.sha || $(< "$classes/candidate.s
 fi
 
 if [[ ! -e $evidence/manifest.json ]]; then
-  python3 "$source_dir/prepare_registry_manifest.py" --evidence "$evidence" --candidate "$candidate"
+  if [[ ${BGOW_SUPERSEDED_151_REGISTRY:-} != /* ]]; then
+    echo 'BGOW_SUPERSEDED_151_REGISTRY (absolute directory of the accepted .151 smoke-c14 registry receipts) is required' >&2
+    exit 1
+  fi
+  python3 "$source_dir/prepare_registry_manifest.py" --evidence "$evidence" --candidate "$candidate" \
+    --supersedes "$BGOW_SUPERSEDED_151_REGISTRY"
 fi
 
 mapfile -t image_refs < <(python3 - "$evidence/manifest.json" "$candidate" <<'PY'
@@ -95,6 +100,10 @@ run_control envelope-restart python3 "$source_dir/envelope_token_smoke.py" \
   --classes "$classes" --evidence "$evidence/drive/envelope-restart" --restart
 run_control key-uniqueness python3 "$source_dir/key_uniqueness_smoke.py" \
   --classes "$classes" --evidence "$evidence/drive/key-uniqueness"
+# Key lifetimes (record, ephemeral, AEAD-30, MAC-30): expiry, autonomous destruction, restart and replacement, one fresh token per mode.
+mkdir -p -- "$evidence/drive/lifecycle-token"
+run_control lifecycle-token python3 "$source_dir/lifecycle_token_smoke.py" \
+  --classes "$classes" --evidence "$evidence/drive/lifecycle-token"
 # Seven NON_LIVE_CONTRACT_ONLY positive/refusal/restart controls over real SoftHSM tokens and the
 # exact image's classes. They are capability proof only, never a live provider or producer result.
 mkdir -p -- "$evidence/drive/temporal-contract.d"

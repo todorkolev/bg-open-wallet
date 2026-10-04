@@ -13,8 +13,9 @@ from pathlib import Path
 import re
 import subprocess
 
-from registry_smoke import (BASE, CONTRACT_LABELS, IMAGE_CLASS_DRIVES, ROOT, PENDING_PRODUCER,
-                            contract_classes, contract_image, control_labels, digest, registry)
+from registry_smoke import (CONTRACT_LABELS, IMAGE_CLASS_DRIVES, ROOT, PENDING_PRODUCER,
+                            contract_classes, contract_image, control_labels, digest, registry,
+                            require_exact_parent, require_superseded)
 
 
 # Paths are relative to drive/. A suffix after ':' is a named assertion in
@@ -161,15 +162,15 @@ def main() -> None:
     args = parser.parse_args()
     if not args.evidence.is_absolute() or not re.fullmatch(r"[0-9a-f]{40}", args.candidate):
         raise ValueError("absolute evidence and exact candidate are required")
-    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != args.candidate:
-        raise ValueError("registry emission requires exact candidate HEAD")
-    if subprocess.check_output(["git", "rev-parse", "HEAD^"], cwd=ROOT, text=True).strip() != BASE:
-        raise ValueError("candidate is not directly after A12")
+    require_exact_parent(args.candidate,
+                         subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+                         subprocess.check_output(["git", "rev-parse", "HEAD^"], cwd=ROOT, text=True).strip())
     if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT):
         raise ValueError("candidate checkout is dirty")
     manifest = json.loads((args.evidence / "manifest.json").read_text())
     if manifest.get("candidate") != args.candidate:
         raise ValueError("image/config manifest is not candidate-bound")
+    require_superseded(manifest)
     runtime, negative, obligations, owners = registry()
     missing = [f"runtime {i:02d}" for i in range(1, 10) if i not in RUNTIME]
     if set(PROVIDER) | set(PENDING_PRODUCER) != set(range(1, 34)) or set(PROVIDER) & set(PENDING_PRODUCER):

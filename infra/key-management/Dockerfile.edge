@@ -17,7 +17,7 @@ RUN gcc -std=c11 -O2 -Wall -Wextra -Werror -o /build/edge-cert-signer \
     /tmp/edge_cert_signer.c -lssl -lcrypto
 RUN apt-get update -qq && \
     apt-get install -y --no-install-recommends \
-        make=4.3-4.1 patch=2.7.6-7 libpcre2-dev=10.42-1+deb12u1 && \
+        make=4.3-4.1 patch=2.7.6-7 libpcre2-dev=10.42-1+deb12u2 && \
     rm -rf /var/lib/apt/lists/*
 ADD --checksum=sha256:109754dfe8e5169a7a0cf0db6718e7da2db495753308f933f161e525a579a664 \
     https://nginx.org/download/nginx-1.29.0.tar.gz /tmp/nginx-1.29.0.tar.gz
