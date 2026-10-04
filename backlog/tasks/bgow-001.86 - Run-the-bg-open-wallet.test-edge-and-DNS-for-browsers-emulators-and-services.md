@@ -3,11 +3,11 @@ id: BGOW-001.86
 title: >-
   Run the bg-open-wallet.test DNS, TLS edge and client trust for browsers and
   emulators
-status: In Progress
+status: To Do
 assignee:
   - '@bgow-86-implementation-opus55-a1'
 created_date: '2026-09-08 15:04'
-updated_date: '2026-10-04 13:54'
+updated_date: '2026-10-04 14:46'
 labels:
   - implementation
 milestone: m-0
@@ -15,6 +15,7 @@ dependencies:
   - BGOW-001.85
   - BGOW-001.54
   - BGOW-001.09
+  - BGOW-001.169
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
@@ -101,6 +102,11 @@ Per-run lock remint (BGOW-001.85 hand-off). The committed BGOW-001.85 root and b
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt 1 retired for upstream-prerequisite replanning at A 1b915b32fb9e4be1de9624fb661302932d256ee6. No candidate was created; no gate, live run or review was run. Finding F-86-1 (independent triage /home/user/bgow-scratch/evidence/BGOW-001.86/bootstrap-triage-sonnet55-r1/VERDICT.md): the real nine-root bootstrap, the seventeen key-history certificate digests and the eleven-leaf initial projection need real certificates before generated_at, which the accepted .151/.168 broker cannot issue. BGOW-001.169 adds that pre-run CA-signing route and re-emits the producer registry; this task now depends on it, consumes it unchanged and never rebuilds the broker. Description, Plan, AC 1-9, DoD and scope are unchanged; only the dependency list and these Notes are amended. The author's staged progress is preserved unchanged on branch codex/bgow-001-86-attempt-1-wip at 35a1b0d8bac5277d6735f32863509890a6585e63 (tree ec9eb2c16540f847d3ef30958ec6678510a92a67) and is re-applied by attempt 2: staged result /home/user/bgow-scratch/evidence/BGOW-001.86/1/bgow-86-implementation-opus55-a1/STAGED-RESULT.md SHA-256 eb19eebd9e1950a9f46e00c68fd7db9d203c64808edae9406e168476a9107ea7; staged-progress.diff SHA-256 0c865536dcaf79d4c57e17a85a3eafa29d2711f6fbfbd3d9fd0f511a26f2052e; file SHA-256 owner_lock_producer.py dda80e40114144d626743e3b055948be76d302e91ccce5ab484c06f786e96b04, scripts/platform/edge.py f7ac8fb5f36406ffc7d85a03b800502ca365dc3828b357fa333b529af27b5da3, scripts/platform/test_owner_lock_producer.py fd3945b870848ed120c442a9d1bdc3e410fa6c466cfa01e4c420129ad602d3e2. AC 1-3, 5-7 and AC 9 #03, #26, #27 stay unblocked in that progress; the BGOW-001.85 Demo Pending state and receipts are untouched. Preserve all referenced receipts. The next activation derives its monotonic attempt from Git history; this is no completion or demo assertion.
+
+Superseded dispatch notes, retained verbatim:
+
+`````text
 Attempt: 1
 Worker identity: bgow-86-implementation-opus55-a1 (Claude Opus 5.5 xhigh; NEW first-attempt worker; native registered worktree; host-authenticated local profile)
 Worker branch: codex/bgow-001-86-attempt-1
@@ -111,4 +117,5 @@ CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.86/preparation-r
 CRCP Phase A SHA-256: a788454d47f4112ea83e95714c00ad209f9c779cf76a6810a15bbd9b789d7238
 Plan lineage (input evidence, not a dispatch field): the Plan and scope are the task-only commit c16529e4ad0e3fb0eeec7c2bd20a3359bd96ca98 on 1aa8d1b83c2a467074694d416354d4d6d81965d5 (the .85 Demo Pending checkpoint), applied from the read-only draft /home/user/bgow-scratch/evidence/BGOW-001.85/2/dp-86-draft-20261004-sonnet55-a1/draft86-v2 (SHA256SUMS sha256 80dde9852d5bb94baa50978d8b328e47deb0d8535d41422a53ea7dc5bb6f4e01); the producer factoring in infra/key-management/owner_lock_producer.py, the five-file per-run remint, the operation 13/14 same-digest rule and the NSS import tool recovery (Phase A section 7 B-1) are worker implementation inside that Plan; the readiness packet is /home/user/bgow-scratch/evidence/BGOW-001.86/preparation-20261004-sonnet55-a1 (manifest-based initial capacity forecast FORECAST.json, expected 9.69 GB and bound 17.89 GB).
 Fresh P86 semantic review carry (no Plan, AC or scope change): READY for the exact P86 with 0 BLOCKING and 11 NON-BLOCKING, report /home/user/bgow-scratch/evidence/BGOW-001.86/p-semantic-review-sonnet55-r1/REVIEW.md sha256 3a99dae51af7768ad9ddb63304926feae3e684c1ddb30514bec9ced395663f1c (packet SHA256SUMS sha256 24ebb79a78092bc948f3c2dca5932f0d766c6ad7c76280d0ba5ce0d961b1dd78); the worker implements NB-1..NB-11 as the constraints of Phase A section 3A: NB-1 run evidence binds A plus the git write-tree of the staged tree with the five files and the reviewer recomputes from C; NB-2 the mint function returns the ephemeral public material for the unchanged wrapper, op 13 once per broker and the same digest in op 14, no edge-volume cleanup; NB-3 the PIN-mount fix is inside the shared producer function; NB-4 mint before generated_at with the canon preparation gap unchanged; NB-5 .83 disposable copy is an invariant, not a new obligation; NB-6 update the in-scope locks README and receipt horizon label; NB-7 .85 root and locks by kind, never the expired unsigned bytes; NB-8 one authority derivation; NB-9 bind the exact .168 registry, CoreDNS and base-pull receipts by locator and digest; NB-10 the AC 3 smoke is fully engineering; NB-11 the scripts/platform tests are explicit commands above. ROOT accepted J-1: the token initialization tool is manager-owned OPS-PLATFORM one-use provisioning required by the existing .151 key custody, not workload or candidate code; the edge PIN reaches only the edge and that narrow trusted initializer (no JVM, shared mount, unrelated process, log or argument); no new privilege or canonical exception. The .128 and .45 release-run lock policy stays a forward note, not an obligation of this task. The NSS import tool recovery is the worker's own bounded (<= 5 MB) pinned download after A1, inside the infra/platform pin fence, with no human technical checkpoint.
+`````
 <!-- SECTION:NOTES:END -->

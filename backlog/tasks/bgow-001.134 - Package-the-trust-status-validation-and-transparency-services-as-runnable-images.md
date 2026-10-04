@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-10-01 16:43'
+updated_date: '2026-10-04 14:46'
 labels:
   - feature
   - implementation
@@ -20,6 +20,7 @@ dependencies:
   - BGOW-001.08
   - BGOW-001.152
   - BGOW-001.168
+  - BGOW-001.169
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
