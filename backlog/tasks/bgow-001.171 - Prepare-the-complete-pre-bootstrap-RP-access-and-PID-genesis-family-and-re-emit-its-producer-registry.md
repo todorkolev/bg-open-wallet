@@ -1,0 +1,138 @@
+---
+id: BGOW-001.171
+title: >-
+  Prepare the complete pre-bootstrap RP access and PID genesis family and
+  re-emit its producer registry
+status: To Do
+assignee: []
+created_date: '2026-10-04 22:58'
+updated_date: '2026-10-04 22:58'
+labels:
+  - feature
+  - implementation
+  - security
+milestone: m-0
+dependencies:
+  - BGOW-001.169
+  - BGOW-001.85
+  - BGOW-001.25
+  - BGOW-001.19
+  - BGOW-001.67
+  - BGOW-001.54
+  - BGOW-001.82
+  - BGOW-001.130
+references:
+  - docs/components/ops-keys.md
+  - docs/components/ops-platform.md
+  - docs/components/adp-rp-access-ca.md
+  - docs/components/svc-rpreg.md
+  - docs/components/svc-status.md
+  - docs/components/app-verifier.md
+  - docs/integrations/ext-rp-access-ca.md
+  - baseline/test-profiles/onboarding-synthetic-v1.yaml
+  - baseline/test-profiles/synthetic-full-v1.yaml
+  - docs/architecture/synthetic-full-v1.md
+  - docs/architecture/security-and-privacy.md
+  - docs/architecture/implementation-technology-stack.md
+  - docs/architecture/journeys.md
+  - docs/requirements/acceptance-criteria.md
+  - docs/delivery/quality-gates.md
+  - docs/delivery/work-packages.md
+modified_files:
+  - infra/key-management/src/main/kotlin/bg/openwallet/infra/keys
+  - infra/key-management/src/test/kotlin/bg/openwallet/infra/keys
+  - infra/key-management/Dockerfile
+  - infra/key-management/runtime_smoke.py
+  - infra/key-management/temporal_contract_smoke.py
+  - infra/key-management/smoke.sh
+  - infra/key-management/registry_smoke.py
+  - infra/key-management/prepare_registry_manifest.py
+  - infra/key-management/emit_registry.py
+  - infra/key-management/test_registry_pins.py
+  - infra/key-management/README.md
+  - adapters/rp-access-ca/src/main/kotlin/bg/openwallet/adapters/rpaccessca
+  - adapters/rp-access-ca/src/test/kotlin/bg/openwallet/adapters/rpaccessca
+  - adapters/rp-access-ca/build.gradle.kts
+  - services/rp-registry/src/main/kotlin/bg/openwallet/rpreg
+  - services/rp-registry/src/test/kotlin/bg/openwallet/rpreg
+  - services/rp-registry/build.gradle.kts
+  - services/status-service/src/main/kotlin/bg/openwallet/statusservice
+  - services/status-service/src/test/kotlin/bg/openwallet/statusservice
+  - services/status-service/src/main/resources/db/migration
+  - services/status-service/build.gradle.kts
+  - apps/verifier/android/reader-key-bootstrap
+  - integration/mobile/android-qualification/source-inputs.tsv
+  - integration/mobile/android-qualification/README.md
+parent_task_id: BGOW-001
+type: task
+ordinal: 85800
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Work package: WP-90
+Blocking decisions: none
+
+Outcome: the manager can prepare all genuine inputs of immutable sequence-zero RP-registry, PID pair-status and trusted-time objects before the one-use bootstrap, using the accepted seventeen-certificate plan, two registered RP instances, a distinct device-local ReaderAuth key and a real current-run RP CRL. The same material is adopted by the actual registry/status/CA consumers without reminting a root, duplicating genesis or relaxing ordinary signing. Re-emit the rebuilt broker's producer registry once; BGOW-001.86 remains owner of platform orchestration, its nine-root/bootstrap/initial-projection assembly, five-file lock remint and six-lane TLS smoke.
+requirement_ids: SRV-007; SRV-009; SRV-022; SRV-030; SEC-001; OPS-001; DAT-002
+acceptance_ids: ACC-003; ACC-004; ACC-005; ACC-012; ACC-013; ACC-047; ACC-058
+contract_ids: CTR-005; CTR-006; CTR-010; CTR-021; CTR-036
+component_ids: OPS-KEYS; OPS-PLATFORM; ADP-RP-ACCESS-CA; SVC-RPREG; SVC-STATUS; APP-VERIFIER
+journey_ids: J-03; J-04; J-16; J-22
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Complete preparation inventory. Derive every initial CURRENT key/root/static-leaf/history/genesis input from current onboarding-synthetic-v1 and synthetic-full-v1, including the nine root domains, the unchanged seventeen op29 subjects, transport edge leaf and all fifty FULL asymmetric history rows (fifty-two static catalogue entries less iOS and the HMAC row). Keep FULL's seven additional history keys and three C2SP Ed25519 rows; do not invent roots/leaves for the four later FULL online actors or count their absent live consumers as PASS. Record a public-only, run/profile/horizon/producer-bound manifest with exact DER/SPKI/content digests and certificate dates. Reuse accepted op13/op18/op26/op29 and the accepted SPIRE/transport custody routes where they already suffice; never consume .86 WIP, future .83/.94/.134/.135/.152/.170 acceptance, fixture bootstrap, expired unsigned .85 bytes or another run as an acceptance input.
+- [ ] #2 Both real RP access artifacts before genesis. Reuse byte for byte the current run's rp-access-ca root and verifier-request-signer remote EGOV leaf issued by the accepted op29 plan. Prepare the separate AGE_CHECK proximity leaf under that exact root, with a genuine non-exportable P-256 ReaderAuth private key generated and retained in the approved reader device keystore, an exact registered run-scoped instance, public SPKI/CSR and verified possession, and the canonical reader purpose/profile/extensions/validity. Derive both six-field RP bindings and allowed-attribute digests from the exact matching current registry records, not a signed projection that does not exist yet. Add no static catalogue key, eighteenth static certificate, bootstrap history row or static initial-projection leaf for ReaderAuth. Refuse online/reader/CA key reuse, a software fixture key, foreign or missing instance/key/PoP, policy mismatch and any root remint; no CA/private key or PIN reaches the device or service. A minimal reader-device provisioning seam is callable before .86 over the accepted pinned Android/KVM mechanisms and returns only public run-scoped material; its retained app/keystore identity, alias, leaf and lifecycle handoff is consumable by .94 without a key swap or dependency on .94's UI/qualification output.
+- [ ] #3 Closed pre-run ReaderAuth/CRL routes. Add only named typed manager preparation operations needed for the registered proximity certificate and initial RP CRL, across TemporalRunOperations, RemoteKeyBrokerClient, BrokerRpcServer, Pkcs11KeyBroker and the manager builder. Allocate unused wire discriminants after checking the current RPC table. Permit only the exact ops-platform SPIFFE identity/domain and PREPARED state after op13 and before op14, with the prospective signed triple and kernel-clock/deadline rules unchanged. Derive issuer/root identity, canonical two-record policy, subject SPKI/PoP, DER intent, extensions, serial and freshness from verified preparation state; strictly parse exact certificate/CRL DER and return complete signed DER, never an arbitrary TBS/signature oracle. Initial CRL v2/number0 contains no revoked serials, is signed with the exact rp-access-ca token key, has issuer/AKI/profile/run/freshness bound to that run, and is staged for run_start (nextUpdate at most24h, with the exact choice justified from canon). Issuance/CRL state commits only after validation/signature verification/durable result; same request replay may return identical stored bytes, conflicting/second issuance refuses. Refusals leave issuance, sequence, CRL and preparation state unchanged. Ordinary op1 remains UNVERIFIED_RUN_HORIZON before verified bootstrap/trusted run time for every domain, including RP/status/CA; no forwarded identity, TLS bypass, generic signing endpoint or private-key fallback.
+- [ ] #4 Canonical RP genesis materializer and adoption. Provide a pure preparation API/manager entry using the actual canonical RP schema and shared real access-artifact validation. It builds both exact records with each closed fourteen-field access_certificate_reference and six-field binding, matching the real leaf/SPKI/CRL digests, validity/status/policy; passes the exact envelope through existing op26 and writes exact compact sequence-zero JWS plus public artifacts in the ProductionRegistryRuntime access-file format. Validate prepared future material against explicit prospective run_start without making it publicly acceptable before then or pretending the live clock has advanced. At/after run_start the actual Registry/Production persistence path verifies and adopts that exact bootstrap-bound genesis and artifacts with an empty initial lifecycle audit, does not sign another sequence zero or invent audit events, and preserves subsequent authenticated lifecycle/audit/CAS/recovery. Missing/mixed stores, wrong digest/policy/root, future public use, altered genesis or recovery conflict refuses. Implement the reusable preparation/import seam without requiring a future service image, audit service or full .135 runtime to create genesis; actual service packaging/authenticated runtime audit transport stays with .135 and its existing owners.
+- [ ] #5 Conditional empty PID compatibility. Use baseline's PROHIBITED_WHILE_ANY_UNEXPIRED_CREDENTIAL_OF_THAT_FORMAT_EXISTS rule, not an unconditional nonempty requirement or unconditional bypass. For a freshly initialized run with issuance still closed and no unexpired credential of either format, build/adopt the canonical empty sequence-zero arrays through existing op26, with exact run_start,24h validity,sequence0 and zero previous digest. Producer/heartbeat emptiness decisions are per format, grounded in run-scoped authoritative allocation/issuance/expiry state; unavailable/unknown/recovered-conflicting population refuses, never an environment boolean or a count invented by the manager. A format with any unexpired credential requires every real referenced signed status-list object, its exact shared epoch, ordered unique URI/digest rows and content-addressed availability before atomic head commit. Consumer acceptance of a verified empty array establishes absence of lists, never VALID status for a credential: a credential's missing snapshot/list membership fails closed. Update PairSnapshotPublisher, PidSnapshotConsumer, heartbeat, initialization/import and recovery together; adopting signed genesis must not re-sign it. If durable population metadata is needed, add only the scoped lifecycle/schema seam; do not implement the later status runtime service or invent credentials to satisfy the old check.
+- [ ] #6 Public projection and downstream handoff. CA, registry and status preparation/verification obtain immutable keyVersion/SPKI from authenticated op18 or verified bootstrap-bound public history, never an ordinary dummy signature. Expose typed public-only construction/import APIs that later .134/.135 use with their ordinary SPIFFE broker clients; remove preparation's need for their unavailable production loaders without disguising those loaders as deployed. The adapter adopts the exact root/EGOV leaf/ReaderAuth leaf/initial CRL and their issuance/serial/channel/CRL state, so later issue/revoke/refresh uses the same root and cannot replace initial bytes. Supply .86 a documented manager command/API and manifest for all three complete genesis objects, both RP artifact files, reader public handoff, roots/history/certificates and ordinary consumer import inputs. .86 retains orchestration and validates the whole manifest before op14 and initial projection; .134/.135/.94 retain full runtime, mobile UI and live consumer obligations. P4 N6-N11 stay with their recorded owners.
+- [ ] #7 One genuine whole-flow producer control and causal refusals. Before costly work exercise the complete related family using current classes/APIs and the matrix in this task's Plan: prepared real root/EGOV+device-local reader leaf/CRL/two-record genesis, conditional zero-population PID and nonempty shared-epoch PID, bootstrap-bound import/recovery and ordinary-signing refusal. Then run one disposable token-backed producer drive on the rebuilt pinned image with real SoftHSM/OpenBao, normal SPIFFE manager identity, real reader keystore/PoP, accepted transport/SPIRE routes and all current-run inventory; complete the three immutable genesis objects, nine-root/bootstrap history, durable one-use sign/destruction/terminal transition, sole trust NEXT and exact initial projection through existing typed APIs. At effective run_start verify/import real output at the actual CA/registry/status core boundaries; label core proof separately from later unbuilt HTTP services and from .86 TLS/lane acceptance. Do not use .86 W/W2 as executable input. Every matrix negative follows an intact positive and changes one property, names the refusing component/reason, proves no state mutation and binds exact candidate/run/profile/input digests; controlled-key cases are NON_LIVE_CONTRACT_ONLY and do not replace live producer evidence. A missed preparation deadline destroys/recreates with new run/triple, without backdating or cached acceptance.
+- [ ] #8 Producer registry and retained evidence. Rebuild only the affected broker image and re-emit the registry with candidate/image/config/layer/manifest digests and explicit supersession of accepted .169, which superseded .168/.151. Preserve the accepted17-row op29 plan/constraints and its real evidence; after implementation re-run its affected certificate/oracle regression and producer smoke on changed bytes, not a reopened .169 task. Keep every unaffected OpenBao/seal-init/edge/SPIRE/CoreDNS pin and lock unchanged. On the rebuilt image re-run the existing nine provider runtime tests and26 live provider rows once and retain seven PENDING_PRODUCER rows as pending; don't manufacture consumer or human PASS. The new registry is CURRENT and immutable for .86/.134/.45/.152/.170 until a later producer changes/re-emits it under the same rule. Consumers never repair or relock it or mix historical pins. Hand off current classes and public manifests needed by .86; preserve historical .85/.168/.169 states, receipts, original W and W2 without edits.
+- [ ] #9 Exact-candidate technical and security review. Obtain fresh independent whole-candidate technical review plus a separate focused security review of the new pre-run CA/CRL intent parser/state, device-local generation/PoP/custody/alias lifecycle, exact root reuse, both RP bindings, PID conditional emptiness and consumer adoption/recovery, run-clock deadlines and image/registry closure. Both reviews must resolve the entire producer→.86→later-consumer closure without changing canon, weakening an AC, inventing an authority or substituting fixtures. Every automated criterion and DoD is required for engineering acceptance; this prerequisite has no human demonstration of its own. .86 human AC4 remains pending for the single final walkthrough and its automated AC3 remains mandatory.
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Declared verification commands pass
+- [ ] #2 Independent review passes for the exact candidate commit
+- [ ] #3 Accepted commit is integrated and recorded
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+This is one prerequisite family: the RP root/remote leaf, reader device SPKI, ReaderAuth leaf, initial CRL, both registry references and conditional PID snapshot must exist together before the immutable bootstrap binds them. Splitting a lone CRL or leaf repair would leave the same ordering failure. Accepted operation29 and trusted-time/op26 are retained; only missing preparation and consumer import behavior is added.
+
+Order: .169/.85 and accepted RP/status/Android foundations → this producer → fresh .86 attempt → .83/.152/.134/.135/.94 and later .170/release consumers. This task depends on no .86 output and no downstream runtime: use already accepted .54 scoped emulator mechanisms, .82 pinned SDK and .130 registration for the small keystore provisioning seam, and already accepted transport/SPIRE primitives in its own disposable producer control. Do not borrow the preserved WIP implementation or require .83 qualification/.94 UI, .135 service/audit packaging or .134 loader to create pre-run artifacts. The producer consumes canonical static approved RP bindings and a real device-generated public CSR/PoP; the registry JWS is its output, not an input to certificate approval.
+
+Inventory at A directly from canon and the existing diagnosis: FULL52 static entries,50 asymmetric history rows,47 broker op18 SPKIs plus3 native SPIRE/transport public rows;9 roots;17 accepted op29 subjects (7roots+10leaves);edge leaf from transport custody; dynamic ReaderAuth outside static catalogue/history. Preserve the seven FULL additions and three C2SP Ed25519 rows. Initial CURRENT/zeroNEXT inventory precedes all three sequence-zero bytes; bootstrap at exact generated_at binds them; durable bootstrap write precedes destruction and terminal row; only then sole trust NEXT and initial projection at exact run_start. Trusted-time's existing six-field envelope and24h rule remain. Four later FULL online actors are a forward consumer obligation, not additional bootstrap RP records or invented static certificates.
+
+Implement from the pure builders/validators outward: device provisioning and public possession evidence; typed bounded ReaderAuth/CRL intents and durable result state; exact root/remote-leaf reuse and CA import; registry pure materializer and exact signed-genesis import; per-format PID population/adoption/heartbeat; public projection construction without dummy signatures; manager entry and complete public manifest. Share existing canonical validation between preparation and consumers; preserve independent certificate/CRL oracles. New request/receipt encodings are internal typed implementation choices, bounded and versioned in component READMEs, never new canonical trust claims. No new dependency, RPC authority, service host, Compose service, static secret or signature oracle. No source outside the declared fence and no canonical/automation/task change by the author.
+
+Focused positive/causal-negative matrix (record exact argv/inputs and refusing boundary in CRCP Phase A/B):
+1. Existing17-row op29 accepted control; mutate root/leaf DER,SPKI,date or issuer → accepted broker intent/oracle plus manager refuses; do not alter the17-row plan.
+2. Genuine reader device key/CSR/PoP plus exact AGE registration → reader leaf; mutate possession, instance, run/profile, allowed attributes, online/CA SPKI or device custody → device/preparation intent refuses with no issuance.
+3. Initial current-run CRL0 under exact root → both artifacts valid at run_start; mutate issuer,AKI,number,revoked entries,time/freshness,DER/trailing/duplicate/unknown extension → parser/CA/registry refuses without advancing CRL.
+4. Manager/PREPARED/deadline → typed preparation success; mutate SPIFFE identity/domain/phase, clock or replay binding → typed refusal; ordinary RP/PID/CA signing remains closed before verified bootstrap/time.
+5. Two exact artifact-backed RP records → op26 signed canonical genesis and consumer import; omit either, swap root/leaf/reference/channel/binding/CRL, use correct outer digest with empty/invalid inner payload → materializer/actual registry refuses (outer broker envelope validity alone never counts).
+6. Fresh authoritative zero-credential population → empty PID genesis/heartbeat/import; one populated format + other empty → real lists required only for populated format; mutate population missing/conflict, hide an unexpired credential/list, list digest/order/duplicate/epoch/signature/unavailable object or pretend empty means VALID → producer/consumer refuses before CAS.
+7. Exact signed-genesis persistence/recovery at run_start → identical stored sequence0, next heartbeat sequence1; mutate stores, bootstrap digest, prior head, future acceptance or re-sign/remint → import/recovery refuses; no extra signature/audit event or head mutation.
+8. Complete nine-root/fifty-history/three-genesis chain → durable bootstrap/terminal/soleNEXT/initial projection; mutate any cert/root/history window/digest/SPKI, omit FULL/C2SP row, insert ReaderAuth static row, miss deadline or change op13→op14 digest → exact producer/broker/trust boundary refuses before traffic.
+
+Verification at the future implementation's exact A/C: pre-work preflight; sealed focused :ops-keys:opsKeysTest/:opsKeysCompiledBoundary and existing :adp-rp-access-ca, :svc-rpreg and :svc-status check/test lanes (derive exact current tasks and writable paths at A); reader provisioning device positive/negative over pinned disposable emulator; python registry-pin tests; token-backed temporal/certificate/whole-genesis/runtime/registry smoke on the rebuilt image; frozen Phase B and pre-candidate/verify-candidate; git diff --check A..C; make verify once after Root's fresh shared-capacity admission. Consolidate causes before heavy gates, record property-to-test mapping for any replaced cases, and never relabel historical diagnostics as new candidate PASS. The existing nine diagnosis controls are source causal evidence, not these future acceptance checks.
+
+Before any image/device/gate operation, freshly measure the joint filesystem, current manifests/layers, retained classes/toolchains and incremental overlap; BGOW allocation42,949,672,960B and joint floor23,760,732,160B contain one common10GiB reserve plus nonBG reservation. The old23.1GB attribution is not a forecast. No prune/cleanup or daemon. Freeze one complete public producer packet and record current/superseded digests; later consumers inherit it. No .86 human AC4 substitution, no weakening automated AC3; keep P4 forward N6-N11 at their owners.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Confirmed whole-genesis gap after BGOW-001.86 attempt2; this is a new producer prerequisite, not candidate/revalidation of accepted .169/.85/.168.
+Source causal packet: /home/user/bgow-scratch/evidence/BGOW-001.86/2/bgow-86-implementation-codex61-a2/WHOLE-GENESIS-DIAGNOSIS.md (report SHA-256 6cb22fe20e82459d329e9d3cd8bd40c05a0db79f99ee866d1e62455ef2fed541); PACKET-SEAL.jcs.json SHA-256 927e98a038621c636be147a117e68fd60c8ab97a02da0956ee25c585da930a21; SHA256SUMS 205ae2fb28fb297f56fb996534f1be671f8e9d4a0a6fa8ae06035f877d4d1a2b. Nine executed shipped-class controls (4positive/5refusal), API inventory and50FULL history rows are retained input evidence only.
+Original .86 W35a1b0d8bac5277d6735f32863509890a6585e63 and current W2 94294d18f1c696b8efe50aa362647452dc5c3e32 stay preserved and are not this task's executable input or candidate.
+Planning packet: /home/user/bgow-scratch/evidence/BGOW-001.86/prerequisite-plan-codex61-20261004. Exact new P requires one fresh independent Codex semantic review and current automation/dispatch validation before activation. Temporary accepted routing Codex gpt-6.1-sol/xhigh until2026-10-07T08:30Z; read current routing at dispatch. Native initialization event unexposed; no invented provenance.
+<!-- SECTION:NOTES:END -->

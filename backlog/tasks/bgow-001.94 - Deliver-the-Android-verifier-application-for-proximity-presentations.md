@@ -4,7 +4,7 @@ title: Deliver the Android verifier application for proximity presentations
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-10-01 16:42'
+updated_date: '2026-10-04 22:58'
 labels:
   - feature
   - implementation
@@ -80,4 +80,6 @@ journey_ids: J-04; J-16
 Create the verifier application module over the existing verifier and proximity code, reusing the reader-side session code proven in Run 1 and the registrations the build producer created. Regenerate the qualification source inputs and prove the flow with an emulator smoke drive. The two-emulator transport drive belongs to the proximity task.
 
 Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
+
+Reader bootstrap consumer (BGOW-001.171): consume its real run-scoped public ReaderAuth handoff and retain its reader-device secure-keystore application identity/alias and matching registered leaf. Integrate the minimal provisioning seam into this application without swapping/exporting the private key, uninstalling its keystore or reissuing a bootstrap-bound leaf. A fresh run creates fresh scoped state; the provisioning seam is earlier producer input, while this task retains its own APK/UI/ReaderAuth/proximity/privacy/erasure and qualification ACs and live negatives.
 <!-- SECTION:PLAN:END -->
