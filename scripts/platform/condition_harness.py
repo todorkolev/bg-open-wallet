@@ -285,7 +285,6 @@ def unread_accepted_fields_audit(
 
     cases = cases or build_cases()
     tls_fields = tls_evidence_fields(_PROFILE)
-    tls_fields["30"] = frozenset(positive_condition_context("30", _PROFILE).expected)
     reads: dict[tuple[str, str], set[str]] = {}
     for case in cases:
         key = (case.table, case.row)
@@ -341,8 +340,7 @@ def case_passes(case: ConditionCase) -> tuple[bool, str]:
         try:
             validate_rule(case.row, case.positive.actual, profile=_PROFILE)
         except PolicyError as error:
-            if not (case.row == "30" and error.rule == "TLS-30-BLOCKED"):
-                return False, f"positive control refused by {error.rule}"
+            return False, f"positive control refused by {error.rule}"
         try:
             validate_rule(case.row, case.failing.actual, profile=_PROFILE)
         except PolicyError as error:

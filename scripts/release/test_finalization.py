@@ -143,8 +143,12 @@ class OwnerLockContentTests(unittest.TestCase):
 
     def test_real_repository_discovery_reaches_absent_owner_lock(self) -> None:
         # The repository selects SYNTHETIC_FULL_V1, so discovery runs over the
-        # selected input set. The first absent owner lock is the same one.
-        with self.assertRaisesRegex(CanonicalError, "required tracked input is absent: infra/key-management"):
+        # selected input set. The accepted key-provider lock is tracked and
+        # valid, so the first absent owner lock is the release run context.
+        with self.assertRaisesRegex(
+            CanonicalError,
+            "required tracked input is absent: infra/platform/local/locks/synthetic-release-run-context-v1.lock.json",
+        ):
             lock_index.expected_repository_rows(ROOT, lock_index.SELECTED_LOCK_INDEX)
 
     def test_unborn_repository_partial_index_with_empty_owner_locks_is_rejected(self) -> None:

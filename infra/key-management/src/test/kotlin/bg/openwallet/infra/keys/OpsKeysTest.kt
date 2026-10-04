@@ -1183,12 +1183,144 @@ private fun testProviderSchemaFixtureRejectsPlaceholders() {
     }
 }
 
-private fun testProviderLockMissingFailsClosed() {
+private const val PROVIDER_LOCK = "infra/key-management/locks/synthetic-key-provider-v1.lock.json"
+private const val TRANSPORT_LOCK = "infra/platform/local/locks/synthetic-run-transport-v1.lock.json"
+
+/** The committed owner locks are admitted for their committed root; a foreign root, a tampered or reordered lock is not. */
+private fun testCommittedOwnerLocksAreAdmitted() {
+    val root = transportRootProjection(Files.readAllBytes(repositoryRoot.resolve("infra/platform/local/locks/transport-root.der")))
+    checkThat(ProviderLockAdmission(repositoryRoot, root).admit().accepted, "committed transport and provider locks are admitted")
     val runStart = Instant.parse("2026-09-01T00:00:00Z")
-    val root = TransportRootCustody(runStart, runStart.plus(Duration.ofDays(30))).root
-    checkThat(!ProviderLockAdmission(repositoryRoot, root).admit().accepted, "missing transport/provider lock fails closed")
-    checkThat(!Files.exists(repositoryRoot.resolve("infra/key-management/locks/synthetic-key-provider-v1.lock.json")), "no provider lock instance")
-    checkThat(!Files.exists(repositoryRoot.resolve("infra/platform/local/locks/synthetic-run-transport-v1.lock.json")), "no transport lock instance")
+    val foreign = TransportRootCustody(runStart, runStart.plus(Duration.ofDays(30))).root
+    checkThat(!ProviderLockAdmission(repositoryRoot, foreign).admit().accepted, "foreign transport root refused")
+
+    val copy = moduleRoot.resolve("build/nondeployable-admission-fixtures/committed-locks")
+    listOf(
+        "packages/contracts/generated/implementation-locks/synthetic-key-provider-v1.schema.json",
+        "packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json",
+        "baseline/versions.lock", PROVIDER_LOCK, TRANSPORT_LOCK,
+    ).forEach { relative ->
+        Files.createDirectories(copy.resolve(relative).parent)
+        Files.copy(repositoryRoot.resolve(relative), copy.resolve(relative), StandardCopyOption.REPLACE_EXISTING)
+    }
+    checkThat(ProviderLockAdmission(copy, root).admit().accepted, "copied committed locks control")
+    val transport = StrictJson.parse(Files.readAllBytes(copy.resolve(TRANSPORT_LOCK))).objectValue()
+    val edge = transport.members.getValue("edge_image_manifest_sha256").stringValue()
+    transport.members["edge_image_manifest_sha256"] = JsonString((if (edge[0] == 'a') "b" else "a") + edge.drop(1))
+    Files.write(copy.resolve(TRANSPORT_LOCK), CanonicalJson.bytes(transport))
+    checkThat(!ProviderLockAdmission(copy, root).admit().accepted, "tampered transport lock no longer bound by the provider lock")
+    // The reversed order: a provider lock materialized before (and so without) this transport lock is refused.
+    expectFailure("provider lock cannot be materialized from absent transport bytes") {
+        ProviderLockMaterializer(providerSchemaObject(), transportSchemaObject(), root)
+            .materialize(Files.readAllBytes(copy.resolve("baseline/versions.lock")), ByteArray(0), pins())
+    }
+}
+
+/** A disposable copy of the committed owner locks, schemas and baseline under this module's build directory. */
+private fun copyCommittedOwnerLocks(name: String): Path {
+    val copy = moduleRoot.resolve("build/nondeployable-admission-fixtures/$name")
+    listOf(
+        "packages/contracts/generated/implementation-locks/synthetic-key-provider-v1.schema.json",
+        "packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json",
+        "baseline/versions.lock", PROVIDER_LOCK, TRANSPORT_LOCK,
+    ).forEach { relative ->
+        Files.createDirectories(copy.resolve(relative).parent)
+        Files.copy(repositoryRoot.resolve(relative), copy.resolve(relative), StandardCopyOption.REPLACE_EXISTING)
+    }
+    return copy
+}
+
+private fun committedTransportRoot(): TransportRootProjection =
+    transportRootProjection(Files.readAllBytes(repositoryRoot.resolve("infra/platform/local/locks/transport-root.der")))
+
+/** An all-zero CoreDNS digest is schema-valid but unresolved: admission refuses it on its own, the provider lock rebound to it. */
+private fun testProviderLockAdmissionRefusesZeroCoreDnsDigest() {
+    val root = committedTransportRoot()
+    val copy = copyCommittedOwnerLocks("zero-coredns-admission")
+    val transport = StrictJson.parse(Files.readAllBytes(copy.resolve(TRANSPORT_LOCK))).objectValue()
+    val provider = StrictJson.parse(Files.readAllBytes(copy.resolve(PROVIDER_LOCK))).objectValue()
+    val committed = transport.members.getValue("coredns_image_manifest_sha256").stringValue()
+    fun admitWithCoreDns(digest: String): Boolean {
+        transport.members["coredns_image_manifest_sha256"] = JsonString(digest)
+        val transportBytes = CanonicalJson.bytes(transport)
+        provider.members["transport_lock_sha256"] = JsonString(Digests.sha256(transportBytes))
+        Files.write(copy.resolve(TRANSPORT_LOCK), transportBytes)
+        Files.write(copy.resolve(PROVIDER_LOCK), CanonicalJson.bytes(provider))
+        checkThat(JsonSchema(transportSchemaObject()).validate(transport).isEmpty(), "CoreDNS $digest transport lock is schema-valid")
+        checkThat(JsonSchema(providerSchemaObject()).validate(provider).isEmpty(), "rebound provider lock is schema-valid")
+        return ProviderLockAdmission(copy, root).admit().accepted
+    }
+    checkThat(admitWithCoreDns(committed), "rebound control with the committed CoreDNS digest is admitted")
+    checkThat(!admitWithCoreDns("0".repeat(64)), "admission refuses an all-zero CoreDNS digest")
+}
+
+/** The same all-zero CoreDNS digest is refused on its own by the provider-lock materializer. */
+private fun testProviderLockMaterializationRefusesZeroCoreDnsDigest() {
+    val materializer = ProviderLockMaterializer(providerSchemaObject(), transportSchemaObject(), committedTransportRoot())
+    val baselineBytes = Files.readAllBytes(repositoryRoot.resolve("baseline/versions.lock"))
+    val transport = StrictJson.parse(Files.readAllBytes(repositoryRoot.resolve(TRANSPORT_LOCK))).objectValue()
+    val control = materializer.materialize(baselineBytes, CanonicalJson.bytes(transport), pins())
+    checkThat(JsonSchema(providerSchemaObject()).validate(StrictJson.parse(control)).isEmpty(), "committed transport lock materializes")
+    transport.members["coredns_image_manifest_sha256"] = JsonString("0".repeat(64))
+    checkThat(JsonSchema(transportSchemaObject()).validate(transport).isEmpty(), "all-zero CoreDNS transport lock is schema-valid")
+    val failure = runCatching { materializer.materialize(baselineBytes, CanonicalJson.bytes(transport), pins()) }.exceptionOrNull()
+    checkThat(
+        failure is IllegalArgumentException && failure.message == "unresolved transport digest",
+        "materialization refuses an all-zero CoreDNS digest",
+    )
+}
+
+/** The PKCS#11 edge key is certified from its SPKI alone, for the exact selected SAN list, once. */
+private fun testTransportRootCertifiesExternalEdgeSpki() {
+    val runStart = Instant.parse("2026-09-01T00:00:00Z")
+    val teardown = runStart.plus(Duration.ofDays(30))
+    val profile = Yaml(SafeConstructor(LoaderOptions())).load<Map<String, Any?>>(
+        Files.readString(repositoryRoot.resolve("baseline/test-profiles/synthetic-full-v1.yaml")),
+    )
+    @Suppress("UNCHECKED_CAST")
+    val authorities = (profile.getValue("demo_delta") as Map<String, Any?>).getValue("exact_https_dns_authorities") as List<String>
+    checkThat(authorities.size == 37, "FULL authority list")
+    val generator = java.security.KeyPairGenerator.getInstance("EC")
+    generator.initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+    val edgeKey = generator.generateKeyPair().public.encoded
+    fun keyId(spki: ByteArray) = MessageDigest.getInstance("SHA-256").digest(spki.copyOfRange(spki.size - 65, spki.size)).copyOf(20)
+    fun octets(value: ByteArray?): ByteArray = value!!.copyOfRange(value.size - 20, value.size)
+
+    // Each inventory breaks exactly one rule: order, uniqueness, lowercase zone name, wildcard, zone, wallet authority.
+    val refusals = listOf(
+        authorities.reversed(), authorities + authorities.last(), listOf("A" + authorities[0].drop(1)) + authorities.drop(1),
+        listOf("*.bg-open-wallet.test") + authorities, (authorities + "attest.example.test").sorted(),
+        authorities - "wallet.bg-open-wallet.test", emptyList(),
+    )
+    val custody = TransportRootCustody(runStart, teardown)
+    refusals.forEach { list -> expectFailure("undeclared SAN inventory $list") { custody.certifyExactEdge(edgeKey, list) } }
+    val p384 = java.security.KeyPairGenerator.getInstance("EC").apply {
+        initialize(java.security.spec.ECGenParameterSpec("secp384r1"))
+    }.generateKeyPair().public.encoded
+    expectFailure("non-P-256 edge key") { custody.certifyExactEdge(p384, authorities) }
+    expectFailure("off-curve edge point") {
+        custody.certifyExactEdge(edgeKey.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }, authorities)
+    }
+    checkThat(!custody.sealed(), "refused inputs do not consume the single issuance")
+
+    val leafDer = custody.certifyExactEdge(edgeKey, authorities)
+    val factory = CertificateFactory.getInstance("X.509")
+    val root = factory.generateCertificate(custody.root.certificateDer().inputStream()) as X509Certificate
+    val leaf = factory.generateCertificate(leafDer.inputStream()) as X509Certificate
+    leaf.verify(root.publicKey)
+    checkThat(leaf.publicKey.encoded.contentEquals(edgeKey), "leaf certifies the exact external SPKI")
+    checkThat(leaf.basicConstraints == -1 && leaf.keyUsage.toList() == listOf(true) + List(8) { false }, "leaf CA false, digitalSignature only")
+    checkThat(leaf.extendedKeyUsage == listOf("1.3.6.1.5.5.7.3.1"), "leaf serverAuth only")
+    checkThat(leaf.subjectAlternativeNames.map { it[0] to it[1] } == authorities.map { 2 to it }, "leaf SAN is exactly the ordered authority list")
+    checkThat(leaf.subjectX500Principal.name == "CN=BGOW_SYNTHETIC_RUN_EDGE_NON_AUTHORITATIVE_NAME_ONLY", "leaf non-authoritative CN")
+    checkThat(octets(leaf.getExtensionValue("2.5.29.14")).contentEquals(keyId(edgeKey)), "leaf subject key identifier")
+    checkThat(octets(leaf.getExtensionValue("2.5.29.35")).contentEquals(keyId(root.publicKey.encoded)), "leaf authority key identifier")
+    checkThat(octets(root.getExtensionValue("2.5.29.14")).contentEquals(keyId(root.publicKey.encoded)), "root subject key identifier")
+    checkThat(leaf.notBefore == root.notBefore && leaf.notAfter == root.notAfter && root.notBefore.toInstant() == runStart &&
+        root.notAfter.toInstant() == teardown.plus(Duration.ofDays(31)), "leaf and root validity run start to teardown+31d")
+    checkThat(custody.sealed(), "root sealed after the PKCS#11 edge certification")
+    expectFailure("second certification") { custody.certifyExactEdge(edgeKey, authorities) }
+    expectFailure("JCA edge after PKCS#11 edge") { custody.issueExactEdge() }
 }
 
 private fun testCatalogueAndTypedBroker() {
@@ -2205,7 +2337,9 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "provider-lock-materialization-placeholder" to ::testProviderLockMaterializationRejectsPlaceholders,
     "provider-lock-admission-placeholder" to ::testProviderLockAdmissionRejectsPlaceholders,
     "provider-lock-fixture-placeholder" to ::testProviderSchemaFixtureRejectsPlaceholders,
-    "provider-lock-missing" to ::testProviderLockMissingFailsClosed,
+    "provider-lock-committed" to ::testCommittedOwnerLocksAreAdmitted,
+    "provider-lock-admission-zero-coredns" to ::testProviderLockAdmissionRefusesZeroCoreDnsDigest,
+    "provider-lock-materialization-zero-coredns" to ::testProviderLockMaterializationRefusesZeroCoreDnsDigest,
     "catalogue-broker" to ::testCatalogueAndTypedBroker,
     "envelope-decrypt-overlap-policy" to ::testEnvelopeDecryptOverlapPolicy,
     "record-lifetime-binding" to ::testRecordLifetimeBinding,
@@ -2224,6 +2358,7 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "workload-boundary-defensive-copies" to ::testWorkloadBoundaryDefensiveCopies,
     "transport-root" to ::testTransportRootAndDigests,
     "transport-root-concurrency-100" to ::testTransportRootConcurrencyOneHundredRuns,
+    "transport-root-pkcs11-edge" to ::testTransportRootCertifiesExternalEdgeSpki,
     "bootstrap-concurrency-100" to ::testBootstrapConcurrencyOneHundredRuns,
 )
 

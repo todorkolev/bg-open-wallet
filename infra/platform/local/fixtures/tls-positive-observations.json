@@ -230,6 +230,12 @@
       ],
       "negotiated_alpn": "h2"
     },
+    "30": {
+      "artifact_source": "OFFICIAL_PINNED",
+      "coredns_digest_match": true,
+      "coredns_digest_present": true,
+      "transport_lock_present": true
+    },
     "31": {
       "answers_after": [
         "assisted.age-check.rp.bg-open-wallet.test",

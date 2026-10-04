@@ -350,14 +350,16 @@ class ReleaseCandidateTests(unittest.TestCase):
         # verifier deliberately receives no Git metadata, so emitting a
         # source_commit here would either be a guess or a self-reference.
         self.assertNotIn("source_commit", assessment)
-        self.assertEqual(len(assessment["unresolved_qualification"]), 29)
+        unresolved = {row["oracle"] for row in assessment["unresolved_qualification"]}
+        self.assertEqual(len(assessment["unresolved_qualification"]), 27)
+        self.assertEqual(set(ORACLES) - unresolved, {"OWNER_LOCK_1", "OWNER_LOCK_3"})
         checks = {row["check"]: row for row in assessment["executed_repository_checks"]}
         self.assertEqual(checks["artifact_set_contract"]["artifact_rows"], 21)
         self.assertEqual(checks["artifact_set_contract"]["artifact_families"], 20)
         self.assertEqual(checks["generated_binding_graph"]["edges"], 27)
         self.assertEqual(checks["six_field_successor_and_rollback_identity_contract"]["identity_fields"], 6)
         self.assertEqual(checks["three_mobsf_authoritative_tool_row_and_pass_contracts"]["comparison_count"], 3)
-        self.assertEqual(len(FINALIZATION.unresolved_rows(root=ROOT)), 29)
+        self.assertEqual(len(FINALIZATION.unresolved_rows(root=ROOT)), 27)
 
     def test_candidate_cut_record_is_absent_from_tree(self) -> None:
         MODULES["cut_record"].assert_absent_from_tree(ROOT)
@@ -479,7 +481,7 @@ class ReleaseCandidateTests(unittest.TestCase):
         self.assertEqual(parsed["claim_scope"], release_candidate.PROJECT_EVIDENCE_LABEL)
         self.assertIs(parsed["release_candidate_pass"], False)
         self.assertNotIn(parsed["verdict"], {"PASS", "CERTIFIED", "PRODUCTION_READY"})
-        self.assertEqual(parsed["refused_substitution_count"], 29)
+        self.assertEqual(parsed["refused_substitution_count"], 27)
 
     def test_three_mobsf_rows_require_both_authorities_and_literal_pass(self) -> None:
         toolchains = json.loads((ROOT / "scripts/build/toolchains.lock.json").read_bytes())

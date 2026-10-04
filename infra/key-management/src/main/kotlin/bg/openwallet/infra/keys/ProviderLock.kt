@@ -82,6 +82,7 @@ class ProviderLockMaterializer(
             "transport_root_der_sha256",
             "transport_root_spki_sha256",
             "edge_image_manifest_sha256",
+            "coredns_image_manifest_sha256",
             "openssl_provider_module_sha256",
         ).forEach { name ->
             require(Digests.isResolvedSha256(lock.string(name))) { "unresolved transport digest" }
@@ -149,6 +150,7 @@ class ProviderLockAdmission(
                 "transport_root_der_sha256",
                 "transport_root_spki_sha256",
                 "edge_image_manifest_sha256",
+                "coredns_image_manifest_sha256",
                 "openssl_provider_module_sha256",
             )
         ) return false

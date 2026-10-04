@@ -4,8 +4,15 @@ This module implements the typed `CTR-036` synthetic key boundary.  Its public
 API accepts opaque logical key IDs and typed operations; it has no private-key,
 PIN, PKCS#11 handle, backup, provider-selection, or fallback return path.
 
-The checked-in tree intentionally contains neither an accepted provider lock
-nor the BGOW-001.05 transport lock.  `ProviderLockAdmission` reads both locks,
+The checked-in tree contains the accepted key-provider lock
+`locks/synthetic-key-provider-v1.lock.json` with its receipts, produced by
+`owner_lock_producer.py` from the accepted transport lock it binds, in the owner
+order documented in `infra/platform/local/locks/README.md`.  Its four pins are
+the CURRENT producer set's OpenBao image (`OPENBAO_IMAGE`, entrypoint `bao`) and
+SoftHSM2 token-tool image (`SOFTHSM2_IMAGE`, entrypoint `softhsm2-util`, the
+seal-init image that initializes every SoftHSM2 token), and the SoftHSM2 module
+and OpenBao PKCS#11 plugin by their Dockerfile checksum pins; the receipts bind
+each image's by-digest base pull.  `ProviderLockAdmission` reads both locks,
 validates their indexed G1 schemas and canonical bytes, binds the immutable
 baseline and transport-root digests, and independently refuses every unresolved
 provider or transport digest at the decisive active-admission boundary.
@@ -35,8 +42,17 @@ operation from an exact 32-byte transcript hash; it constructs the RFC 8446
 context input itself and never returns the private key.  This is
 non-export-through-contract JCA custody, not provider-enforced
 non-extractability.  The root surface exposes only DER and its DER/SPKI SHA-256
-digests.  A later integrated-runtime owner can bind those values together with
-the edge image and OpenSSL provider module.  Generic catalogue provisioning
+digests.  `certifyExactEdge` is the run path: through the same single issuance
+and seal it certifies an edge key generated non-extractable in the isolated
+`transport-tls-edge` PKCS#11 token, given only that key's exact P-256 SPKI, for
+the selected profile's exact ascending authority list (CA false,
+digitalSignature, serverAuth, CN `BGOW_SYNTHETIC_RUN_EDGE_NON_AUTHORITATIVE_NAME_ONLY`,
+authority and subject key identifiers; the root carries its own).  It refuses a
+non-P-256 or off-curve key and an unsorted, duplicate, non-lowercase, wildcard
+or out-of-zone list without consuming the issuance.  `OwnerLockProducer`'s
+`issue` step runs it once per run and exits, so the root private key ends with
+that process; the transport lock binds the root with the edge image and OpenSSL
+provider module.  Generic catalogue provisioning
 skips both dedicated transport identities, so it cannot create an unrelated
 second root or edge key under either logical key ID.
 
@@ -72,8 +88,8 @@ keys; wrong identity, wrong purpose and cross-token requests are refused; every 
 other profile is refused by the selected broker. Those drives and the model-level refusals in `OpsKeysTest`
 (`selected-full-*`, `selected-profile-start`) are the only place the five FULL catalogue oracle names are
 exercised; they are not registry rows (the registry stays the 33 canonical rows, 26 live plus seven producer-pending
-provider results) and never a live provider PASS. The catalogue-digest binding in the provider lock remains
-BGOW-001.85's.
+provider results) and never a live provider PASS. The provider lock has no catalogue field (its schema is closed): the
+catalogue digests are bound through the CURRENT producer set its receipts name (the registry manifest's `config_files`).
 
 Teardown declaration for BGOW-001.148 and BGOW-001.128: per run, every non-seal domain has one token volume
 `bgow-<run>-<domain>`, one broker container `<run>-broker-<domain>` and one PIN directory under the tmpfs run root;

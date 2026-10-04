@@ -5,8 +5,10 @@ derivable candidate-freeze, byte-closure, binding-graph, artifact identity,
 MobSF byte-comparison, capability, route and signing-overlay checks, then emits
 one RFC 8785 JCS project-evidence assessment to stdout.
 
-The current sealed workspace has all 29 exact unresolved-qualification rows
-owned by BGOW-001.44. The only honest verdict is therefore
+The current sealed workspace has 27 of the 29 exact unresolved-qualification
+rows owned by BGOW-001.44 unresolved: the accepted BGOW-001.85 key-provider and
+transport owner locks lift `OWNER_LOCK_1` and `OWNER_LOCK_3` by the same full
+owner-lock validator. The only honest verdict is therefore
 `REJECTED_UNRESOLVED_QUALIFICATION`. Every row has its own missing producer,
 input path, reason, blocked operation set, named lift regression and named
 refusal regression. Supplying a fixture, placeholder, project predicate or
@@ -31,8 +33,9 @@ lift consequently leaves 26 blocks: its own row plus those two real
 prerequisites lift, while the other 26 remain. All other non-shared artifact
 inputs lift alone and leave 28.
 
-No candidate-cut record, manifest, accepted owner lock, signed result, native
-output or release artefact is committed. The cut record is external and can be
+No candidate-cut record, manifest, run-context or other release owner lock,
+signed result, native output or release artefact is committed; the two
+committed BGOW-001.85 owner locks are run inputs, not release outputs. The cut record is external and can be
 created only after candidate commit C exists; excluding it from tree C removes
 the self-reference hazard by construction. The module writes no repository
 path and opens no socket.

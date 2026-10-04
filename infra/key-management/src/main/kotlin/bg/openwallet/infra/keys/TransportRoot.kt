@@ -1,16 +1,26 @@
 package bg.openwallet.infra.keys
 
 import java.io.ByteArrayOutputStream
+import java.math.BigInteger
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECFieldFp
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.X509EncodedKeySpec
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.HexFormat
 import java.util.concurrent.atomic.AtomicReference
 
 class TransportRootProjection internal constructor(
@@ -55,6 +65,21 @@ class EdgeCertificateCustody internal constructor(
 
 internal fun interface RootIssuanceRendezvous { fun afterStateRead() }
 internal fun interface RootSignatureObserver { fun beforeSignature() }
+
+/** DER prefix of an uncompressed P-256 SubjectPublicKeyInfo; the 65-byte point follows. */
+private val P256_SPKI_PREFIX = HexFormat.of().parseHex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
+private val AUTHORITY = Regex("^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+bg-open-wallet\\.test$")
+private const val EDGE_SUBJECT_CN = "BGOW_SYNTHETIC_RUN_EDGE_NON_AUTHORITATIVE_NAME_ONLY"
+
+private fun onP256(spki: ByteArray): Boolean = runCatching {
+    val point = (KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(spki)) as ECPublicKey).w
+    val curve = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }
+        .getParameterSpec(ECParameterSpec::class.java).curve
+    val p = (curve.field as ECFieldFp).p
+    val (x, y) = point.affineX to point.affineY
+    x.signum() >= 0 && x < p && y.signum() >= 0 && y < p &&
+        y.modPow(BigInteger.TWO, p) == x.pow(3).add(curve.a.multiply(x)).add(curve.b).mod(p)
+}.getOrDefault(false)
 
 private sealed interface RootState {
     data class IssuanceOpen(val pair: KeyPair, val root: X509Certificate) : RootState
@@ -103,23 +128,44 @@ class TransportRootCustody private constructor(
 
     fun issueExactEdge(authority: String = "wallet.bg-open-wallet.test"): EdgeCertificateCustody {
         require(authority == "wallet.bg-open-wallet.test") { "undeclared edge authority" }
+        val edge = p256()
+        val edgeDer = issueOnce(edge.public.encoded, listOf(authority), authority)
+        return EdgeCertificateCustody(edgeDer, edge.public.encoded, edge, random)
+    }
+
+    /**
+     * Certifies the one edge key generated non-extractable in the isolated `transport-tls-edge` PKCS#11 token,
+     * given only its exact P-256 SPKI, for the selected profile's exact ascending unique authority list, and then
+     * seals root issuance. Returns only the public leaf DER; the root private key never leaves this object.
+     */
+    fun certifyExactEdge(edgeSpki: ByteArray, authorities: List<String>): ByteArray {
+        require(edgeSpki.size == P256_SPKI_PREFIX.size + 65 &&
+            edgeSpki.copyOfRange(0, P256_SPKI_PREFIX.size).contentEquals(P256_SPKI_PREFIX) && onP256(edgeSpki)) {
+            "edge key is not an uncompressed P-256 SPKI"
+        }
+        require(authorities.isNotEmpty() && authorities == authorities.distinct().sorted() &&
+            "wallet.bg-open-wallet.test" in authorities && authorities.all(AUTHORITY::matches)) { "undeclared edge SAN inventory" }
+        return issueOnce(edgeSpki.clone(), authorities, EDGE_SUBJECT_CN)
+    }
+
+    private fun issueOnce(subjectPublic: ByteArray, authorities: List<String>, commonName: String): ByteArray {
         val open = state.get() as? RootState.IssuanceOpen ?: throw IllegalStateException("transport root is sealed")
         issuanceRendezvous.afterStateRead()
         if (!state.compareAndSet(open, RootState.Sealed)) throw IllegalStateException("concurrent edge issuance refused")
-        val edge = p256()
         val edgeDer = X509Builder.edge(
             issuer = open.pair,
-            subjectPublic = edge.public.encoded,
+            subjectPublic = subjectPublic,
             notBefore = notBefore,
             notAfter = notAfter,
             serial = serial(),
-            authority = authority,
+            authorities = authorities,
+            commonName = commonName,
             rootSignatureObserver = rootSignatureObserver,
         )
         val certificate = CertificateFactory.getInstance("X.509")
             .generateCertificate(edgeDer.inputStream()) as X509Certificate
         certificate.verify(open.pair.public)
-        return EdgeCertificateCustody(edgeDer, edge.public.encoded, edge, random)
+        return edgeDer
     }
 
     fun sealed(): Boolean = state.get() === RootState.Sealed
@@ -148,6 +194,7 @@ private object X509Builder {
         val extensions = Der.sequence(
             extension("2.5.29.19", true, Der.sequence(Der.bool(true), Der.integer(byteArrayOf(0)))),
             extension("2.5.29.15", true, Der.bitString(byteArrayOf(0x06), 1)),
+            extension("2.5.29.14", false, Der.octet(keyIdentifier(pair.public.encoded))),
         )
         val tbs = tbs(serial, name, name, notBefore, notAfter, pair.public.encoded, extensions)
         return certificate(tbs, pair)
@@ -159,19 +206,22 @@ private object X509Builder {
         notBefore: Instant,
         notAfter: Instant,
         serial: ByteArray,
-        authority: String,
+        authorities: List<String>,
+        commonName: String,
         rootSignatureObserver: RootSignatureObserver,
     ): ByteArray {
         val extensions = Der.sequence(
             extension("2.5.29.19", true, Der.sequence()),
             extension("2.5.29.15", true, Der.bitString(byteArrayOf(0x80.toByte()), 7)),
             extension("2.5.29.37", false, Der.sequence(Der.oid("1.3.6.1.5.5.7.3.1"))),
-            extension("2.5.29.17", false, Der.sequence(Der.tag(0x82, authority.toByteArray(Charsets.US_ASCII)))),
+            extension("2.5.29.17", false, Der.sequence(*authorities.map { Der.tag(0x82, it.toByteArray(Charsets.US_ASCII)) }.toTypedArray())),
+            extension("2.5.29.14", false, Der.octet(keyIdentifier(subjectPublic))),
+            extension("2.5.29.35", false, Der.sequence(Der.tag(0x80, keyIdentifier(issuer.public.encoded)))),
         )
         val tbs = tbs(
             serial,
             name("BGOW Synthetic Transport Root"),
-            name(authority),
+            name(commonName),
             notBefore,
             notAfter,
             subjectPublic,
@@ -206,6 +256,10 @@ private object X509Builder {
         signature.update(tbs)
         return Der.sequence(tbs, signatureAlgorithm, Der.bitString(signature.sign(), 0))
     }
+
+    /** RFC 7093 method 1: the leftmost 160 bits of SHA-256 over the subjectPublicKey bits (the 65-byte P-256 point). */
+    private fun keyIdentifier(spki: ByteArray): ByteArray =
+        MessageDigest.getInstance("SHA-256").digest(spki.copyOfRange(spki.size - 65, spki.size)).copyOf(20)
 
     private fun name(commonName: String): ByteArray = Der.sequence(
         Der.set(Der.sequence(Der.oid("2.5.4.3"), Der.utf8(commonName))),

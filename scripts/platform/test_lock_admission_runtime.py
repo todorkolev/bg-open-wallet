@@ -3,6 +3,8 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 from pathlib import Path
+import shutil
+import tempfile
 import unittest
 
 import yaml
@@ -20,12 +22,62 @@ from scripts.platform.common import ROOT, PolicyError, canonical, load_profile, 
 from scripts.platform.runtime import validate_compose, validate_compose_document
 from scripts.platform.transport_lock import (
     LOCK_PATH,
+    PROVIDER_LOCK_PATH,
+    PROVIDER_RECEIPTS_PATH,
+    ROOT_SIDECAR_PATH,
+    TRANSPORT_RECEIPTS_PATH,
+    validate_accepted_owner_locks,
     validate_transport_lock,
     validate_transport_lock_path,
 )
 
 
 FIXTURES = ROOT / "infra/platform/local/fixtures"
+OWNER_LOCK_INPUTS = (
+    LOCK_PATH, ROOT_SIDECAR_PATH, TRANSPORT_RECEIPTS_PATH, PROVIDER_LOCK_PATH, PROVIDER_RECEIPTS_PATH,
+    Path("baseline/versions.lock"),
+    Path("packages/contracts/generated/implementation-locks/synthetic-run-transport-v1.schema.json"),
+    Path("packages/contracts/generated/implementation-locks/synthetic-key-provider-v1.schema.json"),
+    Path("infra/key-management/Dockerfile"), Path("infra/key-management/Dockerfile.openbao"),
+    Path("infra/key-management/Dockerfile.seal-init"), Path("infra/key-management/Dockerfile.edge"),
+)
+
+
+def owner_lock_copy(directory: str) -> Path:
+    root = Path(directory)
+    for relative in OWNER_LOCK_INPUTS:
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / relative, root / relative)
+    return root
+
+
+def rewrite(root: Path, lock: Path, receipts: Path, change) -> None:
+    """Rewrite one committed lock canonically and rebind its receipts, as a consistent forger would."""
+    value = canonical.load_canonical((root / lock).read_bytes())
+    change(value)
+    raw = canonical.canonicalize(value)
+    (root / lock).write_bytes(raw)
+    bound = canonical.load_canonical((root / receipts).read_bytes())
+    bound["lock_sha256"] = canonical.sha256_hex(raw)
+    (root / receipts).write_bytes(canonical.canonicalize(bound))
+
+
+def edit_receipts(root: Path, receipts: Path, change) -> None:
+    value = canonical.load_canonical((root / receipts).read_bytes())
+    change(value)
+    (root / receipts).write_bytes(canonical.canonicalize(value))
+
+
+def set_pin(pin_id: str, sha256: str):
+    def change(value: dict) -> None:
+        for row in value["runtime_pins"]:
+            if row["pin_id"] == pin_id:
+                row["sha256"] = sha256
+    return change
+
+
+def other(digest: str) -> str:
+    return ("a" if digest[0] != "a" else "b") + digest[1:]
 
 
 def parsed(name: str):
@@ -61,10 +113,70 @@ class LockAdmissionRuntimeTest(unittest.TestCase):
     def setUp(self) -> None:
         self.config = parsed("runtime-config.json")
 
-    def test_no_accepted_transport_lock_instance_is_written(self) -> None:
-        self.assertFalse((ROOT / LOCK_PATH).exists())
-        with self.assertRaisesRegex(PolicyError, r"^LOCK-MISSING:"):
+    def test_accepted_owner_locks_are_committed_and_valid(self) -> None:
+        locks = validate_accepted_owner_locks()
+        self.assertEqual(locks["transport"]["status"], "ACCEPTED_TRANSPORT_INPUT")
+        self.assertEqual(locks["provider"]["status"], "ACCEPTED_KEY_PROVIDER_INPUT")
+        self.assertEqual(
+            locks["provider"]["transport_lock_sha256"], sha256_file(ROOT / LOCK_PATH)
+        )
+        # The exact-bytes validator still refuses the committed lock without its exact inputs.
+        with self.assertRaisesRegex(PolicyError, r"^LOCK-BINDING:"):
             validate_transport_lock_path()
+
+    def test_tampered_or_foreign_owner_lock_input_is_refused_by_name(self) -> None:
+        transport, provider = (
+            canonical.load_canonical((ROOT / path).read_bytes()) for path in (LOCK_PATH, PROVIDER_LOCK_PATH)
+        )
+        pins = {row["pin_id"]: row["sha256"] for row in provider["runtime_pins"]}
+        tlock = (LOCK_PATH, TRANSPORT_RECEIPTS_PATH)
+        plock = (PROVIDER_LOCK_PATH, PROVIDER_RECEIPTS_PATH)
+        cases = [
+            ("tampered lock bytes", lambda root: (root / LOCK_PATH).write_bytes((root / LOCK_PATH).read_bytes() + b" "), "LOCK-JCS"),
+            ("foreign transport root", lambda root: (root / ROOT_SIDECAR_PATH).write_bytes(
+                (der := (root / ROOT_SIDECAR_PATH).read_bytes())[:-1] + bytes([der[-1] ^ 1])), "LOCK-BINDING"),
+            ("missing transport receipts", lambda root: (root / TRANSPORT_RECEIPTS_PATH).unlink(), "LOCK-RECEIPT"),
+            ("missing CoreDNS pull receipt", lambda root: edit_receipts(
+                root, TRANSPORT_RECEIPTS_PATH, lambda value: value["images"]["coredns"].pop("pull")), "LOCK-RECEIPT"),
+            ("missing nginx base pull receipt", lambda root: edit_receipts(
+                root, TRANSPORT_RECEIPTS_PATH, lambda value: value["images"]["edge"].pop("base_pull")), "LOCK-RECEIPT"),
+            ("missing OpenBao base pull receipt", lambda root: edit_receipts(
+                root, PROVIDER_RECEIPTS_PATH, lambda value: value["pins"]["OPENBAO_IMAGE"].pop("base_pull")), "LOCK-RECEIPT"),
+            ("CoreDNS digest differs from the pinned image", lambda root: rewrite(root, *tlock, lambda value: value.update(
+                coredns_image_manifest_sha256=other(transport["coredns_image_manifest_sha256"]))), "LOCK-PIN"),
+            ("nginx edge digest differs from the pinned image", lambda root: rewrite(root, *tlock, lambda value: value.update(
+                edge_image_manifest_sha256=other(transport["edge_image_manifest_sha256"]))), "LOCK-PIN"),
+            ("PKCS#11 edge provider module differs", lambda root: rewrite(root, *tlock, lambda value: value.update(
+                openssl_provider_module_sha256=other(transport["openssl_provider_module_sha256"]))), "LOCK-PIN"),
+            ("OpenBao digest differs from the pinned image", lambda root: rewrite(
+                root, *plock, set_pin("OPENBAO_IMAGE", other(pins["OPENBAO_IMAGE"]))), "LOCK-PIN"),
+            ("provider image digest differs from the pinned image", lambda root: rewrite(
+                root, *plock, set_pin("SOFTHSM2_IMAGE", other(pins["SOFTHSM2_IMAGE"]))), "LOCK-PIN"),
+            ("provider module differs from its checksum pin", lambda root: rewrite(
+                root, *plock, set_pin("SOFTHSM2_PKCS11_MODULE", other(pins["SOFTHSM2_PKCS11_MODULE"]))), "LOCK-PIN"),
+            ("foreign producer set", lambda root: edit_receipts(root, PROVIDER_RECEIPTS_PATH, lambda value: value[
+                "producer_set"].update(candidate="bfadd839b1277f0829bbde2870766baa37d31f67")), "LOCK-PIN"),
+        ]
+        for label, mutate, rule in cases:
+            with self.subTest(label), tempfile.TemporaryDirectory() as directory:
+                root = owner_lock_copy(directory)
+                validate_accepted_owner_locks(root)
+                mutate(root)
+                with self.assertRaisesRegex(PolicyError, rf"^{rule}:"):
+                    validate_accepted_owner_locks(root)
+
+    def test_reversed_owner_order_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = owner_lock_copy(directory)
+            (root / LOCK_PATH).unlink()
+            with self.assertRaisesRegex(PolicyError, r"^LOCK-ORDER:"):
+                validate_accepted_owner_locks(root)
+        with tempfile.TemporaryDirectory() as directory:
+            root = owner_lock_copy(directory)
+            rewrite(root, PROVIDER_LOCK_PATH, PROVIDER_RECEIPTS_PATH, lambda value: value.update(
+                transport_lock_sha256=other(value["transport_lock_sha256"])))
+            with self.assertRaisesRegex(PolicyError, r"^LOCK-ORDER:"):
+                validate_accepted_owner_locks(root)
 
     def test_closed_twelve_field_lock_can_be_validated_in_memory_only(self) -> None:
         raw, bindings = valid_lock()
@@ -128,10 +240,11 @@ class LockAdmissionRuntimeTest(unittest.TestCase):
         with self.assertRaisesRegex(PolicyError, r"^LOCK-BINDING:"):
             validate_transport_lock(raw, **bindings)
 
-    def test_two_canonical_obstacles_are_recorded_verbatim(self) -> None:
+    def test_owner_order_and_resolved_obstacle_are_recorded(self) -> None:
         text = (ROOT / "infra/platform/local/locks/README.md").read_text(encoding="utf-8")
-        self.assertIn("The accepted-lock lifecycle is cyclic with no eventual writer.", text)
-        self.assertIn("No task in the current graph can write a canonically accepted instance", text)
+        self.assertIn("The documented owner order resolves the admission-order cycle between the two\nlocks.", text)
+        self.assertNotIn("cyclic with no eventual writer", text)
+        self.assertNotIn("No task in the current graph can write a canonically accepted instance", text)
         self.assertIn("The closed G1 schema carries no CoreDNS artifact field", text)
         self.assertIn("BGOW-001.01 which owns it is Done.", text)
         self.assertIn(

@@ -8,21 +8,22 @@ success evidence, or an active-admission substitute.
 from __future__ import annotations
 
 from copy import deepcopy
+from pathlib import Path
 from typing import Any, Callable
 
-from .common import PolicyError, load_profile, nested, set_nested
+from .common import ROOT, PolicyError, load_profile, nested, set_nested
 from .obligations import TLS_CONDITIONS, TLS_ROWS, row_conditions
 from .tls_condition_specs import TLSObservation
+from .transport_lock import PINNED_IMAGES, validate_accepted_owner_locks
 
 
 UNRESOLVED_ROWS = frozenset({"44", "45"})
 RECORDED_ROWS = frozenset({"68"})
-BLOCKED_ROWS = frozenset({"30"})
 PARTLY_UNRESOLVED_ROWS = frozenset({"3", "56"})
 IMPLEMENTED_ROWS = tuple(
     row
     for row in TLS_ROWS
-    if row not in UNRESOLVED_ROWS | RECORDED_ROWS | BLOCKED_ROWS
+    if row not in UNRESOLVED_ROWS | RECORDED_ROWS
 )
 
 TLS_REMOVED_SUMMARIES: dict[str, frozenset[str]] = {
@@ -426,7 +427,7 @@ def validate_rule(row: str, observation: dict[str, Any], *, profile: dict[str, A
         raise PolicyError(f"TLS-{row}-UNRESOLVED", "canon does not decide this rule")
     if row in RECORDED_ROWS:
         raise PolicyError(f"TLS-{row}-RECORDED", "owned by BGOW-001.36 and not graded here")
-    if row not in IMPLEMENTED_ROWS and row not in BLOCKED_ROWS:
+    if row not in IMPLEMENTED_ROWS:
         raise PolicyError("TLS-MATRIX", f"row {row} is outside the pinned matrix")
     try:
         expected = _expectations(profile if profile is not None else load_profile())[row]
@@ -443,11 +444,18 @@ def validate_rule(row: str, observation: dict[str, Any], *, profile: dict[str, A
             f"TLS-{row}", "the row-specific positive contract was not satisfied"
         )
     validate_condition_context(row, TLSObservation(observation, expected))
-    if row in BLOCKED_ROWS:
-        raise PolicyError(
-            f"TLS-{row}-BLOCKED",
-            "no accepted synthetic-run-transport-v1 lock instance exists to pin the CoreDNS artifact digest",
-        )
+
+
+def observe_coredns_artifact(root: Path = ROOT) -> dict[str, Any]:
+    """Row 30 read from the accepted transport lock and its official by-digest CoreDNS pull receipt."""
+
+    try:
+        digest = validate_accepted_owner_locks(root)["transport"]["coredns_image_manifest_sha256"]
+    except PolicyError:
+        return {"artifact_source": "UNPINNED", "transport_lock_present": False,
+                "coredns_digest_present": False, "coredns_digest_match": False}
+    return {"artifact_source": "OFFICIAL_PINNED", "transport_lock_present": True, "coredns_digest_present": True,
+            "coredns_digest_match": PINNED_IMAGES["coredns"].endswith("@sha256:" + digest)}
 
 
 def validate_condition_context(row: str, context: TLSObservation) -> None:

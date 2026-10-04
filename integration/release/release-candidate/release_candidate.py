@@ -2,9 +2,11 @@
 
 This module performs only repository-derived work.  It never creates a cut
 record, accepted owner lock, signed object, native output, or release manifest.
-Those values require external producers.  Their absence is represented as 29
-distinct admission blocks, so an unresolved input cannot be replaced by a
-fixture, predicate, placeholder, or recorded answer.
+Those values require external producers.  Each absent one is a distinct
+admission block of the 29-row ledger, so an unresolved input cannot be replaced
+by a fixture, predicate, placeholder, or recorded answer.  The accepted
+BGOW-001.85 key-provider and transport owner locks lift OWNER_LOCK_1 and
+OWNER_LOCK_3, so 27 blocks remain.
 """
 
 from __future__ import annotations
@@ -658,8 +660,8 @@ def materialize_assessment(root: Path | None = None) -> dict[str, Any]:
     modules = _load_release_modules(selected_root)
     executed = _execute_repository_checks(selected_root, modules)
     blocks = unresolved_blocks(selected_root, modules)
-    if len(blocks) != 29:
-        raise RuntimeError(f"EXPECTED_29_UNRESOLVED_ORACLES_GOT_{len(blocks)}")
+    if len(blocks) != 27:
+        raise RuntimeError(f"EXPECTED_27_UNRESOLVED_ORACLES_GOT_{len(blocks)}")
     return {
         "schema_version": 1,
         "profile_id": PROFILE_ID,

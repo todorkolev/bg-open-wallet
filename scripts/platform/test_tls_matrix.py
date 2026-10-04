@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,7 +12,6 @@ from scripts.platform.common import ROOT, PolicyError, load_profile
 from scripts.platform.bootstrap import BOOTSTRAP_IGNORED_OBSERVATIONS
 from scripts.platform.obligations import CONDITION_REGISTRY, TLS_CONDITIONS, row_conditions
 from scripts.platform.tls_matrix import (
-    BLOCKED_ROWS,
     IMPLEMENTED_ROWS,
     PARTLY_UNRESOLVED_ROWS,
     RECORDED_ROWS,
@@ -19,6 +19,7 @@ from scripts.platform.tls_matrix import (
     TLS_POSITIVE_CONTRACTS,
     TLS_REMOVED_SUMMARIES,
     UNRESOLVED_ROWS,
+    observe_coredns_artifact,
     positive_condition_context,
     positive_contract_holds,
     positive_fixture,
@@ -70,10 +71,9 @@ class TLSMatrixTest(unittest.TestCase):
         base = {str(number) for number in range(1, 78)}
         suffixes = {"8A", "9A", "9B", "13A", "15A", "31A", "39A", "39B", "39C", "43A"}
         expected = base | suffixes
-        self.assertEqual(set(IMPLEMENTED_ROWS), expected - UNRESOLVED_ROWS - RECORDED_ROWS - BLOCKED_ROWS)
+        self.assertEqual(set(IMPLEMENTED_ROWS), expected - UNRESOLVED_ROWS - RECORDED_ROWS)
         self.assertEqual(UNRESOLVED_ROWS, {"44", "45"})
         self.assertEqual(RECORDED_ROWS, {"68"})
-        self.assertEqual(BLOCKED_ROWS, {"30"})
         self.assertEqual(PARTLY_UNRESOLVED_ROWS, {"3", "56"})
 
     def test_registry_owns_every_declared_tls_condition_in_order(self) -> None:
@@ -131,18 +131,22 @@ class TLSMatrixTest(unittest.TestCase):
                 with self.assertRaisesRegex(PolicyError, rf"^{rule}:"):
                     validate_rule(row, observation, profile=self.profile)
 
-    def test_unresolved_recorded_and_blocked_rows_are_not_inferred(self) -> None:
+    def test_unresolved_and_recorded_rows_are_not_inferred(self) -> None:
         for row in sorted(UNRESOLVED_ROWS):
             with self.subTest(row=row), self.assertRaisesRegex(PolicyError, rf"^TLS-{row}-UNRESOLVED:"):
                 validate_rule(row, {}, profile=self.profile)
         with self.assertRaisesRegex(PolicyError, r"^TLS-68-RECORDED:"):
             validate_rule("68", {}, profile=self.profile)
-        with self.assertRaisesRegex(PolicyError, r"^TLS-30-BLOCKED:"):
-            validate_rule(
-                "30",
-                positive_condition_context("30", self.profile).actual,
-                profile=self.profile,
-            )
+
+    def test_row_30_is_read_from_the_accepted_transport_lock(self) -> None:
+        observation = observe_coredns_artifact()
+        self.assertEqual(observation, positive_condition_context("30", self.profile).actual)
+        validate_rule("30", observation, profile=self.profile)
+        with tempfile.TemporaryDirectory() as directory:
+            absent = observe_coredns_artifact(Path(directory))
+        self.assertFalse(absent["transport_lock_present"])
+        with self.assertRaisesRegex(PolicyError, r"^TLS-30"):
+            validate_rule("30", absent, profile=self.profile)
 
     def test_unknown_fields_are_schema_refusals_and_missing_fields_are_row_refusals(self) -> None:
         for row in IMPLEMENTED_ROWS:
