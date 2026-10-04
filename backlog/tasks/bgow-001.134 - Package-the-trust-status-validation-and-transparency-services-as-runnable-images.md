@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:57'
-updated_date: '2026-10-04 15:25'
+updated_date: '2026-10-04 15:53'
 labels:
   - feature
   - implementation
@@ -98,4 +98,6 @@ After the existing remote-client migration and bounded service bring-up, exercis
 Resolve the six .151 PENDING_PRODUCER rows #05/#08/#18/#20/#28/#29 against the real .86-signed disposable run, using the complete broker temporal-input interface already shipped in the CURRENT accepted upstream producer set (the .151 broker image as re-emitted by BGOW-001.168 and again by BGOW-001.169, whose registry supersedes .168's). Record independent positive and causal broker-provider outcomes, not the same record as the service consumer outcomes. Verify exact binding to the CURRENT accepted upstream producer set (the BGOW-001.169 re-emitted registry digest, which supersedes the .168 one, and the .85 matrix/manifest, whose registry binding is the superseded .168 set and stays historical evidence); do not repair provider source under this task's service scope or substitute the earlier non-live contract checks. A provider defect blocks acceptance and invokes manager-led producer-chain repair/relock.
 
 Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
+
+Oracle-route rule (BGOW-001.169 AC 7): the BGOW-001.169 canonical certificate oracle guards exact verifier literals of MdocEngine.kt validateMdocCertificatePath, Primitives.kt x5c and certificate-time rules, WalletAttestationEngine.kt nested status-expiry rule and PadesEngine.kt validateSyntheticChain, never builder code. If an edit in this task legitimately changes one of those literals, the manager's plan commit for this task declares infra/key-management/src/test/kotlin/bg/openwallet/infra/keys/CanonCertificateOracle.kt among its modified_files for the literal re-pointing and an independent review covers that change; the oracle is test-only and not in the broker image, so no consumer rebuild of the broker image or registry occurs, and a drifted guard is never a permanent technical BLOCKED.
 <!-- SECTION:PLAN:END -->
