@@ -3,11 +3,11 @@ id: BGOW-001.86
 title: >-
   Run the bg-open-wallet.test DNS, TLS edge and client trust for browsers and
   emulators
-status: To Do
+status: In Progress
 assignee:
-  - '@bgow-86-implementation-opus55-a1'
+  - '@bgow-86-implementation-codex61-a2'
 created_date: '2026-09-08 15:04'
-updated_date: '2026-10-04 16:28'
+updated_date: '2026-10-04 21:45'
 labels:
   - implementation
 milestone: m-0
@@ -102,6 +102,18 @@ Per-run lock remint (BGOW-001.85 hand-off). The committed BGOW-001.85 root and b
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker identity: bgow-86-implementation-codex61-a2 (Codex continuation from retired Opus attempt 1; gpt-6.1-sol/xhigh under temporary owner routing until 2026-10-07T08:30Z; actual native initialization evidence recorded separately)
+Worker branch: codex/bgow-001-86-attempt-2
+Expected worker worktree: registered native carrier /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-12 in fa2385b377cb, created/switched by ROOT only after this checkpoint; HOST alias Git invalid and forbidden
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.86 --base A2 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.86/2/bgow-86-implementation-codex61-a2; cheap focused checks first: python3 -B -m unittest discover -s scripts/platform -p test_*.py (including mint/no-teardown, wrapper cleanup, PIN mount, SAN case/order and own new regressions); python3 -B -m unittest discover -s scripts/release -p test_finalization.py; python3 infra/key-management/owner_lock_producer.py verify --registry CURRENT_169_REGISTRY --coredns PINNED_COREDNS --classes CURRENT_169_MAIN_CLASSES --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.86/2/bgow-86-implementation-codex61-a2/controls/current-owner-lock-verify.json after five-file remint (exact argument locators/digests in Phase B); own AC3 six-lane automated smoke and AC8/9 live run after fresh forecast and ROOT stage admission; git diff --check A2..C2; freeze CRCP-PHASE-B.json then automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.86 --base A2 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.86/2/bgow-86-implementation-codex61-a2; automation/bin/swarm verify-candidate BGOW-001.86 --base A2 --candidate C2; one make verify after ROOT admission
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.86/preparation-a2-codex61-20261004/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: befb4d69f233da7f1cd22f0a0a44a336d86e843029028c563c9867b5ed6572cd
+Reviewed contract: P4 a0277d50ec826b9ada1b22a8df052087706f18c0, unchanged task/docs/baseline inputs at .169 DP 210e05c4d122d2db01d3021f0734e7d84e896f39; exact P4 semantic READY and forward N6-N11 retained. The accepted .169 registry supersedes .168; in-fence consumer retarget and current-run five-file remint are required before current verify. Only human AC4 is deferred; AC3 automated smoke remains mandatory. Preserved W 35a1b0d8bac5277d6735f32863509890a6585e63 is transplanted by the assigned author with cherry-pick --no-commit after exact A2 pre-work on the new isolated branch; it is not a candidate.
+
+Superseded attempt-1 evidence and dispatch record, retained verbatim:
+
 Attempt 1 retired for upstream-prerequisite replanning at A 1b915b32fb9e4be1de9624fb661302932d256ee6. No candidate was created; no gate, live run or review was run. Finding F-86-1 (independent triage /home/user/bgow-scratch/evidence/BGOW-001.86/bootstrap-triage-sonnet55-r1/VERDICT.md): the real nine-root bootstrap, the seventeen key-history certificate digests and the eleven-leaf initial projection need real certificates before generated_at, which the accepted .151/.168 broker cannot issue. BGOW-001.169 adds that pre-run CA-signing route and re-emits the producer registry; this task now depends on it, consumes it unchanged and never rebuilds the broker. Description, Plan, AC 1-6, AC 9, DoD and scope are unchanged; AC 7 gains only the authority/path mapping clause that serves the BGOW-001.170 route and AC 8 is amended only where it names the producer set (retargeted to the registry re-emitted by BGOW-001.169, which supersedes the BGOW-001.168 one) and where it adds the refusals and inputs tied to the BGOW-001.169 issuance (certificate digest, key-history window, SPKI distinctness, the six registry-fixture strings); the dependency list and these Notes are also amended. The retained NB-9 of the fenced attempt-1 notes (bind the exact .168 registry) is superseded for attempt 2 by the BGOW-001.169 registry. The author's staged progress is preserved unchanged on branch codex/bgow-001-86-attempt-1-wip at 35a1b0d8bac5277d6735f32863509890a6585e63 (tree ec9eb2c16540f847d3ef30958ec6678510a92a67) and is re-applied by attempt 2: staged result /home/user/bgow-scratch/evidence/BGOW-001.86/1/bgow-86-implementation-opus55-a1/STAGED-RESULT.md SHA-256 eb19eebd9e1950a9f46e00c68fd7db9d203c64808edae9406e168476a9107ea7; staged-progress.diff SHA-256 0c865536dcaf79d4c57e17a85a3eafa29d2711f6fbfbd3d9fd0f511a26f2052e; file SHA-256 owner_lock_producer.py dda80e40114144d626743e3b055948be76d302e91ccce5ab484c06f786e96b04, scripts/platform/edge.py f7ac8fb5f36406ffc7d85a03b800502ca365dc3828b357fa333b529af27b5da3, scripts/platform/test_owner_lock_producer.py fd3945b870848ed120c442a9d1bdc3e410fa6c466cfa01e4c420129ad602d3e2. AC 1-3, 5-7 and AC 9 #03, #26, #27 stay unblocked in that progress; the BGOW-001.85 Demo Pending state and receipts are untouched. Preserve all referenced receipts. The next activation derives its monotonic attempt from Git history; this is no completion or demo assertion.
 
 Superseded dispatch notes, retained verbatim:
