@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-11 06:36'
-updated_date: '2026-10-01 16:43'
+updated_date: '2026-10-04 15:26'
 labels:
   - feature
   - implementation
@@ -82,5 +82,5 @@ Consume the real early SPIRE/KeyManager/first-broker-SVID producer delivered by 
 
 Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
 
-Producer-set rule (review finding B1): BGOW-001.168 precedes this task and re-emits the .151 producer registry for the rebuilt broker image. If this task changes the bytes that build the key-broker image, it re-emits that registry under the BGOW-001.168 AC 7 rule before acceptance, naming the BGOW-001.168 digest it supersedes, so consumers bind one CURRENT accepted upstream producer set and no past pin is mixed.
+Producer-set rule (review finding B1): BGOW-001.169 precedes this task (through BGOW-001.86) and re-emits the producer registry for its rebuilt broker image, superseding the BGOW-001.168 registry, which superseded the .151 one. If this task changes the bytes that build the key-broker image, it re-emits that registry under the BGOW-001.168 AC 7 rule as carried by BGOW-001.169 AC 7 before acceptance, naming the BGOW-001.169 digest it supersedes, so consumers bind one CURRENT accepted upstream producer set and no past pin is mixed.
 <!-- SECTION:PLAN:END -->

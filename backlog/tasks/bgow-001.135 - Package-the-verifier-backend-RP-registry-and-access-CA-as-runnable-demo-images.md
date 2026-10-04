@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-09 00:58'
-updated_date: '2026-10-01 16:43'
+updated_date: '2026-10-04 15:26'
 labels:
   - feature
   - implementation
@@ -79,4 +79,6 @@ journey_ids: J-03; J-16
 Give the verifier backend, RP registry and access CA runnable entry points, containers and routed hosts, keep the frozen channel and state sets intact, and narrow the no-route oracles only to the routes that remain absent. Prove the running boundaries with a request, response, result and admission smoke drive.
 
 Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of the seven control-plane-bound compose files (infra/platform, infra/iam, infra/key-management, infra/observability, infra/evidence, services/transparency-service, services/witness-service compose.yaml), the same candidate also rebinds the matching SHA-256 literal in integration/control-plane/synthetic-control-plane/src/main/kotlin/bg/openwallet/integration/controlplane/Composition.kt and in integration/control-plane/synthetic-control-plane/control-plane-composition-v1.jcs.json, both declared in this task's modified files; if it changes none of those bytes, the worker records the blob equality of the seven files at A and C. Any change beyond the sole literal per pin file stops for scope review and is never a bypass.
+
+Bootstrap-root rule (BGOW-001.169): the access CA of a signed run never mints its own run root. Its root is the exact ROOT_RP_ACCESS_CA_CERTIFICATE issued before the signed horizon by the BGOW-001.169 pre-run signing operation and bound by the verified bootstrap (root_der_sha256); the adapter accepts that DER in place of its own root creation, after verifying the root binding profile, notBefore equal to the run start, notAfter equal to teardown + 31 days and an SPKI equal to the broker's rp-access-ca key, issues every later leaf and CRL under it through ordinary typed CA signing from the run start, and RpAccessValidator pins the bootstrap DER; a second root, a foreign root or a root whose digest differs from the bootstrap is refused. The online RP-SYN-EGOV-LOGIN leaf is the BGOW-001.169 pre-run verifier-request-signer certificate and is presented, not re-issued. This rule adds no new source scope beyond the adapters/rp-access-ca path already declared.
 <!-- SECTION:PLAN:END -->

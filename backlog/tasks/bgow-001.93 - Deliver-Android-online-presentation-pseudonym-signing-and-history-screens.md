@@ -4,7 +4,7 @@ title: 'Deliver Android online presentation, signing and history screens'
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-27 11:33'
+updated_date: '2026-10-04 15:26'
 labels:
   - feature
   - implementation
@@ -17,6 +17,7 @@ dependencies:
   - BGOW-001.38
   - BGOW-001.78
   - BGOW-001.159
+  - BGOW-001.170
 references:
   - docs/governance/decisions/DEC-030.md
   - docs/architecture/synthetic-full-v1.md
