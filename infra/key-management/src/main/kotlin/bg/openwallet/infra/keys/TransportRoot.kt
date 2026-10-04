@@ -1,9 +1,5 @@
 package bg.openwallet.infra.keys
 
-import java.io.ByteArrayOutputStream
-import java.math.BigInteger
-import java.security.AlgorithmParameters
-import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
@@ -11,16 +7,10 @@ import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
-import java.security.interfaces.ECPublicKey
-import java.security.spec.ECFieldFp
-import java.security.spec.ECGenParameterSpec
-import java.security.spec.ECParameterSpec
-import java.security.spec.X509EncodedKeySpec
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.util.HexFormat
 import java.util.concurrent.atomic.AtomicReference
 
 class TransportRootProjection internal constructor(
@@ -66,20 +56,8 @@ class EdgeCertificateCustody internal constructor(
 internal fun interface RootIssuanceRendezvous { fun afterStateRead() }
 internal fun interface RootSignatureObserver { fun beforeSignature() }
 
-/** DER prefix of an uncompressed P-256 SubjectPublicKeyInfo; the 65-byte point follows. */
-private val P256_SPKI_PREFIX = HexFormat.of().parseHex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
 private val AUTHORITY = Regex("^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+bg-open-wallet\\.test$")
 private const val EDGE_SUBJECT_CN = "BGOW_SYNTHETIC_RUN_EDGE_NON_AUTHORITATIVE_NAME_ONLY"
-
-private fun onP256(spki: ByteArray): Boolean = runCatching {
-    val point = (KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(spki)) as ECPublicKey).w
-    val curve = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }
-        .getParameterSpec(ECParameterSpec::class.java).curve
-    val p = (curve.field as ECFieldFp).p
-    val (x, y) = point.affineX to point.affineY
-    x.signum() >= 0 && x < p && y.signum() >= 0 && y < p &&
-        y.modPow(BigInteger.TWO, p) == x.pow(3).add(curve.a.multiply(x)).add(curve.b).mod(p)
-}.getOrDefault(false)
 
 private sealed interface RootState {
     data class IssuanceOpen(val pair: KeyPair, val root: X509Certificate) : RootState
@@ -139,8 +117,7 @@ class TransportRootCustody private constructor(
      * seals root issuance. Returns only the public leaf DER; the root private key never leaves this object.
      */
     fun certifyExactEdge(edgeSpki: ByteArray, authorities: List<String>): ByteArray {
-        require(edgeSpki.size == P256_SPKI_PREFIX.size + 65 &&
-            edgeSpki.copyOfRange(0, P256_SPKI_PREFIX.size).contentEquals(P256_SPKI_PREFIX) && onP256(edgeSpki)) {
+        require(isUncompressedP256Spki(edgeSpki)) {
             "edge key is not an uncompressed P-256 SPKI"
         }
         require(authorities.isNotEmpty() && authorities == authorities.distinct().sorted() &&
@@ -268,56 +245,4 @@ private object X509Builder {
     private fun extension(oid: String, critical: Boolean, value: ByteArray): ByteArray =
         if (critical) Der.sequence(Der.oid(oid), Der.bool(true), Der.octet(value))
         else Der.sequence(Der.oid(oid), Der.octet(value))
-}
-
-internal object Der {
-    fun sequence(vararg values: ByteArray): ByteArray = tag(0x30, join(values))
-    fun set(vararg values: ByteArray): ByteArray = tag(0x31, join(values))
-    fun integer(unsigned: ByteArray): ByteArray {
-        var start = 0
-        while (start < unsigned.lastIndex && unsigned[start] == 0.toByte()) start++
-        val body = unsigned.copyOfRange(start, unsigned.size)
-        return tag(0x02, if (body[0].toInt() and 0x80 != 0) byteArrayOf(0) + body else body)
-    }
-    fun bool(value: Boolean): ByteArray = tag(0x01, byteArrayOf(if (value) 0xff.toByte() else 0))
-    fun octet(value: ByteArray): ByteArray = tag(0x04, value)
-    fun bitString(value: ByteArray, unusedBits: Int): ByteArray = tag(0x03, byteArrayOf(unusedBits.toByte()) + value)
-    fun utf8(value: String): ByteArray = tag(0x0c, value.toByteArray(Charsets.UTF_8))
-    fun generalizedTime(value: String): ByteArray = tag(0x18, value.toByteArray(Charsets.US_ASCII))
-
-    fun oid(value: String): ByteArray {
-        val parts = value.split('.').map { it.toLong() }
-        require(parts.size >= 2 && parts[0] in 0..2 && parts[1] >= 0)
-        val output = ByteArrayOutputStream()
-        base128(output, parts[0] * 40 + parts[1])
-        parts.drop(2).forEach { base128(output, it) }
-        return tag(0x06, output.toByteArray())
-    }
-
-    fun tag(tag: Int, value: ByteArray): ByteArray = byteArrayOf(tag.toByte()) + length(value.size) + value
-
-    private fun base128(output: ByteArrayOutputStream, value: Long) {
-        require(value >= 0)
-        val bytes = mutableListOf((value and 0x7f).toInt())
-        var remaining = value ushr 7
-        while (remaining != 0L) {
-            bytes += ((remaining and 0x7f).toInt() or 0x80)
-            remaining = remaining ushr 7
-        }
-        bytes.asReversed().forEach(output::write)
-    }
-
-    private fun length(value: Int): ByteArray {
-        if (value < 128) return byteArrayOf(value.toByte())
-        val raw = byteArrayOf(
-            (value ushr 24).toByte(), (value ushr 16).toByte(), (value ushr 8).toByte(), value.toByte(),
-        ).dropWhile { it == 0.toByte() }.toByteArray()
-        return byteArrayOf((0x80 or raw.size).toByte()) + raw
-    }
-
-    private fun join(values: Array<out ByteArray>): ByteArray {
-        val output = ByteArrayOutputStream()
-        values.forEach(output::write)
-        return output.toByteArray()
-    }
 }

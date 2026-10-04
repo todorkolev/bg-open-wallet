@@ -1,7 +1,9 @@
 package bg.openwallet.infra.keys
 
+import java.math.BigInteger
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.SecureRandom
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Instant
@@ -15,7 +17,9 @@ private const val SCHEMAS = "packages/contracts/generated/implementation-locks"
  * `issue` creates the run's transport root, certifies the single PKCS#11 edge SPKI and exits, so the sealed root
  * private key ends with this process. `provider` materializes the key-provider lock only from the accepted canonical
  * transport-lock bytes already at their owner path, so a provider lock cannot precede the transport lock. `admit`
- * exits 0 only when [ProviderLockAdmission] accepts both locks for the given root.
+ * exits 0 only when [ProviderLockAdmission] accepts both locks for the given root. `certificates` writes the seventeen
+ * TBSCertificates of [RunCertificatePlan] for op 29 from the prospective horizon, the op 18 SPKIs (`<key-id>.spki`) and
+ * the six RP registry-fixture lines of verifier-request-signer; it holds and writes no key.
  */
 fun main(args: Array<String>) {
     when (args.firstOrNull()) {
@@ -51,7 +55,27 @@ fun main(args: Array<String>) {
             val root = transportRootProjection(Files.readAllBytes(Path.of(args[2])))
             check(ProviderLockAdmission(Path.of(args[1]), root).admit().accepted) { "owner locks are not admitted" }
         }
-        else -> throw IllegalArgumentException("issue | provider | admit")
+        "certificates" -> {
+            require(args.size == 10) {
+                "certificates <profile> <overlay> <run-id> <generated-at> <run-start> <expires-at> <spki-dir> <rp-binding.txt> <out-dir>"
+            }
+            writeRunCertificateTbs(RunHorizon(args[1], args[2], args[3], Instant.parse(args[4]), Instant.parse(args[5]),
+                Instant.parse(args[6])), Path.of(args[7]), Files.readAllLines(Path.of(args[8])), Path.of(args[9]))
+        }
+        else -> throw IllegalArgumentException("issue | provider | admit | certificates")
+    }
+}
+
+/** `<subject>.tbs` for every plan row, each with a fresh distinct OS-CSPRNG serial of 120 to 128 bits. */
+internal fun writeRunCertificateTbs(horizon: RunHorizon, spkiDirectory: Path, rpBinding: List<String>, out: Path) {
+    val random = SecureRandom()
+    val serials = HashSet<BigInteger>()
+    for (row in RunCertificatePlan.rows) {
+        var serial: BigInteger
+        do serial = BigInteger(128, random) while (serial.bitLength() < 120 || !serials.add(serial))
+        Files.write(out.resolve("${row.subject}.tbs"), RunCertificatePlan.tbs(row, horizon,
+            Files.readAllBytes(spkiDirectory.resolve("${row.issuer}.spki")), Files.readAllBytes(spkiDirectory.resolve("${row.subject}.spki")),
+            serial, if (row.subject == RunCertificatePlan.RP_LEAF) rpBinding else emptyList()))
     }
 }
 

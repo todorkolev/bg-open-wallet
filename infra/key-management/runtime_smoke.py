@@ -87,7 +87,23 @@ FOCUS_DOMAINS = {
     "envelope": ("wallet-data",),
     # One parent domain (its key must still sign under the FULL selection) and the seven added FULL domains.
     "full_selected": ("supply-chain-tooling", *(row[1] for row in FULL_SELECTED_ROWS)),
+    # BGOW-001.169: every domain that issues or holds one of the seventeen pre-run certificates.
+    "run_certificates": ("wallet-provider", "pid-issuer", "attestation-issuer", "status-trust", "wia-status", "ka-status",
+                         "pid-status", "poa-status", "rp-access", "verifier-request", "device-signing"),
 }
+# The op 29 plan as this drive expects it (subject -> issuing root, a root issues itself): an independent expectation
+# the brokers check (a wrong issuer domain is refused), not read from RunCertificatePlan.
+RUN_CERTIFICATE_ISSUERS = {
+    "wp-wua-root-ca": "wp-wua-root-ca", "pid-mdoc-iaca": "pid-mdoc-iaca", "pid-jwt-root-ca": "pid-jwt-root-ca",
+    "poa-mdoc-iaca": "poa-mdoc-iaca", "status-root-ca": "status-root-ca", "rp-access-ca": "rp-access-ca",
+    "device-signing-ca": "device-signing-ca", "wp-ka-signer": "wp-wua-root-ca", "wp-wia-signer": "wp-wua-root-ca",
+    "pid-mdoc-document-signer": "pid-mdoc-iaca", "pid-sd-jwt-signer": "pid-jwt-root-ca",
+    "poa-mdoc-document-signer": "poa-mdoc-iaca", "ka-status-signer": "status-root-ca", "pid-status-signer": "status-root-ca",
+    "poa-status-signer": "status-root-ca", "wia-status-signer": "status-root-ca", "verifier-request-signer": "rp-access-ca",
+}
+# Task-local stand-ins for the six registry-fixture strings BGOW-001.86 supplies (NON_LIVE_CONTRACT_ONLY inputs).
+RP_BINDING_FIXTURE = ("rp-syn-egov-login", "urn:bgow:synthetic:service:egov-login", "egov-login-online",
+                      "IDENTITY_LOGIN", "2026-10", "ab" * 32)
 
 
 def frame_utf(value: str) -> bytes:
@@ -148,6 +164,29 @@ def der_to_jose(der: bytes) -> bytes:
     return r.to_bytes(32, "big") + (P256_ORDER - s if s > P256_ORDER // 2 else s).to_bytes(32, "big")
 
 
+def der_items(element: bytes) -> list[bytes]:
+    """The TLVs inside one definite-length DER element."""
+    def header(buffer: bytes, at: int) -> tuple[int, int]:
+        first = buffer[at + 1]
+        if first < 0x80:
+            return 2, first
+        return 2 + (first & 0x7F), int.from_bytes(buffer[at + 2:at + 2 + (first & 0x7F)], "big")
+    size, length = header(element, 0)
+    body, items, at = element[size:size + length], [], 0
+    while at < len(body):
+        item_size, item_length = header(body, at)
+        items.append(body[at:at + item_size + item_length])
+        at += item_size + item_length
+    return items
+
+
+def certificate_window(der: bytes) -> tuple[str, str]:
+    """notBefore and notAfter of a certificate (UTCTime) as RFC 3339 seconds."""
+    times = der_items(der_items(der_items(der)[0])[4])
+    return tuple(datetime.strptime(item[2:].decode("ascii"), "%y%m%d%H%M%SZ").strftime("%Y-%m-%dT%H:%M:%SZ")
+                 for item in times)
+
+
 def sleep_until(epoch: float) -> None:
     delay = epoch - time.time()
     if delay > 0:
@@ -179,6 +218,8 @@ class ConnectedRun:
         self.brokers: dict[str, tuple[str, bytes]] = {}
         self.manager: Path | None = None
         self.time_chain: dict[str, object] = {}
+        self.classes: Path | None = None
+        self.certificate_tests: dict[str, str] = {}
 
     def prepare(self) -> None:
         for directory in (self.root, self.secrets, self.spire_secrets, self.state, self.server_data, self.server_socket,
@@ -745,9 +786,11 @@ class ConnectedRun:
         for domain in order:
             self.brokers[domain] = self.start_domain_broker(domain, broker_agent)
         outsider = self.start_agent("unrelated", SPIFFE_ROOT + "/unrelated")
+        owner = self.start_agent("status", SPIFFE_ROOT + "/svc-status") if self.classes else None
         # The pre-run window must hold one prepare and one bind call per broker: a run of more than five brokers
-        # (the FULL-selected focus has ten) gets three more seconds per broker; every other focus keeps 30 s.
-        generated = int(time.time()) + 30 + 3 * max(0, len(order) - 5)
+        # (the FULL-selected focus has ten) gets three more seconds per broker; every other focus keeps 30 s. The
+        # certificate focus also builds and issues seventeen certificates inside it (30 s more).
+        generated = int(time.time()) + 30 + 3 * max(0, len(order) - 5) + (30 if self.classes else 0)
         run_start = generated + 12
         expires = run_start + 25 * 3600
         here = Path(__file__).resolve().parent
@@ -768,6 +811,7 @@ class ConnectedRun:
             raise RuntimeError("a run of the other profile was not refused by the selected broker")
         for domain in order:
             self.manager_operation(self.brokers[domain][0], 13, prepare)
+        issued = self.issue_run_certificates(generated, run_start, expires, outsider, owner) if owner else {}
         payload = self.manager_operation(self.brokers["trust-bootstrap"][0], 18,
                                          frame_utf("synthetic-run-bootstrap-signer"))
         bootstrap_version, offset = read_frame_utf(payload, 0)
@@ -826,6 +870,19 @@ class ConnectedRun:
                 "root_der_sha256": sha256_hex(("task-local-root-der:" + name).encode("ascii")),
                 "root_spki_sha256": spki_digest, "purposes": ["VERIFY_" + name], "status": "CURRENT",
                 "valid_from": iso_second(generated - 3600), "valid_until": iso_second(expires + 31 * 86400)})
+        # The issued roots replace task-local rows; every issued certificate gets its exact key_history row.
+        for row, (subject, (der, spki)) in zip(roots, [(s, v) for s, v in issued.items() if RUN_CERTIFICATE_ISSUERS[s] == s]):
+            valid_from, valid_until = certificate_window(der)
+            row.update({"root_logical_key_id": subject, "root_key_version_id": subject + "." + b64url(hashlib.sha256(spki).digest()),
+                        "root_der_sha256": sha256_hex(der), "root_spki_sha256": sha256_hex(spki),
+                        "valid_from": valid_from, "valid_until": valid_until})
+        certificate_rows = []
+        for subject, (der, spki) in issued.items():
+            row = history(subject, spki, "CERTIFICATE_" + subject.upper().replace("-", "_"), "TRUST_BOOTSTRAP")
+            valid_from, valid_until = certificate_window(der)
+            row.update({"certificate_der_sha256": sha256_hex(der), "valid_from": valid_from, "valid_until": valid_until,
+                        "signing_not_before": valid_from, "signing_not_after": valid_until})
+            certificate_rows.append(row)
         payload_body = {
             "schema_version": 1, "profile_id": PROFILE_ID, "execution_overlay": EXECUTION_OVERLAY,
             "run_id": self.run, "generated_at": iso_second(generated), "run_start": iso_second(run_start),
@@ -833,12 +890,13 @@ class ConnectedRun:
             "bootstrap_signer_spki_sha256": sha256_hex(bootstrap_spki),
             "initial_trust_projection_signer_key_version_id": trust_version,
             "trust_roots": roots,
-            "key_history": [
+            "key_history": sorted([
                 history("synthetic-run-bootstrap-signer", bootstrap_spki, "TRUST_SYNTHETIC_RUN_BOOTSTRAP",
                         "TRUST_BOOTSTRAP"),
                 history("trust-projection-signer", trust_spki, "PROJECTION_TRUST", "TRUST_BOOTSTRAP"),
                 history("trusted-time-signer", time_spki, "TRUSTED_TIME_SIGNED_ANCHOR", "TRUST_BOOTSTRAP"),
-            ],
+                *certificate_rows,
+            ], key=lambda row: row["logical_key_id"]),
             "initial_monotonic_chain_genesis_digests": genesis,
         }
         payload_bytes = canonical_json(payload_body)
@@ -848,6 +906,13 @@ class ConnectedRun:
                     "PROJECTION_RP_REGISTRY", "STATUS_PID_PAIR_SNAPSHOT", "TRUSTED_TIME_SIGNED_ANCHOR")))
         for domain in order:
             self.manager_operation(self.brokers[domain][0], 14, bind)
+        if issued:
+            status = self.brokers["status-trust"][0]
+            if self.manager_refusal(status, self.manager, 29, frame_utf("wia-status-signer") + frame_bounded(issued[
+                    "wia-status-signer"][1]) + frame_bounded(der_items(issued["wia-status-signer"][0])[0])) != "TEMPORAL_REPLAY":
+                raise RuntimeError("op 29 was open after op 14")
+            self.certificate_tests["op29_refused_after_op14"] = "PASS"
+            self.require_ordinary_ca_closed(status, owner, "bound")
         tests: dict[str, str] = {"run_of_the_other_profile_refused_by_the_selected_broker": "PASS"}
         probe = self.brokers[domains[0]][0]
         # Ordinary private use is refused before the horizon is verified, without state advance.
@@ -866,12 +931,22 @@ class ConnectedRun:
         repeat = self.manager_refusal(self.brokers["trust-bootstrap"][0], self.manager, 15, frame_bounded(payload_bytes))
         if repeat != "MISSED_EXACT_TIME":
             raise RuntimeError("one-use bootstrap signer was not single use")
+        if issued:
+            self.require_ordinary_ca_closed(self.brokers["status-trust"][0], owner, "after_bootstrap_signed")
         tampered = tamper_signature(jws_text)
         if self.manager_refusal(probe, self.manager, 17, frame_bounded(tampered.encode("ascii"))) != "UNVERIFIED_RUN_HORIZON":
             raise RuntimeError("tampered bootstrap JWS was accepted")
         tests["tampered_bootstrap_jws_and_repeated_one_use_signature_refused"] = "PASS"
         for domain in accepting:
             self.manager_operation(self.brokers[domain][0], 17, frame_bounded(jws))
+        if issued:
+            # Op 17 of each issuing broker compared its own issuance (digests and windows) with the real rows.
+            self.certificate_tests["op14_15_17_completed_with_the_real_certificate_rows"] = "PASS"
+            if self.manager_refusal(self.brokers["rp-access"][0], self.manager, 29, frame_utf("rp-access-ca")
+                                    + frame_bounded(issued["rp-access-ca"][1])
+                                    + frame_bounded(der_items(issued["rp-access-ca"][0])[0])) != "TEMPORAL_REPLAY":
+                raise RuntimeError("op 29 was open after the verified run")
+            self.certificate_tests["op29_refused_after_verified_run"] = "PASS"
         sleep_until(generated + 1.05)
         self.manager_operation(self.brokers["trust-bootstrap"][0], 16, frame_bounded(jws))
         tests["bootstrap_private_object_retired_after_verified_jws"] = "PASS"
@@ -892,10 +967,113 @@ class ConnectedRun:
         tests["real_token_genesis_anchor_one_use_manager_only_and_seeded"] = "PASS"
         tests["real_token_genesis_exact_24h_validity_only"] = "PASS"
         tests["authenticated_manager_prerun_jws_horizon_ordinary_ops_enabled"] = "PASS"
-        return {"tests": tests, "generated_at": iso_second(generated), "run_start": iso_second(run_start),
+        if issued:
+            self.certificate_oracle(issued, run_start, expires)
+            tests.update(self.certificate_tests)
+        return {"tests": tests, "run_certificates": {subject: {"certificate_der_sha256": sha256_hex(der),
+                                                               "spki_sha256": sha256_hex(spki)}
+                                                     for subject, (der, spki) in issued.items()}, "generated_at": iso_second(generated), "run_start": iso_second(run_start),
                 "expires_at": iso_second(expires),
                 "input_labels": "task-local manager horizon/JWS inputs and time key; NON_LIVE_CONTRACT_ONLY, "
                                 "not the .86 canonical genesis or a live provider result"}
+
+    def issue_run_certificates(self, generated: int, run_start: int, expires: int, outsider: Path,
+                               owner: Path) -> dict[str, tuple[bytes, bytes]]:
+        """Op 29 inside the preparation gap: the manager builds the seventeen TBS (JDK-only OwnerLockProducer mode over the
+        op 18 SPKIs) and each issuing broker's token key signs its own once; refusals first, without state change."""
+        assert self.classes is not None
+        domains = {row["key_id"]: row["domain"] for row in
+                   json.loads((Path(__file__).resolve().parent / "catalogue.json").read_text())["key_catalog"]}
+        work = self.root / "run-certificates"
+        (work / "spki").mkdir(parents=True)
+        (work / "tbs").mkdir()
+        spkis: dict[str, bytes] = {}
+        for subject in RUN_CERTIFICATE_ISSUERS:
+            payload = self.manager_operation(self.brokers[domains[subject]][0], 18, frame_utf(subject))
+            spkis[subject] = read_frame_bounded(payload, read_frame_utf(payload, 0)[1])[0]
+            (work / "spki" / (subject + ".spki")).write_bytes(spkis[subject])
+        (work / "rp-binding.txt").write_text("\n".join(RP_BINDING_FIXTURE) + "\n")
+        docker("run", "--rm", "--network", "none", "--read-only", "--user", "1000:1000", "--cap-drop", "ALL",
+               "--security-opt", "no-new-privileges",
+               "--mount", f"type=bind,src={self.classes / 'main'},dst=/opt/probe/main,readonly",
+               "--mount", f"type=bind,src={work},dst=/work", "--entrypoint", "java", BROKER_IMAGE,
+               "-cp", "/opt/probe/main:/opt/bgow/lib/kotlin-stdlib.jar", "bg.openwallet.infra.keys.OwnerLockProducerKt",
+               "certificates", PROFILE_ID, EXECUTION_OVERLAY, self.run, iso_second(generated), iso_second(run_start),
+               iso_second(expires), "/work/spki", "/work/rp-binding.txt", "/work/tbs")
+        tbs = {subject: (work / "tbs" / (subject + ".tbs")).read_bytes() for subject in RUN_CERTIFICATE_ISSUERS}
+
+        def broker(subject: str) -> str:
+            return self.brokers[domains[RUN_CERTIFICATE_ISSUERS[subject]]][0]
+
+        def request(subject: str, spki: bytes | None = None, body: bytes | None = None) -> bytes:
+            return (frame_utf(subject) + frame_bounded(spkis[subject] if spki is None else spki)
+                    + frame_bounded(tbs[subject] if body is None else body))
+
+        status = broker("status-root-ca")
+        expected = {
+            "op29_outsider_and_service_owner_refused": (
+                (status, outsider, request("status-root-ca"), "WRONG_IDENTITY"),
+                (status, owner, request("status-root-ca"), "WRONG_IDENTITY")),
+            "op29_spire_transport_and_unplanned_subjects_refused": tuple(
+                (status, self.manager, frame_utf(subject) + request("status-root-ca")[len(frame_utf("status-root-ca")):],
+                 "WRONG_OPERATION") for subject in ("spire-upstream-ca", "transport-tls-root-ca", "trust-projection-signer")),
+            "op29_root_through_another_domains_broker_refused": (
+                (status, self.manager, request("wp-wua-root-ca"), "WRONG_DOMAIN"),),
+            "op29_changed_tbs_refused": (
+                (status, self.manager, request("status-root-ca", body=tbs["status-root-ca"] + b"\0"), "WRONG_OPERATION"),
+                (status, self.manager, request("ka-status-signer", spki=spkis["status-root-ca"]), "WRONG_OPERATION")),
+        }
+        for name, attempts in expected.items():
+            for target, caller, body, reason in attempts:
+                if self.manager_refusal(target, caller, 29, body) != reason:
+                    raise RuntimeError(f"{name}: not refused as {reason}")
+            self.certificate_tests[name] = "PASS"
+        self.require_ordinary_ca_closed(status, owner, "prepared")
+        issued: dict[str, tuple[bytes, bytes]] = {}
+        for subject in RUN_CERTIFICATE_ISSUERS:
+            der = read_frame_bounded(self.manager_operation(broker(subject), 29, request(subject)), 0)[0]
+            if der_items(der)[0] != tbs[subject]:
+                raise RuntimeError(f"{subject}: the issued certificate does not carry the requested TBS")
+            issued[subject] = (der, spkis[subject])
+        if self.manager_refusal(broker("verifier-request-signer"), self.manager, 29,
+                                request("verifier-request-signer")) != "TEMPORAL_REPLAY":
+            raise RuntimeError("op 29 issued one subject twice")
+        if len(set(spkis.values())) != len(RUN_CERTIFICATE_ISSUERS):
+            raise RuntimeError("the seventeen issued SPKIs are not pairwise distinct")
+        self.certificate_tests["seventeen_real_token_certificates_issued_once_before_generated_at"] = "PASS"
+        self.certificate_tests["seventeen_issued_spkis_pairwise_distinct"] = "PASS"
+        return issued
+
+    def require_ordinary_ca_closed(self, status: str, owner: Path, moment: str) -> None:
+        """Op 1 with a CA key by its owner SVID is refused before the verified run (requireOrdinaryPrivateUse)."""
+        decision, reason, _ = self.remote_sign(status, owner, "status-root-ca", "TOKEN_STATUS_LIST_SYNTHETIC_TRUST_ROOT",
+                                               "status-trust", b"ordinary CA use before the verified run")
+        if (decision, reason) != (1, b"UNVERIFIED_RUN_HORIZON"):
+            raise RuntimeError(f"ordinary CA signing was not refused {moment}")
+        self.certificate_tests[f"ordinary_ca_signing_by_owner_refused_{moment}"] = "PASS"
+
+    def certificate_oracle(self, issued: dict[str, tuple[bytes, bytes]], run_start: int, expires: int) -> None:
+        """The independent canonical oracle over the seventeen real certificates (CanonCertificateOracle, test classes)."""
+        assert self.classes is not None
+        directory = self.root / "run-certificates" / "oracle"
+        directory.mkdir()
+        for subject, (der, spki) in issued.items():
+            (directory / (subject + ".der")).write_bytes(der)
+            (directory / (subject + ".spki")).write_bytes(spki)
+        (directory / "rp-binding.txt").write_text("\n".join(RP_BINDING_FIXTURE) + "\n")
+        result = docker("run", "--rm", "--network", "none", "--read-only", "--user", "1000:1000", "--cap-drop", "ALL",
+                        "--security-opt", "no-new-privileges",
+                        "--mount", f"type=bind,src={self.classes / 'main'},dst=/opt/probe/main,readonly",
+                        "--mount", f"type=bind,src={self.classes / 'test'},dst=/opt/probe/test,readonly",
+                        "--mount", f"type=bind,src={Path(__file__).resolve().parents[2]},dst=/workspace,readonly",
+                        "--mount", f"type=bind,src={directory},dst=/certificates,readonly",
+                        "--entrypoint", "java", BROKER_IMAGE,
+                        "-cp", "/opt/probe/test:/opt/probe/main:/opt/bgow/lib/kotlin-stdlib.jar",
+                        "bg.openwallet.infra.keys.CanonCertificateOracleKt", "/workspace", "/certificates", PROFILE_ID,
+                        self.run, iso_second(run_start), iso_second(expires), check=False)
+        if result.returncode or "CANON_CERTIFICATE_ORACLE=PASS 17" not in result.stdout:
+            raise RuntimeError("the canonical oracle refused the issued certificates: " + result.stderr[-400:])
+        self.certificate_tests["seventeen_real_certificates_pass_the_independent_canonical_oracle"] = "PASS"
 
     def restart_recovery_control(self) -> None:
         """A trusted-time broker container restarted mid-run reloads its run keys from the token (BrokerMain's
@@ -1360,12 +1538,15 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--keep-probe", action="store_true")
-    parser.add_argument("--focus", choices=("core", "extended", "openbao", "openbao_route", "witness_partition", "client_closure", "typed_ops", "agreement", "partition_escape", "envelope", "full_selected"), default="core")
+    parser.add_argument("--focus", choices=("core", "extended", "openbao", "openbao_route", "witness_partition", "client_closure", "typed_ops", "agreement", "partition_escape", "envelope", "full_selected", "run_certificates"), default="core")
+    parser.add_argument("--classes", type=Path, help="exact candidate classes (main, test) for the run_certificates focus")
     args = parser.parse_args()
     global PROFILE_ID, EXECUTION_OVERLAY
     if args.focus == "full_selected":
         PROFILE_ID, EXECUTION_OVERLAY = FULL_PROFILE_ID, FULL_EXECUTION_OVERLAY
     run = ConnectedRun()
+    if args.focus == "run_certificates":
+        run.classes = args.classes.resolve(strict=True)
     report: dict[str, object] = {"run_id": run.run, "tests": {}, "result": "FAIL"}
     try:
         run.prepare()
@@ -1420,6 +1601,10 @@ def main() -> None:
             report["tests"]["broker_container_restart_reloads_run_keys_then_catches_up_time"] = "PASS"
         report["task_local_run_inputs"] = {key: activation[key] for key in
                                            ("generated_at", "run_start", "expires_at", "input_labels")}
+        if args.focus == "run_certificates":
+            report["run_certificates"] = activation["run_certificates"]
+            report["result"] = "PASS"
+            return
         if args.focus == "witness_partition":
             witnesses = (
                 ("release-operator", "witness-release-operator"),

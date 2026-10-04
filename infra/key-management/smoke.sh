@@ -18,7 +18,7 @@ fi
 if [[ $(git -C "$repository" rev-parse HEAD) != "$candidate" ||
       $(git -C "$repository" rev-parse HEAD^) != $(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import registry_smoke; print(registry_smoke.BASE)' "$source_dir") ||
       -n $(git -C "$repository" status --porcelain --untracked-files=all) ]]; then
-  echo 'smoke requires one clean candidate directly after A3' >&2
+  echo 'smoke requires one clean candidate directly after the pinned parent (registry_smoke.BASE)' >&2
   exit 1
 fi
 
@@ -31,12 +31,12 @@ if [[ $classes != /* || ! -f $classes/candidate.sha || $(< "$classes/candidate.s
 fi
 
 if [[ ! -e $evidence/manifest.json ]]; then
-  if [[ ${BGOW_SUPERSEDED_151_REGISTRY:-} != /* ]]; then
-    echo 'BGOW_SUPERSEDED_151_REGISTRY (absolute directory of the accepted .151 smoke-c14 registry receipts) is required' >&2
+  if [[ ${BGOW_SUPERSEDED_REGISTRY:-} != /* ]]; then
+    echo 'BGOW_SUPERSEDED_REGISTRY (absolute directory of the accepted superseded registry receipts) is required' >&2
     exit 1
   fi
   python3 "$source_dir/prepare_registry_manifest.py" --evidence "$evidence" --candidate "$candidate" \
-    --supersedes "$BGOW_SUPERSEDED_151_REGISTRY"
+    --supersedes "$BGOW_SUPERSEDED_REGISTRY"
 fi
 
 mapfile -t image_refs < <(python3 - "$evidence/manifest.json" "$candidate" <<'PY'
@@ -81,6 +81,9 @@ for focus in core extended openbao openbao_route witness_partition client_closur
   run_control "runtime-$focus" python3 "$source_dir/runtime_smoke.py" \
     --focus "$focus" --evidence "$evidence/drive/runtime-$focus.json"
 done
+# The seventeen pre-run certificates (op 29) on every issuing broker, then the independent oracle over them.
+run_control runtime-run_certificates python3 "$source_dir/runtime_smoke.py" --focus run_certificates \
+  --classes "$classes" --evidence "$evidence/drive/runtime-run_certificates.json"
 run_control seal-pin python3 "$source_dir/seal_pin_smoke.py" --evidence "$evidence/drive/seal-pin.json"
 run_control wrong-seal-pin python3 "$source_dir/seal_wrong_pin_smoke.py" \
   --evidence "$evidence/drive/wrong-seal-pin.json"

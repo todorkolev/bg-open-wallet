@@ -22,6 +22,9 @@ internal data class RetainedReference(
     val artefactDigests: Set<String>,
 )
 
+/** An op 29 issuance: burned with its subject SPKI digest and serial before the token signs, its DER digest after. */
+internal data class IssuedCertificate(val spkiSha256: String, val serial: String, val derSha256: String?)
+
 /**
  * Pre-run time only: the platform kernel UTC clock, advanced between reads by the
  * monotonic clock, refusing a wall step of more than one second. It gates the
@@ -125,6 +128,7 @@ internal class TemporalRunState(
         val timeDigest: String? = null,
         val timeIssuedAt: Instant? = null,
         val genesis: Map<String, String> = emptyMap(),
+        val certificates: Map<String, IssuedCertificate> = emptyMap(),
     )
 
     @Synchronized fun phase(): TemporalPhase = state.phase
@@ -186,6 +190,30 @@ internal class TemporalRunState(
         persist(state.copy(genesis = state.genesis + (artefact to digest)))
     }
 
+    /**
+     * Burns one plan subject before the token signs its certificate (the genesis pattern): only in PREPARED, never after
+     * generated_at, once per subject, and never a subject SPKI or serial this broker already certified.
+     */
+    @Synchronized fun beginCertificate(subject: String, spkiSha256: String, serial: String) {
+        val horizon = state.prospective
+        if (state.phase != TemporalPhase.PREPARED || horizon == null || state.certificates.containsKey(subject)) {
+            denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        }
+        if (preRunNow() > horizon.generatedAt) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        if (state.certificates.values.any { it.spkiSha256 == spkiSha256 || it.serial == serial }) {
+            denied(KeyBrokerRefusalReason.WRONG_OPERATION)
+        }
+        persist(state.copy(certificates = state.certificates + (subject to IssuedCertificate(spkiSha256, serial, null))))
+    }
+
+    @Synchronized fun commitCertificate(subject: String, derSha256: String) {
+        val burned = state.certificates[subject]
+        if (state.phase != TemporalPhase.PREPARED || burned == null || burned.derSha256 != null) {
+            denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        }
+        persist(state.copy(certificates = state.certificates + (subject to burned.copy(derSha256 = derSha256))))
+    }
+
     @Synchronized fun beginBootstrapSigning() {
         val horizon = binding().horizon
         if (domain != "trust-bootstrap" || state.phase != TemporalPhase.BOUND ||
@@ -221,9 +249,36 @@ internal class TemporalRunState(
     @Synchronized fun acceptSignedBootstrap(compact: String) {
         if (domain == "trust-bootstrap" || state.phase != TemporalPhase.BOUND ||
             preRunNow() >= binding().horizon.runStart) denied(KeyBrokerRefusalReason.TEMPORAL_REPLAY)
-        try { RunBootstrapJws.verify(compact, binding()) }
+        try { requireIssuedCertificates(RunBootstrapJws.verify(compact, binding())) }
         catch (failure: Exception) { denied(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON, failure) }
         persist(state.copy(phase = TemporalPhase.VERIFIED, bootstrapJws = compact))
+    }
+
+    /**
+     * Op 17 of a broker that issued certificates: every one it signed (cross-domain leaves included) has exactly one
+     * key_history row, and every root one trust_roots row, with its DER and SPKI digests and valid_from/valid_until
+     * equal to the certificate's notBefore/notAfter. A burned but unsigned subject fails the run closed.
+     */
+    private fun requireIssuedCertificates(payload: ByteArray) {
+        if (state.certificates.isEmpty()) return
+        val horizon = binding().horizon
+        val body = StrictJson.parse(payload).objectValue()
+        fun rows(name: String) = body.members.getValue(name).arrayValue().values.map(JsonValue::objectValue)
+        val roots = rows("trust_roots")
+        val history = rows("key_history")
+        for ((subject, issued) in state.certificates) {
+            val row = requireNotNull(RunCertificatePlan.row(subject))
+            val window = listOf(horizon.runStart.toString(), row.notAfter(horizon).toString())
+            val der = requireNotNull(issued.derSha256) { "burned certificate was never committed" }
+            val keyRow = history.single { it.text("logical_key_id") == subject }
+            require(listOf(keyRow.text("certificate_der_sha256"), keyRow.text("spki_sha256"), keyRow.text("valid_from"),
+                keyRow.text("valid_until")) == listOf(der, issued.spkiSha256) + window)
+            if (row.root) {
+                val rootRow = roots.single { it.text("root_logical_key_id") == subject }
+                require(listOf(rootRow.text("root_der_sha256"), rootRow.text("root_spki_sha256"),
+                    rootRow.text("valid_from"), rootRow.text("valid_until")) == listOf(der, issued.spkiSha256) + window)
+            }
+        }
     }
 
     /**
@@ -443,8 +498,8 @@ internal class TemporalRunState(
                     "prospective_lock_sha256", "binding", "bootstrap_jws",
                     "references", "next_version_id", "next_spki", "initial_projection_digest",
                     "cutover_at", "final_used", "final_set_digest", "time_high_water",
-                    "time_sequence", "time_digest", "time_issued_at", "genesis") ||
-                root.text("schema") != "BGOW-TEMPORAL-4" ||
+                    "time_sequence", "time_digest", "time_issued_at", "genesis", "certificates") ||
+                root.text("schema") != "BGOW-TEMPORAL-5" ||
                 root.text("run_id") != runId || root.text("domain") != domain) error("temporal state binding")
             val phase = TemporalPhase.valueOf(root.text("phase"))
             val prospective = root.members.getValue("prospective").let {
@@ -469,7 +524,15 @@ internal class TemporalRunState(
                 (root.members.getValue("time_sequence") as? JsonInteger)?.value,
                 root.optionalText("time_digest"),
                 root.optionalText("time_issued_at")?.let(Instant::parse),
-                root.members.getValue("genesis").objectValue().members.mapValues { it.value.stringValue() })
+                root.members.getValue("genesis").objectValue().members.mapValues { it.value.stringValue() },
+                root.members.getValue("certificates").objectValue().members.mapValues { (subject, value) ->
+                    val row = value.objectValue()
+                    require(RunCertificatePlan.row(subject) != null &&
+                        row.members.keys == setOf("spki_sha256", "serial", "certificate_der_sha256"))
+                    IssuedCertificate(row.text("spki_sha256"), row.text("serial"), row.optionalText("certificate_der_sha256"))
+                        .also { require(it.spkiSha256.matches(hex) && it.serial.matches(Regex("[1-9a-f][0-9a-f]{29,31}")) &&
+                            it.derSha256?.matches(hex) != false) }
+                })
             if (phase != TemporalPhase.EMPTY) {
                 require(prospective != null && prospective.runId == runId)
                 prospective.validate()
@@ -490,7 +553,7 @@ internal class TemporalRunState(
     }
 
     private fun encode(value: Snapshot): ByteArray = CanonicalJson.bytes(JsonObject(linkedMapOf(
-        "schema" to JsonString("BGOW-TEMPORAL-4"),
+        "schema" to JsonString("BGOW-TEMPORAL-5"),
         "run_id" to JsonString(runId),
         "domain" to JsonString(domain),
         "phase" to JsonString(value.phase.name),
@@ -516,6 +579,13 @@ internal class TemporalRunState(
         "time_digest" to optional(value.timeDigest),
         "time_issued_at" to optional(value.timeIssuedAt?.toString()),
         "genesis" to JsonObject(LinkedHashMap(value.genesis.mapValues { JsonString(it.value) })),
+        "certificates" to JsonObject(LinkedHashMap(value.certificates.mapValues { (_, issued) ->
+            JsonObject(linkedMapOf(
+                "spki_sha256" to JsonString(issued.spkiSha256),
+                "serial" to JsonString(issued.serial),
+                "certificate_der_sha256" to optional(issued.derSha256),
+            ))
+        })),
     )))
 
     private fun encodeHorizon(value: RunHorizon): JsonObject = JsonObject(linkedMapOf(

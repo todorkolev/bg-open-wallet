@@ -10,9 +10,12 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
+import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.security.spec.X509EncodedKeySpec
 import java.time.Instant
 import java.time.Duration
 import java.util.Base64
@@ -797,6 +800,43 @@ class Pkcs11KeyBroker(
             } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
             state.commitGenesis(artefact.name, compact)
             return compact
+        }
+    }
+
+    /**
+     * Op 29, the only pre-run CA door: once per plan subject and only in PREPARED before generated_at, a token-held CA
+     * key of this domain signs the one TBSCertificate [RunCertificatePlan] derives from the prospective horizon, its own
+     * key state and the subject SPKI; the serial and the RP registry strings are the only free values, so the broker is
+     * no signature oracle. The subject key is this token's own object for a root or same-domain leaf, or, for a
+     * cross-domain leaf, an on-curve P-256 key no object of this token holds. Ordinary signing (op 1) stays closed.
+     */
+    override fun signRunCertificate(svid: WorkloadSvid, subjectKeyId: String, subjectSpki: ByteArray,
+        tbsCertificate: ByteArray): ByteArray {
+        val state = manager(svid)
+        val horizon = state.prospective()
+        val row = RunCertificatePlan.row(subjectKeyId) ?: refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        if (catalogue.static(row.issuer)?.domain != domain) refused(KeyBrokerRefusalReason.WRONG_DOMAIN)
+        val issuer = keys[row.issuer] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
+        if (issuer.definition.keyClass != KeyClass.SYNTHETIC_CA_P256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        if (issuer.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+        val spki = subjectSpki.clone()
+        val tbs = tbsCertificate.clone()
+        val wrongSubjectKey = if (catalogue.static(subjectKeyId)?.domain == domain) {
+            keys[subjectKeyId]?.publicSpki?.let { MessageDigest.isEqual(it, spki) } != true
+        } else !isUncompressedP256Spki(spki) || keys.values.any { MessageDigest.isEqual(it.publicSpki, spki) }
+        if (wrongSubjectKey) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        val serial = try { RunCertificatePlan.requireIntent(row, horizon, issuer.publicSpki, spki, tbs) }
+        catch (failure: Exception) { refused(KeyBrokerRefusalReason.WRONG_OPERATION, failure) }
+        synchronized(issuer) {
+            state.beginCertificate(subjectKeyId, RunCertificatePlan.sha256(spki), serial.toString(16))
+            val der = try {
+                RunCertificatePlan.certificate(tbs, token.signP256(issuer.tokenObjectId, tbs)).also {
+                    (CertificateFactory.getInstance("X.509").generateCertificate(it.inputStream()) as X509Certificate)
+                        .verify(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(issuer.publicSpki)))
+                }
+            } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+            state.commitCertificate(subjectKeyId, RunCertificatePlan.sha256(der))
+            return der
         }
     }
 

@@ -215,6 +215,11 @@ class RemoteKeyBrokerClient(
         call(svid, 26, { writeUTF(artefactId); writeBounded(payload) },
             { readBounded().toString(Charsets.US_ASCII) })
 
+    override fun signRunCertificate(svid: WorkloadSvid, subjectKeyId: String, subjectSpki: ByteArray,
+        tbsCertificate: ByteArray) =
+        call(svid, 29, { writeUTF(subjectKeyId); writeBounded(subjectSpki); writeBounded(tbsCertificate) },
+            { readBounded(MAX_TEMPORAL_BYTES) })
+
 }
 
 /** The backend is injected by the runtime entry point; this transport contains no key material. */
@@ -419,6 +424,12 @@ class BrokerRpcServer(
                         link.toString(Charsets.US_ASCII)
                     }
                     result.writeBoolean(temporal.acceptTimeChain(svid, links))
+                }
+                29 -> {
+                    val temporal = operations as? TemporalRunOperations
+                        ?: throw KeyBrokerRefusalException(KeyBrokerRefusalReason.WRONG_OPERATION)
+                    result.writeBounded(temporal.signRunCertificate(svid, input.readUTF(),
+                        input.readBounded(MAX_TEMPORAL_BYTES), input.readBounded(MAX_TEMPORAL_BYTES)))
                 }
                 28 -> operations.macLookup(svid, input.readUTF(), input.readUTF(), input.readUTF(), input.readBounded()).let { tags ->
                     if (tags.size !in 1..2 || tags.any { it.size != MAC_TAG_BYTES }) throw IOException("invalid MAC lookup result")

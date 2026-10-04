@@ -13,6 +13,7 @@ COPY infra/key-management/src/main/kotlin/bg/openwallet/infra/keys/TrustProjecti
 COPY infra/key-management/src/main/kotlin/bg/openwallet/infra/keys/ReferenceProof.kt ./kotlin/
 COPY infra/key-management/src/main/kotlin/bg/openwallet/infra/keys/TimeAnchorJws.kt ./kotlin/
 COPY infra/key-management/src/main/kotlin/bg/openwallet/infra/keys/GenesisJws.kt ./kotlin/
+COPY infra/key-management/src/main/kotlin/bg/openwallet/infra/keys/RunCertificatePlan.kt ./kotlin/
 COPY infra/key-management/src/main/kotlin/bg/openwallet/infra/keys/TemporalRunState.kt ./kotlin/
 COPY infra/key-management/src/main/kotlin/bg/openwallet/infra/keys/Pkcs11KeyBroker.kt ./kotlin/
 COPY infra/key-management/src/main/kotlin/bg/openwallet/infra/keys/BrokerMain.kt ./kotlin/

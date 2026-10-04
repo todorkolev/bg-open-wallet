@@ -119,7 +119,7 @@ def main() -> None:
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--supersedes", required=True, type=Path,
-                        help="absolute directory of the accepted .151 smoke-c14 manifest.json and registry-result.json")
+                        help="absolute directory of the accepted superseded registry's manifest.json and registry-result.json")
     args = parser.parse_args()
     if not args.evidence.is_absolute() or not re.fullmatch(r"[0-9a-f]{40}", args.candidate):
         raise ValueError("absolute evidence and exact candidate SHA required")

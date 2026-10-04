@@ -159,6 +159,8 @@ interface TemporalRunOperations {
     fun acceptTimeChain(svid: WorkloadSvid, compactAnchors: List<String>): Boolean
     /** One-use pre-verification signature of a sequence-zero object by this domain's own run key. */
     fun signGenesis(svid: WorkloadSvid, artefactId: String, payload: ByteArray): String
+    /** One-use pre-run certificate of a planned CA root or static leaf; the result is the complete certificate DER. */
+    fun signRunCertificate(svid: WorkloadSvid, subjectKeyId: String, subjectSpki: ByteArray, tbsCertificate: ByteArray): ByteArray
 }
 
 /** No caller can select a provider, token, private handle or fallback. */

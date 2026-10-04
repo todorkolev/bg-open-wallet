@@ -957,3 +957,234 @@ internal fun temporalCompleteRecoveryTest() {
         Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
     }
 }
+
+/** Issued run certificates (DER, subject SPKI) as BGOW-001.86 carries them: key_history for all, trust_roots for roots. */
+internal fun certificateBootstrap(fixture: TemporalFixture, issued: Map<String, Pair<ByteArray, ByteArray>>,
+                                  edit: (MutableList<JsonObject>, MutableList<JsonObject>) -> Unit = { _, _ -> }):
+    Pair<ByteArray, BootstrapBinding> {
+    val horizon = fixture.binding.horizon
+    val body = StrictJson.parse(fixture.payload).objectValue()
+    val roots = body.members.getValue("trust_roots").arrayValue().values.map(JsonValue::objectValue).toMutableList()
+    val history = body.members.getValue("key_history").arrayValue().values.map(JsonValue::objectValue).toMutableList()
+    val window = { subject: String -> listOf(horizon.runStart, RunCertificatePlan.row(subject)!!.notAfter(horizon)).map { ts(it.toString()) } }
+    issued.keys.filter { RunCertificatePlan.row(it)!!.root }.forEachIndexed { index, subject ->
+        val (der, spki) = issued.getValue(subject)
+        roots[index].members.putAll(linkedMapOf("root_logical_key_id" to ts(subject),
+            "root_key_version_id" to ts(RunCertificatePlan.keyVersionId(subject, spki)), "root_der_sha256" to ts(sha(der)),
+            "root_spki_sha256" to ts(sha(spki)), "valid_from" to window(subject)[0], "valid_until" to window(subject)[1]))
+    }
+    for ((subject, value) in issued) {
+        val (der, spki) = value
+        history += tj("logical_key_id" to ts(subject), "key_version_id" to ts(RunCertificatePlan.keyVersionId(subject, spki)),
+            "artifact_ids" to JsonArray(mutableListOf(ts("CERTIFICATE_" + subject.uppercase()))),
+            "purpose" to ts("TRUST_BOOTSTRAP"), "algorithm" to ts("ES256"),
+            "public_jwk" to tj("kty" to ts("EC"), "crv" to ts("P-256"), "x" to ts(b64(spki.copyOfRange(27, 59))),
+                "y" to ts(b64(spki.copyOfRange(59, 91)))),
+            "spki_sha256" to ts(sha(spki)), "certificate_der_sha256" to ts(sha(der)),
+            "valid_from" to window(subject)[0], "valid_until" to window(subject)[1],
+            "signing_not_before" to window(subject)[0], "signing_not_after" to window(subject)[1],
+            "state" to ts("CURRENT"), "activation_sequence" to JsonInteger(1))
+    }
+    edit(roots, history)
+    body.members["trust_roots"] = JsonArray(roots.toMutableList<JsonValue>())
+    body.members["key_history"] = JsonArray(history.sortedBy { it.members.getValue("logical_key_id").stringValue() }
+        .toMutableList<JsonValue>())
+    return CanonicalJson.bytes(body) to
+        fixture.binding.copy(trustRootRowsSha256 = sha(CanonicalJson.bytes(JsonArray(roots.toMutableList<JsonValue>()))))
+}
+
+/** A bootstrap JWS signed by the fixture key without the producer-side payload check, so op 17 alone judges it. */
+internal fun rawBootstrap(fixture: TemporalFixture, payload: ByteArray, binding: BootstrapBinding): String {
+    val header = CanonicalJson.bytes(tj("alg" to ts("ES256"), "kid" to ts(binding.signerVersionId),
+        "typ" to ts("application/vnd.bg-open-wallet.synthetic-run-trust-bootstrap.v1+jws")))
+    val input = b64(header) + "." + b64(payload)
+    return input + "." + b64(RunBootstrapJws.derToJose(Signature.getInstance("SHA256withECDSA").run {
+        initSign(fixture.key.private); update(input.toByteArray(Charsets.US_ASCII)); sign()
+    }))
+}
+
+/**
+ * AC 6/AC 8 op 17 negatives of an issuance: each changes exactly one property of one row (an isolated pair with the
+ * unedited bootstrap, which the issuing broker accepts); the ones a row can only carry consistently keep the version id
+ * consistent so that the bootstrap stays well formed and only the issuance comparison can refuse it.
+ */
+internal fun bootstrapRowNegatives(horizon: RunHorizon, subjects: Collection<String>):
+    List<Pair<String, (MutableList<JsonObject>, MutableList<JsonObject>) -> Unit>> {
+    val rows = subjects.map { RunCertificatePlan.row(it)!! }
+    val root = rows.first { it.root }.subject
+    val leaf = rows.first { !it.root }.subject
+    val other = sha("unrelated-spki".toByteArray())
+    fun key(history: List<JsonObject>, id: String) = history.single { it.members["logical_key_id"] == ts(id) }.members
+    fun trust(roots: List<JsonObject>) = roots.single { it.members["root_logical_key_id"] == ts(root) }.members
+    fun window(history: List<JsonObject>, id: String, from: Instant?, until: Instant?) {
+        from?.let { key(history, id)["valid_from"] = ts(it.toString()); key(history, id)["signing_not_before"] = ts(it.toString()) }
+        until?.let { key(history, id)["valid_until"] = ts(it.toString()); key(history, id)["signing_not_after"] = ts(it.toString()) }
+    }
+    val out = mutableListOf<Pair<String, (MutableList<JsonObject>, MutableList<JsonObject>) -> Unit>>(
+        "leaf DER digest" to { _, history -> key(history, leaf)["certificate_der_sha256"] = ts("1".repeat(64)) },
+        "root DER digest in key_history" to { _, history -> key(history, root)["certificate_der_sha256"] = ts("1".repeat(64)) },
+        "root DER digest in trust_roots" to { roots, _ -> trust(roots)["root_der_sha256"] = ts("1".repeat(64)) },
+        "leaf SPKI digest" to { _, history ->
+            key(history, leaf)["spki_sha256"] = ts(other)
+            key(history, leaf)["key_version_id"] = ts("$leaf." + b64(java.util.HexFormat.of().parseHex(other)))
+        },
+        "root SPKI digest in trust_roots" to { roots, _ ->
+            trust(roots)["root_spki_sha256"] = ts(other)
+            trust(roots)["root_key_version_id"] = ts("$root." + b64(java.util.HexFormat.of().parseHex(other)))
+        },
+        "missing key_history row" to { _, history -> history.remove(history.single { it.members["logical_key_id"] == ts(leaf) }) },
+        "missing trust_roots row" to { roots, _ ->
+            val spki = trust(roots).getValue("root_spki_sha256").stringValue()
+            trust(roots)["root_key_version_id"] = ts("unplanned-root." + b64(java.util.HexFormat.of().parseHex(spki)))
+            trust(roots)["root_logical_key_id"] = ts("unplanned-root")
+        },
+        "leaf valid_from run_start + 1 s" to { _, history -> window(history, leaf, horizon.runStart.plusSeconds(1), null) },
+        "root key_history window" to { _, history -> window(history, root, null, horizon.expiresAt) },
+        "trust_roots row window" to { roots, _ ->
+            trust(roots)["valid_until"] = ts(RunCertificatePlan.row(root)!!.notAfter(horizon).minusSeconds(1).toString())
+        },
+        "signing_not_before differs from valid_from" to { _, history ->
+            key(history, leaf)["signing_not_before"] = ts(horizon.runStart.plusSeconds(1).toString())
+        },
+        "signing_not_after differs from valid_until" to { _, history ->
+            key(history, leaf)["signing_not_after"] = ts(horizon.expiresAt.minusSeconds(1).toString())
+        },
+    )
+    rows.firstOrNull { !it.root && it.validity == RunCertificateValidity.TEARDOWN }?.let { capped ->
+        out += "valid_until T + 31 d for a teardown-capped leaf" to { _, history ->
+            window(history, capped.subject, null, horizon.expiresAt.plus(java.time.Duration.ofDays(31)))
+        }
+    }
+    rows.firstOrNull { !it.root && it.validity == RunCertificateValidity.TEARDOWN_PLUS_31_DAYS }?.let { status ->
+        out += "valid_until T for a status leaf" to { _, history -> window(history, status.subject, null, horizon.expiresAt) }
+    }
+    return out
+}
+
+/**
+ * AC 5/AC 6 (NON_LIVE_CONTRACT_ONLY): burn-before-sign in schema BGOW-TEMPORAL-5, accepted issuances across restart,
+ * replay, crash-interrupted burn, uniqueness, clock and phase, the old-schema refusal and the op 17 isolated pairs.
+ */
+internal fun temporalRunCertificateStateTest() {
+    val fixture = temporalFixture()
+    val h = fixture.binding.horizon
+    val chain = controlledChain(h)
+    val subjects = RunCertificatePlan.rows.map { it.subject }
+    val issued = subjects.associateWith { chain.certificates.getValue(it) to chain.spki(it) }
+    val serial = { subject: String ->
+        (java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(issued.getValue(subject).first
+            .inputStream()) as java.security.cert.X509Certificate).serialNumber.toString(16)
+    }
+    val root = Files.createTempDirectory("bgow-temporal-certificates-")
+    try {
+        val now = arrayOf(h.generatedAt.minusSeconds(5))
+        fun state(name: String) = TemporalRunState(root.resolve(name), h.runId, "status-trust",
+            { now[0] }, { ChronoUnit.NANOS.between(h.generatedAt, now[0]) })
+        fun file(name: String) = root.resolve(name).resolve("run-state.json")
+        fun issue(target: TemporalRunState, ids: Collection<String> = subjects) = ids.forEach {
+            target.beginCertificate(it, sha(issued.getValue(it).second), serial(it))
+            target.commitCertificate(it, sha(issued.getValue(it).first))
+        }
+        fun bootstrap(edit: (MutableList<JsonObject>, MutableList<JsonObject>) -> Unit = { _, _ -> }): Pair<String, BootstrapBinding> {
+            val (payload, binding) = certificateBootstrap(fixture, issued, edit)
+            return rawBootstrap(fixture, payload, binding) to binding
+        }
+        fun unchanged(name: String, call: () -> Unit, reason: KeyBrokerRefusalReason) {
+            val before = Files.readAllBytes(file(name))
+            refuse(reason, call)
+            check(Files.readAllBytes(file(name)).contentEquals(before)) { "a refused $reason changed the state" }
+        }
+        // Accepted issuances are durable: a restart keeps every burn and digest, so op 17 compares the reloaded issuance.
+        val accepted = state("accepted")
+        refuse(KeyBrokerRefusalReason.TEMPORAL_REPLAY) { accepted.beginCertificate(subjects[0], "a".repeat(64), "f".repeat(32)) }
+        accepted.prepareProspective(h, fixture.binding.lockSha256)
+        now[0] = h.generatedAt
+        issue(accepted)
+        val persisted = StrictJson.parse(Files.readAllBytes(file("accepted"))).objectValue()
+        check(persisted.members["schema"] == ts("BGOW-TEMPORAL-5") &&
+            persisted.members.getValue("certificates").objectValue().members.size == 17)
+        val restarted = state("accepted")
+        for (subject in subjects) {
+            unchanged("accepted", { restarted.beginCertificate(subject, "a".repeat(64), "f".repeat(32)) },
+                KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        }
+        unchanged("accepted", { accepted.commitCertificate(subjects[0], "b".repeat(64)) }, KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        val (compact, binding) = bootstrap()
+        restarted.bindBootstrapInputs(binding)
+        unchanged("accepted", { restarted.beginCertificate("unplanned", "c".repeat(64), "e".repeat(32)) },
+            KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        restarted.acceptSignedBootstrap(compact)
+        check(state("accepted").phase() == TemporalPhase.VERIFIED)
+        unchanged("accepted", { restarted.beginCertificate("unplanned", "c".repeat(64), "e".repeat(32)) },
+            KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        // One certificate per SPKI and serial; refusals change nothing.
+        val unique = state("unique")
+        now[0] = h.generatedAt.minusSeconds(5)
+        unique.prepareProspective(h, fixture.binding.lockSha256)
+        issue(unique, listOf("ka-status-signer"))
+        unchanged("unique", { unique.beginCertificate("pid-status-signer", sha(chain.spki("ka-status-signer")),
+            serial("pid-status-signer")) }, KeyBrokerRefusalReason.WRONG_OPERATION)
+        unchanged("unique", { unique.beginCertificate("pid-status-signer", sha(chain.spki("pid-status-signer")),
+            serial("ka-status-signer")) }, KeyBrokerRefusalReason.WRONG_OPERATION)
+        issue(unique, listOf("pid-status-signer"))
+        // generated_at is the last second: one second later nothing is burned; after op 14 nothing either.
+        now[0] = h.generatedAt.plusSeconds(1)
+        unchanged("unique", { unique.beginCertificate("poa-status-signer", sha(chain.spki("poa-status-signer")),
+            serial("poa-status-signer")) }, KeyBrokerRefusalReason.MISSED_EXACT_TIME)
+        val bound = state("bound")
+        now[0] = h.generatedAt.minusSeconds(5)
+        bound.prepareProspective(h, fixture.binding.lockSha256)
+        bound.bindBootstrapInputs(binding)
+        unchanged("bound", { bound.beginCertificate("ka-status-signer", sha(chain.spki("ka-status-signer")),
+            serial("ka-status-signer")) }, KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        // A crash after the durable burn: the subject is never signed again, and op 17 fails the run closed.
+        val crashed = state("crashed")
+        crashed.prepareProspective(h, fixture.binding.lockSha256)
+        crashed.beginCertificate("wp-ka-signer", sha(chain.spki("wp-ka-signer")), serial("wp-ka-signer"))
+        val recovered = state("crashed")
+        unchanged("crashed", { recovered.beginCertificate("wp-ka-signer", sha(chain.spki("wp-ka-signer")),
+            serial("wp-ka-signer")) }, KeyBrokerRefusalReason.TEMPORAL_REPLAY)
+        issue(recovered, subjects - "wp-ka-signer")
+        recovered.bindBootstrapInputs(binding)
+        unchanged("crashed", { recovered.acceptSignedBootstrap(compact) }, KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+        // The old schema fails closed: no read, migration, rewrite, deletion or cleanup.
+        val old = root.resolve("old")
+        Files.createDirectory(old)
+        val legacy = StrictJson.parse(Files.readAllBytes(file("unique"))).objectValue().also {
+            it.members.remove("certificates")
+            it.members["schema"] = ts("BGOW-TEMPORAL-4")
+        }
+        Files.write(old.resolve("run-state.json"), CanonicalJson.bytes(legacy))
+        Files.setPosixFilePermissions(old.resolve("run-state.json"), java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"))
+        val legacyBytes = Files.readAllBytes(old.resolve("run-state.json"))
+        refuse(KeyBrokerRefusalReason.AUTHENTICATION_FAILED) { state("old") }
+        check(Files.readAllBytes(old.resolve("run-state.json")).contentEquals(legacyBytes) &&
+            Files.list(old).use { it.count() } == 1L) { "the old-schema file was touched" }
+        // Op 17 isolated pairs: the unedited bootstrap is accepted; each one-property edit is refused without change.
+        for ((index, negative) in bootstrapRowNegatives(h, subjects).withIndex()) {
+            val name = "pair-$index"
+            val target = state(name)
+            target.prepareProspective(h, fixture.binding.lockSha256)
+            issue(target)
+            val (edited, editedBinding) = bootstrap(negative.second)
+            target.bindBootstrapInputs(editedBinding)
+            unchanged(name, { target.acceptSignedBootstrap(edited) }, KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON)
+            // The broker of a cross-domain leaf issued nothing and compares nothing: the accepted op 17 is unchanged.
+            val bystander = state("bystander-$index")
+            bystander.prepareProspective(h, fixture.binding.lockSha256)
+            bystander.bindBootstrapInputs(editedBinding)
+            if (negative.first.startsWith("signing_not")) {
+                refuse(KeyBrokerRefusalReason.UNVERIFIED_RUN_HORIZON) { bystander.acceptSignedBootstrap(edited) }
+            } else bystander.acceptSignedBootstrap(edited)
+        }
+        val pair = state("pair-accepted")
+        pair.prepareProspective(h, fixture.binding.lockSha256)
+        issue(pair)
+        pair.bindBootstrapInputs(binding)
+        pair.acceptSignedBootstrap(compact)
+        println("NON_LIVE_CONTRACT_ONLY run certificate state: schema 5 burn/commit, restart, replay, crash, uniqueness, " +
+            "clock, phase, old schema and ${bootstrapRowNegatives(h, subjects).size} op 17 pairs passed")
+    } finally {
+        Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
+    }
+}

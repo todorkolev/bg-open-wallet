@@ -269,3 +269,81 @@ Their JWS, anchors and references are controlled fixtures and are labelled `NON_
 the capability and are never a live provider result. `runtime_smoke.py` drives the same authenticated manager
 route (prepare, genesis, bind, one-use bootstrap signature, retirement, accept, anchor) with task-local horizon
 inputs before any ordinary operation of every focus.
+
+## Pre-run run certificates (typed op 29, BGOW-001.169)
+
+The seven token-held CA keys and the ten static leaves directly under them get their run certificates before
+`generated_at`, when ordinary signing is closed by design. Op 29 (`signRunCertificate`: subject logical key id, subject
+SPKI DER, TBSCertificate DER; result the certificate DER) is the only pre-run CA door: only the `ops-platform` SVID,
+only in `PREPARED` (after op 13, before op 14) and only while the pre-run clock is not after `generated_at`; every other
+identity, phase, clock reading, subject, issuer domain or key is refused with an existing reason and no state change.
+Ordinary signing (op 1) stays refused for every key, CA keys included, until a verified run and a signed anchor at or
+after `run_start`; the post-run ordinary CA signing by the owner SVID is the pre-existing behaviour (consumers pin the
+bootstrap root DER digest). `spire-upstream-ca`, `transport-tls-root-ca` and every online signer are neither issuer nor
+subject: the plan does not contain them.
+
+**Hazard removed by construction.** `RunCertificatePlan` is one fixed seventeen-row table and the one TBS encoder that
+both the manager builder (`OwnerLockProducer certificates`, JDK-only, writes only TBS files) and the broker use. The
+broker reads only the serial (positive, 120 to 128 bits, unique among its issuances) and, for `verifier-request-signer`,
+the six RP registry-fixture strings (printable ASCII, at most 256 characters, the sixth 64 lowercase hex, the first also
+the name suffix) from a submitted TBS, re-encodes the TBS from its own row, the prospective horizon and its own keys,
+and signs only if the bytes are identical. No name, date, key, issuer, extension, criticality or encoding variant of a
+request reaches the token, so op 29 is no signature oracle. **Guarded, not removable here:** a cross-domain leaf's SPKI
+is manager-asserted (its own token is behind another broker); the issuing broker requires an on-curve uncompressed
+P-256 key that is none of its own keys and no SPKI it already certified. BGOW-001.86 checks the leaf SPKIs against op 18
+before op 14, and the oracle and first x5c use catch a consistent manager error.
+
+**One use, recovery, provenance.** The subject is burned durably (`BGOW-TEMPORAL-5`, member `certificates`: subject SPKI
+digest and serial) before the token signs; the certificate is verified under the issuer key and its DER digest committed
+after. A repeat, a restart replay or a crash-interrupted burn is refused `TEMPORAL_REPLAY` and never re-signed; a
+`BGOW-TEMPORAL-4` or any other file fails closed in the strict loader (`AUTHENTICATION_FAILED`, nothing migrated,
+rewritten or deleted: a run never spans two broker images). At op 17 a broker that issued certificates refuses a
+verified bootstrap unless every certificate it signed (cross-domain leaves included) has its `key_history` row, and
+every root its `trust_roots` row, with equal DER digest, SPKI digest, `valid_from` = notBefore and `valid_until` =
+notAfter; a burned but uncommitted subject fails the run closed. A broker that issued none keeps op 17 unchanged.
+
+| Field | Value | Canonical or chosen |
+|---|---|---|
+| notBefore, all 17 | prospective `run_start` | canonical (CA-31 from run start; status `EXACT_RUN_START`; RP `validRootProfile`; no x5c use before run start) |
+| notAfter `status-root-ca`, four status leaves | T + 31 d (T = `expires_at`) | canonical (status `root_and_leaf_not_after`) |
+| notAfter `rp-access-ca` | T + 31 d | canonical (`validRootProfile`) |
+| notAfter `pid-mdoc-iaca`, `poa-mdoc-iaca` | `run_start` + 31 d | canonical (`synthetic_iaca.validity_days`) |
+| notAfter `wp-wua-root-ca`, `pid-jwt-root-ca`, `device-signing-ca` | T + 31 d | chosen inside the canonical bound (to at most T + 31 d and 61 d) |
+| notAfter document signers | T | derived: min(notBefore + 30 d, T, IACA notAfter) |
+| notAfter `verifier-request-signer` | T | derived: at most 30 d and min(T, root notAfter), current through teardown |
+| notAfter `wp-ka-signer`, `wp-wia-signer`, `pid-sd-jwt-signer` | T | derived: SIGN-30 capped at teardown and root notAfter, current through teardown |
+| version, signature, key | X.509 v3, ecdsa-with-SHA256, P-256 | canonical |
+| serial | positive, 120 to 128 bits, OS CSPRNG, unique per issuer | canonical 128-bit CSPRNG; the 120-bit floor is the task bound |
+| subject `rp-access-ca` | `CN=BGOW Synthetic RP Access CA <run_id>` | the adapter's own issuer name |
+| subject `device-signing-ca` | `CN=synthetic-signing-ca-v1` | canonical (CTR-044, PAdES validator) |
+| subject `verifier-request-signer` | `CN=<run_id>:<rp_id>` | canonical (`RpAccessValidator`) |
+| every other subject | `CN=BGOW Synthetic <logical key id>` | chosen (no canon literal) |
+| name encoding; issuer name | one RDN, one UTF8String CN; the root's subject byte for byte | chosen; issuer equality canonical |
+| roots | critical CA:true pathlen 0; critical keyCertSign, cRLSign | canonical |
+| leaves | critical CA:false; critical digitalSignature | canonical |
+| SKI, AKI | non-critical; SHA-1 of the key bits; root AKI = own SKI, leaf AKI = issuer SKI | presence and match canonical; method chosen to equal the consumers' |
+| `rp-access-ca` | critical 1.3.6.1.4.1.55555.24.1: profile, profile id, run id, run_start, teardown | canonical (`RpAccessCa`) |
+| `verifier-request-signer` | non-critical EKU 1.0.18013.5.1.6, non-critical CRL DP `…/rp-access/<run_id>/crl.crl`, critical 24.2 (five fixed strings, six registry strings) | canonical (`RpAccessCa`) |
+| document signers | non-critical CRL DP from the mdoc template (`eu.europa.ec.eudi.pid.1`, `eu.europa.ec.av.1`) | canonical |
+| time encoding; extension order | UTCTime before 2050; BC, KU, EKU, SKI, AKI, CRL DP, binding | RFC 5280; chosen |
+
+**Independent oracle.** `CanonCertificateOracle` (test-only, never in an image) checks the seventeen DERs, and the
+nine-root set when the SPIRE and transport roots are supplied, against values parsed at run time from
+`baseline/test-profiles/onboarding-synthetic-v1.yaml` and literals of the accepted verifiers (`RpAccessCa.kt`,
+`MdocEngine.kt`, `Primitives.kt`, `WalletAttestationEngine.kt`, `PadesEngine.kt`). Its drift guard is exact-text
+presence of verifier and validator text only: no line number, file hash or builder, issuer or root-creation anchor, so a
+builder-side edit (BGOW-001.135, BGOW-001.170) cannot trip it. When a guarded verifier literal legitimately changes, the
+successor's plan commit declares `CanonCertificateOracle.kt` among its modified files, re-points the literal, gets an
+independent review and passes the oracle again; no broker image or registry is rebuilt for it. A test fails if the
+oracle names the plan, the builder or `Der`.
+
+**Drives.** `opsKeysTest` (`run-certificate-intent`, `run-certificate-oracle`, `run-certificate-state`) covers the
+plan, every one-element TBS mutation, the oracle's one-property negatives and the state rules over controlled keys;
+`temporal_contract_smoke.py --mode run-certificates` runs the door, refusals, restart, crash, old schema and the op 17
+isolated pairs on a real SoftHSM2 token and the real status-trust broker (controlled cross-domain leaf keys, injected
+clock), and `--mode run-certs-wallet` the same-domain subject-key rule and op 17 pairs of the wallet-provider broker; all
+are `NON_LIVE_CONTRACT_ONLY`. `runtime_smoke.py --focus run_certificates --classes <exact classes>` issues the seventeen
+certificates on every issuing broker over SPIFFE mTLS, binds the real rows (op 14 to 17) and runs the oracle over them;
+the six registry strings there are task-local stand-ins for the ones BGOW-001.86 supplies. The re-emitted producer
+registry supersedes the accepted BGOW-001.168 registry (`registry_smoke.SUPERSEDED`, `smoke.sh` reads the receipts from
+`BGOW_SUPERSEDED_REGISTRY`), which superseded the BGOW-001.151 one.

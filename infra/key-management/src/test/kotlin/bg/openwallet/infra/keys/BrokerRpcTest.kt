@@ -101,6 +101,13 @@ internal fun testBrokerRpc(moduleRoot: Path) {
         check(runCatching {
             client.sign(wrong.svid, definition.keyId, definition.purpose, definition.domain, payload)
         }.isFailure) { "caller SVID was not bound to its TLS certificate" }
+        // Op 29 exists only on the temporal broker: the in-process backend refuses it with a typed reason and signs nothing.
+        val manager = profile("spiffe://bg-open-wallet.test/ops-platform")
+        val certificate = runCatching {
+            RemoteKeyBrokerClient(tlsContext(manager, root), address, serverId)
+                .signRunCertificate(manager.svid, "status-root-ca", ByteArray(91), ByteArray(64))
+        }.exceptionOrNull() as? KeyBrokerRefusalException
+        check(certificate?.reason == KeyBrokerRefusalReason.WRONG_OPERATION) { "op 29 reached a non-temporal backend" }
 
         val macDefinition = requireNotNull(catalogue.static("pid-provider-abca-mac"))
         val macIdentity = profile("spiffe://bg-open-wallet.test/svc-pid")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cheap guards of the gate and registry harness: the one A3 parent pin and the accepted .151 registry naming (AC 7).
+"""Cheap guards of the gate and registry harness: the one parent pin and the accepted superseded registry naming (AC 9).
 
 Run from this directory: python3 -m unittest test_registry_pins. Nothing here builds an image or touches Docker.
 """
@@ -22,25 +22,25 @@ SHA = re.compile(r"\b[0-9a-f]{40}\b")
 
 
 class ParentGuard(unittest.TestCase):
-    def test_accepts_exact_a3_to_c(self):
+    def test_accepts_exact_pinned_parent_to_c(self):
         rs.require_exact_parent(CANDIDATE, CANDIDATE, rs.BASE)
 
     def test_refuses_wrong_parent(self):
         for parent in (A2, rs.SUPERSEDED["base"], CANDIDATE, ""):
-            with self.assertRaisesRegex(ValueError, "not exact A3 -> C"):
+            with self.assertRaisesRegex(ValueError, "not exact pinned parent -> C"):
                 rs.require_exact_parent(CANDIDATE, CANDIDATE, parent)
 
     def test_refuses_head_that_is_not_the_candidate(self):
-        with self.assertRaisesRegex(ValueError, "not exact A3 -> C"):
+        with self.assertRaisesRegex(ValueError, "not exact pinned parent -> C"):
             rs.require_exact_parent(CANDIDATE, "d" * 40, rs.BASE)
 
     def test_refuses_candidate_equal_to_the_base_or_malformed(self):
         for candidate in (rs.BASE, "abc", CANDIDATE.upper(), ""):
-            with self.assertRaisesRegex(ValueError, "directly after A3"):
+            with self.assertRaisesRegex(ValueError, "directly after the pinned parent"):
                 rs.require_exact_parent(candidate, candidate, rs.BASE)
 
     def test_the_four_consumers_share_the_one_pin(self):
-        self.assertEqual(rs.BASE, "1fe3934f4bfd34e0633324f7d92fc52e99714b9e")
+        self.assertEqual(rs.BASE, "66abb914b1432669d32400699ae82cdaaa10aa7a")
         for name in ("smoke.sh", "prepare_registry_manifest.py", "emit_registry.py"):
             text = (HERE / name).read_text()
             self.assertEqual(SHA.findall(text), [], f"{name} carries a commit literal of its own")
@@ -89,7 +89,7 @@ class Fixture(unittest.TestCase):
     def test_refuses_each_wrong_superseded_reference(self):
         for field, pattern in (("manifest_file_sha256", "manifest_file_sha256"), ("manifest_sha256", "manifest_sha256"),
                                ("registry_result_sha256", "registry_result_sha256"),
-                               ("candidate", "accepted C14 on A12"), ("base", "accepted C14 on A12"),
+                               ("candidate", "accepted candidate on its base"), ("base", "accepted candidate on its base"),
                                ("image_set_sha256", "image or config set"), ("config_sha256", "image or config set"),
                                ("broker_image_manifest_digest", "image or config set")):
             with self.subTest(field), self.assertRaisesRegex(ValueError, pattern):
@@ -110,15 +110,15 @@ class Fixture(unittest.TestCase):
                 mock.patch.dict(rs.SUPERSEDED, self.pins):
             rs.verified_superseded(Path("relative/dir"))
 
-    @unittest.skipUnless(os.environ.get("BGOW_SUPERSEDED_151_REGISTRY"), "needs the accepted .151 smoke-c14 receipts")
-    def test_accepts_the_real_accepted_151_receipts(self):
-        self.assertEqual(rs.verified_superseded(Path(os.environ["BGOW_SUPERSEDED_151_REGISTRY"])), rs.SUPERSEDED)
+    @unittest.skipUnless(os.environ.get("BGOW_SUPERSEDED_REGISTRY"), "needs the accepted superseded registry receipts")
+    def test_accepts_the_real_accepted_superseded_receipts(self):
+        self.assertEqual(rs.verified_superseded(Path(os.environ["BGOW_SUPERSEDED_REGISTRY"])), rs.SUPERSEDED)
 
 
 class ManifestNaming(unittest.TestCase):
     def manifest(self, **override):
         return {"task": rs.PRODUCER_TASK, "base": rs.BASE, "supersedes": dict(rs.SUPERSEDED),
-                "supersedes_locator": "/evidence/accepted-151", **override}
+                "supersedes_locator": "/evidence/accepted-superseded", **override}
 
     def test_accepts_the_named_superseded_registry(self):
         rs.require_superseded(self.manifest())
@@ -129,7 +129,7 @@ class ManifestNaming(unittest.TestCase):
                                ("wrong digest", self.manifest(supersedes=wrong)),
                                ("no locator", {k: v for k, v in self.manifest().items() if k != "supersedes_locator"}),
                                ("relative locator", self.manifest(supersedes_locator="evidence/x")),
-                               ("other task", self.manifest(task="BGOW-001.151")),
+                               ("other task", self.manifest(task=rs.SUPERSEDED["task"])),
                                ("A2 parent", self.manifest(base=A2))):
             with self.subTest(case), self.assertRaises(ValueError):
                 rs.require_superseded(manifest)
