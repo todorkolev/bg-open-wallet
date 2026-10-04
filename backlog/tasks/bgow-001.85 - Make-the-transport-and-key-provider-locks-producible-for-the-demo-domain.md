@@ -1,10 +1,11 @@
 ---
 id: BGOW-001.85
 title: Produce the synthetic transport and key-provider locks for the demo domain
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@bgow-85-implementation-opus55-a1'
 created_date: '2026-09-08 15:04'
-updated_date: '2026-10-04 06:20'
+updated_date: '2026-10-04 06:35'
 labels:
   - implementation
 milestone: m-0
@@ -85,3 +86,17 @@ Compose-pin rule (BGOW-001.151 NB-13): if this task changes the bytes of any of 
 
 Scope and input note (found by the exact-P preparation; the only Plan change): committing the two accepted locks makes `scripts/release/test_finalization.py` test_real_repository_discovery_reaches_absent_owner_lock (first absent owner lock `infra/key-management/locks/synthetic-key-provider-v1.lock.json`) false, because the first absent selected owner lock becomes `infra/platform/local/locks/synthetic-release-run-context-v1.lock.json`; this task therefore also declares that exact test file and changes only that expected path while keeping its can-fail negative, and any other path outside the declared fence stops for scope review. The CoreDNS 1.14.6 image is not part of the BGOW-001.151/BGOW-001.168 registry set and has no pin or pull receipt: this task performs one admitted pull of the official image by digest, records the receipt and binds that digest in the transport lock; no existing image is rebuilt, repaired or relocked.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker identity: bgow-85-implementation-opus55-a1 (Claude Opus 5.5 xhigh; NEW first-attempt worker; native registered worktree; host-authenticated local profile)
+Worker branch: codex/bgow-001-85-attempt-1
+Expected worker worktree: REUSED carrier /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-12 (container Git cwd; host alias /home/user/work/bg-open-wallet/.worktrees/bgow-001.151-attempt-12); the directory name is historical (BGOW-001.151 attempt 12 and BGOW-001.168 attempt 4; the branches codex/bgow-001-151-attempt-12 at C14 bfadd839 and codex/bgow-001-168-attempt-4 at C4 b63c6999 stay untouched); the checked-out branch becomes codex/bgow-001-85-attempt-1, created from A1 by the manager after A1 with a plain git switch -c
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.85 --base A1 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.85/1/bgow-85-implementation-opus55-a1; cheap focused checks first: python3 -B -m unittest scripts.platform.test_lock_admission_runtime scripts.platform.test_tls_matrix; python3 -B -m unittest discover -s scripts/release -p 'test_finalization.py'; the sealed focused :ops-keys lane as derived for BGOW-001.168 only if OpsKeysTest.kt or ProviderLock.kt changes; the one automated smoke drive over this task's own outputs (AC 4, command named in the worker's Phase B plan); git diff --check A1..C1; automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.85 --base A1 --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.85/1/bgow-85-implementation-opus55-a1 (after the frozen CRCP Phase B); automation/bin/swarm verify-candidate BGOW-001.85 --base A1 --candidate C1; make verify only when ROOT admits it
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.85/pprime-validation-20261004-sonnet55-a1/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: d0f63c3755cdece881f2b0b6ab84b22624fbe64653d74ede058bd6e252da124c
+Plan lineage (input evidence, not a dispatch field): the Plan and scope are the task-only commit a5c7ed2ef5a0de360c2c5b218315bef30b3d86c9 on 5bb87aff29017967f0aa6acaade575eba9011c65; the CoreDNS 1.14.6 digest lookup and image pull and the scripts/release/test_finalization.py expected-path flip are worker implementation inside that Plan; the sealed preparation packet is /home/user/bgow-scratch/evidence/BGOW-001.85/preparation-20261004-sonnet55-a1 (SHA256SUMS sha256 a44f1507efa3862dd045ba07b01e5162e81d37d038f2a2ab9fce7d7d1c76a4fd).
+<!-- SECTION:NOTES:END -->
