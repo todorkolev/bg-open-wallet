@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-09-08 15:04'
-updated_date: '2026-09-11 08:21'
+updated_date: '2026-10-04 16:28'
 labels:
   - implementation
 milestone: m-0
@@ -29,6 +29,7 @@ references:
   - docs/architecture/interfaces.md
 modified_files:
   - packages/testkit
+  - scripts/contracts/foundation.py
   - scripts/contracts/ownership_specs.py
   - scripts/contracts/test_foundation.py
 parent_task_id: BGOW-001
@@ -76,4 +77,6 @@ journey_ids: J-07; J-21
 Promote the test-sink contract into a running receiver plus a bilingual accessible viewer page inside the PKG-TESTKIT shared root, using the 256-bit one-time challenge canon fixes and the payload/receipt TTLs of the FULL aggregate table. Keep every isolation property Run 1 asserted, and prove the five refusal cases, the leakage absences and the axe gate. CTR-015 senders are wired by their own component tasks.
 
 Before freezing the candidate, compare every BGOW-001.144 selected-FULL control-plan and execution-contract byte with the assigned base and fail on drift. Keep task-owned implementation results outside the frozen plan and preserve their exact plan binding.
+
+Foundation prerequisite found by the BGOW-001.170 review: the component Compose gate requires a top-level packages/testkit/Dockerfile (scripts/build/component_compose.py: build context ".", dockerfile "Dockerfile"), but only COMPONENT.yaml, compose.yaml and package.json are claimable at that level (scripts/contracts/foundation.py COMPONENT_ROOT_TOP_LEVEL_BASENAMES). The first candidate that adds the runtime Dockerfile, this one, widens that reviewed set by exactly `Dockerfile` with its test and claims the file, as BGOW-001.130 did for package.json.
 <!-- SECTION:PLAN:END -->
