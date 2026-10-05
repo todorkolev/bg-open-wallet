@@ -3,11 +3,11 @@ id: BGOW-001.171
 title: >-
   Prepare the complete pre-bootstrap RP access and PID genesis family and
   re-emit its producer registry
-status: In Progress
+status: Rework
 assignee:
   - '@bgow-171-implementation-codex61-a1'
 created_date: '2026-10-04 22:58'
-updated_date: '2026-10-04 23:59'
+updated_date: '2026-10-05 09:49'
 labels:
   - feature
   - implementation
@@ -132,6 +132,27 @@ Before any image/device/gate operation, freshly measure the joint filesystem, cu
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 2
+Worker identity: bgow-171-implementation-codex61-a1 (same native /root/bgow_171_implementation_codex61_a1; accepted Codex gpt-6.1-sol/xhigh until2026-10-07T08:30Z; initialization unexposed)
+Worker branch: codex/bgow-001-171-attempt-2
+Expected worker worktree: Root-registered reuse of isolated native carrier /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-12 in fa2385b377cb, switched only after independently checked committed A2; host carrier alias Git invalid
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.171/preparation-a2-codex61-20261005/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: 7783bc4923c13897afbabc735e38bc47bc68fa23d416e5aab2d4b70000ee2802
+Reviewed contract: retain reviewed P6e0673efc23809eb317214b8e5e06c9b39ceb9c1 Description/AC/DoD/Plan and exact24 source fences unchanged; all AC1-9/DoD1-3 unchecked. Next C2 sole direct parent of Root-created A2. Real exact-A2 pre-work required before source generation/build/focused work.
+Previous attempt archive: attempt1 A1=45d7f84c094054063f90ac90eb37815237b4f44c; immutable C1=f3e15547aa49ec2a611a30833e473e4981adaa9e; tree d476fd2e44a26053f7c9fcaca8bdcf2a3a269f6f; preserved pushed codex/bgow-001-171-attempt-1. S17 actual native/wrapper/sealed aggregate exit1: production-entrypoint-wiring refused missing BGOW_BOOTSTRAP_SIGNER_KEY_VERSION;21 earlier RP tests passed and2 later registered tests not reached; OPS/compiled-boundary/CA/PID-PG reached without task refusal; conditional exports not reached/empty. Terminal f675e78921a9164cdd7a4736caa7bd5c4c2c7aaa948b5390ff0b29a9f8689dbc; MIRROR35 b8c09a2ff58abb9df364b6a60650d939dc49907f9896f7d142e66075e55c62f1. No task acceptance/full make verify/device/producer/registry/reviews. Original C1 packet c76129d52beff04576bedef0603372a14b03e39c2a302fb9b2982df036345bac and PhaseB b666a156b648eda8e4a5ba8df063bba6429b026980fc7872bc69dabbc8172fa9 retain their limited truth.
+Consolidated Rework R1: align real production MainKt fixture with authentic controlled prepared-bootstrap/genesis/public pins/artifact/root/SPKI/horizon inputs and exact no-resign/empty-audit/reopen invariants; keep missing/mixed/foreign/future/store-conflict refusals, main-only/TLS/audit admission and all registered assertions/lost-test mappings. Production optional import/fresh-zero fallback, skip or dummy bootstrap prohibited. Proposed correction remains a hypothesis until changed compiled positive/causal controls execute.
+Whole-family remaining delta: genuine AndroidKeyStore CSR/PoP/custody/leaf and Java causal controls; exact-C compiled production/separate oracle exports; rebuilt broker whole SoftHSM/OpenBao/SPIRE/transport/device50history/9roots/3genesis/bootstrap/destruction/soleNEXT/projection drive; actual CA/RP/PID core imports; affected certificate/oracle and9 runtime/26 live/7 pending registry rows; registry supersedes .169/.168/.151; exact-C2 required gates and fresh whole technical/security reviews. No consumer/human PASS.
+Coverage reuse: retain77 scoped NON_LIVE source properties under e8b3525ca6a9c2d1e9e11f371570719583f87eade4248a0b88d89b02ec6a1966 with original S14 70/7 exit1 and separate3+4 supplements. Reuse only with proved test/helper/production/canon/mutant input equality; no successful-target repetition solely for new attempt/commit. Changed RP and mandatory exact-C2 gates justify future checks. Old PhaseB readiness and historical exports are not new readiness/acceptance.
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.171 --base A --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.171/2/bgow-171-implementation-codex61-a1; sealed focused :ops-keys:opsKeysTest/:opsKeysCompiledBoundary, :adp-rp-access-ca:check, :svc-rpreg:check, :svc-status:check (exact current argv/writable mirror/toolchain derived at A and retained); (cd infra/key-management && python3 -B -m unittest test_registry_pins); complete8-family Phase-A actual-class positive/causal-refusal matrix including ordinary pre-bootstrap signing refusal and import/recovery; real pinned reader-device provisioning positive/negative; affected op29 certificate/oracle regression, one complete rebuilt-image token-backed producer drive and all9 provider runtime tests/26 live rows/7 pending rows retained; frozen CRCP-PHASE-B.json and sidecar, then automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.171 --base A --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.171/2/bgow-171-implementation-codex61-a1; git diff --check A..C; automation/bin/swarm verify-candidate BGOW-001.171 --base A --candidate C; one make verify after fresh forecast and Root stage admission; fresh exactC whole technical and separate focused security reviews
+Attempt2 verification additions: retain every current task command from attempt1 Notes/Plan. New exact-A2 pre-work; admitted changed RP startup positive/causal controls with exact lost/inert mapping; genuine device provisioning controls; Python registry-pin tests; complete rebuilt-image producer/certificate/runtime/registry smoke; frozen A2-bound PhaseB/sidecar/pre-candidate; git diff --check A2..C2; automation/bin/swarm verify-candidate BGOW-001.171 --base A2 --candidate C2; one make verify after fresh admission; independent exact-C2 technical/security reviews. Never replace these with historical diagnostics.
+Forward controls and demo: unchanged original map3325b5561eeab05ccbf7dba47e0b9bfea8bb6035775d07f62201459831553485; carry .134/.95 conditional PID, .134 stale CURRENT and P4 N6-N11 to owners' next permitted checkpoints. .171 has no own human demo; .86 automated AC3 mandatory/human AC4 final walkthrough pending.
+Capacity/routing: fresh manifest/path/layer/cache/overlap and exact Root admission filename/decision before each heavy stage. No cleanup/prune/pause/timer/daemon. Accepted temporary Codex gpt-6.1-sol/xhigh route until2026-10-07T08:30Z; actual native initialization event unexposed. Root retains all campaign ownership.
+Original planning evidence/Notes: preserve the complete attempt1 planning-evidence block verbatim as archived context, including .86 W/W2 exclusions, current contract/forwards and prior PhaseA bytes; do not relabel historical receipts.
+
+Superseded attempt1 Notes and planning evidence, retained verbatim:
+
+````text
 Attempt: 1
 Worker identity: bgow-171-implementation-codex61-a1 (reserved native /root/bgow_171_implementation_codex61_a1; accepted Codex gpt-6.1-sol/xhigh under temporary owner routing until2026-10-07T08:30Z; actual native initialization event unexposed)
 Worker branch: codex/bgow-001-171-attempt-1
@@ -150,4 +171,5 @@ Confirmed whole-genesis gap after BGOW-001.86 attempt2; this is a new producer p
 Source causal packet: /home/user/bgow-scratch/evidence/BGOW-001.86/2/bgow-86-implementation-codex61-a2/WHOLE-GENESIS-DIAGNOSIS.md (report SHA-256 6cb22fe20e82459d329e9d3cd8bd40c05a0db79f99ee866d1e62455ef2fed541); PACKET-SEAL.jcs.json SHA-256 927e98a038621c636be147a117e68fd60c8ab97a02da0956ee25c585da930a21; SHA256SUMS 205ae2fb28fb297f56fb996534f1be671f8e9d4a0a6fa8ae06035f877d4d1a2b. Nine executed shipped-class controls (4positive/5refusal), API inventory and50FULL history rows are retained input evidence only.
 Original .86 W35a1b0d8bac5277d6735f32863509890a6585e63 and current W2 94294d18f1c696b8efe50aa362647452dc5c3e32 stay preserved and are not this task's executable input or candidate.
 Planning packet: /home/user/bgow-scratch/evidence/BGOW-001.86/prerequisite-plan-codex61-20261004. Exact new P requires one fresh independent Codex semantic review and current automation/dispatch validation before activation. Temporary accepted routing Codex gpt-6.1-sol/xhigh until2026-10-07T08:30Z; read current routing at dispatch. Native initialization event unexposed; no invented provenance.
+````
 <!-- SECTION:NOTES:END -->
