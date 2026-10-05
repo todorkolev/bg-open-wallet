@@ -3,10 +3,11 @@ id: BGOW-001.171
 title: >-
   Prepare the complete pre-bootstrap RP access and PID genesis family and
   re-emit its producer registry
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@bgow-171-implementation-codex61-a1'
 created_date: '2026-10-04 22:58'
-updated_date: '2026-10-04 22:58'
+updated_date: '2026-10-04 23:59'
 labels:
   - feature
   - implementation
@@ -131,6 +132,20 @@ Before any image/device/gate operation, freshly measure the joint filesystem, cu
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Attempt: 1
+Worker identity: bgow-171-implementation-codex61-a1 (reserved native /root/bgow_171_implementation_codex61_a1; accepted Codex gpt-6.1-sol/xhigh under temporary owner routing until2026-10-07T08:30Z; actual native initialization event unexposed)
+Worker branch: codex/bgow-001-171-attempt-1
+Expected worker worktree: registered isolated native carrier /workspaces/bg-open-wallet/.worktrees/bgow-001.151-attempt-12 in fa2385b377cb, switched by Root only after committed A; host carrier alias Git invalid
+Verification commands: automation/bin/swarm preflight --phase pre-work --task BGOW-001.171 --base A --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.171/1/bgow-171-implementation-codex61-a1; sealed focused :ops-keys:opsKeysTest/:opsKeysCompiledBoundary, :adp-rp-access-ca:check, :svc-rpreg:check, :svc-status:check (exact current argv/writable mirror/toolchain derived at A and retained); (cd infra/key-management && python3 -B -m unittest test_registry_pins); complete8-family Phase-A actual-class positive/causal-refusal matrix including ordinary pre-bootstrap signing refusal and import/recovery; real pinned reader-device provisioning positive/negative; affected op29 certificate/oracle regression, one complete rebuilt-image token-backed producer drive and all9 provider runtime tests/26 live rows/7 pending rows retained; frozen CRCP-PHASE-B.json and sidecar, then automation/bin/swarm preflight --phase pre-candidate --task BGOW-001.171 --base A --evidence /home/vscode/bgow-scratch/evidence/BGOW-001.171/1/bgow-171-implementation-codex61-a1; git diff --check A..C; automation/bin/swarm verify-candidate BGOW-001.171 --base A --candidate C; one make verify after fresh forecast and Root stage admission; fresh exactC whole technical and separate focused security reviews
+CRCP Phase A: TRIGGERED
+CRCP Phase A locator: /home/user/bgow-scratch/evidence/BGOW-001.171/preparation-a1-codex61-20261004/CRCP-PHASE-A.md
+CRCP Phase A SHA-256: b7bff68505aecf2bc4d2d2bf5286178d1ffa0d727813764f661fa95712bf9f21
+Reviewed contract: exact P 6e0673efc23809eb317214b8e5e06c9b39ceb9c1; fresh semantic READY/0BLOCKING/2NONBLOCKING and one full current-P automation/dispatch validation PASS. The complete8-family producer and ordinary exact declared fence remain frozen. This task has no own human demo; .86 AC4 remains deferred and automated AC3 remains required.
+Forward controls: P4 N6-N11 retain .88/.170/.93/.134 owners; current semantic N1 per-format public PID consumers stays .134/.95 and N2 stale .134 CURRENT wording stays .134 at its next permitted checkpoint. Full forward map /home/user/bgow-scratch/evidence/BGOW-001.171/preparation-a1-codex61-20261004/FORWARD-CONTROLS.md SHA-256 3325b5561eeab05ccbf7dba47e0b9bfea8bb6035775d07f62201459831553485. No successor task or reviewed Plan patch here.
+Capacity: this small preparation does not admit source/image/emulator/live/full gates. Fresh manifest/path/overlap forecast and Root admission precede heavy work; BG allocation42949672960B/joint floor23760732160B already include one10GiB reserve plus nonBG reservation. No cleanup/prune/timer/pause change.
+
+Planning evidence and Notes retained verbatim from P:
+
 Confirmed whole-genesis gap after BGOW-001.86 attempt2; this is a new producer prerequisite, not candidate/revalidation of accepted .169/.85/.168.
 Source causal packet: /home/user/bgow-scratch/evidence/BGOW-001.86/2/bgow-86-implementation-codex61-a2/WHOLE-GENESIS-DIAGNOSIS.md (report SHA-256 6cb22fe20e82459d329e9d3cd8bd40c05a0db79f99ee866d1e62455ef2fed541); PACKET-SEAL.jcs.json SHA-256 927e98a038621c636be147a117e68fd60c8ab97a02da0956ee25c585da930a21; SHA256SUMS 205ae2fb28fb297f56fb996534f1be671f8e9d4a0a6fa8ae06035f877d4d1a2b. Nine executed shipped-class controls (4positive/5refusal), API inventory and50FULL history rows are retained input evidence only.
 Original .86 W35a1b0d8bac5277d6735f32863509890a6585e63 and current W2 94294d18f1c696b8efe50aa362647452dc5c3e32 stay preserved and are not this task's executable input or candidate.
