@@ -10,9 +10,7 @@ import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
-import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
-import java.security.spec.ECFieldFp
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -117,12 +115,6 @@ internal object X509Certificates {
     private const val EXTENDED_KEY_USAGE_OID = "2.5.29.37"
     private const val COMMON_NAME_OID = "2.5.4.3"
     private val random = SecureRandom()
-    private val p256Field = BigInteger("FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF", 16)
-    private val p256A = BigInteger("FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC", 16)
-    private val p256B = BigInteger("5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B", 16)
-    private val p256GeneratorX = BigInteger("6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296", 16)
-    private val p256GeneratorY = BigInteger("4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5", 16)
-    private val p256Order = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
 
     fun parse(der: ByteArray): X509Certificate = CertificateFactory.getInstance("X.509")
         .generateCertificate(ByteArrayInputStream(der)) as X509Certificate
@@ -185,23 +177,7 @@ internal object X509Certificates {
         return SyntheticCertificateChain(certificate(leafTbs, caPair.private), root)
     }
 
-    fun requireP256(publicKey: PublicKey) {
-        require(publicKey is ECPublicKey && publicKey.algorithm == "EC") { "public key is not EC" }
-        val parameters = publicKey.params
-        val field = parameters.curve.field
-        require(
-            field is ECFieldFp &&
-                field.p == p256Field &&
-                parameters.curve.a == p256A &&
-                parameters.curve.b == p256B &&
-                parameters.generator.affineX == p256GeneratorX &&
-                parameters.generator.affineY == p256GeneratorY &&
-                parameters.order == p256Order &&
-                parameters.cofactor == 1,
-        ) {
-            "public key is not P-256"
-        }
-    }
+    fun requireP256(publicKey: PublicKey) = EcdsaP1363.requireP256PublicKey(publicKey)
 
     private fun certificateBody(
         publicKey: PublicKey,
@@ -212,7 +188,7 @@ internal object X509Certificates {
         notAfter: Instant,
         extensions: List<ByteArray>,
     ): ByteArray = DerEncoding.sequence(
-        DerEncoding.context(0, DerEncoding.integer(BigInteger.TWO)),
+        DerEncoding.context(0, DerEncoding.integer(BigInteger.valueOf(2L))),
         DerEncoding.integer(serial),
         algorithmIdentifier(),
         issuer,
@@ -288,12 +264,7 @@ object CoseSign1 {
 
     fun signDetached(privateKey: PrivateKey, detachedPayload: ByteArray): ByteArray {
         require(detachedPayload.isNotEmpty()) { "COSE detached payload is absent" }
-        val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
-            initSign(privateKey)
-            update(signatureStructure(detachedPayload))
-            sign()
-        }
-        require(signature.size == 64) { "ES256 signature is not P-1363 encoded" }
+        val signature = EcdsaP1363.sign(privateKey, signatureStructure(detachedPayload))
         return CborEncoding.array(
             CborEncoding.bytes(protectedHeader),
             CborEncoding.map(),
@@ -306,12 +277,8 @@ object CoseSign1 {
         X509Certificates.requireP256(publicKey)
         if (detachedPayload.isEmpty()) return false
         val parsed = runCatching { CoseSign1Reader(coseSign1).read() }.getOrNull() ?: return false
-        if (!parsed.protectedHeader.contentEquals(protectedHeader) || parsed.signature.size != 64) return false
-        return Signature.getInstance("SHA256withECDSAinP1363Format").run {
-            initVerify(publicKey)
-            update(signatureStructure(detachedPayload))
-            verify(parsed.signature)
-        }
+        if (!parsed.protectedHeader.contentEquals(protectedHeader)) return false
+        return EcdsaP1363.verify(publicKey, signatureStructure(detachedPayload), parsed.signature)
     }
 
     private fun signatureStructure(payload: ByteArray): ByteArray = CborEncoding.array(

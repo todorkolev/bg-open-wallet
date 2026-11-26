@@ -104,7 +104,10 @@ class SyntheticDeviceSigningClient(
             val signingInput = (Encoding.base64Url(header) + "." + Encoding.base64Url(payload))
                 .toByteArray(StandardCharsets.US_ASCII)
             val authorization = adapter.freshAuthorization(handle, "SIGN", 1)
-            val signature = ecdsaDerToLowSP1363(adapter.sign(handle, authorization, signingInput))
+            val signature = EcdsaP1363.derToP1363(
+                adapter.sign(handle, authorization, signingInput),
+                normalizeLowS = true,
+            )
             val compact = signingInput + byteArrayOf('.'.code.toByte()) +
                 Encoding.base64Url(signature).toByteArray(StandardCharsets.US_ASCII)
             activeHandle = handle
@@ -263,31 +266,6 @@ class SyntheticDeviceSigningClient(
             if (result != 0) return result
         }
         return left.size.compareTo(right.size)
-    }
-
-    private fun ecdsaDerToLowSP1363(der: ByteArray): ByteArray {
-        require(der.size in 8..72 && der[0] == 0x30.toByte()) { "ES256 signature is not a DER sequence" }
-        var offset = 1
-        require((der[offset++].toInt() and 0xff) == der.size - 2) { "ES256 DER sequence length is invalid" }
-        fun integer(): BigInteger {
-            require(offset + 2 <= der.size && der[offset++] == 0x02.toByte()) { "ES256 DER integer is absent" }
-            val length = der[offset++].toInt() and 0xff
-            require(length in 1..33 && offset + length <= der.size) { "ES256 DER integer length is invalid" }
-            return BigInteger(1, der.copyOfRange(offset, offset + length)).also { offset += length }
-        }
-        val r = integer()
-        var s = integer()
-        require(offset == der.size) { "ES256 DER signature has trailing bytes" }
-        val order = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
-        require(r.signum() > 0 && r < order && s.signum() > 0 && s < order) { "ES256 signature scalar is out of range" }
-        if (s > order.shiftRight(1)) s = order.subtract(s)
-        fun fixed(value: BigInteger): ByteArray {
-            val encoded = value.toByteArray()
-            val unsigned = if (encoded.size == 33 && encoded[0] == 0.toByte()) encoded.copyOfRange(1, encoded.size) else encoded
-            require(unsigned.size <= 32) { "ES256 signature scalar exceeds P-256" }
-            return ByteArray(32 - unsigned.size) + unsigned
-        }
-        return fixed(r) + fixed(s)
     }
 }
 

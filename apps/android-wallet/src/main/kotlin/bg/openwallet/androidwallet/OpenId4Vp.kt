@@ -9,7 +9,6 @@ import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.SecureRandom
-import java.security.Signature
 import java.security.cert.CertPathValidator
 import java.security.cert.CertificateFactory
 import java.security.cert.PKIXParameters
@@ -192,7 +191,7 @@ object OpenId4VpRequestValidator {
         if (parts[2].isEmpty()) reject(OpenId4VpRejection.JAR_UNSIGNED)
         return try {
             val signature = Encoding.decodeBase64Url(parts[2], "JAR signature")
-            if (signature.size != 64) reject(OpenId4VpRejection.JAR_SIGNATURE_INVALID)
+            if (signature.size != EcdsaP1363.SIGNATURE_BYTES) reject(OpenId4VpRejection.JAR_SIGNATURE_INVALID)
             CompactJws(
                 Encoding.decodeBase64Url(parts[0], "JAR header"),
                 Encoding.decodeBase64Url(parts[1], "JAR payload"),
@@ -285,7 +284,7 @@ object OpenId4VpRequestValidator {
     }
 
     private fun verifyProjection(projection: SignedRelyingPartyProjection) {
-        val verified = projection.signature.size == 64 && verifyEs256(
+        val verified = projection.signature.size == EcdsaP1363.SIGNATURE_BYTES && verifyEs256(
             projectionPayload(projection), projection.signature, projection.signerPublicKey,
         )
         if (!verified) reject(OpenId4VpRejection.PROJECTION_SIGNATURE_INVALID)
@@ -396,11 +395,7 @@ object OpenId4VpRequestValidator {
     }
 
     private fun verifyEs256(input: ByteArray, signature: ByteArray, publicKey: java.security.PublicKey): Boolean = try {
-        Signature.getInstance("SHA256withECDSAinP1363Format").run {
-            initVerify(publicKey)
-            update(input)
-            verify(signature)
-        }
+        EcdsaP1363.verify(publicKey, input, signature)
     } catch (_: Exception) {
         false
     }

@@ -331,7 +331,7 @@ private val regressions = listOf(
         ).forEach { rejected -> check(!MobileBoundaryPolicy.grade(rejected).accepted) }
     },
 ) + activationPidPoaRegressions + presentationSigningRightsRegressions + openId4VpRegressions +
-    localHistoryRegressions
+    localHistoryRegressions + ecdsaP1363Regressions
 
 fun main() {
     val filter = System.getenv("BGOW_TEST_FILTER").orEmpty()
