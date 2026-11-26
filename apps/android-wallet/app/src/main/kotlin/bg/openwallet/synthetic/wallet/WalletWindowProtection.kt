@@ -1,0 +1,47 @@
+package bg.openwallet.synthetic.wallet
+
+import android.content.pm.ApplicationInfo
+import android.os.Build
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
+import androidx.activity.ComponentActivity
+import bg.openwallet.androidwallet.AndroidShellPlatformBridge
+import bg.openwallet.androidwallet.EncryptedStoreContract
+import bg.openwallet.androidwallet.ShellPlatformContract
+import bg.openwallet.androidwallet.WalletShell
+
+internal class WalletWindowProtection(private val activity: ComponentActivity) : AndroidShellPlatformBridge {
+    fun enforce() {
+        val backupDisabled = activity.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP == 0
+        WalletShell.enforcePlatformContract(shellPlatformContract(backupDisabled), this)
+    }
+
+    override fun apply(contract: ShellPlatformContract) {
+        activity.window.addFlags(WALLET_WINDOW_FLAGS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activity.setRecentsScreenshotEnabled(false)
+        }
+
+        check(activity.window.attributes.flags and FLAG_SECURE != 0)
+    }
+}
+
+internal const val WALLET_WINDOW_FLAGS = FLAG_SECURE
+
+internal fun shellPlatformContract(backupDisabled: Boolean) = ShellPlatformContract(
+    noBackupApplied = backupDisabled,
+    screenshotMitigationApplied = true,
+    appSwitcherObscured = true,
+    clipboardDisabled = true,
+    genericShareDisabled = true,
+    sensitiveNotificationsDisabled = true,
+    platformIndexingDisabled = true,
+    // The shell has no persistent wallet data. Language is the only disk preference.
+    encryptedStoreContract = EncryptedStoreContract(
+        encryptedAtRest = true,
+        integrityProtected = true,
+        noBackup = backupDisabled,
+        noDefaultSync = true,
+        excludedFromPlatformIndexing = true,
+        hasPlaintextSidecar = false,
+    ),
+)

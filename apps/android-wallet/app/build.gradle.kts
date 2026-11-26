@@ -1,108 +1,62 @@
 plugins {
-    base
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.android.library) apply false
+    alias(libs.plugins.kotlin.compose)
 }
 
-// BGOW-001.130 registers :app-and-app as the Android application module at
-// apps/android-wallet/app. The wallet core library stays where it is, at
-// :app-and, and is consumed through its `walletCoreClasses` configuration
-// rather than moved or duplicated here. The application shell itself remains
-// BGOW-001.90, so both source sets are still empty: the compile tasks are
-// registered and reached, and they have nothing to compile until that task
-// adds it.
-val kotlinVersion = "2.3.20"
-val gradleLib = requireNotNull(gradle.gradleHomeDir).resolve("lib")
-val compilerClasspath = files(fileTree(gradleLib) { include("*.jar") })
-val kotlinRuntime = files(gradleLib.resolve("kotlin-stdlib-$kotlinVersion.jar"))
-val moduleRoot = projectDir
-val applicationManifest = moduleRoot.resolve("src/main/AndroidManifest.xml")
-val mainClasses = layout.buildDirectory.dir("classes/main")
-val testClasses = layout.buildDirectory.dir("classes/test")
-val mainSources = fileTree(moduleRoot.resolve("src/main/kotlin")) { include("**/*.kt") }
-val testSources = fileTree(moduleRoot.resolve("src/test/kotlin")) { include("**/*.kt") }
+val runSuffix = providers.gradleProperty("bgowRunSuffix")
+val walletApplicationId = runSuffix.map { suffix ->
+    require(suffix.matches(Regex("[0-9a-f]{32}"))) {
+        "bgowRunSuffix must be the 32 lowercase hexadecimal digits of the run-scoped identity."
+    }
+    "bg.openwallet.synthetic.r$suffix.wallet"
+}.orElse("bg.openwallet.synthetic.wallet")
 
-val walletCore by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
+android {
+    namespace = "bg.openwallet.synthetic.wallet"
+    compileSdk = 37
+    buildToolsVersion = "37.0.0"
+
+    defaultConfig {
+        applicationId = walletApplicationId.get()
+        minSdk = 29
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.1.0-synthetic"
+    }
+
+    buildFeatures {
+        buildConfig = true
+        compose = true
+    }
+
+    // AndroidX publishes this pre-stripped binary. Package it without requiring an NDK.
+    packaging.jniLibs.keepDebugSymbols += "**/libandroidx.graphics.path.so"
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
 }
 
 dependencies {
-    walletCore(project(path = ":app-and", configuration = "walletCoreClasses"))
-}
+    implementation(project(":wallet-core"))
+    implementation(libs.androidx.activity.compose)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.material3)
+    testImplementation("junit:junit:4.13.2")
 
-val compileKotlin by tasks.registering(JavaExec::class) {
-    group = "build"
-    description = "Compiles the Android wallet application module against the wallet core"
-    mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
-    classpath = compilerClasspath
-    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(mainSources)
-    inputs.files(walletCore)
-    outputs.dir(mainClasses)
-    onlyIf { !mainSources.isEmpty }
-    doFirst {
-        args(
-            "-Werror",
-            "-no-stdlib",
-            "-no-reflect",
-            "-classpath", files(walletCore, kotlinRuntime).asPath,
-            "-d", mainClasses.get().asFile.absolutePath,
-            "-jvm-target", "25",
-            *mainSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
-        )
+    // Use the Lifecycle and Saved State artifacts admitted to the sealed Maven repository.
+    constraints {
+        implementation("androidx.lifecycle:lifecycle-common-java8:2.10.0")
+        implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+        implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")
+        implementation("androidx.savedstate:savedstate-ktx:1.4.0")
     }
 }
 
-val compileTestKotlin by tasks.registering(JavaExec::class) {
-    group = "build"
-    description = "Compiles the Android wallet application module regressions"
-    dependsOn(compileKotlin)
-    mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
-    classpath = compilerClasspath
-    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources)
-    outputs.dir(testClasses)
-    onlyIf { !testSources.isEmpty }
-    doFirst {
-        args(
-            "-Werror",
-            "-no-stdlib",
-            "-no-reflect",
-            "-classpath", files(mainClasses, walletCore, kotlinRuntime).asPath,
-            "-d", testClasses.get().asFile.absolutePath,
-            "-jvm-target", "25",
-            *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
-        )
-    }
-}
-
-// A registration whose descriptor, manifest or consumed core is missing is not
-// a buildable module. This task decides that against real bytes on every run
-// instead of leaving it for the task that adds the shell to discover.
-val androidApplicationRegistration by tasks.registering {
-    group = "verification"
-    description = "Checks that the Android wallet application module is buildable and empty"
-    dependsOn(compileTestKotlin)
-    inputs.file(applicationManifest)
-    inputs.files(walletCore)
-    val resolvedWalletCore = walletCore
-    val mainSourceCount = mainSources.files.size
-    val testSourceCount = testSources.files.size
-    doLast {
-        check(applicationManifest.isFile) {
-            "APPLICATION_MANIFEST_ABSENT: ${applicationManifest.path}"
-        }
-        check(resolvedWalletCore.files.isNotEmpty()) { "WALLET_CORE_NOT_CONSUMED: :app-and" }
-        logger.lifecycle(
-            "android_application_module=:app-and-app wallet_core=${resolvedWalletCore.files.size} " +
-                "main_sources=$mainSourceCount test_sources=$testSourceCount",
-        )
-    }
-}
-
-val androidApplicationCheck = tasks.named("check") {
-    dependsOn(androidApplicationRegistration)
-}
-
-rootProject.tasks.named("check") {
-    dependsOn(androidApplicationCheck)
+tasks.withType<Test>().configureEach {
+    inputs.dir(layout.projectDirectory.dir("src/main"))
+    systemProperty("wallet.mainSources", layout.projectDirectory.dir("src/main").asFile.absolutePath)
 }

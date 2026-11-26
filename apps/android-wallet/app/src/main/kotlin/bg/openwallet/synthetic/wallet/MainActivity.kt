@@ -1,0 +1,60 @@
+package bg.openwallet.synthetic.wallet
+
+import android.content.res.Configuration
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
+import bg.openwallet.androidwallet.WalletLocale
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    private val session by viewModels<WalletSession>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WalletWindowProtection(this).enforce()
+        val captureAllowed = enableSyntheticCaptureIfRequested()
+        enableEdgeToEdge()
+
+        val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
+        setContent {
+            var locale by remember {
+                mutableStateOf(if (preferences.getString("language", null) == "en") WalletLocale.EN else WalletLocale.BG)
+            }
+            val deviceConfiguration = LocalConfiguration.current
+            val walletConfiguration = remember(deviceConfiguration, locale) {
+                Configuration(deviceConfiguration).apply { setLocale(Locale.forLanguageTag(locale.languageTag)) }
+            }
+            val walletResources = remember(walletConfiguration) {
+                createConfigurationContext(walletConfiguration).resources
+            }
+
+            CompositionLocalProvider(
+                LocalConfiguration provides walletConfiguration,
+                LocalResources provides walletResources,
+            ) {
+                WalletTheme {
+                    WalletApp(session, locale, captureAllowed) { selected ->
+                        preferences.edit().putString("language", selected.languageTag).apply()
+                        locale = selected
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val WalletLocale.languageTag: String
+    get() = when (this) {
+        WalletLocale.BG -> "bg"
+        WalletLocale.EN -> "en"
+    }
