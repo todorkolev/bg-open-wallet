@@ -31,6 +31,7 @@ GAP_ASSESSMENT = ROOT / "docs/compliance/gap-assessment.md"
 COMPLIANCE_INDEX = ROOT / "docs/compliance/README.md"
 EXCEPTIONS = ROOT / "baseline/exceptions.md"
 UPSTREAM_INDEX = ROOT / "docs/upstream/README.md"
+ANDROID_UI_REFRESH = ROOT / "docs/upstream/android-ui-refresh-2026-11.md"
 BASELINE_INDEX = ROOT / "baseline/README.md"
 DECISIONS_INDEX = ROOT / "docs/governance/decision-register.md"
 WORK_PACKAGES = ROOT / "docs/delivery/work-packages.md"
@@ -13190,7 +13191,7 @@ def validate_implementation_source_gitlinks(
     gitlinks: dict[str, str],
     errors: list[str],
 ) -> None:
-    """Bind every recorded implementation source to the current Git index."""
+    """Bind every recorded implementation source to its baseline gitlink."""
 
     for field, path in IMPLEMENTATION_SOURCE_GITLINKS.items():
         recorded_commit = source_baseline.get(field)
@@ -13211,8 +13212,46 @@ def validate_implementation_source_gitlinks(
         elif recorded_commit != current_commit:
             errors.append(
                 "baseline/versions.lock: implementation_source_baseline."
-                f"{field} does not match current gitlink {path!r}"
+                f"{field} does not match baseline gitlink {path!r}"
             )
+
+
+def upstream_gitlinks_at_baseline(
+    gitlinks: dict[str, str],
+    modules: dict[str, dict[str, str]],
+    errors: list[str],
+) -> dict[str, str]:
+    """Verify the recorded reference refresh and reconstruct the baseline pins."""
+    text = required_text(ANDROID_UI_REFRESH, errors, "Android UI reference refresh")
+    baseline = gitlinks.copy()
+    if text is None:
+        return baseline
+    section = text.partition("\n## Refreshed gitlinks\n")[2].partition("\n## ")[0]
+    rows = [line for line in section.splitlines() if line.startswith("|")][2:]
+    location = str(ANDROID_UI_REFRESH.relative_to(ROOT))
+    if not rows:
+        errors.append(f"{location}: missing refreshed gitlink rows")
+    seen: set[str] = set()
+    for line in rows:
+        match = re.fullmatch(
+            r"\| `(upstream/[^`|]+)` \| `([0-9a-f]{40})` \| "
+            r"`([0-9a-f]{40})` \| `([^`|]+)` \| .+ \|",
+            line,
+        )
+        if match is None:
+            errors.append(f"{location}: malformed refreshed gitlink row")
+            continue
+        path, previous, refreshed, branch = match.groups()
+        if path in seen or previous == refreshed:
+            errors.append(f"{location}: duplicate or unchanged gitlink {path!r}")
+        elif gitlinks.get(path) != refreshed:
+            errors.append(f"{location}: refreshed commit does not match gitlink {path!r}")
+        elif modules.get(path, {}).get("branch") != branch:
+            errors.append(f"{location}: incorrect configured branch for {path!r}")
+        else:
+            baseline[path] = previous
+        seen.add(path)
+    return baseline
 
 
 def validate_versions_lock_schema(
@@ -13998,8 +14037,12 @@ def validate_controlled_baseline(errors: list[str]) -> None:
             errors.append(f"Git index: catalog path is not a gitlink: {path!r}")
         for path in sorted(gitlink_paths - allowed_gitlink_paths):
             errors.append(f"Git index: unregistered gitlink: {path!r}")
+    baseline_gitlinks = upstream_gitlinks_at_baseline(gitlinks, modules_by_path, errors)
+    refreshed_paths = {
+        path for path, commit in gitlinks.items() if baseline_gitlinks[path] != commit
+    }
     validate_implementation_source_gitlinks(
-        implementation_source_baseline, gitlinks, errors
+        implementation_source_baseline, baseline_gitlinks, errors
     )
 
     upstream_ids: Counter[str] = Counter()
@@ -14040,8 +14083,8 @@ def validate_controlled_baseline(errors: list[str]) -> None:
         )
         if not re.fullmatch(r"[0-9a-f]{40}", observed_commit):
             errors.append(f"{prefix}: observed_commit is not a full Git SHA")
-        elif path in gitlinks and observed_commit != gitlinks[path]:
-            errors.append(f"{prefix}: observed_commit does not match the Git gitlink")
+        elif path in baseline_gitlinks and observed_commit != baseline_gitlinks[path]:
+            errors.append(f"{prefix}: observed_commit does not match the baseline gitlink")
         repository_value = upstream.get("repository", "")
         repository = repository_value if isinstance(repository_value, str) else ""
         repository_url = normalized_repository_url(repository)
@@ -14096,8 +14139,10 @@ def validate_controlled_baseline(errors: list[str]) -> None:
                 text=True,
             )
             if date_output.returncode:
-                errors.append(f"{prefix}: observed commit is unavailable in local checkout")
-            elif upstream.get("observed_commit_date") != date_output.stdout.strip():
+                # A shallow checkout of a refreshed reference may lack the baseline object.
+                if path not in refreshed_paths:
+                    errors.append(f"{prefix}: observed commit is unavailable in local checkout")
+            elif observed_commit_date != date_output.stdout.strip():
                 errors.append(f"{prefix}: observed_commit_date is stale")
     for upstream_id, count in sorted(upstream_ids.items()):
         if upstream_id and count > 1:
@@ -14148,19 +14193,20 @@ def validate_controlled_baseline(errors: list[str]) -> None:
                     if match:
                         commit, path = match.groups()
                         parent_gitlinks[path] = commit
+                snapshot_paths = catalog_paths | refreshed_paths
                 controlled_gitlinks = {
                     path: commit
-                    for path, commit in gitlinks.items()
-                    if path in catalog_paths
+                    for path, commit in baseline_gitlinks.items()
+                    if path in snapshot_paths
                 }
-                parent_catalog_gitlinks = {
+                parent_snapshot_gitlinks = {
                     path: commit
                     for path, commit in parent_gitlinks.items()
-                    if path in catalog_paths
+                    if path in snapshot_paths
                 }
-                if parent_catalog_gitlinks != controlled_gitlinks:
+                if parent_snapshot_gitlinks != controlled_gitlinks:
                     errors.append(
-                        "baseline/versions.lock: current gitlinks differ from "
+                        "baseline/versions.lock: reconstructed gitlinks differ from "
                         "observed_parent_commit snapshot"
                     )
 

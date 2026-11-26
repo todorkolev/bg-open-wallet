@@ -174,6 +174,9 @@ gitlinks, lock и catalog остават задължителни, а historical
 `candidate_commit_available_locally` описва baseline snapshot-а и не се
 преизчислява според случайния object cache на конкретен developer clone.
 
+[Android UI refresh от 26.11.2026 г.](android-ui-refresh-2026-11.md) записва
+точните промени на reference gitlinks спрямо изходния implementation snapshot.
+
 ```bash
 # Възпроизвежда commit-ите, пиновани от главното repository
 ./scripts/upstreams init
