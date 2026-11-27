@@ -78,7 +78,7 @@ internal fun testProductionCompositionStartup() {
         "--logging.level.org.springframework.beans.factory.support.DefaultListableBeanFactory=DEBUG",
     )
     val child = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(childLog.toFile())
-        .also { builder -> builder.environment().apply { clear(); putAll(productionEnvironment(database)) } }
+        .also { builder -> builder.environment().apply { clear(); putAll(productionEnvironment(database, scratch)) } }
         .start()
     try {
         val deadline = System.nanoTime() + Duration.ofSeconds(180).toNanos()
@@ -216,10 +216,14 @@ private fun createdSingletons(log: String): List<String> {
  * only through the child process environment, so the composition parses its own inputs exactly as
  * it does in production; nothing is injected into the child.
  */
-private fun productionEnvironment(database: EmbeddedPostgres): Map<String, String> {
+private fun productionEnvironment(database: EmbeddedPostgres, scratch: Path): Map<String, String> {
     val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
     val signer = certificates(now)
     val walletRoot = attestationCertificates(now)
+    val ka = attestationCertificates(now, walletRoot, "KA")
+    val wiaStatus = attestationCertificates(now, label = "WIA Status")
+    val kaStatus = attestationCertificates(now, wiaStatus, "KA Status")
+    val runId = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16) { (it + 3).toByte() })
     val sdIssuer = attestationCertificates(now)
     val receipt = ecKey()
     val poaGrant = ecKey()
@@ -228,7 +232,7 @@ private fun productionEnvironment(database: EmbeddedPostgres): Map<String, Strin
     val consentAuthority = ecKey()
     val unitInvalidationAuthority = ecKey()
     return buildMap {
-        put("BGOW_RUN_ID", Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16) { (it + 3).toByte() }))
+        put("BGOW_RUN_ID", runId)
         put("BGOW_WALLET_VERSION", "1.0.0-production-composition")
         put("BGOW_PLANNED_TEARDOWN", signer.teardown.toString())
         put("BGOW_PID_R2DBC_URL", database.r2dbcUrl)
@@ -236,6 +240,18 @@ private fun productionEnvironment(database: EmbeddedPostgres): Map<String, Strin
         put("BGOW_PID_DATABASE_USER", database.user)
         put("BGOW_PID_DATABASE_PASSWORD", database.password)
         put("BGOW_PID_WALLET_ROOT_PUBLIC_KEY_X509", spki(walletRoot.rootKey))
+        put("BGOW_PID_WALLET_ROOT_CERTIFICATE_DER", der(walletRoot.root.encoded))
+        put("BGOW_PID_WIA_SIGNER_SPKIS", spki(walletRoot.leafKey))
+        put("BGOW_PID_KA_SIGNER_SPKIS", spki(ka.leafKey))
+        put("BGOW_PID_STATUS_ROOT_CERTIFICATE_DER", der(wiaStatus.root.encoded))
+        put("BGOW_PID_WIA_STATUS_SIGNER_SPKIS", spki(wiaStatus.leafKey))
+        put("BGOW_PID_KA_STATUS_SIGNER_SPKIS", spki(kaStatus.leafKey))
+        val wiaUri = CanonicalPidProfile.statusUri(CanonicalPidProfile.wiaStatusTemplate, runId, "list-1")
+        val kaUri = CanonicalPidProfile.statusUri(CanonicalPidProfile.kaStatusTemplate, runId, "list-1")
+        put("BGOW_PID_WIA_STATUS_PROJECTION_FILE", Files.writeString(scratch.resolve("wia-status.jwt"),
+            signedAttestationStatusProjection(AttestationSignerRole.WIA, wiaStatus, runId, wiaUri, now)).toString())
+        put("BGOW_PID_KA_STATUS_PROJECTION_FILE", Files.writeString(scratch.resolve("ka-status.jwt"),
+            signedAttestationStatusProjection(AttestationSignerRole.KA, kaStatus, runId, kaUri, now)).toString())
         putAll(keyMaterial("BGOW_PID_RECEIPT", receipt))
         putAll(keyMaterial("BGOW_PID_POA_GRANT", poaGrant))
         putAll(keyMaterial("BGOW_PID_POA_ACCESS_TOKEN", poaAccessToken))

@@ -1,20 +1,15 @@
 package bg.openwallet.pidprovider
 
-import java.security.InvalidKeyException
 import java.security.PublicKey
-import java.security.SignatureException
-import java.security.cert.CertificateException
-import java.security.cert.CertificateFactory
-import java.security.cert.X509Certificate
 import java.time.Clock
 import java.time.Instant
-import java.util.Date
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.databind.node.StringNode
 
 internal class PidCertificateVerifier(
-    private val walletAuthority: PublicKey,
+    private val signerTrust: AttestationSignerTrust?,
+    private val statusResolver: AttestationStatusResolver,
     private val poaTokenPublicKey: PublicKey,
     private val clock: Clock,
     private val attestationProfile: AttestationProfile,
@@ -73,7 +68,7 @@ internal class PidCertificateVerifier(
         Jose.exact(jws.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
         Jose.exact(jws.payload, setOf("client_status", "cnf", "exp", "sub", "wallet_link", "wallet_name", "wallet_solution_certification_information", "wallet_version"), FailureReason.WRONG_BODY)
         if (jws.header["alg"].asString() !in setOf("ES256", "ES384", "ES512") || jws.header["typ"].asString() != CanonicalPidProfile.wiaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        Jose.verify(jws, verifyX5c(jws.header))
+        val signerDeadline = verifyAttestationSignature(jws, AttestationSignerRole.WIA)
         if (jws.payload["sub"].asString() != CanonicalPidProfile.clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (jws.payload["wallet_name"].asString() != CanonicalPidProfile.walletName ||
             jws.payload["wallet_version"].asString() != attestationProfile.walletVersion ||
@@ -81,53 +76,44 @@ internal class PidCertificateVerifier(
             jws.payload["wallet_solution_certification_information"].asString() != attestationProfile.walletCertificationUri) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val expires = Instant.ofEpochSecond(jws.payload["exp"].longValue())
         if (!clock.instant().isBefore(expires) || expires.isAfter(clock.instant().plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        verifyStatus(jws.payload["client_status"], attestationProfile.wiaStatusUri, { it in 0 until CanonicalPidProfile.statusAllocatableCardinality }, runId)
+        val statusDeadline = verifyStatus(jws.payload["client_status"], AttestationSignerRole.WIA, attestationProfile.wiaStatusUri, runId)
         Jose.exact(jws.payload["cnf"] as ObjectNode, setOf("jwk"), FailureReason.WRONG_BODY)
-        return VerifiedWia(PublicJwk.from(jws.payload["cnf"]["jwk"]), minOf(expires, attestationProfile.statusExpiresAt))
+        return VerifiedWia(PublicJwk.from(jws.payload["cnf"]["jwk"]), minOf(expires, signerDeadline, statusDeadline))
     }
 
-    private fun verifyX5c(header: ObjectNode): PublicKey {
-        val chain = header["x5c"]
-        if (!chain.isArray || chain.size() != 1) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        val certificateBytes = try {
-            java.util.Base64.getDecoder().decode(chain[0].asString())
-        } catch (_: IllegalArgumentException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
-        }
-        val certificate = try {
-            CertificateFactory.getInstance("X.509").generateCertificate(certificateBytes.inputStream()) as X509Certificate
-        } catch (_: CertificateException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
-        }
-        try {
-            certificate.checkValidity(Date.from(clock.instant()))
-            certificate.verify(walletAuthority)
-        } catch (_: CertificateException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
-        } catch (_: InvalidKeyException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
-        } catch (_: SignatureException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
-        }
-        if (certificate.subjectX500Principal == certificate.issuerX500Principal) throw ProtocolFailure(FailureReason.WRONG_KEY)
-        return certificate.publicKey
+    private fun verifyAttestationSignature(jws: CompactJws, role: AttestationSignerRole): Instant {
+        val trust = signerTrust ?: throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
+        val leaf = trust.verifyLeaf(jws.header, role, clock.instant())
+        Jose.verify(jws, leaf.publicKey)
+        return trust.validUntil(leaf)
     }
 
-    private fun verifyStatus(node: JsonNode, expectedUri: String, indexAllowed: (Int) -> Boolean, runId: String) {
+    private fun verifyStatus(node: JsonNode, role: AttestationSignerRole, expectedUri: String, runId: String): Instant {
+        val now = clock.instant()
         if (!expectedUri.contains("/$runId/")) throw ProtocolFailure(FailureReason.WRONG_RUN)
-        Jose.exact(node as ObjectNode, setOf("exp", "status"), FailureReason.WRONG_BODY)
-        if (Instant.ofEpochSecond(node["exp"].longValue()) != attestationProfile.statusExpiresAt ||
-            !attestationProfile.statusExpiresAt.isAfter(clock.instant().plusSeconds(CanonicalPidProfile.preferredStatusPeriod))) {
+        val reference = node as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        Jose.exact(reference, setOf("exp", "status"), FailureReason.WRONG_BODY)
+        val expiry = reference["exp"]
+        if (!expiry.isIntegralNumber || expiry.asString() != attestationProfile.statusExpiresAt.epochSecond.toString() ||
+            !attestationProfile.statusExpiresAt.isAfter(now.plusSeconds(CanonicalPidProfile.preferredStatusPeriod))) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
-        Jose.exact(node["status"] as ObjectNode, setOf("status_list"), FailureReason.WRONG_BODY)
-        val status = node["status"]["status_list"]
-        Jose.exact(status as ObjectNode, setOf("idx", "uri"), FailureReason.WRONG_BODY)
-        if (!status["uri"].asString().contains("/$runId/")) throw ProtocolFailure(FailureReason.WRONG_RUN)
-        if (!indexAllowed(status["idx"].asInt()) || status["uri"].asString() != expectedUri) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val status = reference["status"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        Jose.exact(status, setOf("status_list"), FailureReason.WRONG_BODY)
+        val list = status["status_list"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        Jose.exact(list, setOf("idx", "uri"), FailureReason.WRONG_BODY)
+        val uri = list["uri"].asString()
+        if (!uri.contains("/$runId/")) throw ProtocolFailure(FailureReason.WRONG_RUN)
+        val index = list["idx"].takeIf { it.isIntegralNumber }?.asString()?.toIntOrNull()
+        if (index == null || index !in 0 until CanonicalPidProfile.statusEntriesPerList || uri != expectedUri) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
+        val validUntil = statusResolver.requireValid(role, StatusReference(index, uri), runId, now)
+        if (!now.isBefore(validUntil)) throw ProtocolFailure(FailureReason.WRONG_TIME)
+        return minOf(validUntil, attestationProfile.statusExpiresAt)
     }
 
-    private fun verifyKaProfile(payload: ObjectNode, runId: String) {
+    private fun verifyKaProfile(payload: ObjectNode, runId: String): Instant {
         val keyStorage = payload["key_storage"]
         val userAuthentication = payload["user_authentication"]
         if (payload["certification"].asString() != attestationProfile.keyCertificationUri ||
@@ -141,8 +127,8 @@ internal class PidCertificateVerifier(
         val expires = Instant.ofEpochSecond(payload["exp"].longValue())
         if (issued.isBefore(clock.instant().minusSeconds(60)) || issued.isAfter(clock.instant().plusSeconds(5)) ||
             !clock.instant().isBefore(expires) || expires.isAfter(issued.plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        verifyStatus(payload["key_storage_status"], attestationProfile.kaStatusUri,
-            { it in 0 until CanonicalPidProfile.statusAllocatableCardinality }, runId)
+        val statusDeadline = verifyStatus(payload["key_storage_status"], AttestationSignerRole.KA, attestationProfile.kaStatusUri, runId)
+        return minOf(expires, statusDeadline)
     }
 
     fun verifyWiaPop(compact: String, jwk: PublicJwk, endpoint: String): ReplayReservation {
@@ -174,8 +160,8 @@ internal class PidCertificateVerifier(
         if (ka.header["alg"].asString() !in setOf("ES256", "ES384", "ES512") || ka.header["typ"].asString() != CanonicalPidProfile.kaType) {
             throw ProtocolFailure(FailureReason.WRONG_HEADER)
         }
-        Jose.verify(ka, verifyX5c(ka.header))
-        verifyKaProfile(ka.payload, runId)
+        val signerDeadline = verifyAttestationSignature(ka, AttestationSignerRole.KA)
+        val kaDeadline = verifyKaProfile(ka.payload, runId)
         val attested = ka.payload["attested_keys"]
         if (!attested.isArray || attested.size() != 30) throw ProtocolFailure(FailureReason.WRONG_KEY)
         (0 until 30).forEach { index ->
@@ -184,7 +170,7 @@ internal class PidCertificateVerifier(
             if (PublicJwk.from(presented) != keys[index]) throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
         if (ka.payload["nonce"].asString().isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        return minOf(Instant.ofEpochSecond(ka.payload["exp"].longValue()), attestationProfile.statusExpiresAt)
+        return minOf(kaDeadline, signerDeadline)
     }
 
     fun verifyCredentialProof(compact: String, runId: String): VerifiedCredentialProof {
@@ -199,17 +185,16 @@ internal class PidCertificateVerifier(
         Jose.exact(ka.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
         Jose.exact(ka.payload, setOf("attested_keys", "certification", "exp", "iat", "key_storage", "key_storage_status", "nonce", "user_authentication"), FailureReason.WRONG_BODY)
         if (ka.header["alg"].asString() !in setOf("ES256", "ES384", "ES512") || ka.header["typ"].asString() != CanonicalPidProfile.kaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        Jose.verify(ka, verifyX5c(ka.header))
-        verifyKaProfile(ka.payload, runId)
+        val signerDeadline = verifyAttestationSignature(ka, AttestationSignerRole.KA)
+        val kaDeadline = verifyKaProfile(ka.payload, runId)
         if (ka.payload["attested_keys"].size() != 1 || PublicJwk.from(ka.payload["attested_keys"][0]) != proofJwk) throw ProtocolFailure(FailureReason.WRONG_KEY)
         if (ka.payload["nonce"].asString() != jws.payload["nonce"].asString()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        if (Instant.ofEpochSecond(ka.payload["exp"].longValue()).isBefore(clock.instant())) throw ProtocolFailure(FailureReason.WRONG_TIME)
         val iat = Instant.ofEpochSecond(jws.payload["iat"].longValue())
         if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
         return VerifiedCredentialProof(proofJwk, jws.payload["nonce"].asString(),
             sha256Hex(jws.header["key_attestation"].asString().toByteArray(Charsets.US_ASCII)),
             sha256Hex(compact.toByteArray(Charsets.US_ASCII)),
-            minOf(Instant.ofEpochSecond(ka.payload["exp"].longValue()), iat.plusSeconds(60), attestationProfile.statusExpiresAt))
+            minOf(kaDeadline, signerDeadline, iat.plusSeconds(60)))
     }
 
     fun verifyActivationPayload(payload: ObjectNode, transaction: Transaction, challenge: ActivationChallenge) {

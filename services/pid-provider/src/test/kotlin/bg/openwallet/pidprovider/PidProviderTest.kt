@@ -267,7 +267,7 @@ internal data class CertFixture(
     val teardown: Instant,
 )
 
-internal data class AttestationCertFixture(val rootKey: KeyPair, val leafKey: KeyPair, val leaf: X509Certificate)
+internal data class AttestationCertFixture(val rootKey: KeyPair, val root: X509Certificate, val leafKey: KeyPair, val leaf: X509Certificate)
 
 private data class Flow(
     val issuanceId: String,
@@ -372,7 +372,26 @@ private class Fixture(
     val clock = MutableClock(now)
     val runId = B64.encodeToString(ByteArray(16) { (it + 1).toByte() })
     val walletCertificates = attestationCertificates(now)
+    val kaCertificates = attestationCertificates(now, walletCertificates, "KA")
     val walletAuthority = walletCertificates.rootKey
+    private val attestationTrust = AttestationSignerTrust(walletCertificates.root,
+        setOf(walletCertificates.leafKey.public), setOf(kaCertificates.leafKey.public))
+    private val wiaStatusCertificates = attestationCertificates(now, label = "WIA Status")
+    private val kaStatusCertificates = attestationCertificates(now, wiaStatusCertificates, "KA Status")
+    private val signedStatusByRole = mutableMapOf<AttestationSignerRole, Pair<Instant, String>>()
+    val statusOverrides = mutableMapOf<AttestationSignerRole, String?>()
+    var onStatusRead: (AttestationSignerRole) -> Unit = {}
+    private val statusResolver = SignedAttestationStatusResolver(AttestationSignerTrust(wiaStatusCertificates.root,
+        setOf(wiaStatusCertificates.leafKey.public), setOf(kaStatusCertificates.leafKey.public))) { role ->
+        val projection = if (statusOverrides.containsKey(role)) statusOverrides[role] else {
+            val at = clock.instant().truncatedTo(ChronoUnit.SECONDS)
+            val published = signedStatusByRole[role]
+            if (published != null && at.isBefore(published.first.plusSeconds(900))) published.second
+            else statusProjection(role, at).also { signedStatusByRole[role] = at to it }
+        }
+        onStatusRead(role)
+        projection
+    }
     val sdIssuerCertificates = attestationCertificates(now)
     val sdIssuerKey = sdIssuerCertificates.leafKey
     val sdIssuerKeyVersion = deriveKeyVersionId(BaselineOracle.sdJwtSignerLogicalKeyId, sdIssuerKey.public)
@@ -421,6 +440,7 @@ private class Fixture(
                 canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), now.plusSeconds(41 * 24 * 3600L)),
             certs.teardown, CanonicalLineageConfiguration(null, ReissuanceKind.INITIAL, null, null),
             cleanupKey.public, cleanupCounterpart, consentKey.public, unitInvalidationKey.public, poaReleaseDelay,
+            attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver,
         )
     } else {
         PidIssuanceService(
@@ -436,6 +456,7 @@ private class Fixture(
             walletCleanup = cleanup, consentAuthority = consentAuthority,
             unitInvalidationAuthority = invalidationAuthority,
             poaReleaseDelay = poaReleaseDelay,
+            attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver,
         )
     }
     val http = HttpContractHarness(service)
@@ -449,11 +470,13 @@ private class Fixture(
         lostStatusCommit: String? = null,
         omitLostKa: Boolean = false,
         standardOrderedWiaHeader: Boolean = false,
+        wiaSigner: AttestationCertFixture = walletCertificates,
+        wiaStatusIndex: Int = 7,
     ): Flow {
         val wiaKey = ecKey()
         val ordinary = ecKey()
         val poa = ecKey()
-        val wia = if (standardOrderedWiaHeader) standardOrderedWia(wiaKey, runId) else wia(wiaKey, runId)
+        val wia = if (standardOrderedWiaHeader) standardOrderedWia(wiaKey, runId) else wia(wiaKey, runId, wiaSigner, wiaStatusIndex)
         val parEndpoint = service.oauthEndpoint(runId, "par")
         val verifier = fresh("verifier") + B64.encodeToString(ByteArray(24) { 7 })
         val state = B64.encodeToString(ByteArray(32) { 8 })
@@ -527,6 +550,7 @@ private class Fixture(
         walletCleanup = cleanup, consentAuthority = consentAuthority,
         unitInvalidationAuthority = invalidationAuthority,
         poaReleaseDelay = releaseDelay,
+        attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver,
     )
 
     fun consentDecision(
@@ -569,16 +593,16 @@ private class Fixture(
             .addAll(transaction.poaMaterialDigests)
     }
 
-    fun wia(key: KeyPair, boundRun: String): String = Jose.sign(
+    fun wia(key: KeyPair, boundRun: String, signer: AttestationCertFixture = walletCertificates, statusIndex: Int = 7): String = Jose.sign(
         JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.wiaType)
-            .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(walletCertificates.leaf.encoded))),
+            .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(signer.leaf.encoded))),
         JSON.createObjectNode().set("cnf", JSON.createObjectNode().set("jwk", jwk(key).canonicalNode()))
             .put("exp", clock.instant().plusSeconds(900).epochSecond).put("sub", BaselineOracle.clientId)
             .put("wallet_name", BaselineOracle.walletName).put("wallet_version", "1.0.0-test")
             .put("wallet_link", BaselineOracle.walletLink)
             .put("wallet_solution_certification_information", BaselineOracle.walletCertificationUri)
-            .set("client_status", status(canonicalStatusUri(BaselineOracle.wiaStatusTemplate, boundRun), 7)),
-        walletCertificates.leafKey,
+            .set("client_status", status(canonicalStatusUri(BaselineOracle.wiaStatusTemplate, boundRun), statusIndex)),
+        signer.leafKey,
     )
 
     fun standardOrderedWia(key: KeyPair, boundRun: String): String {
@@ -643,17 +667,21 @@ private class Fixture(
             credentialProof(target, nonce, proofKey = proofKey, extraBody = extraProofBody))
     }
 
-    fun credentialProof(target: KeyPair, nonce: String, proofKey: KeyPair = target, extraHeader: Boolean = false, extraBody: Boolean = false, boundRun: String = runId): String {
+    fun credentialProof(
+        target: KeyPair, nonce: String, proofKey: KeyPair = target, extraHeader: Boolean = false,
+        extraBody: Boolean = false, boundRun: String = runId,
+        signer: AttestationCertFixture = kaCertificates, statusIndex: Int = 11,
+    ): String {
         val targetJwk = jwk(target)
         val ka = Jose.sign(
             JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.kaType)
-                .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(walletCertificates.leaf.encoded))),
+                .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(signer.leaf.encoded))),
             JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().add(targetJwk.canonicalNode()))
                 .put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
                 .put("nonce", nonce).put("certification", BaselineOracle.keyCertificationUri)
                 .set("key_storage", JSON.createArrayNode().add(BaselineOracle.keyStorage))
                 .set("user_authentication", JSON.createArrayNode().add(BaselineOracle.userAuthentication))
-                .set("key_storage_status", status(canonicalStatusUri(BaselineOracle.kaStatusTemplate, boundRun), 11)), walletCertificates.leafKey,
+                .set("key_storage_status", status(canonicalStatusUri(BaselineOracle.kaStatusTemplate, boundRun), statusIndex)), signer.leafKey,
         )
         val header = JSON.createObjectNode().put("alg", "ES256").set("jwk", targetJwk.canonicalNode())
             .put("key_attestation", ka).put("typ", BaselineOracle.credentialProofType)
@@ -667,7 +695,7 @@ private class Fixture(
 
     fun poaKa(keys: List<KeyPair>, nonce: String): String = Jose.sign(
         JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.kaType)
-            .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(walletCertificates.leaf.encoded))),
+            .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(kaCertificates.leaf.encoded))),
         JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().also { array ->
             keys.forEach { array.add(jwk(it).canonicalNode()) }
         }).put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
@@ -675,7 +703,7 @@ private class Fixture(
             .set("key_storage", JSON.createArrayNode().add(BaselineOracle.keyStorage))
             .set("user_authentication", JSON.createArrayNode().add(BaselineOracle.userAuthentication))
             .set("key_storage_status", status(canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), 11)),
-        walletCertificates.leafKey,
+        kaCertificates.leafKey,
     )
 
     private fun activationPayload(flow: Flow, challenge: ActivationChallenge) = JSON.createObjectNode()
@@ -711,27 +739,49 @@ private class Fixture(
     private fun fresh(prefix: String): String = "$prefix-${sequence.incrementAndGet()}"
     private fun status(uri: String, idx: Int) = JSON.createObjectNode().put("exp", now.plusSeconds(41 * 24 * 3600L).epochSecond)
         .set("status", JSON.createObjectNode().set("status_list", JSON.createObjectNode().put("idx", idx).put("uri", uri)))
+
+    fun statusUri(role: AttestationSignerRole): String = canonicalStatusUri(when (role) {
+        AttestationSignerRole.WIA -> BaselineOracle.wiaStatusTemplate
+        AttestationSignerRole.KA -> BaselineOracle.kaStatusTemplate
+    }, runId)
+
+    fun statusProjection(
+        role: AttestationSignerRole,
+        issuedAt: Instant = clock.instant(),
+        uri: String = statusUri(role),
+        invalidIndices: Set<Int> = emptySet(),
+    ): String = signedAttestationStatusProjection(
+        role, if (role == AttestationSignerRole.WIA) wiaStatusCertificates else kaStatusCertificates,
+        runId, uri, issuedAt, invalidIndices,
+    )
 }
 
 internal fun ecKey(): KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()
 
 private fun jwk(key: KeyPair): PublicJwk = PublicJwk.fromKey(key.public)
 
-internal fun attestationCertificates(now: Instant): AttestationCertFixture {
+internal fun attestationCertificates(
+    now: Instant,
+    issuer: AttestationCertFixture? = null,
+    label: String = "WIA",
+    leafKey: KeyPair = ecKey(),
+    leafIsCa: Boolean = false,
+): AttestationCertFixture {
     if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
-    val rootKey = ecKey(); val leafKey = ecKey()
-    val rootName = X500Name("CN=BGOW Synthetic WIA KA Root")
-    val leafName = X500Name("CN=BGOW Synthetic WIA KA Signer")
-    val root = JcaX509CertificateConverter().setProvider("BC").getCertificate(
+    val rootKey = issuer?.rootKey ?: ecKey()
+    val rootName = issuer?.root?.let { X500Name.getInstance(it.subjectX500Principal.encoded) }
+        ?: X500Name("CN=BGOW Synthetic $label Root")
+    val leafName = X500Name("CN=BGOW Synthetic $label Signer")
+    val root = issuer?.root ?: JcaX509CertificateConverter().setProvider("BC").getCertificate(
         JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(40), Date.from(now.minusSeconds(3600)), Date.from(now.plusSeconds(60 * 24 * 3600L)), rootName, rootKey.public)
             .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(0)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign)) }
             .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rootKey.private)))
     val leaf = JcaX509CertificateConverter().setProvider("BC").getCertificate(
-        JcaX509v3CertificateBuilder(rootName, BigInteger.valueOf(41), Date.from(now.minusSeconds(60)), Date.from(now.plusSeconds(30 * 24 * 3600L)), leafName, leafKey.public)
-            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(false)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature)) }
+        JcaX509v3CertificateBuilder(rootName, BigInteger(128, SecureRandom()).setBit(127), Date.from(now.minusSeconds(60)), Date.from(now.plusSeconds(30 * 24 * 3600L)), leafName, leafKey.public)
+            .apply { addExtension(Extension.basicConstraints, true, BasicConstraints(leafIsCa)); addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature)) }
             .build(JcaContentSignerBuilder("SHA256withECDSA").setProvider("BC").build(rootKey.private)))
     leaf.verify(root.publicKey)
-    return AttestationCertFixture(rootKey, leafKey, leaf)
+    return AttestationCertFixture(rootKey, root, leafKey, leaf)
 }
 
 internal fun certificates(now: Instant, revoked: Boolean = false, staleCrl: Boolean = false): CertFixture {
@@ -1506,6 +1556,91 @@ private fun testAttestationProfilesAndSingleProcess() {
         }
     }
     println("PROOF attestation-profile missing_claims=${requiredClaims.joinToString(",")} exact_wia_second_process=WIA_REUSE")
+}
+
+private fun testAttestationSignerRoleBinding() {
+    val f = Fixture()
+    expectReason(FailureReason.WRONG_KEY) { f.begin("ka-signer-for-wia", wiaSigner = f.kaCertificates) }
+    val flow = f.begin("matching-attestation-signers", wiaStatusIndex = 0)
+    val target = ecKey()
+    val nonce = f.http.nonce(f.runId).nonce
+    val request = f.credentialCommand(flow, PidConfiguration.MDOC, target, nonce)
+    expectReason(FailureReason.WRONG_KEY) {
+        f.http.credential(request.copy(proof = f.credentialProof(target, nonce, signer = f.walletCertificates)))
+    }
+    val issued = f.http.credential(request.copy(proof = f.credentialProof(target, nonce, statusIndex = 0)))
+    check(issued.configuration == PidConfiguration.MDOC)
+}
+
+private fun testAttestationCertificateConstraints() {
+    val f = Fixture()
+    val caAsLeaf = attestationCertificates(f.now, f.walletCertificates, "CA leaf", f.walletCertificates.leafKey, leafIsCa = true)
+    expectReason(FailureReason.WRONG_KEY) { f.begin("ca-used-as-leaf", wiaSigner = caAsLeaf) }
+    check(runCatching {
+        AttestationSignerTrust(f.walletCertificates.leaf, setOf(f.walletCertificates.leafKey.public), setOf(f.kaCertificates.leafKey.public))
+    }.exceptionOrNull() is IllegalArgumentException)
+    check(runCatching {
+        AttestationSignerTrust(f.walletCertificates.root, setOf(f.walletCertificates.leafKey.public), setOf(f.walletCertificates.leafKey.public))
+    }.exceptionOrNull() is IllegalArgumentException)
+}
+
+private fun testRevokedWiaStatus() {
+    val f = Fixture()
+    val role = AttestationSignerRole.WIA
+    val previouslyValid = f.statusProjection(role, invalidIndices = setOf(0, 8, 16383))
+    f.statusOverrides[role] = previouslyValid
+    f.begin("valid-before-revocation")
+    f.clock.advance(Duration.ofSeconds(1))
+    f.statusOverrides[role] = f.statusProjection(role, invalidIndices = setOf(7))
+    expectReason(FailureReason.WRONG_KEY) { f.begin("revoked-wia") }
+    f.statusOverrides[role] = previouslyValid
+    expectReason(FailureReason.WRONG_TIME) { f.begin("older-valid-wia-projection") }
+}
+
+private fun testRevokedKaStatus() {
+    val f = Fixture()
+    val epoch = activePoaEpoch(f)
+    val flow = f.begin("revoked-ka")
+    f.clock.advance(Duration.ofSeconds(1))
+    f.statusOverrides[AttestationSignerRole.KA] = f.statusProjection(AttestationSignerRole.KA, invalidIndices = setOf(11))
+    expectReason(FailureReason.WRONG_KEY) { f.issue(flow, PidConfiguration.MDOC, ecKey()) }
+    expectReason(FailureReason.WRONG_KEY) { f.http.poaGrant(poaGrantRequest(f, epoch).first) }
+    check(f.service.storeView(flow.issuanceId).issued.isEmpty())
+}
+
+private fun testAttestationStatusProjectionValidation() {
+    val f = Fixture()
+    val role = AttestationSignerRole.WIA
+    val signed = f.statusProjection(role)
+    val signature = decodeBase64UrlNoPadding(signed.substringAfterLast('.'))
+    signature[0] = (signature[0].toInt() xor 1).toByte()
+    val tampered = signed.substringBeforeLast('.') + "." + B64.encodeToString(signature)
+    val cases = listOf(
+        Triple("missing", null, FailureReason.PENDING),
+        Triple("expired", f.statusProjection(role, f.now.minusSeconds(2_678_400)), FailureReason.WRONG_TIME),
+        Triple("stale", f.statusProjection(role, f.now.minusSeconds(900)), FailureReason.WRONG_TIME),
+        Triple("future", f.statusProjection(role, f.now.plusSeconds(1)), FailureReason.WRONG_TIME),
+        Triple("tampered", tampered, FailureReason.WRONG_KEY),
+        Triple("wrong-subject", f.statusProjection(role, uri = f.statusUri(role) + "-other"), FailureReason.WRONG_BODY),
+        Triple("wrong-status-signer", f.statusProjection(AttestationSignerRole.KA, uri = f.statusUri(role)), FailureReason.WRONG_KEY),
+    )
+    cases.forEach { (name, projection, reason) ->
+        f.statusOverrides[role] = projection
+        expectReason(reason) { f.begin("status-$name") }
+    }
+    f.statusOverrides[role] = signed
+    f.begin("status-valid-after-refusals")
+}
+
+private fun testAttestationStatusFreshnessAtCommit() {
+    val f = Fixture()
+    val role = AttestationSignerRole.KA
+    f.statusOverrides[role] = f.statusProjection(role)
+    f.clock.advance(Duration.ofSeconds(899))
+    val flow = f.begin("ka-status-expires-before-commit")
+    f.onStatusRead = { if (it == role) f.clock.advance(Duration.ofSeconds(1)) }
+    expectReason(FailureReason.WRONG_TIME) { f.issue(flow, PidConfiguration.MDOC, ecKey()) }
+    check(f.service.storeView(flow.issuanceId).issued.isEmpty())
 }
 
 private fun testArtifactReuseCompensates() {
@@ -2881,6 +3016,12 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "poa-release-timing-and-exact-headers" to ::testPoaReleaseTimingAndExactHeaders,
     "poa-fail-closed" to ::testPoaFailClosed,
     "attestation-profiles" to ::testAttestationProfilesAndSingleProcess,
+    "attestation-signer-role-binding" to ::testAttestationSignerRoleBinding,
+    "attestation-certificate-constraints" to ::testAttestationCertificateConstraints,
+    "revoked-wia-status" to ::testRevokedWiaStatus,
+    "revoked-ka-status" to ::testRevokedKaStatus,
+    "attestation-status-projection-validation" to ::testAttestationStatusProjectionValidation,
+    "attestation-status-freshness-at-commit" to ::testAttestationStatusFreshnessAtCommit,
     "artifact-reuse" to ::testArtifactReuseCompensates,
     "state-outcome-semantics" to ::testStateOutcomeSemantics,
     "persistence-outcome-equivalence" to ::testMemoryPersistenceOutcomeEquivalence,

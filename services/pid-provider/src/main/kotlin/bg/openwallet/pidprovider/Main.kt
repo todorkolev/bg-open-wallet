@@ -11,6 +11,9 @@ import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.r2dbc.connection.R2dbcTransactionManager
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.cert.CertificateFactory
@@ -75,6 +78,7 @@ class PidProviderApplication {
         )
         val statusExpiry = Instant.parse(required("BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT"))
         val lineage = configuredCanonicalLineage(System.getenv())
+        val (attestationTrust, attestationStatus) = configuredAttestationVerification()
         return composePidIssuanceService(
             clock, runId, walletRoot, receiptKey, poaGrantKey, poaAccessTokenKey, MdocIssuer(material, clock), SdJwtIssuer(sdMaterial),
             store, AttestationProfile(required("BGOW_WALLET_VERSION"), CanonicalPidProfile.walletCertificationUri,
@@ -86,6 +90,7 @@ class PidProviderApplication {
             publicKey(required("BGOW_PID_WALLET_CLEANUP_AUTHORITY_PUBLIC_KEY_X509")), UnavailableWalletCleanupCounterpart,
             publicKey(required("BGOW_PID_POA_CONSENT_AUTHORITY_PUBLIC_KEY_X509")),
             publicKey(required("BGOW_PID_UNIT_INVALIDATION_AUTHORITY_PUBLIC_KEY_X509")),
+            attestationSignerTrust = attestationTrust, attestationStatusResolver = attestationStatus,
         )
     }
 
@@ -108,6 +113,8 @@ class PidProviderApplication {
         consentAuthority: java.security.PublicKey,
         unitInvalidationAuthority: java.security.PublicKey,
         poaReleaseDelay: java.time.Duration = java.time.Duration.ofMillis(CanonicalPidProfile.poaReleaseMinimumMillis),
+        attestationSignerTrust: AttestationSignerTrust? = null,
+        attestationStatusResolver: AttestationStatusResolver = unavailableAttestationStatus,
     ): PidIssuanceService {
         val source = CanonicalPidSource { issuanceId ->
             val now = clock.instant()
@@ -120,7 +127,8 @@ class PidProviderApplication {
             walletCleanup = VerifiedWalletCleanup(cleanupAuthority, clock::instant, cleanupCounterpart),
             consentAuthority = VerifiedPoaConsentAuthority(consentAuthority, clock::instant),
             unitInvalidationAuthority = VerifiedUnitInvalidationAuthority(unitInvalidationAuthority, clock::instant),
-            poaReleaseDelay = poaReleaseDelay)
+            poaReleaseDelay = poaReleaseDelay, attestationSignerTrust = attestationSignerTrust,
+            attestationStatusResolver = attestationStatusResolver)
     }
 
     @Bean fun teardownWorker(service: PidIssuanceService): PidTeardownWorker = PidTeardownWorker(service)
@@ -159,6 +167,40 @@ class PidProviderApplication {
     private fun decode(value: String): ByteArray = Base64.getDecoder().decode(value).copyOf()
     private fun required(name: String): String = System.getenv(name)?.takeIf(String::isNotBlank)
         ?: error("required environment variable is missing: $name")
+
+    private fun configuredAttestationVerification(): Pair<AttestationSignerTrust?, AttestationStatusResolver> {
+        val settings = listOf(
+            "WALLET_ROOT_CERTIFICATE_DER", "WIA_SIGNER_SPKIS", "KA_SIGNER_SPKIS", "STATUS_ROOT_CERTIFICATE_DER",
+            "WIA_STATUS_SIGNER_SPKIS", "KA_STATUS_SIGNER_SPKIS", "WIA_STATUS_PROJECTION_FILE", "KA_STATUS_PROJECTION_FILE",
+        ).map { "BGOW_PID_$it" }
+        if (settings.none { System.getenv(it) != null }) return null to unavailableAttestationStatus
+        settings.forEach { required(it) }
+
+        fun admittedKeys(name: String) = required(name).split(',').map { publicKey(it.trim()) }.toSet()
+        val attestationTrust = AttestationSignerTrust(
+            certificate(required("BGOW_PID_WALLET_ROOT_CERTIFICATE_DER")),
+            admittedKeys("BGOW_PID_WIA_SIGNER_SPKIS"), admittedKeys("BGOW_PID_KA_SIGNER_SPKIS"),
+        )
+        val statusTrust = AttestationSignerTrust(
+            certificate(required("BGOW_PID_STATUS_ROOT_CERTIFICATE_DER")),
+            admittedKeys("BGOW_PID_WIA_STATUS_SIGNER_SPKIS"), admittedKeys("BGOW_PID_KA_STATUS_SIGNER_SPKIS"),
+        )
+        val paths = mapOf(
+            AttestationSignerRole.WIA to Path.of(required("BGOW_PID_WIA_STATUS_PROJECTION_FILE")),
+            AttestationSignerRole.KA to Path.of(required("BGOW_PID_KA_STATUS_PROJECTION_FILE")),
+        )
+        return attestationTrust to SignedAttestationStatusResolver(statusTrust) { role ->
+            try {
+                Files.newInputStream(paths.getValue(role)).use { stream ->
+                    val bytes = stream.readNBytes(MAX_ATTESTATION_STATUS_JWT_BYTES + 1)
+                    if (bytes.size > MAX_ATTESTATION_STATUS_JWT_BYTES) throw ProtocolFailure(FailureReason.WRONG_BODY)
+                    bytes.toString(Charsets.US_ASCII).trimEnd('\r', '\n')
+                }
+            } catch (_: IOException) {
+                null
+            }
+        }
+    }
 }
 
 data class CanonicalLineageConfiguration(

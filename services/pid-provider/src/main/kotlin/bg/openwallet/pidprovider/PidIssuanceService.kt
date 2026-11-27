@@ -76,7 +76,7 @@ data class AttestationProfile(
 
 class PidIssuanceService(
     private val activeRunId: String,
-    private val walletAuthority: java.security.PublicKey,
+    walletAuthority: java.security.PublicKey,
     private val pidSource: CanonicalPidSource,
     private val mdocIssuer: MdocIssuer,
     private val sdJwtIssuer: SdJwtIssuer,
@@ -97,13 +97,18 @@ class PidIssuanceService(
     private val consentAuthority: PoaConsentAuthority,
     private val unitInvalidationAuthority: UnitInvalidationAuthority,
     private val poaReleaseDelay: java.time.Duration = java.time.Duration.ofMillis(CanonicalPidProfile.poaReleaseMinimumMillis),
+    attestationSignerTrust: AttestationSignerTrust? = null,
+    attestationStatusResolver: AttestationStatusResolver = unavailableAttestationStatus,
 ) {
     private val certificateVerifier = PidCertificateVerifier(
-        walletAuthority, poaTokenKey.public, clock, attestationProfile, store::replaySeen,
+        attestationSignerTrust, attestationStatusResolver, poaTokenKey.public, clock, attestationProfile, store::replaySeen,
     )
     private var metrics = FlowMetrics(0, 0, 0, 0, 0)
 
     init {
+        require(attestationSignerTrust == null || attestationSignerTrust.matchesIssuer(walletAuthority)) {
+            "Attestation signer CA certificate must match the configured wallet authority key"
+        }
         val signingKeys = listOf(receiptKey.public, poaGrantKey.public, poaTokenKey.public).map { it.encoded.copyOf() }
         require(signingKeys.indices.all { left -> (left + 1 until signingKeys.size).all { right ->
             !signingKeys[left].contentEquals(signingKeys[right])
