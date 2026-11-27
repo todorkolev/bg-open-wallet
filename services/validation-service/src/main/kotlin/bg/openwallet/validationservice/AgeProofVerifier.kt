@@ -3,6 +3,7 @@ package bg.openwallet.validationservice
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.net.URI
+import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets.UTF_8
 import java.time.Clock
 import java.time.Duration
@@ -198,7 +199,7 @@ class AgeProofVerifier(
             val proof = wire.proof()
             try {
                 wire.finish()
-                val verified = circuit.verify(proof, transcript(context))
+                val verified = circuit.verify(proof, ageProofTranscript(policy, context))
                 if (Thread.currentThread().isInterrupted) unsupported()
                 else if (!verified) invalid("AGE_PROOF_CRYPTOGRAPHY_INVALID")
                 else AgeProofResult(ValidationOutcome.INDETERMINATE, "AGE_PROOF_NON_PRODUCTION", true, AgeProofFindings())
@@ -220,12 +221,6 @@ class AgeProofVerifier(
         return null
     }
 
-    private fun transcript(context: AgeProofContext): ByteArray = listOf(
-        "BGOW_AGE_AT_LEAST_18_V1", AGE_PROOF_PROFILE, "1", "eu.europa.ec.av.1", "ISSUER_DERIVED_age_over_18_EQUALS_true",
-        policy.parameterVersion, policy.circuitSha256, policy.definitionSha256, policy.stateSha256, policy.deploymentSha256,
-        context.requestId, context.origin, context.audience, context.nonce, context.signedRequestSha256,
-    ).joinToString(separator = "") { "${it.toByteArray(UTF_8).size}:$it" }.toByteArray(UTF_8)
-
     override fun close() {
         workers.shutdownNow()
         synchronized(this) { consumed.clear() }
@@ -233,6 +228,17 @@ class AgeProofVerifier(
 
     private fun invalid(reason: String) = AgeProofResult(ValidationOutcome.INVALID, reason)
     private fun unsupported() = AgeProofResult(ValidationOutcome.UNSUPPORTED, UNSUPPORTED_CONTEXT)
+}
+
+/** BGOWAGE1 transcript: authenticated request epoch second followed by the length-prefixed public fields. */
+internal fun ageProofTranscript(policy: AgeProofPolicy, context: AgeProofContext): ByteArray {
+    val fields = listOf(
+        "BGOW_AGE_AT_LEAST_18_V1", AGE_PROOF_PROFILE, "1", AGE_MDOC_TYPE, "ISSUER_DERIVED_age_over_18_EQUALS_true",
+        policy.parameterVersion, policy.circuitSha256, policy.definitionSha256, policy.stateSha256, policy.deploymentSha256,
+        context.requestId, context.origin, context.audience, context.nonce, context.signedRequestSha256,
+    ).joinToString(separator = "") { "${it.toByteArray(UTF_8).size}:$it" }.toByteArray(UTF_8)
+
+    return ByteBuffer.allocate(Long.SIZE_BYTES + fields.size).putLong(context.createdAt.epochSecond).put(fields).array()
 }
 
 private class AgeProofLimit : IllegalArgumentException()
