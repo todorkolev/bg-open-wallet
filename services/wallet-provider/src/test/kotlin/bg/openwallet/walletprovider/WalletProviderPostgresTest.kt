@@ -14,6 +14,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 
 private class PostgresClock(private var value: Instant = Instant.parse("2026-08-24T12:00:00Z")) : Clock() {
     override fun instant(): Instant = value
@@ -44,10 +46,102 @@ fun walletProviderPostgresTest(args: Array<String>) {
         migrate(database)
         testFullRecoveryEnrollmentPersistsAndSeparatesKeys(database)
         reset(database)
+        testFullUnitQuotaTransactions(database)
+        reset(database)
         testActivationAndIssuanceAtomicity(database)
         reset(database)
         testCrossProcessFormatClaim(database, scratch.resolve("children"))
     }
+}
+
+private fun testFullUnitQuotaTransactions(database: EmbeddedPostgres) {
+    val clock = PostgresClock()
+    val lifecycle = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password)
+    fun repository(hook: () -> Unit = {}) = JdbcWalletRepository(
+        database.jdbcUrl, database.user, database.password, activationCommitHook = hook, lifecycleStore = lifecycle,
+        fullSelfCareEnabled = true,
+    )
+    val writer = repository()
+    val verifier = repository()
+    val entropy = SecureValues()
+    val now = clock.instant()
+    val credential = WebAuthnCredential(entropy.id128(), p256Jwk(), 1)
+    fun start(): Bootstrap = Bootstrap(
+        entropy.id128(), "binding", entropy.id128(), entropy.id128(),
+        entropy.challenge256(), entropy.challenge256(), now, now.plusSeconds(300),
+    ).also { check(writer.insertBootstrap(it)) }
+    fun unit(bootstrap: Bootstrap, account: String = bootstrap.accountHandle): UnitRecord {
+        val key = DeviceKey("device-key", p256Jwk())
+        return UnitRecord(
+            account, bootstrap.unitHandle, UnitState.OPERATIONAL, credential, mapOf(key.handle to key),
+            entropy.id128(), entropy.sessionToken(), now, now.plusSeconds(900),
+        )
+    }
+    val initial = start()
+    val first = unit(initial)
+    check(writer.commitActivation(initial.attemptId, "first", first, FULL_MAX_ACTIVE_UNITS).newlyCommitted)
+    val candidates = List(2) {
+        val bootstrap = start()
+        check(writer.linkAdditionalBootstrap(bootstrap.attemptId, first.accountHandle, now))
+        check(!writer.linkAdditionalBootstrap(bootstrap.attemptId, entropy.id128(), now))
+        bootstrap to unit(bootstrap, first.accountHandle)
+    }
+    val (attempt, additional) = candidates.first()
+    val failure = runCatching {
+        repository { error("before commit") }.commitActivation(attempt.attemptId, "activation", additional, FULL_MAX_ACTIVE_UNITS)
+    }
+    check(failure.exceptionOrNull()?.message == "before commit")
+    check(verifier.findUnit(additional.unitHandle) == null && lifecycle.load().units[additional.unitHandle] == null)
+    check(verifier.findBootstrap(attempt.attemptId)?.disposition == BootstrapDisposition.OPEN)
+    val cancelled = start()
+    check(writer.linkAdditionalBootstrap(cancelled.attemptId, first.accountHandle, now))
+    writer.updateBootstrapDisposition(cancelled.attemptId, BootstrapDisposition.CANCELLED)
+    check(runCatching {
+        writer.commitActivation(cancelled.attemptId, "cancelled", unit(cancelled, first.accountHandle), FULL_MAX_ACTIVE_UNITS)
+    }.exceptionOrNull().let { it is WalletProviderException && it.code == "WUA_REPLAY" })
+    check(verifier.findUnit(cancelled.unitHandle) == null)
+
+    val gate = CountDownLatch(1)
+    val outcomes = Executors.newFixedThreadPool(2).use { executor ->
+        val futures = candidates.zip(listOf(writer, verifier)).map { (candidate, repository) ->
+            executor.submit<Result<ActivationCommitResult>> {
+                check(gate.await(5, TimeUnit.SECONDS))
+                val (bootstrap, unit) = candidate
+                runCatching { repository.commitActivation(bootstrap.attemptId, "activation", unit, FULL_MAX_ACTIVE_UNITS) }
+            }
+        }
+        gate.countDown()
+        futures.map { it.get(10, TimeUnit.SECONDS) }
+    }
+    val winner = outcomes.single { it.isSuccess }.getOrThrow().unit
+    check(outcomes.single { it.isFailure }.exceptionOrNull().let {
+        it is WalletProviderException && it.code == "MAX_ACTIVE_UNITS_EXCEEDED"
+    })
+    val winnerBootstrap = candidates.single { it.second == winner }.first
+    check(!verifier.commitActivation(winnerBootstrap.attemptId, "activation", winner, FULL_MAX_ACTIVE_UNITS).newlyCommitted)
+    check(lifecycle.load().units.keys == setOf(first.unitHandle, winner.unitHandle))
+
+    val denied = candidates.single { it.second != winner }
+    check(runCatching { verifier.commitActivation(denied.first.attemptId, "activation", denied.second) }.exceptionOrNull().let {
+        it is WalletProviderException && it.code == "ADDITIONAL_UNIT_PROFILE_DISABLED"
+    })
+    println("PASS postgres-multi-unit-concurrent-quota-rollback-cancellation-idempotency")
+
+    repeat(5) { writer.reserveVerifierProvisioning("run", first.unitHandle, now) }
+    check(runCatching { verifier.reserveVerifierProvisioning("run", first.unitHandle, now) }.exceptionOrNull().let {
+        it is WalletProviderException && it.code == "W2W_VERIFIER_RATE_LIMIT_EXCEEDED"
+    })
+    verifier.reserveVerifierProvisioning("run", winner.unitHandle, now)
+    verifier.reserveVerifierProvisioning("run", first.unitHandle, now.plus(Duration.ofHours(1)))
+    writer.bindVerifierFixture("run", "fixture", setOf("reader-key"))
+    verifier.bindVerifierFixture("run", "fixture", setOf("reader-key"))
+    for ((run, fixture) in listOf("run" to "changed-fixture", "new-run" to "new-fixture")) {
+        check(runCatching { verifier.bindVerifierFixture(run, fixture, setOf("reader-key")) }.exceptionOrNull().let {
+            it is WalletProviderException && it.code == "W2W_VERIFIER_FIXTURE_CONFLICT"
+        })
+    }
+    verifier.bindVerifierFixture("new-run", "new-fixture", setOf("fresh-key"))
+    println("PASS postgres-verifier-provisioning-quota-persists-across-repositories")
 }
 
 private fun testFullRecoveryEnrollmentPersistsAndSeparatesKeys(database: EmbeddedPostgres) {
@@ -379,7 +473,7 @@ private fun migrate(database: EmbeddedPostgres) {
 private fun reset(database: EmbeddedPostgres) {
     DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
         connection.createStatement().use {
-            it.execute("TRUNCATE wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap")
+            it.execute("TRUNCATE wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap")
             it.execute("UPDATE wp_lifecycle_state SET payload=NULL WHERE singleton_id=1")
         }
     }

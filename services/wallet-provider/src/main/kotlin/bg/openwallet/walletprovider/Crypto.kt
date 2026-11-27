@@ -93,6 +93,14 @@ class SignerBinding(
         root.checkValidity(date)
     }
 
+    internal fun requireReaderAuthLeaf() {
+        val leaf = chain.first()
+        val key = leafPublicKey as? java.security.interfaces.ECPublicKey
+        require(key?.params?.order == P256_ORDER && leaf.sigAlgOID == "1.2.840.10045.4.3.2")
+        require(leaf.extendedKeyUsage == listOf("1.0.18013.5.1.6"))
+        require(leaf.keyUsage?.withIndex()?.filter { it.value }?.map { it.index } == listOf(0))
+    }
+
     fun verifyLowSEs256(signingInput: ByteArray, signature: ByteArray, errorCode: String) {
         if (signature.size != 64) throw WalletProviderException(errorCode)
         val r = BigInteger(1, signature.copyOfRange(0, 32))
@@ -154,6 +162,14 @@ class SecureValues(private val random: SecureRandom = SecureRandom()) {
     private fun randomBytes(size: Int) = ByteArray(size).also(random::nextBytes)
 }
 
+private val webAuthnClientDataFields = setOf("type", "challenge", "origin", "crossOrigin")
+private const val CHROMIUM_CLIENT_DATA_GREASE = "other_keys_can_be_added_here"
+
+internal fun JsonValue.Object.hasWebAuthnClientData(allowBrowserExtension: Boolean): Boolean =
+    fields.keys == webAuthnClientDataFields ||
+        (allowBrowserExtension && fields.keys == webAuthnClientDataFields + CHROMIUM_CLIENT_DATA_GREASE &&
+            fields[CHROMIUM_CLIENT_DATA_GREASE] is JsonValue.StringValue)
+
 class WebAuthnVerifier(
     private val clock: Clock,
     private val rpId: String = "selfcare.bg-open-wallet.test",
@@ -168,13 +184,14 @@ class WebAuthnVerifier(
         clientDataJson: ByteArray,
         attestationObject: ByteArray,
         credentialLengths: IntRange,
+        allowBrowserExtension: Boolean = false,
     ): WebAuthnCredential {
         val clientDataBytes = clientDataJson.copyOf()
         val attestationBytes = attestationObject.copyOf()
         if (!clock.instant().isBefore(expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
         val client = Json.parse(clientDataBytes.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
             ?: throw WalletProviderException("WUA_WEBAUTHN_INVALID")
-        if (client.fields.keys != setOf("type", "challenge", "origin", "crossOrigin")) {
+        if (!client.hasWebAuthnClientData(allowBrowserExtension)) {
             throw WalletProviderException("WUA_WEBAUTHN_INVALID")
         }
         if (client.string("type") != "webauthn.create" ||

@@ -25,6 +25,7 @@ data class Bootstrap(
     val expiresAt: Instant,
     val activationRequestDigest: String? = null,
     val disposition: BootstrapDisposition = BootstrapDisposition.OPEN,
+    val additionalUnit: Boolean = false,
 )
 
 data class WebAuthnCredential(
@@ -188,6 +189,7 @@ data class IssuancePreparation(
     val unit: UnitRecord,
     val nonce: IssuerNonce,
     val targetKeys: List<DeviceKey>,
+    val enforceUnitKeyIsolation: Boolean = false,
 )
 
 data class IssuanceCommit(val process: IssuanceProcess, val result: IssuanceResult)

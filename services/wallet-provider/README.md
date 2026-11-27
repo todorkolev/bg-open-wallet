@@ -145,8 +145,8 @@ process holds no signing private key. The exact TS3 profile comes from
 ## FULL Self-Care enrollment
 
 Set `BGOW_EXECUTION_OVERLAY=SYNTHETIC_FULL_V1` only in the isolated synthetic
-FULL deployment. Apply `V2__selfcare_recovery_enrollment.sql` through the
-migration job before starting the provider. The Self-Care BFF reaches the
+FULL deployment. Apply the SQL migrations through the migration job before
+starting the provider. The Self-Care BFF reaches the
 fixed `/v1/selfcare/` operations over the isolated network.
 
 FULL activation accepts `attempt_id`, `binding_secret`, `device_evidence`
@@ -157,6 +157,32 @@ Enrollment produces a public-key record only. A browser session requires a
 separate assertion after activation, and a governed lifecycle action requires
 another fresh assertion. The existing lifecycle worker delivers the existing
 synthetic revocation notice.
+
+For an additional unit, start a fresh wallet bootstrap and submit its attempt
+and binding secret to `/v1/selfcare/activation/start` with the account's
+authenticated session. A new assertion at `activation/complete` binds the
+bootstrap to the existing account. Activation still requires fresh device
+evidence and distinct keys. Two operational units may coexist. A hold keeps
+the slot occupied until terminal revocation commits. The inventory and
+lifecycle actions use opaque unit references.
+
+## FULL verifier-wallet fixture
+
+Provision the ReaderAuth key on each verifier device and supply its public
+certificate chain in `BGOW_WP_VERIFIER_READER_FIXTURES` as semicolon-delimited
+`unit_reference|leaf,intermediates` entries. Set
+`BGOW_WP_VERIFIER_FIXTURE_RUN_ID` to the deployment run ID and supply the
+base64 trust root in `BGOW_WP_VERIFIER_READER_ROOT`. Configure
+`BGOW_WP_VERIFIER_STATUS_X5C` and `BGOW_WP_VERIFIER_STATUS_ROOT` for the
+separate `wp-verifier-status-signer` in OPS-KEYS.
+
+The periodically signed snapshot is available to the lab publication
+pipeline at `GET /internal/v1/w2w/verifier-unit-status`. The verifier can
+fetch its provisioned public chain with its unit bearer token at
+`POST /v1/w2w/verifier-provisioning` with an empty JSON object. Provisioning
+has persistent per-unit sliding limits of 5 per hour, 20 per day and 50 per
+week. TS9 presentation requests use the wallet's local quota and cached
+trust and status inputs. Both provider operations refuse E2E.
 
 ## State and deployment boundary
 

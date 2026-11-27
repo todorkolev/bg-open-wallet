@@ -379,9 +379,13 @@ internal fun LifecycleSnapshot.registerActivated(unit: UnitRecord): LifecycleSna
         unit.accountHandle, unit.unitHandle, unit.unitHandle, unit.state,
         unit.deviceKeys.values.mapTo(linkedSetOf()) { AccountApprovedPublicKey(it.handle, it.publicKey.canonicalJson()) },
         unit.deviceKeys.values.mapTo(linkedSetOf()) { AccountApprovedAttestation("device-evidence:${it.handle}", it.handle) },
-        unit.webAuthn,
+        recoveryCredential(unit.accountHandle, unit.webAuthn.credentialId) ?: unit.webAuthn,
     ),
 )
+
+private fun LifecycleSnapshot.recoveryCredential(account: String, credentialId: String? = null): WebAuthnCredential? =
+    units.values.asSequence().filter { it.accountHandle == account }.mapNotNull { it.recoveryCredential }
+        .firstOrNull { credentialId == null || it.credentialId == credentialId }
 
 internal fun LifecycleSnapshot.registerLifecycleUnit(unit: LifecycleUnit): LifecycleSnapshot {
     require(unit.unitHandle.isNotBlank() && unit.accountHandle.isNotBlank() && unit.deviceHandle.isNotBlank())
@@ -535,22 +539,41 @@ class WalletLifecycleService internal constructor(
 
     @Synchronized
     internal fun selfCareUnit(accountHandle: String): String? =
-        store.load().units.values.firstOrNull { it.accountHandle == accountHandle }?.unitHandle
+        store.load().units.values.firstOrNull { it.accountHandle == accountHandle && it.recoveryCredential != null }?.unitHandle
 
     @Synchronized
-    internal fun selfCareState(accountHandle: String, unitHandle: String): String? {
+    internal fun selfCareUnits(accountHandle: String): Map<String, String> {
         val snapshot = store.load()
-        val unit = snapshot.units[unitHandle]?.takeIf { it.accountHandle == accountHandle } ?: return null
+        return snapshot.units.values.filter { it.accountHandle == accountHandle }.associate { unit ->
+            unit.unitHandle to snapshot.selfCareState(unit)
+        }
+    }
+
+    private fun LifecycleSnapshot.selfCareState(unit: LifecycleUnit): String =
         if (unit.state != UnitState.REVOKED &&
-            (snapshot.userHolds.values.any { it.unitHandle == unitHandle && it.releasedAt == null } ||
-                snapshot.riskHolds.values.any { it.unitHandle == unitHandle && it.releasedAt == null })
-        ) return "HELD"
-        return unit.state.name
+            (userHolds.values.any { it.unitHandle == unit.unitHandle && it.releasedAt == null } ||
+                riskHolds.values.any { it.unitHandle == unit.unitHandle && it.releasedAt == null })
+        ) "HELD" else unit.state.name
+
+    @Synchronized
+    internal fun selfCareRecovery(accountHandle: String): WebAuthnCredential? = store.load().recoveryCredential(accountHandle)
+
+    @Synchronized
+    internal fun verifierUnitStates(references: Set<String>): Map<String, String> {
+        val snapshot = store.load()
+        return references.associateWith { reference ->
+            when (snapshot.units[reference]?.let { snapshot.selfCareState(it) }) {
+                "OPERATIONAL", "VALID" -> "ACTIVE"
+                "HELD", "INSTALLED" -> "SUSPENDED"
+                "REVOKED" -> "REVOKED"
+                else -> "UNKNOWN"
+            }
+        }
     }
 
     @Synchronized
     internal fun confirmSelfCareAssertion(assertion: HolderAssertion) {
-        store.save(authenticated(store.load(), assertion))
+        store.save(authenticated(store.load(), assertion, accountScoped = true))
     }
 
     @Synchronized
@@ -609,8 +632,11 @@ class WalletLifecycleService internal constructor(
     }
 
     @Synchronized
-    fun applyUserRequestedHold(command: UserHoldCommand): UserRequestedHold {
-        var snapshot = authenticated(store.load(), command.assertion)
+    fun applyUserRequestedHold(command: UserHoldCommand, accountScoped: Boolean = false): UserRequestedHold {
+        var snapshot = authenticated(store.load(), command.assertion, accountScoped)
+        if (accountScoped && snapshot.units[command.assertion.unitHandle]?.state == UnitState.REVOKED) {
+            throw LifecycleRejected(LifecycleRejection.UNIT_TERMINAL)
+        }
         snapshot.userHolds[command.holdId]?.let { existing ->
             if (existing.authenticatedRequestId != command.assertion.requestId) {
                 throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
@@ -645,8 +671,8 @@ class WalletLifecycleService internal constructor(
     }
 
     @Synchronized
-    fun terminalize(command: TerminalCommand): TerminalResult {
-        var snapshot = authenticated(store.load(), command.assertion)
+    fun terminalize(command: TerminalCommand, accountScoped: Boolean = false): TerminalResult {
+        var snapshot = authenticated(store.load(), command.assertion, accountScoped)
         snapshot.terminal[command.commandId]?.let { existing ->
             if (existing.binding != command.binding || existing.unitHandle != command.assertion.unitHandle) {
                 throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
@@ -909,7 +935,11 @@ class WalletLifecycleService internal constructor(
         return LifecycleAuthorizationTarget(unit.accountHandle, unit.unitHandle)
     }
 
-    private fun authenticated(snapshot: LifecycleSnapshot, assertion: HolderAssertion): LifecycleSnapshot {
+    private fun authenticated(
+        snapshot: LifecycleSnapshot,
+        assertion: HolderAssertion,
+        accountScoped: Boolean = false,
+    ): LifecycleSnapshot {
         if (assertion.sourceHandle in rateLimitedSources) throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
         val now = clock.instant()
         if (snapshot.accountLockedUntil[assertion.accountHandle]?.isAfter(now) == true) {
@@ -920,7 +950,8 @@ class WalletLifecycleService internal constructor(
         if (unit.accountHandle != assertion.accountHandle) {
             rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.WRONG_ACCOUNT)
         }
-        val credential = unit.recoveryCredential
+        val credential = (if (accountScoped) snapshot.recoveryCredential(assertion.accountHandle, assertion.credentialId)
+            else unit.recoveryCredential)
             ?: rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.FACTOR_UNAVAILABLE)
         if (credential.credentialId != assertion.credentialId) {
             rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.UNAUTHENTICATED)
@@ -935,14 +966,21 @@ class WalletLifecycleService internal constructor(
             rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.UNAUTHENTICATED)
         }
         val signCount = try {
-            assertionVerifier.verify(challenge, credential, assertion.clientDataJson, assertion.authenticatorData, assertion.signature)
+            assertionVerifier.verify(
+                challenge, credential, assertion.clientDataJson, assertion.authenticatorData, assertion.signature,
+                allowBrowserExtension = accountScoped,
+            )
         } catch (_: RuntimeException) {
             rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.UNAUTHENTICATED)
         }
         val updatedCredential = WebAuthnCredential(credential.credentialId, credential.publicKey, signCount)
         return snapshot.copy(
             challenges = snapshot.challenges + (challenge.challengeId to challenge.copy(used = true)),
-            units = snapshot.units + (unit.unitHandle to unit.copy(recoveryCredential = updatedCredential)),
+            units = snapshot.units.mapValues { (_, related) ->
+                if (related.accountHandle == unit.accountHandle && related.recoveryCredential?.credentialId == credential.credentialId) {
+                    related.copy(recoveryCredential = updatedCredential)
+                } else related
+            },
             accountFailures = snapshot.accountFailures - assertion.accountHandle,
             accountLockedUntil = snapshot.accountLockedUntil - assertion.accountHandle,
         )
@@ -1036,13 +1074,14 @@ internal class WebAuthnLifecycleAssertionVerifier(
         clientDataJson: ByteArray,
         authenticatorData: ByteArray,
         signature: ByteArray,
+        allowBrowserExtension: Boolean = false,
     ): Long {
         val clientBytes = clientDataJson.copyOf()
         val authBytes = authenticatorData.copyOf()
         val signatureBytes = signature.copyOf()
         require(clock.instant().isBefore(challenge.expiresAt))
         val client = Json.parse(clientBytes.toString(StandardCharsets.UTF_8)) as? JsonValue.Object ?: error("client")
-        require(client.fields.keys == setOf("type", "challenge", "origin", "crossOrigin"))
+        require(client.hasWebAuthnClientData(allowBrowserExtension))
         require(client.string("type") == "webauthn.get")
         require(client.string("challenge") == challenge.challenge)
         require(client.string("origin") == origin)

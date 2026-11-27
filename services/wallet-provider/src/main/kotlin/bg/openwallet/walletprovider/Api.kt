@@ -27,6 +27,7 @@ fun Application.walletProviderApi(
     notificationWorker: LifecycleNotificationWorker? = null,
 ) {
     notificationWorker?.install(this)
+    service.verifierStatusPublisher?.install(this)
     routing {
         get("/livez") {
             healthResponse {
@@ -57,7 +58,7 @@ fun Application.walletProviderApi(
                             throw SelfCareRejected("ORIGIN_REJECTED")
                         }
                         call.requireJsonContentType()
-                        val request = call.receiveSelfCareObject(fields)
+                        val request = call.receiveSelfCareObject(fields, if (operation == "lifecycle/start") setOf("action") else fields)
                         selfCare.handle(
                             operation, request, call.request.local.remoteHost,
                             call.request.headers.getAll(HttpHeaders.Authorization)?.singleOrNull(),
@@ -70,6 +71,26 @@ fun Application.walletProviderApi(
                     }
                     call.respondText(payload, ContentType.Application.Json, status)
                 }
+            }
+        }
+        get("/internal/v1/w2w/verifier-unit-status") {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            publicResponse {
+                service.requireVerifierProfile()
+                if (call.request.queryParameters.names().isNotEmpty()) throw WalletProviderException("W2W_REQUEST_INVALID")
+                Json.objectOf("signed_status" to Json.quote(service.verifierStatus()))
+            }
+        }
+        post("/v1/w2w/verifier-provisioning") {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            publicResponse {
+                service.requireVerifierProfile()
+                call.requireJsonContentType()
+                call.rejectUnexpectedRequest(setOf(
+                    "host", "user-agent", "accept", "accept-encoding", "content-type", "content-length", "authorization",
+                ))
+                call.receiveObject(emptySet())
+                service.provisionVerifier(call.request.headers.getAll(HttpHeaders.Authorization)?.singleOrNull())
             }
         }
         post("/v1/bootstrap") {
@@ -510,7 +531,9 @@ private val SELFCARE_REQUEST_FIELDS = mapOf(
     "auth/start" to setOf("accountReference"),
     "auth/complete" to SELFCARE_ASSERTION_FIELDS,
     "units" to emptySet(),
-    "lifecycle/start" to setOf("action"),
+    "activation/start" to setOf("attemptId", "bindingSecret"),
+    "activation/complete" to SELFCARE_ASSERTION_FIELDS,
+    "lifecycle/start" to setOf("action", "unitReference"),
     "lifecycle/complete" to SELFCARE_ASSERTION_FIELDS,
 )
 
@@ -542,10 +565,12 @@ private suspend fun io.ktor.server.application.ApplicationCall.receiveObject(
 }
 
 @Suppress("DEPRECATION")
-private suspend fun io.ktor.server.application.ApplicationCall.receiveSelfCareObject(fields: Set<String>): JsonValue.Object {
+private suspend fun io.ktor.server.application.ApplicationCall.receiveSelfCareObject(
+    fields: Set<String>, requiredFields: Set<String>,
+): JsonValue.Object {
     val bytes = receiveChannel().readRemaining(65_537L).readBytes()
     if (bytes.size > 65_536) throw SelfCareRejected("REQUEST_REJECTED")
-    return parseRequestObject(strictUtf8(bytes), fields)
+    return parseRequestObject(strictUtf8(bytes), fields, requiredFields)
 }
 
 @Suppress("DEPRECATION")
@@ -847,6 +872,11 @@ private fun WalletProviderException.stableCode(): String = when (code) {
     "WUA_AMBIGUOUS_RESULT", "WUA_ACTIVATION_ATTESTATION_PROHIBITED", "WUA_WIA_WIRE_INVALID",
     "WUA_KA_WIRE_INVALID", "WUA_NONCE_BINDING_MISMATCH", "WUA_KEY_BINDING_MISMATCH",
     "WUA_ATTESTATION_EXPIRED", "WUA_ATTESTATION_REPLAY" -> code
+    "MAX_ACTIVE_UNITS_EXCEEDED", "UNIT_KEY_CLONING_FORBIDDEN", "ADDITIONAL_UNIT_PROFILE_DISABLED" -> code
+    "W2W_PROFILE_DISABLED", "W2W_VERIFIER_NOT_CONFIGURED", "W2W_VERIFIER_UNAUTHENTICATED", "W2W_REQUEST_INVALID",
+    "W2W_VERIFIER_UNIT_UNKNOWN", "W2W_VERIFIER_UNIT_REVOKED", "W2W_VERIFIER_UNIT_SUSPENDED",
+    "W2W_VERIFIER_STATUS_STALE", "W2W_VERIFIER_STATUS_INVALID",
+    "W2W_VERIFIER_RATE_LIMIT_EXCEEDED", "W2W_VERIFIER_QUOTA_UNAVAILABLE", "W2W_VERIFIER_FIXTURE_CONFLICT" -> code
     "WUA_CHALLENGE_EXPIRED", "WUA_NONCE_EXPIRED", "WUA_STATUS_HORIZON_INVALID" -> "WUA_ATTESTATION_EXPIRED"
     "WUA_NONCE_REPLAY", "WUA_ISSUER_NONCE_REPLAY", "WUA_PROCESS_REPLAY_OR_BINDING_FAILED",
     "WUA_PID_FORMAT_ORDER_INVALID" -> "WUA_ATTESTATION_REPLAY"
@@ -857,7 +887,16 @@ private fun WalletProviderException.stableCode(): String = when (code) {
 
 private fun WalletProviderException.httpStatus(): HttpStatusCode = when (stableCode()) {
     "WUA_BINDING_FAILED", "WUA_RECOVERY_ENROLLMENT_REQUIRED", "WUA_USER_CONTROL_FAILED" -> HttpStatusCode.Unauthorized
-    "WUA_REPLAY", "WUA_AMBIGUOUS_RESULT", "WUA_ATTESTATION_REPLAY" -> HttpStatusCode.Conflict
+    "WUA_REPLAY", "WUA_AMBIGUOUS_RESULT", "WUA_ATTESTATION_REPLAY",
+    "MAX_ACTIVE_UNITS_EXCEEDED", "UNIT_KEY_CLONING_FORBIDDEN" -> HttpStatusCode.Conflict
+    "ADDITIONAL_UNIT_PROFILE_DISABLED", "W2W_PROFILE_DISABLED", "W2W_VERIFIER_UNIT_REVOKED",
+    "W2W_VERIFIER_UNIT_SUSPENDED" -> HttpStatusCode.Forbidden
+    "W2W_VERIFIER_UNAUTHENTICATED" -> HttpStatusCode.Unauthorized
+    "W2W_VERIFIER_UNIT_UNKNOWN", "W2W_VERIFIER_NOT_CONFIGURED" -> HttpStatusCode.NotFound
+    "W2W_VERIFIER_RATE_LIMIT_EXCEEDED" -> HttpStatusCode.TooManyRequests
+    "W2W_VERIFIER_STATUS_STALE", "W2W_VERIFIER_STATUS_INVALID", "W2W_VERIFIER_QUOTA_UNAVAILABLE",
+    "W2W_VERIFIER_FIXTURE_CONFLICT" ->
+        HttpStatusCode.ServiceUnavailable
     else -> HttpStatusCode.BadRequest
 }
 

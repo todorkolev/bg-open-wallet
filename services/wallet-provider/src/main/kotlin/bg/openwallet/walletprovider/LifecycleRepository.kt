@@ -39,6 +39,12 @@ internal class JdbcLifecycleStore(
 
     internal fun registerActivated(connection: Connection, unit: UnitRecord) = mutate(connection) { it.registerActivated(unit) }
 
+    internal fun lock(connection: Connection) {
+        connection.prepareStatement("SELECT 1 FROM wp_lifecycle_state WHERE singleton_id=1 FOR UPDATE").use {
+            it.executeQuery().use { result -> check(result.next()) }
+        }
+    }
+
     internal fun registerIssued(connection: Connection, unitHandle: String, wia: IssuedWia, ka: IssuedKa) =
         mutate(connection) { it.registerIssued(unitHandle, wia, ka) }
 

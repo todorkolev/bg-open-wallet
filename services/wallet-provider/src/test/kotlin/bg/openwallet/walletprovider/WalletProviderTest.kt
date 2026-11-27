@@ -51,6 +51,7 @@ private class TestContext(
     teardownOffsetDays: Long = 1,
     withLifecycle: Boolean = false,
     executionOverlay: String? = null,
+    verifierWalletProvisioning: VerifierWalletProvisioning? = null,
 ) {
     val clock = MutableClock(Instant.parse("2026-08-24T12:00:00Z"))
     private val lifecycleStore = InMemoryLifecycleStore()
@@ -88,6 +89,7 @@ private class TestContext(
         ),
         issuerCallbackSecret = callbackSecret,
         executionOverlay = executionOverlay,
+        verifierWalletProvisioning = verifierWalletProvisioning,
     )
     val service = newService(repository, keyOperations)
 
@@ -1816,7 +1818,7 @@ private fun testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation() {
     }
 }
 
-private class SelfCareFixture : AutoCloseable {
+private class SelfCareFixture(private val browserGrease: Boolean = false) : AutoCloseable {
     val context = TestContext(withLifecycle = true, executionOverlay = "SYNTHETIC_FULL_V1")
     val routes = RunningRoutes(context.service, context.lifecycle)
     val lifecycle = checkNotNull(context.lifecycle)
@@ -1824,6 +1826,9 @@ private class SelfCareFixture : AutoCloseable {
     private val registrationKey = ecKeyPair()
     val credentialId = Encoding.base64Url(ByteArray(32) { it.toByte() })
     val binding = mapOf("accountReference" to bootstrap.accountHandle, "attemptId" to bootstrap.attemptId)
+    private val browserExtension = if (browserGrease) {
+        listOf("other_keys_can_be_added_here" to Json.quote("synthetic browser extension"))
+    } else emptyList()
 
     fun post(operation: String, value: Map<String, String>, csrf: String? = null, session: String? = null,
              origin: String = "https://selfcare.bg-open-wallet.test"): RouteResponse =
@@ -1852,6 +1857,7 @@ private class SelfCareFixture : AutoCloseable {
         val registration = Json.objectOf(
             "type" to Json.quote("webauthn.create"), "challenge" to Json.quote(challenge),
             "origin" to Json.quote(origin), "crossOrigin" to "false",
+            *browserExtension.toTypedArray(),
         )
         val proof = assertion(issued.string("confirmation"), 1, signingKey, confirmationFlags)
         return binding + mapOf(
@@ -1870,6 +1876,7 @@ private class SelfCareFixture : AutoCloseable {
         val client = Json.objectOf(
             "type" to Json.quote("webauthn.get"), "challenge" to Json.quote(challenge),
             "origin" to Json.quote("https://selfcare.bg-open-wallet.test"), "crossOrigin" to "false",
+            *browserExtension.toTypedArray(),
         ).toByteArray()
         val auth = Encoding.sha256("selfcare.bg-open-wallet.test".toByteArray()) +
             byteArrayOf(flags.toByte()) + ByteBuffer.allocate(4).putInt(count).array()
@@ -1891,7 +1898,7 @@ private class SelfCareFixture : AutoCloseable {
         }
     }
 
-    fun activate(walletKey: KeyPair = ecKeyPair()): RouteResponse {
+    fun activate(walletKey: KeyPair = ecKeyPair(), bootstrap: StartBootstrapResult = this.bootstrap): RouteResponse {
         val keys = listOf(DeviceKey(WalletProviderService.WIA_POP_HANDLE, walletKey.public.toJwk()))
         val evidence = context.deviceEvidence(bootstrap, keys)
         return routes.post("/v1/bootstrap/activate", Json.objectOf(
@@ -1905,6 +1912,18 @@ private class SelfCareFixture : AutoCloseable {
         val issued = post("auth/start", mapOf("accountReference" to account)).json()
         return post("auth/complete", assertion(issued.string("challenge"), count))
     }
+
+    fun units(session: JsonValue.Object): Map<String, String> =
+        (authorized("units", emptyMap(), session).json().fields.getValue("units") as JsonValue.Array).values.associate {
+            val unit = it as JsonValue.Object
+            unit.string("unitReference") to unit.string("state")
+        }
+
+    fun authorized(operation: String, value: Map<String, String>, session: JsonValue.Object): RouteResponse =
+        post(operation, value, session.string("csrfToken"), session.string("sessionId"))
+
+    fun beginAdditional(bootstrap: StartBootstrapResult, session: JsonValue.Object): RouteResponse =
+        authorized("activation/start", mapOf("attemptId" to bootstrap.attemptId, "bindingSecret" to bootstrap.bindingSecret), session)
 
     fun requireNonOperational() {
         val activation = activate()
@@ -1963,7 +1982,7 @@ private fun testFullSelfCareLifecycle() = SelfCareFixture().use { fixture ->
 
     val recovered = fixture.login(count = 4).json()
     check(token != recovered.string("sessionId"))
-    check(fixture.post("units", emptyMap(), recovered.string("csrfToken"), recovered.string("sessionId")).json().string("state") == "REVOKED")
+    check(fixture.units(recovered) == mapOf(fixture.bootstrap.unitHandle to "REVOKED"))
     fixture.context.clock.advance(Duration.ofMinutes(15))
     check(fixture.post("units", emptyMap(), csrf, token).json().string("error") == "SESSION_EXPIRED")
 }
@@ -1974,13 +1993,201 @@ private fun testFullSelfCareProfileIsolation() {
         val headers = mapOf("Origin" to "https://selfcare.bg-open-wallet.test")
         check(routes.post("/v1/selfcare/enrollment/start", "{}", headers = headers).status == 404)
         check(routes.post("/v1/selfcare/auth/start", "{}", headers = headers).status == 404)
+        check(routes.post("/v1/selfcare/activation/start", "{}", headers = headers).status == 404)
+        val provision = routes.post("/v1/w2w/verifier-provisioning", "{}")
+        check(provision.status == 403 && provision.json().string("code") == "W2W_PROFILE_DISABLED")
+        val status = routes.get("/internal/v1/w2w/verifier-unit-status")
+        check(status.status == 403 && status.json().string("code") == "W2W_PROFILE_DISABLED")
         check(context.activate().activation.state == UnitState.OPERATIONAL)
     }
+}
+
+private fun testFullSimultaneousUnits() = SelfCareFixture(browserGrease = true).use { fixture ->
+    fixture.enroll()
+    val firstKey = ecKeyPair()
+    val first = fixture.bootstrap.unitHandle
+    check(fixture.activate(firstKey).status == 200)
+    val session = fixture.login().json()
+    check(fixture.units(session) == mapOf(first to "OPERATIONAL"))
+    val secondBootstrap = fixture.context.service.startBootstrap(StartBootstrapCommand())
+    val second = secondBootstrap.unitHandle
+    check(fixture.activate(bootstrap = secondBootstrap).json().string("code") == "WUA_RECOVERY_ENROLLMENT_REQUIRED")
+    val challenge = fixture.beginAdditional(secondBootstrap, session).json().string("challenge")
+    val wrong = fixture.authorized("activation/complete", fixture.assertion(challenge, 3, ecKeyPair()), session)
+    check(wrong.status == 400 && wrong.json().string("error") == "ASSERTION_REJECTED")
+    val fresh = fixture.beginAdditional(secondBootstrap, session).json().string("challenge")
+    check(challenge != fresh)
+    val proof = fixture.assertion(fresh, 3)
+    val approved = fixture.authorized("activation/complete", proof, session).json()
+    check(approved.string("state") == "ACTIVATION_APPROVED" && approved.string("unitReference") == second)
+    check(fixture.authorized("activation/complete", proof, session).json().string("error") == "ASSERTION_REJECTED")
+    val cloning = fixture.activate(firstKey, secondBootstrap)
+    check(cloning.status == 409 && cloning.json().string("code") == "UNIT_KEY_CLONING_FORBIDDEN")
+    val secondKey = ecKeyPair()
+    val activation = fixture.activate(secondKey, secondBootstrap).json()
+    check(activation.string("account_handle") == fixture.bootstrap.accountHandle)
+    check(activation.fields.getValue("credential_flow_wia_count") == JsonValue.NumberValue("0"))
+    check(activation.fields.getValue("credential_flow_ka_count") == JsonValue.NumberValue("0"))
+    val firstUnit = checkNotNull(fixture.context.repository.findUnit(first))
+    val secondUnit = checkNotNull(fixture.context.repository.findUnit(second))
+    check(firstUnit.sessionHandle != secondUnit.sessionHandle && firstUnit.deviceKeys != secondUnit.deviceKeys)
+    check(firstUnit.webAuthn.credentialId == secondUnit.webAuthn.credentialId)
+    check(fixture.units(session) == mapOf(first to "OPERATIONAL", second to "OPERATIONAL"))
+    check(fixture.authorized("lifecycle/start", mapOf("action" to "REVOKE"), session).json().string("error") == "UNIT_REFERENCE_REQUIRED")
+
+    val third = fixture.context.service.startBootstrap(StartBootstrapCommand())
+    val thirdChallenge = fixture.beginAdditional(third, session).json().string("challenge")
+    check(fixture.authorized("activation/complete", fixture.assertion(thirdChallenge, 4), session).status == 200)
+    val full = fixture.activate(bootstrap = third)
+    check(full.status == 409 && full.json().string("code") == "MAX_ACTIVE_UNITS_EXCEEDED")
+    check(fixture.context.repository.findUnit(third.unitHandle) == null)
+
+    fun act(action: String, count: Int) {
+        val issued = fixture.authorized("lifecycle/start", mapOf("action" to action, "unitReference" to first), session)
+        check(issued.status == 200)
+        check(fixture.authorized("lifecycle/complete", fixture.assertion(issued.json().string("challenge"), count), session).status == 200)
+    }
+    act("HOLD", 5)
+    check(fixture.units(session) == mapOf(first to "HELD", second to "OPERATIONAL"))
+    check(fixture.activate(bootstrap = third).json().string("code") == "MAX_ACTIVE_UNITS_EXCEEDED")
+    act("REVOKE", 6)
+    check(fixture.units(session) == mapOf(first to "REVOKED", second to "OPERATIONAL"))
+    check(fixture.login(count = 7).status == 200)
+    check(fixture.activate(firstKey, third).json().string("code") == "UNIT_KEY_CLONING_FORBIDDEN")
+    check(fixture.activate(bootstrap = third).status == 200)
+    check(fixture.units(session) == mapOf(first to "REVOKED", second to "OPERATIONAL", third.unitHandle to "OPERATIONAL"))
+}
+
+private fun testVerifierWalletProvisioningAndStatus() {
+    val runId = "AAAAAAAAAAAAAAAAAAAAAA"
+    val first = SecureValues().id128()
+    val second = SecureValues().id128()
+    val readers = mapOf(first to TestSigningMaterial.verifierReader, second to TestSigningMaterial.secondVerifierReader)
+    val statusSigner = TestSigningMaterial.verifierStatusSigner
+    check(runCatching { VerifierWalletProvisioning(runId, statusSigner, mapOf(first to TestSigningMaterial.wiaSigner)) }.isFailure)
+    check(runCatching { VerifierWalletProvisioning(runId, statusSigner, mapOf(first to readers.getValue(first), second to readers.getValue(first))) }.isFailure)
+    val provisioning = VerifierWalletProvisioning(runId, statusSigner, readers)
+    check(runCatching { TestContext(withLifecycle = true, executionOverlay = "SYNTHETIC_E2E_V1", verifierWalletProvisioning = provisioning) }.isFailure)
+    val context = TestContext(withLifecycle = true, executionOverlay = FULL_EXECUTION_OVERLAY, verifierWalletProvisioning = provisioning)
+    val lifecycle = checkNotNull(context.lifecycle)
+    val publisher = checkNotNull(context.service.verifierStatusPublisher)
+    val account = SecureValues().id128()
+    val recovery = ecKeyPair()
+    val recoveryId = SecureValues().id128()
+    val now = context.clock.instant()
+    fun seed(reference: String, accountHandle: String = SecureValues().id128(), credential: WebAuthnCredential? = null): String {
+        val entropy = SecureValues()
+        val bootstrap = Bootstrap(
+            entropy.id128(), "unused", accountHandle, reference, entropy.challenge256(), entropy.challenge256(), now, now.plusSeconds(300),
+        )
+        check(context.repository.insertBootstrap(bootstrap))
+        val token = entropy.sessionToken()
+        val key = DeviceKey(WalletProviderService.WIA_POP_HANDLE, ecKeyPair().public.toJwk())
+        val unit = UnitRecord(
+            accountHandle, reference, UnitState.OPERATIONAL,
+            credential ?: WebAuthnCredential(entropy.id128(), ecKeyPair().public.toJwk(), 1),
+            mapOf(key.handle to key), entropy.id128(), Encoding.sha256Hex(token.toByteArray()), now, now.plusSeconds(86_400),
+        )
+        check(context.repository.commitActivation(bootstrap.attemptId, "digest", unit, FULL_MAX_ACTIVE_UNITS).newlyCommitted)
+        return "Bearer $token"
+    }
+    val firstBearer = seed(first, account, WebAuthnCredential(recoveryId, recovery.public.toJwk(), 1))
+    val secondBearer = seed(second)
+    val unknownBearer = seed(SecureValues().id128())
+
+    fun statusPayload(compact: String): JsonValue.Object {
+        val parts = compact.split('.')
+        check(parts.size == 3)
+        statusSigner.verifyLowSEs256(
+            parts.take(2).joinToString(".").toByteArray(), Encoding.decodeBase64Url(parts.last()), "SIGNATURE_FAILED",
+        )
+        val header = Json.parse(Encoding.decodeBase64Url(parts[0]).toString(Charsets.UTF_8)) as JsonValue.Object
+        check(header.string("typ") == VERIFIER_UNIT_STATUS_TYPE)
+        return Json.parse(Encoding.decodeBase64Url(parts[1]).toString(Charsets.UTF_8)) as JsonValue.Object
+    }
+    fun verifyStates(compact: String, expected: Map<String, String>) {
+        val payload = statusPayload(compact)
+        check(payload.string("run_id") == runId && payload.string("profile") == FULL_EXECUTION_OVERLAY)
+        check(payload.fields.keys == setOf("exp", "iat", "profile", "run_id", "units"))
+        val entries = (payload.fields.getValue("units") as JsonValue.Array).values
+        val states = entries.associate {
+            val entry = it as JsonValue.Object
+            val reference = entry.string("unit_reference")
+            check(entry.string("certificate_sha256") == verifierCertificateDigest(readers.getValue(reference)))
+            reference to entry.string("state")
+        }
+        check(states == expected)
+        check(account !in Json.canonical(payload) && recoveryId !in Json.canonical(payload))
+    }
+    check(runCatching { context.service.verifierStatus() }.exceptionOrNull().let {
+        it is WalletProviderException && it.code == "W2W_VERIFIER_STATUS_STALE"
+    })
+    publisher.refreshNow()
+    verifyStates(context.service.verifierStatus(), mapOf(first to "ACTIVE", second to "ACTIVE"))
+    RunningRoutes(context.service, lifecycle).use { routes ->
+        fun provision(bearer: String) = routes.post("/v1/w2w/verifier-provisioning", "{}", headers = mapOf("Authorization" to bearer))
+        repeat(5) {
+            val response = provision(firstBearer)
+            check(response.status == 200 && response.json().string("unit_reference") == first)
+            check(response.json().stringList("reader_auth_x5c") == readers.getValue(first).x5c)
+        }
+        val capped = provision(firstBearer)
+        check(capped.status == 429 && capped.json().string("code") == "W2W_VERIFIER_RATE_LIMIT_EXCEEDED")
+        check(provision(secondBearer).status == 200)
+        check(provision(unknownBearer).json().string("code") == "W2W_VERIFIER_UNIT_UNKNOWN")
+        val path = "/internal/v1/w2w/verifier-unit-status"
+        val current = routes.get(path).json().string("signed_status")
+        verifyStates(current, mapOf(first to "ACTIVE", second to "ACTIVE"))
+        check(routes.get(path).json().string("signed_status") == current)
+        check(routes.get("$path?unit=$first").json().string("code") == "W2W_REQUEST_INVALID")
+
+        lifecycle.applyEvidenceBasedRiskHold(RiskHoldCommand("hold", first, "finding", "synthetic-assessor"))
+        check(provision(firstBearer).json().string("code") == "W2W_VERIFIER_UNIT_SUSPENDED")
+        context.clock.advance(Duration.ofMinutes(5))
+        publisher.refreshNow()
+        verifyStates(context.service.verifierStatus(), mapOf(first to "SUSPENDED", second to "ACTIVE"))
+
+        val challenge = lifecycle.issueChallenge(account, first, "127.0.0.1")
+        val clientData = Json.objectOf(
+            "type" to Json.quote("webauthn.get"), "challenge" to Json.quote(challenge.challenge),
+            "origin" to Json.quote(SELFCARE_ORIGIN), "crossOrigin" to "false",
+        ).toByteArray()
+        val auth = Encoding.sha256(SELFCARE_RP_ID.toByteArray()) + byteArrayOf(0x05) + ByteBuffer.allocate(4).putInt(2).array()
+        val proof = HolderAssertion(
+            "revoke", first, account, recoveryId, challenge.challengeId, "127.0.0.1", clientData, auth,
+            sign(recovery.private, auth + Encoding.sha256(clientData)),
+        )
+        check(lifecycle.terminalize(TerminalCommand("revoke", proof, "binding")).state == UnitState.REVOKED)
+        check(provision(firstBearer).json().string("code") == "W2W_VERIFIER_UNIT_REVOKED")
+        context.clock.advance(Duration.ofMinutes(5))
+        publisher.refreshNow()
+        verifyStates(context.service.verifierStatus(), mapOf(first to "REVOKED", second to "ACTIVE"))
+        context.clock.advance(Duration.ofMinutes(15))
+        check(routes.get(path).json().string("code") == "W2W_VERIFIER_STATUS_STALE")
+    }
+}
+
+private fun testVerifierProvisioningWindows() {
+    val now = Instant.parse("2026-08-24T12:00:00Z")
+    fun expect(code: String, timestamps: List<Instant>) {
+        check(runCatching { checkVerifierProvisioningQuota(timestamps, now) }.exceptionOrNull().let {
+            it is WalletProviderException && it.code == code
+        })
+    }
+    val limited = "W2W_VERIFIER_RATE_LIMIT_EXCEEDED"
+    expect(limited, List(5) { now.minusSeconds(it.toLong()) })
+    expect(limited, List(20) { now.minus(Duration.ofHours(it + 1L)).plusSeconds(1) })
+    expect(limited, List(50) { now.minus(Duration.ofHours(25 + it.toLong())) })
+    expect("W2W_VERIFIER_QUOTA_UNAVAILABLE", listOf(now.plusSeconds(1)))
+    checkVerifierProvisioningQuota(List(50) { now.minus(Duration.ofDays(7)) } + List(4) { now }, now)
 }
 
 private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
     "selfcare-full-enroll-assert-revoke-notify-and-recover" to ::testFullSelfCareLifecycle,
     "selfcare-non-full-routes-absent" to ::testFullSelfCareProfileIsolation,
+    "selfcare-full-two-independent-units-and-recovery" to ::testFullSimultaneousUnits,
+    "full-verifier-wallet-signed-run-status-and-provisioning" to ::testVerifierWalletProvisioningAndStatus,
+    "full-verifier-wallet-provisioning-sliding-quotas" to ::testVerifierProvisioningWindows,
     "selfcare-full-authentication-anti-enumeration-and-lockout" to {
         SelfCareFixture().use { fixture ->
             fixture.enroll()

@@ -98,8 +98,8 @@ export function createSelfCareServer(application = new SelfCareApplication(), pr
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     try {
       if (provider !== undefined) {
-        if (request.method === "GET" && ["/", "/enroll", "/status"].includes(url.pathname)) {
-          html(response, renderFullScreen(locale(url)));
+        if (request.method === "GET" && ["/", "/enroll", "/status", "/multi-unit", "/migration"].includes(url.pathname)) {
+          html(response, renderFullScreen(locale(url), url.pathname));
           return;
         }
         if (request.method === "GET" && url.pathname === "/rights") {

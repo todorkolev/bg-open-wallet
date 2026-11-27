@@ -14,6 +14,11 @@ const messages = {
     unavailable: "Връзката с доставчика прекъсна. Проверете състоянието, преди да повторите действието.",
     error: "Действието не можа да бъде завършено.",
     rateLimited: "Твърде много опити. Опитайте по-късно.",
+    unitsEmpty: "Няма устройства за този профил.",
+    unitsLoaded: "Състоянията на устройствата са обновени.",
+    unit: "Устройство",
+    unitRejected: "Изберете устройство от актуалния списък.",
+    activationApproved: "Активирането е потвърдено. Довършете го в новия портфейл.",
     states: {
       INSTALLED: "Инсталирано", OPERATIONAL: "Активно", VALID: "Валидно",
       HELD: "Устройството е временно блокирано.",
@@ -34,6 +39,11 @@ const messages = {
     unavailable: "The provider connection was interrupted. Check the status before trying the action again.",
     error: "The action could not be completed.",
     rateLimited: "Too many attempts. Try again later.",
+    unitsEmpty: "There are no Wallet Units for this account.",
+    unitsLoaded: "Wallet Unit statuses are up to date.",
+    unit: "Wallet Unit",
+    unitRejected: "Choose a Wallet Unit from the current list.",
+    activationApproved: "Activation approved. Finish activating in the new wallet.",
     states: {
       INSTALLED: "Installed", OPERATIONAL: "Operational", VALID: "Valid",
       HELD: "The Wallet Unit is temporarily held.",
@@ -56,8 +66,15 @@ const authForm = element("full-auth-form");
 const authPrepare = element("full-auth-prepare");
 const authConfirm = element("full-auth-confirm");
 const deviceControls = element("device-controls");
+const inventory = element("full-unit-list");
+const emptyInventory = element("full-unit-empty");
+const unitSelect = element("full-unit-reference");
+const lifecycleForm = element("full-lifecycle-form");
 const outcome = element("unit-outcome");
 const mailboxLink = element("mailbox-link");
+const activationControls = element("activation-controls");
+const activationForm = element("additional-activation-form");
+const receipt = element("activation-receipt");
 
 let enrollment;
 let login;
@@ -88,17 +105,38 @@ function base64url(value) {
 function resetEnrollment() {
   window.clearTimeout(enrollmentTimer);
   enrollment = undefined;
-  create.disabled = true;
-  cancel.disabled = true;
+  if (create) create.disabled = true;
+  if (cancel) cancel.disabled = true;
+}
+
+function clearUnits() {
+  if (!inventory) return;
+  inventory.replaceChildren();
+  inventory.hidden = true;
+  emptyInventory.hidden = true;
+  unitSelect.length = 1;
+  lifecycleForm.hidden = true;
+}
+
+function clearReceipt() {
+  receipt.hidden = true;
+  element("activation-outcome").textContent = "";
+  element("activation-unit-reference").textContent = "";
 }
 
 function resetSession() {
   window.clearTimeout(sessionTimer);
   session = undefined;
-  deviceControls.hidden = true;
-  outcome.hidden = true;
-  outcome.textContent = "";
-  mailboxLink.hidden = true;
+  if (deviceControls) {
+    deviceControls.hidden = true;
+    outcome.hidden = true;
+    outcome.textContent = "";
+    mailboxLink.hidden = true;
+    clearUnits();
+  }
+  activationControls.hidden = true;
+  activationForm.reset();
+  clearReceipt();
 }
 
 async function send(operation, value, { csrfToken, sessionId } = {}) {
@@ -129,6 +167,8 @@ async function perform(action) {
       AUTHORITY_UNAVAILABLE: copy.unavailable,
       SOURCE_RATE_LIMITED: copy.rateLimited,
       UNIT_TERMINAL: copy.states.REVOKED,
+      UNIT_REFERENCE_REQUIRED: copy.unitRejected,
+      UNIT_REFERENCE_REJECTED: copy.unitRejected,
     };
     if (["SESSION_EXPIRED", "SESSION_REJECTED"].includes(error.message)) resetSession();
     alert(messages[error.message] ?? copy.error);
@@ -141,7 +181,7 @@ function cancelEnrollment(current) {
   return send("enrollment/cancel", { ...current.binding, challenge: current.challenge }, current);
 }
 
-enrollmentForm.addEventListener("submit", (event) => {
+enrollmentForm?.addEventListener("submit", (event) => {
   event.preventDefault();
   perform(async () => {
     const prior = enrollment;
@@ -169,7 +209,7 @@ enrollmentForm.addEventListener("submit", (event) => {
   });
 });
 
-cancel.addEventListener("click", () => perform(async () => {
+cancel?.addEventListener("click", () => perform(async () => {
   const current = enrollment;
   if (!current) return;
   resetEnrollment();
@@ -178,7 +218,7 @@ cancel.addEventListener("click", () => perform(async () => {
   prepare.focus();
 }));
 
-create.addEventListener("click", () => perform(async () => {
+create?.addEventListener("click", () => perform(async () => {
   const current = enrollment;
   if (!current) return;
   resetEnrollment();
@@ -265,9 +305,10 @@ authConfirm.addEventListener("click", () => perform(async () => {
   login = undefined;
   authConfirm.disabled = true;
   session = await send("auth/complete", await assertion(current));
-  deviceControls.hidden = false;
+  if (deviceControls) deviceControls.hidden = false;
+  activationControls.hidden = false;
   status(copy.signedIn);
-  element("full-load-unit").focus();
+  (element("full-load-unit") ?? element("additional-attempt")).focus();
   sessionTimer = window.setTimeout(() => {
     resetSession();
     alert(copy.sessionExpired);
@@ -282,28 +323,88 @@ function showOutcome(result) {
   status(outcome.textContent);
 }
 
-element("full-load-unit").addEventListener("click", () => perform(async () => {
+async function loadUnits(current) {
+  const result = await send("units", {}, current);
+  if (session !== current) throw new Error("SESSION_EXPIRED");
+  const selected = unitSelect.value;
+  clearUnits();
+  result.units.forEach((unit, index) => {
+    const label = copy.unit + " " + (index + 1);
+    const item = document.createElement("li");
+    const reference = document.createElement("code");
+    reference.className = "unit-reference";
+    reference.textContent = unit.unitReference;
+    item.append(label + " · " + (copy.states[unit.state] ?? copy.error), reference);
+    inventory.append(item);
+    if (unit.state !== "REVOKED") {
+      const option = new Option(label + " · " + unit.unitReference, unit.unitReference);
+      unitSelect.add(option);
+    }
+  });
+  if (Array.from(unitSelect.options).some((option) => option.value === selected)) unitSelect.value = selected;
+  if (unitSelect.length === 2) unitSelect.selectedIndex = 1;
+  inventory.hidden = result.units.length === 0;
+  emptyInventory.textContent = copy.unitsEmpty;
+  emptyInventory.hidden = result.units.length !== 0;
+  lifecycleForm.hidden = unitSelect.length === 1;
+  return result.units.length;
+}
+
+element("full-load-unit")?.addEventListener("click", () => perform(async () => {
   if (!session) return;
-  showOutcome(await send("units", {}, session));
+  outcome.hidden = true;
+  mailboxLink.hidden = true;
+  clearUnits();
+  status(await loadUnits(session) ? copy.unitsLoaded : copy.unitsEmpty);
 }));
 
-element("full-lifecycle-form").addEventListener("submit", (event) => {
+lifecycleForm?.addEventListener("submit", (event) => {
   event.preventDefault();
   perform(async () => {
     if (!session) return;
     const current = session;
     const action = element("full-action").value;
-    const challenge = await send("lifecycle/start", { action }, current);
+    const unitReference = unitSelect.value;
+    const challenge = await send("lifecycle/start", { action, unitReference }, current);
     const confirmation = await assertion(challenge);
     if (session !== current) throw new Error("SESSION_EXPIRED");
-    showOutcome(await send("lifecycle/complete", confirmation, current));
+    const result = await send("lifecycle/complete", confirmation, current);
+    if (session !== current) throw new Error("SESSION_EXPIRED");
+    showOutcome(result);
+    clearUnits();
+    element("full-load-unit").focus();
+    await loadUnits(current);
+  });
+});
+
+activationForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  perform(async () => {
+    if (!session) return;
+    const current = session;
+    clearReceipt();
+    const attemptId = element("additional-attempt").value;
+    const binding = element("additional-binding");
+    const bindingSecret = binding.value;
+    binding.value = "";
+    const issued = await send("activation/start", { attemptId, bindingSecret }, current);
+    const confirmation = await assertion(issued);
+    if (session !== current) throw new Error("SESSION_EXPIRED");
+    const result = await send("activation/complete", confirmation, current);
+    if (session !== current) throw new Error("SESSION_EXPIRED");
+    if (result.state !== "ACTIVATION_APPROVED") throw new Error("ENROLLMENT_REFUSED");
+    activationForm.reset();
+    element("activation-outcome").textContent = copy.activationApproved;
+    element("activation-unit-reference").textContent = result.unitReference;
+    receipt.hidden = false;
+    status(copy.activationApproved);
   });
 });
 
 window.addEventListener("pagehide", () => {
   resetSession();
   resetEnrollment();
-  enrollmentForm.reset();
+  enrollmentForm?.reset();
   login = undefined;
   authConfirm.disabled = true;
 });

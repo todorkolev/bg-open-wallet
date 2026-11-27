@@ -4,8 +4,17 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
 import java.time.Instant
+import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.Executor
+
+internal const val FULL_MAX_ACTIVE_UNITS = 2
+
+private fun UnitState.occupiesUnitSlot() = this == UnitState.OPERATIONAL || this == UnitState.VALID
+
+private fun requireAvailableSlot(active: Int, maximum: Int) {
+    if (active >= maximum) throw WalletProviderException("MAX_ACTIVE_UNITS_EXCEEDED")
+}
 
 interface WalletRepository {
     fun ping(): Boolean
@@ -14,10 +23,16 @@ interface WalletRepository {
     fun updateBootstrapDisposition(attemptId: String, disposition: BootstrapDisposition)
     fun findRecoveryEnrollment(attemptId: String): WebAuthnCredential?
     fun saveRecoveryEnrollment(attemptId: String, credential: WebAuthnCredential, now: Instant): Boolean
+    fun linkAdditionalBootstrap(attemptId: String, accountHandle: String, now: Instant): Boolean
+    fun bindVerifierFixture(runId: String, fixtureDigest: String, keyDigests: Set<String>)
+    fun reserveVerifierProvisioning(runId: String, unitHandle: String, now: Instant)
     fun findUnit(unitHandle: String): UnitRecord?
     fun findUnitByCredentialId(credentialId: String): UnitRecord?
     fun findUnitBySessionTokenHash(sessionTokenHash: String): UnitRecord?
-    fun commitActivation(attemptId: String, requestDigest: String, unit: UnitRecord): ActivationCommitResult
+    fun commitActivation(
+        attemptId: String, requestDigest: String, unit: UnitRecord, maximumActiveUnits: Int = 1,
+        now: () -> Instant = { unit.activatedAt },
+    ): ActivationCommitResult
     fun saveNonce(nonce: IssuerNonce): Boolean
     fun findNonce(receiptId: String): IssuerNonce?
     fun findNonceByValue(issuer: String, nonce: String): IssuerNonce?
@@ -46,6 +61,9 @@ class InMemoryWalletRepository internal constructor(
     private val issuances = linkedMapOf<Pair<String, IssuanceKind>, StoredIssuance>()
     private val targetKeys = mutableSetOf<String>()
     private val cleanups = linkedMapOf<String, Pair<CleanupCommand, String>>()
+    private val verifierProvisioning = mutableMapOf<Pair<String, String>, List<Instant>>()
+    private val verifierFixtures = mutableMapOf<String, String>()
+    private val verifierKeys = mutableSetOf<String>()
     @Volatile var available = true
     @Volatile var failAfterActivationUnitWrite = false
     @Volatile var failBeforeIssuanceCommit = false
@@ -53,7 +71,9 @@ class InMemoryWalletRepository internal constructor(
     override fun ping(): Boolean = available
     override fun findBootstrap(attemptId: String): Bootstrap? = synchronized(this) { bootstraps[attemptId] }
     override fun insertBootstrap(bootstrap: Bootstrap): Boolean = synchronized(this) {
-        if (bootstraps.containsKey(bootstrap.attemptId)) false else {
+        if (bootstraps.containsKey(bootstrap.attemptId) ||
+            bootstraps.values.any { it.unitHandle == bootstrap.unitHandle || it.accountHandle == bootstrap.accountHandle }
+        ) false else {
             bootstraps[bootstrap.attemptId] = bootstrap
             true
         }
@@ -69,7 +89,7 @@ class InMemoryWalletRepository internal constructor(
     override fun saveRecoveryEnrollment(attemptId: String, credential: WebAuthnCredential, now: Instant): Boolean =
         synchronized(this) {
             val bootstrap = bootstraps[attemptId] ?: return@synchronized false
-            if (bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt) ||
+            if (bootstrap.additionalUnit || bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt) ||
                 attemptId in enrollments || enrollments.values.any {
                     it.credentialId == credential.credentialId || it.publicKey == credential.publicKey
                 } || units.values.any { unit -> unit.deviceKeys.values.any { it.publicKey == credential.publicKey } } ||
@@ -78,6 +98,33 @@ class InMemoryWalletRepository internal constructor(
             enrollments[attemptId] = credential
             true
         }
+
+    override fun linkAdditionalBootstrap(attemptId: String, accountHandle: String, now: Instant): Boolean =
+        synchronized(this) {
+            val bootstrap = bootstraps[attemptId] ?: return@synchronized false
+            if (bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt) ||
+                attemptId in enrollments || (bootstrap.additionalUnit && bootstrap.accountHandle != accountHandle)
+            ) return@synchronized false
+            bootstraps[attemptId] = bootstrap.copy(accountHandle = accountHandle, additionalUnit = true)
+            true
+        }
+
+    override fun reserveVerifierProvisioning(runId: String, unitHandle: String, now: Instant) = synchronized(this) {
+        val key = runId to unitHandle
+        val prior = verifierProvisioning[key].orEmpty()
+        checkVerifierProvisioningQuota(prior, now)
+        verifierProvisioning.replaceAll { _, attempts -> attempts.filter { it.isAfter(now.minus(Duration.ofDays(7))) } }
+        verifierProvisioning.entries.removeIf { it.value.isEmpty() }
+        verifierProvisioning[key] = verifierProvisioning[key].orEmpty() + now
+    }
+
+    override fun bindVerifierFixture(runId: String, fixtureDigest: String, keyDigests: Set<String>) = synchronized(this) {
+        val bound = verifierFixtures[runId]
+        if (bound == fixtureDigest) return@synchronized
+        if (bound != null || keyDigests.any(verifierKeys::contains)) throw WalletProviderException("W2W_VERIFIER_FIXTURE_CONFLICT")
+        verifierFixtures[runId] = fixtureDigest
+        verifierKeys += keyDigests
+    }
 
     override fun findUnit(unitHandle: String): UnitRecord? = synchronized(this) { units[unitHandle] }
     override fun findUnitByCredentialId(credentialId: String): UnitRecord? = synchronized(this) {
@@ -92,6 +139,8 @@ class InMemoryWalletRepository internal constructor(
         attemptId: String,
         requestDigest: String,
         unit: UnitRecord,
+        maximumActiveUnits: Int,
+        now: () -> Instant,
     ): ActivationCommitResult = synchronized(this) {
         val current = bootstraps[attemptId] ?: throw WalletProviderException("WUA_REPLAY")
         if (current.disposition == BootstrapDisposition.COMMITTED) {
@@ -100,21 +149,36 @@ class InMemoryWalletRepository internal constructor(
             return@synchronized ActivationCommitResult(committed, false)
         }
         if (current.disposition != BootstrapDisposition.OPEN) throw WalletProviderException("WUA_REPLAY")
+        if (current.additionalUnit && maximumActiveUnits == 1) throw WalletProviderException("ADDITIONAL_UNIT_PROFILE_DISABLED")
+        if (!now().isBefore(current.expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
         if (unit.accountHandle != current.accountHandle || unit.unitHandle != current.unitHandle) {
             throw WalletProviderException("WUA_BINDING_FAILED")
         }
-        if (units.values.any { it.webAuthn.credentialId == unit.webAuthn.credentialId }) {
+        if (units.values.any { it.webAuthn.credentialId == unit.webAuthn.credentialId &&
+                (!current.additionalUnit || it.accountHandle != unit.accountHandle) }) {
             throw WalletProviderException("WUA_REPLAY")
         }
         if (unit.deviceKeys.values.any { device -> enrollments.values.any { it.publicKey == device.publicKey } }) {
             throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
         }
+        val snapshot = lifecycleStore?.load()
+        val active = units.values.count {
+            it.accountHandle == unit.accountHandle && (snapshot?.units?.get(it.unitHandle)?.state ?: it.state).occupiesUnitSlot()
+        }
+        if (maximumActiveUnits == FULL_MAX_ACTIVE_UNITS) {
+            val proposed = unit.deviceKeys.values.map { it.publicKey.canonicalJson() }
+            val previous = units.values.flatMap { it.deviceKeys.values }.map { it.publicKey.canonicalJson() }
+            if (proposed.toSet().size != proposed.size || proposed.any { it in previous || it in targetKeys }) {
+                throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+            }
+        }
+        requireAvailableSlot(active, maximumActiveUnits)
         val stagedUnits = LinkedHashMap(units).apply { put(unit.unitHandle, unit) }
         if (failAfterActivationUnitWrite) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
         val stagedBootstraps = LinkedHashMap(bootstraps).apply {
             put(attemptId, current.copy(activationRequestDigest = requestDigest, disposition = BootstrapDisposition.COMMITTED))
         }
-        lifecycleStore?.let { store -> store.save(store.load().registerActivated(unit)) }
+        if (snapshot != null) lifecycleStore.save(snapshot.registerActivated(unit))
         units.clear()
         units.putAll(stagedUnits)
         bootstraps.clear()
@@ -166,6 +230,11 @@ class InMemoryWalletRepository internal constructor(
             throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
         }
         val canonicalKeys = preparation.targetKeys.map { it.publicKey.canonicalJson() }
+        if (preparation.enforceUnitKeyIsolation) {
+            val otherUnitKeys = units.values.filter { it.unitHandle != preparation.unit.unitHandle }
+                .flatMap { it.deviceKeys.values }.map { it.publicKey.canonicalJson() }.toSet()
+            if (canonicalKeys.any { it in otherUnitKeys }) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+        }
         if (canonicalKeys.any { it in targetKeys }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         val stagedStatus = mutableSetOf<Pair<String, Int>>()
         val commit = build(processes[preparation.processId]) { kindName, index ->
@@ -219,7 +288,7 @@ class JdbcWalletRepository internal constructor(
             connection.isValid(READINESS_TIMEOUT_SECONDS) &&
                 (if (fullSelfCareEnabled) requiredTables + "wp_recovery_enrollment" else requiredTables).all { table ->
                 queryOne(connection, "SELECT to_regclass(current_schema() || ?) IS NOT NULL", ".$table") { it.getBoolean(1) } == true
-            }
+                }
         }
     } catch (_: Exception) { false }
 
@@ -265,7 +334,7 @@ class JdbcWalletRepository internal constructor(
             val bootstrap = queryOne(
                 connection, "SELECT * FROM wp_bootstrap WHERE attempt_id=? FOR UPDATE", attemptId, mapper = ::bootstrap,
             ) ?: return@use false
-            if (bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt)) return@use false
+            if (bootstrap.additionalUnit || bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt)) return@use false
             val key = credential.publicKey
             val isTargetKey = queryOne(
                 connection, "SELECT 1 FROM wp_target_key WHERE public_jwk=?", key.canonicalJson(),
@@ -294,6 +363,77 @@ class JdbcWalletRepository internal constructor(
             inserted
         }
 
+    override fun linkAdditionalBootstrap(attemptId: String, accountHandle: String, now: Instant): Boolean =
+        connection().use { connection ->
+            connection.autoCommit = false
+            lockRecoveryKeys(connection)
+            val bootstrap = queryOne(
+                connection, "SELECT * FROM wp_bootstrap WHERE attempt_id=? FOR UPDATE", attemptId, mapper = ::bootstrap,
+            ) ?: return@use false
+            if (bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt) ||
+                (bootstrap.additionalUnit && bootstrap.accountHandle != accountHandle) ||
+                queryOne(connection, "SELECT 1 FROM wp_recovery_enrollment WHERE attempt_id=?", attemptId) { true } == true
+            ) return@use false
+            connection.prepareStatement("UPDATE wp_bootstrap SET account_handle=?, additional_unit=true WHERE attempt_id=?").use {
+                it.setString(1, accountHandle)
+                it.setString(2, attemptId)
+                check(it.executeUpdate() == 1)
+            }
+            connection.commit()
+            true
+        }
+
+    override fun reserveVerifierProvisioning(runId: String, unitHandle: String, now: Instant) {
+        connection().use { connection ->
+            connection.autoCommit = false
+            connection.prepareStatement("SELECT pg_advisory_xact_lock(164884126, 110)").use { it.execute() }
+            connection.prepareStatement("DELETE FROM wp_w2w_provision_attempt WHERE attempted_at <= ?").use {
+                it.setObject(1, now.minus(Duration.ofDays(7)).atOffset(java.time.ZoneOffset.UTC))
+                it.executeUpdate()
+            }
+            val prior = connection.prepareStatement(
+                "SELECT attempted_at FROM wp_w2w_provision_attempt WHERE run_id=? AND unit_handle=?",
+            ).use {
+                it.setString(1, runId)
+                it.setString(2, unitHandle)
+                it.executeQuery().use { rows -> buildList { while (rows.next()) add(rows.getTimestamp(1).toInstant()) } }
+            }
+            checkVerifierProvisioningQuota(prior, now)
+            connection.prepareStatement("INSERT INTO wp_w2w_provision_attempt(run_id,unit_handle,attempted_at) VALUES (?,?,?)").use {
+                it.setString(1, runId)
+                it.setString(2, unitHandle)
+                it.setObject(3, now.atOffset(java.time.ZoneOffset.UTC))
+                check(it.executeUpdate() == 1)
+            }
+            connection.commit()
+        }
+    }
+
+    override fun bindVerifierFixture(runId: String, fixtureDigest: String, keyDigests: Set<String>) {
+        connection().use { connection ->
+            connection.autoCommit = false
+            connection.prepareStatement("SELECT pg_advisory_xact_lock(164884126, 111)").use { it.execute() }
+            val bound = queryOne(connection, "SELECT fixture_digest FROM wp_w2w_fixture WHERE run_id=?", runId) { it.getString(1) }
+            if (bound == fixtureDigest) return
+            if (bound != null) throw WalletProviderException("W2W_VERIFIER_FIXTURE_CONFLICT")
+            connection.prepareStatement("INSERT INTO wp_w2w_fixture(run_id,fixture_digest) VALUES (?,?)").use {
+                it.setString(1, runId)
+                it.setString(2, fixtureDigest)
+                check(it.executeUpdate() == 1)
+            }
+            connection.prepareStatement(
+                "INSERT INTO wp_w2w_reader_key(public_key_digest,run_id) VALUES (?,?) ON CONFLICT DO NOTHING",
+            ).use {
+                for (digest in keyDigests) {
+                    it.setString(1, digest)
+                    it.setString(2, runId)
+                    if (it.executeUpdate() != 1) throw WalletProviderException("W2W_VERIFIER_FIXTURE_CONFLICT")
+                }
+            }
+            connection.commit()
+        }
+    }
+
     override fun findUnit(unitHandle: String): UnitRecord? = connection().use {
         queryOne(it, "SELECT * FROM wp_unit WHERE unit_handle = ?", unitHandle, mapper = ::unit)
     }
@@ -304,11 +444,14 @@ class JdbcWalletRepository internal constructor(
         queryOne(it, "SELECT * FROM wp_unit WHERE session_token_hash = ?", sessionTokenHash, mapper = ::unit)
     }
 
-    override fun commitActivation(attemptId: String, requestDigest: String, unit: UnitRecord): ActivationCommitResult =
+    override fun commitActivation(
+        attemptId: String, requestDigest: String, unit: UnitRecord, maximumActiveUnits: Int,
+        now: () -> Instant,
+    ): ActivationCommitResult =
         connection().use { connection ->
             connection.autoCommit = false
             try {
-                if (fullSelfCareEnabled) requireSeparateWalletKeys(connection, unit.deviceKeys.values)
+                lockRecoveryKeys(connection)
                 val current = queryOne(
                     connection, "SELECT * FROM wp_bootstrap WHERE attempt_id=? FOR UPDATE", attemptId, mapper = ::bootstrap,
                 ) ?: throw WalletProviderException("WUA_REPLAY")
@@ -321,9 +464,27 @@ class JdbcWalletRepository internal constructor(
                     return@use ActivationCommitResult(committed, false)
                 }
                 if (current.disposition != BootstrapDisposition.OPEN) throw WalletProviderException("WUA_REPLAY")
+                if (current.additionalUnit && maximumActiveUnits == 1) throw WalletProviderException("ADDITIONAL_UNIT_PROFILE_DISABLED")
                 if (unit.accountHandle != current.accountHandle || unit.unitHandle != current.unitHandle) {
                     throw WalletProviderException("WUA_BINDING_FAILED")
                 }
+                lifecycleStore?.lock(connection)
+                if (!now().isBefore(current.expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
+                val active = checkNotNull(queryOne(
+                    connection, "SELECT count(*) FROM wp_unit WHERE account_handle=? AND state IN ('OPERATIONAL','VALID')",
+                    unit.accountHandle,
+                ) { it.getInt(1) })
+                connection.prepareStatement("SELECT 1 FROM wp_unit WHERE credential_id=? AND (NOT ? OR account_handle<>?)").use {
+                    it.setString(1, unit.webAuthn.credentialId)
+                    it.setBoolean(2, current.additionalUnit)
+                    it.setString(3, unit.accountHandle)
+                    if (it.executeQuery().use { rows -> rows.next() }) throw WalletProviderException("WUA_REPLAY")
+                }
+                if (fullSelfCareEnabled || maximumActiveUnits == FULL_MAX_ACTIVE_UNITS) {
+                    requireSeparateWalletKeys(connection, unit.deviceKeys.values)
+                    requireFreshUnitKeys(connection, unit.deviceKeys.values)
+                }
+                requireAvailableSlot(active, maximumActiveUnits)
                 val encodedKeys = encodeKeys(unit.deviceKeys.values.toList())
                 connection.prepareStatement(
                     """INSERT INTO wp_unit(account_handle,unit_handle,state,credential_id,webauthn_x,webauthn_y,sign_count,
@@ -398,7 +559,11 @@ class JdbcWalletRepository internal constructor(
     ): IssuanceResult = connection().use { connection ->
         connection.autoCommit = false
         try {
-            if (fullSelfCareEnabled) requireSeparateWalletKeys(connection, preparation.targetKeys)
+            if (fullSelfCareEnabled || preparation.enforceUnitKeyIsolation) {
+                lockRecoveryKeys(connection)
+                requireSeparateWalletKeys(connection, preparation.targetKeys)
+                requireKeysNotUsedByOtherUnits(connection, preparation.targetKeys, preparation.unit.unitHandle)
+            }
             val claimed = connection.prepareStatement(
                 """INSERT INTO wp_issuance_leg(process_id,issuance_kind,request_digest,state,invalidated)
                     VALUES (?,?,?,'CLAIMED',false) ON CONFLICT DO NOTHING""",
@@ -603,6 +768,7 @@ class JdbcWalletRepository internal constructor(
         row.getString("unit_handle"), row.getString("webauthn_challenge"), row.getString("device_challenge"),
         Instant.parse(row.getString("issued_at")), Instant.parse(row.getString("expires_at")),
         row.getString("activation_request_digest"), BootstrapDisposition.valueOf(row.getString("disposition")),
+        row.getBoolean("additional_unit"),
     )
     private fun nonce(row: ResultSet) = IssuerNonce(
         row.getString("receipt_id"), row.getString("account_handle"), row.getString("unit_handle"),
@@ -641,7 +807,6 @@ class JdbcWalletRepository internal constructor(
     }
 
     private fun requireSeparateWalletKeys(connection: Connection, keys: Collection<DeviceKey>) {
-        lockRecoveryKeys(connection)
         connection.prepareStatement("SELECT 1 FROM wp_recovery_enrollment WHERE public_x=? AND public_y=?").use { query ->
             for (key in keys) {
                 query.setString(1, key.publicKey.x)
@@ -649,6 +814,30 @@ class JdbcWalletRepository internal constructor(
                 if (query.executeQuery().use { it.next() }) {
                     throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
                 }
+            }
+        }
+    }
+
+    private fun requireFreshUnitKeys(connection: Connection, keys: Collection<DeviceKey>) {
+        if (keys.map { it.publicKey }.toSet().size != keys.size) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+        requireKeysNotUsedByOtherUnits(connection, keys)
+        for ((_, key) in keys) {
+            if (queryOne(connection, "SELECT 1 FROM wp_target_key WHERE public_jwk=?", key.canonicalJson()) { true } == true) {
+                throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+            }
+        }
+    }
+
+    private fun requireKeysNotUsedByOtherUnits(connection: Connection, keys: Collection<DeviceKey>, unitHandle: String = "") {
+        connection.prepareStatement(
+            """SELECT 1 FROM wp_unit, LATERAL unnest(string_to_array(device_keys, ';')) AS key
+               WHERE split_part(key, ',', 2)=? AND split_part(key, ',', 3)=? AND unit_handle<>? LIMIT 1""",
+        ).use { statement ->
+            for ((_, key) in keys) {
+                statement.setString(1, key.x)
+                statement.setString(2, key.y)
+                statement.setString(3, unitHandle)
+                if (statement.executeQuery().use { it.next() }) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
             }
         }
     }

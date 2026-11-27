@@ -6,6 +6,7 @@ const origin = WEBAUTHN_PROFILE.allowedOrigins[0];
 export const FULL_OPERATIONS = [
   "enrollment/start", "enrollment/complete", "enrollment/cancel",
   "auth/start", "auth/complete", "units", "lifecycle/start", "lifecycle/complete",
+  "activation/start", "activation/complete",
 ] as const;
 
 export interface FullProvider {

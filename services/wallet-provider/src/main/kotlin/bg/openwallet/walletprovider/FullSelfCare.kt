@@ -26,13 +26,15 @@ internal class FullSelfCare(
         val expiresAt: Instant,
     )
     private data class Session(
-        val target: Target,
+        val account: String,
         val csrf: String,
         val expiresAt: Instant,
         var pendingAction: PendingAction? = null,
+        var pendingActivation: PendingActivation? = null,
     )
     private enum class Action { HOLD, REVOKE }
-    private data class PendingAction(val challenge: LifecycleChallengeResult, val action: Action)
+    private data class PendingAction(val challenge: LifecycleChallengeResult, val action: Action, val target: Target)
+    private data class PendingActivation(val challenge: LifecycleChallengeResult, val target: Target, val bootstrap: Bootstrap)
     private data class Login(val challenge: LifecycleChallengeResult, val target: Target, val source: String)
 
     private val enrollments = mutableMapOf<String, Enrollment>()
@@ -50,6 +52,8 @@ internal class FullSelfCare(
             "auth/start" -> beginLogin(request, source)
             "auth/complete" -> finishLogin(request, source)
             "units" -> units(requireSession(authorization, csrf))
+            "activation/start" -> beginAdditionalActivation(requireSession(authorization, csrf), request, source)
+            "activation/complete" -> finishAdditionalActivation(requireSession(authorization, csrf), request, source)
             "lifecycle/start" -> beginAction(requireSession(authorization, csrf), request, source)
             "lifecycle/complete" -> finishAction(requireSession(authorization, csrf), request, source)
             else -> error("unknown self-care operation")
@@ -73,7 +77,7 @@ internal class FullSelfCare(
                 Encoding.sha256Hex(secret.toByteArray(Charsets.US_ASCII)).toByteArray(),
                 bootstrap.bindingDigest.toByteArray(),
             ) ||
-            bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt) ||
+            bootstrap.additionalUnit || bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt) ||
             repository.findRecoveryEnrollment(attempt) != null
         ) throw SelfCareRejected("ENROLLMENT_REFUSED")
 
@@ -107,6 +111,7 @@ internal class FullSelfCare(
             registrationVerifier.verifyRegistration(
                 challenge, enrollment.expiresAt,
                 request.bytes("clientDataJSON"), request.bytes("attestationObject"), 1..1023,
+                allowBrowserExtension = true,
             ).let { registered ->
                 if (registered.credentialId != request.string("credentialId") ||
                     registered.credentialId != request.string("confirmationCredentialId")
@@ -118,6 +123,7 @@ internal class FullSelfCare(
                 val count = assertionVerifier.verify(
                     proof, registered, request.bytes("confirmationClientDataJSON"),
                     request.bytes("confirmationAuthenticatorData"), request.bytes("confirmationSignature"),
+                    allowBrowserExtension = true,
                 )
                 registered.copy(signCount = count)
             }
@@ -151,7 +157,7 @@ internal class FullSelfCare(
         val token = secureValues.sessionToken()
         val csrf = secureValues.sessionToken()
         val expiresAt = clock.instant().plus(Duration.ofMinutes(15))
-        sessions[token] = Session(login.target, csrf, expiresAt)
+        sessions[token] = Session(login.target.account, csrf, expiresAt)
         return Json.objectOf(
             "sessionId" to Json.quote(token),
             "csrfToken" to Json.quote(csrf),
@@ -159,16 +165,54 @@ internal class FullSelfCare(
         )
     }
 
-    private fun units(session: Session): String {
-        val state = lifecycle.selfCareState(session.target.account, session.target.unit)
-            ?: throw SelfCareRejected("SESSION_REJECTED")
-        return Json.objectOf("unitReference" to Json.quote(session.target.unit), "state" to Json.quote(state))
+    private fun units(session: Session): String = Json.objectOf(
+        "units" to lifecycle.selfCareUnits(session.account).entries.joinToString(",", "[", "]") { (reference, state) ->
+            Json.objectOf("unitReference" to Json.quote(reference), "state" to Json.quote(state))
+        },
+    )
+
+    private fun beginAdditionalActivation(session: Session, request: JsonValue.Object, source: String): String {
+        session.pendingActivation = null
+        val bootstrap = repository.findBootstrap(request.string("attemptId")) ?: throw SelfCareRejected("ENROLLMENT_REFUSED")
+        val binding = Encoding.sha256Hex(request.string("bindingSecret").toByteArray(Charsets.US_ASCII))
+        if (!tokenMatches(bootstrap.bindingDigest, binding) || bootstrap.disposition != BootstrapDisposition.OPEN ||
+            (bootstrap.additionalUnit && bootstrap.accountHandle != session.account) ||
+            repository.findRecoveryEnrollment(bootstrap.attemptId) != null
+        ) throw SelfCareRejected("ENROLLMENT_REFUSED")
+        if (!clock.instant().isBefore(bootstrap.expiresAt)) throw SelfCareRejected("ENROLLMENT_EXPIRED")
+        val target = Target(
+            session.account, lifecycle.selfCareUnit(session.account) ?: throw SelfCareRejected("SESSION_REJECTED"),
+        )
+        val issued = newAssertionChallenge(target, source)
+        val challenge = issued.copy(expiresAt = minOf(issued.expiresAt, bootstrap.expiresAt, session.expiresAt))
+        session.pendingActivation = PendingActivation(challenge, target, bootstrap)
+        return challenge.json()
+    }
+
+    private fun finishAdditionalActivation(session: Session, request: JsonValue.Object, source: String): String {
+        val pending = session.pendingActivation?.takeIf { it.challenge.challenge == request.string("challenge") }
+            ?: throw SelfCareRejected("ASSERTION_REJECTED")
+        session.pendingActivation = null
+        requireFresh(pending.challenge)
+        authenticate { lifecycle.confirmSelfCareAssertion(assertion(request, pending.target, pending.challenge, source)) }
+        if (!repository.linkAdditionalBootstrap(pending.bootstrap.attemptId, session.account, clock.instant())) {
+            throw SelfCareRejected("ENROLLMENT_REFUSED")
+        }
+        return Json.objectOf(
+            "state" to Json.quote("ACTIVATION_APPROVED"), "unitReference" to Json.quote(pending.bootstrap.unitHandle),
+        )
     }
 
     private fun beginAction(session: Session, request: JsonValue.Object, source: String): String {
         val action = Action.valueOf(request.string("action"))
-        val challenge = newAssertionChallenge(session.target, source)
-        session.pendingAction = PendingAction(challenge, action)
+        val inventory = lifecycle.selfCareUnits(session.account)
+        val unit = if ("unitReference" in request.fields) request.string("unitReference")
+        else inventory.keys.singleOrNull() ?: throw SelfCareRejected("UNIT_REFERENCE_REQUIRED")
+        val state = inventory[unit] ?: throw SelfCareRejected("UNIT_REFERENCE_REJECTED")
+        if (state == "REVOKED") throw SelfCareRejected("UNIT_TERMINAL")
+        val target = Target(session.account, unit)
+        val challenge = newAssertionChallenge(target, source)
+        session.pendingAction = PendingAction(challenge, action, target)
         return challenge.json()
     }
 
@@ -177,16 +221,16 @@ internal class FullSelfCare(
             ?: throw SelfCareRejected("ASSERTION_REJECTED")
         session.pendingAction = null
         requireFresh(pending.challenge)
-        val assertion = assertion(request, session.target, pending.challenge, source)
+        val assertion = assertion(request, pending.target, pending.challenge, source)
         val state = authenticate {
             when (pending.action) {
                 Action.HOLD -> {
-                    lifecycle.applyUserRequestedHold(UserHoldCommand(assertion.requestId, assertion))
+                    lifecycle.applyUserRequestedHold(UserHoldCommand(assertion.requestId, assertion), accountScoped = true)
                     "HELD"
                 }
                 Action.REVOKE -> {
                     val binding = Encoding.sha256Hex("selfcare-revoke:${assertion.requestId}:${assertion.unitHandle}".toByteArray())
-                    val result = lifecycle.terminalize(TerminalCommand(assertion.requestId, assertion, binding))
+                    val result = lifecycle.terminalize(TerminalCommand(assertion.requestId, assertion, binding), accountScoped = true)
                     if (result.state == UnitState.REVOKED) "REVOKED" else "PENDING"
                 }
             }

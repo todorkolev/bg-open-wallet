@@ -14,6 +14,8 @@ input[type="checkbox"]{width:auto;margin-right:.5rem}button{border:.15rem solid 
 button.secondary{background:#fff;color:#123c69}button:disabled{background:#d6dce1;border-color:#68737d;color:#29333b;cursor:not-allowed}
 header a:focus-visible{outline:.25rem solid #ffbf00;outline-offset:.2rem}main a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:.25rem solid #8a3b00;outline-offset:.2rem}
 #status{min-height:2rem;font-weight:700}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.unit-inventory{padding-inline-start:1.5rem}.unit-inventory li{padding:.5rem 0}.unit-inventory li+li{border-top:1px solid #b6bec7}
+.unit-inventory code,#activation-receipt code{font-size:.9em}.unit-reference{display:block}
 @media(max-width:320px){header,main,footer{padding:.75rem}nav li{width:100%}.actions{display:block}.actions>*{display:block;width:100%;margin:.6rem 0}}
 `;
 
@@ -199,10 +201,12 @@ document.querySelector('#support-form')?.addEventListener('submit',event=>{event
 document.querySelector('#rights-form')?.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{show(await send('/api/rights',jsonOptions({controller:document.querySelector('#controller').value,state:document.querySelector('#rights-state')?.value})));});});
 `;
 
-export function renderFullScreen(locale: Locale): string {
+export function renderFullScreen(locale: Locale, path = "/enroll"): string {
   const other = locale === "bg" ? "en" : "bg";
+  const migration = path === "/migration";
+  const inventory = path === "/multi-unit" || path === "/status";
   const copy = locale === "bg" ? {
-    navigation: "Език", language: "English", title: "Грижа за портфейла",
+    language: "English", title: "Грижа за портфейла",
     heading: "Настройте независим ключ за възстановяване",
     details: "Използвайте данните от започнатото активиране. Изберете ключ за достъп, който ще остане достъпен, ако загубите устройството с портфейла. След създаването потвърдете с новия ключ.",
     activate: "След записването на ключа завършете активирането в портфейла. После влезте тук с ключа си.",
@@ -210,12 +214,24 @@ export function renderFullScreen(locale: Locale): string {
     prepare: "Подготви записване", create: "Създай ключ за достъп", cancel: "Отмени",
     signIn: "Вход с ключ за достъп",
     startSignIn: "Подготви вход", confirmSignIn: "Потвърди входа",
-    device: "Управление на устройството", load: "Провери състоянието",
+    device: "Устройства на портфейла", load: "Провери устройствата",
+    selectUnit: "Устройство за действието", unitPlaceholder: "Изберете устройство",
+    activateUnit: "Потвърдете активиране на ново устройство",
+    activationDetails: "Започнете активиране в новия портфейл. Въведете идентификатора и кода от него, след което потвърдете с независимия си ключ за достъп.",
+    activationConfirm: "Потвърди с ключ за достъп",
+    activationReceipt: "Потвърждение за активиране",
+    migration: "Прехвърляне към ново устройство",
+    scopeHeading: "Изберете какво да прехвърлите",
+    scopeSteps: [
+      "В стария портфейл изберете кои записи да включите в шифрования TS10 файл. За допустимите удостоверения изберете само данни за преиздаване или пълно прехвърляне.",
+      "Новият портфейл създава свои ключове. Частните ключове остават на устройството, което ги е създало. Издателят преиздава удостоверенията, обвързани с устройство.",
+      "Потвърдете активирането тук с независимия си ключ за достъп. Довършете активирането и отворете шифрования файл в новия портфейл. Там ще видите резултата за всеки запис.",
+    ],
     action: "Действие при загубено устройство", hold: "Временно блокиране",
     revoke: "Окончателно прекратяване", confirmAction: "Потвърди действието с ключа",
     mailbox: "Отвори синтетичната пощенска кутия",
   } : {
-    navigation: "Language", language: "Български", title: "Wallet self-care",
+    language: "Български", title: "Wallet self-care",
     heading: "Set up an independent recovery passkey",
     details: "Use the details from your pending activation. Choose a passkey you can still access if you lose the device that holds your wallet. After creating it, confirm with your new passkey.",
     activate: "After saving the passkey, finish activation in the wallet. Then sign in here with your passkey.",
@@ -223,16 +239,36 @@ export function renderFullScreen(locale: Locale): string {
     prepare: "Prepare enrollment", create: "Create passkey", cancel: "Cancel",
     signIn: "Sign in with a passkey",
     startSignIn: "Prepare sign-in", confirmSignIn: "Confirm sign-in",
-    device: "Manage the Wallet Unit", load: "Check status",
+    device: "Wallet Units", load: "Check Wallet Units",
+    selectUnit: "Wallet Unit for this action", unitPlaceholder: "Select a Wallet Unit",
+    activateUnit: "Approve activation of a fresh Wallet Unit",
+    activationDetails: "Start activation in the new wallet. Enter its activation identifier and binding code, then confirm with your independent recovery passkey.",
+    activationConfirm: "Confirm with your passkey",
+    activationReceipt: "Activation confirmation",
+    migration: "Move to a new Wallet Unit",
+    scopeHeading: "Choose what to move",
+    scopeSteps: [
+      "In the old wallet, choose the items to include in the encrypted TS10 file. For eligible credentials, choose either metadata for reissuance or full transfer.",
+      "The new wallet creates its own keys. Private keys stay on the device that created them. The issuer reissues device-bound credentials.",
+      "Use your independent recovery passkey here to approve activation. Finish activating the new wallet and open the encrypted file there. The new wallet shows the result for each item.",
+    ],
     action: "Action for a lost device", hold: "Temporarily hold the unit",
     revoke: "Permanently revoke the unit", confirmAction: "Confirm the action with your passkey",
     mailbox: "Open the synthetic mailbox",
   };
+  const title = migration ? copy.migration : inventory ? copy.device : copy.title;
   return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta name="referrer" content="no-referrer"><title>${copy.title}</title><style>${style}</style></head>
-    <body><header><div><h1>${copy.title}</h1><nav aria-label="${copy.navigation}"><a lang="${other}" hreflang="${other}" href="/enroll?lang=${other}">${copy.language}</a></nav></div></header>
+    <meta name="referrer" content="no-referrer"><title>${title}</title><style>${style}</style></head>
+    <body><header><div><h1>${title}</h1><nav aria-label="${LABELS[locale].navigation}"><ul>
+      <li><a href="/enroll?lang=${locale}">${copy.title}</a></li>
+      <li><a href="/multi-unit?lang=${locale}"${inventory ? ' aria-current="page"' : ""}>${copy.device}</a></li>
+      <li><a href="/migration?lang=${locale}"${migration ? ' aria-current="page"' : ""}>${copy.migration}</a></li>
+      <li><a lang="${other}" hreflang="${other}" href="${path}?lang=${other}">${copy.language}</a></li>
+    </ul></nav></div></header>
     <main id="main"><p class="notice" role="note"><span lang="en">SYNTHETIC TEST / NOT CERTIFIED</span></p>
-      <p><a href="/rights?lang=${locale}">${LABELS[locale].rightsHeading}</a></p>
+      ${migration ? `<section class="card" aria-labelledby="scope-heading"><h2 id="scope-heading">${copy.scopeHeading}</h2>
+        <ol>${copy.scopeSteps.map((step) => `<li><p>${step}</p></li>`).join("")}</ol></section>` : ""}
+      ${migration || inventory ? "" : `<p><a href="/rights?lang=${locale}">${LABELS[locale].rightsHeading}</a></p>
       <section class="card" aria-labelledby="enrollment-heading"><h2 id="enrollment-heading">${copy.heading}</h2><p>${copy.details}</p>
         <form id="enrollment-form" method="post" action="/enroll" aria-describedby="status">
           <label for="enrollment-account">${copy.account}</label><input id="enrollment-account" name="account" required maxlength="22" autocomplete="off">
@@ -242,7 +278,7 @@ export function renderFullScreen(locale: Locale): string {
             <button id="enrollment-create" type="button" disabled>${copy.create}</button>
             <button id="enrollment-cancel" type="button" class="secondary" disabled>${copy.cancel}</button></div>
         </form><p id="enrollment-next" hidden>${copy.activate}</p>
-      </section>
+      </section>`}
       <section class="card" aria-labelledby="authentication-heading"><h2 id="authentication-heading">${copy.signIn}</h2>
         <form id="full-auth-form" aria-describedby="status">
           <label for="full-account">${copy.account}</label><input id="full-account" name="account" required maxlength="22" autocomplete="username">
@@ -250,13 +286,34 @@ export function renderFullScreen(locale: Locale): string {
             <button id="full-auth-confirm" type="button" disabled>${copy.confirmSignIn}</button></div>
         </form>
       </section>
-      <section class="card" id="device-controls" aria-labelledby="device-heading" hidden><h2 id="device-heading">${copy.device}</h2>
+      ${migration ? "" : `<section class="card" id="device-controls" aria-labelledby="device-heading" hidden><h2 id="device-heading">${copy.device}</h2>
         <button id="full-load-unit" type="button">${copy.load}</button>
-        <form id="full-lifecycle-form" aria-describedby="status"><label for="full-action">${copy.action}</label>
+        <ul id="full-unit-list" class="unit-inventory" hidden></ul>
+        <p id="full-unit-empty" hidden></p>
+        <form id="full-lifecycle-form" aria-describedby="status" hidden>
+          <label for="full-unit-reference">${copy.selectUnit}</label>
+          <select id="full-unit-reference" name="unitReference" required>
+            <option value="">${copy.unitPlaceholder}</option>
+          </select>
+          <label for="full-action">${copy.action}</label>
           <select id="full-action" name="action"><option value="HOLD">${copy.hold}</option><option value="REVOKE">${copy.revoke}</option></select>
           <button type="submit">${copy.confirmAction}</button></form>
         <p id="unit-outcome" hidden></p>
         <a id="mailbox-link" href="https://mailbox.bg-open-wallet.test" hidden>${copy.mailbox}</a>
+      </section>`}
+      <section class="card" id="activation-controls" aria-labelledby="activation-heading" hidden>
+        <h2 id="activation-heading">${copy.activateUnit}</h2><p>${copy.activationDetails}</p>
+        <form id="additional-activation-form" aria-describedby="status">
+          <label for="additional-attempt">${copy.attempt}</label>
+          <input id="additional-attempt" name="attempt" required maxlength="22" autocomplete="off">
+          <label for="additional-binding">${copy.secret}</label>
+          <input id="additional-binding" name="binding" type="password" required maxlength="43" autocomplete="off">
+          <button type="submit">${copy.activationConfirm}</button>
+        </form>
+        <section id="activation-receipt" aria-labelledby="activation-receipt-heading" hidden>
+          <h3 id="activation-receipt-heading">${copy.activationReceipt}</h3><p id="activation-outcome"></p>
+          <code id="activation-unit-reference"></code>
+        </section>
       </section>
       <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
       <p id="error" role="alert" aria-live="assertive" aria-atomic="true"></p>

@@ -432,8 +432,13 @@ test("FULL routes are absent off profile and check the exact browser Origin befo
   });
   const [defaultUrl, fullUrl] = await Promise.all([listen(ordinary), listen(full)]);
   try {
-    assert.equal((await fetch(defaultUrl + "/enroll")).status, 404);
-    assert.equal((await post(defaultUrl, "/api/full/enrollment/start", {}, { origin: FULL_ORIGIN })).response.status, 404);
+    for (const path of ["/enroll", "/multi-unit", "/migration"]) {
+      assert.equal((await fetch(defaultUrl + path)).status, 404);
+      assert.equal((await fetch(fullUrl + path)).status, 200);
+    }
+    for (const operation of ["enrollment/start", "activation/start", "activation/complete"]) {
+      assert.equal((await post(defaultUrl, "/api/full/" + operation, {}, { origin: FULL_ORIGIN })).response.status, 404);
+    }
     assert.equal((await fetch(defaultUrl + "/full.js")).status, 404);
     const rights = await post(fullUrl, "/api/rights", { controller: "controller-one" });
     assert.equal(rights.response.status, 202);
@@ -480,7 +485,7 @@ async function expectText(chrome: Awaited<ReturnType<typeof launchChrome>>, id: 
   assert.equal(actual, expected, error || undefined);
 }
 
-test("FULL Bulgarian and English enrollment and lifecycle states pass pinned browser axe", async () => {
+test("FULL Bulgarian and English enrollment, multi-unit and migration states pass pinned browser axe", async (t) => {
   const pin = await verifyRootAxePin(process.env.BGOW_AXE_CORE_VERSION);
   assert.equal(pin.version, EXPECTED_AXE_VERSION);
   assert.equal(pin.integrity, EXPECTED_AXE_INTEGRITY);
@@ -488,7 +493,19 @@ test("FULL Bulgarian and English enrollment and lifecycle states pass pinned bro
   assert.equal(rootRequire("axe-core/package.json").version, EXPECTED_AXE_VERSION);
   const axeSource = await readFile(rootRequire.resolve("axe-core/axe.min.js"), "utf8");
   let scenario: "ready" | "expired" | "refused" | "error" = "ready";
+  let unitScenario: "ready" | "empty" | "error" | "expired" = "ready";
+  let activationScenario: "ready" | "error" | "expired" | "refused" = "ready";
+  const firstUnit = Buffer.alloc(16, 7).toString("base64url");
+  const secondUnit = Buffer.alloc(16, 8).toString("base64url");
+  let revoked = false;
+  let target: string | undefined;
+  let auditCount = 0;
   let credentialId: string | undefined;
+  function assertClientData(value: Record<string, unknown>) {
+    const grease = "other_keys_can_be_added_here";
+    if (grease in value) assert.equal(typeof value[grease], "string");
+    assert.deepEqual(Object.keys(value).filter((key) => key !== grease).sort(), ["challenge", "crossOrigin", "origin", "type"]);
+  }
   const provider: FullProvider = {
     async request(operation, value, headers) {
       if (operation === "enrollment/start") {
@@ -512,12 +529,12 @@ test("FULL Bulgarian and English enrollment and lifecycle states pass pinned bro
         assert.equal(value.credentialId, value.confirmationCredentialId);
         assert.equal(typeof value.attestationObject, "string");
         const registration = JSON.parse(Buffer.from(String(value.clientDataJSON), "base64url").toString());
-        assert.deepEqual(Object.keys(registration).sort(), ["challenge", "crossOrigin", "origin", "type"]);
+        assertClientData(registration);
         assert.equal(registration.crossOrigin, false);
         assert.equal(registration.type, "webauthn.create");
         assert.equal(registration.origin, FULL_ORIGIN);
         const confirmation = JSON.parse(Buffer.from(String(value.confirmationClientDataJSON), "base64url").toString());
-        assert.deepEqual(Object.keys(confirmation).sort(), ["challenge", "crossOrigin", "origin", "type"]);
+        assertClientData(confirmation);
         assert.equal(confirmation.crossOrigin, false);
         assert.equal(confirmation.type, "webauthn.get");
         assert.equal(confirmation.challenge, Buffer.alloc(32, 5).toString("base64url"));
@@ -526,18 +543,47 @@ test("FULL Bulgarian and English enrollment and lifecycle states pass pinned bro
         credentialId = String(value.credentialId);
         return { status: 200, value: { state: "ENROLLED" } };
       }
+      if (operation === "enrollment/cancel") return { status: 200, value: { state: "CANCELLED" } };
       if (operation === "auth/start" || operation === "lifecycle/start") {
-        if (operation === "lifecycle/start") assert.equal(headers.csrf, "session-csrf");
+        if (operation === "lifecycle/start") {
+          assert.equal(headers.csrf, "session-csrf");
+          target = String(value.unitReference);
+          if (value.action === "HOLD") return { status: 400, value: { error: "UNIT_REFERENCE_REJECTED" } };
+        }
         return { status: 200, value: { challenge: Buffer.alloc(32, 6).toString("base64url"), expiresAt: Date.now() + 15_000 } };
       }
       if (operation === "auth/complete") {
         assert.equal(value.credentialId, credentialId);
         return { status: 200, value: { sessionId: "session", csrfToken: "session-csrf", expiresAt: Date.now() + 90_000 } };
       }
+      if (operation === "units") {
+        if (unitScenario === "error") return { status: 503, value: { error: "AUTHORITY_UNAVAILABLE" } };
+        if (unitScenario === "expired") return { status: 400, value: { error: "SESSION_EXPIRED" } };
+        return { status: 200, value: { units: unitScenario === "empty" ? [] : [
+          { unitReference: firstUnit, state: "OPERATIONAL" },
+          { unitReference: secondUnit, state: revoked ? "REVOKED" : "OPERATIONAL" },
+        ] } };
+      }
+      if (operation === "activation/start") {
+        assert.deepEqual(value, { attemptId: DEMO_ATTEMPT, bindingSecret: DEMO_BINDING });
+        assert.equal(headers.csrf, "session-csrf");
+        if (activationScenario === "error") return { status: 503, value: { error: "AUTHORITY_UNAVAILABLE" } };
+        if (activationScenario === "expired") return { status: 400, value: { error: "ENROLLMENT_EXPIRED" } };
+        if (activationScenario === "refused") return { status: 400, value: { error: "ENROLLMENT_REFUSED" } };
+        return { status: 200, value: { challenge: Buffer.alloc(32, 7).toString("base64url"), expiresAt: Date.now() + 15_000 } };
+      }
+      if (operation === "activation/complete") {
+        assert.equal(headers.authorization, "Bearer session");
+        assert.equal(value.credentialId, credentialId);
+        assert.equal(JSON.parse(Buffer.from(String(value.clientDataJSON), "base64url").toString()).challenge, value.challenge);
+        return { status: 200, value: { state: "ACTIVATION_APPROVED", unitReference: secondUnit } };
+      }
       assert.equal(operation, "lifecycle/complete");
       assert.equal(headers.authorization, "Bearer session");
       assert.equal(headers.csrf, "session-csrf");
       assert.equal(value.credentialId, credentialId);
+      assert.equal(target, secondUnit);
+      revoked = true;
       return { status: 200, value: { state: "REVOKED", receipt: "receipt" } };
     },
   };
@@ -567,11 +613,6 @@ test("FULL Bulgarian and English enrollment and lifecycle states pass pinned bro
     });
     await chrome.cdp.send("Fetch.enable", { patterns: [{ urlPattern: FULL_ORIGIN + "/*" }] }, chrome.sessionId);
     await chrome.cdp.send("WebAuthn.enable", {}, chrome.sessionId);
-    const { authenticatorId } = await chrome.cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
-      protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
-      isUserVerified: true, automaticPresenceSimulation: true,
-    } }, chrome.sessionId);
-
     const prepare = async () => {
       await evaluate(chrome, `
         document.getElementById("enrollment-account").value = ${JSON.stringify(DEMO_ACCOUNT)};
@@ -580,6 +621,10 @@ test("FULL Bulgarian and English enrollment and lifecycle states pass pinned bro
         document.getElementById("enrollment-prepare").click();`);
     };
     for (const locale of ["bg", "en"] as const) {
+      const { authenticatorId } = await chrome.cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+        protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
+        isUserVerified: true, automaticPresenceSimulation: true,
+      } }, chrome.sessionId);
       const expected = locale === "bg" ? {
         ready: "Записването е подготвено. Създайте ключа за достъп.",
         enrolled: "Ключът за възстановяване е записан.",
@@ -589,6 +634,11 @@ test("FULL Bulgarian and English enrollment and lifecycle states pass pinned bro
         expired: "Записването изтече. Подгответе го отново.",
         refused: "Записването е отказано. Проверете данните за активиране.",
         error: "Връзката с доставчика прекъсна. Проверете състоянието, преди да повторите действието.",
+        emptyUnits: "Няма устройства за този профил.",
+        unitsLoaded: "Състоянията на устройствата са обновени.",
+        unitRefused: "Изберете устройство от актуалния списък.",
+        sessionExpired: "Защитената сесия изтече. Влезте отново.",
+        approved: "Активирането е потвърдено. Довършете го в новия портфейл.",
       } : {
         ready: "Enrollment is ready. Create your passkey.",
         enrolled: "Your recovery passkey is saved.",
@@ -598,10 +648,26 @@ test("FULL Bulgarian and English enrollment and lifecycle states pass pinned bro
         expired: "Enrollment expired. Prepare it again.",
         refused: "Enrollment was refused. Check your activation details.",
         error: "The provider connection was interrupted. Check the status before trying the action again.",
+        emptyUnits: "There are no Wallet Units for this account.",
+        unitsLoaded: "Wallet Unit statuses are up to date.",
+        unitRefused: "Choose a Wallet Unit from the current list.",
+        sessionExpired: "Your protected session expired. Sign in again.",
+        approved: "Activation approved. Finish activating in the new wallet.",
       };
       const audit = async (state: string) => {
         assert.deepEqual(await axeViolations(chrome.cdp, chrome.sessionId, axeSource), [], `${locale}/${state}`);
+        auditCount++;
       };
+      const login = async () => {
+        await evaluate(chrome, `
+          document.getElementById('full-account').value = ${JSON.stringify(DEMO_ACCOUNT)};
+          document.getElementById('full-auth-prepare').click();`);
+        await expectText(chrome, "status", expected.authReady);
+        await evaluate(chrome, "document.getElementById('full-auth-confirm').click()");
+        await expectText(chrome, "status", expected.signedIn);
+      };
+      revoked = false;
+      unitScenario = "ready";
       await navigate(chrome.cdp, chrome.sessionId, `${FULL_ORIGIN}/enroll?lang=${locale}`);
       assert.equal(await evaluate(chrome, "document.documentElement.lang"), locale);
       assert.equal(await evaluate(chrome, "Boolean(document.querySelector('main .notice[role=note]'))"), true);
@@ -620,13 +686,13 @@ test("FULL Bulgarian and English enrollment and lifecycle states pass pinned bro
       assert.equal(await evaluate(chrome, "document.getElementById('enrollment-next').hidden"), false);
       await audit("enrolled");
 
-      await evaluate(chrome, "document.getElementById('full-auth-prepare').click()");
-      await expectText(chrome, "status", expected.authReady);
-      await evaluate(chrome, "document.getElementById('full-auth-confirm').click()");
-      await expectText(chrome, "status", expected.signedIn);
+      await login();
+      await evaluate(chrome, "document.getElementById('full-load-unit').click()");
+      await expectText(chrome, "status", expected.unitsLoaded);
       await audit("populated");
 
       await evaluate(chrome, `
+        document.getElementById("full-unit-reference").value = ${JSON.stringify(secondUnit)};
         document.getElementById("full-action").value = "REVOKE";
         document.querySelector("#full-lifecycle-form button").click();`);
       await expectText(chrome, "status", expected.revoked);
@@ -641,12 +707,73 @@ test("FULL Bulgarian and English enrollment and lifecycle states pass pinned bro
         await audit(state);
       }
       assert.equal(await evaluate(chrome, "localStorage.length + sessionStorage.length"), 0);
+
+      await navigate(chrome.cdp, chrome.sessionId, `${FULL_ORIGIN}/multi-unit?lang=${locale}`);
+      await login();
+      revoked = false;
+      unitScenario = "empty";
+      const load = () => evaluate(chrome, "document.getElementById('full-load-unit').click()");
+      await load();
+      await expectText(chrome, "status", expected.emptyUnits);
+      await audit("multi-unit/empty");
+
+      unitScenario = "ready";
+      await load();
+      await expectText(chrome, "status", expected.unitsLoaded);
+      assert.deepEqual(await evaluate(chrome,
+        "Array.from(document.querySelectorAll('#full-unit-list code'), node => node.textContent)"), [firstUnit, secondUnit]);
+      assert.deepEqual(await evaluate(chrome,
+        "Array.from(document.querySelector('#full-unit-reference').options, node => node.value)"), ["", firstUnit, secondUnit]);
+      await audit("multi-unit/populated");
+
+      await evaluate(chrome, `
+        document.getElementById("full-unit-reference").value = ${JSON.stringify(firstUnit)};
+        document.getElementById("full-action").value = "HOLD";
+        document.querySelector("#full-lifecycle-form button").click();`);
+      await expectText(chrome, "error", expected.unitRefused);
+      await audit("multi-unit/refused");
+      unitScenario = "error";
+      await load();
+      await expectText(chrome, "error", expected.error);
+      await audit("multi-unit/error");
+      unitScenario = "expired";
+      await load();
+      await expectText(chrome, "error", expected.sessionExpired);
+      assert.equal(await evaluate(chrome, "document.getElementById('device-controls').hidden"), true);
+      await audit("multi-unit/expired");
+
+      await navigate(chrome.cdp, chrome.sessionId, `${FULL_ORIGIN}/migration?lang=${locale}`);
+      assert.equal(await evaluate(chrome, "document.querySelectorAll('#scope-heading + ol li').length"), 3);
+      await login();
+      assert.equal(await evaluate(chrome, "document.getElementById('activation-receipt').hidden"), true);
+      await audit("migration/empty");
+      const approve = () => evaluate(chrome, `
+        document.getElementById("additional-attempt").value = ${JSON.stringify(DEMO_ATTEMPT)};
+        document.getElementById("additional-binding").value = ${JSON.stringify(DEMO_BINDING)};
+        document.querySelector("#additional-activation-form button").click();`);
+      activationScenario = "ready";
+      await approve();
+      await expectText(chrome, "status", expected.approved);
+      assert.equal(await evaluate(chrome, "document.getElementById('activation-unit-reference').textContent"), secondUnit);
+      assert.equal(await evaluate(chrome, "document.getElementById('activation-receipt').hidden"), false);
+      await audit("migration/populated");
+      for (const state of ["error", "refused", "expired"] as const) {
+        activationScenario = state;
+        await approve();
+        await expectText(chrome, "error", expected[state]);
+        assert.equal(await evaluate(chrome, "document.getElementById('activation-receipt').hidden"), true);
+        assert.equal(await evaluate(chrome, "document.getElementById('additional-binding').value"), "");
+        await audit(`migration/${state}`);
+      }
+      assert.equal(await evaluate(chrome, "localStorage.length + sessionStorage.length"), 0);
       await navigate(chrome.cdp, chrome.sessionId, `${FULL_ORIGIN}/rights?lang=${locale}`);
       assert.equal(await evaluate(chrome, "document.querySelector('#authentication-form, #rights-state') === null"), true);
       await audit("independent-rights-intake");
       assert.equal(proxyError, undefined);
-      await chrome.cdp.send("WebAuthn.clearCredentials", { authenticatorId }, chrome.sessionId);
+      await chrome.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId }, chrome.sessionId);
     }
+    assert.equal(auditCount, 38);
+    t.diagnostic(`${auditCount} axe scans passed, including 20 multi-unit and migration scans`);
   } finally {
     chrome.cdp.close();
     chrome.process.kill("SIGTERM");

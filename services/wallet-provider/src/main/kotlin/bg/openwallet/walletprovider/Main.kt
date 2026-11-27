@@ -131,6 +131,28 @@ internal fun parseLifecycleWorkloadAuthorizations(value: String): Set<LifecycleW
         )
     }.also { require(it.isNotEmpty()) { "lifecycle workload authorizations are empty" } }
 
+internal fun verifierWalletProvisioning(environment: Map<String, String>, overlay: String?): VerifierWalletProvisioning? {
+    if (overlay != FULL_EXECUTION_OVERLAY) return null
+    val fixtures = environment["BGOW_WP_VERIFIER_READER_FIXTURES"] ?: return null
+    fun required(name: String) = requireNotNull(environment[name]?.takeIf(String::isNotBlank)) { "Missing $name" }
+    val readerRoot = required("BGOW_WP_VERIFIER_READER_ROOT")
+    val readers = linkedMapOf<String, SignerBinding>()
+    for (fixture in fixtures.split(';')) {
+        val fields = fixture.split('|', limit = 2)
+        require(fields.size == 2 && fields[0] !in readers) { "Invalid verifier reader fixture" }
+        readers[fields[0]] = SignerBinding("reader-auth-fixture", fields[1].split(','), readerRoot)
+    }
+    return VerifierWalletProvisioning(
+        required("BGOW_WP_VERIFIER_FIXTURE_RUN_ID"),
+        SignerBinding(
+            "wp-verifier-status-signer",
+            required("BGOW_WP_VERIFIER_STATUS_X5C").split(','),
+            required("BGOW_WP_VERIFIER_STATUS_ROOT"),
+        ),
+        readers,
+    )
+}
+
 fun main() {
     val environment = System.getenv()
     fun required(name: String): String = environment[name]?.takeIf(String::isNotBlank)
@@ -179,6 +201,7 @@ fun main() {
         ),
         issuerCallbackSecret = Encoding.decodeBase64Url(required("BGOW_WP_ISSUER_CALLBACK_SECRET")),
         executionOverlay = executionOverlay,
+        verifierWalletProvisioning = verifierWalletProvisioning(environment, executionOverlay),
     )
     val lifecycle = WalletLifecycleService(
         clock, lifecycleStore,

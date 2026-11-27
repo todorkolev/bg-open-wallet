@@ -34,6 +34,7 @@ class WalletProviderConfig(
     expectedIssuers: Map<IssuanceKind, String>,
     issuerCallbackSecret: ByteArray,
     val executionOverlay: String? = null,
+    val verifierWalletProvisioning: VerifierWalletProvisioning? = null,
 ) {
     val expectedIssuers: Map<IssuanceKind, String> = expectedIssuers.toMap()
     private val issuerCallbackSecretBytes = issuerCallbackSecret.copyOf()
@@ -42,6 +43,13 @@ class WalletProviderConfig(
     init {
         require(!wiaSigner.leafPublicKey.encoded.contentEquals(kaSigner.leafPublicKey.encoded)) {
             "WIA and KA signers must be distinct"
+        }
+        verifierWalletProvisioning?.let { provisioning ->
+            require(executionOverlay == FULL_EXECUTION_OVERLAY && provisioning.runId == runId)
+            val attestationKeys = listOf(wiaSigner, kaSigner, cleanupSigner).map { Encoding.sha256Hex(it.leafPublicKey.encoded) }
+            require((provisioning.readers.values + provisioning.statusSigner).none {
+                Encoding.sha256Hex(it.leafPublicKey.encoded) in attestationKeys
+            }) { "Verifier reader and status keys must be separate from credential-flow keys" }
         }
     }
 }
@@ -61,6 +69,7 @@ class WalletProviderService(
     internal val selfCare by lazy {
         if (fullSelfCareEnabled) FullSelfCare(repository, checkNotNull(lifecycle), clock, secureValues) else null
     }
+    internal val verifierStatusPublisher = config.verifierWalletProvisioning?.let { VerifierStatusPublisher(::signVerifierStatus) }
 
     private val repositoryReadinessInFlight = AtomicBoolean()
     private val keyReadinessInFlight = AtomicBoolean()
@@ -70,6 +79,89 @@ class WalletProviderService(
         config.wiaSigner.validateAt(clock.instant())
         config.kaSigner.validateAt(clock.instant())
         config.cleanupSigner.validateAt(clock.instant())
+        config.verifierWalletProvisioning?.let {
+            it.statusSigner.validateAt(clock.instant())
+            it.readers.values.forEach { reader -> reader.validateAt(clock.instant()) }
+        }
+    }
+
+    private fun verifierProvisioning(): VerifierWalletProvisioning {
+        requireVerifierProfile()
+        return config.verifierWalletProvisioning ?: throw WalletProviderException("W2W_VERIFIER_NOT_CONFIGURED")
+    }
+
+    internal fun requireVerifierProfile() {
+        if (!fullSelfCareEnabled) throw WalletProviderException("W2W_PROFILE_DISABLED")
+    }
+
+    internal fun verifierStatus(): String {
+        verifierProvisioning()
+        return checkNotNull(verifierStatusPublisher).snapshot(clock.instant())
+    }
+
+    internal fun provisionVerifier(authorization: String?): String {
+        val provisioning = verifierProvisioning()
+        val token = authorization?.takeIf { it.startsWith("Bearer ") }?.substringAfter("Bearer ")
+            ?: throw WalletProviderException("W2W_VERIFIER_UNAUTHENTICATED")
+        val unit = repository.findUnitBySessionTokenHash(Encoding.sha256Hex(token.toByteArray(StandardCharsets.US_ASCII)))
+            ?: throw WalletProviderException("W2W_VERIFIER_UNAUTHENTICATED")
+        val now = clock.instant()
+        if (!now.isBefore(unit.sessionExpiresAt) || !now.isBefore(config.plannedTeardown)) {
+            throw WalletProviderException("W2W_VERIFIER_STATUS_STALE")
+        }
+        val reader = provisioning.readers[unit.unitHandle] ?: throw WalletProviderException("W2W_VERIFIER_UNIT_UNKNOWN")
+        requireActiveVerifier(unit.unitHandle)
+        runCatching { reader.validateAt(now) }.getOrElse { throw WalletProviderException("W2W_VERIFIER_STATUS_STALE") }
+        try {
+            repository.bindVerifierFixture(config.runId, provisioning.fixtureDigest, provisioning.keyDigests)
+            repository.reserveVerifierProvisioning(config.runId, unit.unitHandle, now)
+        } catch (_: java.sql.SQLException) {
+            throw WalletProviderException("W2W_VERIFIER_QUOTA_UNAVAILABLE")
+        }
+        requireActiveVerifier(unit.unitHandle)
+        return Json.objectOf(
+            "profile" to Json.quote(FULL_EXECUTION_OVERLAY),
+            "reader_auth_x5c" to reader.x5c.joinToString(",", "[", "]", transform = Json::quote),
+            "run_id" to Json.quote(config.runId),
+            "unit_reference" to Json.quote(unit.unitHandle),
+        )
+    }
+
+    private fun requireActiveVerifier(reference: String) {
+        when (checkNotNull(lifecycle).verifierUnitStates(setOf(reference)).getValue(reference)) {
+            "ACTIVE" -> return
+            "REVOKED" -> throw WalletProviderException("W2W_VERIFIER_UNIT_REVOKED")
+            "SUSPENDED" -> throw WalletProviderException("W2W_VERIFIER_UNIT_SUSPENDED")
+            else -> throw WalletProviderException("W2W_VERIFIER_UNIT_UNKNOWN")
+        }
+    }
+
+    private fun signVerifierStatus(): VerifierStatusSnapshot {
+        val provisioning = verifierProvisioning()
+        val now = clock.instant()
+        val expiry = minOf(now.plus(verifierStatusLifetime), config.plannedTeardown)
+        if (!now.isBefore(expiry)) throw WalletProviderException("W2W_VERIFIER_STATUS_STALE")
+        val states = checkNotNull(lifecycle).verifierUnitStates(provisioning.readers.keys)
+        val units = provisioning.readers.toSortedMap().entries.joinToString(",", "[", "]") { (reference, reader) ->
+            val state = states.getValue(reference)
+            val certificateValid = runCatching { reader.validateAt(now) }.isSuccess
+            Json.objectOf(
+                "certificate_sha256" to Json.quote(verifierCertificateDigest(reader)),
+                "reader_key_sha256" to Json.quote(Encoding.sha256Hex(reader.leafPublicKey.encoded)),
+                "state" to Json.quote(if (state == "ACTIVE" && !certificateValid) "SUSPENDED" else state),
+                "unit_reference" to Json.quote(reference),
+            )
+        }
+        provisioning.statusSigner.validateAt(now)
+        repository.bindVerifierFixture(config.runId, provisioning.fixtureDigest, provisioning.keyDigests)
+        val payload = Json.objectOf(
+            "exp" to expiry.epochSecond.toString(),
+            "iat" to now.epochSecond.toString(),
+            "profile" to Json.quote(FULL_EXECUTION_OVERLAY),
+            "run_id" to Json.quote(config.runId),
+            "units" to units,
+        )
+        return VerifierStatusSnapshot(sign(provisioning.statusSigner, VERIFIER_UNIT_STATUS_TYPE, payload), now, expiry)
     }
 
     @Synchronized
@@ -124,6 +216,7 @@ class WalletProviderService(
                 hex(bootstrap.bindingDigest),
             )
         ) throw WalletProviderException("WUA_BINDING_FAILED")
+        if (bootstrap.additionalUnit && !fullSelfCareEnabled) throw WalletProviderException("ADDITIONAL_UNIT_PROFILE_DISABLED")
         val requestDigest = command.canonicalRequestDigest()
         if (bootstrap.disposition == BootstrapDisposition.COMMITTED) {
             requireMatchingActivationRequestDigest(bootstrap.activationRequestDigest, requestDigest)
@@ -135,7 +228,8 @@ class WalletProviderService(
         if (bootstrap.disposition != BootstrapDisposition.OPEN) throw WalletProviderException("WUA_REPLAY")
         if (!clock.instant().isBefore(bootstrap.expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
         val webAuthn = if (fullSelfCareEnabled) {
-            repository.findRecoveryEnrollment(bootstrap.attemptId)
+            (if (bootstrap.additionalUnit) lifecycle?.selfCareRecovery(bootstrap.accountHandle)
+            else repository.findRecoveryEnrollment(bootstrap.attemptId))
                 ?: throw WalletProviderException("WUA_RECOVERY_ENROLLMENT_REQUIRED")
         } else try {
             webAuthnVerifier.verify(bootstrap, command.clientDataJson, command.attestationObject)
@@ -144,7 +238,14 @@ class WalletProviderService(
         } catch (_: RuntimeException) {
             throw WalletProviderException("WUA_WEBAUTHN_INVALID")
         }
-        val evidence = deviceEvidenceVerifier.verify(command.deviceEvidence, command.deviceEvidenceSignature)
+        val evidence = try {
+            deviceEvidenceVerifier.verify(command.deviceEvidence, command.deviceEvidenceSignature)
+        } catch (error: WalletProviderException) {
+            if (fullSelfCareEnabled && error.code == "WUA_DEVICE_KEY_REUSE") {
+                throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+            }
+            throw error
+        }
         if (evidence.unitHandle != bootstrap.unitHandle || evidence.challenge != bootstrap.deviceChallenge) {
             throw WalletProviderException("WUA_DEVICE_EVIDENCE_BINDING_FAILED")
         }
@@ -165,7 +266,9 @@ class WalletProviderService(
             activatedAt,
             config.plannedTeardown,
         )
-        val commit = repository.commitActivation(command.attemptId, requestDigest, unit)
+        val commit = repository.commitActivation(
+            command.attemptId, requestDigest, unit, if (fullSelfCareEnabled) FULL_MAX_ACTIVE_UNITS else 1, clock::instant,
+        )
         val committed = commit.unit
         return ActivationResult(
             committed.accountHandle,
@@ -284,7 +387,7 @@ class WalletProviderService(
         ) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
 
         val preparation = IssuancePreparation(
-            command.requestDigest, command.processId, command.kind, unit, nonce, targetKeys,
+            command.requestDigest, command.processId, command.kind, unit, nonce, targetKeys, fullSelfCareEnabled,
         )
         return repository.commitIssuance(preparation) { existing, reserve ->
             validateProcess(existing, command, nonce, now)
@@ -469,7 +572,12 @@ class WalletProviderService(
         val input = "$encodedHeader.$encodedPayload"
         val signingInput = input.toByteArray(StandardCharsets.US_ASCII)
         val signature = keys.signEs256(binding.logicalKeyId, signingInput.copyOf()).copyOf()
-        binding.verifyLowSEs256(signingInput, signature, if (type == "key-attestation+jwt") "WUA_KA_WIRE_INVALID" else "WUA_WIA_WIRE_INVALID")
+        val invalidSignature = when (type) {
+            "key-attestation+jwt" -> "WUA_KA_WIRE_INVALID"
+            VERIFIER_UNIT_STATUS_TYPE -> "W2W_VERIFIER_STATUS_INVALID"
+            else -> "WUA_WIA_WIRE_INVALID"
+        }
+        binding.verifyLowSEs256(signingInput, signature, invalidSignature)
         return "$input.${Encoding.base64Url(signature)}"
     }
 
