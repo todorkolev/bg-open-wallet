@@ -1,6 +1,9 @@
 const copy = {
   bg: {
     statusTitle: "Състояние на устройството", recoveryTitle: "Възстановяване и замяна",
+    homeIntro: "Управлявайте свързаните устройства, временното блокиране, прекратяването на достъпа и прехвърлянето към ново устройство.",
+    statusIntro: "Прегледайте състоянието на свързаните устройства и блокирайте или прекратете достъпа при загубено устройство.",
+    recoveryIntro: "Настройте независим ключ за възстановяване, вижте указанията за прехвърляне и потвърдете активирането на ново устройство.",
     noticesTitle: "Известия", supportTitle: "Техническа помощ", operationReceipt: "Номер на действието",
     noticesIntro: "За да прочетете известие за прекратен достъп, отворете пощенската кутия с еднократния код.",
     supportIntro: "За техническа помощ или сигнал за сигурност използвайте контакта, публикуван от доставчика на портфейла.",
@@ -56,6 +59,9 @@ const copy = {
   },
   en: {
     statusTitle: "Device status", recoveryTitle: "Recovery and replacement",
+    homeIntro: "Manage linked devices, temporary hold, access revocation and moving to a new device.",
+    statusIntro: "Check the status of linked devices and temporarily hold or revoke access for a lost device.",
+    recoveryIntro: "Set up an independent recovery passkey, review transfer guidance and approve activation of a new device.",
     noticesTitle: "Notices", supportTitle: "Technical support", operationReceipt: "Action reference",
     noticesIntro: "To read a notice of revoked access, open the mailbox with the one-time code.",
     supportIntro: "For technical help or to report a security issue, use the contact published by your wallet provider.",
@@ -104,7 +110,7 @@ const copy = {
     ASSERTION_REJECTED: "The confirmation was refused. Prepare a new confirmation.",
     ENROLLMENT_REFUSED: "Enrollment was refused. Check your activation details.", ENROLLMENT_EXPIRED: "Enrollment expired. Prepare it again.",
     SESSION_EXPIRED: "Your protected session expired. Sign in again.", SOURCE_RATE_LIMITED: "Too many attempts. Try again later.",
-    UNIT_REFERENCE_REJECTED: "Refresh the list and choose a Wallet Unit.", UNIT_TERMINAL: "This device has already been permanently revoked.",
+    UNIT_REFERENCE_REJECTED: "Refresh the list and choose a device.", UNIT_TERMINAL: "This device has already been permanently revoked.",
     error: "The action could not be completed. Check the status before trying again.",
     passkeyUnavailable: "This step requires a browser that supports passkeys.",
   },
@@ -134,19 +140,51 @@ let operation;
 let rightsReceipt;
 let mailboxUrl;
 const pages = {
-  "/": ["home", "title"],
-  "/status": ["status", "statusTitle"],
-  "/recovery": ["recovery", "recoveryTitle"],
+  "/": ["home", "title", "homeIntro"],
+  "/status": ["status", "statusTitle", "statusIntro"],
+  "/recovery": ["recovery", "recoveryTitle", "recoveryIntro"],
   "/notices": ["notices", "noticesTitle"],
   "/support": ["support", "supportTitle"],
   "/rights": ["rights", "rights"],
 };
-const [page, title] = pages[location.pathname] ?? pages["/"];
 const publicViews = ["rights", "notices", "support"];
-$("wallet-view").hidden = publicViews.includes(page);
-for (const view of publicViews) $(view + "-view").hidden = view !== page;
-if (!publicViews.includes(page)) $("wallet-view").querySelector("h1").dataset.copy = title;
-$(page + "-link").setAttribute("aria-current", "page");
+let page;
+let title;
+let intro;
+
+function orderSections(container, first, second) {
+  if (container.firstElementChild !== first) container.append(first, second);
+}
+
+function applyRoute(pathname, moveFocus = false) {
+  [page, title, intro] = pages[pathname] ?? pages["/"];
+  const isPublic = publicViews.includes(page);
+  $("wallet-view").hidden = isPublic;
+  for (const view of publicViews) $(view + "-view").hidden = view !== page;
+  for (const [, [view]] of Object.entries(pages)) {
+    const link = $(view + "-link");
+    if (view === page) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (!isPublic) {
+    $("wallet-heading").dataset.copy = title;
+    $("wallet-intro").dataset.copy = intro;
+    if (page === "recovery") {
+      orderSections($("signed-out"), $("enroll-section"), $("sign-in"));
+      orderSections($("protected"), $("migration-section"), $("units-section"));
+    } else {
+      orderSections($("signed-out"), $("sign-in"), $("enroll-section"));
+      orderSections($("protected"), $("units-section"), $("migration-section"));
+    }
+    $("sign-in").classList.toggle("section-active", page === "status");
+    $("enroll-section").classList.toggle("section-active", page === "recovery");
+    $("units-section").classList.toggle("section-active", page === "status");
+    $("migration-section").classList.toggle("section-active", page === "recovery");
+  }
+  translate();
+  if (page === "notices" && !mailboxUrl) void loadMailbox();
+  if (moveFocus) $(isPublic ? page + "-heading" : "wallet-heading").focus();
+}
 
 function translate() {
   document.documentElement.lang = locale;
@@ -561,7 +599,29 @@ $("migration").addEventListener("submit", (event) => {
   });
 });
 
-$("language").addEventListener("click", () => { locale = locale === "bg" ? "en" : "bg"; translate(); });
+document.querySelector(".page-nav").addEventListener("click", (event) => {
+  const link = event.target.closest("a[href]");
+  if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const target = new URL(link.href, location.href);
+  if (target.origin !== location.origin || !Object.hasOwn(pages, target.pathname)) return;
+  event.preventDefault();
+  const nextSearch = "?lang=" + locale;
+  if (location.pathname !== target.pathname || location.search !== nextSearch) {
+    history.pushState({ page: pages[target.pathname][0] }, "", target.pathname + nextSearch);
+  }
+  setMessage();
+  applyRoute(target.pathname, true);
+});
+window.addEventListener("popstate", () => {
+  locale = new URLSearchParams(location.search).get("lang") === "en" ? "en" : "bg";
+  setMessage();
+  applyRoute(location.pathname, true);
+});
+$("language").addEventListener("click", () => {
+  locale = locale === "bg" ? "en" : "bg";
+  history.replaceState(history.state, "", location.pathname + "?lang=" + locale);
+  translate();
+});
 window.addEventListener("pagehide", () => {
   clearSession();
   clearEnrollment();
@@ -573,5 +633,4 @@ window.addEventListener("pagehide", () => {
   $("rights-form").reset();
   setMessage();
 });
-translate();
-if (page === "notices") void loadMailbox();
+applyRoute(location.pathname);

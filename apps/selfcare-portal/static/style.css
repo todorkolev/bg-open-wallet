@@ -60,6 +60,10 @@ code { overflow-wrap: anywhere; }
   background: #fff; border: 1px solid var(--edge); border-radius: .65rem;
   box-shadow: 0 6px 18px #15392d0d;
 }
+#sign-in.section-active, #enroll-section.section-active, #protected > section.section-active {
+  border-color: var(--accent);
+  border-inline-start-width: 4px;
+}
 .feedback { background: #edf5ef; border: 1px solid var(--edge); border-radius: .4rem; padding: .8rem; margin-top: 1rem; }
 .feedback h3, .feedback dl { margin: 0 0 .5rem; }
 .feedback dt { font-weight: 650; }

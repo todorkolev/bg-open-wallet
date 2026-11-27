@@ -58,7 +58,7 @@ The default Kotlin verifier fixture uses a synthetic registry and signing materi
 - `BGOW_VERIFIER_BACKEND_URL` is the service's bare loopback origin, for example `http://127.0.0.1:4110`.
 - `BGOW_VERIFIER_RUN_ID` and `BGOW_VERIFIER_BACKEND_TOKEN` must match the service's synthetic run and bearer configuration.
 
-Стартирайте услугата с нейните подписани синтетични зависимости и допустима RP проекция. Catalogue snapshot publication, membership issuance and the CTR-044 device-signing CA require their signed run material and workload listeners. The loopback command has no launch configuration for these services, the Keycloak deployment. The default smoke covers the three Kotlin portal BFFs and the mailbox and payment fixtures.
+Стартирайте услугата с нейните подписани синтетични зависимости и допустима RP проекция. Catalogue snapshot publication, membership issuance and the CTR-044 device-signing CA require their signed run material and workload listeners. The loopback command has no launch configuration for these services or the Keycloak deployment. The default smoke covers the three Kotlin portal BFFs and the mailbox and payment fixtures.
 
 ## Android APK
 
@@ -69,16 +69,16 @@ The default Kotlin verifier fixture uses a synthetic registry and signing materi
 ./scripts/demo/build-android-apks.sh --install
 ```
 
-The script runs `:assembleDebug` in each standalone Android project. It prints absolute paths and SHA-256 digests. Set `ANDROID_SERIAL` when multiple devices are attached. The equivalent manual build and install commands, with the same toolchain selected, are:
+The script runs `:assembleSyntheticDebug`, `:assembleProductionRelease` and `:verifyProductionBinaryBoundary` in the standalone Android wallet project and `:assembleDebug` in the Android verifier project. It prints absolute paths and SHA-256 digests. Set `ANDROID_SERIAL` when multiple devices are attached. The equivalent manual build and install commands for the synthetic debug APKs, with the same toolchain selected, are:
 
 ```sh
-./gradlew --no-daemon -p apps/android-wallet/app :assembleDebug
+./gradlew --no-daemon -p apps/android-wallet/app :assembleSyntheticDebug
 ./gradlew --no-daemon -p apps/verifier/android :assembleDebug
-adb install -r apps/android-wallet/app/build/outputs/apk/debug/app-debug.apk
+adb install -r apps/android-wallet/app/build/outputs/apk/synthetic/debug/app-synthetic-debug.apk
 adb install -r apps/verifier/android/build/outputs/apk/debug/verifier-android-debug.apk
 ```
 
-Двете приложения се тестват на устройството чрез вградените синтетични потоци. Both APK manifests omit Android Internet access and web intent filters. You can open a host portal in the device browser via `adb reverse tcp:4101 tcp:4101` and browse to `http://127.0.0.1:4101/`. This forwards browser traffic only. The APKs have no live HTTP portal integration at this commit.
+Двете приложения стартират по подразбиране с вградените примерни потоци без уеб intent филтри. The Android verifier omits the `INTERNET` permission and runs fully locally, whereas the Android wallet starts in its bundled synthetic flow by default (with no web intent filters) and declares `INTERNET` in its manifest for the optional Live Synthetic mode. You can also open a host portal in the device browser via `adb reverse tcp:4101 tcp:4101` and browse to `http://127.0.0.1:4101/`.
 
 ## Граници на демото / Certification gates
 

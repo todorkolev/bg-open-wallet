@@ -262,7 +262,7 @@ async function initializePortal() {
       status: "Проверка на статуса", overall: "Обща оценка", family_name: "Фамилно име", given_name: "Собствено име",
       personal_administrative_number: "Личен административен номер", member: "Членство", yes: "Да", no: "Не",
       EXPERIMENTAL_NOT_APPROVED: "Експериментално, без одобрение",
-      NOT_EVALUATED_SYNTHETIC_ONLY: "Без оценка на статуса в синтетичния тест", NON_PRODUCTION: "Само за тестова среда",
+      NOT_EVALUATED_SYNTHETIC_ONLY: "Без оценка на статуса в тази демонстрация", NON_PRODUCTION: "Само за тестова среда",
     },
     en: {
       skip: "Skip to content", brand: "BG Open Wallet", language: "Language", title: "Verify with a wallet", choose: "Choose a verification", useCase: "Verification type",
@@ -288,7 +288,7 @@ async function initializePortal() {
       status: "Status evaluation", overall: "Overall assessment", family_name: "Family name", given_name: "Given name",
       personal_administrative_number: "Personal administrative number", member: "Membership", yes: "Yes", no: "No",
       EXPERIMENTAL_NOT_APPROVED: "Experimental, unapproved",
-      NOT_EVALUATED_SYNTHETIC_ONLY: "Status unevaluated in the synthetic test", NON_PRODUCTION: "Test environment only",
+      NOT_EVALUATED_SYNTHETIC_ONLY: "Status not evaluated in this demo", NON_PRODUCTION: "Test environment only",
     },
   };
 

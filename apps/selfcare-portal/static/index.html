@@ -28,7 +28,7 @@
       <a id="rights-link" href="/rights" data-copy="rights">Права върху личните данни</a>
     </nav>
     <section id="rights-view" aria-labelledby="rights-heading" hidden>
-      <h1 id="rights-heading" data-copy="rights">Права върху личните данни</h1>
+      <h1 id="rights-heading" tabindex="-1" data-copy="rights">Права върху личните данни</h1>
       <p data-copy="rightsIntro">За достъп, поправка или изтриване на личните ви данни се обърнете към администратора, който ги обработва.</p>
       <p id="rights-next" data-copy="rightsNext">Можете да подадете искане в тестовата среда без вход или портфейл.</p>
       <form id="rights-form" aria-describedby="rights-next">
@@ -43,17 +43,19 @@
       </form>
     </section>
     <section id="notices-view" aria-labelledby="notices-heading" hidden>
-      <h1 id="notices-heading" data-copy="noticesTitle">Известия</h1>
+      <h1 id="notices-heading" tabindex="-1" data-copy="noticesTitle">Известия</h1>
       <p data-copy="noticesIntro">За да прочетете известие за прекратен достъп, отворете пощенската кутия с еднократния код.</p>
       <a id="notices-mailbox-link" hidden data-copy="mailbox">Отвори пощенската кутия</a>
     </section>
     <section id="support-view" aria-labelledby="support-heading" hidden>
-      <h1 id="support-heading" data-copy="supportTitle">Техническа помощ</h1>
+      <h1 id="support-heading" tabindex="-1" data-copy="supportTitle">Техническа помощ</h1>
       <p data-copy="supportIntro">За техническа помощ или сигнал за сигурност използвайте контакта, публикуван от доставчика на портфейла.</p>
       <p data-copy="supportPrivacy">Споделете само необходимото за случая. Пазете ключовете за достъп и кодовете за свързване в тайна.</p>
     </section>
     <div id="wallet-view">
-    <h1 data-copy="title">Управление на портфейла</h1>
+    <h1 id="wallet-heading" tabindex="-1" data-copy="title">Управление на портфейла</h1>
+    <p id="wallet-intro" class="description" data-copy="homeIntro">Управлявайте свързаните устройства, временното блокиране, прекратяването на достъпа и прехвърлянето към ново устройство.</p>
+    <div id="signed-out">
     <section aria-labelledby="login-heading" id="sign-in">
       <h2 id="login-heading" data-copy="signIn">Вход с ключ за достъп</h2>
       <form id="login">
@@ -83,8 +85,9 @@
         </div>
       </form>
     </section>
+    </div>
     <div id="protected" hidden>
-      <section aria-labelledby="units-heading">
+      <section id="units-section" aria-labelledby="units-heading">
         <div class="section-title">
           <h2 id="units-heading" data-copy="units">Устройства</h2>
           <button id="logout" type="button" class="secondary" data-copy="logout">Излез</button>
@@ -115,7 +118,7 @@
           <a id="mailbox-link" data-copy="mailbox" hidden>Отвори пощенската кутия</a>
         </section>
       </section>
-      <section aria-labelledby="migration-heading">
+      <section id="migration-section" aria-labelledby="migration-heading">
         <h2 id="migration-heading" data-copy="migration">Прехвърляне към ново устройство</h2>
         <p class="description" data-copy="migrationDetails">Изберете вид запис за указания. Изборът на конкретните записи и криптирането на файла за прехвърляне се извършват в стария портфейл.</p>
         <form id="migration">

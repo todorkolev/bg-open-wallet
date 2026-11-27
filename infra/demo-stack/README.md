@@ -3,7 +3,7 @@
 **SYNTHETIC TEST / NOT CERTIFIED**
 
 Run from the repository root with Docker Engine and Compose v2.24 or later,
-a JDK 25, Node.js 24, Python 3, Bash, GNU tar and OpenSSL 3. Set `JAVA_HOME`
+a JDK 25, Node.js 24, Python 3, Bash, flock, GNU tar and OpenSSL 3. Set `JAVA_HOME`
 to the JDK. The first run pulls the base images and reuses the Gradle dependency
 cache. Gradle uses the repository's provisioned Maven mirror when available.
 
