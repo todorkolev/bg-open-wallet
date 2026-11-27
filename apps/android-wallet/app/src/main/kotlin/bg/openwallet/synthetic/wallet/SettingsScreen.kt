@@ -10,9 +10,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -20,6 +25,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.WalletLocale
+import bg.openwallet.synthetic.wallet.net.ConnectionMode
+import bg.openwallet.synthetic.wallet.net.LiveService
+import bg.openwallet.synthetic.wallet.net.LiveSettings
+import java.util.Locale
 
 @Composable
 internal fun SettingsScreen(
@@ -27,6 +36,7 @@ internal fun SettingsScreen(
     locale: WalletLocale,
     onLocaleChange: (WalletLocale) -> Unit,
     captureAllowed: Boolean,
+    session: WalletSession,
 ) {
     ScreenContent(modifier) {
         ScreenHeading(R.string.tab_settings, R.string.settings_intro)
@@ -40,6 +50,7 @@ internal fun SettingsScreen(
                 }
             }
         }
+        ConnectionSettings(session)
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             SectionHeading(R.string.privacy_heading)
             GroupSurface {
@@ -85,4 +96,96 @@ private fun LanguageOption(option: WalletLocale, selectedLocale: WalletLocale, o
             style = MaterialTheme.typography.bodyLarge,
         )
     }
+}
+
+@Composable
+private fun ConnectionSettings(session: WalletSession) {
+    val mode = session.connectionMode
+    val settings = session.liveSettings
+    var editing by remember(mode) { mutableStateOf(false) }
+    var verified by remember(mode, settings) { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        SectionHeading(R.string.connection_mode)
+        GroupSurface(Modifier.testTag("connection_mode")) {
+            Column(Modifier.selectableGroup()) {
+                ConnectionOption(R.string.connection_demo, R.string.connection_demo_detail, "connection_demo",
+                    mode == ConnectionMode.DEMO, !session.busy) { session.selectConnection(ConnectionMode.DEMO) }
+                HorizontalDivider()
+                ConnectionOption(R.string.connection_live, R.string.connection_live_detail, "connection_live",
+                    mode == ConnectionMode.LIVE, !session.busy) { session.selectConnection(ConnectionMode.LIVE) }
+            }
+        }
+        if (mode == ConnectionMode.LIVE) {
+            if (editing) {
+                LiveEndpointEditor(settings, session.busy, { editing = false }) { updated ->
+                    session.saveConnection(updated) { editing = false }
+                }
+            } else {
+                ActionButton(R.string.connection_edit, "connection_edit", !session.busy, secondary = true) { editing = true }
+                ActionButton(R.string.connection_verify, "connection_verify", !session.busy, secondary = true) {
+                    verified = false
+                    session.run(onDone = { verified = true }) { full.issuerCatalogue() }
+                }
+                if (verified) BodyText(R.string.connection_verified)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionOption(title: Int, detail: Int, tag: String, selected: Boolean, enabled: Boolean, onSelect: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag(tag)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(stringResource(title), style = MaterialTheme.typography.bodyLarge)
+            BodyText(detail)
+        }
+    }
+}
+
+@Composable
+private fun LiveEndpointEditor(settings: LiveSettings, busy: Boolean, onCancel: () -> Unit, onSave: (LiveSettings) -> Unit) {
+    var draft by remember(settings) { mutableStateOf(settings) }
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        BodyText(if (BuildConfig.DEBUG) R.string.connection_dev_hosts else R.string.connection_tls_hosts)
+        if (BuildConfig.DEBUG) {
+            for (service in LiveService.entries) {
+                OutlinedTextField(
+                    draft.bases.getValue(service), { address ->
+                        if (address.length <= 256) draft = draft.copy(bases = draft.bases + (service to address))
+                    },
+                    Modifier.fillMaxWidth().testTag("connection_url_${service.name.lowercase(Locale.ROOT)}"),
+                    label = { Text(stringResource(service.label())) }, singleLine = true, enabled = !busy,
+                )
+            }
+        }
+        OutlinedTextField(draft.runId, { if (it.length <= 96) draft = draft.copy(runId = it) },
+            Modifier.fillMaxWidth().testTag("connection_run"), label = { Text(stringResource(R.string.connection_run)) },
+            singleLine = true, enabled = !busy,
+        )
+        OutlinedTextField(draft.releaseSpki, { if (it.length <= 512) draft = draft.copy(releaseSpki = it) },
+            Modifier.fillMaxWidth().testTag("connection_release_key"),
+            label = { Text(stringResource(R.string.connection_release_key)) }, singleLine = true, enabled = !busy,
+        )
+        OutlinedTextField(draft.tlsRoot, { if (it.length <= 8192) draft = draft.copy(tlsRoot = it) },
+            Modifier.fillMaxWidth().testTag("connection_tls_root"),
+            label = { Text(stringResource(R.string.connection_tls_root)) }, minLines = 2, maxLines = 3, enabled = !busy,
+        )
+        ActionButton(R.string.connection_save, "connection_save", !busy) { onSave(draft) }
+        ActionButton(R.string.cancel, "connection_cancel", !busy, secondary = true, onClick = onCancel)
+    }
+}
+
+private fun LiveService.label() = when (this) {
+    LiveService.CATALOGUE -> R.string.connection_catalogue_url
+    LiveService.MEMBERSHIP -> R.string.connection_membership_url
+    LiveService.VERIFIER -> R.string.connection_verifier_url
+    LiveService.PID -> R.string.connection_pid_url
+    LiveService.WALLET_PROVIDER -> R.string.connection_wp_url
 }

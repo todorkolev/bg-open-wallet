@@ -45,6 +45,11 @@ internal object DemoHistoryCodec {
                 texts("requestedClaimIdentifiers"), LocalDispatchState.valueOf(text("localDispatchState")),
                 optional("recipientAcknowledgementReference"), reason,
             )
+            TransactionType.OtherTransaction -> OtherTransactionPayload(
+                text("description"),
+                APPROVED_OTHER_TRANSACTION_FIELDS.mapNotNull { key -> optional(key)?.let { key to it } }.toMap(),
+                reason,
+            )
             else -> throw IllegalArgumentException("Unsupported demo history type")
         }
         val record = LocalHistoryRecord(HistoryEnvelope(

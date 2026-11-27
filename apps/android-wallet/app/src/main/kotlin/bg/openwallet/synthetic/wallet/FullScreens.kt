@@ -25,7 +25,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import bg.openwallet.androidwallet.CatalogueAdmissionFailure
+import bg.openwallet.androidwallet.CatalogueAdmissionReason
+import bg.openwallet.androidwallet.MigrationFailure
+import bg.openwallet.androidwallet.MigrationReason
 import bg.openwallet.androidwallet.WalletUnitActivationState
+import bg.openwallet.synthetic.wallet.net.ConnectionMode
+import bg.openwallet.synthetic.wallet.net.LiveIssue
+import bg.openwallet.synthetic.wallet.net.LiveRefusal
 import bg.openwallet.synthetic.wallet.demo.*
 import java.util.Locale
 
@@ -87,22 +94,60 @@ internal class FullActions(private val session: WalletSession) {
     var issue by mutableStateOf<FullIssue?>(null)
         private set
 
-    fun clearIssue() { issue = null }
+    var catalogueIssue by mutableStateOf<CatalogueAdmissionReason?>(null)
+        private set
+    var migrationIssue by mutableStateOf<MigrationReason?>(null)
+        private set
+    var liveIssue by mutableStateOf<LiveIssue?>(null)
+        private set
+
+    fun clearIssue() {
+        issue = null
+        catalogueIssue = null
+        migrationIssue = null
+        liveIssue = null
+    }
 
     fun <T> run(onDone: (T) -> Unit = {}, operation: suspend FullFlowGateway.() -> T) {
         if (busy) return
-        issue = null
-        session.run(onFailure = {
-            if (it is FullRefusal) {
-                issue = it.issue
-                true
-            } else false
+        clearIssue()
+        session.run(onFailure = handleFailure@{
+            when (it) {
+                is FullRefusal -> issue = it.issue
+                is CatalogueAdmissionFailure -> catalogueIssue = it.reason
+                is MigrationFailure -> migrationIssue = it.reason
+                is LiveRefusal -> liveIssue = it.issue
+                else -> return@handleFailure false
+            }
+            true
         }, onDone = onDone) { full.operation() }
     }
 }
 
 @Composable
-internal fun FullProblem(issue: FullIssue?) {
+internal fun FullProblem(actions: FullActions) {
+    val issue = actions.issue
+    val catalogue = actions.catalogueIssue
+    val migration = actions.migrationIssue
+    val live = actions.liveIssue
+    if (catalogue != null) {
+        RefusalCode(catalogue.label(), catalogue.name)
+        return
+    }
+    if (live != null) {
+        RefusalCode(live.label(), live.name)
+        return
+    }
+    if (migration != null) {
+        val message = when (migration) {
+            MigrationReason.OWNER_LOCK_MISMATCH -> R.string.migration_digest_mismatch
+            MigrationReason.AUTHENTICATION_FAILED -> R.string.migration_password_incorrect
+            MigrationReason.STORAGE_FAILURE -> R.string.vault_failed
+            else -> R.string.full_migration_invalid
+        }
+        RefusalCode(message, migration.name)
+        return
+    }
     if (issue == null) return
     val message = when (issue) {
         FullIssue.ACTIVATION_REQUIRED -> R.string.full_activation_required
@@ -121,8 +166,31 @@ internal fun FullProblem(issue: FullIssue?) {
         FullIssue.MIGRATION_UNSUPPORTED, FullIssue.MIGRATION_UNREADABLE, FullIssue.MIGRATION_TOO_LARGE -> R.string.full_migration_invalid
         else -> R.string.full_request_refused
     }
+    RefusalCode(message, issue.name)
+}
+
+@Composable
+private fun RefusalCode(@StringRes message: Int, code: String) {
     Notice(R.string.refusal_title, message, "full_refusal")
-    Text(issue.name, Modifier.testTag("full_refusal_code"), style = MaterialTheme.typography.labelSmall)
+    Text(code, Modifier.testTag("full_refusal_code"), style = MaterialTheme.typography.labelSmall)
+}
+
+@StringRes internal fun CatalogueAdmissionReason.label(): Int = when (this) {
+    CatalogueAdmissionReason.INVALID_SIGNATURE, CatalogueAdmissionReason.DIGEST_MISMATCH -> R.string.catalogue_integrity_refused
+    CatalogueAdmissionReason.EXPIRED, CatalogueAdmissionReason.NOT_YET_EFFECTIVE -> R.string.catalogue_time_refused
+    CatalogueAdmissionReason.ROLLBACK, CatalogueAdmissionReason.CONFLICT -> R.string.catalogue_sequence_refused
+    else -> R.string.catalogue_unavailable
+}
+
+@StringRes internal fun LiveIssue.label(): Int = when (this) {
+    LiveIssue.INVALID_CONFIGURATION -> R.string.connection_invalid
+    LiveIssue.UNREACHABLE -> R.string.connection_unreachable
+    LiveIssue.TLS_REJECTED -> R.string.connection_tls_rejected
+    LiveIssue.SERVICE_UNAVAILABLE -> R.string.connection_service_unavailable
+    LiveIssue.TRUST_REQUIRED -> R.string.connection_trust_required
+    LiveIssue.AUTHORIZATION_REQUIRED -> R.string.connection_authorization_required
+    LiveIssue.FLOW_UNAVAILABLE -> R.string.connection_flow_unavailable
+    LiveIssue.REQUEST_REFUSED, LiveIssue.MALFORMED_RESPONSE -> R.string.connection_service_refused
 }
 
 @Composable
@@ -143,17 +211,29 @@ internal fun EqualDecision(prefix: String, enabled: Boolean, canAllow: Boolean, 
 }
 
 @Composable
-internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: FullActions) {
+internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: FullActions, mode: ConnectionMode) {
     var catalogue by remember { mutableStateOf(emptyList<FullIssuer>()) }
     var picked by remember { mutableStateOf<FullIssuer?>(null) }
     var progress by remember { mutableStateOf<MembershipProgress?>(null) }
-    androidx.compose.runtime.LaunchedEffect(Unit) { actions.run({ catalogue = it }) { issuerCatalogue() } }
+    fun refreshCatalogue() {
+        catalogue = emptyList()
+        picked = null
+        progress = null
+        actions.run({ catalogue = it }) { issuerCatalogue() }
+    }
+    androidx.compose.runtime.LaunchedEffect(mode) { refreshCatalogue() }
     ScreenContent(modifier) {
         ScreenHeading(R.string.full_issuers, R.string.full_issuers_intro)
-        InfoGroup { InfoField(R.string.full_catalogue_source, FULL_PROFILE) }
-        FullProblem(actions.issue)
+        InfoGroup { InfoField(R.string.full_catalogue_source,
+            stringResource(if (mode == ConnectionMode.DEMO) R.string.connection_demo else R.string.connection_live)) }
+        FullProblem(actions)
         val issuer = picked
-        if (issuer == null) {
+        if (issuer == null && catalogue.isEmpty()) {
+            if (!actions.busy) {
+                if (actions.catalogueIssue == null && actions.liveIssue == null) BodyText(R.string.catalogue_no_issuers)
+                ActionButton(R.string.catalogue_refresh, "catalogue_refresh", secondary = true, onClick = ::refreshCatalogue)
+            }
+        } else if (issuer == null) {
             GroupSurface {
                 Column {
                     catalogue.forEachIndexed { index, candidate ->
@@ -171,7 +251,7 @@ internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: F
             }
         } else {
             InfoGroup {
-                SectionHeading(issuer.label())
+                SectionHeading(issuer.displayLabel(mode))
                 InfoField(R.string.full_issuer_provenance, issuer.authority)
                 InfoField(R.string.full_issuer_status, stringResource(R.string.full_domestic_entry))
                 val result = progress
@@ -201,6 +281,10 @@ internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: F
         }
     }
 }
+
+@StringRes
+private fun FullIssuer.displayLabel(mode: ConnectionMode) =
+    if (mode == ConnectionMode.LIVE) R.string.catalogue_live_issuer else label()
 
 @StringRes
 internal fun FullIssuer.label() = when (this) {

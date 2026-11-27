@@ -168,12 +168,23 @@ internal sealed interface StoredCredential {
         val issuer: FullIssuer,
         val issuerSpki: ByteArray,
         val attestations: List<String>,
+        val receivedAt: Long = 0,
     ) : StoredCredential {
         override val kind = CredentialKind.MEMBERSHIP
 
         override fun project(): WalletCredential {
             require(issuer.country == "BG" && attestations.size in 1..2)
-            val claims = attestations.map { verifyJws(it, publicKey(issuerSpki), MEMBERSHIP_TYPE) }
+            val key = publicKey(issuerSpki)
+            if (issuerSpki.contentEquals(DemoMigrationIssuer.verificationKey.encoded)) {
+                val claims = attestations.map { DemoMigrationIssuer.project(issuer, verifyJws(it, key, "JWT")) }
+                require(claims.distinctBy { it.id }.size == attestations.size)
+                return WalletCredential(
+                    kind, issuer.issuerName, receivedAt, claims.minOf { it.expiry },
+                    mapOf("membership_active" to BooleanDisclosureValue(claims.all { it.active })),
+                    batchCount = attestations.size, id = issuer.id,
+                )
+            }
+            val claims = attestations.map { verifyJws(it, key, MEMBERSHIP_TYPE) }
             val first = claims.first()
             require(claims.all {
                 it["vct"] == MEMBERSHIP_TYPE && it["iss"] == issuer.id && it["membership_active"] == "true" &&
@@ -253,7 +264,7 @@ internal sealed interface StoredCredential {
     ) : StoredCredential {
         override val kind = CredentialKind.AGE
 
-        override fun project(): WalletCredential {
+        fun verifiedCredentials(): List<Map<String, Any>> {
             val key = publicKey(issuerSpki)
             val verified = credentials.map { verifyJws(it, key, "synthetic-age-attestation") }
             require(verified.size == ProofOfAgeContract.KEY_COUNT && privateKeys.size == verified.size)
@@ -263,10 +274,20 @@ internal sealed interface StoredCredential {
             require(first["vct"] == AGE_TYPE && first["age_over_18"] == "true")
             require(verified.map { it.getValue("jkt") }.toSet().size == verified.size)
             require(verified.map { it.getValue("ordinal") } == verified.indices.map(Int::toLong))
-            val pool = ProofOfAgeGenerationStore(PoaGeneration(
-                first.getValue("generation") as Long, verified.map { it.getValue("status") as String },
-                verified.indices.associateWith { PoolEntryState.AVAILABLE }.toMutableMap(),
-            ))
+            return verified
+        }
+
+        fun generation(verified: List<Map<String, Any>>) = PoaGeneration(
+            verified.first().getValue("generation") as Long, verified.map { it.getValue("status") as String },
+            verified.indices.associateWith {
+                if (privateKeys[it].isEmpty()) PoolEntryState.CONSUMED else PoolEntryState.AVAILABLE
+            }.toMutableMap(),
+        )
+
+        override fun project(): WalletCredential {
+            val verified = verifiedCredentials()
+            val first = verified.first()
+            val pool = ProofOfAgeGenerationStore(generation(verified))
             return WalletCredential(
                 kind, first.getValue("issuer") as String, first.getValue("iat") as Long,
                 first.getValue("exp") as Long, mapOf(DisclosureMinimizer.AGE_ATTRIBUTE to BooleanDisclosureValue(true)),

@@ -3,16 +3,10 @@ package bg.openwallet.synthetic.wallet
 import bg.openwallet.androidwallet.*
 import bg.openwallet.androidwallet.demo.SyntheticCorePrimitives
 import bg.openwallet.synthetic.wallet.demo.*
-import java.nio.charset.StandardCharsets
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
-import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -260,43 +254,94 @@ class SyntheticFullGatewayTest {
     }
 
     @Test
-    fun encryptedMigrationExcludesKeysAndRestoresOnlySelectedStateInFreshUnit() = runBlocking {
+    fun encryptedMigrationTransfersOnlyEligibleCredentialsAndPersistsRealDispositions() = runBlocking {
         val source = Vault().activated()
         source.issueProofOfAge()
-        source.full.setMigrationPreferences(MigrationPreferences(reminders = true))
-        val destination = Vault().activated()
+        source.full.startMembership(FullIssuer.MEMBERSHIP_A, MembershipMode.IMMEDIATE)
+        source.full.startMembership(FullIssuer.MEMBERSHIP_B, MembershipMode.IMMEDIATE)
+        val destinationVault = Vault()
+        val destination = destinationVault.activated()
+        destination.full.startMembership(FullIssuer.MEMBERSHIP_B, MembershipMode.IMMEDIATE)
         val destinationKeys = destination.snapshot().units
-        val scope = MigrationScope.entries.toSet()
         val phrase = "demo migration phrase"
+        val documents = source.full.migrationDocuments()
+        assertFalse(documents.single { it.kind == CredentialKind.AGE }.fullTransferAvailable)
+        assertTrue(documents.filter { it.kind == CredentialKind.MEMBERSHIP }.all { it.fullTransferAvailable })
+        val choices = documents.associate { it.id to
+            if (it.fullTransferAvailable) MigrationChoice.FULL_TRANSFER else MigrationChoice.METADATA_AND_REISSUE }
         refuse(FullIssue.REAUTH_REQUIRED) { source.full.exportMigration("missing", phrase.toCharArray()) }
-        val token = source.full.reauthenticateMigration(scope, DEMO_PIN.toCharArray())
+        val illegal = source.full.authorizeMigration(mapOf(CredentialKind.AGE.name to MigrationChoice.FULL_TRANSFER))
+        assertEquals(MigrationReason.MALFORMED, migrationFailure { source.full.exportMigration(illegal, phrase.toCharArray()) })
+        val token = source.full.authorizeMigration(choices)
         val secret = phrase.toCharArray()
         val packet = source.full.exportMigration(token, secret)
         assertTrue(secret.all { it == '0' })
-        assertFalse(String(packet, StandardCharsets.US_ASCII).contains("documentTypes"))
+        val segments = packet.compact.toString(Charsets.US_ASCII).split('.')
+        assertEquals(5, segments.size)
+        val header = objectOf(unb64(segments.first()))
+        assertEquals(SyntheticHistoryExport.ALG, header["alg"])
+        assertEquals(SyntheticHistoryExport.ENC, header["enc"])
+        assertEquals(digest(packet.compact), packet.ownerLock.objectSha256)
         refuse(FullIssue.REAUTH_REQUIRED) { source.full.exportMigration(token, phrase.toCharArray()) }
 
-        val plain = inspectMigrationPacket(packet, phrase)
-        assertEquals(setOf("profile", "version", "createdAt", "scope", "metadata", "preferences", "documentTypes"), plain.keys)
-        assertEquals(listOf("AGE"), plain["documentTypes"])
-        assertTrue(source.snapshot().units.none { String(json(plain)).contains(it.keyId) })
-        for (bad in listOf(packet.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }, packet)) {
-            refuse(FullIssue.MIGRATION_UNREADABLE) { destination.full.previewMigration(bad,
-                (if (bad === packet) "wrong password" else phrase).toCharArray()) }
-        }
-        refuse(FullIssue.MIGRATION_TOO_LARGE) { destination.full.previewMigration(ByteArray(DemoMigration.MAX_BYTES + 1), phrase.toCharArray()) }
-        refuse(FullIssue.MIGRATION_UNSUPPORTED) { destination.full.previewMigration(packet.copyOf().apply { this[0] = 0 }, phrase.toCharArray()) }
-
-        val preview = destination.full.previewMigration(packet, phrase.toCharArray())
-        assertEquals(scope, preview.scope)
-        assertEquals(listOf("AGE"), preview.documentTypes)
-        val receipt = destination.full.restoreMigration(preview.id)
-        assertEquals(receipt, destination.snapshot().migrationReceipt)
-        assertEquals(destinationKeys, destination.snapshot().units)
-        assertTrue(destination.snapshot().credentials.isEmpty())
-        assertTrue(destination.snapshot().migrationPreferences.reminders)
-        refuse(FullIssue.REAUTH_REQUIRED) { destination.full.restoreMigration(preview.id) }
+        val changed = packet.compact.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+        assertEquals(MigrationReason.OWNER_LOCK_MISMATCH, migrationFailure {
+            destination.full.importMigration(changed.inputStream(), packet.ownerLock, phrase.toCharArray())
+        })
+        assertEquals(MigrationReason.AUTHENTICATION_FAILED, migrationFailure {
+            destination.full.importMigration(packet.compact.inputStream(), packet.ownerLock, "wrong password".toCharArray())
+        })
+        val imported = destination.full.importMigration(packet.compact.inputStream(), packet.ownerLock, phrase.toCharArray())
+        assertEquals(MigrationDisposition.PENDING, imported.disposition)
+        assertEquals(listOf(MigrationDisposition.PENDING, MigrationDisposition.SUCCESS, MigrationDisposition.FAILURE),
+            imported.items.map { it.disposition })
+        assertEquals(MigrationReason.REISSUANCE_REQUIRED, imported.items[0].reason)
+        assertEquals(MigrationReason.STORAGE_FAILURE, imported.items[2].reason)
+        val reopened = destinationVault.open()
+        assertEquals(destinationKeys, reopened.snapshot().units)
+        assertEquals(setOf(FullIssuer.MEMBERSHIP_A.id, FullIssuer.MEMBERSHIP_B.id),
+            reopened.snapshot().credentials.map { it.id }.toSet())
+        val records = reopened.snapshot().history.filter { it.envelope.transactionType == TransactionType.OtherTransaction }
+        assertEquals(listOf("failure", "failure", "pending"),
+            records.map { (it.payload as OtherTransactionPayload).projectFields.getValue("project_event").substringAfterLast('.') })
+        assertEquals(imported.items, destinationVault.storage.load().wallet.full.migrationItems.values
+            .map { it.result }.sortedBy { it.position })
+        assertEquals(imported, reopened.full.importMigration(packet.compact.inputStream(), packet.ownerLock, phrase.toCharArray()))
     }
+
+    @Test
+    fun remoteConsumerCommitsBeforeSendingAndBurnsEntryWhenTransportFails() {
+        val clock = TestClock()
+        val (age, _) = issueAge(clock.epoch)
+        val catalogue = DemoCatalogue(clock).apply { refresh() }
+        var consuming = false
+        val journal = object : PoaRemoteConsumptionJournal {
+            override fun wasConsuming(generationId: Long, ordinal: Int) = ordinal == 0 && consuming
+            override fun commitConsuming(generationId: Long, ordinal: Int) {
+                assertEquals(0, ordinal)
+                assertFalse(consuming)
+                consuming = true
+            }
+        }
+        val request = PredicateRequest("age-proof-test", clock.epoch + 120)
+        var borrowed: ByteArray? = null
+        val failure = runCatching {
+            demonstrateAgePredicate(age, 0, request, catalogue, journal) {
+                assertTrue(consuming)
+                assertTrue(it.any { byte -> byte != 0.toByte() })
+                borrowed = it
+                throw java.io.IOException("offline")
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is java.io.IOException)
+        assertTrue(requireNotNull(borrowed).all { it == 0.toByte() })
+        assertThrows(IllegalArgumentException::class.java) {
+            demonstrateAgePredicate(age, 0, request, catalogue, journal) { error("spent response would have been sent") }
+        }
+    }
+
+    private suspend fun migrationFailure(operation: suspend () -> Unit): MigrationReason =
+        (runCatching { operation() }.exceptionOrNull() as MigrationFailure).reason
 
     @Test
     fun engagementQrMatchesReferenceByteModeMatrices() {
@@ -308,20 +353,6 @@ class SyntheticFullGatewayTest {
             val matrix = EngagementQr.encode(input)
             val bits = matrix.joinToString("") { row -> row.joinToString("") { if (it) "1" else "0" } }
             assertEquals(expected, digest(bits.toByteArray()))
-        }
-    }
-
-    private fun inspectMigrationPacket(bytes: ByteArray, password: String): Map<String, Any> {
-        val prefix = "BGOW-TS10-DEMO-v1".toByteArray()
-        val saltOffset = prefix.size
-        val ivOffset = saltOffset + 16
-        val dataOffset = ivOffset + 12
-        val spec = PBEKeySpec(password.toCharArray(), bytes.copyOfRange(saltOffset, ivOffset), 210_000, 256)
-        val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        return Cipher.getInstance("AES/GCM/NoPadding").run {
-            init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, bytes.copyOfRange(ivOffset, dataOffset)))
-            updateAAD(prefix)
-            objectOf(doFinal(bytes.copyOfRange(dataOffset, bytes.size)))
         }
     }
 

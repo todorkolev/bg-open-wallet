@@ -58,6 +58,7 @@ import bg.openwallet.androidwallet.WalletLocale
 import bg.openwallet.androidwallet.WalletUnitActivationState
 import bg.openwallet.androidwallet.TypedValidationResult
 import bg.openwallet.synthetic.wallet.demo.*
+import bg.openwallet.synthetic.wallet.net.ConnectionMode
 
 private enum class WalletScreen(val tag: String, @StringRes val label: Int, @DrawableRes val icon: Int) {
     HOME("wallet_home", R.string.tab_home, R.drawable.ic_home),
@@ -215,6 +216,7 @@ internal fun WalletApp(
             topBar = {
                 WalletHeader(
                     projection = projection,
+                    connectionMode = session.connectionMode,
                     onBack = if (showTabs) null else ::back,
                 )
             },
@@ -307,15 +309,15 @@ internal fun WalletApp(
                                 WalletScreen.FULL_FLOW -> androidx.compose.runtime.key(fullDestination) {
                                     val actions = remember { FullActions(session) }
                                     when (fullDestination) {
-                                        FullDestination.ISSUERS -> IssuerPicker(modifier, wallet, actions)
+                                        FullDestination.ISSUERS -> IssuerPicker(modifier, wallet, actions, session.connectionMode)
                                         FullDestination.PEER -> PeerScreen(modifier, actions)
-                                        FullDestination.PREDICATE -> PredicateScreen(modifier, actions)
+                                        FullDestination.PREDICATE -> PredicateScreen(modifier, actions, session.connectionMode)
                                         FullDestination.PAYMENT -> PaymentScreen(modifier, actions)
                                         FullDestination.BROWSER -> ShareRequestScreen(modifier, browserOnly = true, onRequest = ::request)
                                         FullDestination.DEVICE -> SecondUnitScreen(modifier, wallet, actions) {
                                             openFull(FullDestination.MIGRATION, fullReturn)
                                         }
-                                        FullDestination.MIGRATION -> MigrationScreen(modifier, wallet, actions)
+                                        FullDestination.MIGRATION -> MigrationScreen(modifier, actions)
                                     }
                                 }
                                 WalletScreen.CONSENT -> ConsentScreen(modifier, requireNotNull(consent), session.busy, ::deny) { selected ->
@@ -382,7 +384,7 @@ internal fun WalletApp(
                                 WalletScreen.RIGHTS -> RightsScreen(modifier, session, handoffKind) {
                                     if (handoffKind == HandoffKind.BLOCKED_REQUEST) blockedReportSubmitted = true
                                 }
-                                WalletScreen.SETTINGS -> SettingsScreen(modifier, locale, onLocaleChange, captureAllowed)
+                                WalletScreen.SETTINGS -> SettingsScreen(modifier, locale, onLocaleChange, captureAllowed, session)
                             }
                         }
                     }
@@ -393,7 +395,7 @@ internal fun WalletApp(
 }
 
 @Composable
-private fun WalletHeader(projection: ShellProjection, onBack: (() -> Unit)?) {
+private fun WalletHeader(projection: ShellProjection, connectionMode: ConnectionMode, onBack: (() -> Unit)?) {
     val scheme = MaterialTheme.colorScheme
     Surface(color = scheme.surface) {
         Box(
@@ -436,7 +438,7 @@ private fun WalletHeader(projection: ShellProjection, onBack: (() -> Unit)?) {
                         contentColor = scheme.onSecondaryContainer,
                     ) {
                         Text(
-                            stringResource(R.string.demo_mode),
+                            stringResource(if (connectionMode == ConnectionMode.DEMO) R.string.demo_mode else R.string.connection_live_badge),
                             Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             style = MaterialTheme.typography.labelMedium,
                         )

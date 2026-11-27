@@ -97,7 +97,14 @@ class WalletShellTest {
         assertEquals("@xml/backup_rules", application.getAttributeNS(android, "fullBackupContent"))
         assertEquals("@xml/data_extraction_rules", application.getAttributeNS(android, "dataExtractionRules"))
         val tools = "http://schemas.android.com/tools"
-        assertTrue(manifest.children("uses-permission").all { it.getAttributeNS(tools, "node") == "remove" })
+        assertEquals(listOf("android.permission.INTERNET"), manifest.children("uses-permission")
+            .filter { it.getAttributeNS(tools, "node") != "remove" }
+            .map { it.getAttributeNS(android, "name") })
+        assertEquals("false", application.getAttributeNS(android, "usesCleartextTraffic"))
+        assertEquals("@xml/network_security_config", application.getAttributeNS(android, "networkSecurityConfig"))
+        val network = xml("res/xml/network_security_config.xml")
+        assertEquals("false", network.children("base-config").single().getAttribute("cleartextTrafficPermitted"))
+        assertTrue(network.children("domain-config").isEmpty())
         val expected = setOf(
             "root", "file", "database", "sharedpref", "external",
             "device_root", "device_file", "device_database", "device_sharedpref",

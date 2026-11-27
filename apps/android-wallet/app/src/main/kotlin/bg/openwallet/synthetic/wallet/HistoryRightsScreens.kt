@@ -127,6 +127,13 @@ internal fun HistoryDetailScreen(modifier: Modifier, record: LocalHistoryRecord,
                     InfoField(R.string.history_result, payload.finalValidationOutcome.name)
                 }
                 is CredentialIssuancePayload -> InfoField(R.string.credential_type, payload.issuedCredentialTypes.joinToString())
+                is bg.openwallet.androidwallet.OtherTransactionPayload -> {
+                    val event = payload.projectFields["project_event"]
+                    if (event?.startsWith(bg.openwallet.androidwallet.TS10_MIGRATION_PROFILE) == true) {
+                        BodyText(R.string.full_migration)
+                        payload.nonCompletionReason?.let { Text(it) }
+                    }
+                }
                 is CredentialDeletionPayload -> InfoField(R.string.credential_type, payload.credentialType)
                 is DpaReportPayload -> InfoField(R.string.rights_authority, payload.initiationTarget)
                 else -> Unit

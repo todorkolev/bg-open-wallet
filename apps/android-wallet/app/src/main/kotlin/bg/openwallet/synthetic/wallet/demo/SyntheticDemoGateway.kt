@@ -12,6 +12,8 @@ import kotlinx.coroutines.sync.withLock
 internal class SyntheticDemoGateway(
     private val storage: DemoStorage,
     private val clock: Clock = Clock.systemUTC(),
+    androidSdk: Int = 37,
+    abi: String = "x86_64",
 ) : WalletFlowGateway {
     private val lock = Mutex()
     private var data = storage.load()
@@ -23,7 +25,7 @@ internal class SyntheticDemoGateway(
     private var blockedReference: String? = null
     private var exportGrant: ExportGrant? = null
 
-    override val full: FullFlowGateway = SyntheticFullGateway(lock, ::now, { data.wallet }, ::commit)
+    override val full: FullFlowGateway = SyntheticFullGateway(lock, clock, { data.wallet }, ::commit, androidSdk, abi)
 
     private data class ExportGrant(val token: String, val scope: List<String>, val expires: Long)
 

@@ -8,7 +8,10 @@ import bg.openwallet.androidwallet.HolderReaderAuthVerifier
 import bg.openwallet.androidwallet.HolderReaderBinding
 import bg.openwallet.androidwallet.HolderReaderKeyPurpose
 import bg.openwallet.androidwallet.LocalHistoryRecord
+import bg.openwallet.androidwallet.PoaRemoteConsumptionJournal
 import bg.openwallet.androidwallet.PresentationPayload
+import bg.openwallet.androidwallet.ProofOfAgeGenerationStore
+import bg.openwallet.androidwallet.RemoteAgeProofConsumer
 import bg.openwallet.androidwallet.ProximitySessionBinding
 import bg.openwallet.androidwallet.TransactionResult
 import bg.openwallet.androidwallet.TransactionType
@@ -171,21 +174,32 @@ internal inline fun <T> validated(issue: FullIssue, block: () -> T): T =
         throw FullRefusal(issue)
     }
 
-/** Local age-only proof of possession fixture for the requested predicate UI. */
-internal fun demonstrateAgePredicate(age: StoredCredential.Age, ordinal: Int, request: PredicateRequest, now: Long): Boolean {
-    val attestation = verifyJws(age.credentials[ordinal], publicKey(age.issuerSpki), "synthetic-age-attestation")
-    requireFull(attestation["vct"] == AGE_TYPE && attestation["age_over_18"] == "true" &&
-        now in (attestation["iat"] as Long) until (attestation["exp"] as Long), FullIssue.AGE_REQUIRED)
-    val key = privateKey(age.privateKeys[ordinal])
+/** The demo prover and verifier are transport fixtures. Core admits and consumes the pool entry. */
+internal fun demonstrateAgePredicate(
+    age: StoredCredential.Age,
+    ordinal: Int,
+    request: PredicateRequest,
+    catalogue: DemoCatalogue,
+    journal: PoaRemoteConsumptionJournal,
+    receive: (ByteArray) -> Unit = {},
+) {
+    val verified = age.verifiedCredentials()
+    val generation = age.generation(verified)
+    val pool = ProofOfAgeGenerationStore(generation, journal)
     val holder = age.holderPublicKeys.getOrNull(ordinal)?.let(::publicKey)
         ?: throw FullRefusal(FullIssue.AGE_REQUIRED)
-    requireFull(thumbprint(holder) == attestation["jkt"], FullIssue.AGE_REQUIRED)
-    val challenge = json(listOf(FULL_PROFILE, AGE_PROFILE, AGE_PREDICATE, request.id, request.expires, reference(32)))
-    val signature = SyntheticCorePrimitives.sign(key, challenge)
-    return try {
-        SyntheticCorePrimitives.verify(holder, challenge, signature)
+    requireFull(thumbprint(holder) == verified[ordinal]["jkt"], FullIssue.AGE_REQUIRED)
+    val challenge = json(listOf(FULL_PROFILE, AGE_PROFILE, AGE_PREDICATE, request.id, request.expires))
+    try {
+        RemoteAgeProofConsumer(pool, catalogue.admission, catalogue.build).present(
+            generation.generationId, ordinal,
+            prepareLocalProof = { _, selected -> SyntheticCorePrimitives.sign(privateKey(age.privateKeys[selected]), challenge) },
+            sendResponse = { proof ->
+                requireFull(SyntheticCorePrimitives.verify(holder, challenge, proof), FullIssue.AGE_REQUIRED)
+                receive(proof)
+            },
+        )
     } finally {
-        signature.fill(0)
         challenge.fill(0)
     }
 }

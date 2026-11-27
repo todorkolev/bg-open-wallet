@@ -1,6 +1,10 @@
 package bg.openwallet.synthetic.wallet.demo
 
+import bg.openwallet.androidwallet.MigrationChoice
+import bg.openwallet.androidwallet.MigrationImportResult
+import bg.openwallet.androidwallet.MigrationOwnerLock
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
+import java.io.InputStream
 
 internal interface FullFlowGateway {
     suspend fun issuerCatalogue(): List<FullIssuer>
@@ -20,11 +24,10 @@ internal interface FullFlowGateway {
     suspend fun cancelPayment(reviewId: String)
     suspend fun beginSecondUnit(): String
     suspend fun enrollSecondUnit(challenge: String, recoveryVerified: Boolean, clonedKeyId: String? = null)
-    suspend fun setMigrationPreferences(preferences: MigrationPreferences)
-    suspend fun reauthenticateMigration(scope: Set<MigrationScope>, pin: CharArray): String
-    suspend fun exportMigration(token: String, passphrase: CharArray): ByteArray
-    suspend fun previewMigration(packet: ByteArray, passphrase: CharArray): MigrationPreview
-    suspend fun restoreMigration(previewId: String): String
+    suspend fun migrationDocuments(): List<MigrationDocument>
+    suspend fun authorizeMigration(choices: Map<String, MigrationChoice>): String
+    suspend fun exportMigration(token: String, passphrase: CharArray): MigrationPacket
+    suspend fun importMigration(input: InputStream, ownerLock: MigrationOwnerLock, passphrase: CharArray): MigrationImportResult
     suspend fun clearFullSession()
 }
 
@@ -75,14 +78,7 @@ internal data class PaymentReview(
 internal data class PaymentAuthorization(val response: String)
 
 internal data class WalletUnitSummary(val keyId: String)
-internal enum class MigrationScope { METADATA, PREFERENCES, SELECTED_STATE }
 internal data class MigrationPreferences(val reminders: Boolean = false)
-internal data class MigrationPreview(
-    val id: String,
-    val scope: Set<MigrationScope>,
-    val preferences: MigrationPreferences?,
-    val documentTypes: List<String>,
-)
 internal data class FullWalletState(
     val unitKeys: List<String> = emptyList(),
     val account: String? = null,
@@ -92,4 +88,5 @@ internal data class FullWalletState(
     val migrationReceipt: String? = null,
     val paymentReplay: Map<String, Long> = emptyMap(),
     val verifierUses: List<Long> = emptyList(),
+    val migrationItems: Map<String, StoredMigrationItem> = emptyMap(),
 )

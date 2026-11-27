@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import bg.openwallet.synthetic.wallet.demo.*
+import bg.openwallet.synthetic.wallet.net.ConnectionMode
 import java.util.Locale
 
 @Composable
@@ -45,7 +46,7 @@ internal fun PeerScreen(modifier: Modifier, actions: FullActions) {
     Column(modifier) {
         ScreenContent(Modifier.weight(1f)) {
             ScreenHeading(R.string.full_peer, R.string.full_peer_intro)
-            FullProblem(actions.issue)
+            FullProblem(actions)
             if (engagement == null && !verifier) {
                 InfoGroup {
                     ActionButton(R.string.full_peer_holder, "peer_holder", !actions.busy) {
@@ -123,7 +124,7 @@ private fun PeerTrust.label() = when (this) {
 }
 
 @Composable
-internal fun PredicateScreen(modifier: Modifier, actions: FullActions) {
+internal fun PredicateScreen(modifier: Modifier, actions: FullActions, mode: ConnectionMode) {
     var request by remember { mutableStateOf<PredicateRequest?>(null) }
     var checked by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Boolean?>(null) }
@@ -142,9 +143,9 @@ internal fun PredicateScreen(modifier: Modifier, actions: FullActions) {
                 InfoField(R.string.full_predicate_profile, "$AGE_PROFILE · 1")
                 HorizontalDivider()
                 BodyText(R.string.full_predicate_private)
-                BodyText(R.string.full_predicate_fixture)
+                if (mode == ConnectionMode.DEMO) BodyText(R.string.full_predicate_fixture)
             }
-            FullProblem(actions.issue)
+            FullProblem(actions)
             if (result != null) SectionHeading(
                 if (result == true) R.string.full_predicate_result else R.string.full_denied,
                 Modifier.testTag("predicate_result"),
@@ -179,7 +180,7 @@ internal fun PaymentScreen(modifier: Modifier, actions: FullActions) {
     }
     ScreenContent(modifier, verticalSpacing = 14.dp) {
         ScreenHeading(R.string.full_payment, R.string.full_payment_intro)
-        FullProblem(actions.issue)
+        FullProblem(actions)
         val response = authorization
         if (response != null || accepted) {
             SectionHeading(R.string.full_payment_authenticated, Modifier.testTag("payment_auth_result"))

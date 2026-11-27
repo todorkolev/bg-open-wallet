@@ -126,12 +126,14 @@ internal class EncryptedDemoStorage(
                 "units" to unitKeys, "account" to account.orEmpty(), "consumedAgeOrdinal" to consumedAgeOrdinal,
                 "reminders" to migrationPreferences.reminders.toString(), "selectedState" to selectedState,
                 "receipt" to migrationReceipt.orEmpty(), "replay" to paymentReplay, "verifierUses" to verifierUses,
+                "migrationItems" to migrationItems.mapValues { (_, entry) -> encodeMigrationItem(entry) },
             )
         })
         put("credentials", value.credentials.map { credential ->
             when (credential) {
                 is StoredCredential.Membership -> with(credential) {
-                    mapOf("kind" to kind.name, "issuerId" to issuer.name, "issuer" to b64(issuerSpki), "attestations" to attestations)
+                    mapOf("kind" to kind.name, "issuerId" to issuer.name, "issuer" to b64(issuerSpki),
+                        "attestations" to attestations, "receivedAt" to receivedAt)
                 }
                 is StoredCredential.Pid -> with(credential) {
                     mapOf(
@@ -175,6 +177,7 @@ internal class EncryptedDemoStorage(
                 CredentialKind.MEMBERSHIP -> StoredCredential.Membership(
                     FullIssuer.valueOf(text("issuerId")), unb64(text("issuer")),
                     (item["attestations"] as List<*>).map { it as String },
+                    item["receivedAt"] as? Long ?: 0,
                 )
                 CredentialKind.AGE -> StoredCredential.Age(
                     unb64(text("issuer")), (item["credentials"] as List<*>).map { it as String },
@@ -194,11 +197,40 @@ internal class EncryptedDemoStorage(
                 (it["receipt"] as String).ifEmpty { null },
                 (it["replay"] as Map<*, *>).entries.associate { (id, time) -> id as String to time as Long },
                 (it["verifierUses"] as List<*>).map { time -> time as Long },
+                (it["migrationItems"] as? Map<*, *>)?.entries?.associate { (key, entry) ->
+                    key as String to decodeMigrationItem(entry as Map<*, *>)
+                }.orEmpty(),
             )
         } ?: FullWalletState()
         DemoWalletData(state, receipt, credentials, full)
     } finally {
         bytes.fill(0)
+    }
+
+    private fun encodeMigrationItem(entry: StoredMigrationItem) = buildMap<String, Any> {
+        put("position", entry.result.position)
+        put("disposition", entry.result.disposition.name)
+        entry.result.credentialType?.let { put("type", it) }
+        entry.result.reason?.let { put("reason", it.name) }
+        entry.reissuance?.let { info ->
+            put("reissuance", listOf(info.credentialIdentifier, info.format, info.issuerType, info.issuerName,
+                info.supplyPointURL, info.issuerIdentifier.map { listOf(it.type, it.identifier) }))
+        }
+    }
+
+    private fun decodeMigrationItem(fields: Map<*, *>): StoredMigrationItem {
+        val item = MigrationImportedItem(
+            (fields["position"] as Long).toInt(), fields["type"] as? String,
+            MigrationDisposition.valueOf(fields["disposition"] as String),
+            (fields["reason"] as? String)?.let(MigrationReason::valueOf),
+        )
+        val info = (fields["reissuance"] as? List<*>)?.let { row ->
+            MigrationCredentialInfo(row[0] as String, row[1] as String, (row[5] as List<*>).map {
+                val (type, identifier) = it as List<*>
+                MigrationIssuerIdentifier(type as String, identifier as String)
+            }, row[2] as String, row[3] as String, row[4] as String)
+        }
+        return StoredMigrationItem(item, info)
     }
 
     private fun decodeHistory(bytes: ByteArray): List<LocalHistoryRecord> = try {

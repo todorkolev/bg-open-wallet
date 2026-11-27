@@ -1,6 +1,7 @@
 package bg.openwallet.synthetic.wallet
 
 import android.app.Application
+import android.os.Build
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import bg.openwallet.androidwallet.*
 import bg.openwallet.synthetic.wallet.demo.*
+import bg.openwallet.synthetic.wallet.net.*
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -16,8 +18,60 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class WalletSession(application: Application) : AndroidViewModel(application) {
-    private val gateway: WalletFlowGateway by lazy {
-        SyntheticDemoGateway(EncryptedDemoStorage.android(application))
+    private val demoGateway: WalletFlowGateway by lazy {
+        SyntheticDemoGateway(
+            EncryptedDemoStorage.android(application),
+            androidSdk = Build.VERSION.SDK_INT, abi = Build.SUPPORTED_ABIS.first(),
+        )
+    }
+
+    private val livePreferences = LivePreferences(application.getSharedPreferences("connection", 0))
+    private var liveGateway: LiveSyntheticHttpGateway? = null
+    var connectionMode by mutableStateOf(livePreferences.mode())
+        private set
+    var liveSettings by mutableStateOf(livePreferences.settings())
+        private set
+
+    private fun gateway(): WalletFlowGateway = when (connectionMode) {
+        ConnectionMode.DEMO -> demoGateway
+        ConnectionMode.LIVE -> liveGateway ?: LiveSyntheticHttpGateway(
+            liveSettings, BuildConfig.DEBUG, livePreferences.checkpoints(liveSettings),
+        ).also { liveGateway = it }
+    }
+
+    fun selectConnection(mode: ConnectionMode) {
+        if (busy || connectionMode == mode) return
+        val previous = connectionMode
+        run(onDone = {
+            connectionMode = mode
+            livePreferences.saveMode(mode)
+            liveGateway = null
+            wallet = null
+        }, after = ::open) {
+            // Clear pending consent before leaving. Never dispatch it through the new connection.
+            if (previous == ConnectionMode.DEMO) {
+                full.clearFullSession()
+                cancelPid()
+                cancelSigning()
+            }
+        }
+    }
+
+    fun saveConnection(settings: LiveSettings, onDone: () -> Unit) {
+        run(onDone = {
+            livePreferences.saveSettings(settings)
+            liveSettings = settings
+            liveGateway = null
+            onDone()
+        }) {
+            try {
+                settings.endpoints(BuildConfig.DEBUG)
+                settings.releasePin()?.let { CatalogueAdmission(settings.runId, it, java.time.Clock.systemUTC(), MemoryCatalogueCheckpoint()) }
+                settings.socketFactory()
+            } catch (_: Exception) {
+                throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
+            }
+        }
     }
 
     var wallet by mutableStateOf<WalletSnapshot?>(null)
@@ -35,25 +89,35 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         @StringRes failure: Int = R.string.operation_failed,
         onFailure: ((Exception) -> Boolean)? = null,
         onDone: (T) -> Unit = {},
+        after: (() -> Unit)? = null,
         operation: suspend WalletFlowGateway.() -> T,
     ) {
         if (busy) return
         busy = true
         error = null
         viewModelScope.launch {
+            var succeeded = false
             try {
                 val (result, snapshot) = withContext(Dispatchers.IO) {
-                    gateway.operation() to gateway.snapshot()
+                    val active = gateway()
+                    active.operation() to active.snapshot()
                 }
                 wallet = snapshot
                 onDone(result)
+                succeeded = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exception: Exception) {
-                if (onFailure?.invoke(exception) != true) error = failure
+                if (onFailure?.invoke(exception) != true) {
+                    error = when (exception) {
+                        is LiveRefusal -> exception.issue.label()
+                        is CatalogueAdmissionFailure -> exception.reason.label()
+                        else -> failure
+                    }
+                }
                 if (wallet != null) {
                     try {
-                        wallet = withContext(Dispatchers.IO) { gateway.snapshot() }
+                        wallet = withContext(Dispatchers.IO) { gateway().snapshot() }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -63,6 +127,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
             } finally {
                 busy = false
             }
+            if (succeeded) after?.invoke()
         }
     }
 
