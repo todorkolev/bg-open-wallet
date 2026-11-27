@@ -41,8 +41,8 @@ internal fun pidMaterial() {
     setting("WIA_STATUS_INDEX", "1")
     setting("KA_STATUS_INDEX", "2")
     setting("JDBC_URL", "jdbc:postgresql://postgres:5432/pid")
-    setting("DATABASE_USER", "wallet")
-    setting("R2DBC_URL", "r2dbc:postgresql://wallet:${env("BGOW_WP_DATABASE_PASSWORD")}@postgres:5432/pid")
+    setting("DATABASE_USER", "pid_runtime")
+    setting("R2DBC_URL", "r2dbc:postgresql://pid_runtime:${env("BGOW_PID_DATABASE_PASSWORD")}@postgres:5432/pid")
     println("BGOW_PLANNED_TEARDOWN=$teardown")
     println("BGOW_WALLET_VERSION=1.0.0")
 }

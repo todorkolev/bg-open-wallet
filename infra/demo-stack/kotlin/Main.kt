@@ -9,8 +9,8 @@ import org.bouncycastle.asn1.x509.KeyUsage
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
-import org.flywaydb.core.Flyway
 import org.erdtman.jcs.JsonCanonicalizer
+import org.flywaydb.core.Flyway
 import tools.jackson.databind.ObjectMapper
 import java.math.BigInteger
 import java.net.InetSocketAddress
@@ -28,6 +28,7 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
+import java.sql.DriverManager
 import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -128,10 +129,7 @@ internal fun awaitShutdown(close: () -> Unit) {
 
 fun main(args: Array<String>) {
     when (args.single()) {
-        "migrate" -> for (database in listOf("wallet", "abca")) {
-            Flyway.configure().dataSource("jdbc:postgresql://postgres:5432/$database", "wallet", env("BGOW_WP_DATABASE_PASSWORD"))
-                .locations("filesystem:/migrations/$database").load().migrate()
-        }
+        "migrate" -> migrate()
         "verifier" -> verifier()
         "catalogue" -> catalogue()
         "attest" -> attest()
@@ -140,5 +138,26 @@ fun main(args: Array<String>) {
         "pid-material" -> pidMaterial()
         "wallet" -> wallet()
         else -> error("Unknown demo workload")
+    }
+}
+
+private fun migrate() {
+    val password = env("BGOW_DEMO_MIGRATION_PASSWORD")
+    for (database in listOf("wallet", "abca", "pid")) {
+        val jdbcUrl = "jdbc:postgresql://postgres:5432/$database"
+        val runtimeRole = if (database == "wallet") "wallet_runtime" else "pid_runtime"
+        val location = if (database == "pid") "classpath:db/migration" else "filesystem:/migrations/$database"
+        Flyway.configure().dataSource(jdbcUrl, "demo_migration", password).locations(location).load().migrate()
+        DriverManager.getConnection(jdbcUrl, "demo_migration", password).use { connection ->
+            connection.autoCommit = false
+            connection.createStatement().use { statement ->
+                statement.executeUpdate("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO $runtimeRole")
+                statement.executeUpdate("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO $runtimeRole")
+                statement.executeUpdate("REVOKE ALL ON TABLE public.flyway_schema_history FROM $runtimeRole")
+                // The PID application validates the migration history at startup.
+                if (database == "pid") statement.executeUpdate("GRANT SELECT ON TABLE public.flyway_schema_history TO $runtimeRole")
+            }
+            connection.commit()
+        }
     }
 }

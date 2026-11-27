@@ -5,7 +5,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.call
-import io.ktor.server.request.receiveText
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.header
@@ -14,12 +13,14 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
-import java.time.Instant
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.core.readBytes
 import io.ktor.utils.io.readRemaining
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+import java.time.Instant
 
 fun Application.walletProviderApi(
     service: WalletProviderService,
@@ -159,8 +160,7 @@ fun Application.walletProviderApi(
                     ?: throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
                 val signature = call.request.headers["X-BGOW-Issuer-Signature"]?.let(Encoding::decodeBase64Url)
                     ?: throw WalletProviderException("WUA_ISSUER_AUTHENTICATION_FAILED")
-                val body = call.receiveText().toByteArray(Charsets.UTF_8)
-                if (body.size > 1_048_576) throw WalletProviderException("WUA_ISSUER_NONCE_INVALID")
+                val body = call.receiveBoundedBody(error = "WUA_ISSUER_NONCE_INVALID")
                 val nonce = service.registerIssuerNonce(body, timestamp, signature)
                 Json.objectOf(
                     "expires_at" to Json.quote(nonce.expiresAt.toString()),
@@ -183,7 +183,7 @@ fun Application.walletProviderApi(
                 ) throw WalletProviderException("WUA_WIA_WIRE_INVALID")
                 val authorization = call.request.headers[WALLET_UNIT_AUTHORIZATION]
                     ?: throw WalletProviderException("WUA_BINDING_FAILED")
-                val encoded = call.receiveCanonicalBody()
+                val encoded = call.receiveBoundedBody(WALLET_ATTESTATION_BODY_BYTES, "WUA_WIA_WIRE_INVALID")
                 val inner = BgowPad.decode(encoded, WALLET_ATTESTATION_BODY_BYTES)
                 val text = strictUtf8(inner)
                 val request = try {
@@ -191,7 +191,7 @@ fun Application.walletProviderApi(
                         text,
                         setOf(
                             "c_nonce", "credential_format", "issuance_process_id", "ordered_target_public_keys",
-                            "profile_id", "target_issuer",
+                            "profile_id", "target_issuer", "device_evidence", "device_evidence_signature",
                         ),
                     )
                 } catch (_: WalletProviderException) {
@@ -212,6 +212,10 @@ fun Application.walletProviderApi(
                     IssueCommand(
                         authorization, request.string("issuance_process_id"), kind, request.string("target_issuer"),
                         request.string("c_nonce"), targetKeys, Encoding.sha256Hex(inner),
+                        TargetKeyDeviceEvidence(
+                            Encoding.decodeBase64Url(request.string("device_evidence")),
+                            Encoding.decodeBase64Url(request.string("device_evidence_signature")),
+                        ),
                     ),
                 )
                 Json.objectOf(
@@ -451,7 +455,7 @@ fun Application.walletProviderApi(
                         "account_handle", "approved_attestation_key_handles", "approved_attestation_references",
                         "approved_key_handles", "approved_key_public_jwks", "issuer", "ka_expires_at", "ka_indices",
                         "ka_uris", "mac", "observed_at", "pid_reissuance_reference", "predecessor_unit_handle", "receipt_id",
-                        "successor_unit_handle", "wia_expires_at", "wia_index", "wia_uri",
+                        "replacement_binding_sha256", "successor_unit_handle", "wia_expires_at", "wia_index", "wia_uri",
                     ),
                 )
                 val kaUris = request.stringList("ka_uris")
@@ -488,6 +492,7 @@ fun Application.walletProviderApi(
                             AccountApprovedAttestation(approvedAttestationReferences[it], approvedAttestationHandles[it])
                         },
                         Instant.parse(request.string("observed_at")), Encoding.decodeBase64Url(request.string("mac")),
+                        request.string("replacement_binding_sha256"),
                     ),
                 )
                 Json.objectOf("receipt_id" to Json.quote(request.string("receipt_id")), "stored" to "true")
@@ -496,10 +501,10 @@ fun Application.walletProviderApi(
         post("/internal/v1/wia-ka-cleanups") {
             internalCleanupResponse {
                 call.requireJsonContentType()
-                call.rejectUnexpectedRequest(
-                    setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"),
-                )
-                val request = call.receiveObject(
+                val proof = call.requireWorkloadProof("WUA_BINDING_FAILED")
+                val body = call.receiveBoundedBody()
+                val request = parseRequestObject(
+                    strictUtf8(body),
                     setOf("command_sha256", "issuance_id", "ka_sha256", "run_id", "wia_sha256"),
                 )
                 service.cleanup(
@@ -507,6 +512,7 @@ fun Application.walletProviderApi(
                         request.string("command_sha256"), request.string("run_id"), request.string("issuance_id"),
                         request.string("wia_sha256"), request.string("ka_sha256"),
                     ),
+                    proof, body,
                 ).compactReceipt
             }
         }
@@ -561,23 +567,24 @@ private suspend fun io.ktor.server.application.ApplicationCall.receiveObject(
     allowedFields: Set<String>,
     requiredFields: Set<String> = allowedFields,
 ): JsonValue.Object {
-    val text = receiveText()
-    if (text.toByteArray(Charsets.UTF_8).size > 1_048_576) throw WalletProviderException("WUA_REQUEST_INVALID")
-    return parseRequestObject(text, allowedFields, requiredFields)
+    return parseRequestObject(strictUtf8(receiveBoundedBody()), allowedFields, requiredFields)
 }
 
-@Suppress("DEPRECATION")
 internal suspend fun io.ktor.server.application.ApplicationCall.receiveSelfCareObject(
     fields: Set<String>, requiredFields: Set<String>,
 ): JsonValue.Object {
-    val bytes = receiveChannel().readRemaining(65_537L).readBytes()
-    if (bytes.size > 65_536) throw SelfCareRejected("REQUEST_REJECTED")
+    val bytes = receiveChannel().readBoundedBytes(65_536) ?: throw SelfCareRejected("REQUEST_REJECTED")
     return parseRequestObject(strictUtf8(bytes), fields, requiredFields)
 }
 
 @Suppress("DEPRECATION")
-private suspend fun io.ktor.server.application.ApplicationCall.receiveCanonicalBody(): ByteArray =
-    receiveChannel().readRemaining(WALLET_ATTESTATION_BODY_BYTES.toLong() + 1).readBytes()
+internal suspend fun ByteReadChannel.readBoundedBytes(limit: Int): ByteArray? =
+    readRemaining(limit.toLong() + 1).readBytes().takeIf { it.size <= limit }
+
+private suspend fun io.ktor.server.application.ApplicationCall.receiveBoundedBody(
+    limit: Int = 1_048_576,
+    error: String = "WUA_REQUEST_INVALID",
+): ByteArray = receiveChannel().readBoundedBytes(limit) ?: throw WalletProviderException(error)
 
 private suspend fun io.ktor.server.application.ApplicationCall.receiveAuthorizedLifecycleObject(
     processor: WalletLifecycleService,
@@ -585,6 +592,14 @@ private suspend fun io.ktor.server.application.ApplicationCall.receiveAuthorized
     capability: LifecycleWorkloadCapability,
     resource: (JsonValue.Object) -> LifecycleAuthorizationResource,
 ): JsonValue.Object {
+    val proof = requireWorkloadProof("WUA_LIFECYCLE_AUTHENTICATION_FAILED")
+    val body = receiveBoundedBody()
+    val parsed = parseRequestObject(strictUtf8(body), allowedFields)
+    processor.authorizeInternalCommand(proof, capability, resource(parsed), body)
+    return parsed
+}
+
+private fun io.ktor.server.application.ApplicationCall.requireWorkloadProof(error: String): WalletWorkloadProof {
     rejectUnexpectedRequest(
         setOf(
             "host", "user-agent", "accept", "accept-encoding", "content-type", "content-length",
@@ -592,31 +607,14 @@ private suspend fun io.ktor.server.application.ApplicationCall.receiveAuthorized
             "x-bgow-workload-credential", "x-bgow-workload-id",
         ),
     )
-    val credentialId = request.headers["X-BGOW-Workload-Credential"]
-        ?: throw WalletProviderException("WUA_LIFECYCLE_AUTHENTICATION_FAILED")
-    val workloadId = request.headers["X-BGOW-Workload-Id"]
-        ?: throw WalletProviderException("WUA_LIFECYCLE_AUTHENTICATION_FAILED")
-    val audience = request.headers["X-BGOW-Lifecycle-Audience"]
-        ?: throw WalletProviderException("WUA_LIFECYCLE_AUTHENTICATION_FAILED")
-    val timestamp = request.headers["X-BGOW-Lifecycle-Timestamp"]
-        ?: throw WalletProviderException("WUA_LIFECYCLE_AUTHENTICATION_FAILED")
-    val signature = request.headers["X-BGOW-Lifecycle-Signature"]?.let(Encoding::decodeBase64Url)
-        ?: throw WalletProviderException("WUA_LIFECYCLE_AUTHENTICATION_FAILED")
-    val text = receiveText()
-    val body = text.toByteArray(Charsets.UTF_8)
-    if (body.size > 1_048_576) throw WalletProviderException("WUA_REQUEST_INVALID")
-    val parsed = parseRequestObject(text, allowedFields)
-    processor.authorizeInternalCommand(
-        credentialId,
-        workloadId,
-        audience,
-        capability,
-        resource(parsed),
-        timestamp,
-        body.copyOf(),
-        signature.copyOf(),
+    fun header(name: String) = request.headers.getAll(name)?.singleOrNull() ?: throw WalletProviderException(error)
+    return WalletWorkloadProof(
+        header("X-BGOW-Workload-Credential"),
+        header("X-BGOW-Workload-Id"),
+        header("X-BGOW-Lifecycle-Audience"),
+        header("X-BGOW-Lifecycle-Timestamp"),
+        Encoding.decodeBase64Url(header("X-BGOW-Lifecycle-Signature")),
     )
-    return parsed
 }
 
 private fun JsonValue.Object.statusIndexRef(prefix: String, kind: StatusIndexKind) = StatusIndexRef(
@@ -650,7 +648,7 @@ private fun io.ktor.server.application.ApplicationCall.rejectUnexpectedRequest(a
 
 private suspend fun io.ktor.server.application.ApplicationCall.rejectUnexpectedHealthRequest() {
     rejectUnexpectedRequest(HEALTH_HEADERS)
-    if (receiveText().isNotEmpty()) throw WalletProviderException("WUA_REQUEST_INVALID")
+    receiveBoundedBody(limit = 0)
 }
 
 internal fun io.ktor.server.application.ApplicationCall.requireJsonContentType() {
@@ -670,9 +668,9 @@ private fun strictUtf8(bytes: ByteArray): String = try {
     StandardCharsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT)
-        .decode(ByteBuffer.wrap(bytes.copyOf()))
+        .decode(ByteBuffer.wrap(bytes))
         .toString()
-} catch (_: RuntimeException) {
+} catch (_: CharacterCodingException) {
     throw WalletProviderException("WUA_WIA_WIRE_INVALID")
 }
 
@@ -873,6 +871,7 @@ private fun WalletProviderException.stableCode(): String = when (code) {
     "WUA_REPLAY", "WUA_BINDING_FAILED", "WUA_RECOVERY_ENROLLMENT_REQUIRED", "WUA_USER_CONTROL_FAILED",
     "WUA_AMBIGUOUS_RESULT", "WUA_ACTIVATION_ATTESTATION_PROHIBITED", "WUA_WIA_WIRE_INVALID",
     "WUA_KA_WIRE_INVALID", "WUA_NONCE_BINDING_MISMATCH", "WUA_KEY_BINDING_MISMATCH",
+    "WUA_TARGET_KEY_EVIDENCE_INVALID",
     "WUA_ATTESTATION_EXPIRED", "WUA_ATTESTATION_REPLAY" -> code
     "MAX_ACTIVE_UNITS_EXCEEDED", "UNIT_KEY_CLONING_FORBIDDEN", "ADDITIONAL_UNIT_PROFILE_DISABLED" -> code
     "W2W_PROFILE_DISABLED", "W2W_VERIFIER_NOT_CONFIGURED", "W2W_VERIFIER_UNAUTHENTICATED", "W2W_REQUEST_INVALID",

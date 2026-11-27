@@ -1,10 +1,13 @@
 package bg.openwallet.walletprovider
 
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.ObjectOutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyPairGenerator
+import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.sql.DriverManager
@@ -35,6 +38,9 @@ private data class PostgresFixture(
 
 private data class ChildOutcome(val exit: Int, val output: String)
 
+private val postgresDeviceAdapter = postgresKeyPair()
+private val postgresPidWorkload = postgresKeyPair()
+
 fun walletProviderPostgresTest(args: Array<String>) {
     if (args.firstOrNull() == "issue") {
         issuanceProcessProbe(args.drop(1))
@@ -51,12 +57,14 @@ fun walletProviderPostgresTest(args: Array<String>) {
         testActivationAndIssuanceAtomicity(database)
         reset(database)
         testCrossProcessFormatClaim(database, scratch.resolve("children"))
+        reset(database)
+        testLifecycleSnapshotBudgetAndLegacyRecovery(database)
     }
 }
 
 private fun testFullUnitQuotaTransactions(database: EmbeddedPostgres) {
     val clock = PostgresClock()
-    val lifecycle = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password)
+    val lifecycle = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password, clock)
     fun repository(hook: () -> Unit = {}) = JdbcWalletRepository(
         database.jdbcUrl, database.user, database.password, activationCommitHook = hook, lifecycleStore = lifecycle,
         fullSelfCareEnabled = true,
@@ -187,7 +195,7 @@ private fun testFullRecoveryEnrollmentPersistsAndSeparatesKeys(database: Embedde
 
 private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
     val clock = PostgresClock()
-    val lifecycleStore = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password)
+    val lifecycleStore = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password, clock)
     val failedRepository = JdbcWalletRepository(
         database.jdbcUrl,
         database.user,
@@ -244,6 +252,10 @@ private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
     check(recovered == committed && keys.signingInputs.size == signingCalls)
     println("PROOF postgres-issuance transaction=rollback-all ka=persisted lifecycle=same-commit exact-retry=byte-identical")
 
+    val secondLegNonce = nonce(unit, clock, "second-cleanup-leg").copy(issuanceKind = IssuanceKind.PID_SD_JWT_VC)
+    check(repository.saveNonce(secondLegNonce))
+    issuingService.issue(issueCommand(token, committed.processId, secondLegNonce, p256Jwk()))
+
     val otherNonce = nonce(unit, clock, "other-cleanup-issuance")
     check(repository.saveNonce(otherNonce))
     val otherCommand = issueCommand(token, SecureValues().id128(), otherNonce, p256Jwk())
@@ -269,8 +281,19 @@ private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
             kaDigest,
         )
     }
-    fun cleanupRefused(candidate: CleanupCommand) {
-        val failure = runCatching { issuingService.cleanup(candidate) }.exceptionOrNull()
+    fun cleanupProof(candidate: CleanupCommand, capability: String = PID_CLEANUP_CAPABILITY): WalletWorkloadProof {
+        val time = clock.instant().epochSecond.toString()
+        val audience = WalletLifecycleService.EXPECTED_RECIPIENT_AUDIENCE
+        val sig = Signature.getInstance("SHA256withECDSA").run {
+            initSign(postgresPidWorkload.private)
+            update(workloadSigningBytes(PID_CLEANUP_CREDENTIAL, PID_CLEANUP_WORKLOAD, audience, capability, time,
+                candidate.canonicalBody()))
+            sign()
+        }
+        return WalletWorkloadProof(PID_CLEANUP_CREDENTIAL, PID_CLEANUP_WORKLOAD, audience, time, sig)
+    }
+    fun cleanupRefused(candidate: CleanupCommand, proof: WalletWorkloadProof? = cleanupProof(candidate)) {
+        val failure = runCatching { issuingService.cleanup(candidate, proof) }.exceptionOrNull()
         check(failure is WalletProviderException && failure.code == "WUA_BINDING_FAILED") {
             "cleanup was not refused with WUA_BINDING_FAILED: $failure"
         }
@@ -280,13 +303,15 @@ private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
     cleanupRefused(cleanupCommand(issuanceId = otherCommitted.processId))
     cleanupRefused(cleanupCommand(wiaDigest = otherCommitted.wia.digest))
     cleanupRefused(cleanupCommand(kaDigest = otherCommitted.ka.digest))
+    cleanupRefused(cleanupCommand(), null)
+    cleanupRefused(cleanupCommand(), cleanupProof(cleanupCommand(), "REGISTER_POA_ASSOCIATION"))
     check(count(database, "wp_cleanup") == 0L)
     check(count(database, "wp_issuance_leg", "invalidated") == 0L)
     check(count(database, "wp_lifecycle_outbox", "row_kind='WIA_KA_CLEANUP'") == 0L)
 
     val cleanup = cleanupCommand()
-    val firstCleanup = issuingService.cleanup(cleanup)
-    val replayCleanup = issuingService.cleanup(cleanup)
+    val firstCleanup = issuingService.cleanup(cleanup, cleanupProof(cleanup))
+    val replayCleanup = issuingService.cleanup(cleanup, cleanupProof(cleanup))
     check(firstCleanup.newlyCommitted && !replayCleanup.newlyCommitted)
     check(firstCleanup.compactReceipt == replayCleanup.compactReceipt)
     val header = jwtPartForPostgres(firstCleanup.compactReceipt, 0)
@@ -301,10 +326,70 @@ private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
     check(payload.string("ka_sha256") == cleanup.kaDigest)
     check(payload.string("run_id") == cleanup.runId)
     check(payload.string("wia_sha256") == cleanup.wiaDigest)
-    check(count(database, "wp_issuance_leg", "invalidated") == 1L)
-    check(count(database, "wp_lifecycle_outbox", "row_kind='WIA_KA_CLEANUP'") == 2L)
+    check(count(database, "wp_issuance_leg", "invalidated") == 2L)
+    check(count(database, "wp_lifecycle_outbox", "row_kind='WIA_KA_CLEANUP'") == 3L)
     check(issuingService.issue(otherCommand) == otherCommitted)
     println("PROOF cleanup-protocol receipt=compact-low-s-es256 invalidations=wia-and-every-ka replay=byte-identical issuance-bound=true every-command-field=negative-probed")
+}
+
+private fun testLifecycleSnapshotBudgetAndLegacyRecovery(database: EmbeddedPostgres) {
+    val fixture = seedFixture(database)
+    val store = fixture.lifecycleStore
+    val clock = fixture.clock
+    val unit = fixture.unit
+    val service = WalletLifecycleService(clock, store, LifecycleReceiptAuthenticator(ByteArray(32)))
+    val initial = store.load()
+    val now = clock.instant()
+    val stale = now.minusSeconds(3600)
+    val expired = LifecycleChallenge("expired", "expired-challenge", unit.accountHandle, unit.unitHandle, "source", stale)
+    val legacy = initial.copy(
+        challenges = mapOf(expired.challengeId to expired),
+        accountFailures = (0 until 40_000).associate { "legacy-unknown-$it" to listOf(now) } +
+            (unit.accountHandle to listOf(stale)),
+        accountLockedUntil = mapOf(unit.accountHandle to stale, "legacy-unknown-0" to now.plusSeconds(30)),
+        sourceAttempts = mapOf("stale-source" to listOf(stale)),
+    )
+    val legacyBytes = ByteArrayOutputStream().use { bytes ->
+        ObjectOutputStream(bytes).use { it.writeObject(legacy) }
+        bytes.toByteArray()
+    }
+    DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
+        connection.prepareStatement("UPDATE wp_lifecycle_state SET payload=? WHERE singleton_id=1").use {
+            it.setBytes(1, legacyBytes)
+            check(it.executeUpdate() == 1)
+        }
+    }
+    val recovered = store.load()
+    check(recovered.units == initial.units && recovered.revision == initial.revision)
+    check(recovered.accountFailures.isEmpty() && recovered.accountLockedUntil.isEmpty() &&
+        recovered.sourceAttempts.isEmpty() && recovered.challenges.isEmpty())
+    service.issueChallenge(unit.accountHandle, unit.unitHandle, "known-source")
+
+    repeat(2_100) { attempt ->
+        val failure = runCatching {
+            service.confirmSelfCareAssertion(HolderAssertion(
+                "request", "unknown-unit", "unknown-account-$attempt", "credential", "challenge", "same-source",
+                byteArrayOf(), byteArrayOf(), byteArrayOf(),
+            ))
+        }.exceptionOrNull() as? LifecycleRejected ?: error("unknown identity was accepted")
+        val expected = if (attempt < WalletLifecycleService.SOURCE_ATTEMPT_LIMIT) LifecycleRejection.WRONG_ACCOUNT
+            else LifecycleRejection.RATE_LIMITED
+        check(failure.reason == expected)
+    }
+    val reopened = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password, clock)
+    val bounded = reopened.load()
+    check(bounded.revision == initial.revision + 1 + WalletLifecycleService.SOURCE_ATTEMPT_LIMIT)
+    check(bounded.sourceAttempts.size == 2 && bounded.accountFailures.isEmpty() && bounded.accountLockedUntil.isEmpty())
+    check(bounded.units == initial.units && bounded.challenges.size == 1)
+
+    val oversized = bounded.copy(downstreamReceipts = (0 until 60_000).associate { "receipt-$it" to "binding-$it" })
+    check((runCatching { reopened.save(oversized) }.exceptionOrNull() as? LifecycleRejected)?.reason == LifecycleRejection.RATE_LIMITED)
+    check(reopened.load() == bounded)
+    clock.advance(Duration.ofMinutes(31))
+    check(reopened.load().let { it.sourceAttempts.isEmpty() && it.challenges.isEmpty() && it.units == initial.units })
+    val restarted = WalletLifecycleService(clock, reopened, LifecycleReceiptAuthenticator(ByteArray(32)))
+    restarted.issueChallenge(unit.accountHandle, unit.unitHandle, "known-source")
+    println("PROOF lifecycle storage unknown-attempts=2100 source-buckets=bounded legacy-snapshot=recovered over-budget-write=refused")
 }
 
 private fun testCrossProcessFormatClaim(database: EmbeddedPostgres, scratch: Path) {
@@ -353,7 +438,7 @@ private fun issuanceProcessProbe(args: List<String>) {
     val y = args[7]
     val role = args[8]
     val clock = PostgresClock()
-    val lifecycleStore = JdbcLifecycleStore(jdbc, user, password)
+    val lifecycleStore = JdbcLifecycleStore(jdbc, user, password, clock)
     val repository = JdbcWalletRepository(jdbc, user, password, lifecycleStore = lifecycleStore)
     val keys = TestKeyOperations()
     val service = service(repository, lifecycleStore, keys, clock, role.toInt() * 10)
@@ -370,7 +455,7 @@ private fun issuanceProcessProbe(args: List<String>) {
 
 private fun seedFixture(database: EmbeddedPostgres): PostgresFixture {
     val clock = PostgresClock()
-    val lifecycleStore = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password)
+    val lifecycleStore = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password, clock)
     val repository = JdbcWalletRepository(database.jdbcUrl, database.user, database.password, lifecycleStore = lifecycleStore)
     val bootstrap = bootstrap(clock)
     check(repository.insertBootstrap(bootstrap))
@@ -387,16 +472,13 @@ private fun service(
     clock: Clock,
     statusOffset: Int = 0,
 ): WalletProviderService {
-    val adapter = KeyPairGenerator.getInstance("EC").run {
-        initialize(ECGenParameterSpec("secp256r1")); generateKeyPair()
-    }
     var status = 100 + statusOffset
     return WalletProviderService(
         repository,
         WebAuthnVerifier(clock),
-        DeviceEvidenceVerifier(adapter.public),
+        DeviceEvidenceVerifier(postgresDeviceAdapter.public),
         keys,
-        testWalletProviderConfig(clock),
+        testWalletProviderConfig(clock, postgresPidWorkload.public),
         clock,
         statusCandidate = { status++ },
         lifecycle = WalletLifecycleService(clock, lifecycleStore, LifecycleReceiptAuthenticator(ByteArray(32) { 7 })),
@@ -439,12 +521,19 @@ private fun issueCommand(token: String, processId: String, nonce: IssuerNonce, t
         "profile_id" to Json.quote("onboarding-synthetic-v1"),
         "target_issuer" to Json.quote(nonce.issuer),
     )
-    return IssueCommand(token, processId, nonce.issuanceKind, nonce.issuer, nonce.nonce, listOf(target), Encoding.sha256Hex(inner.toByteArray()))
+    val evidence = targetKeyEvidence(postgresDeviceAdapter, "AAAAAAAAAAAAAAAAAAAAAA", nonce.unitHandle, processId, nonce.nonce,
+        listOf(target), nonce.issuedAt)
+    return IssueCommand(
+        token, processId, nonce.issuanceKind, nonce.issuer, nonce.nonce, listOf(target), Encoding.sha256Hex(inner.toByteArray()), evidence,
+    )
 }
 
-private fun p256Jwk(): P256PublicJwk = KeyPairGenerator.getInstance("EC").run {
-    initialize(ECGenParameterSpec("secp256r1")); generateKeyPair().public.toPostgresJwk()
+private fun postgresKeyPair() = KeyPairGenerator.getInstance("EC").run {
+    initialize(ECGenParameterSpec("secp256r1"))
+    generateKeyPair()
 }
+
+private fun p256Jwk(): P256PublicJwk = postgresKeyPair().public.toPostgresJwk()
 
 private fun java.security.PublicKey.toPostgresJwk(): P256PublicJwk {
     val key = this as ECPublicKey

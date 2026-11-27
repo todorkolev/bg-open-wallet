@@ -247,6 +247,7 @@ class AuthenticatedReplacementReceipt(
     approvedAttestations: Set<AccountApprovedAttestation>,
     val observedAt: Instant,
     mac: ByteArray,
+    val replacementBinding: String? = null,
 ) {
     val kas: List<StatusIndexRef> = kas.toList()
     val approvedKeys: Set<AccountApprovedPublicKey> = approvedKeys.toSet()
@@ -259,6 +260,7 @@ class AuthenticatedReplacementReceipt(
         approvedKeys.sortedBy(AccountApprovedPublicKey::handle).joinToString(",") { "${it.handle}=${it.publicJwk}" },
         approvedAttestations.sortedBy(AccountApprovedAttestation::reference).joinToString(",") { "${it.reference}=${it.keyHandle}" },
         observedAt.toString(),
+        replacementBinding.orEmpty(),
     ).joinToString("\n").toByteArray(StandardCharsets.UTF_8)
 }
 
@@ -276,6 +278,17 @@ class ReplacementBootstrap(
 ) {
     val keys: Set<AccountApprovedPublicKey> = keys.toSet()
     val attestations: Set<AccountApprovedAttestation> = attestations.toSet()
+
+    internal fun recoveryBinding(): String = Encoding.sha256Hex(Json.objectOf(
+        "account_handle" to Json.quote(accountHandle),
+        "bootstrap_receipt_id" to Json.quote(bootstrapReceiptId),
+        "predecessor_unit_handle" to Json.quote(predecessorUnitHandle),
+        "recovery_credential_id" to Json.quote(recoveryCredential.credentialId),
+        "recovery_public_key" to recoveryCredential.publicKey.canonicalJson(),
+        "replacement_id" to Json.quote(replacementId),
+        "successor_device_handle" to Json.quote(successorDeviceHandle),
+        "successor_unit_handle" to Json.quote(successorUnitHandle),
+    ).toByteArray(StandardCharsets.UTF_8))
 }
 
 data class ReplacementResult(
@@ -353,7 +366,13 @@ internal data class ReplacementEvidence(
     val approvedKeys: Set<AccountApprovedPublicKey>,
     val approvedAttestations: Set<AccountApprovedAttestation>,
     val observedAt: Instant,
-) : Serializable
+    val replacementBinding: String? = null,
+    val spentBy: String? = null,
+) : Serializable {
+    private companion object {
+        const val serialVersionUID = -2360662917750114810L
+    }
+}
 
 internal data class LifecycleSnapshot(
     val revision: Long = 0,
@@ -373,6 +392,37 @@ internal data class LifecycleSnapshot(
     val accountFailures: Map<String, List<Instant>> = emptyMap(),
     val accountLockedUntil: Map<String, Instant> = emptyMap(),
 ) : Serializable
+
+private val sourceBucketPattern = Regex("^(challenge|unknown):[0-9a-f]{2}$")
+
+private fun lifecycleSourceBucket(lane: String, source: String): String =
+    "$lane:${Encoding.sha256Hex(source.toByteArray(StandardCharsets.UTF_8)).take(2)}"
+
+internal fun LifecycleSnapshot.pruneTransientState(now: Instant): LifecycleSnapshot {
+    val known = units.values.mapTo(hashSetOf(), LifecycleUnit::accountHandle)
+    val sources = linkedMapOf<String, List<Instant>>()
+    val sourceCutoff = now.minus(WalletLifecycleService.SOURCE_WINDOW)
+    sourceAttempts.forEach { (source, times) ->
+        val bucket = if (sourceBucketPattern.matches(source)) source else lifecycleSourceBucket("challenge", source)
+        val recent = times.filter { it.isAfter(sourceCutoff) }
+        if (recent.isNotEmpty()) {
+            sources[bucket] = (sources[bucket].orEmpty() + recent).sorted().takeLast(WalletLifecycleService.SOURCE_ATTEMPT_LIMIT)
+        }
+    }
+    val failureCutoff = now.minus(WalletLifecycleService.ACCOUNT_FAILURE_WINDOW)
+    val failures = accountFailures.entries.asSequence().filter { it.key in known }.mapNotNull { (account, times) ->
+        val recent = times.filter { it.isAfter(failureCutoff) }.takeLast(WalletLifecycleService.ACCOUNT_FAILURE_LIMIT)
+        if (recent.isEmpty()) null else account to recent
+    }.toMap()
+    return copy(
+        sourceAttempts = sources,
+        accountFailures = failures,
+        accountLockedUntil = accountLockedUntil.filter { (account, until) -> account in known && now.isBefore(until) },
+        challenges = challenges.values.asSequence().filter { now.isBefore(it.expiresAt) }
+            .sortedByDescending { it.expiresAt }.take(256 * WalletLifecycleService.SOURCE_ATTEMPT_LIMIT)
+            .associateBy(LifecycleChallenge::challengeId),
+    )
+}
 
 internal fun LifecycleSnapshot.registerActivated(unit: UnitRecord): LifecycleSnapshot = registerLifecycleUnit(
     LifecycleUnit(
@@ -412,16 +462,23 @@ internal fun LifecycleSnapshot.registerIssued(unitHandle: String, wia: IssuedWia
 }
 
 internal interface LifecycleStore {
-    fun load(): LifecycleSnapshot
-    fun save(snapshot: LifecycleSnapshot)
+    fun load(pruneAt: Instant? = null): LifecycleSnapshot
+    fun save(snapshot: LifecycleSnapshot, pruneAt: Instant? = null)
 }
 
-internal class InMemoryLifecycleStore : LifecycleStore {
+internal class InMemoryLifecycleStore(private val clock: Clock? = null) : LifecycleStore {
     private var snapshot = LifecycleSnapshot()
-    override fun load(): LifecycleSnapshot = synchronized(this) { snapshot }
-    override fun save(snapshot: LifecycleSnapshot) = synchronized(this) {
+
+    override fun load(pruneAt: Instant?): LifecycleSnapshot = synchronized(this) {
+        val now = pruneAt ?: clock?.instant()
+        if (now == null) snapshot else snapshot.pruneTransientState(now)
+    }
+
+    override fun save(snapshot: LifecycleSnapshot, pruneAt: Instant?) = synchronized(this) {
         if (this.snapshot.revision != snapshot.revision) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
-        this.snapshot = snapshot.copy(revision = snapshot.revision + 1)
+        val now = pruneAt ?: clock?.instant()
+        val pruned = if (now == null) snapshot else snapshot.pruneTransientState(now)
+        this.snapshot = pruned.copy(revision = snapshot.revision + 1)
     }
 }
 
@@ -455,7 +512,7 @@ class WalletLifecycleService internal constructor(
         outboxStager: TerminalOutboxStager = TerminalOutboxStager { it.toList() },
         workloadAuthorizations: Set<LifecycleWorkloadAuthorization> = emptySet(),
     ) : this(
-        clock, InMemoryLifecycleStore(), LifecycleReceiptAuthenticator(receiptSecret), SecureValues(),
+        clock, InMemoryLifecycleStore(clock), LifecycleReceiptAuthenticator(receiptSecret), SecureValues(),
         rateLimitedSources, crashInjector, outboxStager, workloadAuthorizations,
     )
 
@@ -465,34 +522,21 @@ class WalletLifecycleService internal constructor(
         require(it.size == workloadAuthorizations.size) { "duplicate lifecycle workload credential" }
     }
 
+    private fun loadSnapshot(): LifecycleSnapshot = store.load(clock.instant())
+
+    private fun saveSnapshot(snapshot: LifecycleSnapshot) = store.save(snapshot, clock.instant())
+
     internal fun authorizeInternalCommand(
-        credentialId: String,
-        workloadId: String,
-        audience: String,
+        proof: WalletWorkloadProof,
         capability: LifecycleWorkloadCapability,
         resource: LifecycleAuthorizationResource,
-        timestamp: String,
         body: ByteArray,
-        signature: ByteArray,
     ) {
-        val bodyBytes = body.copyOf()
-        val signatureBytes = signature.copyOf()
-        val observedAt = timestamp.toLongOrNull()?.let(Instant::ofEpochSecond)
+        val authorization = workloadAuthorizations[proof.credentialId]
             ?: throw LifecycleRejected(LifecycleRejection.UNAUTHENTICATED)
-        val authorization = workloadAuthorizations[credentialId]
-            ?: throw LifecycleRejected(LifecycleRejection.UNAUTHENTICATED)
-        val signed = listOf(
-            WORKLOAD_PROOF_DOMAIN, credentialId, workloadId, audience, capability.name, timestamp,
-        ).joinToString(separator = "\n", postfix = "\n").toByteArray(StandardCharsets.UTF_8) + bodyBytes
-        val proofValid = runCatching {
-            val verifier = Signature.getInstance("SHA256withECDSA")
-            verifier.initVerify(authorization.publicKey.toPublicKey())
-            verifier.update(signed)
-            verifier.verify(signatureBytes)
-        }.getOrDefault(false)
-        if (Duration.between(observedAt, clock.instant()).abs() > Duration.ofSeconds(30) ||
-            audience != EXPECTED_RECIPIENT_AUDIENCE || authorization.audience != EXPECTED_RECIPIENT_AUDIENCE ||
-            authorization.workloadId != workloadId || authorization.audience != audience || !proofValid
+        if (proof.audience != EXPECTED_RECIPIENT_AUDIENCE || authorization.audience != proof.audience ||
+            authorization.workloadId != proof.workloadId ||
+            !proof.verifies(authorization.publicKey.toPublicKey(), capability.name, body, clock.instant())
         ) throw LifecycleRejected(LifecycleRejection.UNAUTHENTICATED)
         val target = when (resource) {
             is LifecycleAuthorizationResource.Unit -> authorizationTargetForUnit(resource.unitHandle)
@@ -505,45 +549,46 @@ class WalletLifecycleService internal constructor(
 
     @Synchronized
     internal fun registerUnit(unit: LifecycleUnit) {
-        val snapshot = store.load()
+        val snapshot = loadSnapshot()
         val updated = snapshot.registerLifecycleUnit(unit)
-        if (updated !== snapshot) store.save(updated)
+        if (updated !== snapshot) saveSnapshot(updated)
     }
 
     internal fun registerActivatedUnit(unit: UnitRecord) {
-        val snapshot = store.load()
+        val snapshot = loadSnapshot()
         val updated = snapshot.registerActivated(unit)
-        if (updated !== snapshot) store.save(updated)
+        if (updated !== snapshot) saveSnapshot(updated)
     }
 
     @Synchronized
     fun issueChallenge(accountHandle: String, unitHandle: String, sourceHandle: String): LifecycleChallengeResult {
-        var snapshot = store.load()
+        var snapshot = loadSnapshot()
         val now = clock.instant()
-        val recentAttempts = snapshot.sourceAttempts[sourceHandle].orEmpty().filter { it.isAfter(now.minus(SOURCE_WINDOW)) }
+        val bucket = lifecycleSourceBucket("challenge", sourceHandle)
+        val recentAttempts = snapshot.sourceAttempts[bucket].orEmpty()
         if (sourceHandle in rateLimitedSources || recentAttempts.size >= SOURCE_ATTEMPT_LIMIT) {
             throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
         }
         val id = secureValues.id128()
         val challenge = secureValues.challenge256()
         val expires = now.plus(CHALLENGE_LIFETIME)
-        snapshot = snapshot.copy(sourceAttempts = snapshot.sourceAttempts + (sourceHandle to (recentAttempts + now)))
+        snapshot = snapshot.copy(sourceAttempts = snapshot.sourceAttempts + (bucket to (recentAttempts + now)))
         val unit = snapshot.units[unitHandle]
         if (unit != null && unit.accountHandle == accountHandle) {
             val row = LifecycleChallenge(id, challenge, accountHandle, unitHandle, sourceHandle, expires)
             snapshot = snapshot.copy(challenges = snapshot.challenges + (id to row))
         }
-        store.save(snapshot)
+        saveSnapshot(snapshot)
         return LifecycleChallengeResult(id, challenge, expires)
     }
 
     @Synchronized
     internal fun selfCareUnit(accountHandle: String): String? =
-        store.load().units.values.firstOrNull { it.accountHandle == accountHandle && it.recoveryCredential != null }?.unitHandle
+        loadSnapshot().units.values.firstOrNull { it.accountHandle == accountHandle && it.recoveryCredential != null }?.unitHandle
 
     @Synchronized
     internal fun selfCareUnits(accountHandle: String): Map<String, String> {
-        val snapshot = store.load()
+        val snapshot = loadSnapshot()
         return snapshot.units.values.filter { it.accountHandle == accountHandle }.associate { unit ->
             unit.unitHandle to snapshot.selfCareState(unit)
         }
@@ -556,11 +601,11 @@ class WalletLifecycleService internal constructor(
         ) "HELD" else unit.state.name
 
     @Synchronized
-    internal fun selfCareRecovery(accountHandle: String): WebAuthnCredential? = store.load().recoveryCredential(accountHandle)
+    internal fun selfCareRecovery(accountHandle: String): WebAuthnCredential? = loadSnapshot().recoveryCredential(accountHandle)
 
     @Synchronized
     internal fun verifierUnitStates(references: Set<String>): Map<String, String> {
-        val snapshot = store.load()
+        val snapshot = loadSnapshot()
         return references.associateWith { reference ->
             when (snapshot.units[reference]?.let { snapshot.selfCareState(it) }) {
                 "OPERATIONAL", "VALID" -> "ACTIVE"
@@ -573,33 +618,33 @@ class WalletLifecycleService internal constructor(
 
     @Synchronized
     internal fun confirmSelfCareAssertion(assertion: HolderAssertion) {
-        store.save(authenticated(store.load(), assertion, accountScoped = true))
+        saveSnapshot(authenticated(loadSnapshot(), assertion, accountScoped = true))
     }
 
     @Synchronized
     internal fun registerStatusSource(unitHandle: String, reference: StatusIndexRef) {
-        var snapshot = store.load()
+        var snapshot = loadSnapshot()
         require(reference.kind != StatusIndexKind.PROOF_OF_AGE_STATUS)
         requireAcceptsNewObligations(snapshot, unitHandle)
         snapshot = snapshot.copy(statusSources = snapshot.statusSources + (
             unitHandle to (snapshot.statusSources[unitHandle].orEmpty() + reference)
         ))
-        store.save(snapshot)
+        saveSnapshot(snapshot)
     }
 
     @Synchronized
     internal fun registerIssuedStatus(unitHandle: String, wia: IssuedWia, ka: IssuedKa) {
-        store.save(store.load().registerIssued(unitHandle, wia, ka))
+        saveSnapshot(loadSnapshot().registerIssued(unitHandle, wia, ka))
     }
 
     @Synchronized
     internal fun requireIssuanceAllowed(unitHandle: String) {
-        requireAcceptsNewObligations(store.load(), unitHandle)
+        requireAcceptsNewObligations(loadSnapshot(), unitHandle)
     }
 
     @Synchronized
     fun registerPoaAssociation(unitHandle: String, association: PoaStatusAssociation) {
-        var snapshot = store.load()
+        var snapshot = loadSnapshot()
         requireUnit(snapshot, unitHandle)
         val sources = snapshot.statusSources[unitHandle].orEmpty()
         if (association.wia !in sources || association.ka !in sources) {
@@ -615,12 +660,12 @@ class WalletLifecycleService internal constructor(
         }
         requireAcceptsNewObligations(snapshot, unitHandle)
         snapshot = snapshot.copy(poaAssociations = snapshot.poaAssociations + (unitHandle to (existing + association)))
-        store.save(snapshot)
+        saveSnapshot(snapshot)
     }
 
     @Synchronized
     fun registerOpaqueCertificateHandle(unitHandle: String, opaqueCertificateHandle: String) {
-        var snapshot = store.load()
+        var snapshot = loadSnapshot()
         require(opaqueCertificateHandle.isNotBlank())
         requireUnit(snapshot, unitHandle)
         if (opaqueCertificateHandle in snapshot.certificateHandles[unitHandle].orEmpty()) return
@@ -628,12 +673,12 @@ class WalletLifecycleService internal constructor(
         snapshot = snapshot.copy(certificateHandles = snapshot.certificateHandles + (
             unitHandle to (snapshot.certificateHandles[unitHandle].orEmpty() + opaqueCertificateHandle)
         ))
-        store.save(snapshot)
+        saveSnapshot(snapshot)
     }
 
     @Synchronized
     fun applyUserRequestedHold(command: UserHoldCommand, accountScoped: Boolean = false): UserRequestedHold {
-        var snapshot = authenticated(store.load(), command.assertion, accountScoped)
+        var snapshot = authenticated(loadSnapshot(), command.assertion, accountScoped)
         if (accountScoped && snapshot.units[command.assertion.unitHandle]?.state == UnitState.REVOKED) {
             throw LifecycleRejected(LifecycleRejection.UNIT_TERMINAL)
         }
@@ -641,20 +686,20 @@ class WalletLifecycleService internal constructor(
             if (existing.authenticatedRequestId != command.assertion.requestId) {
                 throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
             }
-            store.save(snapshot)
+            saveSnapshot(snapshot)
             return existing
         }
         val hold = UserRequestedHold(
             command.holdId, command.assertion.unitHandle, command.assertion.requestId,
             command.assertion.challengeId, clock.instant(),
         )
-        store.save(snapshot.copy(userHolds = snapshot.userHolds + (hold.holdId to hold)))
+        saveSnapshot(snapshot.copy(userHolds = snapshot.userHolds + (hold.holdId to hold)))
         return hold
     }
 
     @Synchronized
     fun applyEvidenceBasedRiskHold(command: RiskHoldCommand): EvidenceBasedRiskHold {
-        var snapshot = store.load()
+        var snapshot = loadSnapshot()
         require(command.evidenceReference.isNotBlank() && command.assessingAuthority.isNotBlank())
         snapshot.riskHolds[command.holdId]?.let { existing ->
             if (existing.unitHandle == command.unitHandle && existing.evidenceReference == command.evidenceReference &&
@@ -666,18 +711,18 @@ class WalletLifecycleService internal constructor(
         val hold = EvidenceBasedRiskHold(
             command.holdId, command.unitHandle, command.evidenceReference, command.assessingAuthority, clock.instant(),
         )
-        store.save(snapshot.copy(riskHolds = snapshot.riskHolds + (hold.holdId to hold)))
+        saveSnapshot(snapshot.copy(riskHolds = snapshot.riskHolds + (hold.holdId to hold)))
         return hold
     }
 
     @Synchronized
     fun terminalize(command: TerminalCommand, accountScoped: Boolean = false): TerminalResult {
-        var snapshot = authenticated(store.load(), command.assertion, accountScoped)
+        var snapshot = authenticated(loadSnapshot(), command.assertion, accountScoped)
         snapshot.terminal[command.commandId]?.let { existing ->
             if (existing.binding != command.binding || existing.unitHandle != command.assertion.unitHandle) {
                 throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
             }
-            store.save(snapshot)
+            saveSnapshot(snapshot)
             return terminalResult(existing)
         }
         snapshot.pendingTerminal[command.commandId]?.let { pending ->
@@ -704,7 +749,7 @@ class WalletLifecycleService internal constructor(
                 stagedRows, associatedPoa(snapshot, unit.unitHandle, expectedSources, now).sortedWith(statusComparator),
                 emptyList(), unit.state,
             )
-            store.save(snapshot.copy(pendingTerminal = snapshot.pendingTerminal + (
+            saveSnapshot(snapshot.copy(pendingTerminal = snapshot.pendingTerminal + (
                 command.commandId to PendingTerminalOperation(command.binding, unit.unitHandle, pending)
             )))
             return pending.detached()
@@ -728,13 +773,13 @@ class WalletLifecycleService internal constructor(
             pendingTerminal = snapshot.pendingTerminal - command.commandId,
         )
         crashInjector.cut(TerminalCrashPoint.BEFORE_COMMIT)
-        store.save(committed)
+        saveSnapshot(committed)
         return terminalResult(operation)
     }
 
     @Synchronized
     fun recordDownstreamReceipt(receipt: AuthenticatedDownstreamReceipt): TerminalResult {
-        var snapshot = store.load()
+        var snapshot = loadSnapshot()
         if (!receiptAuthenticator.verify(receipt) || receipt.observedAt.isAfter(clock.instant().plusSeconds(30))) {
             throw LifecycleRejected(LifecycleRejection.DOWNSTREAM_RECEIPT_INVALID)
         }
@@ -767,14 +812,15 @@ class WalletLifecycleService internal constructor(
             terminal = snapshot.terminal + (receipt.commandId to updated),
             downstreamReceipts = snapshot.downstreamReceipts + (receipt.receiptId to receiptBinding),
         )
-        store.save(snapshot)
+        saveSnapshot(snapshot)
         return terminalResult(updated)
     }
 
     @Synchronized
     fun recordReplacementReceipt(receipt: AuthenticatedReplacementReceipt) {
-        var snapshot = store.load()
+        val snapshot = loadSnapshot()
         if (!receiptAuthenticator.verify(receipt) || receipt.issuer != PID_ISSUER ||
+            receipt.replacementBinding?.matches(Regex("^[0-9a-f]{64}$")) != true ||
             receipt.pidReissuanceReference.isBlank() || receipt.wia.kind != StatusIndexKind.WIA_CLIENT_STATUS ||
             receipt.kas.isEmpty() || receipt.kas.any { it.kind != StatusIndexKind.KA_KEY_STORAGE_STATUS } ||
             receipt.kas.distinctBy(StatusIndexRef::identity).size != receipt.kas.size ||
@@ -787,25 +833,18 @@ class WalletLifecycleService internal constructor(
         val evidence = ReplacementEvidence(
             receipt.receiptId, receipt.accountHandle, receipt.predecessorUnitHandle, receipt.successorUnitHandle,
             receipt.issuer, receipt.pidReissuanceReference, receipt.wia, receipt.kas,
-            receipt.approvedKeys, receipt.approvedAttestations, receipt.observedAt,
+            receipt.approvedKeys, receipt.approvedAttestations, receipt.observedAt, receipt.replacementBinding,
         )
         snapshot.replacementEvidence[receipt.receiptId]?.let {
-            if (it != evidence) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
+            if (it.copy(spentBy = null) != evidence) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
             return
         }
-        store.save(snapshot.copy(replacementEvidence = snapshot.replacementEvidence + (receipt.receiptId to evidence)))
+        saveSnapshot(snapshot.copy(replacementEvidence = snapshot.replacementEvidence + (receipt.receiptId to evidence)))
     }
 
     @Synchronized
     fun admitSuccessor(command: ReplacementBootstrap): ReplacementResult {
-        var snapshot = authenticated(store.load(), command.assertion)
-        snapshot.replacements[command.replacementId]?.let {
-            if (it.predecessorUnitHandle != command.predecessorUnitHandle || it.successorUnitHandle != command.successorUnitHandle) {
-                throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
-            }
-            store.save(snapshot)
-            return it
-        }
+        val snapshot = authenticated(loadSnapshot(), command.assertion)
         val predecessor = requireUnit(snapshot, command.predecessorUnitHandle)
         if (predecessor.accountHandle != command.accountHandle || command.assertion.unitHandle != predecessor.unitHandle) {
             throw LifecycleRejected(LifecycleRejection.WRONG_ACCOUNT)
@@ -824,8 +863,20 @@ class WalletLifecycleService internal constructor(
         if (evidence.accountHandle != command.accountHandle || evidence.predecessorUnitHandle != predecessor.unitHandle ||
             evidence.successorUnitHandle != command.successorUnitHandle ||
             evidence.approvedKeys != command.keys || evidence.approvedAttestations != command.attestations ||
-            evidence.observedAt.isBefore(clock.instant().minus(REPLACEMENT_RECEIPT_MAX_AGE))
+            evidence.replacementBinding != command.recoveryBinding() || command.recoveryCredential.signCount != 0L
         ) throw LifecycleRejected(LifecycleRejection.REPLACEMENT_NOT_ACCOUNT_APPROVED)
+        snapshot.replacements[command.replacementId]?.let {
+            if (evidence.spentBy != command.replacementId || it.predecessorUnitHandle != command.predecessorUnitHandle ||
+                it.successorUnitHandle != command.successorUnitHandle
+            ) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
+            saveSnapshot(snapshot)
+            return it
+        }
+        val now = clock.instant()
+        if (evidence.spentBy != null || command.successorUnitHandle in snapshot.units ||
+            evidence.observedAt.isBefore(now.minus(REPLACEMENT_RECEIPT_MAX_AGE)) ||
+            !now.isBefore(evidence.wia.expiresAt) || evidence.kas.any { !now.isBefore(it.expiresAt) }
+        ) throw LifecycleRejected(LifecycleRejection.REPLACEMENT_NOT_FRESH)
         command.recoveryCredential.publicKey.requireValid("WUA_RECOVERY_ENROLLMENT_REQUIRED")
         command.keys.forEach { key ->
             val parsed = Json.parse(key.publicJwk) as? JsonValue.Object
@@ -849,17 +900,18 @@ class WalletLifecycleService internal constructor(
             command.keys, command.attestations, command.recoveryCredential,
         )
         val result = ReplacementResult(command.replacementId, predecessor.unitHandle, successor.unitHandle, successor.state)
-        store.save(snapshot.copy(
+        saveSnapshot(snapshot.copy(
             units = snapshot.units + (successor.unitHandle to successor),
             statusSources = snapshot.statusSources + (successor.unitHandle to (setOf(evidence.wia) + evidence.kas)),
             replacements = snapshot.replacements + (command.replacementId to result),
+            replacementEvidence = snapshot.replacementEvidence + (evidence.receiptId to evidence.copy(spentBy = command.replacementId)),
         ))
         return result
     }
 
     @Synchronized
     fun deliverNotification(commandId: String, sink: SyntheticNotificationSink): NotificationResult {
-        var snapshot = store.load()
+        var snapshot = loadSnapshot()
         if (sink.endpoint != SYNTHETIC_MAILBOX_ENDPOINT || sink.boundary != SYNTHETIC_NOTIFICATION_BOUNDARY) {
             throw LifecycleRejected(LifecycleRejection.NOTIFICATION_DESTINATION_INVALID)
         }
@@ -890,19 +942,19 @@ class WalletLifecycleService internal constructor(
                 notificationNextAttemptAt = now.plusSeconds(NOTIFICATION_RETRY_SECONDS[attempt + 1]),
             )
         }
-        store.save(snapshot.copy(terminal = snapshot.terminal + (commandId to updated)))
+        saveSnapshot(snapshot.copy(terminal = snapshot.terminal + (commandId to updated)))
         return NotificationResult(commandId, updated.progress(), updated.notification)
     }
 
     @Synchronized
     fun notificationStatus(commandId: String): NotificationResult {
-        val operation = store.load().terminal[commandId]
+        val operation = loadSnapshot().terminal[commandId]
             ?: throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
         return NotificationResult(commandId, operation.progress(), operation.notification)
     }
 
     @Synchronized
-    internal fun queuedNotificationCommandIds(): List<String> = store.load().terminal.values.asSequence()
+    internal fun queuedNotificationCommandIds(): List<String> = loadSnapshot().terminal.values.asSequence()
         .filter { it.notificationDeletedAt == null && it.notification !in setOf(NotificationDelivery.DELIVERED, NotificationDelivery.EXPIRED) }
         .map(TerminalOperation::commandId)
         .sorted()
@@ -910,25 +962,25 @@ class WalletLifecycleService internal constructor(
 
     @Synchronized
     fun terminalStatus(commandId: String): TerminalResult {
-        val snapshot = store.load()
+        val snapshot = loadSnapshot()
         return snapshot.terminal[commandId]?.let(::terminalResult)
             ?: snapshot.pendingTerminal[commandId]?.result?.detached()
             ?: throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
     }
 
-    @Synchronized fun unit(unitHandle: String): LifecycleUnit? = store.load().units[unitHandle]?.copy()
-    @Synchronized fun userHold(holdId: String): UserRequestedHold? = store.load().userHolds[holdId]
-    @Synchronized fun riskHold(holdId: String): EvidenceBasedRiskHold? = store.load().riskHolds[holdId]
+    @Synchronized fun unit(unitHandle: String): LifecycleUnit? = loadSnapshot().units[unitHandle]?.copy()
+    @Synchronized fun userHold(holdId: String): UserRequestedHold? = loadSnapshot().userHolds[holdId]
+    @Synchronized fun riskHold(holdId: String): EvidenceBasedRiskHold? = loadSnapshot().riskHolds[holdId]
 
     @Synchronized
     internal fun authorizationTargetForUnit(unitHandle: String): LifecycleAuthorizationTarget {
-        val unit = requireUnit(store.load(), unitHandle)
+        val unit = requireUnit(loadSnapshot(), unitHandle)
         return LifecycleAuthorizationTarget(unit.accountHandle, unit.unitHandle)
     }
 
     @Synchronized
     internal fun authorizationTargetForCommand(commandId: String): LifecycleAuthorizationTarget {
-        val snapshot = store.load()
+        val snapshot = loadSnapshot()
         val operation = snapshot.terminal[commandId]
             ?: throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
         val unit = requireUnit(snapshot, operation.unitHandle)
@@ -942,6 +994,13 @@ class WalletLifecycleService internal constructor(
     ): LifecycleSnapshot {
         if (assertion.sourceHandle in rateLimitedSources) throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
         val now = clock.instant()
+        if (snapshot.units.values.none { it.accountHandle == assertion.accountHandle }) {
+            val bucket = lifecycleSourceBucket("unknown", assertion.sourceHandle)
+            val recent = snapshot.sourceAttempts[bucket].orEmpty()
+            if (recent.size >= SOURCE_ATTEMPT_LIMIT) throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
+            saveSnapshot(snapshot.copy(sourceAttempts = snapshot.sourceAttempts + (bucket to (recent + now))))
+            throw LifecycleRejected(LifecycleRejection.WRONG_ACCOUNT)
+        }
         if (snapshot.accountLockedUntil[assertion.accountHandle]?.isAfter(now) == true) {
             throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
         }
@@ -997,7 +1056,7 @@ class WalletLifecycleService internal constructor(
         val locked = if (failures.size >= ACCOUNT_FAILURE_LIMIT) {
             snapshot.accountLockedUntil + (accountHandle to now.plus(ACCOUNT_LOCKOUT))
         } else snapshot.accountLockedUntil
-        store.save(snapshot.copy(
+        saveSnapshot(snapshot.copy(
             accountFailures = snapshot.accountFailures + (accountHandle to failures),
             accountLockedUntil = locked,
         ))

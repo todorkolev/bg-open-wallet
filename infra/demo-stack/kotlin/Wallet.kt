@@ -19,8 +19,8 @@ import java.security.SecureRandom
 internal fun wallet() {
     val url = "jdbc:postgresql://postgres:5432/wallet"
     val password = env("BGOW_WP_DATABASE_PASSWORD")
-    val lifecycleStore = JdbcLifecycleStore(url, "wallet", password)
-    val repository = JdbcWalletRepository(url, "wallet", password, lifecycleStore = lifecycleStore, fullSelfCareEnabled = true)
+    val lifecycleStore = JdbcLifecycleStore(url, "wallet_runtime", password, clock)
+    val repository = JdbcWalletRepository(url, "wallet_runtime", password, lifecycleStore = lifecycleStore, fullSelfCareEnabled = true)
     fun secret() = ByteArray(32).also(SecureRandom()::nextBytes)
     val lifecycle = WalletLifecycleService(clock, lifecycleStore, LifecycleReceiptAuthenticator(secret()))
     val anchor = p256()

@@ -72,6 +72,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       KC_DB_PASSWORD: ${KC_DB_PASSWORD:-}
       BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
+      BGOW_PID_DATABASE_PASSWORD: ${BGOW_PID_DATABASE_PASSWORD:-}
+      BGOW_DEMO_MIGRATION_PASSWORD: ${BGOW_DEMO_MIGRATION_PASSWORD:-}
     volumes:
       - postgres-data:/var/lib/postgresql
       - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-demo-databases.sh:ro
@@ -83,7 +85,7 @@ services:
     <<: *jvm
     command: [migrate]
     environment:
-      BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
+      BGOW_DEMO_MIGRATION_PASSWORD: ${BGOW_DEMO_MIGRATION_PASSWORD:-}
     volumes:
       - ../../services/wallet-provider/src/main/resources/db/migration:/migrations/wallet:ro
       - ../../services/pid-provider/abca-extension/src/main/resources/db/abca:/migrations/abca:ro
@@ -205,7 +207,7 @@ services:
         required: false
     environment:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
-      BGOW_PID_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
+      BGOW_PID_DATABASE_PASSWORD: ${BGOW_PID_DATABASE_PASSWORD:-}
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: *jvm-health

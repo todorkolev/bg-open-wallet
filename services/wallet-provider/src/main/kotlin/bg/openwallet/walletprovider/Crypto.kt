@@ -248,16 +248,7 @@ class WebAuthnVerifier(
 class DeviceEvidenceVerifier(private val trustedAdapterKey: PublicKey) {
     fun verify(payload: ByteArray, signature: ByteArray): VerifiedDeviceEvidence {
         val payloadBytes = payload.copyOf()
-        val signatureBytes = signature.copyOf()
-        val signatureValid = try {
-            val verifier = Signature.getInstance("SHA256withECDSA")
-            verifier.initVerify(trustedAdapterKey)
-            verifier.update(payloadBytes)
-            verifier.verify(signatureBytes)
-        } catch (_: Exception) {
-            false
-        }
-        if (!signatureValid) throw WalletProviderException("WUA_DEVICE_EVIDENCE_SIGNATURE_INVALID")
+        requireAdapterSignature(payloadBytes, signature.copyOf())
         val root = Json.parse(payloadBytes.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
             ?: throw WalletProviderException("WUA_DEVICE_EVIDENCE_INVALID")
         if (root.fields.keys != setOf("assurance_claim", "challenge", "keys", "lane", "unit_handle", "user_control")) {
@@ -300,6 +291,47 @@ class DeviceEvidenceVerifier(private val trustedAdapterKey: PublicKey) {
         )
     }
 
+    internal fun verifyTargetKeys(
+        evidence: TargetKeyDeviceEvidence?,
+        runId: String,
+        unitHandle: String,
+        processId: String,
+        nonce: String,
+        keys: List<P256PublicJwk>,
+    ): Instant {
+        val error = "WUA_TARGET_KEY_EVIDENCE_INVALID"
+        if (evidence == null) throw WalletProviderException(error)
+        val payload = evidence.payload
+        requireAdapterSignature(payload, evidence.signature)
+        val claims = Json.parse(payload.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
+            ?: throw WalletProviderException(error)
+        val expected = mapOf(
+            "purpose" to "bgow-ka-target-key-evidence-v1",
+            "run_id" to runId,
+            "unit_handle" to unitHandle,
+            "issuance_process_id" to processId,
+            "c_nonce" to nonce,
+            "ordered_target_spki_sha256" to orderedTargetSpkiDigest(keys),
+            "key_storage" to KA_HIGH_ASSURANCE,
+            "user_authentication" to KA_HIGH_ASSURANCE,
+        )
+        if (claims.fields.keys != expected.keys + "issued_at" ||
+            expected.any { (name, value) -> claims.fields[name] != JsonValue.StringValue(value) }
+        ) throw WalletProviderException(error)
+        return runCatching { Instant.parse(claims.string("issued_at")) }.getOrNull()
+            ?: throw WalletProviderException(error)
+    }
+
+    private fun requireAdapterSignature(payload: ByteArray, signature: ByteArray) {
+        val valid = runCatching {
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(trustedAdapterKey)
+            verifier.update(payload)
+            verifier.verify(signature)
+        }.getOrDefault(false)
+        if (!valid) throw WalletProviderException("WUA_DEVICE_EVIDENCE_SIGNATURE_INVALID")
+    }
+
     private fun validateP256(jwk: P256PublicJwk) {
         try {
             jwk.toPublicKey()
@@ -307,6 +339,15 @@ class DeviceEvidenceVerifier(private val trustedAdapterKey: PublicKey) {
             throw WalletProviderException("WUA_DEVICE_KEY_SET_INVALID")
         }
     }
+}
+
+internal const val KA_HIGH_ASSURANCE = "iso_18045_high"
+
+// SHA-256 over consecutively encoded DER SubjectPublicKeyInfo values in request order.
+internal fun orderedTargetSpkiDigest(keys: List<P256PublicJwk>): String {
+    val encoded = java.io.ByteArrayOutputStream()
+    keys.forEach { encoded.writeBytes(it.toPublicKey().encoded) }
+    return Encoding.sha256Hex(encoded.toByteArray())
 }
 
 fun P256PublicJwk.toPublicKey(): PublicKey {

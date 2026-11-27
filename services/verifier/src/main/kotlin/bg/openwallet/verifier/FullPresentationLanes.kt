@@ -64,6 +64,7 @@ class FullPresentationLanes(
         val responseOrigin: String?,
         val process: (Map<String, Any?>) -> VerifiedPresentation,
         val abort: () -> Unit = {},
+        val onCommit: (VerifiedPresentation) -> Unit = {},
     )
 
     internal fun start(runId: String, intent: PresentationIntent, pid: OnlinePresentationValidation): Lane = when (intent.routeId) {
@@ -152,12 +153,12 @@ class FullPresentationLanes(
             throw failure
         }
         return Lane(artifact.copy(jar = handoff.walletRequest()), listOf(registered), null, { response ->
-            val result = processPayment(response, connector, handoff.binding)
-            states.authenticate(artifact.requestId,
-                if (result.observation == ValidationObservation.SUCCESS) ScaAuthentication.AUTHENTICATED else ScaAuthentication.REFUSED)
-            result
+            processPayment(response, connector, handoff.binding)
         }, abort = {
             runCatching { states.authenticate(artifact.requestId, ScaAuthentication.REFUSED) }
+        }, onCommit = { result ->
+            states.authenticate(artifact.requestId,
+                if (result.observation == ValidationObservation.SUCCESS) ScaAuthentication.AUTHENTICATED else ScaAuthentication.REFUSED)
         })
     }
 

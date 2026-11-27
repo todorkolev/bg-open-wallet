@@ -9,7 +9,7 @@ class EphemeralVerifierStore(
     private val clock: Clock,
     private val destructionObserver: DestructionObserver = DestructionObserver { _, _ -> },
 ) {
-    private data class RawSlot(
+    internal class RawSlot(
         val raw: ByteArray,
         val key: ByteArray,
         val responseKeyId: String,
@@ -21,7 +21,7 @@ class EphemeralVerifierStore(
     )
     internal fun cancel(requestId: String) = synchronized(this) {
         terminalize(requestId)
-        rawResponses.remove(requestId)?.let(::destroy)
+        rawResponses.remove(requestId)?.let(::discardUnclaimed)
         results.remove(requestId)
         Unit
     }
@@ -89,36 +89,52 @@ class EphemeralVerifierStore(
         VerifiedPresentation(parser(plaintext), findingCodes)
     }
 
+    private fun processVerifiedRaw(requestId: String, parser: (ByteArray) -> VerifiedPresentation): MinimizedResult {
+        val slot = claimRaw(requestId)
+        return try {
+            commitVerified(requestId, slot, validateRaw(slot, parser)) {}
+        } finally {
+            synchronized(this) { rawResponses.remove(requestId, slot) }
+        }
+    }
+
     @Synchronized
-    internal fun processVerifiedRaw(requestId: String, parser: (ByteArray) -> VerifiedPresentation): MinimizedResult {
+    internal fun claimRaw(requestId: String): RawSlot {
         val slot = rawResponses[requestId] ?: throw VerifierRefusal(RefusalCode.RAW_RESPONSE_ALREADY_CONSUMED)
         if (slot.consumed) throw VerifierRefusal(RefusalCode.RAW_RESPONSE_ALREADY_CONSUMED)
-        val now = clock.instant()
-        if (!now.isBefore(slot.expiresAt)) {
-            destroy(slot)
+        if (!clock.instant().isBefore(slot.expiresAt)) {
             rawResponses.remove(requestId)
+            destroy(slot)
             throw VerifierRefusal(RefusalCode.RAW_RESPONSE_EXPIRED)
         }
+        // The validator owns these buffers until it exits, including after cancellation.
         slot.consumed = true
-        val encryptedWorkingCopy = slot.raw.copyOf()
-        val keyWorkingCopy = slot.key.copyOf()
-        var plaintextWorkingCopy: ByteArray? = null
-        val verified = try {
-            val plaintext = try {
-                slot.agreement?.decrypt(encryptedWorkingCopy)
-                    ?: ResponseEncryption.decrypt(encryptedWorkingCopy, slot.responseKeyId, slot.requestNonce, keyWorkingCopy)
+        return slot
+    }
+
+    internal fun validateRaw(slot: RawSlot, parser: (ByteArray) -> VerifiedPresentation): VerifiedPresentation {
+        var plaintext: ByteArray? = null
+        try {
+            plaintext = try {
+                slot.agreement?.decrypt(slot.raw)
+                    ?: ResponseEncryption.decrypt(slot.raw, slot.responseKeyId, slot.requestNonce, slot.key)
             } catch (_: Exception) {
                 throw VerifierRefusal(RefusalCode.RESPONSE_ENCRYPTION_INVALID)
             }
-            plaintextWorkingCopy = plaintext
-            parser(plaintext)
+            return parser(checkNotNull(plaintext))
         } finally {
-            encryptedWorkingCopy.fill(0)
-            keyWorkingCopy.fill(0)
-            plaintextWorkingCopy?.fill(0)
+            plaintext?.fill(0)
             destroy(slot)
-            rawResponses.remove(requestId)
         }
+    }
+
+    @Synchronized
+    internal fun commitVerified(
+        requestId: String, slot: RawSlot, verified: VerifiedPresentation, onCommit: () -> Unit,
+    ): MinimizedResult {
+        if (!rawResponses.remove(requestId, slot)) throw VerifierRefusal(RefusalCode.RAW_RESPONSE_ALREADY_CONSUMED)
+        val now = clock.instant()
+        if (!now.isBefore(slot.expiresAt)) throw VerifierRefusal(RefusalCode.RAW_RESPONSE_EXPIRED)
         val outcome = mapValidation(verified.observation)
         val findingCodes = verified.findingCodes
         val retainEvidence = slot.agreement == null
@@ -142,6 +158,7 @@ class EphemeralVerifierStore(
             if (outcome == ValidationOutcome.VALID) java.util.Map.copyOf(verified.claims) else emptyMap(),
             verified.ageProof.takeIf { outcome == ValidationOutcome.INDETERMINATE },
         )
+        onCommit()
         results[requestId] = ResultSlot(result)
         if (retainEvidence) evidence += EvidenceRecord(resultDigest, outcome)
         return result.copy(findingCodes = result.findingCodes.toSet())
@@ -162,6 +179,9 @@ class EphemeralVerifierStore(
     internal fun hasResult(requestId: String): Boolean = results.containsKey(requestId)
 
     @Synchronized
+    internal fun hasReceivedResponse(requestId: String): Boolean = requestId in rawResponses || requestId in results
+
+    @Synchronized
     fun diagnostics(): StoreDiagnostics = StoreDiagnostics(
         sessions.size,
         rawResponses.size,
@@ -179,7 +199,7 @@ class EphemeralVerifierStore(
         }
         rawResponses.entries.removeIf { (_, slot) ->
             if (!now.isBefore(slot.expiresAt)) {
-                destroy(slot)
+                discardUnclaimed(slot)
                 true
             } else {
                 false
@@ -191,6 +211,10 @@ class EphemeralVerifierStore(
 
     private fun purgeReplay(now: Instant) {
         replayDigests.entries.removeIf { (_, expiry) -> !now.isBefore(expiry) }
+    }
+
+    private fun discardUnclaimed(slot: RawSlot) {
+        if (!slot.consumed) destroy(slot)
     }
 
     private fun destroy(slot: RawSlot) {

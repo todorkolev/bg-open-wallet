@@ -2,33 +2,38 @@ package bg.openwallet.walletprovider
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InvalidClassException
 import java.io.ObjectInputFilter
 import java.io.ObjectInputStream
 import java.io.ObjectOutputStream
 import java.sql.Connection
 import java.sql.DriverManager
+import java.sql.ResultSet
+import java.time.Clock
+import java.time.Instant
 import java.util.Properties
 
 internal class JdbcLifecycleStore(
     private val jdbcUrl: String,
     private val user: String,
     private val password: String,
+    private val clock: Clock = Clock.systemUTC(),
 ) : LifecycleStore {
     init { Class.forName("org.postgresql.Driver") }
 
-    override fun load(): LifecycleSnapshot = connection().use { connection ->
-        connection.prepareStatement("SELECT payload FROM wp_lifecycle_state WHERE singleton_id=1").use { statement ->
+    override fun load(pruneAt: Instant?): LifecycleSnapshot = connection().use { connection ->
+        connection.prepareStatement(SELECT_SNAPSHOT).use { statement ->
             statement.executeQuery().use { result ->
-                if (!result.next()) LifecycleSnapshot() else result.getBytes(1)?.let(::deserialize) ?: LifecycleSnapshot()
+                if (!result.next()) LifecycleSnapshot() else loadSnapshot(result, pruneAt ?: clock.instant())
             }
         }
     }
 
-    override fun save(snapshot: LifecycleSnapshot) {
+    override fun save(snapshot: LifecycleSnapshot, pruneAt: Instant?) {
         connection().use { connection ->
             connection.autoCommit = false
             try {
-                save(connection, snapshot)
+                save(connection, snapshot, pruneAt ?: clock.instant())
                 connection.commit()
             } catch (error: Exception) {
                 connection.rollback()
@@ -49,32 +54,33 @@ internal class JdbcLifecycleStore(
         mutate(connection) { it.registerIssued(unitHandle, wia, ka) }
 
     private fun mutate(connection: Connection, operation: (LifecycleSnapshot) -> LifecycleSnapshot) {
-        val current = loadForUpdate(connection)
+        val now = clock.instant()
+        val current = loadForUpdate(connection, now)
         val updated = operation(current)
-        if (updated !== current) saveLocked(connection, current, updated)
+        if (updated !== current) saveLocked(connection, current, updated, now)
     }
 
-    private fun save(connection: Connection, snapshot: LifecycleSnapshot) {
-        val current = loadForUpdate(connection)
-        if (current.revision != snapshot.revision) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
-        saveLocked(connection, current, snapshot)
+    private fun save(connection: Connection, snapshot: LifecycleSnapshot, now: Instant) {
+        val current = loadForUpdate(connection, now)
+        saveLocked(connection, current, snapshot, now)
     }
 
-    private fun loadForUpdate(connection: Connection): LifecycleSnapshot =
-        connection.prepareStatement("SELECT payload FROM wp_lifecycle_state WHERE singleton_id=1 FOR UPDATE").use {
+    private fun loadForUpdate(connection: Connection, now: Instant): LifecycleSnapshot =
+        connection.prepareStatement("$SELECT_SNAPSHOT FOR UPDATE").use {
             it.executeQuery().use { result ->
                 check(result.next())
-                result.getBytes(1)?.let(::deserialize) ?: LifecycleSnapshot()
+                loadSnapshot(result, now)
             }
         }
 
-    private fun saveLocked(connection: Connection, current: LifecycleSnapshot, updated: LifecycleSnapshot) {
+    private fun saveLocked(connection: Connection, current: LifecycleSnapshot, updated: LifecycleSnapshot, now: Instant) {
         if (current.revision != updated.revision) throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
-        val committed = updated.copy(revision = updated.revision + 1)
+        val committed = updated.pruneTransientState(now).copy(revision = updated.revision + 1)
         val payload = serialize(committed)
         try {
+            requireReadable(payload)
             connection.prepareStatement("UPDATE wp_lifecycle_state SET payload=? WHERE singleton_id=1").use {
-                it.setBytes(1, payload.copyOf())
+                it.setBytes(1, payload)
                 check(it.executeUpdate() == 1)
             }
             synchronizeWalletUnitStates(connection, committed)
@@ -164,10 +170,43 @@ internal class JdbcLifecycleStore(
         output.toByteArray()
     }
 
-    private fun deserialize(payload: ByteArray): LifecycleSnapshot = ByteArrayInputStream(payload.copyOf()).use { input ->
+    private fun loadSnapshot(result: ResultSet, now: Instant): LifecycleSnapshot {
+        if (result.getInt(2) > MAX_SNAPSHOT_BYTES) throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
+        val payload = result.getBytes(1) ?: return LifecycleSnapshot()
+        try {
+            return try {
+                deserialize(payload, SNAPSHOT_REFERENCES).pruneTransientState(now)
+            } catch (failure: InvalidClassException) {
+                if (failure.message != "filter status: REJECTED") throw failure
+                // Older snapshots could retain one entry per unknown account. Keep durable state
+                // intact and accept the recovery only when pruning restores the normal read budget.
+                val recovered = deserialize(payload, LEGACY_SNAPSHOT_REFERENCES).pruneTransientState(now)
+                val compacted = serialize(recovered)
+                try {
+                    requireReadable(compacted)
+                } finally {
+                    compacted.fill(0)
+                }
+                recovered
+            }
+        } finally {
+            payload.fill(0)
+        }
+    }
+
+    private fun requireReadable(payload: ByteArray) {
+        if (payload.size > MAX_SNAPSHOT_BYTES) throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
+        try {
+            deserialize(payload, SNAPSHOT_REFERENCES)
+        } catch (_: InvalidClassException) {
+            throw LifecycleRejected(LifecycleRejection.RATE_LIMITED)
+        }
+    }
+
+    private fun deserialize(payload: ByteArray, limit: Long): LifecycleSnapshot = ByteArrayInputStream(payload).use { input ->
         ObjectInputStream(input).use { stream ->
             stream.setObjectInputFilter { info ->
-                if (info.depth() > 64 || info.references() > 100_000 || info.arrayLength() > 100_000) {
+                if (info.depth() > 64 || info.references() > limit || info.arrayLength() > limit) {
                     ObjectInputFilter.Status.REJECTED
                 } else {
                     val type = info.serialClass()
@@ -182,6 +221,14 @@ internal class JdbcLifecycleStore(
             stream.readObject() as? LifecycleSnapshot ?: error("invalid lifecycle state")
         }
     }
+
+    private companion object {
+        const val SNAPSHOT_REFERENCES = 100_000L
+        const val LEGACY_SNAPSHOT_REFERENCES = 2_000_000L
+        const val MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
+        const val SELECT_SNAPSHOT = "SELECT CASE WHEN octet_length(payload) <= $MAX_SNAPSHOT_BYTES THEN payload END," +
+            " octet_length(payload) FROM wp_lifecycle_state WHERE singleton_id=1"
+    }
 }
 
 internal fun jdbcLifecycleService(
@@ -193,7 +240,7 @@ internal fun jdbcLifecycleService(
     workloadAuthorizations: Set<LifecycleWorkloadAuthorization> = emptySet(),
 ): WalletLifecycleService = WalletLifecycleService(
     clock,
-    JdbcLifecycleStore(jdbcUrl, user, password),
+    JdbcLifecycleStore(jdbcUrl, user, password, clock),
     LifecycleReceiptAuthenticator(receiptSecret),
     workloadAuthorizations = workloadAuthorizations,
 )

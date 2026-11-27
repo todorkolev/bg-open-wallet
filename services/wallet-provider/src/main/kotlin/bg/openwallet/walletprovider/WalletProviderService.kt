@@ -1,6 +1,7 @@
 package bg.openwallet.walletprovider
 
 import java.nio.charset.StandardCharsets
+import java.security.PublicKey
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -35,6 +36,7 @@ class WalletProviderConfig(
     issuerCallbackSecret: ByteArray,
     val executionOverlay: String? = null,
     val verifierWalletProvisioning: VerifierWalletProvisioning? = null,
+    val pidCleanupWorkloadKey: PublicKey? = null,
 ) {
     val expectedIssuers: Map<IssuanceKind, String> = expectedIssuers.toMap()
     private val issuerCallbackSecretBytes = issuerCallbackSecret.copyOf()
@@ -346,6 +348,25 @@ class WalletProviderService(
             throw WalletProviderException("WUA_BINDING_FAILED")
         }
         lifecycle?.requireIssuanceAllowed(unit.unitHandle)
+        val count = if (command.kind == IssuanceKind.PROOF_OF_AGE) 30 else 1
+        val requestedKeys = command.targetKeys.toList()
+        if (requestedKeys.size != count || requestedKeys.distinct().size != count) {
+            throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+        }
+        if (fullSelfCareEnabled && unit.webAuthn.publicKey in requestedKeys) {
+            throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
+        }
+        val targetKeys = requestedKeys.mapIndexed { index, jwk ->
+            DeviceKey("target-$index", jwk.requireValid())
+        }
+        val evidenceIssuedAt = deviceEvidenceVerifier.verifyTargetKeys(
+            command.deviceEvidence, config.runId, unit.unitHandle, command.processId, command.nonce, requestedKeys,
+        )
+        // A stored request from before adapter verification is ineligible for reconciliation.
+        val requestDigest = Encoding.sha256Hex(
+            "device-bound-ka-v1:${command.requestDigest}".toByteArray(StandardCharsets.US_ASCII) +
+                Encoding.sha256(checkNotNull(command.deviceEvidence).payload),
+        )
         repository.findStoredIssuance(command.processId, command.kind)?.let { stored ->
             val process = repository.findProcess(command.processId)
                 ?: throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
@@ -353,7 +374,7 @@ class WalletProviderService(
                 process.sessionHandle != unit.sessionHandle || stored.invalidated ||
                 !Encoding.constantTimeEqual(
                     stored.requestDigest.toByteArray(StandardCharsets.US_ASCII),
-                    command.requestDigest.toByteArray(StandardCharsets.US_ASCII),
+                    requestDigest.toByteArray(StandardCharsets.US_ASCII),
                 )
             ) throw WalletProviderException("WUA_ATTESTATION_REPLAY")
             if (!now.isBefore(stored.result.wia.expiresAt) || !now.isBefore(stored.result.ka.expiresAt)) {
@@ -370,34 +391,25 @@ class WalletProviderService(
             nonce.sessionHandle != unit.sessionHandle || nonce.issuanceKind != command.kind ||
             nonce.issuer != expectedIssuer || command.issuer != expectedIssuer
         ) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
-        val count = if (command.kind == IssuanceKind.PROOF_OF_AGE) 30 else 1
-        if (command.targetKeys.size != count || command.targetKeys.distinct().size != count) {
-            throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
-        }
-        if (fullSelfCareEnabled && unit.webAuthn.publicKey in command.targetKeys) {
-            throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
-        }
-        val targetKeys = command.targetKeys.mapIndexed { index, jwk ->
-            jwk.requireValid()
-            DeviceKey("target-$index", jwk)
-        }
         val statusExpiry = config.plannedTeardown.plus(Duration.ofDays(31))
         if (statusExpiry.isAfter(config.statusRootNotAfter) || statusExpiry.isBefore(now.plus(Duration.ofDays(31))) ||
             !statusExpiry.isAfter(nonce.maximumCredentialValidUntil)
         ) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
 
         val preparation = IssuancePreparation(
-            command.requestDigest, command.processId, command.kind, unit, nonce, targetKeys, fullSelfCareEnabled,
+            requestDigest, command.processId, command.kind, unit, nonce, targetKeys, fullSelfCareEnabled,
         )
         return repository.commitIssuance(preparation) { existing, reserve ->
             validateProcess(existing, command, nonce, now)
             val canonicalTargets = targetKeys.map { it.publicKey.canonicalJson() }
             val alreadyUsed = existing?.usedTargetKeys.orEmpty()
             if (canonicalTargets.any { it in alreadyUsed }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+            requireFreshTargetKeyEvidence(evidenceIssuedAt, nonce)
             val selected = mutableSetOf<Int>()
             val wia = existing?.wia ?: issueWia(unit, now, statusExpiry, selected, reserve)
             selected += wia.status.index
             val kaStatus = allocateStatus("KA", config.kaStatusUri, statusExpiry, selected, reserve)
+            requireFreshTargetKeyEvidence(evidenceIssuedAt, nonce)
             val ka = issueKa(targetKeys, nonce, now, kaStatus)
             val process = IssuanceProcess(
                 command.processId, unit.accountHandle, unit.unitHandle, unit.sessionHandle, nonce.issuer,
@@ -408,18 +420,31 @@ class WalletProviderService(
         }
     }
 
-    fun cleanup(command: CleanupCommand): CleanupCommit {
+    private fun requireFreshTargetKeyEvidence(issuedAt: Instant, nonce: IssuerNonce) {
+        val now = clock.instant()
+        if (!now.isBefore(nonce.expiresAt)) throw WalletProviderException("WUA_ATTESTATION_EXPIRED")
+        if (issuedAt.isBefore(nonce.issuedAt) || issuedAt.isAfter(now) || !now.isBefore(issuedAt.plusSeconds(60))) {
+            throw WalletProviderException("WUA_TARGET_KEY_EVIDENCE_INVALID")
+        }
+    }
+
+    fun cleanup(
+        command: CleanupCommand,
+        proof: WalletWorkloadProof? = null,
+        signedBody: ByteArray = command.canonicalBody(),
+    ): CleanupCommit {
+        val body = signedBody.copyOf()
+        val workloadKey = config.pidCleanupWorkloadKey
+        if (proof == null || workloadKey == null || proof.credentialId != PID_CLEANUP_CREDENTIAL ||
+            proof.workloadId != PID_CLEANUP_WORKLOAD || proof.audience != WalletLifecycleService.EXPECTED_RECIPIENT_AUDIENCE ||
+            !body.contentEquals(command.canonicalBody()) ||
+            !proof.verifies(workloadKey, PID_CLEANUP_CAPABILITY, body, clock.instant())
+        ) throw WalletProviderException("WUA_BINDING_FAILED")
         requireId(command.runId, "WUA_BINDING_FAILED")
         if (command.runId != config.runId || !command.commandDigest.matches(Regex("^[0-9a-f]{64}$")) ||
             !command.wiaDigest.matches(Regex("^[0-9a-f]{64}$")) || !command.kaDigest.matches(Regex("^[0-9a-f]{64}$"))
         ) throw WalletProviderException("WUA_BINDING_FAILED")
-        val binding = Json.objectOf(
-            "issuance_id" to Json.quote(command.issuanceId),
-            "ka_sha256" to Json.quote(command.kaDigest),
-            "run_id" to Json.quote(command.runId),
-            "wia_sha256" to Json.quote(command.wiaDigest),
-        )
-        if (Encoding.sha256Hex(binding.toByteArray(StandardCharsets.UTF_8)) != command.commandDigest) {
+        if (Encoding.sha256Hex(command.canonicalBody(includeDigest = false)) != command.commandDigest) {
             throw WalletProviderException("WUA_BINDING_FAILED")
         }
         val now = clock.instant()
@@ -540,7 +565,7 @@ class WalletProviderService(
             "certification" to Json.quote(config.certificationUri),
             "exp" to now.plus(Duration.ofMinutes(15)).epochSecond.toString(),
             "iat" to now.epochSecond.toString(),
-            "key_storage" to "[\"iso_18045_high\"]",
+            "key_storage" to "[${Json.quote(KA_HIGH_ASSURANCE)}]",
             "key_storage_status" to Json.objectOf(
                 "exp" to status.expiresAt.epochSecond.toString(),
                 "status" to Json.objectOf(
@@ -551,7 +576,7 @@ class WalletProviderService(
                 ),
             ),
             "nonce" to Json.quote(nonce.nonce),
-            "user_authentication" to "[\"iso_18045_high\"]",
+            "user_authentication" to "[${Json.quote(KA_HIGH_ASSURANCE)}]",
         )
         val compact = sign(config.kaSigner, "key-attestation+jwt", payload)
         return IssuedKa(

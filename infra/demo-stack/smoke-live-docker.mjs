@@ -222,7 +222,7 @@ await check("TLS rejects default trust and an unrelated CA", async () => {
   await assert.rejects(exchange(url("verifier"), { tls: { ca: runtime("material/device-root.pem") } }), error);
 });
 
-await check("Zero Node.js portal containers and hardened Java 25 BFFs behind read-only Nginx static mounts", () => {
+await check("Production portals run on read-only Nginx static mounts and hardened Java 25 Kotlin BFFs", () => {
   const ids = compose("ps", "--all", "--quiet").split(/\s+/);
   const format = [
     '{{index .Config.Labels "com.docker.compose.service"}}', "{{.Config.Image}}",
@@ -259,7 +259,7 @@ await check("Zero Node.js portal containers and hardened Java 25 BFFs behind rea
   }
 });
 
-await check("PostgreSQL 18 and exact Wallet Provider V1–V4 and ABCA V1 Flyway migrations", () => {
+await check("PostgreSQL 18 and exact Wallet Provider, ABCA and PID Flyway migrations", () => {
   const query = (database, sql) => compose("exec", "-T", "postgres", "psql", "-U", "demo_admin", "-d", database, "-At",
     "-v", "ON_ERROR_STOP=1", "-c", sql);
   assert.match(query("wallet", "SHOW server_version;"), /^18\./);
@@ -269,6 +269,7 @@ await check("PostgreSQL 18 and exact Wallet Provider V1–V4 and ABCA V1 Flyway 
     "3:V3__multi_unit_entitlement.sql", "4:V4__verifier_wallet_provisioning.sql",
   ].join("\n"));
   assert.equal(query("abca", history), "1:V1__abca.sql");
+  assert.equal(query("pid", history), "1:V1__pid_provider.sql");
   assert.equal(query("wallet", `SELECT count(*) FROM information_schema.tables WHERE table_schema='public'
     AND table_name IN ('wp_bootstrap','wp_unit','wp_issuer_nonce','wp_status_index','wp_issuance_process',
     'wp_issuance_leg','wp_target_key','wp_cleanup','wp_lifecycle_state','wp_lifecycle_outbox',
@@ -277,6 +278,40 @@ await check("PostgreSQL 18 and exact Wallet Provider V1–V4 and ABCA V1 Flyway 
     AND table_name='wp_bootstrap' AND column_name='additional_unit';`), "1");
   assert.equal(query("abca", `SELECT count(*) FROM information_schema.tables WHERE table_schema='public'
     AND table_name IN ('bgow_abca_challenge','bgow_abca_client_status');`), "2");
+});
+
+await check("PostgreSQL 18 isolates Wallet Provider and PID runtime database privileges", () => {
+  const passwords = [settings.BGOW_WP_DATABASE_PASSWORD, settings.BGOW_PID_DATABASE_PASSWORD, settings.BGOW_DEMO_MIGRATION_PASSWORD];
+  assert.ok(passwords.every((password) => /^[A-Za-z0-9_-]{43}$/.test(password)));
+  assert.equal(new Set(passwords).size, passwords.length);
+  const asRuntime = (role, database, sql) => compose("exec", "-T", "postgres", "sh", "-ec", `
+    case "$1" in
+      wallet_runtime) export PGPASSWORD="$BGOW_WP_DATABASE_PASSWORD" ;;
+      pid_runtime) export PGPASSWORD="$BGOW_PID_DATABASE_PASSWORD" ;;
+      *) exit 2 ;;
+    esac
+    exec psql -X -w -h 127.0.0.1 -U "$1" -d "$2" -At -v ON_ERROR_STOP=1 -c "$3"
+  `, "psql-runtime", role, database, sql);
+  for (const [role, database, table] of [
+    ["wallet_runtime", "wallet", "wp_unit"],
+    ["pid_runtime", "abca", "bgow_abca_challenge"],
+    ["pid_runtime", "pid", "pid_issuance_saga"],
+  ]) {
+    assert.equal(asRuntime(role, database, `SELECT current_user FROM (SELECT count(*) FROM public.${table}) t`), role);
+    assert.equal(asRuntime(role, database, "SELECT has_schema_privilege(current_user, 'public', 'CREATE')"), "f");
+    assert.throws(() => asRuntime(role, database, "CREATE TABLE public.runtime_ddl_probe (id int)"),
+      (error) => /permission denied for schema public/.test(error.stderr));
+  }
+  for (const [role, database, table] of [
+    ["wallet_runtime", "abca", "bgow_abca_challenge"],
+    ["wallet_runtime", "pid", "pid_issuance_saga"],
+    ["pid_runtime", "wallet", "wp_unit"],
+  ]) {
+    assert.throws(() => asRuntime(role, database, `SELECT * FROM public.${table} LIMIT 0`),
+      (error) => /permission denied for database/.test(error.stderr));
+    assert.equal(compose("exec", "-T", "postgres", "psql", "-U", "demo_admin", "-d", database, "-At",
+      "-v", "ON_ERROR_STOP=1", "-c", `SELECT has_table_privilege('${role}', 'public.${table}', 'SELECT')`), "f");
+  }
 });
 
 await check("Keycloak 26.6.2 publishes live workforce discovery and ES256 JWKS", async () => {

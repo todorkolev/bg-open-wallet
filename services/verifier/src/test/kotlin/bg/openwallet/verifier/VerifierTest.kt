@@ -366,7 +366,8 @@ private fun oneTimeRetentionReplay() {
         .map { it.name }.toSet()
     check(publicMethods == setOf(
         "createSession", "fetch", "receiveRaw", "processRaw", "deliver", "diagnostics", "purgeExpired",
-        "cancel\$main", "processVerifiedRaw\$main", "hasResult\$main",
+        "cancel\$main", "claimRaw\$main", "validateRaw\$main", "commitVerified\$main", "hasResult\$main",
+        "hasReceivedResponse\$main",
     )) {
         "ephemeral store surface drifted: $publicMethods"
     }

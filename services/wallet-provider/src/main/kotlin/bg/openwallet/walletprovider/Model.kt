@@ -180,7 +180,15 @@ data class IssueCommand(
     val nonce: String,
     val targetKeys: List<P256PublicJwk>,
     val requestDigest: String,
+    val deviceEvidence: TargetKeyDeviceEvidence? = null,
 )
+
+class TargetKeyDeviceEvidence(payload: ByteArray, signature: ByteArray) {
+    private val payloadBytes = payload.copyOf()
+    private val signatureBytes = signature.copyOf()
+    internal val payload: ByteArray get() = payloadBytes.copyOf()
+    internal val signature: ByteArray get() = signatureBytes.copyOf()
+}
 
 data class IssuancePreparation(
     val requestDigest: String,
@@ -200,7 +208,18 @@ data class CleanupCommand(
     val issuanceId: String,
     val wiaDigest: String,
     val kaDigest: String,
-)
+) {
+    internal fun canonicalBody(includeDigest: Boolean = true): ByteArray {
+        val fields = mutableListOf(
+            "issuance_id" to Json.quote(issuanceId),
+            "ka_sha256" to Json.quote(kaDigest),
+            "run_id" to Json.quote(runId),
+            "wia_sha256" to Json.quote(wiaDigest),
+        )
+        if (includeDigest) fields += "command_sha256" to Json.quote(commandDigest)
+        return Json.objectOf(*fields.toTypedArray()).toByteArray(Charsets.UTF_8)
+    }
+}
 
 data class CleanupCommit(val compactReceipt: String, val newlyCommitted: Boolean)
 

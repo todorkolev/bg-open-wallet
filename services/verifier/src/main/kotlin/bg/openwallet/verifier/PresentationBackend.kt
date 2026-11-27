@@ -109,29 +109,47 @@ class PresentationBackend(
         return store.fetch("GET", requestId)
     }
 
-    @Synchronized
     fun submit(requestId: String, encrypted: ByteArray, browserOrigin: String? = null) {
-        val session = active(requestId, submitting = true)
-        val lane = session.full
-        if (lane?.responseOrigin != browserOrigin) {
-            terminalize(session, RefusalCode.BROWSER_ORIGIN_MISMATCH)
-            refuse(RefusalCode.BROWSER_ORIGIN_MISMATCH)
+        val (session, slot) = synchronized(this) {
+            val current = active(requestId, submitting = true)
+            if (store.hasReceivedResponse(requestId)) refuse(RefusalCode.RESPONSE_REPLAY)
+            if (current.full?.responseOrigin != browserOrigin) {
+                terminalize(current, RefusalCode.BROWSER_ORIGIN_MISMATCH)
+                refuse(RefusalCode.BROWSER_ORIGIN_MISMATCH)
+            }
+            if (current.online == null && current.full == null) refuse(RefusalCode.UNSUPPORTED_ROUTE)
+            current to finishOrRefuse(current) {
+                store.receiveRaw(requestId, sha256Hex(encrypted), encrypted)
+                store.claimRaw(requestId)
+            }
         }
-        if (session.online == null && lane == null) refuse(RefusalCode.UNSUPPORTED_ROUTE)
-        if (store.hasResult(requestId)) refuse(RefusalCode.RESPONSE_REPLAY)
-        try {
-            store.receiveRaw(requestId, sha256Hex(encrypted), encrypted)
-            store.processVerifiedRaw(requestId) { plaintext ->
+        val validation = try {
+            Result.success(store.validateRaw(slot) { plaintext ->
+                val lane = session.full
                 if (lane == null) verifyResponse(plaintext, checkNotNull(session.online))
                 else verifyFullResponse(plaintext, lane)
-            }
-        } catch (failure: VerifierRefusal) {
-            terminalize(session, failure.code)
-            throw failure
-        } catch (_: Exception) {
-            terminalize(session, RefusalCode.REQUEST_TERMINAL)
-            refuse(RefusalCode.REQUEST_TERMINAL)
+            })
+        } catch (failure: Exception) {
+            Result.failure(failure)
         }
+        synchronized(this) {
+            if (sessions[requestId] !== session) return
+            active(requestId, submitting = true)
+            finishOrRefuse(session) {
+                val verified = validation.getOrThrow()
+                store.commitVerified(requestId, slot, verified) { session.full?.onCommit?.invoke(verified) }
+            }
+        }
+    }
+
+    private inline fun <T> finishOrRefuse(session: Active, operation: () -> T): T = try {
+        operation()
+    } catch (failure: VerifierRefusal) {
+        terminalize(session, failure.code)
+        throw failure
+    } catch (_: Exception) {
+        terminalize(session, RefusalCode.REQUEST_TERMINAL)
+        refuse(RefusalCode.REQUEST_TERMINAL)
     }
 
     @Synchronized
@@ -144,11 +162,9 @@ class PresentationBackend(
 
     private fun verifyFullResponse(plaintext: ByteArray, lane: FullPresentationLanes.Lane): VerifiedPresentation {
         val response = try { StrictJson.objectValue(plaintext) } catch (_: Exception) {
-            lane.abort()
             return finding(ValidationObservation.SYNTAX_INVALID)
         }
         if (response["state"] != lane.artifact.state) {
-            lane.abort()
             return finding(ValidationObservation.BINDING_INVALID)
         }
         return lane.process(response)

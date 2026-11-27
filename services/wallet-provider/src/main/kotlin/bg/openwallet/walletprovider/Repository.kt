@@ -221,6 +221,9 @@ class InMemoryWalletRepository internal constructor(
             }
             return@synchronized existing.result
         }
+        if (issuances.any { (leg, stored) -> leg.first == preparation.processId && stored.invalidated }) {
+            throw WalletProviderException("WUA_ATTESTATION_REPLAY")
+        }
         val currentNonce = nonces[preparation.nonce.receiptId]
             ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         if (currentNonce != preparation.nonce || currentNonce.consumed) {
@@ -591,6 +594,11 @@ class JdbcWalletRepository internal constructor(
                 connection, "SELECT * FROM wp_issuance_process WHERE process_id=? FOR UPDATE",
                 preparation.processId, mapper = ::process,
             )
+            if (existing != null && queryOne(
+                    connection, "SELECT 1 FROM wp_issuance_leg WHERE process_id=? AND invalidated LIMIT 1",
+                    preparation.processId,
+                ) { true } == true
+            ) throw WalletProviderException("WUA_ATTESTATION_REPLAY")
             preparation.targetKeys.forEach { target ->
                 val inserted = connection.prepareStatement(
                     "INSERT INTO wp_target_key(public_jwk,process_id,issuance_kind) VALUES (?,?,?) ON CONFLICT DO NOTHING",
@@ -621,6 +629,11 @@ class JdbcWalletRepository internal constructor(
     override fun commitCleanup(command: CleanupCommand, compactReceipt: String): CleanupCommit = connection().use { connection ->
         connection.autoCommit = false
         try {
+            val processId = command.issuanceId
+            val wiaDigest = queryOne(
+                connection, "SELECT wia_digest FROM wp_issuance_process WHERE process_id=? FOR UPDATE", processId,
+            ) { it.getString(1) }
+            if (wiaDigest != command.wiaDigest) throw WalletProviderException("WUA_BINDING_FAILED")
             queryOne(
                 connection, "SELECT * FROM wp_cleanup WHERE command_digest=? FOR UPDATE", command.commandDigest,
             ) { row ->
@@ -635,17 +648,13 @@ class JdbcWalletRepository internal constructor(
                 connection.commit()
                 return@use CleanupCommit(row.compactReceipt, false)
             }
-            val processId = connection.prepareStatement(
-                """SELECT l.process_id FROM wp_issuance_leg l JOIN wp_issuance_process p ON p.process_id=l.process_id
-                    WHERE p.process_id=? AND p.wia_digest=? AND l.ka_digest=? AND l.state='COMMITTED'""",
+            connection.prepareStatement(
+                "SELECT 1 FROM wp_issuance_leg WHERE process_id=? AND ka_digest=? AND state='COMMITTED'",
             ).use { statement ->
-                statement.setString(1, command.issuanceId); statement.setString(2, command.wiaDigest)
-                statement.setString(3, command.kaDigest)
-                statement.executeQuery().use { result ->
-                    if (!result.next()) throw WalletProviderException("WUA_BINDING_FAILED")
-                    val value = result.getString(1)
-                    if (result.next()) throw WalletProviderException("WUA_BINDING_FAILED")
-                    value
+                statement.setString(1, processId)
+                statement.setString(2, command.kaDigest)
+                statement.executeQuery().use { rows ->
+                    if (!rows.next() || rows.next()) throw WalletProviderException("WUA_BINDING_FAILED")
                 }
             }
             val invalidations = connection.prepareStatement(

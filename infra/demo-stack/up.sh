@@ -36,13 +36,14 @@ if [[ ! -e .runtime/prepared ]]; then
   rm -rf -- .runtime/tls .runtime/material .runtime/pid.env .runtime/pid.env.new
   mkdir -p .runtime/material
   BGOW_RUN_ID=$(random_token 16)
-  BGOW_WP_DATABASE_PASSWORD=$(random_token 32)
 
   cat > .runtime/compose.env <<ENV
 BGOW_RUN_ID=$BGOW_RUN_ID
 POSTGRES_PASSWORD=$(random_token 32)
 KC_DB_PASSWORD=$(random_token 32)
-BGOW_WP_DATABASE_PASSWORD=$BGOW_WP_DATABASE_PASSWORD
+BGOW_WP_DATABASE_PASSWORD=$(random_token 32)
+BGOW_PID_DATABASE_PASSWORD=$(random_token 32)
+BGOW_DEMO_MIGRATION_PASSWORD=$(random_token 32)
 BGOW_VERIFIER_BACKEND_TOKEN=$(random_token 32)
 BGOW_MAILBOX_INGRESS_KEY=$(random_token 32)
 BGOW_DEMO_BIND_IP=${BGOW_DEMO_BIND_IP:-127.0.0.1}
@@ -103,8 +104,8 @@ export BGOW_DEMO_KEYCLOAK_LIBS=$build/keycloak-libs
 cp entrypoint-jvm.sh pid-entrypoint.sh .runtime/jvm/
 local_cp=$(sed "s|/demo/|$stack/.runtime/jvm/|g" .runtime/jvm/classpath.txt)
 if [[ ! -s .runtime/pid.env ]]; then
-  BGOW_WP_DATABASE_PASSWORD=$(sed -n 's/^BGOW_WP_DATABASE_PASSWORD=//p' .runtime/compose.env)
-  BGOW_WP_DATABASE_PASSWORD=$BGOW_WP_DATABASE_PASSWORD "${JAVA_HOME:-/usr}/bin/java" \
+  BGOW_PID_DATABASE_PASSWORD=$(sed -n 's/^BGOW_PID_DATABASE_PASSWORD=//p' .runtime/compose.env)
+  BGOW_PID_DATABASE_PASSWORD=$BGOW_PID_DATABASE_PASSWORD "${JAVA_HOME:-/usr}/bin/java" \
     -cp "$local_cp" bg.openwallet.demostack.MainKt pid-material > .runtime/pid.env.new
   mv -- .runtime/pid.env.new .runtime/pid.env
 fi

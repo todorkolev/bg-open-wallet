@@ -110,7 +110,7 @@ private data class LifecycleFixture(
 
 private fun lifecycleFixture(
     state: UnitState = UnitState.OPERATIONAL,
-    store: LifecycleStore = InMemoryLifecycleStore(),
+    store: LifecycleStore? = null,
     crashInjector: TerminalCrashInjector = TerminalCrashInjector {},
     stager: TerminalOutboxStager = TerminalOutboxStager { it.toList() },
     rateLimitedSources: Set<String> = emptySet(),
@@ -144,7 +144,7 @@ private fun lifecycleFixture(
         )
     }
     val service = WalletLifecycleService(
-        clock, store, LifecycleReceiptAuthenticator(secret), SecureValues(), rateLimitedSources, crashInjector, stager,
+        clock, store ?: InMemoryLifecycleStore(clock), LifecycleReceiptAuthenticator(secret), SecureValues(), rateLimitedSources, crashInjector, stager,
         workloadAuthorizations,
     )
     service.registerUnit(
@@ -571,6 +571,26 @@ private fun testReplacementGateAndNoRestorationSurface() {
     val successor = fixture.service.unit(replacement.successorUnitHandle) ?: error("successor missing")
     check(successor.keys == replacement.keys && successor.attestations == replacement.attestations)
     check(successor.recoveryCredential != fixture.service.unit(fixture.unit)?.recoveryCredential)
+    check(fixture.service.admitSuccessor(replacementWithAssertion(fixture, replacement)) == admitted)
+    fixture.service.recordReplacementReceipt(evidence)
+    val substitutedRecovery = WebAuthnCredential("unapproved-recovery", ecKeyPair().public.toJwk(), 0)
+    for (id in listOf(replacement.replacementId, "replacement-2")) {
+        val replay = ReplacementBootstrap(
+            id, replacement.bootstrapReceiptId, replacement.predecessorUnitHandle, replacement.successorUnitHandle,
+            replacement.successorDeviceHandle, replacement.accountHandle, substitutedRecovery,
+            replacement.keys, replacement.attestations, fixture.assertion("replay-$id"),
+        )
+        check(lifecycleRefusedReason { fixture.service.admitSuccessor(replay) } == LifecycleRejection.REPLACEMENT_NOT_ACCOUNT_APPROVED)
+        check(fixture.service.unit(successor.unitHandle)?.recoveryCredential == successor.recoveryCredential)
+    }
+    val sameSuccessor = ReplacementBootstrap(
+        "replacement-2", "bootstrap-receipt-2", replacement.predecessorUnitHandle, replacement.successorUnitHandle,
+        replacement.successorDeviceHandle, replacement.accountHandle, substitutedRecovery,
+        replacement.keys, replacement.attestations, fixture.assertion("successor-exists"),
+    )
+    fixture.service.recordReplacementReceipt(replacementReceipt(fixture, sameSuccessor))
+    check(lifecycleRefusedReason { fixture.service.admitSuccessor(sameSuccessor) } == LifecycleRejection.REPLACEMENT_NOT_FRESH)
+    check(fixture.service.unit(successor.unitHandle)?.recoveryCredential == successor.recoveryCredential)
     val fields = ReplacementBootstrap::class.java.declaredFields.map { it.name.lowercase() }
     check(fields.none { it.contains("private") || it.contains("history") || it.contains("subject") || it.contains("backup") })
     val staleFixture = lifecycleFixture()
@@ -611,12 +631,13 @@ private fun replacementReceipt(
         StatusIndexRef(StatusIndexKind.WIA_CLIENT_STATUS, "https://status.bg-open-wallet.test/wia", 501, expiry),
         listOf(StatusIndexRef(StatusIndexKind.KA_KEY_STORAGE_STATUS, "https://status.bg-open-wallet.test/ka", 502, expiry)),
         command.keys, command.attestations,
-        observedAt, ByteArray(0),
+        observedAt, ByteArray(0), command.recoveryBinding(),
     )
     return AuthenticatedReplacementReceipt(
         unsigned.receiptId, unsigned.accountHandle, unsigned.predecessorUnitHandle, unsigned.successorUnitHandle,
         unsigned.issuer, unsigned.pidReissuanceReference, unsigned.wia, unsigned.kas, unsigned.approvedKeys,
         unsigned.approvedAttestations, unsigned.observedAt, hmac(fixture.secret, unsigned.authenticatedBytes()),
+        unsigned.replacementBinding,
     )
 }
 

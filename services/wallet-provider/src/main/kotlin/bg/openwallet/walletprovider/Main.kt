@@ -164,7 +164,7 @@ fun main() {
     val jdbcUrl = required("BGOW_WP_JDBC_URL")
     val databaseUser = required("BGOW_WP_DATABASE_USER")
     val databasePassword = required("BGOW_WP_DATABASE_PASSWORD")
-    val lifecycleStore = JdbcLifecycleStore(jdbcUrl, databaseUser, databasePassword)
+    val lifecycleStore = JdbcLifecycleStore(jdbcUrl, databaseUser, databasePassword, clock)
     val executionOverlay = environment["BGOW_EXECUTION_OVERLAY"]
     val repository = JdbcWalletRepository(
         jdbcUrl, databaseUser, databasePassword, lifecycleStore = lifecycleStore,
@@ -204,6 +204,9 @@ fun main() {
         issuerCallbackSecret = Encoding.decodeBase64Url(required("BGOW_WP_ISSUER_CALLBACK_SECRET")),
         executionOverlay = executionOverlay,
         verifierWalletProvisioning = verifierWalletProvisioning(environment, executionOverlay),
+        pidCleanupWorkloadKey = environment["BGOW_WP_PID_CLEANUP_PUBLIC_KEY_X509"]?.let {
+            publicKeyFromX509(Base64.getDecoder().decode(it))
+        },
     )
     val lifecycle = WalletLifecycleService(
         clock, lifecycleStore,

@@ -36,6 +36,9 @@ import java.security.KeyPair
 import java.security.cert.X509Certificate
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 private const val FULL_RUN = "AAAAAAAAAAAAAAAAAAAAAA"
 private const val INTERMEDIARY = "rp-syn-browser-intermediary"
@@ -48,6 +51,7 @@ private val TEST_TIME = Instant.parse("2026-08-22T22:40:00Z")
 private val PAYMENT_PAYLOAD = """{"transaction_id":"t1","payee":{"id":"example","name":"Demo payee"},"currency":"EUR","amount":5.23}"""
 
 internal val fullPresentationTests = linkedMapOf<String, () -> Unit>(
+    "full-slow-age-validation-isolated-from-other-sessions" to ::slowAgeValidationDoesNotBlockOrOverwrite,
     "full-browser-encrypted-combined-result" to { FullFixture().use {
         val session = it.browser()
         val jar = it.backend.fetch(session.requestId).body
@@ -254,7 +258,45 @@ internal val fullPresentationTests = linkedMapOf<String, () -> Unit>(
     } },
 )
 
-private class FullFixture : AutoCloseable {
+private fun slowAgeValidationDoesNotBlockOrOverwrite() {
+    val validating = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    FullFixture(beforeAgeValidation = {
+        validating.countDown()
+        check(release.await(20, TimeUnit.SECONDS))
+    }).use { fixture ->
+        val backend = fixture.backend
+        val a = backend.start(PresentationIntent(AGE_PROOF_ROUTE, setOf("age_at_least_18")))
+        val aResponse = fixture.ageResponse(a, backend.fetch(a.requestId).body)
+        val b = fixture.browser()
+        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            val validatingA = executor.submit { backend.submit(a.requestId, aResponse) }
+            try {
+                check(validating.await(5, TimeUnit.SECONDS)) { "age proof validation did not start" }
+                val unrelated = executor.submit {
+                    val bRequest = backend.fetch(b.requestId)
+                    check(bRequest.status == 200)
+                    backend.submit(b.requestId, fixture.browserResponse(bRequest.body), MEMBERSHIP_ORIGIN)
+                    check(fixture.store.hasResult(b.requestId))
+                    backend.cancel(b.requestId)
+                    check(backend.fetch(b.requestId).status == 410)
+                    fixture.refuses(RefusalCode.RESPONSE_REPLAY) { backend.submit(a.requestId, aResponse) }
+                    backend.cancel(a.requestId)
+                }
+                unrelated.get(5, TimeUnit.SECONDS)
+                check(!validatingA.isDone)
+            } finally {
+                release.countDown()
+            }
+            validatingA.get(5, TimeUnit.SECONDS)
+        }
+        check(backend.fetch(a.requestId).status == 410)
+        fixture.refuses(RefusalCode.REQUEST_TERMINAL) { backend.takeResult(a.requestId) }
+        check(fixture.store.diagnostics().let { it.rawResponses == 0 && it.results == 0 })
+    }
+}
+
+private class FullFixture(beforeAgeValidation: () -> Unit = {}) : AutoCloseable {
     private val entropy = SystemEntropy()
     val clock = MutableClock(TEST_TIME)
     private val registryKey = entropy.p256KeyPair()
@@ -272,6 +314,7 @@ private class FullFixture : AutoCloseable {
         "Longfellow-v0.9-circuit-7", TEST_TIME.minusSeconds(1), TEST_TIME.plusSeconds(3600))
     private val proofVerifier = AgeProofVerifier(clock, proofPolicy, mapOf(proofPolicy.circuitSha256 to proofBytes), object : AgeCircuitEngine {
         override fun loadVerifiedCircuit(bytes: ByteArray) = LoadedAgeCircuit { proof, _ ->
+            beforeAgeValidation()
             bytes.contentEquals(proofBytes) && proof.contentEquals(proofBytes)
         }
     }) { AgeProofInputState.CURRENT }
@@ -383,7 +426,7 @@ private class FullFixture : AutoCloseable {
 
     fun setStatus(rpId: String, status: String) { statuses[rpId] = status; publish() }
 
-    fun refuses(expected: RefusalCode, action: () -> Any) {
+    fun refuses(expected: RefusalCode, action: () -> Any?) {
         val failure = runCatching(action).exceptionOrNull()
         check(failure is VerifierRefusal && failure.code == expected) { "expected $expected but got $failure" }
     }
