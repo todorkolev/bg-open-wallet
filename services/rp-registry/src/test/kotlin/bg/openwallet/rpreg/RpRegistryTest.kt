@@ -39,6 +39,9 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "production-entrypoint-wiring" to ::productionEntrypointWiring,
     "production-bean-closure" to ::productionBeanClosure,
     "obligation-map-completeness" to ::obligationMapCompleteness,
+    "full-registrar-lifecycle" to ::fullRegistrarLifecycle,
+    "full-registrar-refusals" to ::fullRegistrarRefusals,
+    "full-actor-isolation" to ::fullRegistryActorIsolation,
 )
 
 fun main(args: Array<String>) {
@@ -978,7 +981,7 @@ private fun obligationMapCompleteness() {
         "FAULT_RETRIEVAL_RESTRICTIONS", "FAULT_LIFECYCLE_IDEMPOTENCY_AUDIT",
         "FAULT_PROTECTED_AUDIT_UNLINKABLE", "FAULT_POST_AUTHENTICATION_STATE_ORDERING",
         "AC67_PRODUCTION_BEAN_CLOSURE",
-        "AC67_PRODUCTION_ENTRYPOINT",
+        "AC67_PRODUCTION_ENTRYPOINT", "AC102_FULL_LIFECYCLE", "AC102_FULL_APPROVALS", "AC117_AC119_FULL_ACTOR_ISOLATION",
     )
     check(rows.map { it.substringBefore('\t') }.toSet() == required)
     val source = Files.readString(root.resolve("services/rp-registry/src/test/kotlin/bg/openwallet/rpreg/RpRegistryTest.kt"))

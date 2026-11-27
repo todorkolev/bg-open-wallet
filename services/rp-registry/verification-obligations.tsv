@@ -29,3 +29,6 @@ FAULT_BYTE_ARRAY_COPY	access-spki-binding-and-copies
 FAULT_ATTRIBUTED_FAILURE	authenticated-framework-refusals-http
 AC67_PRODUCTION_BEAN_CLOSURE	production-bean-closure
 AC67_PRODUCTION_ENTRYPOINT	production-entrypoint-wiring
+AC102_FULL_LIFECYCLE	full-registrar-lifecycle
+AC102_FULL_APPROVALS	full-registrar-refusals
+AC117_AC119_FULL_ACTOR_ISOLATION	full-actor-isolation

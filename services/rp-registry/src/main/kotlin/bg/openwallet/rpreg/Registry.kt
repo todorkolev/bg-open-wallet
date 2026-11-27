@@ -1,6 +1,7 @@
 package bg.openwallet.rpreg
 
 import bg.openwallet.adapters.rpaccessca.AccessPurpose
+import bg.openwallet.adapters.rpaccessca.AccessSelection
 import bg.openwallet.adapters.rpaccessca.RpAccessValidator
 import bg.openwallet.adapters.rpaccessca.RpBinding
 import tools.jackson.databind.JsonNode
@@ -47,6 +48,11 @@ class RpRegistryService(
 
     init {
         require(context.profileId == profile.profileId)
+        if (profile.profileId == FULL_PROFILE_ID) {
+            val maker = requireNotNull(authorities.maker.principal)
+            val checker = requireNotNull(authorities.checker.principal)
+            require(maker.issuer == checker.issuer && maker.subject != checker.subject) { "two named registrar principals are required" }
+        }
         val runIdBytes = runCatching { B64D.decode(context.runId) }.getOrNull()
         require(runIdBytes?.size == profile.runIdOctets && B64.encodeToString(runIdBytes) == context.runId)
         val horizon = Duration.between(context.runStart, context.teardown)
@@ -59,6 +65,10 @@ class RpRegistryService(
         accessByUseCase = artifacts.associateBy(AccessArtifact::useCaseId)
         require(artifacts.size == profile.records.size && accessByUseCase.keys == profile.recordByUseCase.keys) {
             "one access artifact is required for each exact RP"
+        }
+        if (profile.profileId == FULL_PROFILE_ID) {
+            require(artifacts.map { it.reference.leafSpkiSha256 }.toSet().size == artifacts.size &&
+                artifacts.map { sha256Hex(it.rootDer()) }.toSet().size == 1) { "FULL actor keys and access root do not match admission" }
         }
         artifacts.forEach(::validateAccessArtifact)
         val stored = registryPersistence.loadRegistry(namespace)
@@ -136,7 +146,9 @@ class RpRegistryService(
     ): ProjectionHead {
         requireNoPersistenceConflict()
         val input = rawBody.copyOf()
-        val body = parseExactObject(input, setOf("use_case_id", "target_status", "effective_at"))
+        val full = profile.profileId == FULL_PROFILE_ID
+        val fields = setOf("use_case_id", "target_status", "effective_at")
+        val body = parseExactObject(input, if (full) fields + "expected_sequence" else fields)
         val useCaseId = body["use_case_id"]?.takeIf { it.isString }?.asString()
             ?: throw RegistryRefusal(RefusalCode.WRONG_BODY)
         val key = idempotencyKey?.takeIf { it.matches(Regex("^[A-Za-z0-9_-]{16,128}$")) }
@@ -173,6 +185,9 @@ class RpRegistryService(
         }
         proofVerifier.requireCurrent(maker)
         proofVerifier.requireCurrent(checker)
+        if (full && (body["expected_sequence"]?.takeIf { it.isIntegralNumber }?.asLong() != projections.last().sequence)) {
+            throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
+        }
         val effectiveAt = instant(body, "effective_at")
         if (effectiveAt != clock.instant().truncatedTo(ChronoUnit.SECONDS) || effectiveAt < context.runStart || effectiveAt >= context.teardown) {
             throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
@@ -233,7 +248,14 @@ class RpRegistryService(
             "use_case_id", "channel", "audience", "intended_use", "credential_format", "access_leaf_spki_sha256",
             "requested_attributes", "requested_predicates", "identity_requested", "pseudonym_requested",
         )
-        if (supplied != expectedFields) throw RegistryRefusal(RefusalCode.WRONG_BODY)
+        val scope = if (profile.profileId == FULL_PROFILE_ID) when (parsed["use_case_id"]?.asString()) {
+            FullRegistration.PAYMENT -> "transaction_type"
+            FullRegistration.INTERMEDIARY -> "downstream_rp"
+            else -> null
+        } else null
+        if (supplied != if (scope == null) expectedFields else expectedFields + scope) {
+            throw RegistryRefusal(RefusalCode.WRONG_BODY)
+        }
         val useCaseId = parsed.string("use_case_id")
         val record = profile.recordByUseCase[useCaseId] ?: throw RegistryRefusal(RefusalCode.WRONG_RP)
         if (statuses.getValue(useCaseId) != PublicLifecycle.REGISTERED) throw RegistryRefusal(RefusalCode.RP_REVOKED)
@@ -249,13 +271,27 @@ class RpRegistryService(
         val attributes = parsed.strings("requested_attributes")
         val predicates = parsed.strings("requested_predicates")
         val registeredRaw = if (record.derivedClaimOnly) emptySet() else record.allowedAttributes.toSet()
-        val registeredPredicates = if (record.derivedClaimOnly) record.allowedAttributes.toSet() else emptySet()
+        val registeredPredicates = if (record.derivedClaimOnly) record.allowedAttributes.toSet()
+            else (record.fields["allowed_predicates"] as? List<*>)?.filterIsInstance<String>()?.toSet().orEmpty()
         if (record.derivedClaimOnly && attributes.any { it in record.allowedAttributes }) {
             throw RegistryRefusal(RefusalCode.RAW_FOR_DERIVED_PROHIBITED)
         }
         if (!registeredRaw.containsAll(attributes)) throw RegistryRefusal(RefusalCode.REQUESTED_ATTRIBUTE_NOT_ALLOWED)
         if (!registeredPredicates.containsAll(predicates)) throw RegistryRefusal(RefusalCode.REQUESTED_PREDICATE_NOT_ALLOWED)
-        if (attributes.isEmpty() && predicates.isEmpty()) throw RegistryRefusal(RefusalCode.WRONG_POLICY)
+        when (scope) {
+            "transaction_type" -> {
+                val allowed = record.fields.getValue("allowed_transaction_types") as List<*>
+                if (parsed.string(scope) !in allowed) throw RegistryRefusal(RefusalCode.WRONG_POLICY)
+            }
+            "downstream_rp" -> {
+                val downstream = profile.records.singleOrNull { it.rpId == parsed.string(scope) }
+                if (downstream == null || record.fields["allowed_downstream_rp"] != downstream.rpId) {
+                    throw RegistryRefusal(RefusalCode.WRONG_POLICY)
+                }
+                if (statuses.getValue(downstream.useCaseId) != PublicLifecycle.REGISTERED) throw RegistryRefusal(RefusalCode.RP_REVOKED)
+            }
+            else -> if (attributes.isEmpty() && predicates.isEmpty()) throw RegistryRefusal(RefusalCode.WRONG_POLICY)
+        }
 
         return JSON.createObjectNode().put("decision", "ADMITTED")
             .put("use_case_id", useCaseId)
@@ -285,6 +321,7 @@ class RpRegistryService(
         val kind = try { LookupKind.valueOf(body.string("lookup_kind")) } catch (failure: Exception) {
             throw RegistryRefusal(RefusalCode.WRONG_BODY, failure)
         }
+        if (profile.profileId == FULL_PROFILE_ID) throw RegistryRefusal(RefusalCode.LOOKUP_NOT_AUTHORIZED)
         val uri = when (kind) {
             LookupKind.RIGHTS_TS7 -> record.rightsUri
             LookupKind.DPA_REPORT_TS8 -> record.dpaReportUri
@@ -533,9 +570,13 @@ class RpRegistryService(
         if (artifact.crlSha256 != sha256Hex(artifact.crlDer()) || artifact.crlThisUpdate != crl.thisUpdate.toInstant() ||
             artifact.crlNextUpdate != crl.nextUpdate.toInstant() || artifact.status != "VALID"
         ) throw RegistryRefusal(RefusalCode.WRONG_CERTIFICATE_BINDING)
+        val expectedActor = if (profile.profileId == FULL_PROFILE_ID) {
+            checkNotNull(AccessSelection.SYNTHETIC_FULL_V1.actor(record.useCaseId))
+        } else null
         val result = RpAccessValidator(artifact.rootDer()).validate(
             artifact.leafDer(), artifact.rootDer(), artifact.crlDer(), artifact.reference, context.profileId, context.runId,
             expectedBinding, expectedPurpose, artifact.reference.leafKeyId, certificate.publicKey.encoded.copyOf(), clock.instant(),
+            expectedActor,
         )
         if (!result.valid) throw RegistryRefusal(RefusalCode.WRONG_CERTIFICATE_BINDING)
     }
@@ -573,6 +614,8 @@ class RpRegistryService(
     private fun allowedTransition(from: PublicLifecycle, to: PublicLifecycle): Boolean = when (from) {
         PublicLifecycle.REGISTERED -> to == PublicLifecycle.SUSPENDED || to == PublicLifecycle.CANCELLED
         PublicLifecycle.SUSPENDED -> to == PublicLifecycle.REGISTERED || to == PublicLifecycle.CANCELLED
+        PublicLifecycle.UNREGISTERED -> to == PublicLifecycle.PENDING_ACTIVATION
+        PublicLifecycle.PENDING_ACTIVATION -> to == PublicLifecycle.REGISTERED || to == PublicLifecycle.CANCELLED
         PublicLifecycle.CANCELLED -> false
     }
 

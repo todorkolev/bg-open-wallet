@@ -31,7 +31,7 @@ private const val LEAF_DER = "MIIBtjCCAVygAwIBAgIUBsBPuPd4pgx/GXNAqfGYDVzdG+AwCg
 private const val ROOT_DER = "MIIBljCCAT2gAwIBAgIUMB1MslqfMAXciJKOifCXlw/rFF0wCgYIKoZIzj0EAwIwITEfMB0GA1UEAwwWQkdPVyBTeW50aGV0aWMgUlAgUm9vdDAeFw0yNjA4MjIyMjM4MzZaFw0yNjA5MjEyMjM4MzZaMCExHzAdBgNVBAMMFkJHT1cgU3ludGhldGljIFJQIFJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATJfhycfHk9SKM2AxZEp0/8J6mWaGwutdKPBIn8Mk8EbN2QFBkKpBIVxepmUeTvru5gttqwbejVxdazJxze7Tuho1MwUTAdBgNVHQ4EFgQUmx0xbUcIS0ktpFKslaRebg0wonswHwYDVR0jBBgwFoAUmx0xbUcIS0ktpFKslaRebg0wonswDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiBGmYeO7NRvlF2ZsiKtFh601G2Q8E1SyVJ2yPspoyO7gAIgFv1GNdUYxC3ag2KSlSH3QJFN93CSsHHfwRcvGspktp8="
 private const val LEAF_PRIVATE_KEY = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgg4xgh+IUbb4CrlLQjh7kl95oZ++ad5TbxtAgzthwOIChRANCAASmMI27dpkO/BvUa5zKzvLIBue5jVDePtW4DSIcG+Err4Eg8d70kV4RKAvs8Z5SOxO8y04eZtTw8E6kXX+f1Uze"
 
-private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
+private val TESTS: Map<String, () -> Unit> = linkedMapOf(
     "ac1-signed-request-idempotent-gone" to ::signedRequestIdempotentGone,
     "ac1-access-chain-and-projection-refusals" to ::accessChainAndProjectionRefusals,
     "ac2-one-time-retention-replay" to ::oneTimeRetentionReplay,
@@ -39,7 +39,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "ac4-ac5-route-and-pseudonym-absence" to ::routeAndPseudonymAbsence,
     "obligation-map-completeness" to ::obligationMapCompleteness,
     "portal-loopback-smoke" to ::portalLoopbackSmoke,
-)
+) + fullPresentationTests
 
 fun main(args: Array<String>) {
     val selected = when {

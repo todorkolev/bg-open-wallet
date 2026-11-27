@@ -17,9 +17,11 @@ class EphemeralVerifierStore(
         val presentationDigest: String,
         val expiresAt: Instant,
         var consumed: Boolean = false,
+        val agreement: OnlineResponseAgreement? = null,
     )
     internal fun cancel(requestId: String) = synchronized(this) {
         terminalize(requestId)
+        rawResponses.remove(requestId)?.let(::destroy)
         results.remove(requestId)
         Unit
     }
@@ -62,10 +64,12 @@ class EphemeralVerifierStore(
             throw VerifierRefusal(RefusalCode.REQUEST_EXPIRED)
         }
         if (presentationDigest in replayDigests) throw VerifierRefusal(RefusalCode.RESPONSE_REPLAY)
-        val privateKey = artifact.responseKeyPair.private.encoded?.copyOf()
+        val agreement = artifact.responseAgreement
+        val privateKey = if (agreement != null) byteArrayOf() else artifact.responseKeyPair?.private?.encoded?.copyOf()
             ?: throw VerifierRefusal(RefusalCode.RESPONSE_ENCRYPTION_INVALID)
-        terminalize(requestId)
-        replayDigests[presentationDigest] = now.plusSeconds(REPLAY_TTL_SECONDS)
+        sessions.remove(requestId)
+        runCatching { artifact.responseKeyPair?.private?.destroy() }
+        replayDigests[presentationDigest] = if (agreement == null) now.plusSeconds(REPLAY_TTL_SECONDS) else artifact.expiresAt
         rawResponses[requestId] = RawSlot(
             encryptedRaw.copyOf(),
             privateKey,
@@ -73,6 +77,7 @@ class EphemeralVerifierStore(
             artifact.nonce,
             presentationDigest,
             now.plusSeconds(RAW_RESPONSE_TTL_SECONDS),
+            agreement = agreement,
         )
     }
 
@@ -99,10 +104,14 @@ class EphemeralVerifierStore(
         val keyWorkingCopy = slot.key.copyOf()
         var plaintextWorkingCopy: ByteArray? = null
         val verified = try {
-            ResponseEncryption.decrypt(encryptedWorkingCopy, slot.responseKeyId, slot.requestNonce, keyWorkingCopy).let { plaintext ->
-                plaintextWorkingCopy = plaintext
-                parser(plaintext)
+            val plaintext = try {
+                slot.agreement?.decrypt(encryptedWorkingCopy)
+                    ?: ResponseEncryption.decrypt(encryptedWorkingCopy, slot.responseKeyId, slot.requestNonce, keyWorkingCopy)
+            } catch (_: Exception) {
+                throw VerifierRefusal(RefusalCode.RESPONSE_ENCRYPTION_INVALID)
             }
+            plaintextWorkingCopy = plaintext
+            parser(plaintext)
         } finally {
             encryptedWorkingCopy.fill(0)
             keyWorkingCopy.fill(0)
@@ -112,12 +121,13 @@ class EphemeralVerifierStore(
         }
         val outcome = mapValidation(verified.observation)
         val findingCodes = verified.findingCodes
+        val retainEvidence = slot.agreement == null
         val resultDigest = sha256Hex(
             CanonicalJson.bytes(
                 mapOf(
                     "finding_codes" to findingCodes.sorted(),
                     "outcome" to outcome.name,
-                    "presentation_digest" to slot.presentationDigest,
+                    "presentation_digest" to slot.presentationDigest.takeIf { retainEvidence },
                     "request_id" to requestId,
                 ),
             ),
@@ -130,9 +140,10 @@ class EphemeralVerifierStore(
             now,
             now.plusSeconds(RESULT_TTL_SECONDS),
             if (outcome == ValidationOutcome.VALID) java.util.Map.copyOf(verified.claims) else emptyMap(),
+            verified.ageProof.takeIf { outcome == ValidationOutcome.INDETERMINATE },
         )
         results[requestId] = ResultSlot(result)
-        evidence += EvidenceRecord(resultDigest, outcome)
+        if (retainEvidence) evidence += EvidenceRecord(resultDigest, outcome)
         return result.copy(findingCodes = result.findingCodes.toSet())
     }
 
@@ -185,6 +196,7 @@ class EphemeralVerifierStore(
     private fun destroy(slot: RawSlot) {
         slot.raw.fill(0)
         slot.key.fill(0)
+        runCatching { slot.agreement?.discard() }
         destructionObserver.destroyed(slot.raw.all { it == 0.toByte() }, slot.key.all { it == 0.toByte() })
     }
 
@@ -192,6 +204,6 @@ class EphemeralVerifierStore(
 
     private fun terminalize(requestId: String) {
         val artifact = sessions.remove(requestId) ?: return
-        runCatching { artifact.responseKeyPair.private.destroy() }
+        artifact.discardKey()
     }
 }

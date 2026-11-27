@@ -466,7 +466,7 @@ internal data class CanonOracle(
     }
 }
 
-private class FixtureCaBroker(private val pair: KeyPair = p256()) : CaKeyBroker {
+internal class FixtureCaBroker(private val pair: KeyPair = p256()) : CaKeyBroker {
     override val keyVersionId: String = "rp-access-ca.${B64.encodeToString(sha256(pair.public.encoded))}"
     override fun publicKeySpki(): ByteArray = pair.public.encoded.copyOf()
     override fun signCertificateOrCrl(tbsDer: ByteArray): ByteArray {

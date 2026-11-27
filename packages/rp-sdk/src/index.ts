@@ -49,6 +49,7 @@ export interface SessionGuard {
 export interface StartRequest {
   channel: string;
   requestedClaims: readonly string[];
+  transactionData?: string;
 }
 
 export interface StartResponse {
@@ -69,7 +70,22 @@ export interface RpResult {
   outcome: VerifierOutcome;
   findingCodes: readonly string[];
   claims?: Readonly<Record<string, string | boolean>>;
+  ageProof?: AgeProofPresentation;
 }
+
+export interface AgeProofPresentation {
+  readonly age_at_least_18: true;
+  readonly profile_id: "bg.openwallet.zkp.age-over-18.mdoc";
+  readonly profile_version: 1;
+  readonly findings: Readonly<{
+    proof_cryptography: "VALID";
+    holder_binding: "EXPERIMENTAL_NOT_APPROVED";
+    status: "NOT_EVALUATED_SYNTHETIC_ONLY";
+    overall: "NON_PRODUCTION";
+  }>;
+}
+
+export type VerifierExecutionProfile = "SYNTHETIC_E2E_V1" | "SYNTHETIC_FULL_V1";
 
 export interface VerifierTransport {
   start(request: Readonly<StartRequest>): Promise<StartResponse>;
@@ -87,6 +103,12 @@ const ROUTES: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze(
 
 export const ACTIVE_ROUTE_IDS: readonly string[] = Object.freeze(Object.keys(ROUTES));
 
+const FULL_ROUTES: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
+  BROWSER_INTERMEDIARY: new Set(["given_name", "member"]),
+  AGE_AT_LEAST_18_V1: new Set(["age_at_least_18"]),
+  SYNTHETIC_TS12_SCA: new Set<string>(),
+});
+
 function requireGuardProfile(profile: SessionGuardProfile): void {
   if (
     profile.requestTtlSeconds !== 300 ||
@@ -98,15 +120,22 @@ function requireGuardProfile(profile: SessionGuardProfile): void {
   }
 }
 
-export function requireExactStartRequest(request: StartRequest): void {
+export function requireExactStartRequest(
+  request: StartRequest,
+  profile: VerifierExecutionProfile = "SYNTHETIC_E2E_V1",
+): void {
   if (typeof request !== "object" || request === null || Array.isArray(request)) throw new Error("REQUEST_SHAPE_REJECTED");
   const keys = Object.keys(request).sort();
-  if (keys.length !== 2 || keys[0] !== "channel" || keys[1] !== "requestedClaims" ||
+  const payment = profile === "SYNTHETIC_FULL_V1" && request.channel === "SYNTHETIC_TS12_SCA";
+  if (keys.join(",") !== (payment ? "channel,requestedClaims,transactionData" : "channel,requestedClaims") ||
       typeof request.channel !== "string" || !Array.isArray(request.requestedClaims) ||
       request.requestedClaims.some((claim) => typeof claim !== "string")) {
     throw new Error("REQUEST_SHAPE_REJECTED");
   }
-  const allowed = Object.hasOwn(ROUTES, request.channel) ? ROUTES[request.channel] : undefined;
+  if (payment && (typeof request.transactionData !== "string" ||
+      !/^[A-Za-z0-9_-]{1,65000}$/.test(request.transactionData))) throw new Error("REQUEST_SHAPE_REJECTED");
+  const allowed = Object.hasOwn(ROUTES, request.channel) ? ROUTES[request.channel] :
+    profile === "SYNTHETIC_FULL_V1" && Object.hasOwn(FULL_ROUTES, request.channel) ? FULL_ROUTES[request.channel] : undefined;
   if (allowed === undefined) throw new Error("UNSUPPORTED_ROUTE_BEFORE_REQUEST");
   const claims = new Set(request.requestedClaims);
   if (claims.size !== request.requestedClaims.length) throw new Error("CLAIM_ALLOWLIST_REJECTED");
@@ -175,6 +204,8 @@ export class RpVerifierClient {
   async takeResult(requestId: string): Promise<RpResult> {
     const response = await this.transport.takeResult(requestId);
     if (response.requestId !== requestId) throw new Error("RESULT_BINDING_REJECTED");
+    if (Object.hasOwn(response, "ageProof") || Object.hasOwn(response, "age_at_least_18") ||
+        Object.hasOwn(response.claims, "age_at_least_18")) throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
     const outcome = mapVerifierState(response.state);
     this.guard.consume(requestId);
     const result: RpResult = {
@@ -188,3 +219,4 @@ export class RpVerifierClient {
 }
 
 export * from "./portal.ts";
+export * from "./browser.ts";

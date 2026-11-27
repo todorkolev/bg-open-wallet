@@ -32,7 +32,8 @@ class RpRegistryApplication
 
 @Configuration(proxyBeanMethods = false)
 class RpRegistryConfiguration {
-    @Bean fun canonicalRpProfile(): CanonicalRpProfile = CanonicalRpProfile.load()
+    @Bean fun canonicalRpProfile(): CanonicalRpProfile =
+        CanonicalRpProfile.load(System.getenv("BGOW_RPREG_PROFILE_ID") ?: "onboarding-synthetic-v1")
 
     @ConditionalOnMissingBean(RegistryRuntimeInputs::class)
     @Bean fun registryRuntimeInputs(profile: CanonicalRpProfile): RegistryRuntimeInputs =

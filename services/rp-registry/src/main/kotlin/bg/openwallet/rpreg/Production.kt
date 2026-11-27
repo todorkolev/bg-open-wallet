@@ -51,9 +51,16 @@ object ProductionRegistryRuntime {
         val signer = Ctr036ProjectionSigner(
             httpsUri(required("BGOW_RPREG_PROJECTION_SIGN_URI")), projectionKeyVersion, projectionPublicKey, client,
         )
+        fun registrar(role: String): AuthorityKey {
+            val prefix = "BGOW_RPREG_$role"
+            val principal = if (profile.profileId == FULL_PROFILE_ID) RegistrarPrincipal(
+                required("BGOW_RPREG_KEYCLOAK_ISSUER"), required("${prefix}_SUBJECT"),
+            ) else null
+            return AuthorityKey(required("${prefix}_KEY_ID"), publicKey("${prefix}_PUBLIC_KEY_X509"), principal)
+        }
         val authorities = RegistryAuthorities(
-            AuthorityKey(required("BGOW_RPREG_MAKER_KEY_ID"), publicKey("BGOW_RPREG_MAKER_PUBLIC_KEY_X509")),
-            AuthorityKey(required("BGOW_RPREG_CHECKER_KEY_ID"), publicKey("BGOW_RPREG_CHECKER_PUBLIC_KEY_X509")),
+            registrar("MAKER"),
+            registrar("CHECKER"),
             AuthorityKey(required("BGOW_RPREG_LOOKUP_KEY_ID"), publicKey("BGOW_RPREG_LOOKUP_PUBLIC_KEY_X509")),
         )
         val namespace = ProjectionNamespace(profile.projectionArtifactId, profile.profileId, context.runId)

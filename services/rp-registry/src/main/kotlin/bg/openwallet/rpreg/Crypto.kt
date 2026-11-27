@@ -56,7 +56,15 @@ class OpsKeysProjectionSigner(
     }.signature.let(::derEcdsaToLowP1363)
 }
 
-data class AuthorityKey(val keyId: String, val publicKey: PublicKey)
+data class RegistrarPrincipal(val issuer: String, val subject: String) {
+    init {
+        val uri = java.net.URI(issuer)
+        require(uri.scheme == "https" && uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null)
+        require(subject.isNotBlank() && subject.length <= 256)
+    }
+}
+
+data class AuthorityKey(val keyId: String, val publicKey: PublicKey, val principal: RegistrarPrincipal? = null)
 
 data class RegistryAuthorities(
     val maker: AuthorityKey,
@@ -244,7 +252,12 @@ internal class ProofVerifier(private val authorities: RegistryAuthorities, priva
         val proof = verifyAuthenticated(
             compact, authority, "application/vnd.bg-open-wallet.rp-lifecycle-approval.v1+jws",
         )
-        val expectedFields = setOf("role", "body_sha256", "request_id", "idempotency_key", "iat", "exp", "jti")
+        val principal = authority.principal
+        val base = setOf("role", "body_sha256", "request_id", "idempotency_key", "iat", "exp", "jti")
+        val expectedFields = if (principal == null) base else base + setOf("iss", "sub", "scope")
+        if (principal != null && (proof.payload["iss"]?.asString() != principal.issuer ||
+                proof.payload["sub"]?.asString() != principal.subject || proof.payload["scope"]?.asString() != "RP_REGISTRAR")
+        ) throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         if (proof.payload.propertyNames().toSet() != expectedFields || proof.payload["role"].asString() != role ||
             proof.payload["body_sha256"].asString() != expectedBodyDigest ||
             proof.payload["request_id"].asString() != expectedRequestId ||
@@ -279,6 +292,7 @@ internal class ProofVerifier(private val authorities: RegistryAuthorities, priva
     }
 
     private fun verifyAuthenticated(compact: String, authority: AuthorityKey, expectedTyp: String): VerifiedProof {
+        if (compact.length !in 1..8192) throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         val segments = compact.split('.')
         if (segments.size != 3) throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         val headerBytes = decodeB64(segments[0])

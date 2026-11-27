@@ -1,0 +1,455 @@
+package bg.openwallet.verifier
+
+import bg.openwallet.adapters.paymentsca.PAYMENT_ORIGIN
+import bg.openwallet.adapters.paymentsca.PAYMENT_RP_ID
+import bg.openwallet.adapters.paymentsca.PaymentDecision
+import bg.openwallet.adapters.paymentsca.PaymentStateStore
+import bg.openwallet.adapters.paymentsca.PspAcknowledgement
+import bg.openwallet.adapters.paymentsca.ScaAuthentication
+import bg.openwallet.adapters.paymentsca.ScaConnector
+import bg.openwallet.adapters.paymentsca.ScaRefusal
+import bg.openwallet.adapters.paymentsca.ScaRefusalCode
+import bg.openwallet.adapters.paymentsca.Ts12Catalogue
+import bg.openwallet.adapters.paymentsca.Ts12TransactionType
+import bg.openwallet.validationservice.AGE_PROOF_PROFILE
+import bg.openwallet.validationservice.AgeCircuitEngine
+import bg.openwallet.validationservice.AgeProofInputState
+import bg.openwallet.validationservice.AgeProofPolicy
+import bg.openwallet.validationservice.AgeProofVerifier
+import bg.openwallet.validationservice.FullCredentialTrust
+import bg.openwallet.validationservice.FullCredentialType
+import bg.openwallet.validationservice.FullIssuerBinding
+import bg.openwallet.validationservice.FullSdJwtVerifier
+import bg.openwallet.validationservice.LoadedAgeCircuit
+import bg.openwallet.validationservice.LocalStatus
+import com.upokecenter.cbor.CBORObject
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.charset.StandardCharsets.US_ASCII
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyPair
+import java.security.cert.X509Certificate
+import java.time.Instant
+import java.util.Base64
+
+private const val FULL_RUN = "AAAAAAAAAAAAAAAAAAAAAA"
+private const val INTERMEDIARY = "rp-syn-browser-intermediary"
+private const val FINAL_RP = "rp-syn-demo-membership-a"
+private const val AGE_RP = "rp-syn-demo-membership-b"
+private const val INTERMEDIARY_ORIGIN = "https://egov-login.rp.bg-open-wallet.test"
+private const val MEMBERSHIP_ORIGIN = "https://membership.rp.bg-open-wallet.test"
+private const val MEMBERSHIP_AUDIENCE = "origin:$MEMBERSHIP_ORIGIN"
+private val TEST_TIME = Instant.parse("2026-08-22T22:40:00Z")
+private val PAYMENT_PAYLOAD = """{"transaction_id":"t1","payee":{"id":"example","name":"Demo payee"},"currency":"EUR","amount":5.23}"""
+
+internal val fullPresentationTests = linkedMapOf<String, () -> Unit>(
+    "full-browser-encrypted-combined-result" to { FullFixture().use {
+        val session = it.browser()
+        val jar = it.backend.fetch(session.requestId).body
+        val payload = it.request(jar)
+        val credentials = (payload["dcql_query"] as Map<*, *>)["credentials"] as List<*>
+        check(credentials.map { (it as Map<*, *>)["id"] } == listOf("pid", "membership"))
+        check(payload["intermediary"] == mapOf("id" to INTERMEDIARY, "role" to "INTERMEDIARY", "audience" to INTERMEDIARY_ORIGIN))
+        check(payload["downstream_rp"] == mapOf("id" to FINAL_RP, "audience" to MEMBERSHIP_AUDIENCE,
+            "purpose" to "SYNTHETIC_DEMO_MEMBERSHIP"))
+        check(payload["response_uri"] == "$INTERMEDIARY_ORIGIN/oid4vp/browser-response/${session.requestId}")
+        val response = it.browserResponse(jar)
+        it.backend.submit(session.requestId, response, MEMBERSHIP_ORIGIN)
+        it.refuses(RefusalCode.RESPONSE_REPLAY) { it.backend.submit(session.requestId, response, MEMBERSHIP_ORIGIN) }
+        val result = checkNotNull(it.backend.takeResult(session.requestId))
+        check(result.outcome == ValidationOutcome.VALID && result.claims == mapOf("given_name" to "Demo", "member" to "true"))
+        check(it.store.diagnostics().let { d -> d.sessions == 0 && d.rawResponses == 0 && d.results == 0 && d.evidenceRecords.isEmpty() })
+        it.clock.advance(300)
+        it.backend.purgeExpired()
+        check(it.store.diagnostics().replayDigests == 0)
+    } },
+    "full-browser-partial-failure" to { FullFixture().use {
+        val session = it.browser()
+        val jar = it.backend.fetch(session.requestId).body
+        it.membershipStatus = LocalStatus.INVALID
+        it.backend.submit(session.requestId, it.browserResponse(jar), MEMBERSHIP_ORIGIN)
+        val result = checkNotNull(it.backend.takeResult(session.requestId))
+        check(result.outcome == ValidationOutcome.INVALID && result.claims.isEmpty())
+    } },
+    "full-browser-origin-and-audience-mixup" to { FullFixture().use {
+        val invalidOrigin = it.browser()
+        val jar = it.backend.fetch(invalidOrigin.requestId).body
+        it.refuses(RefusalCode.BROWSER_ORIGIN_MISMATCH) {
+            it.backend.submit(invalidOrigin.requestId, it.browserResponse(jar), INTERMEDIARY_ORIGIN)
+        }
+        check(it.backend.fetch(invalidOrigin.requestId).status == 410)
+        val mixed = it.browser()
+        val mixedJar = it.backend.fetch(mixed.requestId).body
+        it.backend.submit(mixed.requestId, it.browserResponse(mixedJar, "origin:$PAYMENT_ORIGIN"), MEMBERSHIP_ORIGIN)
+        val result = checkNotNull(it.backend.takeResult(mixed.requestId))
+        check(result.outcome == ValidationOutcome.INVALID && result.claims.isEmpty())
+    } },
+    "full-browser-unregistered-or-cross-record-intermediary" to { FullFixture().use {
+        it.refuses(RefusalCode.INTERMEDIARY_MISMATCH) { it.newBackend(intermediary = it.ageBuilder).start(it.browserIntent) }
+        val active = it.browser()
+        it.setStatus(INTERMEDIARY, "SUSPENDED")
+        it.refuses(RefusalCode.RP_REVOKED) { it.browser() }
+        check(it.backend.fetch(active.requestId).status == 410)
+        it.setStatus(INTERMEDIARY, "REGISTERED")
+        check(it.browser().requestId != active.requestId)
+        it.setStatus(FINAL_RP, "CANCELLED")
+        it.refuses(RefusalCode.RP_REVOKED) { it.browser() }
+    } },
+    "full-browser-crash-destructive-retry" to { FullFixture().use {
+        val first = it.browser()
+        val jar = it.backend.fetch(first.requestId).body
+        val response = it.browserResponse(jar)
+        val restarted = it.newBackend()
+        it.refuses(RefusalCode.REQUEST_NOT_FOUND) { restarted.submit(first.requestId, response, MEMBERSHIP_ORIGIN) }
+        val fresh = restarted.start(it.browserIntent)
+        check(first.requestId != fresh.requestId)
+        it.refuses(RefusalCode.RESPONSE_ENCRYPTION_INVALID) { restarted.submit(fresh.requestId, response, MEMBERSHIP_ORIGIN) }
+        check(restarted.fetch(fresh.requestId).status == 410)
+    } },
+    "full-payment-signed-jar-four-schemas" to { FullFixture().use {
+        val variants = mapOf(
+            Ts12TransactionType.PAYMENT to PAYMENT_PAYLOAD,
+            Ts12TransactionType.LOGIN_RISK to """{"transaction_id":"t2","action":"Log in"}""",
+            Ts12TransactionType.ACCOUNT_ACCESS to """{"transaction_id":"t3"}""",
+            Ts12TransactionType.E_MANDATE to """{"transaction_id":"t4","payment_payload":$PAYMENT_PAYLOAD}""",
+        )
+        variants.forEach { (type, payload) ->
+            val data = it.transaction(type, payload)
+            val session = it.payment(data)
+            val original = it.backend.fetch(session.requestId).body
+            val request = it.request(original)
+            check(request["transaction_data"] == listOf(data) && request["sca_attestation_policy"] == b64Url(it.paymentPolicy))
+            check(it.connector.forward(PAYMENT_RP_ID, session.requestId, original).walletRequest().contentEquals(original))
+            val corrupted = original.copyOf().also { copy -> copy[copy.lastIndex - 1] =
+                (if (copy[copy.lastIndex - 1] == 'A'.code.toByte()) 'B' else 'A').code.toByte() }
+            check((runCatching { it.connector.forward(PAYMENT_RP_ID, session.requestId, corrupted) }
+                .exceptionOrNull() as? ScaRefusal)?.code == ScaRefusalCode.INVALID_REQUEST_JAR)
+        }
+    } },
+    "full-payment-jar-policy-and-encryption-required" to { FullFixture().use {
+        val session = it.payment()
+        val jar = it.backend.fetch(session.requestId).body
+        val body = it.request(jar)
+        val metadata = checkNotNull(body["client_metadata"] as? Map<*, *>)
+        val mutations = listOf(
+            body - "sca_attestation_policy",
+            body + ("sca_attestation_policy" to b64Url("altered".toByteArray(US_ASCII))),
+            body + ("client_metadata" to (metadata - "jwks")),
+            body + ("client_metadata" to (metadata + ("encrypted_response_enc_values_supported" to listOf("A128GCM")))),
+            body + ("response_mode" to "direct_post"),
+        )
+        mutations.forEach { changed ->
+            val signed = it.resignPayment(jar, changed)
+            val refused = runCatching { it.connector.forward(PAYMENT_RP_ID, session.requestId, signed) }.exceptionOrNull()
+            check(refused is ScaRefusal && refused.code == ScaRefusalCode.WRONG_POLICY)
+        }
+    } },
+    "full-payment-authentication-is-separate" to { FullFixture().use {
+        val session = it.payment()
+        val jar = it.backend.fetch(session.requestId).body
+        it.backend.submit(session.requestId, it.paymentResponse(jar))
+        val result = checkNotNull(it.backend.takeResult(session.requestId))
+        check(result.outcome == ValidationOutcome.VALID && result.findingCodes == setOf("SCA_AUTHENTICATED"))
+        val state = it.states.authenticate(session.requestId, ScaAuthentication.AUTHENTICATED)
+        check(state.decision == PaymentDecision.PENDING && state.acknowledgement == PspAcknowledgement.PENDING)
+    } },
+    "full-payment-unregistered-or-cross-record-rp" to { FullFixture().use {
+        val active = it.payment()
+        val jar = it.backend.fetch(active.requestId).body
+        check((runCatching { it.connector.forward(FINAL_RP, active.requestId, jar) }.exceptionOrNull() as? ScaRefusal)
+            ?.code == ScaRefusalCode.RP_REVOKED)
+        it.refuses(RefusalCode.RP_REVOKED) { it.newBackend(payment = it.ageBuilder).start(it.paymentIntent()) }
+        it.setStatus(PAYMENT_RP_ID, "SUSPENDED")
+        it.refuses(RefusalCode.RP_REVOKED) { it.payment() }
+        it.refuses(RefusalCode.RP_REVOKED) { it.backend.submit(active.requestId, it.paymentResponse(jar)) }
+    } },
+    "full-payment-cancellation" to { FullFixture().use {
+        val active = it.payment()
+        val jar = it.backend.fetch(active.requestId).body
+        it.backend.cancel(active.requestId)
+        it.refuses(RefusalCode.REQUEST_TERMINAL) { it.backend.submit(active.requestId, it.paymentResponse(jar)) }
+        val state = it.states.authenticate(active.requestId, ScaAuthentication.REFUSED)
+        check(state.decision == PaymentDecision.PENDING && state.acknowledgement == PspAcknowledgement.PENDING)
+    } },
+    "full-payment-expired-consent" to { FullFixture().use {
+        val active = it.payment()
+        val jar = it.backend.fetch(active.requestId).body
+        val response = it.paymentResponse(jar)
+        it.clock.advance(300)
+        it.refuses(RefusalCode.EXPIRED_CONSENT) { it.backend.submit(active.requestId, response) }
+        check(it.backend.fetch(active.requestId).status == 410)
+    } },
+    "full-payment-psp-outage" to { FullFixture().use {
+        val active = it.payment()
+        val jar = it.backend.fetch(active.requestId).body
+        it.pspAvailable = false
+        it.refuses(RefusalCode.PSP_OUTAGE) { it.payment() }
+        it.backend.submit(active.requestId, it.paymentResponse(jar))
+        val result = checkNotNull(it.backend.takeResult(active.requestId))
+        check(result.outcome != ValidationOutcome.VALID && result.findingCodes == setOf("PSP_OUTAGE"))
+    } },
+    "full-age-proof-http-output-allowlist" to { FullFixture().use { fixture ->
+        val session = fixture.backend.start(PresentationIntent(AGE_PROOF_ROUTE, setOf("age_at_least_18")))
+        val jar = fixture.backend.fetch(session.requestId).body
+        fixture.backend.submit(session.requestId, fixture.ageResponse(session, jar))
+        val token = "A".repeat(32)
+        VerifierHttpServer(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), fixture.backend, token).use { server ->
+            server.start()
+            HttpClient.newHttpClient().use { client ->
+                val http = HttpRequest.newBuilder(URI("http://localhost:${server.port}/v1/presentations/${session.requestId}/result"))
+                    .header("Authorization", "Bearer $token").header("X-BGOW-Run", FULL_RUN)
+                    .POST(HttpRequest.BodyPublishers.noBody()).build()
+                val response = client.send(http, HttpResponse.BodyHandlers.ofByteArray())
+                check(response.statusCode() == 200)
+                val wire = StrictJson.objectValue(response.body())
+                check(wire == mapOf(
+                    "requestId" to session.requestId, "state" to "INDETERMINATE", "age_at_least_18" to true,
+                    "profile_id" to AGE_PROOF_PROFILE, "profile_version" to 1L, "findings" to mapOf(
+                        "proof_cryptography" to "VALID", "holder_binding" to "EXPERIMENTAL_NOT_APPROVED",
+                        "status" to "NOT_EVALUATED_SYNTHETIC_ONLY", "overall" to "NON_PRODUCTION",
+                    ),
+                ))
+                check(client.send(http, HttpResponse.BodyHandlers.discarding()).statusCode() == 409)
+            }
+        }
+    } },
+)
+
+private class FullFixture : AutoCloseable {
+    private val entropy = SystemEntropy()
+    val clock = MutableClock(TEST_TIME)
+    private val registryKey = entropy.p256KeyPair()
+    private val rootKey = entropy.p256KeyPair()
+    private val root = certificate("root", "root", rootKey, rootKey, true, 400)
+    private val pid = issuer("pid", 401)
+    private val membership = issuer("membership", 402)
+    private val aspsp = issuer("aspsp", 403)
+    val states = PaymentStateStore(clock)
+    val store = EphemeralVerifierStore(clock)
+    var membershipStatus = LocalStatus.VALID
+    var pspAvailable = true
+    private val proofBytes = byteArrayOf(4, 2)
+    private val proofPolicy = AgeProofPolicy(sha256Hex(proofBytes), "a".repeat(64), "b".repeat(64), "c".repeat(64),
+        "Longfellow-v0.9-circuit-7", TEST_TIME.minusSeconds(1), TEST_TIME.plusSeconds(3600))
+    private val proofVerifier = AgeProofVerifier(clock, proofPolicy, mapOf(proofPolicy.circuitSha256 to proofBytes), object : AgeCircuitEngine {
+        override fun loadVerifiedCircuit(bytes: ByteArray) = LoadedAgeCircuit { proof, _ ->
+            bytes.contentEquals(proofBytes) && proof.contentEquals(proofBytes)
+        }
+    }) { AgeProofInputState.CURRENT }
+
+    private val registry = SignedRpRegistryProjection(FULL_RUN, clock, registryKey.public, "synthetic-full-v1")
+    private val intermediary = access(INTERMEDIARY, "RP-SYN-BROWSER-INTERMEDIARY", "browser-intermediary-request",
+        "SYNTHETIC_BROWSER_INTERMEDIARY", INTERMEDIARY_ORIGIN, 411, downstream = FINAL_RP)
+    private val final = access(FINAL_RP, "RP-SYN-DEMO-MEMBERSHIP-A", "membership-rp-a-request",
+        "SYNTHETIC_DEMO_MEMBERSHIP", MEMBERSHIP_ORIGIN, 412, claims = setOf("given_name", "member"))
+    private val age = access(AGE_RP, "RP-SYN-DEMO-MEMBERSHIP-B", "membership-rp-b-request",
+        "SYNTHETIC_DEMO_MEMBERSHIP", MEMBERSHIP_ORIGIN, 413, claims = setOf("member"), predicates = setOf("age_at_least_18"))
+    private val payment = access(PAYMENT_RP_ID, "RP-SYN-TS12-PAYMENT", "payment-rp-request",
+        "SYNTHETIC_TS12_SCA", PAYMENT_ORIGIN, 414, types = Ts12TransactionType.entries.map { it.id }.toSet())
+    private val access = listOf(intermediary, final, age, payment)
+    private val statuses = access.associate { it.credentials.projection.rpId to "REGISTERED" }.toMutableMap()
+    private var sequence = 0L
+    private var previousDigest = "0".repeat(64)
+
+    init { publish() }
+
+    private val directory = Path.of("upstream/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/docs/technical-specifications/api")
+    val paymentPolicy = CanonicalJson.bytes(mapOf(
+        "vct" to FullCredentialType.PSP_SCA.vct, "category" to "urn:eu:europa:ec:eudi:sua:sca",
+        "transaction_data_types" to Ts12TransactionType.entries.associate { it.id to mapOf(
+            "schema_sha256" to it.schemaSha256, "ui_labels" to mapOf("bg" to mapOf("title" to "Потвърди"), "en" to mapOf("title" to "Confirm")),
+        ) }, "disclosure_policy" to mapOf("purpose" to "sca_authentication", "retain" to false),
+    ))
+    val connector = ScaConnector(clock, paymentRpProjection(registry, FULL_RUN),
+        Ts12Catalogue(Ts12TransactionType.entries.associateWith { Files.readAllBytes(directory.resolve(it.fileName)) }),
+        sha256Hex(paymentPolicy), { pspAvailable })
+    private val credentialVerifier = FullSdJwtVerifier(clock, object : FullCredentialTrust {
+        override fun issuer(type: FullCredentialType, now: Instant): FullIssuerBinding {
+            val issuer = if (type == FullCredentialType.MEMBERSHIP) membership else aspsp
+            return FullIssuerBinding(issuer.name, sha256Hex(issuer.key.public.encoded), TEST_TIME.plusSeconds(4_000), root.encoded)
+        }
+        override fun status(type: FullCredentialType, referenceUri: String, index: Int, now: Instant): LocalStatus {
+            if (index != 7 || referenceUri != statusUri(type.issuerOrigin)) return LocalStatus.UNKNOWN
+            return if (type == FullCredentialType.MEMBERSHIP) membershipStatus else LocalStatus.VALID
+        }
+    })
+    private val pidValidation = ValidatedPidPresentation(clock, root.encoded, PidStatusProjection { uri, index, _ ->
+        if (uri == statusUri("https://pid.bg-open-wallet.test") && index == 7) LocalStatus.VALID else LocalStatus.UNKNOWN
+    })
+    val ageBuilder = builder(age)
+    private val intermediaryBuilder = builder(intermediary)
+    private val paymentBuilder = builder(payment)
+    val backend = newBackend(store = store)
+    val browserIntent = PresentationIntent(BROWSER_INTERMEDIARY_ROUTE, setOf("given_name", "member"))
+
+    fun newBackend(
+        intermediary: OnlineRequestBuilder = intermediaryBuilder,
+        payment: OnlineRequestBuilder = paymentBuilder,
+        store: EphemeralVerifierStore = EphemeralVerifierStore(clock),
+    ) = PresentationBackend(FULL_RUN, clock, OnlineRequestBuilder(clock, entropy, verifierCredentials(), byteArrayOf(9)),
+        registry, pidValidation, store, entropy, FullPresentationLanes(registry, credentialVerifier, intermediary,
+            payment, connector, states, ageBuilder, proofVerifier, paymentPolicy))
+
+    fun browser() = backend.start(browserIntent)
+    fun paymentIntent(data: String = transaction(Ts12TransactionType.PAYMENT, PAYMENT_PAYLOAD)) =
+        PresentationIntent(PAYMENT_SCA_ROUTE, emptySet(), data)
+    fun payment(data: String = transaction(Ts12TransactionType.PAYMENT, PAYMENT_PAYLOAD)) = backend.start(paymentIntent(data))
+
+    fun transaction(type: Ts12TransactionType, payload: String): String = b64Url(
+        """{"type":"${type.id}","credential_ids":["sca"],"transaction_data_hashes_alg":["sha-256"],"payload":$payload}""".toByteArray(US_ASCII),
+    )
+
+    fun request(jar: ByteArray): Map<String, Any?> =
+        StrictJson.objectValue(Base64.getUrlDecoder().decode(jar.toString(US_ASCII).split('.')[1]))
+
+    fun resignPayment(jar: ByteArray, body: Map<String, Any?>): ByteArray {
+        val header = jar.toString(US_ASCII).substringBefore('.')
+        val input = "$header.${b64Url(CanonicalJson.bytes(body))}"
+        val signature = payment.credentials.signer.sign(input.toByteArray(US_ASCII))
+        return "$input.${b64Url(signature)}".toByteArray(US_ASCII)
+    }
+
+    fun browserResponse(jar: ByteArray, audience: String = MEMBERSHIP_AUDIENCE): ByteArray {
+        val body = request(jar)
+        val nonce = body["nonce"] as String
+        val pidVp = presentation(pid, "https://pid.bg-open-wallet.test", "urn:eudi:pid:1", audience, nonce, "given_name" to "Demo")
+        val memberVp = presentation(membership, FullCredentialType.MEMBERSHIP.issuerOrigin, FullCredentialType.MEMBERSHIP.vct,
+            audience, nonce, "member" to true)
+        return encryptResponse(jar, CanonicalJson.bytes(mapOf("state" to body["state"], "origin" to MEMBERSHIP_ORIGIN,
+            "aud" to audience, "vp_token" to mapOf("pid" to listOf(pidVp), "membership" to listOf(memberVp)))))
+    }
+
+    fun paymentResponse(jar: ByteArray): ByteArray {
+        val body = request(jar)
+        val data = (body["transaction_data"] as List<*>).single() as String
+        val pspVp = presentation(aspsp, FullCredentialType.PSP_SCA.issuerOrigin, FullCredentialType.PSP_SCA.vct,
+            body["client_id"] as String, body["nonce"] as String, null, mapOf(
+                "jti" to b64Url(entropy.bytes(24)), "response_mode" to "direct_post.jwt",
+                "amr" to listOf(mapOf("knowledge" to "pin_6_or_more_digits"), mapOf("possession" to "other")),
+                "transaction_data_hashes" to listOf(b64Url(sha256(data.toByteArray(US_ASCII)))),
+                "transaction_data_hashes_alg" to "sha-256",
+            ))
+        return encryptResponse(jar, CanonicalJson.bytes(mapOf("state" to body["state"], "vp_token" to mapOf("sca" to listOf(pspVp)))))
+    }
+
+    fun ageResponse(session: PortalPresentation, jar: ByteArray): ByteArray {
+        val body = request(jar)
+        val wire = CBORObject.NewArray()
+        listOf(AGE_PROOF_PROFILE, 1, proofPolicy.parameterVersion, proofPolicy.circuitSha256, proofPolicy.definitionSha256,
+            proofPolicy.stateSha256, proofPolicy.deploymentSha256, session.requestId, MEMBERSHIP_ORIGIN,
+            body["client_id"], body["nonce"], sha256Hex(jar), proofBytes).forEach { wire.Add(CBORObject.FromObject(it)) }
+        return encryptResponse(jar, CanonicalJson.bytes(mapOf("state" to body["state"],
+            "vp_token" to mapOf("age_proof" to listOf(b64Url(wire.EncodeToBytes()))))))
+    }
+
+    fun setStatus(rpId: String, status: String) { statuses[rpId] = status; publish() }
+
+    fun refuses(expected: RefusalCode, action: () -> Any) {
+        val failure = runCatching(action).exceptionOrNull()
+        check(failure is VerifierRefusal && failure.code == expected) { "expected $expected but got $failure" }
+    }
+
+    private fun publish() {
+        val now = clock.instant()
+        val records = access.map { registrar ->
+            val rp = registrar.credentials.projection
+            val scope = checkNotNull(rp.full)
+            val fields = mapOf(
+                "rp_id" to rp.rpId, "service_id" to rp.serviceId, "service_instance_id" to rp.serviceInstanceId,
+                "intended_use" to rp.intendedUse, "policy_version" to rp.policyVersion,
+            )
+            fields + mapOf(
+                "status" to statuses.getValue(rp.rpId), "use_case_id" to registrar.useCase, "channel" to "ONLINE_OPENID4VP",
+                "allowed_attributes" to rp.allowedClaims.sorted(), "allowed_downstream_rp" to scope.allowedDownstreamRp,
+                "allowed_transaction_types" to scope.transactionTypes.sorted(), "allowed_predicates" to scope.predicates.sorted(),
+                "origin" to scope.origin, "audience" to scope.audience, "access_certificate_reference" to mapOf(
+                    "issuer_key_id" to "rp-access-ca", "leaf_key_id" to scope.leafKeyId, "status" to "VALID",
+                    "leaf_der_sha256" to rp.leafDerSha256, "leaf_spki_sha256" to rp.leafSpkiSha256,
+                    "crl_distribution_point" to "https://trust.bg-open-wallet.test/rp-access/$FULL_RUN/crl.crl",
+                    "crl_sha256" to "a".repeat(64), "not_before" to TEST_TIME.minusSeconds(60).toString(),
+                    "not_after" to TEST_TIME.plusSeconds(3600).toString(),
+                    "crl_this_update" to TEST_TIME.toString(), "crl_next_update" to TEST_TIME.plusSeconds(3_600).toString(),
+                    "binding" to fields + ("allowed_attributes_sha256" to sha256Hex(CanonicalJson.bytes(mapOf(
+                        "domain" to "BGOW_RP_ALLOWED_ATTRIBUTES_V1", "allowed_attributes" to rp.allowedClaims.sorted(),
+                    )))),
+                ),
+            )
+        }
+        val decision = mapOf("registry_profile" to "synthetic-rp-registry-v1", "registration_certificate" to "DISABLED",
+            "records" to records)
+        val compact = signed(mapOf("alg" to "ES256", "kid" to "rp-projection-signer.${b64Url(sha256(registryKey.public.encoded))}",
+            "typ" to "application/vnd.bg-open-wallet.rp-registry-projection.v1+jws"), mapOf(
+            "profile_id" to "synthetic-full-v1", "run_id" to FULL_RUN, "sequence" to sequence,
+            "previous_digest" to previousDigest, "issued_at" to now.toString(), "expires_at" to now.plusSeconds(86_400).toString(),
+            "payload_digest" to sha256Hex(CanonicalJson.bytes(decision)), "payload" to decision,
+        ), registryKey).toByteArray(US_ASCII)
+        registry.accept(listOf(compact))
+        sequence++
+        previousDigest = sha256Hex(compact)
+    }
+
+    private fun presentation(
+        issuer: Issuer, origin: String, vct: String, audience: String, nonce: String, claim: Pair<String, Any>?,
+        extra: Map<String, Any?> = emptyMap(),
+    ): String {
+        val holder = entropy.p256KeyPair()
+        val public = requireP256(holder.public)
+        val jwk = mapOf("kty" to "EC", "crv" to "P-256", "x" to b64Url(fixedUnsigned(public.w.affineX)),
+            "y" to b64Url(fixedUnsigned(public.w.affineY)))
+        val disclosure = claim?.let { b64Url(CanonicalJson.bytes(listOf(b64Url(entropy.bytes(16)), it.first, it.second))) }
+        val digests = listOf(b64Url(sha256((disclosure ?: "undisclosed").toByteArray(US_ASCII))))
+        val kid = if (issuer == pid) "pid-sd-jwt-signer.${b64Url(sha256(issuer.key.public.encoded))}" else issuer.name
+        val token = signed(mapOf("alg" to "ES256", "typ" to "dc+sd-jwt", "kid" to kid,
+            "x5c" to listOf(B64_STANDARD.encodeToString(issuer.cert.encoded))), mapOf(
+            "_sd" to digests, "_sd_alg" to "sha-256", "cnf" to mapOf("jwk" to jwk),
+            "iss" to origin, "vct" to vct, "iat" to TEST_TIME.epochSecond, "nbf" to TEST_TIME.epochSecond,
+            "exp" to TEST_TIME.epochSecond + 3_600, "status" to mapOf("status_list" to mapOf("uri" to statusUri(origin), "idx" to 7)),
+        ), issuer.key)
+        val sd = if (disclosure == null) "$token~" else "$token~$disclosure~"
+        return sd + signed(mapOf("alg" to "ES256", "typ" to "kb+jwt"), mapOf(
+            "aud" to audience, "nonce" to nonce, "iat" to TEST_TIME.epochSecond,
+            "sd_hash" to b64Url(sha256(sd.toByteArray(US_ASCII))),
+        ) + extra, holder)
+    }
+
+    private fun statusUri(origin: String) = "$origin/status/test"
+    private data class Issuer(val name: String, val key: KeyPair, val cert: X509Certificate)
+    private fun issuer(name: String, serial: Long): Issuer {
+        val key = entropy.p256KeyPair()
+        return Issuer(name, key, certificate("root", name, key, rootKey, false, serial))
+    }
+
+    private data class Registration(val useCase: String, val credentials: OnlineRequestCredentials)
+    private fun access(rpId: String, useCase: String, namespace: String, purpose: String, origin: String, serial: Long,
+        claims: Set<String> = emptySet(), downstream: String? = null, types: Set<String> = emptySet(),
+        predicates: Set<String> = emptySet(),
+    ): Registration {
+        val key = entropy.p256KeyPair()
+        val leaf = certificate("root", rpId, key, rootKey, false, serial).encoded
+        val keyId = "$namespace-signer.${b64Url(sha256(key.public.encoded))}"
+        val binding = ProjectionBinding(rpId, "urn:bgow:synthetic:service:$namespace", "$rpId-v1", purpose,
+            "$rpId-policy-v1", claims, sha256Hex(leaf), sha256Hex(key.public.encoded),
+            FullRpScope(origin, origin, keyId, downstream, types, predicates))
+        return Registration(useCase, OnlineRequestCredentials(leaf, listOf(leaf), root.encoded,
+            LocalEs256Signer.fromPkcs8(key.private.encoded, key.public), binding))
+    }
+
+    private fun builder(registration: Registration) = OnlineRequestBuilder(clock, entropy, registration.credentials, byteArrayOf(9),
+        OnlineResponseAgreements { id, nonce ->
+            val pair = entropy.p256KeyPair()
+            val public = requireP256(pair.public)
+            object : OnlineResponseAgreement {
+                override val keyId = id
+                override val x = b64Url(fixedUnsigned(public.w.affineX))
+                override val y = b64Url(fixedUnsigned(public.w.affineY))
+                override fun decrypt(compact: ByteArray) = ResponseEncryption.decrypt(compact, keyId, nonce, pair.private.encoded)
+                override fun discard() { runCatching { pair.private.destroy() } }
+            }
+        })
+    override fun close() = proofVerifier.close()
+}

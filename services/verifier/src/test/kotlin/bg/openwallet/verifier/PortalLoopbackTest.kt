@@ -97,10 +97,13 @@ internal fun portalLoopbackSmoke() {
     }
 }
 
-private fun certificate(issuer: String, subject: String, public: KeyPair, signing: KeyPair, ca: Boolean, serial: Long): X509Certificate {
+internal fun certificate(issuer: String, subject: String, public: KeyPair, signing: KeyPair, ca: Boolean, serial: Long): X509Certificate {
     val builder = JcaX509v3CertificateBuilder(X500Name("CN=$issuer"), BigInteger.valueOf(serial),
         Date.from(START.minusSeconds(86_400)), Date.from(START.plusSeconds(86_400)), X500Name("CN=$subject"), public.public)
         .addExtension(Extension.basicConstraints, true, BasicConstraints(ca))
+        .addExtension(Extension.keyUsage, true, org.bouncycastle.asn1.x509.KeyUsage(
+            if (ca) org.bouncycastle.asn1.x509.KeyUsage.keyCertSign else org.bouncycastle.asn1.x509.KeyUsage.digitalSignature,
+        ))
     return JcaX509CertificateConverter().getCertificate(builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(signing.private)))
 }
 
@@ -148,8 +151,11 @@ private fun registryProjection(
             sha256Hex(CanonicalJson.bytes(mapOf("domain" to "BGOW_RP_ALLOWED_ATTRIBUTES_V1", "allowed_attributes" to claims)))),
     )
     val decision = mapOf("registry_profile" to "synthetic-rp-registry-v1", "registration_certificate" to "DISABLED",
-        "records" to listOf(fields + mapOf("use_case_id" to "RP-SYN-EGOV-LOGIN", "status" to status,
-            "channel" to "ONLINE_OPENID4VP", "allowed_attributes" to claims, "access_certificate_reference" to accessRef)))
+        "records" to listOf(
+            fields + mapOf("use_case_id" to "RP-SYN-EGOV-LOGIN", "status" to status,
+                "channel" to "ONLINE_OPENID4VP", "allowed_attributes" to claims, "access_certificate_reference" to accessRef),
+            mapOf("rp_id" to "rp-syn-age-check", "use_case_id" to "RP-SYN-AGE-CHECK", "status" to "SUSPENDED"),
+        ))
     return signed(mapOf("alg" to "ES256", "kid" to "rp-projection-signer.${b64Url(sha256(signer.public.encoded))}",
         "typ" to "application/vnd.bg-open-wallet.rp-registry-projection.v1+jws"), mapOf(
         "profile_id" to "onboarding-synthetic-v1", "run_id" to RUN, "sequence" to sequence,
@@ -158,7 +164,7 @@ private fun registryProjection(
     ), signer).toByteArray(US_ASCII)
 }
 
-private fun signed(header: Map<String, Any?>, payload: Map<String, Any?>, signer: KeyPair): String {
+internal fun signed(header: Map<String, Any?>, payload: Map<String, Any?>, signer: KeyPair): String {
     val input = "${b64Url(CanonicalJson.bytes(header))}.${b64Url(CanonicalJson.bytes(payload))}"
     val signature = Signature.getInstance("SHA256withECDSAinP1363Format").run {
         initSign(signer.private)

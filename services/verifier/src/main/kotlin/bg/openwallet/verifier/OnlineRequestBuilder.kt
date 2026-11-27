@@ -16,8 +16,10 @@ class OnlineRequestBuilder(
     private val entropy: Entropy,
     private val credentials: OnlineRequestCredentials,
     private val pidAuthorityKeyIdentifier: ByteArray,
+    private val responseAgreements: OnlineResponseAgreements? = null,
 ) {
     internal val projection: ProjectionBinding get() = credentials.projection
+    internal val pidAuthority: String get() = b64Url(pidAuthorityKeyIdentifier)
 
     init {
         require(pidAuthorityKeyIdentifier.isNotEmpty()) { "PID authority key identifier is required" }
@@ -29,17 +31,42 @@ class OnlineRequestBuilder(
         require(credentials.projection.allowedClaims == REMOTE_CLAIMS.toSet()) {
             "projection claims do not match the active remote profile"
         }
+        val claims = REMOTE_CLAIMS.map { claim -> mapOf("id" to claim, "path" to listOf(claim)) }
+        val dcql = mapOf(
+            "credentials" to listOf(
+                mapOf(
+                    "claims" to claims,
+                    "format" to "dc+sd-jwt",
+                    "id" to "pid",
+                    "meta" to mapOf("vct_values" to listOf("urn:eudi:pid:1")),
+                    "trusted_authorities" to listOf(
+                        mapOf("type" to "aki", "values" to listOf(b64Url(pidAuthorityKeyIdentifier))),
+                    ),
+                ),
+            ),
+        )
+        return createSigned("https://egov-login.rp.bg-open-wallet.test", "direct_post.jwt", dcql)
+    }
+
+    internal fun createSigned(
+        origin: String,
+        responseMode: String,
+        dcql: Map<String, Any?>,
+        extra: Map<String, Any?> = emptyMap(),
+        browser: Boolean = false,
+    ): RequestArtifact {
         val now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         validateCredentials(now)
         val requestId = b64Url(entropy.bytes(32))
         val nonce = b64Url(entropy.bytes(32))
         val state = b64Url(entropy.bytes(32))
-        val responseKid = b64Url(entropy.bytes(16))
-        val responseKey = entropy.p256KeyPair()
-        val responsePublic = requireP256(responseKey.public)
+        val agreement = if (projection.full == null) null else checkNotNull(responseAgreements).open(requestId, nonce)
+        val responseKid = agreement?.keyId ?: b64Url(entropy.bytes(16))
+        val responseKey = if (agreement == null) entropy.p256KeyPair() else null
+        val responsePublic = responseKey?.public?.let(::requireP256)
         val clientId = "x509_hash:${b64Url(sha256(credentials.leafDer))}"
-        val requestUri = "https://egov-login.rp.bg-open-wallet.test/oid4vp/request/$requestId"
-        val responseUri = "https://egov-login.rp.bg-open-wallet.test/oid4vp/response/$requestId"
+        val requestUri = "$origin/oid4vp/request/$requestId"
+        val responseUri = "$origin/oid4vp/${if (browser) "browser-response" else "response"}/$requestId"
         val issuedAt = now.epochSecond
         val expiresAt = issuedAt + REQUEST_TTL_SECONDS
 
@@ -58,8 +85,8 @@ class OnlineRequestBuilder(
                         "kid" to responseKid,
                         "kty" to "EC",
                         "use" to "enc",
-                        "x" to b64Url(fixedUnsigned(responsePublic.w.affineX)),
-                        "y" to b64Url(fixedUnsigned(responsePublic.w.affineY)),
+                        "x" to (agreement?.x ?: b64Url(fixedUnsigned(checkNotNull(responsePublic).w.affineX))),
+                        "y" to (agreement?.y ?: b64Url(fixedUnsigned(checkNotNull(responsePublic).w.affineY))),
                     ),
                 ),
             ),
@@ -67,20 +94,6 @@ class OnlineRequestBuilder(
                 "dc+sd-jwt" to mapOf(
                     "kb-jwt_alg_values" to listOf("ES256"),
                     "sd-jwt_alg_values" to listOf("ES256"),
-                ),
-            ),
-        )
-        val claims = REMOTE_CLAIMS.map { claim -> mapOf("id" to claim, "path" to listOf(claim)) }
-        val dcql = mapOf(
-            "credentials" to listOf(
-                mapOf(
-                    "claims" to claims,
-                    "format" to "dc+sd-jwt",
-                    "id" to "pid",
-                    "meta" to mapOf("vct_values" to listOf("urn:eudi:pid:1")),
-                    "trusted_authorities" to listOf(
-                        mapOf("type" to "aki", "values" to listOf(b64Url(pidAuthorityKeyIdentifier))),
-                    ),
                 ),
             ),
         )
@@ -92,17 +105,26 @@ class OnlineRequestBuilder(
             "exp" to expiresAt,
             "iat" to issuedAt,
             "nonce" to nonce,
-            "response_mode" to "direct_post.jwt",
+            "response_mode" to responseMode,
             "response_type" to "vp_token",
             "response_uri" to responseUri,
             "state" to state,
         )
+        check(extra.keys.intersect(payload.keys).isEmpty())
+        payload.putAll(extra)
         val encodedHeader = b64Url(CanonicalJson.bytes(header))
         val encodedPayload = b64Url(CanonicalJson.bytes(payload))
         val signingInput = "$encodedHeader.$encodedPayload".toByteArray(StandardCharsets.US_ASCII)
-        val signature = credentials.signer.sign(signingInput)
-        require(signature.size == 64 && verify(signingInput, signature, credentials.signer.publicKey)) {
-            "request signer did not produce a verifiable ES256 signature"
+        val signature = try {
+            credentials.signer.sign(signingInput).also {
+                require(it.size == 64 && verify(signingInput, it, credentials.signer.publicKey)) {
+                    "request signer did not produce a verifiable ES256 signature"
+                }
+            }
+        } catch (failure: Exception) {
+            runCatching { agreement?.discard() }
+            runCatching { responseKey?.private?.destroy() }
+            throw failure
         }
         val jar = "$encodedHeader.$encodedPayload.${b64Url(signature)}".toByteArray(StandardCharsets.US_ASCII)
         return RequestArtifact(
@@ -117,6 +139,7 @@ class OnlineRequestBuilder(
             responseKey,
             now,
             Instant.ofEpochSecond(expiresAt),
+            agreement,
         )
     }
 

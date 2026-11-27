@@ -1,4 +1,4 @@
-import { VERIFIER_OUTCOMES, requireExactStartRequest, type RpResult, type StartRequest, type StartResponse } from "./index.ts";
+import { VERIFIER_OUTCOMES, requireExactStartRequest, type AgeProofPresentation, type RpResult, type StartRequest, type StartResponse, type VerifierExecutionProfile } from "./index.ts";
 
 export interface PortalSession extends StartResponse {
   readonly channel: string;
@@ -26,6 +26,8 @@ const BACKEND_CODES = new Set([
   "RP_REVOKED", "REQUEST_NOT_FOUND", "REQUEST_EXPIRED", "REQUEST_TERMINAL", "RESPONSE_REPLAY",
   "RESPONSE_ENCRYPTION_INVALID", "RESULT_PENDING", "RESULT_EXPIRED", "RESULT_ALREADY_DELIVERED",
   "UNSUPPORTED_ROUTE", "CLAIM_NOT_ALLOWED", "POLICY_MISMATCH", "MALFORMED_INPUT_REJECTED",
+  "INTERMEDIARY_MISMATCH", "BROWSER_ORIGIN_MISMATCH", "EXPIRED_CONSENT", "PSP_OUTAGE", "WRONG_PAYMENT_POLICY",
+  "UNSUPPORTED_IN_CURRENT_CONTEXT",
 ]);
 
 function record(value: unknown): Record<string, unknown> {
@@ -37,20 +39,28 @@ export function requireRequestId(value: unknown): asserts value is string {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error("MALFORMED_INPUT_REJECTED");
 }
 
-function readSession(value: unknown, now: number): PortalSession {
+function readSession(value: unknown, now: number, profile: VerifierExecutionProfile): PortalSession {
   const { requestId, channel, engagement, expiresAt } = record(value);
   requireRequestId(requestId);
   const expiry = typeof expiresAt === "string" ? Date.parse(expiresAt) : NaN;
   if (!Number.isFinite(expiry) || expiry > now + 300_000) throw new Error("BACKEND_PAYLOAD_REJECTED");
   if (expiry <= now) throw new VerifierBackendError("REQUEST_EXPIRED", 410);
-  if (channel === "ONLINE_OPENID4VP") {
+  const full = profile === "SYNTHETIC_FULL_V1";
+  const origin = channel === "ONLINE_OPENID4VP" ? "https://egov-login.rp.bg-open-wallet.test" :
+    full && channel === "AGE_AT_LEAST_18_V1" ? "https://membership.rp.bg-open-wallet.test" :
+    full && channel === "SYNTHETIC_TS12_SCA" ? "https://payment.rp.bg-open-wallet.test" : null;
+  if (origin !== null) {
     if (typeof engagement !== "string" || !engagement.startsWith("openid4vp://?")) throw new Error("BACKEND_PAYLOAD_REJECTED");
     const url = new URL(engagement);
     if (url.hash) throw new Error("BACKEND_PAYLOAD_REJECTED");
     const query = url.searchParams;
     const requestUri = query.get("request_uri");
     if (query.size !== 2 || !/^x509_hash:[A-Za-z0-9_-]{43}$/.test(query.get("client_id") ?? "") ||
-        requestUri !== `https://egov-login.rp.bg-open-wallet.test/oid4vp/request/${requestId}`) {
+        requestUri !== `${origin}/oid4vp/request/${requestId}`) {
+      throw new Error("BACKEND_PAYLOAD_REJECTED");
+    }
+  } else if (full && channel === "BROWSER_INTERMEDIARY") {
+    if (engagement !== `https://egov-login.rp.bg-open-wallet.test/oid4vp/request/${requestId}`) {
       throw new Error("BACKEND_PAYLOAD_REJECTED");
     }
   } else if (channel !== "PROXIMITY_ISO_18013_5" || engagement !== "") {
@@ -62,33 +72,49 @@ function readSession(value: unknown, now: number): PortalSession {
 export class PortalVerifierClient {
   #transport: PortalVerifierTransport;
   #now: () => number;
+  #profile: VerifierExecutionProfile;
 
-  constructor(transport: PortalVerifierTransport, now: () => number = Date.now) {
+  constructor(
+    transport: PortalVerifierTransport,
+    now: () => number = Date.now,
+    profile: VerifierExecutionProfile = "SYNTHETIC_E2E_V1",
+  ) {
     this.#transport = transport;
     this.#now = now;
+    this.#profile = profile;
   }
 
   async start(request: StartRequest): Promise<PortalSession> {
-    requireExactStartRequest(request);
-    const session = readSession(await this.#transport.start(request), this.#now());
+    requireExactStartRequest(request, this.#profile);
+    const session = readSession(await this.#transport.start(request), this.#now(), this.#profile);
     if (session.channel !== request.channel) throw new Error("BACKEND_PAYLOAD_REJECTED");
     return session;
   }
 
   async session(requestId: string): Promise<PortalSession> {
     requireRequestId(requestId);
-    const session = readSession(await this.#transport.session(requestId), this.#now());
+    const session = readSession(await this.#transport.session(requestId), this.#now(), this.#profile);
     if (session.requestId !== requestId) throw new Error("RESULT_BINDING_REJECTED");
     return session;
   }
 
   async takeResult(requestId: string, request: StartRequest): Promise<RpResult> {
     requireRequestId(requestId);
-    requireExactStartRequest(request);
+    requireExactStartRequest(request, this.#profile);
     const response = await this.#transport.takeResult(requestId);
     if (response === null) throw new VerifierBackendError("RESULT_PENDING", 202);
-    const { requestId: id, state, findingCodes, claims } = record(response);
+    const wire = record(response);
+    const { requestId: id, state, findingCodes, claims } = wire;
     if (id !== requestId) throw new Error("RESULT_BINDING_REJECTED");
+    const ageRoute = request.channel === "AGE_AT_LEAST_18_V1";
+    if (Object.hasOwn(wire, "age_at_least_18")) {
+      if (!ageRoute) throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
+      return readAgeProof(requestId, wire);
+    }
+    if (ageRoute && (state === "VALID" || state === "INDETERMINATE")) {
+      throw new Error("AGE_PROOF_OUTCOME_REJECTED");
+    }
+    if (!exactKeys(wire, ["requestId", "state", "findingCodes", "claims"])) throw new Error("BACKEND_PAYLOAD_REJECTED");
     const outcome = VERIFIER_OUTCOMES.find((known) => known === state);
     if (outcome === undefined || !Array.isArray(findingCodes) ||
         findingCodes.some((code) => typeof code !== "string" || !/^[A-Z][A-Z0-9_]{0,63}$/.test(code))) {
@@ -106,7 +132,7 @@ export class PortalVerifierClient {
     const minimized: Record<string, string | boolean> = {};
     for (const key of request.requestedClaims) {
       const entry = wireClaims[key];
-      if (key === "age_over_18" ? entry !== true : typeof entry !== "string" || entry.length === 0 || entry.length > 256) {
+      if ((key === "age_over_18" || key === "member") ? entry !== true : typeof entry !== "string" || entry.length === 0 || entry.length > 256) {
         throw new Error("BACKEND_PAYLOAD_REJECTED");
       }
       minimized[key] = entry as string | boolean;
@@ -118,6 +144,35 @@ export class PortalVerifierClient {
     requireRequestId(requestId);
     await this.#transport.cancel(requestId);
   }
+}
+
+function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+function readAgeProof(requestId: string, value: Record<string, unknown>): RpResult {
+  if (value.state !== "INDETERMINATE") throw new Error("AGE_PROOF_OUTCOME_REJECTED");
+  if (!exactKeys(value, ["requestId", "state", "age_at_least_18", "profile_id", "profile_version", "findings"]) ||
+      value.age_at_least_18 !== true || value.profile_id !== "bg.openwallet.zkp.age-over-18.mdoc" ||
+      value.profile_version !== 1) throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
+  const findings = record(value.findings);
+  if (!exactKeys(findings, ["proof_cryptography", "holder_binding", "status", "overall"]) ||
+      findings.proof_cryptography !== "VALID" || findings.holder_binding !== "EXPERIMENTAL_NOT_APPROVED" ||
+      findings.status !== "NOT_EVALUATED_SYNTHETIC_ONLY" || findings.overall !== "NON_PRODUCTION") {
+    throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
+  }
+  const ageProof: AgeProofPresentation = Object.freeze({
+    age_at_least_18: true,
+    profile_id: value.profile_id,
+    profile_version: 1,
+    findings: Object.freeze({
+      proof_cryptography: findings.proof_cryptography,
+      holder_binding: findings.holder_binding,
+      status: findings.status,
+      overall: findings.overall,
+    }),
+  });
+  return Object.freeze({ requestId, outcome: "INDETERMINATE", findingCodes: Object.freeze(["AGE_PROOF_NON_PRODUCTION"]), ageProof });
 }
 
 export class HttpVerifierTransport implements PortalVerifierTransport {

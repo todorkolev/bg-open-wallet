@@ -2,7 +2,7 @@ package bg.openwallet.rpreg
 
 import java.time.Instant
 
-enum class PublicLifecycle { REGISTERED, SUSPENDED, CANCELLED }
+enum class PublicLifecycle { REGISTERED, SUSPENDED, CANCELLED, UNREGISTERED, PENDING_ACTIVATION }
 
 enum class LookupKind { RIGHTS_TS7, DPA_REPORT_TS8 }
 

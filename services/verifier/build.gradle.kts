@@ -8,7 +8,10 @@ val compilerClasspath = files(fileTree(gradleLib) { include("*.jar") })
 val kotlinRuntime = files(gradleLib.resolve("kotlin-stdlib-$kotlinVersion.jar"))
 val componentRoot = projectDir
 val validator = evaluationDependsOn(":svc-val")
+val paymentAdapter = evaluationDependsOn(":adp-sca")
 val validatorDependencies = files(
+    paymentAdapter.layout.buildDirectory.dir("classes/main"),
+    paymentAdapter.configurations.named("componentRuntime"),
     validator.layout.buildDirectory.dir("classes/main"),
     validator.configurations.named("componentRuntime"),
     project(":ops-keys").layout.buildDirectory.dir("classes/main"),
@@ -24,7 +27,7 @@ val testSources = fileTree(componentRoot.resolve("src/test/kotlin")) { include("
 val compileKotlin by tasks.registering(JavaExec::class) {
     group = "build"
     description = "Compiles SVC-VERIFIER and its SVC-VAL adapter"
-    dependsOn(validatorCompile)
+    dependsOn(validatorCompile, paymentAdapter.tasks.named("compileKotlin"))
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")

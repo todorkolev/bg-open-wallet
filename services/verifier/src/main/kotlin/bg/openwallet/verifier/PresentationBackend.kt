@@ -16,6 +16,7 @@ data class VerifiedPresentation(
     val observation: ValidationObservation,
     val findingCodes: Set<String>,
     val claims: Map<String, String> = emptyMap(),
+    val ageProof: AgeProofPublicResult? = null,
 )
 
 /** Server-side credential, holder, trust and status validation. No HTTP caller supplies a verdict. */
@@ -34,9 +35,15 @@ class PresentationBackend(
     private val validator: OnlinePresentationValidation,
     private val store: EphemeralVerifierStore = EphemeralVerifierStore(clock),
     private val entropy: Entropy = SystemEntropy(),
+    private val fullLanes: FullPresentationLanes? = null,
 ) {
     private data class OnlineBinding(val state: String, val context: OnlineResponseContext)
-    private data class Active(val request: PortalPresentation, val binding: ProjectionBinding, val online: OnlineBinding?)
+    private data class Active(
+        val request: PortalPresentation,
+        val binding: ProjectionBinding,
+        val online: OnlineBinding? = null,
+        val full: FullPresentationLanes.Lane? = null,
+    )
     private data class Terminal(val code: RefusalCode, val expiresAt: Instant)
 
     private val sessions = mutableMapOf<String, Active>()
@@ -46,6 +53,8 @@ class PresentationBackend(
 
     @Synchronized
     fun start(intent: PresentationIntent): PortalPresentation {
+        if (intent.routeId in FULL_ROUTES) return startFull(intent)
+        if (intent.transactionData != null) refuse(RefusalCode.POLICY_MISMATCH)
         val policy = ACTIVE_ROUTE_POLICIES[intent.routeId] ?: refuse(RefusalCode.UNSUPPORTED_ROUTE)
         if ((intent.requestedClaims - policy.claims).isNotEmpty()) refuse(RefusalCode.CLAIM_NOT_ALLOWED)
         if (intent.requestedClaims != policy.claims) refuse(RefusalCode.POLICY_MISMATCH)
@@ -62,9 +71,7 @@ class PresentationBackend(
         val artifact = if (online) requestBuilder.create(intent.requestedClaims) else null
         val requestId = artifact?.requestId ?: b64Url(entropy.bytes(32))
         check(requestId !in sessions && requestKey(requestId) !in terminated)
-        val engagement = artifact?.let {
-            "openid4vp://?client_id=${URLEncoder.encode(it.clientId, UTF_8)}&request_uri=${URLEncoder.encode(it.requestUri, UTF_8)}"
-        }.orEmpty()
+        val engagement = artifact?.let(::nativeEngagement).orEmpty()
         val request = PortalPresentation(requestId, intent.routeId,
             artifact?.expiresAt ?: clock.instant().plusSeconds(REQUEST_TTL_SECONDS), engagement)
         val responseBinding = artifact?.let { OnlineBinding(it.state, OnlineResponseContext(it.clientId, it.nonce, policy.claims)) }
@@ -72,6 +79,24 @@ class PresentationBackend(
         sessions[requestId] = Active(request, binding, responseBinding)
         return request
     }
+
+    private fun startFull(intent: PresentationIntent): PortalPresentation {
+        val lanes = fullLanes ?: refuse(RefusalCode.UNSUPPORTED_ROUTE)
+        purgeExpired()
+        if (sessions.size >= 4096) refuse(RefusalCode.REQUEST_TERMINAL)
+        val lane = lanes.start(runId, intent, validator)
+        val artifact = lane.artifact
+        val id = artifact.requestId
+        check(id !in sessions && requestKey(id) !in terminated)
+        val engagement = if (intent.routeId == BROWSER_INTERMEDIARY_ROUTE) artifact.requestUri else nativeEngagement(artifact)
+        val request = PortalPresentation(id, intent.routeId, artifact.expiresAt, engagement)
+        store.createSession(artifact)
+        sessions[id] = Active(request, lane.registrations.first(), full = lane)
+        return request
+    }
+
+    private fun nativeEngagement(artifact: RequestArtifact): String =
+        "openid4vp://?client_id=${URLEncoder.encode(artifact.clientId, UTF_8)}&request_uri=${URLEncoder.encode(artifact.requestUri, UTF_8)}"
 
     @Synchronized
     fun session(requestId: String): PortalPresentation = active(requestId).request
@@ -85,17 +110,48 @@ class PresentationBackend(
     }
 
     @Synchronized
-    fun submit(requestId: String, encrypted: ByteArray) {
+    fun submit(requestId: String, encrypted: ByteArray, browserOrigin: String? = null) {
         val session = active(requestId, submitting = true)
-        val binding = session.online ?: refuse(RefusalCode.UNSUPPORTED_ROUTE)
+        val lane = session.full
+        if (lane?.responseOrigin != browserOrigin) {
+            terminalize(session, RefusalCode.BROWSER_ORIGIN_MISMATCH)
+            refuse(RefusalCode.BROWSER_ORIGIN_MISMATCH)
+        }
+        if (session.online == null && lane == null) refuse(RefusalCode.UNSUPPORTED_ROUTE)
         if (store.hasResult(requestId)) refuse(RefusalCode.RESPONSE_REPLAY)
-        store.receiveRaw(requestId, sha256Hex(encrypted), encrypted)
         try {
-            store.processVerifiedRaw(requestId) { plaintext -> verifyResponse(plaintext, binding) }
+            store.receiveRaw(requestId, sha256Hex(encrypted), encrypted)
+            store.processVerifiedRaw(requestId) { plaintext ->
+                if (lane == null) verifyResponse(plaintext, checkNotNull(session.online))
+                else verifyFullResponse(plaintext, lane)
+            }
         } catch (failure: VerifierRefusal) {
             terminalize(session, failure.code)
             throw failure
+        } catch (_: Exception) {
+            terminalize(session, RefusalCode.REQUEST_TERMINAL)
+            refuse(RefusalCode.REQUEST_TERMINAL)
         }
+    }
+
+    @Synchronized
+    fun allowsBrowserOrigin(requestId: String, origin: String): Boolean =
+        sessions[requestId]?.full?.responseOrigin == origin
+
+    @Synchronized
+    fun responseBodyLimit(requestId: String): Int =
+        if (sessions[requestId]?.request?.channel == AGE_PROOF_ROUTE) 1_048_576 else 65_536
+
+    private fun verifyFullResponse(plaintext: ByteArray, lane: FullPresentationLanes.Lane): VerifiedPresentation {
+        val response = try { StrictJson.objectValue(plaintext) } catch (_: Exception) {
+            lane.abort()
+            return finding(ValidationObservation.SYNTAX_INVALID)
+        }
+        if (response["state"] != lane.artifact.state) {
+            lane.abort()
+            return finding(ValidationObservation.BINDING_INVALID)
+        }
+        return lane.process(response)
     }
 
     @Synchronized
@@ -117,10 +173,14 @@ class PresentationBackend(
             .forEach { terminalize(it, RefusalCode.REQUEST_EXPIRED) }
         terminated.entries.removeIf { !now.isBefore(it.value.expiresAt) }
         store.purgeExpired()
+        fullLanes?.purgeExpired()
     }
 
     private fun active(requestId: String, submitting: Boolean = false): Active {
+        val expired = sessions[requestId]?.takeIf { !clock.instant().isBefore(it.request.expiresAt) }
         purgeExpired()
+        if (expired?.request?.channel == PAYMENT_SCA_ROUTE && submitting) refuse(RefusalCode.EXPIRED_CONSENT)
+        if (expired?.full != null) refuse(RefusalCode.REQUEST_EXPIRED)
         val session = sessions[requestId] ?: run {
             val code = terminated[requestKey(requestId)]?.code ?: RefusalCode.REQUEST_NOT_FOUND
             if (submitting && code in setOf(RefusalCode.RESULT_ALREADY_DELIVERED, RefusalCode.RESPONSE_ENCRYPTION_INVALID)) {
@@ -135,14 +195,17 @@ class PresentationBackend(
         return session
     }
 
-    private fun registered(session: Active): Boolean =
-        registry.registeredBinding(runId, session.binding.rpId) == session.binding
+    private fun registered(session: Active): Boolean = session.full?.let {
+        checkNotNull(fullLanes).isCurrent(runId, it)
+    } ?: (registry.registeredBinding(runId, session.binding.rpId) == session.binding)
 
     private fun terminalize(session: Active, reason: RefusalCode) {
         val id = session.request.requestId
         store.cancel(id)
+        if (reason != RefusalCode.RESULT_ALREADY_DELIVERED) session.full?.abort?.invoke()
         sessions.remove(id)
-        terminated[requestKey(id)] = Terminal(reason, session.request.expiresAt.plusSeconds(REPLAY_TTL_SECONDS))
+        val expiry = if (session.full == null) session.request.expiresAt.plusSeconds(REPLAY_TTL_SECONDS) else session.request.expiresAt
+        terminated[requestKey(id)] = Terminal(reason, expiry)
     }
 
     private fun requestKey(value: String): String = sha256Hex(value.toByteArray(UTF_8))
@@ -168,3 +231,5 @@ class PresentationBackend(
     private fun finding(observation: ValidationObservation) = VerifiedPresentation(observation, setOf(observation.name))
     private fun refuse(reason: RefusalCode): Nothing = throw VerifierRefusal(reason)
 }
+
+private val FULL_ROUTES = setOf(BROWSER_INTERMEDIARY_ROUTE, AGE_PROOF_ROUTE, PAYMENT_SCA_ROUTE)

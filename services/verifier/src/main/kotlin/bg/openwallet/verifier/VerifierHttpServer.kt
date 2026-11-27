@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 
 private const val MAX_BODY_BYTES = 65_536
 private val REQUEST_PATH = Regex("/oid4vp/request/([A-Za-z0-9_-]{43})")
-private val RESPONSE_PATH = Regex("/oid4vp/response/([A-Za-z0-9_-]{43})")
+private val RESPONSE_PATH = Regex("/oid4vp/(browser-response|response)/([A-Za-z0-9_-]{43})")
 private val CONTROL_PATH = Regex("/v1/presentations(?:/([A-Za-z0-9_-]{43})(/result)?)?")
 
 /** Local HTTP listener. The ingress must expose wallet routes separately from the protected RP API. */
@@ -54,13 +54,27 @@ class VerifierHttpServer(
             when {
                 request != null -> {
                     requireMethod(exchange, "GET")
-                    val fetched = backend.fetch(request.groupValues[1])
+                    val id = request.groupValues[1]
+                    val origin = exchange.requestHeaders["Origin"]?.singleOrNull()
+                    if (origin != null && backend.allowsBrowserOrigin(id, origin)) allowOrigin(exchange, origin)
+                    val fetched = backend.fetch(id)
                     send(exchange, fetched.status, fetched.contentType, fetched.body)
                 }
                 response != null -> {
                     requireMethod(exchange, "POST")
+                    val id = response.groupValues[2]
+                    val browser = response.groupValues[1] == "browser-response"
+                    val origin = if (browser) exchange.requestHeaders["Origin"]?.singleOrNull()
+                        ?: throw VerifierRefusal(RefusalCode.BROWSER_ORIGIN_MISMATCH) else null
                     require(contentType(exchange) == "application/x-www-form-urlencoded")
-                    val bytes = readBody(exchange)
+                    val limit = backend.responseBodyLimit(id)
+                    val bytes = try {
+                        readBody(exchange, limit)
+                    } catch (oversize: BodyLimitExceeded) {
+                        if (limit == MAX_BODY_BYTES) throw oversize
+                        runCatching { backend.cancel(id) }
+                        throw VerifierRefusal(RefusalCode.UNSUPPORTED_IN_CURRENT_CONTEXT)
+                    }
                     val encrypted = try {
                         val form = bytes.toString(UTF_8)
                         require(form.startsWith("response=") && '&' !in form)
@@ -68,7 +82,8 @@ class VerifierHttpServer(
                         require(jwe.matches(Regex("[A-Za-z0-9_.-]+")))
                         jwe.toByteArray(UTF_8)
                     } finally { bytes.fill(0) }
-                    try { backend.submit(response.groupValues[1], encrypted) } finally { encrypted.fill(0) }
+                    try { backend.submit(id, encrypted, origin) } finally { encrypted.fill(0) }
+                    if (origin != null) allowOrigin(exchange, origin)
                     json(exchange, 200, emptyMap())
                 }
                 control != null -> {
@@ -79,10 +94,12 @@ class VerifierHttpServer(
             }
         } catch (failure: VerifierRefusal) {
             val status = when (failure.code) {
-                RefusalCode.RP_REVOKED -> 403
+                RefusalCode.RP_REVOKED, RefusalCode.INTERMEDIARY_MISMATCH, RefusalCode.BROWSER_ORIGIN_MISMATCH -> 403
+                RefusalCode.PSP_OUTAGE -> 503
+                RefusalCode.UNSUPPORTED_IN_CURRENT_CONTEXT -> 413
                 RefusalCode.METHOD_NOT_ALLOWED -> 405
                 RefusalCode.REQUEST_NOT_FOUND -> 404
-                RefusalCode.REQUEST_EXPIRED, RefusalCode.RESULT_EXPIRED -> 410
+                RefusalCode.REQUEST_EXPIRED, RefusalCode.RESULT_EXPIRED, RefusalCode.EXPIRED_CONSENT -> 410
                 RefusalCode.RESPONSE_REPLAY, RefusalCode.RESULT_ALREADY_DELIVERED, RefusalCode.REQUEST_TERMINAL -> 409
                 else -> 400
             }
@@ -101,22 +118,40 @@ class VerifierHttpServer(
             val body = try { StrictJson.objectValue(readBody(exchange)) } catch (_: Exception) {
                 throw IllegalArgumentException("invalid request body")
             }
-            require(body.keys == setOf("channel", "requestedClaims"))
             val channel = body["channel"] as? String ?: throw IllegalArgumentException("channel required")
+            val fields = setOf("channel", "requestedClaims")
+            require(body.keys == if (channel == PAYMENT_SCA_ROUTE) fields + "transactionData" else fields)
             val claims = (body["requestedClaims"] as? List<*>)?.map {
                 it as? String ?: throw IllegalArgumentException("invalid claim name")
             } ?: throw IllegalArgumentException("claims required")
             require(claims.size == claims.toSet().size)
-            return sendPresentation(exchange, 201, backend.start(PresentationIntent(channel, claims.toSet())))
+            return sendPresentation(exchange, 201, backend.start(PresentationIntent(channel, claims.toSet(), body["transactionData"] as? String)))
         }
         if (result) {
             requireMethod(exchange, "POST")
             require(exchange.requestBody.read() == -1)
             val delivered = backend.takeResult(id) ?: return send(exchange, 202)
-            return json(exchange, 200, mapOf(
-                "requestId" to delivered.requestId, "state" to delivered.outcome.name,
-                "findingCodes" to delivered.findingCodes.sorted(), "claims" to delivered.claims,
-            ))
+            val age = delivered.ageProof
+            return json(exchange, 200, buildMap {
+                put("requestId", delivered.requestId)
+                put("state", delivered.outcome.name)
+                if (age == null) {
+                    put("findingCodes", delivered.findingCodes.sorted())
+                    put("claims", delivered.claims.mapValues { (key, value) ->
+                        if (key == "member") value == "true" else value
+                    })
+                } else {
+                    put("age_at_least_18", true)
+                    put("profile_id", age.profileId)
+                    put("profile_version", age.profileVersion)
+                    put("findings", mapOf(
+                        "proof_cryptography" to age.findings.proofCryptography,
+                        "holder_binding" to age.findings.holderBinding,
+                        "status" to age.findings.status,
+                        "overall" to age.findings.overall,
+                    ))
+                }
+            })
         }
         return when (exchange.requestMethod) {
             "GET" -> sendPresentation(exchange, 200, backend.session(id))
@@ -131,6 +166,11 @@ class VerifierHttpServer(
             exchange.requestHeaders["X-BGOW-Run"]?.singleOrNull() == backend.runId
     }
 
+    private fun allowOrigin(exchange: HttpExchange, origin: String) {
+        exchange.responseHeaders.set("Access-Control-Allow-Origin", origin)
+        exchange.responseHeaders.set("Vary", "Origin")
+    }
+
     private fun requireMethod(exchange: HttpExchange, method: String) {
         if (exchange.requestMethod != method) throw VerifierRefusal(RefusalCode.METHOD_NOT_ALLOWED)
     }
@@ -138,8 +178,18 @@ class VerifierHttpServer(
     private fun contentType(exchange: HttpExchange): String? =
         exchange.requestHeaders["Content-Type"]?.singleOrNull()?.substringBefore(';')?.trim()
 
-    private fun readBody(exchange: HttpExchange): ByteArray = exchange.requestBody.readNBytes(MAX_BODY_BYTES + 1).also {
-        require(it.isNotEmpty() && it.size <= MAX_BODY_BYTES)
+    private class BodyLimitExceeded : IllegalArgumentException()
+
+    private fun readBody(exchange: HttpExchange, limit: Int = MAX_BODY_BYTES): ByteArray {
+        val length = exchange.requestHeaders["Content-Length"]?.singleOrNull()?.toLongOrNull()
+        if (length != null && length > limit) throw BodyLimitExceeded()
+        val bytes = exchange.requestBody.readNBytes(limit + 1)
+        if (bytes.size > limit) {
+            bytes.fill(0)
+            throw BodyLimitExceeded()
+        }
+        require(bytes.isNotEmpty())
+        return bytes
     }
 
     private fun sendPresentation(exchange: HttpExchange, status: Int, request: PortalPresentation) = json(exchange, status, mapOf(

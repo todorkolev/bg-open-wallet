@@ -51,8 +51,16 @@ data class CanonicalRpProfile(
     val recordByUseCase: Map<String, CanonicalRpRecord> = records.associateBy(CanonicalRpRecord::useCaseId)
 
     init {
-        require(records.size == 2 && recordByUseCase.size == 2) { "canon must materialize exactly two RP use cases" }
-        require(records.map(CanonicalRpRecord::useCaseId) == alternativeAccessUseCases) { "alternative route use cases diverge" }
+        require(records.size == recordByUseCase.size && records.map(CanonicalRpRecord::rpId).distinct().size == records.size)
+        when (executionOverlay) {
+            "SYNTHETIC_E2E_V1" -> {
+                require(records.size == 2) { "canon must materialize exactly two RP use cases" }
+                require(records.map(CanonicalRpRecord::useCaseId) == alternativeAccessUseCases) { "alternative route use cases diverge" }
+            }
+            "SYNTHETIC_FULL_V1" -> require(profileId == FULL_PROFILE_ID &&
+                records.map(CanonicalRpRecord::fields) == FullRegistration.records.map(CanonicalRpRecord::fields))
+            else -> error("unsupported RP registry overlay")
+        }
         require(projectionPayloadFields.toSet() == setOf(
             "profile_id", "run_id", "sequence", "issued_at", "expires_at", "previous_digest", "payload_digest", "payload",
         )) { "projection payload fields are unsupported" }
@@ -61,7 +69,19 @@ data class CanonicalRpProfile(
     }
 
     companion object {
-        fun load(): CanonicalRpProfile {
+        fun load(profileId: String = "onboarding-synthetic-v1"): CanonicalRpProfile {
+            val parent = loadParent()
+            return when (profileId) {
+                parent.profileId -> parent
+                FULL_PROFILE_ID -> parent.copy(
+                    profileId = FULL_PROFILE_ID, executionOverlay = "SYNTHETIC_FULL_V1",
+                    records = FullRegistration.records, alternativeAccessUseCases = emptyList(),
+                )
+                else -> error("unsupported RP registry profile")
+            }
+        }
+
+        private fun loadParent(): CanonicalRpProfile {
             val stream = CanonicalRpProfile::class.java.classLoader
                 .getResourceAsStream("canonical/onboarding-synthetic-v1.yaml")
                 ?: error("embedded canonical machine profile is absent")

@@ -24,6 +24,7 @@ val componentRuntime by configurations.creating
 dependencies {
     componentRuntime(libs.kotlin.stdlib)
     componentRuntime(libs.json.canonicalization)
+    componentRuntime(libs.spring.boot.starter.webflux)
 }
 
 val compileKotlin by tasks.registering(JavaExec::class) {

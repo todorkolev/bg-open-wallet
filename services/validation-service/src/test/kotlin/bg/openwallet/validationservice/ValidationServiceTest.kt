@@ -36,7 +36,7 @@ private val regressions = listOf(
     Regression("mdoc-revoked-ds-crl") { mdocEnforcementKat("revoked-ds-crl") },
     Regression("pades-engine") { padesEngineKat() },
     Regression("release-transparency-engine") { releaseEngineKat() },
-)
+) + (scaTests + ageTests).map { (name, test) -> Regression(name, test) }
 
 fun main(arguments: Array<String>) {
     val selected = arguments.dropWhile { it != "--test" }.drop(1).firstOrNull()

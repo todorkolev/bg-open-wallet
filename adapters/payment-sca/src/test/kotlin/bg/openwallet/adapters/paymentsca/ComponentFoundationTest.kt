@@ -78,4 +78,5 @@ fun main() {
     refusesEveryFullManifestSubstitution(text)
     refusesAnAbsentManifest()
     println("ADP-SCA foundation OK: admitted manifest, 7 substitution refusals, 1 absence refusal")
+    paymentScaTests()
 }

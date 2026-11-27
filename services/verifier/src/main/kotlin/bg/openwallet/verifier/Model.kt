@@ -55,6 +55,12 @@ enum class RefusalCode {
     RESULT_EXPIRED,
     RESULT_ALREADY_DELIVERED,
     RP_REVOKED,
+    INTERMEDIARY_MISMATCH,
+    BROWSER_ORIGIN_MISMATCH,
+    EXPIRED_CONSENT,
+    PSP_OUTAGE,
+    WRONG_PAYMENT_POLICY,
+    UNSUPPORTED_IN_CURRENT_CONTEXT,
 }
 
 class VerifierRefusal(val code: RefusalCode) : IllegalStateException(code.name)
@@ -62,6 +68,7 @@ class VerifierRefusal(val code: RefusalCode) : IllegalStateException(code.name)
 data class PresentationIntent(
     val routeId: String,
     val requestedClaims: Set<String>,
+    val transactionData: String? = null,
 )
 
 sealed interface StartResult {
@@ -80,6 +87,16 @@ data class ProjectionBinding(
     val allowedClaims: Set<String>,
     val leafDerSha256: String,
     val leafSpkiSha256: String,
+    val full: FullRpScope? = null,
+)
+
+data class FullRpScope(
+    val origin: String,
+    val audience: String,
+    val leafKeyId: String,
+    val allowedDownstreamRp: String? = null,
+    val transactionTypes: Set<String> = emptySet(),
+    val predicates: Set<String> = emptySet(),
 )
 
 interface Es256Signer {
@@ -109,10 +126,16 @@ data class RequestArtifact(
     val jar: ByteArray,
     val responseKeyId: String,
     val state: String,
-    val responseKeyPair: KeyPair,
+    val responseKeyPair: KeyPair?,
     val createdAt: Instant,
     val expiresAt: Instant,
-)
+    val responseAgreement: OnlineResponseAgreement? = null,
+) {
+    internal fun discardKey() {
+        runCatching { responseKeyPair?.private?.destroy() }
+        runCatching { responseAgreement?.discard() }
+    }
+}
 
 data class MinimizedResult(
     val requestId: String,
@@ -122,6 +145,7 @@ data class MinimizedResult(
     val createdAt: Instant,
     val expiresAt: Instant,
     val claims: Map<String, String> = emptyMap(),
+    val ageProof: AgeProofPublicResult? = null,
 )
 
 data class EvidenceRecord(val resultDigest: String, val outcome: ValidationOutcome)
