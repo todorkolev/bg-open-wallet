@@ -142,12 +142,22 @@ export class Keycloak implements Oidc {
       if (parts.length !== 3 || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) throw new Error();
       const decode = (part: string) => object(JSON.parse(Buffer.from(part, "base64url").toString("utf8")));
       const header = decode(parts[0]);
-      if (header.alg !== "RS256" || typeof header.kid !== "string" || header.crit !== undefined) throw new Error();
-      const matching = keys.map(object).filter(key => key.kid === header.kid && key.kty === "RSA" &&
-        (key.use === undefined || key.use === "sig") && (key.alg === undefined || key.alg === "RS256"));
+      if ((header.alg !== "RS256" && header.alg !== "ES256") ||
+          typeof header.kid !== "string" || !header.kid || header.crit !== undefined) throw new Error();
+      const ec = header.alg === "ES256";
+      const matching = keys.map(object).filter(key => key.kid === header.kid &&
+        (ec ? key.kty === "EC" && key.crv === "P-256" : key.kty === "RSA") &&
+        (key.use === undefined || key.use === "sig") &&
+        (key.alg === undefined || key.alg === header.alg));
       if (matching.length !== 1) throw new Error();
       const key = createPublicKey({ key: matching[0] as JsonWebKey, format: "jwk" });
-      if (!verify("RSA-SHA256", Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2], "base64url"))) throw new Error();
+      const signature = Buffer.from(parts[2], "base64url");
+      if (signature.toString("base64url") !== parts[2] || ec && signature.length !== 64) throw new Error();
+      const input = Buffer.from(`${parts[0]}.${parts[1]}`);
+      const valid = ec
+        ? verify("sha256", input, { key, dsaEncoding: "ieee-p1363" }, signature)
+        : verify("RSA-SHA256", input, key, signature);
+      if (!valid) throw new Error();
       const claims = decode(parts[1]);
       const now = this.#clock();
       if (claims.iss !== this.#issuer || claims.typ !== kind || typeof claims.sub !== "string" || !claims.sub ||

@@ -18,6 +18,13 @@ class TrustPublicationHttpHandler(
     private val anchors: TrustedTimeAnchorService,
     private val refresh: TrustedTimeRefreshService,
 ) {
+    fun health(request: ServerRequest): Mono<ServerResponse> = guarded {
+        requireRetrieval(request)
+        projections.current()
+        anchors.current()
+        retrievalResponse(request, Jcs.encode(JSON.createObjectNode().put("status", "UP")), "application/json", "no-store")
+    }
+
     fun projectionCurrent(request: ServerRequest): Mono<ServerResponse> = current(request, projections::current)
     fun timeCurrent(request: ServerRequest): Mono<ServerResponse> = current(request, anchors::current)
     fun projectionChain(request: ServerRequest): Mono<ServerResponse> = chain(request, projections::chainPage, false)
@@ -28,6 +35,7 @@ class TrustPublicationHttpHandler(
     fun refresh(request: ServerRequest): Mono<ServerResponse> = guarded {
         requireMethod(request, HttpMethod.POST)
         requireRestricted(request, allowBody = true)
+        requireOrigin(request)
         if (request.pathVariable("run_id") != context.runId) throw TrustRefusal(RefusalCode.WRONG_RUN)
         if (request.headers().firstHeader(HttpHeaders.CONTENT_TYPE) != profile.refreshRequestMediaType) {
             throw TrustRefusal(RefusalCode.WRONG_CONTENT_TYPE)
@@ -47,29 +55,41 @@ class TrustPublicationHttpHandler(
     private fun current(request: ServerRequest, getHead: () -> ProjectionHead): Mono<ServerResponse> = guarded {
         requireRetrieval(request)
         if (request.pathVariable("run_id") != context.runId) throw TrustRefusal(RefusalCode.WRONG_RUN)
-        val head = getHead()
-        ServerResponse.ok().header(HttpHeaders.CONTENT_TYPE, profile.currentResponseMediaType)
-            .header(HttpHeaders.CACHE_CONTROL, profile.currentResponseCacheControl)
-            .header("ETag", "\"${sha256Hex(head.compact.bytes())}\"").bodyValue(head.compact.bytes())
+        val bytes = getHead().compact.bytes()
+        retrievalResponse(request, bytes, profile.currentResponseMediaType, profile.currentResponseCacheControl)
     }
 
     private fun chain(request: ServerRequest, action: (Long, Long) -> ObjectNode, successor: Boolean): Mono<ServerResponse> = guarded {
         requireRetrieval(request)
         if (request.pathVariable("run_id") != context.runId) throw TrustRefusal(RefusalCode.WRONG_RUN)
-        val first = if (successor) request.pathVariable("after_sequence").toLongOrNull()?.plus(1)
-            else request.pathVariable("first_sequence").toLongOrNull()
-        val target = request.pathVariable("target_head_sequence").toLongOrNull()
-        if (first == null || target == null) throw TrustRefusal(RefusalCode.WRONG_BODY)
-        json(HttpStatus.OK, action(first, target), profile.chainResponseMediaType)
+        val from = sequence(request.pathVariable(if (successor) "after_sequence" else "first_sequence"))
+        if (successor && from == Long.MAX_VALUE) throw TrustRefusal(RefusalCode.WRONG_BODY)
+        val first = if (successor) from + 1 else from
+        val target = sequence(request.pathVariable("target_head_sequence"))
+        retrievalResponse(request, Jcs.encode(action(first, target)), profile.chainResponseMediaType, "no-store")
     }
 
     private fun requireRetrieval(request: ServerRequest) {
-        requireMethod(request, HttpMethod.GET)
+        if (request.method() != HttpMethod.GET && request.method() != HttpMethod.HEAD) throw TrustRefusal(RefusalCode.WRONG_METHOD)
         requireRestricted(request, allowBody = false)
+        requireOrigin(request)
+    }
+
+    private fun requireOrigin(request: ServerRequest) {
         val uri = request.uri()
         if (!uri.scheme.equals(profile.retrievalOrigin.scheme, true) || !uri.host.equals(profile.retrievalOrigin.host, true)) {
             throw TrustRefusal(RefusalCode.WRONG_ORIGIN)
         }
+    }
+
+    private fun sequence(value: String): Long =
+        value.toLongOrNull()?.takeIf { it >= 0 && it.toString() == value } ?: throw TrustRefusal(RefusalCode.WRONG_BODY)
+
+    private fun retrievalResponse(request: ServerRequest, bytes: ByteArray, mediaType: String, cacheControl: String): Mono<ServerResponse> {
+        val response = ServerResponse.ok().header(HttpHeaders.CONTENT_TYPE, mediaType)
+            .header(HttpHeaders.CACHE_CONTROL, cacheControl)
+            .header(HttpHeaders.ETAG, "\"${sha256Hex(bytes)}\"").contentLength(bytes.size.toLong())
+        return if (request.method() == HttpMethod.HEAD) response.build() else response.bodyValue(bytes)
     }
 
     private fun requireRestricted(request: ServerRequest, allowBody: Boolean) {

@@ -250,15 +250,16 @@ internal object TestTls {
     }
 }
 
-internal class HttpHarness(environment: TestEnvironment) : AutoCloseable {
+internal class HttpHarness(inputs: TrustRuntimeInputs, readOnly: Boolean = false) : AutoCloseable {
+    constructor(environment: TestEnvironment) : this(environment.runtimeInputs())
     private val application: ConfigurableApplicationContext = SpringApplicationBuilder(TrustPublicationApplication::class.java)
         .web(WebApplicationType.REACTIVE).properties(mapOf(
             "server.port" to "0", "server.address" to "127.0.0.1", "server.ssl.enabled" to "true",
             "server.ssl.enabled-protocols" to "TLSv1.3", "server.ssl.certificate" to TestTls.certificatePath.toUri().toString(),
             "server.ssl.certificate-private-key" to TestTls.privateKeyPath.toUri().toString(), "spring.main.banner-mode" to "off",
-            "logging.level.root" to "ERROR",
+            "logging.level.root" to "ERROR", "bgow.trust.read-only" to readOnly.toString(),
         )).initializers(ApplicationContextInitializer<GenericApplicationContext> { context ->
-            context.beanFactory.registerSingleton("trustRuntimeInputs", environment.runtimeInputs())
+            context.beanFactory.registerSingleton("trustRuntimeInputs", inputs)
         }).run()
     private val port = (application as ReactiveWebServerApplicationContext).webServer!!.port
     private val base = URI("https://$HOST:$port")

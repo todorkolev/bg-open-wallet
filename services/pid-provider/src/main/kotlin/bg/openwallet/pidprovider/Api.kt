@@ -48,6 +48,9 @@ class PidController(private val service: PidIssuanceService, @param:Qualifier("j
         private val STRICT_JSON = ObjectMapper(JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
     }
 
+    @GetMapping("/health")
+    fun health(): ResponseEntity<Map<String, String>> = noStore(mapOf("status" to "UP"))
+
     @GetMapping("/.well-known/oauth-authorization-server")
     fun authorizationMetadata(): ResponseEntity<ByteArray> {
         val run = service.runId()
@@ -103,10 +106,10 @@ class PidController(private val service: PidIssuanceService, @param:Qualifier("j
     @PostMapping("/oauth/{runId}/par", consumes = [MediaType.APPLICATION_FORM_URLENCODED_VALUE])
     fun par(
         @PathVariable runId: String,
-        @RequestHeader("OAuth-Client-Attestation") wia: String,
-        @RequestHeader("OAuth-Client-Attestation-PoP") wiaPop: String,
         exchange: ServerWebExchange,
     ): Mono<ResponseEntity<Map<String, Any>>> = exchange.formData.flatMap { form -> blocking {
+            val wia = exactHeader(exchange, "OAuth-Client-Attestation") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
+            val wiaPop = exactHeader(exchange, "OAuth-Client-Attestation-PoP") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
             val values = exactForm(form, setOf("client_id", "code_challenge", "code_challenge_method", "dpop_jkt",
                 "proof_of_age_replenishment_dpop_jkt", "proof_of_age_replenishment_dpop_proof", "redirect_uri", "response_type", "scope", "state"))
             val result = service.par(ParCommand(runId, service.newTransactionId(), requestEndpoint(exchange), wia, wiaPop,

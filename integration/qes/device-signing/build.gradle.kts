@@ -5,9 +5,12 @@ plugins {
 val androidWallet = evaluationDependsOn(":app-and")
 val validation = evaluationDependsOn(":svc-val")
 val status = evaluationDependsOn(":svc-status")
+val trust = evaluationDependsOn(":svc-trust")
 
+val opsKeysMain = project(":ops-keys").layout.buildDirectory.dir("classes/main")
 val androidMain = androidWallet.layout.buildDirectory.dir("classes/main")
 val validationMain = validation.layout.buildDirectory.dir("classes/main")
+val trustMain = trust.layout.buildDirectory.dir("classes/main")
 val statusMain = status.layout.buildDirectory.dir("classes/main")
 val statusResources = status.layout.buildDirectory.dir("resources/main")
 val validationRuntime = validation.configurations.named("componentRuntime")
@@ -28,7 +31,7 @@ val serviceTestSupport = files(
 )
 val testSources = files(localTestSources, serviceTestSupport)
 val serviceClasspath = files(
-    androidMain,
+    androidMain, opsKeysMain, trustMain,
     validationMain, validationRuntime,
     statusMain, statusResources, statusRuntime, statusDatabaseTestRuntime,
     kotlinRuntime,
@@ -36,8 +39,10 @@ val serviceClasspath = files(
 
 val serviceCompiles = listOf(
     androidWallet.tasks.named("compileKotlin"),
+    ":ops-keys:compileKotlin",
     validation.tasks.named("compileKotlin"),
     status.tasks.named("compileKotlin"),
+    trust.tasks.named("compileKotlin"),
     status.tasks.named("processResources"),
 )
 

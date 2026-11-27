@@ -125,7 +125,15 @@ class PidProviderApplication {
 
     @Bean fun teardownWorker(service: PidIssuanceService): PidTeardownWorker = PidTeardownWorker(service)
 
-    @Bean fun jwks(): Map<String, Any> = mapOf("keys" to emptyList<Any>())
+    @Bean fun jwks(): Map<String, Any> {
+        val key = publicKey(required("BGOW_PID_POA_ACCESS_TOKEN_PUBLIC_KEY_X509"))
+        val jwk = PublicJwk.fromKey(key)
+        require(jwk.crv == "P-256") { "PoA access token signing key must be P-256" }
+        return mapOf("keys" to listOf(mapOf(
+            "alg" to "ES256", "use" to "sig", "kid" to deriveKeyVersionId(CanonicalPidProfile.poaAccessTokenKeyId, key),
+            "kty" to jwk.kty, "crv" to jwk.crv, "x" to jwk.x, "y" to jwk.y,
+        )))
+    }
 
     /**
      * The schema migration is the only producer in this composition that performs I/O while the

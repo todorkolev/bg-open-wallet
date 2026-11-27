@@ -82,7 +82,6 @@ internal class DeviceSigningFlow(
     fun stage(
         keyId: String,
         requestId: String,
-        challengeSeed: Byte,
         realAdapter: SyntheticOpaqueKeyAdapter = SyntheticOpaqueKeyAdapter(AdmissionProfile.SYNTHETIC),
     ): StagedSigningUnit {
         ManifestAdmission.requireUnchanged(admitted, runtimeManifest())
@@ -91,9 +90,8 @@ internal class DeviceSigningFlow(
         val csr = targetKeyCsr(realAdapter, handle, 10_000)
         val bridge = PrecreatedSyntheticAdapter(realAdapter, keyId, handle)
         val client = SyntheticDeviceSigningClient(admitted.androidManifest, bridge, null, clock)
-        val challengeValue = b64Url(sha256(ByteArray(32) { index -> (challengeSeed + index).toByte() }))
         val now = clock.instant()
-        val challenge = SyntheticSigningChallenge(challengeValue, now.epochSecond, now.plusSeconds(300).epochSecond)
+        val challenge = authority.challenge(requestId, sha256Hex(csr), now)
         val snapshot = client.stage(keyId, csr, requestId, runId, challenge, now.epochSecond)
         require(snapshot.handle == handle) { "STAGED_HANDLE_REJECTED" }
         val proof = client.challengeProof()
@@ -115,7 +113,7 @@ internal class DeviceSigningFlow(
             val authorization = unit.adapter.freshAuthorization(unit.handle, "SIGN", 2)
             val signed = unit.client.signPdf(unit.handle, authorization, prepared.pdf)
             CanonicalWysiwys.verifySignedBinding(signed, suppliedPermit)
-            val crl = authority.publishCrl(clock.instant(), emptySet())
+            val crl = authority.crl(clock.instant())
             val report = validate(signed, crl)
             val typed = mapValidation(report)
             require(typed == TypedValidationResult.VALID) { "FINAL_VALIDATION_${typed.name}" }

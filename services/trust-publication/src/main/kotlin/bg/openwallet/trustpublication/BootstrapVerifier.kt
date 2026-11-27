@@ -106,7 +106,7 @@ class BootstrapVerifier(private val profile: CanonicalTrustProfile) {
         }
     }
 
-    private fun verifyJwk(jwk: ObjectNode): ByteArray {
+    internal fun verifyJwk(jwk: ObjectNode): ByteArray {
         val fields = jwk.propertyNames().toSet()
         return when (jwk.text("kty")) {
             "EC" -> {

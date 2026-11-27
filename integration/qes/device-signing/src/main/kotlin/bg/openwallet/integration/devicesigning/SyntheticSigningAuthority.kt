@@ -7,178 +7,402 @@ import bg.openwallet.androidwallet.OpaqueKeyHandle
 import bg.openwallet.androidwallet.SecureKeyAdapter
 import bg.openwallet.androidwallet.SyntheticCertificateChain
 import bg.openwallet.androidwallet.SyntheticSigningChallenge
-import bg.openwallet.statusservice.CrlKind
-import bg.openwallet.statusservice.CrlPublisher
+import bg.openwallet.infra.keys.OpaqueKeyOperations
+import bg.openwallet.infra.keys.WorkloadSvid
+import bg.openwallet.trustpublication.TrustProjectionService
+import bg.openwallet.trustpublication.VerifiedBootstrap
+import org.bouncycastle.asn1.ASN1Encoding
+import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier
 import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.CRLDistPoint
+import org.bouncycastle.asn1.x509.CRLReason
+import org.bouncycastle.asn1.x509.DistributionPoint
+import org.bouncycastle.asn1.x509.DistributionPointName
 import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.GeneralName
+import org.bouncycastle.asn1.x509.GeneralNames
 import org.bouncycastle.asn1.x509.KeyUsage
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
+import org.bouncycastle.asn1.x9.X9ObjectIdentifiers
+import org.bouncycastle.cert.X509v2CRLBuilder
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.operator.ContentSigner
 import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder
-import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.bouncycastle.pkcs.PKCS10CertificationRequest
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ArrayNode
+import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
+import java.security.AlgorithmParameters
 import java.security.KeyFactory
-import java.security.KeyPair
-import java.security.KeyPairGenerator
 import java.security.PublicKey
-import java.security.Signature
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
-import java.security.spec.ECGenParameterSpec
 import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.X509EncodedKeySpec
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.Date
-import java.security.spec.X509EncodedKeySpec
+
+/** Digests taken from the verified bootstrap root row and the signed projection for this run. */
+@ConsistentCopyVisibility
+data class DeviceSigningRootBinding internal constructor(
+    val runId: String,
+    val runStart: Instant,
+    val teardown: Instant,
+    val bootstrapRootSha256: String,
+    val projectionRootSha256: String,
+) {
+    companion object {
+        fun fromVerifiedRun(bootstrap: VerifiedBootstrap, projections: TrustProjectionService): DeviceSigningRootBinding {
+            val json = ObjectMapper()
+            val context = bootstrap.context
+            val head = projections.current()
+            val decision = json.readTree(requireNotNull(head.decisionPayload).bytes())
+            require(decision["run_id"].asString() == context.runId &&
+                decision["profile_id"].asString() == context.profileId &&
+                decision["bootstrap_digest"].asString() == bootstrap.compactDigest) { "SIGNING_CA_TEST_ROOT_ESCAPE" }
+            val bootstrapRoots = json.readTree(bootstrap.trustRoots.bytes()) as ArrayNode
+            val projectedRoots = decision["trust_domains"] as ArrayNode
+
+            fun digest(roots: ArrayNode): String {
+                val root = roots.single { it["trust_domain_id"].asString() == "SYNTHETIC_DEVICE_SIGNING" }
+                require(root["root_logical_key_id"].asString() == "device-signing-ca") { "SIGNING_CA_TEST_ROOT_ESCAPE" }
+                return root["root_der_sha256"].asString()
+            }
+
+            return DeviceSigningRootBinding(context.runId, context.runStart, context.teardown, digest(bootstrapRoots), digest(projectedRoots))
+        }
+    }
+}
+
+interface DeviceSigningBrokerHandle {
+    fun publicKeySpki(): ByteArray
+    fun signCertificateOrCrl(tbsDer: ByteArray): ByteArray
+}
+
+/** The authenticated client and its PKG-TESTKIT SVID are supplied by the runtime composition. */
+class OpsKeysDeviceSigningHandle(
+    private val broker: OpaqueKeyOperations,
+    private val svid: WorkloadSvid,
+    brokerPublicSpki: ByteArray,
+) : DeviceSigningBrokerHandle {
+    private val spki = brokerPublicSpki.clone()
+
+    override fun publicKeySpki(): ByteArray = spki.clone()
+
+    override fun signCertificateOrCrl(tbsDer: ByteArray): ByteArray =
+        broker.sign(svid, "device-signing-ca", "SYNTHETIC_NON_QUALIFIED_DEVICE_CERTIFICATE_ISSUANCE",
+            "device-signing", tbsDer).also {
+            check(it.publicKeySpki.contentEquals(spki)) { "SIGNING_CA_TEST_ROOT_ESCAPE" }
+        }.signature
+}
 
 internal data class IssuedSyntheticLeaf(
     val chain: SyntheticCertificateChain,
     val serial: BigInteger,
     val bindingDigest: String,
+    val revocationHandle: String,
 )
 
-internal class SyntheticSigningAuthority(
-    private val runId: String,
-    createdAt: Instant,
-    private val rootKeyPair: KeyPair = p256KeyPair(),
+class SyntheticSigningAuthority(
+    binding: DeviceSigningRootBinding,
+    rootDer: ByteArray,
+    private val broker: DeviceSigningBrokerHandle,
+    private val earlyRenewalAt: Instant? = null,
 ) {
-    private data class ReplayEntry(val binding: String, val issued: IssuedSyntheticLeaf, val expiresAt: Instant)
-    private val rootName = X500Name("CN=synthetic-signing-ca-v1")
-    val rootCertificate: X509Certificate = rootCertificate(createdAt)
-    private val byChallenge = linkedMapOf<String, ReplayEntry>()
-    private val byRequest = linkedMapOf<String, ReplayEntry>()
-    private val random = SecureRandom()
-    private val crlPublisher = CrlPublisher(
-        DeviceSigningCanon.PROFILE_ID,
-        runId,
-        "synthetic-signing-ca-v1.stable",
-        rootCertificate,
-        rootKeyPair.private,
-    )
+    private data class Challenge(val requestId: String, val csrDigest: String, val value: SyntheticSigningChallenge)
+    private data class Replay(val requestId: String, val binding: String, val issued: IssuedSyntheticLeaf, val expiresAt: Instant)
+    private data class Enrolment(val serial: BigInteger, val notAfter: Instant, val spkiDigest: String)
+    private data class Revocation(val serial: BigInteger, val at: Instant)
 
-    @Synchronized fun issue(
+    val runId = binding.runId
+    private val runStart = binding.runStart
+    private val teardown = binding.teardown
+    private val rootName = X500Name("CN=synthetic-signing-ca-v1")
+    private val algorithm = AlgorithmIdentifier(X9ObjectIdentifiers.ecdsa_with_SHA256)
+    private val random = SecureRandom()
+    val rootCertificate = verifyRoot(binding, rootDer.clone())
+    private val challenges = mutableMapOf<String, Challenge>()
+    private val challengeByRequest = mutableMapOf<String, String>()
+    private val byChallenge = mutableMapOf<String, Replay>()
+    private val byRequest = mutableMapOf<String, Replay>()
+    private val enrolments = mutableMapOf<String, Enrolment>()
+    private val serials = mutableSetOf<BigInteger>()
+    private val revoked = mutableMapOf<BigInteger, Revocation>()
+    private var renewalIssued = false
+    private var publishedCrl: ByteArray? = null
+    private var crlIssuedAt: Instant? = null
+    private var crlNumber = 0L
+
+    @Synchronized internal fun challenge(requestId: String, csrDigest: String, now: Instant): SyntheticSigningChallenge {
+        require(isRequestId(requestId) && csrDigest.matches(HEX_DIGEST)) { "CHALLENGE_BINDING_REJECTED" }
+        requireRunOpen(now)
+        purge(now)
+        challengeByRequest[requestId]?.let { existing ->
+            val stored = challenges.getValue(existing)
+            require(stored.csrDigest == csrDigest) { "CHALLENGE_REPLAY_CONFLICT_REJECTED" }
+            return stored.value
+        }
+        require(requestId !in byRequest) { "CHALLENGE_REPLAY_CONFLICT_REJECTED" }
+        val value = SyntheticSigningChallenge(randomToken(), now.epochSecond, now.plusSeconds(300).epochSecond)
+        challenges[value.value] = Challenge(requestId, csrDigest, value)
+        challengeByRequest[requestId] = value.value
+        return value
+    }
+
+    @Synchronized internal fun issue(
         csrDer: ByteArray,
         compactProof: ByteArray,
         challenge: SyntheticSigningChallenge,
         requestId: String,
         trustedNow: Instant,
+    ): IssuedSyntheticLeaf = issue(csrDer, compactProof, challenge.value, requestId, trustedNow)
+
+    @Synchronized internal fun issue(
+        csrDer: ByteArray,
+        compactProof: ByteArray,
+        challenge: String,
+        requestId: String,
+        now: Instant,
+        predecessorHandle: String? = null,
+        targetSpkiDigest: String? = null,
     ): IssuedSyntheticLeaf {
-        purge(trustedNow)
-        val csr = try { PKCS10CertificationRequest(csrDer.copyOf()) } catch (failure: Exception) {
-            throw IllegalArgumentException("CSR_DER_REJECTED", failure)
+        requireRunOpen(now)
+        require(isRequestId(requestId)) { "CHALLENGE_BINDING_REJECTED" }
+        purge(now)
+        val csrDigest = sha256Hex(csrDer)
+        val proofBinding = sha256Hex(jcsObject(
+            "certificate_challenge" to jcsString(challenge), "csr_sha256" to jcsString(csrDigest),
+            "profile_id" to jcsString(DeviceSigningCanon.SIGNING_PROFILE_ID), "request_id" to jcsString(requestId),
+            "run_id" to jcsString(runId), "predecessor" to jcsString(predecessorHandle.orEmpty()),
+        ))
+        val replay = byChallenge[challenge] ?: byRequest[requestId]
+        if (replay != null) require(replay.binding == proofBinding) { "CHALLENGE_REPLAY_CONFLICT_REJECTED" }
+        else {
+            val stored = challenges[challenge] ?: throw IllegalArgumentException("CHALLENGE_STALE_REJECTED")
+            require(now.epochSecond in stored.value.issuedAt until stored.value.expiresAt) { "CHALLENGE_STALE_REJECTED" }
+            require(stored.requestId == requestId && stored.csrDigest == csrDigest) { "CHALLENGE_BINDING_REJECTED" }
         }
-        val publicKey = publicKey(csr.subjectPublicKeyInfo.encoded)
-        require(csr.isSignatureValid(JcaContentVerifierProviderBuilder().build(publicKey))) { "CSR_POP_REJECTED" }
-        require(csr.subject.toString().isEmpty()) { "CSR_IDENTITY_REJECTED" }
-        val parts = compactProof.toString(StandardCharsets.US_ASCII).split('.')
+        val publicKey = validateCsr(csrDer)
+        val spkiDigest = sha256Hex(publicKey.encoded)
+        require(targetSpkiDigest == null || targetSpkiDigest == spkiDigest) { "CERTIFICATE_SPKI_REJECTED" }
+        verifyProof(compactProof, publicKey, csrDigest, challenge, requestId)
+        if (replay != null) return replay.issued.copyChain()
+
+        if (predecessorHandle != null) {
+            val predecessor = enrolments[predecessorHandle] ?: throw IllegalArgumentException("CERTIFICATE_REVOCATION_HANDLE_REJECTED")
+            val scheduled = predecessor.notAfter <= now.plus(Duration.ofDays(7)) && predecessor.notAfter < teardown
+            require(!renewalIssued && predecessor.serial !in revoked && predecessor.spkiDigest != spkiDigest &&
+                now < predecessor.notAfter && (scheduled || now == earlyRenewalAt)
+            ) { "CERTIFICATE_RENEWAL_REJECTED" }
+        }
+        val serial = generateSequence(::randomSerial).first { it !in serials }
+        val leaf = leafCertificate(publicKey, serial, now.truncatedTo(ChronoUnit.SECONDS))
+        check(leaf.publicKey.encoded.contentEquals(publicKey.encoded)) { "CERTIFICATE_SPKI_REJECTED" }
+        val handle = generateSequence(::randomToken).first { it !in enrolments }
+        val issued = IssuedSyntheticLeaf(SyntheticCertificateChain(leaf.encoded, rootCertificate.encoded), serial, proofBinding, handle)
+        serials += serial
+        enrolments[handle] = Enrolment(serial, leaf.notAfter.toInstant(), spkiDigest)
+        if (predecessorHandle != null) renewalIssued = true
+        val challengedAt = Instant.ofEpochSecond(challenges.getValue(challenge).value.issuedAt)
+        val entry = Replay(requestId, proofBinding, issued, challengedAt.plus(Duration.ofHours(24)))
+        byChallenge[challenge] = entry
+        byRequest[requestId] = entry
+        return issued.copyChain()
+    }
+
+    @Synchronized internal fun revoke(handle: String, now: Instant) {
+        requireRunOpen(now)
+        val serial = enrolments[handle]?.serial ?: throw IllegalArgumentException("CERTIFICATE_REVOCATION_HANDLE_REJECTED")
+        publishCrl(now, listOf(serial))
+    }
+
+    @Synchronized internal fun crl(now: Instant): ByteArray = publishCrl(now, emptySet())
+
+    /** The rotation journal replays committed serials here. Publication can only add revocations. */
+    @Synchronized internal fun publishCrl(now: Instant, revokedSerials: Collection<BigInteger>): ByteArray {
+        require(revokedSerials.all { it in serials }) { "CERTIFICATE_REVOCATION_HANDLE_REJECTED" }
+        val freshAt = crlIssuedAt
+        val newSerials = revokedSerials.toSet() - revoked.keys
+        if (freshAt != null && newSerials.isEmpty() && now >= freshAt &&
+            (now < freshAt.plusSeconds(900) || now >= teardown && now < freshAt.plusSeconds(3600))) {
+            return requireNotNull(publishedCrl).clone()
+        }
+        require(now >= runStart && now < teardown) { "CRL_TIME_REJECTED" }
+        require(freshAt == null || now >= freshAt) { "CRL_TIME_REJECTED" }
+        val issuedAt = now.truncatedTo(ChronoUnit.SECONDS)
+        val builder = X509v2CRLBuilder(rootName, Date.from(issuedAt))
+            .setNextUpdate(Date.from(issuedAt.plusSeconds(3600)))
+            .addExtension(Extension.cRLNumber, false, ASN1Integer(crlNumber + 1))
+        val additions = newSerials.associateWith { Revocation(it, issuedAt) }
+        (revoked + additions).toSortedMap().values.forEach {
+            builder.addCRLEntry(it.serial, Date.from(it.at), CRLReason.unspecified)
+        }
+        val encoded = builder.build(brokerSigner()).encoded
+        revoked.putAll(additions)
+        publishedCrl = encoded
+        crlIssuedAt = issuedAt
+        crlNumber++
+        return encoded.clone()
+    }
+
+    private fun verifyRoot(binding: DeviceSigningRootBinding, rootDer: ByteArray): X509Certificate =
+        validated("SIGNING_CA_TEST_ROOT_ESCAPE") {
+            val root = CertificateFactory.getInstance("X.509").generateCertificate(rootDer.inputStream()) as X509Certificate
+            require(decodeB64Url(runId, "run id").size == 16 && runStart < teardown && runStart.nano == 0 && teardown.nano == 0)
+            require(earlyRenewalAt == null || earlyRenewalAt > runStart && earlyRenewalAt < teardown)
+            val digest = sha256Hex(rootDer)
+            require(root.encoded.contentEquals(rootDer) && digest == binding.bootstrapRootSha256 && digest == binding.projectionRootSha256)
+            require(root.version == 3 && root.subjectX500Principal.encoded.contentEquals(rootName.encoded) &&
+                root.issuerX500Principal == root.subjectX500Principal && root.basicConstraints == 0 &&
+                root.criticalExtensionOIDs.containsAll(setOf(Extension.basicConstraints.id, Extension.keyUsage.id)) &&
+                root.keyUsage?.withIndex()?.filter { it.value }?.map { it.index } == listOf(5, 6) &&
+                root.notBefore.toInstant() == runStart && root.notAfter.toInstant() == teardown.plus(Duration.ofDays(31)) &&
+                root.sigAlgOID == algorithm.algorithm.id && root.getExtensionValue("1.3.6.1.5.5.7.1.3") == null)
+            val key = p256PublicKey(root.publicKey.encoded)
+            require(key.encoded.contentEquals(broker.publicKeySpki()))
+            root.verify(key)
+            root
+        }
+
+    private fun validateCsr(csrDer: ByteArray): PublicKey {
+        val csr = validated("CSR_DER_REJECTED") {
+            require(csrDer.size in 1..8192)
+            PKCS10CertificationRequest(csrDer).also {
+                require(it.toASN1Structure().getEncoded(ASN1Encoding.DER).contentEquals(csrDer))
+            }
+        }
+        require(csr.subject.rdNs.isEmpty() && csr.attributes.isEmpty()) { "CSR_IDENTITY_REJECTED" }
+        val publicKey = validated("CSR_KEY_NOT_P256") { p256PublicKey(csr.subjectPublicKeyInfo.encoded) }
+        validated("CSR_POP_REJECTED") {
+            require(csr.signatureAlgorithm == algorithm &&
+                csr.isSignatureValid(JcaContentVerifierProviderBuilder().build(publicKey)))
+        }
+        return publicKey
+    }
+
+    private fun verifyProof(proof: ByteArray, publicKey: PublicKey, csrDigest: String, challenge: String, requestId: String) {
+        require(proof.size in 1..8192) { "CHALLENGE_PROOF_COMPACT_REJECTED" }
+        val parts = proof.toString(StandardCharsets.US_ASCII).split('.')
         require(parts.size == 3) { "CHALLENGE_PROOF_COMPACT_REJECTED" }
-        val header = decodeB64Url(parts[0], "challenge header").toString(StandardCharsets.UTF_8)
-        val payload = decodeB64Url(parts[1], "challenge payload").toString(StandardCharsets.UTF_8)
+        val header = validated("CHALLENGE_HEADER_REJECTED") { decodeB64Url(parts[0], "header").toString(Charsets.UTF_8) }
+        val payload = validated("CHALLENGE_BINDING_REJECTED") { decodeB64Url(parts[1], "payload").toString(Charsets.UTF_8) }
         requireExactFields(header, mapOf(
-            "alg" to "ES256",
-            "kid" to b64Url(sha256(publicKey.encoded)),
+            "alg" to "ES256", "kid" to b64Url(sha256(publicKey.encoded)),
             "typ" to "application/vnd.bg-open-wallet.device-certificate-challenge-proof.v1+jws",
         ), "CHALLENGE_HEADER_REJECTED")
         requireExactFields(payload, mapOf(
-            "certificate_challenge" to challenge.value,
-            "csr_sha256" to sha256Hex(csrDer),
-            "domain" to "BGOW_DEVICE_CERTIFICATE_CHALLENGE_V1",
-            "profile_id" to DeviceSigningCanon.SIGNING_PROFILE_ID,
-            "request_id" to requestId,
-            "run_id" to runId,
+            "certificate_challenge" to challenge, "csr_sha256" to csrDigest,
+            "domain" to "BGOW_DEVICE_CERTIFICATE_CHALLENGE_V1", "profile_id" to DeviceSigningCanon.SIGNING_PROFILE_ID,
+            "request_id" to requestId, "run_id" to runId,
         ), "CHALLENGE_BINDING_REJECTED")
-        val signature = decodeB64Url(parts[2], "challenge signature")
+        val signature = validated("CHALLENGE_SIGNATURE_REJECTED") { decodeB64Url(parts[2], "signature") }
         require(signature.size == 64 && isLowS(signature)) { "CHALLENGE_SIGNATURE_NOT_LOW_S" }
         val signingInput = "${parts[0]}.${parts[1]}".toByteArray(StandardCharsets.US_ASCII)
         require(Signature.getInstance("SHA256withECDSAinP1363Format").run {
-            initVerify(publicKey); update(signingInput); verify(signature)
+            initVerify(publicKey)
+            update(signingInput)
+            verify(signature)
         }) { "CHALLENGE_SIGNATURE_REJECTED" }
-
-        val binding = sha256Hex(csrDer + byteArrayOf(0) + compactProof + byteArrayOf(0) + challenge.value.toByteArray())
-        val existing = byChallenge[challenge.value] ?: byRequest[requestId]
-        if (existing != null) {
-            require(existing.binding == binding) { "CHALLENGE_REPLAY_CONFLICT_REJECTED" }
-            return existing.issued
-        }
-        require(trustedNow.epochSecond in challenge.issuedAt until challenge.expiresAt) { "CHALLENGE_STALE_REJECTED" }
-        val serialBytes = ByteArray(16).also(random::nextBytes).also { it[0] = (it[0].toInt() or 0x80).toByte() }
-        val serial = BigInteger(1, serialBytes)
-        val leaf = leafCertificate(publicKey, serial, trustedNow)
-        val issued = IssuedSyntheticLeaf(
-            SyntheticCertificateChain(leaf.encoded, rootCertificate.encoded),
-            serial,
-            binding,
-        )
-        val entry = ReplayEntry(binding, issued, trustedNow.plus(Duration.ofHours(24)))
-        byChallenge[challenge.value] = entry
-        byRequest[requestId] = entry
-        return issued
-    }
-
-    fun publishCrl(at: Instant, revokedSerials: Collection<BigInteger>): ByteArray {
-        crlPublisher.noteRevocationChange(at)
-        return crlPublisher.publish(
-            DeviceSigningCanon.SIGNING_PROFILE_ID,
-            CrlKind.DEVICE_SIGNING,
-            at,
-            revokedSerials,
-        ).der.bytes()
-    }
-
-    private fun purge(now: Instant) {
-        byChallenge.entries.removeIf { !now.isBefore(it.value.expiresAt) }
-        byRequest.entries.removeIf { !now.isBefore(it.value.expiresAt) }
-    }
-
-    private fun rootCertificate(now: Instant): X509Certificate {
-        val notBefore = now.minus(Duration.ofMinutes(1))
-        val notAfter = now.plus(Duration.ofDays(365))
-        val serial = BigInteger(1, sha256(rootKeyPair.public.encoded).copyOfRange(0, 16))
-        val extensions = JcaX509ExtensionUtils()
-        val builder = JcaX509v3CertificateBuilder(
-            rootName, serial, Date.from(notBefore), Date.from(notAfter), rootName, rootKeyPair.public,
-        )
-            .addExtension(Extension.basicConstraints, true, BasicConstraints(true))
-            .addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
-            .addExtension(Extension.subjectKeyIdentifier, false, extensions.createSubjectKeyIdentifier(rootKeyPair.public))
-            .addExtension(Extension.authorityKeyIdentifier, false, extensions.createAuthorityKeyIdentifier(rootKeyPair.public))
-        return JcaX509CertificateConverter().getCertificate(
-            builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(rootKeyPair.private)),
-        )
     }
 
     private fun leafCertificate(publicKey: PublicKey, serial: BigInteger, now: Instant): X509Certificate {
-        val notBefore = now.minus(Duration.ofMinutes(1))
-        val notAfter = notBefore.plus(Duration.ofDays(30))
-        val subject = X500Name("CN=Synthetic Test Signer No Identity")
         val extensions = JcaX509ExtensionUtils()
-        val builder = JcaX509v3CertificateBuilder(
-            rootName, serial, Date.from(notBefore), Date.from(notAfter), subject, publicKey,
-        )
+        val distributionPoint = GeneralName(GeneralName.uniformResourceIdentifier,
+            "https://trust.bg-open-wallet.test/device-signing/$runId/crl.crl")
+        val notAfter = minOf(now.plus(Duration.ofDays(30)), teardown, rootCertificate.notAfter.toInstant())
+        val builder = JcaX509v3CertificateBuilder(rootName, serial, Date.from(now), Date.from(notAfter),
+            X500Name("CN=Synthetic Test Signer No Identity"), publicKey)
             .addExtension(Extension.basicConstraints, true, BasicConstraints(false))
             .addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.digitalSignature))
             .addExtension(Extension.subjectKeyIdentifier, false, extensions.createSubjectKeyIdentifier(publicKey))
-            .addExtension(Extension.authorityKeyIdentifier, false, extensions.createAuthorityKeyIdentifier(rootKeyPair.public))
-        return JcaX509CertificateConverter().getCertificate(
-            builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(rootKeyPair.private)),
-        )
+            .addExtension(Extension.authorityKeyIdentifier, false, extensions.createAuthorityKeyIdentifier(rootCertificate))
+            .addExtension(Extension.cRLDistributionPoints, false, CRLDistPoint(arrayOf(
+                DistributionPoint(DistributionPointName(GeneralNames(distributionPoint)), null, null),
+            )))
+        return JcaX509CertificateConverter().getCertificate(builder.build(brokerSigner()))
     }
 
-    private fun publicKey(spki: ByteArray): PublicKey {
-        val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(spki))
-        require(key is ECPublicKey && key.params.curve.field.fieldSize == 256) { "CSR_KEY_NOT_P256" }
+    private fun brokerSigner(): ContentSigner = object : ContentSigner {
+        private val bytes = ByteArrayOutputStream()
+        override fun getAlgorithmIdentifier(): AlgorithmIdentifier = algorithm
+        override fun getOutputStream() = bytes
+        override fun getSignature(): ByteArray {
+            val tbs = bytes.toByteArray()
+            val signature = broker.signCertificateOrCrl(tbs.clone())
+            check(Signature.getInstance("SHA256withECDSA").run {
+                initVerify(rootCertificate.publicKey)
+                update(tbs)
+                verify(signature)
+            }) { "SIGNING_CA_TEST_ROOT_ESCAPE" }
+            return signature
+        }
+    }
+
+    private fun purge(now: Instant) {
+        challenges.values.removeIf { stored ->
+            val stale = now.epochSecond >= stored.value.expiresAt
+            if (stale) challengeByRequest.remove(stored.requestId)
+            stale
+        }
+        byChallenge.values.removeIf { replay ->
+            val stale = now >= replay.expiresAt
+            if (stale) byRequest.remove(replay.requestId)
+            stale
+        }
+    }
+
+    private fun requireRunOpen(now: Instant) {
+        require(now >= runStart && now < teardown) { "SIGNING_CA_RUN_WINDOW_REJECTED" }
+    }
+
+    private fun isRequestId(value: String) =
+        value.length == 22 && runCatching { decodeB64Url(value, "request id").size == 16 }.getOrDefault(false)
+
+    private fun randomToken() = b64Url(ByteArray(32).also(random::nextBytes))
+    private fun randomSerial(): BigInteger = BigInteger(1, ByteArray(16).also(random::nextBytes)
+        .also { it[0] = (it[0].toInt() or 0x80).toByte() })
+
+    private fun IssuedSyntheticLeaf.copyChain() = copy(chain = SyntheticCertificateChain(chain.leafDer.clone(), chain.rootDer.clone()))
+
+    private fun isLowS(signature: ByteArray): Boolean {
+        val r = BigInteger(1, signature.copyOfRange(0, 32))
+        val s = BigInteger(1, signature.copyOfRange(32, 64))
+        return r.signum() > 0 && r < P256.order && s.signum() > 0 && s <= P256.order.shiftRight(1)
+    }
+
+    private fun p256PublicKey(spki: ByteArray): PublicKey {
+        val info = SubjectPublicKeyInfo.getInstance(spki)
+        require(info.algorithm.algorithm == X9ObjectIdentifiers.id_ecPublicKey &&
+            info.algorithm.parameters == X9ObjectIdentifiers.prime256v1)
+        val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(spki)) as ECPublicKey
+        require(key.params.order == P256.order && key.encoded.contentEquals(spki))
         return key
     }
 
-    private fun isLowS(signature: ByteArray): Boolean {
-        val order = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
-        val r = BigInteger(1, signature.copyOfRange(0, 32))
-        val s = BigInteger(1, signature.copyOfRange(32, 64))
-        return r.signum() > 0 && r < order && s.signum() > 0 && s <= order.shiftRight(1)
+    companion object {
+        private val HEX_DIGEST = Regex("[a-f0-9]{64}")
+        private val P256 = AlgorithmParameters.getInstance("EC").run {
+            init(ECGenParameterSpec("secp256r1"))
+            getParameterSpec(ECParameterSpec::class.java)
+        }
+
+        private inline fun <T> validated(reason: String, action: () -> T): T = try {
+            action()
+        } catch (failure: Exception) {
+            throw IllegalArgumentException(reason, failure)
+        }
     }
 }
 
@@ -203,9 +427,4 @@ internal class PrecreatedSyntheticAdapter(
     override fun sign(handle: OpaqueKeyHandle, authorization: KeyAuthorization, payload: ByteArray): ByteArray =
         delegate.sign(handle, authorization, payload)
     override fun destroy(handle: OpaqueKeyHandle) = delegate.destroy(handle)
-}
-
-private fun p256KeyPair(): KeyPair = KeyPairGenerator.getInstance("EC").run {
-    initialize(ECGenParameterSpec("secp256r1"))
-    generateKeyPair()
 }

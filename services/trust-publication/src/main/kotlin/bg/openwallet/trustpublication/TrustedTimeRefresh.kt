@@ -20,6 +20,8 @@ class TrustedTimeRefreshService(
 
     @Synchronized fun refresh(rawRequest: ByteArray): ExactBytes {
         anchors.requirePrivateSigningAllowed()
+        val now = clock.instant()
+        if (now < context.runStart || now >= context.teardown) reject(RefusalCode.FINALIZED)
         val request = parseExactObject(rawRequest, setOf("profile_id", "run_id", "client_challenge"))
         if (!rawRequest.contentEquals(Jcs.encode(request)) || request.text("profile_id") != context.profileId ||
             request.text("run_id") != context.runId) reject(RefusalCode.WRONG_BODY)
@@ -27,7 +29,6 @@ class TrustedTimeRefreshService(
         if (decodeB64(challenge).size != profile.challengeOctets) reject(RefusalCode.WRONG_BODY)
         if (challenge in usedChallenges) reject(RefusalCode.REFRESH_REPLAY)
         val head = anchors.current()
-        val now = clock.instant()
         val payload = JSON.createObjectNode().put("profile_id", context.profileId).put("run_id", context.runId)
             .put("client_challenge", challenge).put("anchor_sequence", head.sequence)
             .put("anchor_digest", sha256Hex(head.compact.bytes())).put("server_time", now.toString())

@@ -5,15 +5,15 @@ Baseline B-B mechanics. It makes no timestamp, AdES/QC, QES, qualified-service,
 legal-effect, certification, or production claim.
 
 The harness compiles against and invokes the real Android signing core, the
-real `SVC-VAL` PAdES request path, and the real `SVC-STATUS` device-signing CRL
+real `SVC-VAL` PAdES request path, and the broker-backed device-signing CRL
 publisher. The iOS side is deliberately a payload-free typed result seam; Swift
 and `apps/ios-wallet` are not compiled here.
 
-The module-owned gaps are:
+The module provides the following pieces.
 
 - a stable P-256 `synthetic-signing-ca-v1` authority that validates the exact
   CSR/PoP/challenge JWS, holds replay/idempotency state for 24 hours, issues an
-  identity-free 30-day leaf, and signs device-signing CRLs with the same key;
+  identity-free leaf capped at 30 days, and signs device-signing CRLs with the same key;
 - a PostgreSQL journal and outbox for the 120-second drain, atomic cutover,
   predecessor deletion, revocation, and before/after-commit recovery;
 - deterministic canonical WYSIWYS rendering and a pre-sign binding to the
@@ -37,6 +37,20 @@ explicit admission guards because those malformed wire states must be rejected.
 Rotation deliberately exposes zero selectable handles between the
 atomic successor selection and confirmed predecessor destruction, so a private
 operation cannot overlap the two generations.
+
+The runtime obtains a `DeviceSigningRootBinding` from the verified bootstrap and
+its signed trust projection. Supply the exact root DER and an
+`OpsKeysDeviceSigningHandle` authenticated as PKG-TESTKIT to construct the
+authority. Mount `DeviceSigningHttpHandler` at `/device-signing/` on the
+PKG-TESTKIT HTTPS upstream and call `publishDueCrl()` at least every 15 minutes
+during the run. POST `challenge` with `run_id`, `profile_id`, `request_id` and
+`csr_sha256`. POST `issue` with the same run, profile and request, plus
+`challenge`, `csr_der`, `compact_target_key_jws` and `target_spki_digest`.
+The `renew` operation adds the predecessor's `revocation_handle`.
+POST `revoke` with the run, profile and revocation handle. GET `crl.crl` returns
+the signed DER. Issuance, replay and revocation state is held for the lifetime
+of the authority instance. The loopback suite uses controlled test keys and
+a JDK PKIX oracle.
 
 Run `:device-signing-e2e:deviceSigningTest` for the full module suite. Set
 `BGOW_DEVICE_SIGNING_TEST_FILTER` to an exact test name and run

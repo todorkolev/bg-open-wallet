@@ -55,5 +55,5 @@ internal fun jcsObject(vararg fields: Pair<String, String>): ByteArray = fields
 internal fun requireExactFields(json: String, expected: Map<String, String>, reason: String) {
     val canonical = jcsObject(*expected.map { it.key to jcsString(it.value) }.toTypedArray())
         .toString(StandardCharsets.UTF_8)
-    require(json == canonical) { "$reason actual=$json expected=$canonical" }
+    require(json == canonical) { reason }
 }

@@ -3,6 +3,7 @@ package bg.openwallet.trustpublication
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -26,7 +27,7 @@ data class TrustRuntimeInputs(
     val clock: Clock,
 )
 
-@SpringBootApplication
+@SpringBootApplication(proxyBeanMethods = false)
 @EnableScheduling
 class TrustPublicationApplication
 
@@ -35,7 +36,8 @@ class TrustPublicationConfiguration {
     @Bean fun canonicalTrustProfile(): CanonicalTrustProfile = CanonicalTrustProfile.load()
 
     @ConditionalOnMissingBean(TrustRuntimeInputs::class)
-    @Bean fun trustRuntimeInputs(): TrustRuntimeInputs = ProductionTrustRuntime.load(System.getenv())
+    @Bean fun trustRuntimeInputs(profile: CanonicalTrustProfile, environment: Environment): TrustRuntimeInputs =
+        ProductionTrustRuntime.load(profile, System.getenv(), environment.getProperty("bgow.trust.read-only") == "true")
 
     @Bean fun trustProjectionService(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs): TrustProjectionService = TrustProjectionService(
         profile, inputs.bootstrap, inputs.currentTrustSigner, inputs.successorTrustSigner, inputs.initialTrustDecision,
@@ -54,7 +56,8 @@ class TrustPublicationConfiguration {
         TrustPublicationHttpHandler(profile, inputs.bootstrap.context, projections, anchors, refresh)
 
     @Bean fun trustRoutes(profile: CanonicalTrustProfile, handler: TrustPublicationHttpHandler): RouterFunction<ServerResponse> =
-        RouterFunctions.route(path(profile.projection.currentPathTemplate), handler::projectionCurrent)
+        RouterFunctions.route(path("/health"), handler::health)
+            .andRoute(path(profile.projection.currentPathTemplate), handler::projectionCurrent)
             .andRoute(path(profile.projection.chainPagePathTemplate), handler::projectionChain)
             .andRoute(path(profile.projection.successorsPagePathTemplate), handler::projectionSuccessors)
             .andRoute(path(profile.trustedTime.currentPathTemplate), handler::timeCurrent)
@@ -68,6 +71,7 @@ class TrustPublicationConfiguration {
         require(environment.getProperty("server.ssl.enabled-protocols") == "TLSv1.3") { "trust publication requires TLS 1.3 only" }
     }
 
+    @ConditionalOnProperty(name = ["bgow.trust.read-only"], havingValue = "false", matchIfMissing = true)
     @Bean fun trustSchedulers(projections: TrustProjectionService, anchors: TrustedTimeAnchorService): TrustSchedulers = TrustSchedulers(projections, anchors)
 }
 

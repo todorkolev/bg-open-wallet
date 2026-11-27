@@ -24,6 +24,7 @@ fun main(args: Array<String>) {
         "tls-and-disabled-boundaries-ac4" to ::tlsAndDisabledBoundaries,
         "full-publication-under-inherited-roots-ac14" to ::fullPublicationUnderInheritedRoots,
         "full-publication-refusals-ac14" to ::fullPublicationRefusals,
+        "sealed-http-publication" to ::sealedHttpPublication,
         "obligation-map-completeness" to ::obligationMapCompleteness,
     )
     val selected = if (args.isEmpty()) tests else {
@@ -329,10 +330,78 @@ private fun tlsAndDisabledBoundaries() {
     }
     val compose = Files.readString(Path.of("services/trust-publication/compose.yaml"))
     check("network_mode: \"none\"" in compose && "credential" !in compose.lowercase() && "fetch-worker" !in compose.lowercase())
-    check(runCatching { ProductionTrustRuntime.load(mapOf("BGOW_EU_TRUST_CREDENTIAL" to "forbidden")) }.isFailure)
+    check(runCatching { ProductionTrustRuntime.load(env.profile, mapOf("BGOW_EU_TRUST_CREDENTIAL" to "forbidden"), readOnly = false) }.isFailure)
     val source = Files.walk(Path.of("services/trust-publication/src/main")).use { paths -> paths.filter(Files::isRegularFile)
         .filter { it.toString().endsWith(".kt") }.map(Files::readString).toList().joinToString("\n") }
     listOf("qualified_timestamp_claim", "external_conformity_claim", "production_root_claim").forEach { check(it !in source.lowercase()) }
+}
+
+private fun sealedHttpPublication() {
+    val env = TestEnvironment.create()
+    val initial = env.projections.current()
+    env.clock.now = RUN_START.plus(Duration.ofHours(24))
+    check(env.projections.rotateIfDue() != null)
+    env.clock.now = TEARDOWN
+    val anchor = env.anchors.finalizeAtTeardown()
+    val final = env.projections.finalizeAtTeardown(listOf("1".repeat(64)), "2".repeat(64), sha256Hex(anchor.compact.bytes()))
+    val directory = Files.createTempDirectory("bgow-trust-archive-")
+    try {
+        val bootstrapPath = directory.resolve("bootstrap.jws")
+        val signerPath = directory.resolve("bootstrap-spki.der")
+        val projectionPath = directory.resolve("projection.json")
+        val timePath = directory.resolve("time.json")
+        val bootstrapPayload = JSON.readTree(env.bootstrap.payload.bytes()) as ObjectNode
+        Files.write(bootstrapPath, signCompact(env.profile, env.bootstrapSigner, env.profile.bootstrapTyp, bootstrapPayload).bytes())
+        Files.write(signerPath, env.bootstrapSigner.publicKeySpki())
+        listOf(Triple(projectionPath, env.profile.projection, env.projectionPersistence),
+            Triple(timePath, env.profile.trustedTime, env.timePersistence)).forEach { (path, artifact, store) ->
+            val namespace = ProjectionNamespace(artifact.artifactId, env.context.profileId, RUN_ID)
+            val state = requireNotNull(store.load(namespace))
+            check(FileChainPersistence(path).compareAndSwap(namespace, null, null, state))
+        }
+        val config = mapOf(
+            "BGOW_TRUST_RUN_ID" to RUN_ID, "BGOW_TRUST_BOOTSTRAP_PATH" to bootstrapPath.toString(),
+            "BGOW_TRUST_BOOTSTRAP_SIGNER_SPKI_PATH" to signerPath.toString(),
+            "BGOW_TRUST_BOOTSTRAP_SIGNER_SPKI_SHA256" to sha256Hex(env.bootstrapSigner.publicKeySpki()),
+            "BGOW_TRUST_PROJECTION_CHAIN_PATH" to projectionPath.toString(), "BGOW_TRUST_TIME_CHAIN_PATH" to timePath.toString(),
+        )
+        env.clock.now = TEARDOWN.plusSeconds(1)
+        val inputs = ProductionTrustRuntime.load(env.profile, config, readOnly = true, env.clock)
+        HttpHarness(inputs, readOnly = true).use { harness ->
+            val health = harness.exchange("GET", "/health")
+            check(health.statusCode() == 200 && health.headers().firstValue("cache-control").orElse("") == "no-store")
+            val current = "/projection/$RUN_ID/current.jws"
+            val response = harness.exchange("GET", current)
+            check(response.statusCode() == 200 && response.body().contentEquals(final.compact.bytes()))
+            check(response.headers().firstValue("cache-control").orElse("") == env.profile.currentResponseCacheControl)
+            val head = harness.exchange("HEAD", current)
+            check(head.statusCode() == 200 && head.body().isEmpty() &&
+                head.headers().firstValue("etag") == response.headers().firstValue("etag") &&
+                head.headers().firstValueAsLong("content-length").orElse(-1) == response.body().size.toLong())
+            val page = "/projection/$RUN_ID/chain-page/0/through/${final.sequence}.json"
+            val chain = harness.exchange("GET", page)
+            check(chain.statusCode() == 200 && chain.headers().firstValue("cache-control").orElse("") == "no-store")
+            val objects = JSON.readTree(chain.body())["objects"]
+            check(objects[0].asString() == initial.compact.bytes().toString(Charsets.US_ASCII))
+            check(objects[final.sequence.toInt()].asString() == final.compact.bytes().toString(Charsets.US_ASCII))
+            check(harness.exchange("HEAD", page).let { it.statusCode() == 200 && it.body().isEmpty() })
+            check(harness.exchange("POST", current).statusCode() == 405)
+            check(harness.exchange("HEAD", "/projection/foreign/current.jws").statusCode() == 404)
+            val refresh = harness.exchange("POST", "/trusted-time/$RUN_ID/refresh",
+                refreshRequest(env, B64.encodeToString(ByteArray(32))), mapOf("Content-Type" to env.profile.refreshRequestMediaType))
+            check(refresh.statusCode() == 403)
+        }
+        check(runCatching { ProductionTrustRuntime.load(env.profile, config + ("BGOW_TRUST_RUN_ID" to "foreign"),
+            readOnly = true, env.clock) }.isFailure)
+        val badArchive = JSON.readTree(Files.readAllBytes(projectionPath)) as ObjectNode
+        (badArchive["objects"] as ArrayNode).set(final.sequence.toInt(), java.util.Base64.getEncoder().encodeToString("unsigned".toByteArray()))
+        Files.write(projectionPath, Jcs.encode(badArchive))
+        check(runCatching { ProductionTrustRuntime.load(env.profile, config, readOnly = true, env.clock) }
+            .exceptionOrNull().isRefusal(RefusalCode.RECOVERY_CHAIN_INVALID))
+    } finally {
+        Files.list(directory).use { paths -> paths.forEach(Files::delete) }
+        Files.delete(directory)
+    }
 }
 
 // Independent FULL publication expectation: actor, logical key and namespace.

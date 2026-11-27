@@ -84,3 +84,11 @@ val trustPublicationTest by tasks.registering(JavaExec::class) {
 
 val trustPublicationCheck = tasks.named("check") { dependsOn(trustPublicationTest) }
 rootProject.tasks.named("check") { dependsOn(trustPublicationCheck) }
+
+tasks.register<JavaExec>("bootRun") {
+    group = "application"
+    description = "Runs the trust publication HTTP service"
+    dependsOn(compileKotlin, processResources)
+    mainClass.set("bg.openwallet.trustpublication.MainKt")
+    classpath = files(mainClasses, mainResources, componentRuntime, opsKeysClasses)
+}

@@ -88,8 +88,27 @@ internal fun testProductionCompositionStartup() {
             "production $ENTRYPOINT_CLASS did not bind HTTP: ${Files.readString(childLog)}"
         }
         val response = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build().use { client ->
-            client.send(HttpRequest.newBuilder(URI("http://127.0.0.1:$servicePort/.well-known/openid-credential-issuer"))
-                .timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofString())
+            fun call(path: String, method: String = "GET") = client.send(
+                HttpRequest.newBuilder(URI("http://127.0.0.1:$servicePort$path")).timeout(Duration.ofSeconds(10))
+                    .method(method, HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString(),
+            )
+            val health = call("/health")
+            check(health.statusCode() == 200 && health.headers().firstValue("Cache-Control").orElse("") == "no-store")
+            val metadata = call("/.well-known/oauth-authorization-server")
+            val document = JSON.readTree(metadata.body())
+            check(metadata.statusCode() == 200 && document["issuer"].asString() == "https://pid.bg-open-wallet.test")
+            val jwksPath = URI(document["jwks_uri"].asString()).path
+            val jwks = call(jwksPath)
+            val keys = JSON.readTree(jwks.body())["keys"]
+            check(jwks.statusCode() == 200 && keys.size() == 1 && keys[0]["alg"].asString() == "ES256")
+            check(keys[0].propertyNames().toSet() == setOf("alg", "use", "kid", "kty", "crv", "x", "y"))
+            check(call("/oauth/foreign-run/jwks.json").statusCode() == 400)
+            val issuer = call("/.well-known/openid-credential-issuer")
+            val noncePath = URI(JSON.readTree(issuer.body())["nonce_endpoint"].asString()).path
+            val nonce = call(noncePath, "POST")
+            check(nonce.statusCode() == 200 && nonce.headers().firstValue("Cache-Control").orElse("") == "no-store")
+            check(JSON.readTree(nonce.body())["c_nonce"].asString().isNotEmpty())
+            issuer
         }
         check(response.statusCode() == 200 && "credential_issuer" in response.body()) {
             "production metadata route was not served: status=${response.statusCode()} body=${response.body()}"

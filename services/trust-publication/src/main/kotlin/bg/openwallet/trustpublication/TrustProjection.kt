@@ -35,10 +35,18 @@ class TrustProjectionService(
             val heads = engine.all()
             val first = heads.first()
             if (first.sequence != 0L || first.issuedAt != context.runStart || first.signerKeyVersionId != currentSigner.keyVersionId) invalid()
-            val firstDecision = parseDecision(first)
-            if (firstDecision.text("bootstrap_digest") != bootstrap.compactDigest) invalid()
+            if (engine.isFinalized() != (heads.last().issuedAt == context.teardown)) invalid()
+            heads.forEachIndexed { index, head ->
+                if (head.issuedAt < context.runStart || head.issuedAt > context.teardown ||
+                    head.signerKeyVersionId != (if (head.issuedAt < cutover) currentSigner else successorSigner).keyVersionId) invalid()
+                val recovered = parseDecision(head)
+                if (head.issuedAt == context.teardown) {
+                    if (index != heads.lastIndex || recovered["final_teardown_publication"] !is ObjectNode) invalid()
+                    recovered.put("final_teardown_publication", "NONE")
+                }
+                validateDecision(recovered, preCutover = head.issuedAt < cutover)
+            }
             decision = parseDecision(heads.last())
-            if (heads.last().issuedAt < cutover) validateDecision(decision, preCutover = true)
         }
     }
 

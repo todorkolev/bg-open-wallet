@@ -22,6 +22,7 @@ private val START = Instant.now().truncatedTo(ChronoUnit.SECONDS)
 private val TESTS: LinkedHashMap<String, (EmbeddedPostgres) -> Unit> = linkedMapOf(
     "ac1-manifest-lane-parity" to ::ac1ManifestLaneParity,
     "ac2-ca-pades-validation" to ::ac2CaPadesValidation,
+    "ctr044-http-and-jdk-chain-oracle" to ::ctr044Http,
     "ac3-typed-validation-history" to ::ac3TypedValidationHistory,
     "ac4-rotation-crash-revocation" to ::ac4RotationCrashRevocation,
     "ac5-wysiwys-both-wallets" to ::ac5WysiwysBothWallets,
@@ -91,7 +92,7 @@ private fun ac2CaPadesValidation(postgres: EmbeddedPostgres) {
     checkThat(postgres.jdbcUrl.startsWith("jdbc:postgresql://127.0.0.1:"), "loopback PostgreSQL fixture")
     val fixture = signingFixture("AgICAgICAgICAgICAgICAg", START)
     val request = id(11)
-    val unit = fixture.flow.stage("ac2-primary", request, 3)
+    val unit = fixture.flow.stage("ac2-primary", request)
     val same = fixture.authority.issue(
         unit.csrDer, unit.compactProof, unit.challenge, unit.requestId, fixture.clock.instant(),
     )
@@ -101,7 +102,7 @@ private fun ac2CaPadesValidation(postgres: EmbeddedPostgres) {
     )
     checkThat(sameAfter23Hours.chain.leafDer.contentEquals(unit.issued.chain.leafDer), "same binding remains idempotent for 24 hours")
     expectReason("CHALLENGE_REPLAY_CONFLICT_REJECTED") {
-        fixture.flow.stage("ac2-conflict", request, 3, unit.adapter)
+        fixture.flow.stage("ac2-conflict", request, unit.adapter)
     }
     val leaf = unit.issued.chain.leaf()
     checkThat(leaf.subjectX500Principal.name == "CN=Synthetic Test Signer No Identity", "leaf is identity-free")
@@ -121,10 +122,18 @@ private fun ac2CaPadesValidation(postgres: EmbeddedPostgres) {
     println("PROOF AC#2 attack=valid-conflicting-proof-for-same-challenge/request red=CHALLENGE_REPLAY_CONFLICT_REJECTED same_binding=byte-identical leaf=identity-free-30d-digitalSignature-only-no-QC pades=real-B-B-ECDSA-P256-SHA256-no-timestamp validator=VALID")
 }
 
+private fun ctr044Http(postgres: EmbeddedPostgres) {
+    checkThat(postgres.port > 0, "existing integration composition")
+    val runId = id(82)
+    checkRootRefusals(runId, START, ::checkThat)
+    val authority = testSigningAuthority(runId, START, START.plus(Duration.ofDays(2)), START.plusSeconds(30))
+    exerciseSigningHttp(authority, START, ::checkThat)
+}
+
 private fun ac3TypedValidationHistory(postgres: EmbeddedPostgres) {
     checkThat(postgres.database == "status_service", "real database fixture selected")
     val fixture = signingFixture("AwMDAwMDAwMDAwMDAwMDAw", START)
-    val unit = fixture.flow.stage("ac3-primary", id(21), 5)
+    val unit = fixture.flow.stage("ac3-primary", id(21))
     val completed = fixture.flow.signAndValidate("valid", unit, CanonicalWysiwys.prepare(intent("ac3"), START))
     val tampered = completed.signedPdf.copyOf().also { it[20] = (it[20].toInt() xor 1).toByte() }
     val currentCrl = fixture.authority.publishCrl(START, emptySet())
@@ -143,8 +152,8 @@ private fun ac3TypedValidationHistory(postgres: EmbeddedPostgres) {
     }.exceptionOrNull()
     checkThat(wrongLane?.message == "LANE_RUNTIME_SWAP_REJECTED", "wrong lane is rejected")
     fixture.flow.history.failure("wrong-lane", requireNotNull(requireNotNull(wrongLane).message))
-    val keyGateUnit = fixture.flow.stage("ac3-key-gate", id(27), 7)
-    val wrongKeyUnit = fixture.flow.stage("ac3-wrong-key", id(28), 8)
+    val keyGateUnit = fixture.flow.stage("ac3-key-gate", id(27))
+    val wrongKeyUnit = fixture.flow.stage("ac3-wrong-key", id(28))
     val wrongKeyPrepared = CanonicalWysiwys.prepare(intent("ac3-wrong-key"), fixture.clock.instant())
     val wrongKey = runCatching {
         keyGateUnit.client.signPdf(
@@ -155,7 +164,7 @@ private fun ac3TypedValidationHistory(postgres: EmbeddedPostgres) {
     }.exceptionOrNull()
     checkThat(wrongKey?.message == "synthetic signing handle mismatch", "wrong key is rejected by Android core")
     fixture.flow.history.failure("wrong-key", requireNotNull(requireNotNull(wrongKey).message))
-    val invalidUnit = fixture.flow.stage("ac3-invalid-finalize", id(29), 9)
+    val invalidUnit = fixture.flow.stage("ac3-invalid-finalize", id(29))
     val invalidPrepared = CanonicalWysiwys.prepare(intent("ac3-invalid"), fixture.clock.instant())
     CanonicalWysiwys.authorize(invalidPrepared, invalidPrepared.permit.canonicalRender, invalidPrepared.permit, fixture.clock.instant())
     invalidUnit.client.signPdf(
@@ -189,11 +198,13 @@ private fun ac4RotationCrashRevocation(postgres: EmbeddedPostgres) {
         normal.predecessor, normal.successor, START, START.plusSeconds(120), listOf(DrainOperation("op-terminal", true)),
     )
     checkThat(normalResult.committed && normalResult.activeHandle == normal.successor.handle, "atomic cutover selects successor")
+    val cutoverAt = START.plusSeconds(120)
+    normal.fixture.clock.now = cutoverAt
     val successorSigned = normal.fixture.flow.signAndValidate(
-        "successor-signature", normal.successor, CanonicalWysiwys.prepare(intent("successor"), START),
+        "successor-signature", normal.successor, CanonicalWysiwys.prepare(intent("successor"), cutoverAt),
     )
     checkThat(successorSigned.typedValidation == TypedValidationResult.VALID, "successor signs only after predecessor destruction")
-    val revokedCrl = normal.journal.replayRevocationOutbox(START)
+    val revokedCrl = normal.journal.replayRevocationOutbox(cutoverAt)
     val revokedReport = normal.fixture.flow.validate(oldSigned.signedPdf, revokedCrl)
     checkThat(revokedReport.result == ValidationOutcome.INVALID && revokedReport.findings.any { it.code == FindingCode.REVOKED }, "real SVC-VAL reports INVALID+REVOKED")
     val revokedTyped = normal.fixture.flow.recordValidationFailure("old-after-revoke", revokedReport)
@@ -232,7 +243,7 @@ private fun ac4RotationCrashRevocation(postgres: EmbeddedPostgres) {
 private fun ac5WysiwysBothWallets(postgres: EmbeddedPostgres) {
     checkThat(postgres.port > 0, "database remains live for full composition")
     val fixture = signingFixture("BQUFBQUFBQUFBQUFBQUFBQ", START)
-    val unit = fixture.flow.stage("ac5-primary", id(71), 7)
+    val unit = fixture.flow.stage("ac5-primary", id(71))
     val signingIntent = intent("ac5")
     val prepared = CanonicalWysiwys.prepare(signingIntent, START)
     val completed = fixture.flow.signAndValidate("wysiwys-valid", unit, prepared)
@@ -459,7 +470,7 @@ private data class SigningFixture(
 private fun signingFixture(runId: String, now: Instant): SigningFixture {
     val manifest = validManifest()
     val clock = TestClock(now)
-    val authority = SyntheticSigningAuthority(runId, now)
+    val authority = testSigningAuthority(runId, now, now.plus(Duration.ofDays(31)))
     val flow = DeviceSigningFlow(ManifestAdmission.admit(manifest), { manifest }, runId, clock, authority)
     return SigningFixture(manifest, clock, authority, flow)
 }
@@ -481,8 +492,8 @@ private fun rotationFixture(postgres: EmbeddedPostgres, label: String, seed: Int
     val runId = id(seed)
     val fixture = signingFixture(runId, START)
     val adapter = SyntheticOpaqueKeyAdapter(AdmissionProfile.SYNTHETIC)
-    val predecessor = fixture.flow.stage("$label-predecessor", id(seed + 1), seed.toByte(), adapter)
-    val successor = fixture.flow.stage("$label-successor", id(seed + 2), (seed + 1).toByte(), adapter)
+    val predecessor = fixture.flow.stage("$label-predecessor", id(seed + 1), adapter)
+    val successor = fixture.flow.stage("$label-successor", id(seed + 2), adapter)
     val journal = DeviceSigningRotationJournal(postgres.jdbcUrl, postgres.user, postgres.password, runId, adapter, fixture.authority)
     journal.initialize(predecessor)
     journal.stageSuccessor(successor)

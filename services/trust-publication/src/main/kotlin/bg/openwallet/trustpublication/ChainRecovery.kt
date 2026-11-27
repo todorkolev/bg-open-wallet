@@ -42,6 +42,11 @@ internal class ChainEngine(
         val decisionBytes = decision?.let(Jcs::encode)
         if (decision != null) payload.put("payload_digest", sha256Hex(requireNotNull(decisionBytes))).set("payload", decision)
         val compact = codec.sign(payload, signer)
+        try {
+            codec.verify(compact.bytes())
+        } catch (failure: TrustRefusal) {
+            throw TrustRefusal(RefusalCode.SIGNER_UNAVAILABLE, failure)
+        }
         if (compact.bytes().size > profile.chainObjectMaximumBytes) throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
         val nextHead = ProjectionHead(sequence, issued, issued.plus(Duration.ofHours(validityHours)), compact,
             decisionBytes?.let(::ExactBytes), signer.keyVersionId)
@@ -60,7 +65,9 @@ internal class ChainEngine(
     @Synchronized fun current(): ProjectionHead {
         requireHealthy()
         val head = heads.lastOrNull() ?: throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
-        if (clock.instant() >= head.expiresAt || head.compact.bytes().size > profile.currentResponseMaximumBytes) {
+        val now = clock.instant()
+        if (now >= head.expiresAt || now >= context.teardown && !isFinalized() ||
+            head.compact.bytes().size > profile.currentResponseMaximumBytes) {
             throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
         }
         return head.copied()
