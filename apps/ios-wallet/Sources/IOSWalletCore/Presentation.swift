@@ -336,11 +336,12 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
 
     public static func start() throws -> WalletOwnedMdocEngagement {
         let key = try WalletECDSA.generate()
-        let uuid = UUID().uuidString.lowercased()
+        let uuid = UUID()
+        let uuidBytes = withUnsafeBytes(of: uuid.uuid) { Data($0) }
         let retrievalOptions = CborEncoding.map([
             (CborEncoding.integer(0), mdocCBORBoolean(true)),
             (CborEncoding.integer(1), mdocCBORBoolean(false)),
-            (CborEncoding.integer(10), CborEncoding.text(uuid)),
+            (CborEncoding.integer(10), CborEncoding.bytes(uuidBytes)),
         ])
         let engagement = CborEncoding.map([
             (CborEncoding.integer(0), CborEncoding.text(deviceEngagementVersion)),
@@ -354,7 +355,7 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
                 )
             )),
         ])
-        return WalletOwnedMdocEngagement(key: key, engagement: engagement, uuid: uuid)
+        return WalletOwnedMdocEngagement(key: key, engagement: engagement, uuid: uuid.uuidString.lowercased())
     }
 
     public func establish(readerSessionPublicKey: WalletECPublicKey) throws -> EstablishedMdocSession {

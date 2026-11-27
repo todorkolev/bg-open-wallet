@@ -61,7 +61,7 @@ class AdmittedCatalogueSnapshot internal constructor(
     internal val documents: Map<String, ByteArray>,
     internal val migrationSchemaDigest: String?,
 ) {
-    internal fun document(name: String): ByteArray = (documents[name]
+    fun document(name: String): ByteArray = (documents[name]
         ?: throw CatalogueAdmissionFailure(CatalogueAdmissionReason.UNKNOWN)).copyOf()
 }
 

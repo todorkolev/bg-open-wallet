@@ -1,7 +1,6 @@
 package bg.openwallet.synthetic.verifier.proximity
 
 import bg.openwallet.androidwallet.BooleanDisclosureValue
-import bg.openwallet.androidwallet.CoseSign1
 import bg.openwallet.androidwallet.DeviceAuthenticationKey
 import bg.openwallet.androidwallet.DisclosureAuthorization
 import bg.openwallet.androidwallet.Encoding
@@ -17,8 +16,11 @@ import bg.openwallet.androidwallet.ProximitySessionBinding
 import bg.openwallet.androidwallet.ProximityTransport
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
 import java.security.GeneralSecurityException
+import java.security.KeyPair
+import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
+import java.time.Instant
 import javax.crypto.Cipher
 
 enum class ProximityFixture { ADULT, UNDER_18, READER_AUTH_UNSET, NULL_CERTIFICATE, FOREIGN_ROOT, EXPIRED_CERTIFICATE }
@@ -53,8 +55,12 @@ data class CompletedCheck(
 class SyntheticProximityVerifier internal constructor(
     private val keys: ReaderAuthKeyStore,
     private val registration: SyntheticReaderRegistration,
+    credentialIssuer: KeyPair = p256KeyPair(),
+    private val fixtureIssuer: PrivateKey = credentialIssuer.private,
     private val newEraser: () -> ProximitySessionEraser = { ProximitySessionEraser() },
 ) {
+    private val trustedCredentialIssuer = credentialIssuer.public
+
     fun check(
         fixture: ProximityFixture,
         onProgress: (ExchangeStage) -> Unit = {},
@@ -125,13 +131,17 @@ class SyntheticProximityVerifier internal constructor(
             requestedFinalSessionStatus = ProximityPresentationClient.FINAL_SESSION_STATUS,
         )
         val signature = holderResponse(request, fixture, deviceKey)?.let(eraser::own)
-        val response = holderChannel.encryptDeviceResponse(wire.fixtureResponse(signature))
+        val proof = signature?.let {
+            val credential = wire.issueFixtureCredential(deviceKey.publicKey as ECPublicKey, fixtureIssuer, Instant.now())
+            FixtureAgeProof(credential, it)
+        }
+        val response = holderChannel.encryptDeviceResponse(wire.fixtureResponse(proof))
         eraser.own(response.ciphertextAndTag)
         val ciphertext = wire.terminalCiphertext(eraser.own(response.encoded))
         val plaintext = wire.crypt(Cipher.DECRYPT_MODE, sessionKeys.device, direction = 1, ciphertext, BufferKind.RESPONSE)
-        val proof = wire.readFixtureResponse(plaintext)
-        if (proof != null) require(CoseSign1.verifyDetached(deviceKey.publicKey, deviceAuthentication, proof))
-        return CheckOutcome.Verified(ageOver18 = proof != null)
+        val received = wire.readFixtureResponse(plaintext)
+        if (received != null) wire.verifyAgeProof(received, trustedCredentialIssuer, deviceAuthentication, Instant.now())
+        return CheckOutcome.Verified(ageOver18 = received != null)
     }
 
     private fun certificateFor(fixture: ProximityFixture): PresentedReaderAuth = when (fixture) {

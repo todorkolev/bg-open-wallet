@@ -105,9 +105,10 @@ internal class DemoSigning(
         val text = pdf.toString(Charsets.ISO_8859_1)
         val match = requireNotNull(Regex("/ByteRange \\[0+ (\\d+) (\\d+) (\\d+)\\] /Contents <").find(text))
         val (start, end, tail) = match.groupValues.drop(1).map(String::toInt)
-        require(start == match.range.last + 1 && end > start && end + tail == pdf.size && text[end] == '>')
+        require(start == match.range.last && end in (start + 3)..pdf.size &&
+            tail == pdf.size - end && text[end - 1] == '>')
         require(text.startsWith(source.toString(Charsets.ISO_8859_1)))
-        val cmsHex = text.substring(start, end)
+        val cmsHex = text.substring(start + 1, end - 1)
         val documentDigest = sha(pdf.copyOfRange(0, start) + pdf.copyOfRange(end, pdf.size))
         val certificateDigest = sha(chain.leafDer)
         require(attributes.hasBytes(documentDigest) && attributes.hasBytes(certificateDigest))

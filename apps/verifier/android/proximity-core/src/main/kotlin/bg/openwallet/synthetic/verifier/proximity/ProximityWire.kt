@@ -1,6 +1,7 @@
 package bg.openwallet.synthetic.verifier.proximity
 
 import bg.openwallet.androidwallet.CborEncoding
+import bg.openwallet.androidwallet.CoseSign1
 import bg.openwallet.androidwallet.DisclosureMinimizer
 import bg.openwallet.androidwallet.EstablishedMdocSession
 import bg.openwallet.androidwallet.ProximityPresentationClient
@@ -11,12 +12,14 @@ import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.MessageDigest
+import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
+import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import javax.crypto.Cipher
@@ -36,21 +39,22 @@ internal class ProximityWire(private val eraser: ProximitySessionEraser) {
         reader.expect(0xa3, 0x00)
         reader.expectText(WalletOwnedMdocEngagement.DEVICE_ENGAGEMENT_VERSION)
         reader.expect(0x01, 0x82, WalletOwnedMdocEngagement.CIPHER_SUITE, 0xd8, 0x18)
-        val publicKey = decodeDeviceKey(reader.readBytes())
-        reader.expect(0x02, 0x81, 0x83, 0x02, 0x01, 0xa3, 0x00, 0xf5, 0x01, 0xf4, 0x0a, 0x78, 36)
-        val uuid = reader.read(36).toString(Charsets.US_ASCII)
-        require(UUID.fromString(uuid).toString() == uuid)
+        val key = Cursor(reader.readBytes())
+        val publicKey = decodeDeviceKey(key)
+        key.requireEnd()
+        reader.expect(0x02, 0x81, 0x83, 0x02, 0x01, 0xa3, 0x00, 0xf5, 0x01, 0xf4, 0x0a)
+        val uuidBytes = reader.readBytes()
+        require(uuidBytes.size == 16)
+        val uuid = ByteBuffer.wrap(uuidBytes).let { UUID(it.long, it.long) }
         reader.requireEnd()
-        return ParsedEngagement(encoded, publicKey)
+        return ParsedEngagement(encoded, publicKey, uuid)
     }
 
-    private fun decodeDeviceKey(encoded: ByteArray): PublicKey {
-        val reader = Cursor(encoded)
+    private fun decodeDeviceKey(reader: Cursor): PublicKey {
         reader.expect(0xa4, 0x01, 0x02, 0x20, 0x01, 0x21)
         val x = reader.readBytes()
         reader.expect(0x22)
         val y = reader.readBytes()
-        reader.requireEnd()
         require(x.size == 32 && y.size == 32)
         val parameters = AlgorithmParameters.getInstance("EC").run {
             init(ECGenParameterSpec("secp256r1"))
@@ -62,14 +66,16 @@ internal class ProximityWire(private val eraser: ProximitySessionEraser) {
     }
 
     fun transcript(engagement: ByteArray, readerKey: ECPublicKey): ByteArray {
-        val coseKey = CborEncoding.map(
-            CborEncoding.integer(1) to CborEncoding.integer(2),
-            CborEncoding.integer(-1) to CborEncoding.integer(1),
-            CborEncoding.integer(-2) to CborEncoding.bytes(coordinate(readerKey.w.affineX)),
-            CborEncoding.integer(-3) to CborEncoding.bytes(coordinate(readerKey.w.affineY)),
-        )
+        val coseKey = encodeDeviceKey(readerKey)
         return eraser.own(CborEncoding.array(tagged(engagement), tagged(coseKey), CborEncoding.nullValue()), BufferKind.TRANSCRIPT)
     }
+
+    private fun encodeDeviceKey(key: ECPublicKey) = eraser.own(CborEncoding.map(
+        CborEncoding.integer(1) to CborEncoding.integer(2),
+        CborEncoding.integer(-1) to CborEncoding.integer(1),
+        CborEncoding.integer(-2) to CborEncoding.bytes(coordinate(key.w.affineX)),
+        CborEncoding.integer(-3) to CborEncoding.bytes(coordinate(key.w.affineY)),
+    ))
 
     fun itemsRequest(): ByteArray = eraser.own(CborEncoding.map(
         CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
@@ -105,42 +111,136 @@ internal class ProximityWire(private val eraser: ProximitySessionEraser) {
         ))
     }
 
-    // The local holder fixture uses the same minimized response shape as the wallet core tests.
-    fun fixtureResponse(deviceSignature: ByteArray?): ByteArray {
+    // The loopback carries the signed MSO and tagged issuer item with the minimized device proof.
+    fun issueFixtureCredential(deviceKey: ECPublicKey, issuer: PrivateKey, now: Instant): FixtureAgeCredential {
+        val random = eraser.own(ByteArray(16).also(java.security.SecureRandom()::nextBytes))
+        val item = encodeAgeItem(random)
+        val validity = CborEncoding.map(
+            CborEncoding.text("signed") to dateTime(now),
+            CborEncoding.text("validFrom") to dateTime(now),
+            CborEncoding.text("validUntil") to dateTime(now.plusSeconds(60)),
+        )
+        val mso = tagged(eraser.own(CborEncoding.map(
+            CborEncoding.text("version") to CborEncoding.text("1.0"),
+            CborEncoding.text("digestAlgorithm") to CborEncoding.text("SHA-256"),
+            CborEncoding.text("valueDigests") to CborEncoding.map(
+                CborEncoding.text(AGE_DOCUMENT) to CborEncoding.map(
+                    CborEncoding.integer(0) to CborEncoding.bytes(sha256(item)),
+                ),
+            ),
+            CborEncoding.text("deviceKeyInfo") to CborEncoding.map(CborEncoding.text("deviceKey") to encodeDeviceKey(deviceKey)),
+            CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
+            CborEncoding.text("validityInfo") to validity,
+        )))
+        return FixtureAgeCredential(item, mso, eraser.own(CoseSign1.signDetached(issuer, mso)))
+    }
+
+    fun fixtureResponse(proof: FixtureAgeProof?): ByteArray {
         val status = CborEncoding.text("status") to
             CborEncoding.integer(ProximityPresentationClient.DEVICE_RESPONSE_STATUS.toLong())
-        return eraser.own(if (deviceSignature == null) {
+        return eraser.own(if (proof == null) {
             CborEncoding.map(status)
         } else {
             CborEncoding.map(
                 status,
                 CborEncoding.text("docType") to CborEncoding.text(AGE_DOCUMENT),
-                CborEncoding.text(AGE_ATTRIBUTE) to byteArrayOf(0xf5.toByte()),
-                CborEncoding.text("deviceSignature") to eraser.own(CborEncoding.bytes(deviceSignature)),
+                CborEncoding.text("issuerSignedItem") to eraser.own(CborEncoding.bytes(proof.credential.item)),
+                CborEncoding.text("mobileSecurityObject") to eraser.own(CborEncoding.bytes(proof.credential.mso)),
+                CborEncoding.text("issuerAuth") to eraser.own(CborEncoding.bytes(proof.credential.issuerAuth)),
+                CborEncoding.text("deviceSignature") to eraser.own(CborEncoding.bytes(proof.deviceSignature)),
             )
         })
     }
 
-    fun readFixtureResponse(bytes: ByteArray): ByteArray? {
+    fun readFixtureResponse(bytes: ByteArray): FixtureAgeProof? {
         val reader = Cursor(bytes)
         val fields = reader.readHead(5)
         reader.expectText("status")
         reader.expect(ProximityPresentationClient.DEVICE_RESPONSE_STATUS)
-        val signature = when (fields) {
+        val proof = when (fields) {
             1 -> null
-            4 -> {
+            6 -> {
                 reader.expectText("docType")
                 reader.expectText(AGE_DOCUMENT)
-                reader.expectText(AGE_ATTRIBUTE)
-                reader.expect(0xf5)
+                reader.expectText("issuerSignedItem")
+                val item = reader.readBytes()
+                reader.expectText("mobileSecurityObject")
+                val mso = reader.readBytes()
+                reader.expectText("issuerAuth")
+                val issuerAuth = reader.readBytes()
                 reader.expectText("deviceSignature")
-                reader.readBytes()
+                FixtureAgeProof(FixtureAgeCredential(item, mso, issuerAuth), reader.readBytes())
             }
             else -> error("Unexpected DeviceResponse shape")
         }
         reader.requireEnd()
-        return signature
+        return proof
     }
+
+    fun verifyAgeProof(proof: FixtureAgeProof, trustedIssuer: PublicKey, deviceAuthentication: ByteArray, now: Instant) {
+        val credential = proof.credential
+        require(CoseSign1.verifyDetached(trustedIssuer, credential.mso, credential.issuerAuth))
+
+        val mso = taggedCursor(credential.mso)
+        mso.expect(0xa6)
+        mso.expectText("version")
+        mso.expectText("1.0")
+        mso.expectText("digestAlgorithm")
+        mso.expectText("SHA-256")
+        mso.expectText("valueDigests")
+        mso.expect(0xa1)
+        mso.expectText(AGE_DOCUMENT)
+        mso.expect(0xa1, 0x00)
+        require(MessageDigest.isEqual(mso.readBytes(), sha256(credential.item)))
+
+        val item = taggedCursor(credential.item)
+        item.expect(0xa4)
+        item.expectText("digestID")
+        item.expect(0x00)
+        item.expectText("random")
+        require(item.readBytes().size == 16)
+        item.expectText("elementIdentifier")
+        item.expectText(AGE_ATTRIBUTE)
+        item.expectText("elementValue")
+        item.expect(0xf5)
+        item.requireEnd()
+
+        mso.expectText("deviceKeyInfo")
+        mso.expect(0xa1)
+        mso.expectText("deviceKey")
+        val certifiedDeviceKey = decodeDeviceKey(mso)
+        mso.expectText("docType")
+        mso.expectText(AGE_DOCUMENT)
+        mso.expectText("validityInfo")
+        mso.expect(0xa3)
+        mso.expectText("signed")
+        val signed = mso.readDateTime()
+        mso.expectText("validFrom")
+        val from = mso.readDateTime()
+        mso.expectText("validUntil")
+        val until = mso.readDateTime()
+        mso.requireEnd()
+        require(signed <= from && from <= now && now < until)
+        require(CoseSign1.verifyDetached(certifiedDeviceKey, deviceAuthentication, proof.deviceSignature))
+    }
+
+    private fun encodeAgeItem(random: ByteArray) = tagged(eraser.own(CborEncoding.map(
+        CborEncoding.text("digestID") to CborEncoding.integer(0),
+        CborEncoding.text("random") to eraser.own(CborEncoding.bytes(random)),
+        CborEncoding.text("elementIdentifier") to CborEncoding.text(AGE_ATTRIBUTE),
+        CborEncoding.text("elementValue") to byteArrayOf(0xf5.toByte()),
+    )))
+
+    private fun dateTime(value: Instant): ByteArray = byteArrayOf(0xc0.toByte()) + CborEncoding.text(value.toString())
+
+    private fun taggedCursor(bytes: ByteArray): Cursor = Cursor(bytes).run {
+        expect(0xd8, 0x18)
+        val contents = readBytes()
+        requireEnd()
+        Cursor(contents)
+    }
+
+    private fun sha256(bytes: ByteArray) = eraser.own(MessageDigest.getInstance("SHA-256").digest(bytes))
 
     fun terminalCiphertext(packet: ByteArray): ByteArray {
         val reader = Cursor(packet)
@@ -210,6 +310,16 @@ internal class ProximityWire(private val eraser: ProximitySessionEraser) {
 
         fun readBytes() = read(readHead(2))
 
+        fun readDateTime(): Instant {
+            expect(0xc0)
+            val text = read(readHead(3)).toString(Charsets.US_ASCII)
+            return try {
+                Instant.parse(text)
+            } catch (invalid: java.time.format.DateTimeParseException) {
+                throw IllegalArgumentException("Invalid MSO timestamp", invalid)
+            }
+        }
+
         fun read(length: Int): ByteArray {
             require(length <= source.size - offset)
             return eraser.own(source.copyOfRange(offset, offset + length)).also { offset += length }
@@ -235,5 +345,7 @@ internal class ProximityWire(private val eraser: ProximitySessionEraser) {
     }
 }
 
-internal data class ParsedEngagement(val encoded: ByteArray, val publicKey: PublicKey)
+internal data class ParsedEngagement(val encoded: ByteArray, val publicKey: PublicKey, val bleServiceUuid: UUID)
+internal data class FixtureAgeCredential(val item: ByteArray, val mso: ByteArray, val issuerAuth: ByteArray)
+internal data class FixtureAgeProof(val credential: FixtureAgeCredential, val deviceSignature: ByteArray)
 internal data class SessionKeys(val reader: ByteArray, val device: ByteArray)

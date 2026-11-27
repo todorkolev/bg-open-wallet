@@ -103,6 +103,7 @@ internal class EncryptedDemoStorage(private val vault: EncryptedWalletStorage) :
                 "reminders" to migrationPreferences.reminders.toString(), "selectedState" to selectedState,
                 "receipt" to migrationReceipt.orEmpty(), "replay" to paymentReplay, "verifierUses" to verifierUses,
                 "migrationItems" to migrationItems.mapValues { (_, entry) -> encodeMigrationItem(entry) },
+                "paymentPinFailures" to paymentPinFailures,
             )
         })
         put("credentials", value.credentials.map { credential ->
@@ -177,6 +178,11 @@ internal class EncryptedDemoStorage(private val vault: EncryptedWalletStorage) :
                 (it["verifierUses"] as List<*>).map { time -> time as Long },
                 (it["migrationItems"] as? Map<*, *>)?.entries?.associate { (key, entry) ->
                     key as String to decodeMigrationItem(entry as Map<*, *>)
+                }.orEmpty(),
+                paymentPinFailures = it["paymentPinFailures"]?.let { timestamps ->
+                    (timestamps as List<*>).map { time -> time as Long }.also { failures ->
+                        require(failures.size <= 5)
+                    }
                 }.orEmpty(),
             )
         } ?: FullWalletState()

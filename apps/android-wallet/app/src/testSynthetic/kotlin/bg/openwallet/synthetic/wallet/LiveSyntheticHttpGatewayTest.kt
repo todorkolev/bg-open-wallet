@@ -38,15 +38,43 @@ class LiveSyntheticHttpGatewayTest {
         val port: Int get() = server.address.port
         val requestId = "a".repeat(43)
         var catalogue = demoCatalogueEnvelope(key, RUN, build)
+        var catalogueStatus = 200
         val checkpoints = MemoryCatalogueCheckpoint()
         val issuer = FullIssuer("membership", URI(MEMBERSHIP_ORIGIN).host, "BG", URI(MEMBERSHIP_ORIGIN).host,
             uiId = "membership_live")
         private val vaultKey = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
         var journalBytes: ByteArray? = null
+        var rejectJournalWrite = false
 
         fun journal() = LiveDeferredMembership(EncryptedWalletStorage(
-            { journalBytes?.copyOf() }, { journalBytes = it.copyOf() }, AesGcmWalletCipher(vaultKey),
+            { journalBytes?.copyOf() }, {
+                check(!rejectJournalWrite) { "Cannot commit journal" }
+                journalBytes = it.copyOf()
+            }, AesGcmWalletCipher(vaultKey),
         ))
+
+        fun withoutDeferredMode(): ByteArray {
+            val previous = digest(unb64(objectOf(catalogue)["profile_index"] as String))
+            val envelope = objectOf(demoCatalogueEnvelope(key, RUN, build, 2, previous))
+            fun fields(name: String) = objectOf(unb64(envelope.getValue(name) as String))
+            val original = fields("definition")
+            val membership = original.getValue("membership") as Map<*, *>
+            val modes = (membership["modes"] as List<*>).filterNot { it == "DEFERRED" }
+            val definition = json(original + ("membership" to membership + ("modes" to modes)))
+            val binding = "definition_sha256" to digest(definition)
+            val state = json(fields("state") + binding)
+            val deployment = json(fields("deployment") + binding)
+            val index = json(fields("profile_index") + mapOf(
+                binding, "state_sha256" to digest(state), "deployment_sha256" to digest(deployment),
+            ))
+            val release = (envelope.getValue("release_manifest") as String).split('.')
+            val payload = objectOf(unb64(release[1])) + ("active_local_profile_manifest_digest" to digest(index))
+            val header = objectOf(unb64(release[0]))
+            return json(envelope + mapOf(
+                "definition" to b64(definition), "state" to b64(state), "deployment" to b64(deployment),
+                "profile_index" to b64(index), "release_manifest" to jws(header, payload, key.private),
+            ))
+        }
 
         fun issuerMetadata(issuer: String = MEMBERSHIP_ORIGIN, credentialEndpoint: String = "$issuer/issue") =
             json(mapOf(
@@ -81,7 +109,7 @@ class LiveSyntheticHttpGatewayTest {
                 assertEquals("GET", it.requestMethod)
                 assertNull(it.requestHeaders.getFirst("Authorization"))
                 assertEquals("BG-Open-Wallet-Synthetic", it.requestHeaders.getFirst("User-Agent"))
-                respond(it, 200, catalogue)
+                respond(it, catalogueStatus, catalogue)
             }
             server.start()
         }
@@ -303,6 +331,72 @@ class LiveSyntheticHttpGatewayTest {
             assertEquals(1, polls)
             assertEquals(3, calls)
             assertTrue(runtime.journal().entries().isEmpty())
+        }
+    }
+
+    @Test
+    fun deferredModeRemovalBeforePollingRetiresOnlyAfterACommittedWrite() = runBlocking {
+        Services().use { runtime ->
+            runtime.deferredIssuance()
+            val authorization = MembershipAuthorization(runtime.clock)
+            val pending = runtime.gateway(authorization).startMembership(runtime.issuer, MembershipMode.DEFERRED)
+            val row = runtime.journal().entries().single()
+            runtime.clock.now = runtime.clock.now.plusSeconds(5)
+            var polls = 0
+            runtime.route("/membership/collect") {
+                polls++
+                Services.respond(it, 500, byteArrayOf())
+            }
+
+            runtime.catalogue = runtime.withoutDeferredMode()
+            runtime.catalogueStatus = 503
+            assertEquals(LiveIssue.SERVICE_UNAVAILABLE, liveFailure {
+                runtime.gateway(authorization).finishMembership(pending.reference)
+            })
+            assertEquals(row, runtime.journal().entries().single())
+
+            runtime.catalogueStatus = 200
+            runtime.rejectJournalWrite = true
+            assertEquals("Cannot commit journal", runCatching {
+                runtime.gateway(authorization).finishMembership(pending.reference)
+            }.exceptionOrNull()?.message)
+            assertEquals(row, runtime.journal().entries().single())
+            runtime.rejectJournalWrite = false
+
+            val refusal = runCatching { runtime.gateway(authorization).finishMembership(pending.reference) }.exceptionOrNull()
+            assertEquals(FullIssue.INVALID_ISSUANCE_MODE, (refusal as FullRefusal).issue)
+            assertTrue(runtime.journal().entries().isEmpty())
+            assertEquals(0, polls)
+        }
+    }
+
+    @Test
+    fun deferredModeRemovalDuringPollRetiresTheStagedResponseBeforeInstall() = runBlocking {
+        for (refreshFails in listOf(false, true)) Services().use { runtime ->
+            runtime.deferredIssuance()
+            val authorization = MembershipAuthorization(runtime.clock)
+            val pending = runtime.gateway(authorization).startMembership(runtime.issuer, MembershipMode.DEFERRED)
+            val successor = runtime.withoutDeferredMode()
+            runtime.clock.now = runtime.clock.now.plusSeconds(5)
+            var polls = 0
+            runtime.route("/membership/collect") {
+                polls++
+                runtime.catalogue = successor
+                // Preserve the newly staged response when the post-poll refresh fails.
+                if (refreshFails) runtime.catalogueStatus = 503
+                Services.respond(it, 200, json(mapOf("credentials" to listOf(mapOf("credential" to "staged")))))
+            }
+            if (refreshFails) {
+                assertEquals(LiveIssue.SERVICE_UNAVAILABLE, liveFailure {
+                    runtime.gateway(authorization).finishMembership(pending.reference)
+                })
+                assertEquals(listOf("staged"), runtime.journal().entries().single().credentials)
+                runtime.catalogueStatus = 200
+            }
+            val refusal = runCatching { runtime.gateway(authorization).finishMembership(pending.reference) }.exceptionOrNull()
+            assertEquals(FullIssue.INVALID_ISSUANCE_MODE, (refusal as FullRefusal).issue)
+            assertTrue(runtime.journal().entries().isEmpty())
+            assertEquals(1, polls)
         }
     }
 

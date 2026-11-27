@@ -23,22 +23,25 @@ internal val PAYMENT_PARTY = HistoryParty(
 private const val MODE = "direct_post.jwt"
 private const val CATEGORY = "sca"
 
-internal class DemoPin(private val now: () -> Long) {
+internal class DemoPin(
+    private val now: () -> Long,
+    private val loadFailures: () -> List<Long>,
+    private val commitFailures: (List<Long>) -> Unit,
+) {
     private val salt = OsCsprng.next(16)
     private val expected = DEMO_PIN.toCharArray().let {
         try { fingerprint(it) } finally { it.fill('0') }
     }
-    private val failures = mutableListOf<Long>()
-
     fun check(pin: CharArray) {
         try {
-            failures.removeAll { it <= now() - 600 }
+            val attemptAt = now()
+            val failures = loadFailures().filter { it > attemptAt - 600 }
             requireFull(failures.size < 5, FullIssue.PIN_LOCKED)
             val supplied = fingerprint(pin)
             val valid = MessageDigest.isEqual(supplied, expected)
             supplied.fill(0)
             if (!valid) {
-                failures += now()
+                commitFailures(failures + attemptAt)
                 throw FullRefusal(FullIssue.MISSING_FACTOR)
             }
         } finally {
@@ -59,11 +62,13 @@ private class PaymentPossession {
     fun verify(response: String) = verifyJws(response, key.public, "kb+jwt")
 }
 
-internal class DemoPayment(private val now: () -> Long) {
+internal class DemoPayment(
+    private val now: () -> Long,
+    private val pinVerifier: DemoPin,
+) {
     private val issuer = p256()
     private val encryptionKey = SecretKeySpec(OsCsprng.next(32), "AES")
     private val possession = PaymentPossession()
-    private val pinVerifier = DemoPin(now)
     private var active: Pending? = null
     private var response: Response? = null
 

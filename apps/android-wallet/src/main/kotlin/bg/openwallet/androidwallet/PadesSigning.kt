@@ -263,15 +263,18 @@ class SyntheticDeviceSigningClient(
 
 private class PdfSignatureTemplate private constructor(
     private val bytes: ByteArray,
-    private val contentsStart: Int,
-    private val contentsEnd: Int,
+    private val hexStart: Int,
+    private val hexEnd: Int,
 ) {
-    fun byteRangeContent(): ByteArray = bytes.copyOfRange(0, contentsStart) + bytes.copyOfRange(contentsEnd, bytes.size)
+    private val tokenStart = hexStart - 1
+    private val tokenEnd = hexEnd + 1
+
+    fun byteRangeContent(): ByteArray = bytes.copyOfRange(0, tokenStart) + bytes.copyOfRange(tokenEnd, bytes.size)
 
     fun embed(cms: ByteArray): ByteArray {
         val hex = Encoding.lowercaseHex(cms).toByteArray(StandardCharsets.US_ASCII)
-        require(hex.size <= contentsEnd - contentsStart)
-        return bytes.copyOf().also { result -> hex.copyInto(result, contentsStart) }
+        require(hex.size <= hexEnd - hexStart)
+        return bytes.copyOf().also { result -> hex.copyInto(result, hexStart) }
     }
 
     companion object {
@@ -300,9 +303,10 @@ private class PdfSignatureTemplate private constructor(
                 append("startxref\n$xrefOffset\n%%EOF\n")
             }.toByteArray(StandardCharsets.US_ASCII)
             val template = prefix + beforeContents + placeholder + afterContents + xref
-            val contentsStart = prefix.size + beforeContents.size
-            val contentsEnd = contentsStart + placeholder.size
-            val range = listOf(0, contentsStart, contentsEnd, template.size - contentsEnd)
+            val hexStart = prefix.size + beforeContents.size
+            val hexEnd = hexStart + placeholder.size
+            val signature = PdfSignatureTemplate(template, hexStart, hexEnd)
+            val range = listOf(0, signature.tokenStart, signature.tokenEnd, template.size - signature.tokenEnd)
                 .joinToString(" ") { it.toString().padStart(10, '0') }
             require(range.length == "0000000000 0000000000 0000000000 0000000000".length) {
                 "PDF ByteRange exceeds fixed-width representation"
@@ -312,7 +316,7 @@ private class PdfSignatureTemplate private constructor(
             val markerOffset = indexOf(template, marker)
             require(markerOffset >= 0)
             range.toByteArray(StandardCharsets.US_ASCII).copyInto(template, markerOffset + "/ByteRange [".length)
-            return PdfSignatureTemplate(template, contentsStart, contentsEnd)
+            return signature
         }
 
         private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {

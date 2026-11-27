@@ -353,7 +353,11 @@ internal val presentationSigningRightsRegressions = listOf(
         val retrieval = ((parsedEngagement[2L] as List<*>).single() as List<*>)
         val retrievalOptions = retrieval[2] as Map<*, *>
         check(retrieval[0] == 2L && retrieval[1] == 1L && retrievalOptions[0L] == true &&
-            retrievalOptions[1L] == false && retrievalOptions[10L] == engagement.bleServiceUuid)
+            retrievalOptions[1L] == false)
+        val uuidBytes = retrievalOptions[10L] as ByteArray
+        val uuid = java.util.UUID.fromString(engagement.bleServiceUuid)
+        check(uuidBytes.contentEquals(java.nio.ByteBuffer.allocate(16)
+            .putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()))
 
         val readerSession = p256Pair()
         engagement.establish(readerSession.public).use { channel ->
@@ -993,7 +997,7 @@ private fun inspectPades(pdf: ByteArray, expectedClaimedSigningTime: Instant): P
     val contentsMarker = "/Contents <"
     val contentsStart = text.indexOf(contentsMarker, rangeMatch.range.last).let { it + contentsMarker.length }
     val contentsEnd = text.indexOf('>', contentsStart)
-    check(contentsStart == range[1] && contentsEnd == range[2])
+    check(contentsStart - 1 == range[1] && contentsEnd + 1 == range[2])
     val byteRange = pdf.copyOfRange(0, range[1]) + pdf.copyOfRange(range[2], pdf.size)
     val contentsHex = text.substring(contentsStart, contentsEnd)
     val paddedContents = contentsHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()

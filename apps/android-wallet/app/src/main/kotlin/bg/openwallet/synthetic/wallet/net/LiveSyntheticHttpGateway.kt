@@ -170,19 +170,22 @@ internal class LiveSyntheticHttpGateway(
         val journal = deferredMembership ?: throw FullRefusal(FullIssue.REQUEST_EXPIRED)
         val authorizer = membershipAuthorization ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         return journal.lock.withLock {
-            val admission = refreshCatalogue()
-            val policy = membershipPolicy(admission) ?: throw FullRefusal(FullIssue.REQUEST_EXPIRED)
-            val issuer = policy.issuer()
-            bindMembershipOrigin(issuer)
             val account = authorizer.accountBinding().opaqueId()
+            var admission = refreshCatalogue()
+            requireRefusal(authorizer.accountBinding() == account)
+            val current = admission.current()
+            val issuer = admittedMembership(current)?.issuer()?.toASCIIString()
+            // Transaction IDs are scoped to the issuer and the wallet account.
             var pending = journal.entries().singleOrNull {
-                it.reference == reference && it.issuer == issuer.toASCIIString() && it.account == account
+                it.reference == reference && it.account == account && (issuer == null || it.issuer == issuer)
             } ?: throw FullRefusal(FullIssue.REQUEST_EXPIRED)
+            val policy = requireDeferredPolicy(current, pending, journal)
             if (pending.credentials.isEmpty()) {
                 if (clock.millis() < pending.nextPollAt) return@withLock pending.progress()
-                val destination = membershipRoutes(issuer, policy).deferred
+                val destination = membershipRoutes(policy.issuer(), policy).deferred
                 val headers = authorizer.deferred(reference, destination)
                 requireRefusal(authorizer.accountBinding() == account)
+                requireDeferredPolicy(admission.current(), pending, journal)
                 // Older rows were last scheduled after token receipt. Fix the fallback before rescheduling.
                 val authorizationExpiresAt = pending.authorizationExpiresAt
                     ?: pending.nextPollAt + (MAX_MEMBERSHIP_TOKEN_SECONDS - pending.intervalSeconds) * 1_000
@@ -213,12 +216,32 @@ internal class LiveSyntheticHttpGateway(
                 }
                 pending = pending.copy(credentials = body.credentials())
                 journal.put(pending)
+                // The issuer policy can change while the poll is in flight.
+                admission = refreshCatalogue()
             }
             requireRefusal(authorizer.accountBinding() == account)
-            authorizer.installDeferred(pending, admission.current())
+            val snapshot = admission.current()
+            requireDeferredPolicy(snapshot, pending, journal)
+            authorizer.installDeferred(pending, snapshot)
             journal.remove(pending)
             MembershipProgress(reference, pending = false, count = pending.credentials.size)
         }
+    }
+
+    private fun requireDeferredPolicy(
+        snapshot: AdmittedCatalogueSnapshot,
+        pending: DeferredMembership,
+        journal: LiveDeferredMembership,
+    ): Map<String, Any> {
+        val policy = admittedMembership(snapshot)
+        if (policy == null || policy.issuer().toASCIIString() != pending.issuer ||
+            MembershipMode.DEFERRED.name !in (policy["modes"] as? List<*>).orEmpty()
+        ) {
+            journal.remove(pending)
+            throw FullRefusal(FullIssue.INVALID_ISSUANCE_MODE)
+        }
+        bindMembershipOrigin(policy.issuer())
+        return policy
     }
 
     private fun DeferredMembership.progress() = MembershipProgress(reference, pending = true, count = 0)
@@ -410,8 +433,10 @@ internal class LiveSyntheticHttpGateway(
         }
     }
 
-    private fun membershipPolicy(admission: CatalogueAdmission) =
-        WalletWireJson.admittedMembership(admission.currentDocument("definition"))
+    private fun membershipPolicy(admission: CatalogueAdmission) = admittedMembership(admission.current())
+
+    private fun admittedMembership(snapshot: AdmittedCatalogueSnapshot) =
+        WalletWireJson.admittedMembership(snapshot.document("definition"))
 
     private fun InputStream.boundedBody(limit: Int): ByteArray {
         val output = ByteArrayOutputStream()

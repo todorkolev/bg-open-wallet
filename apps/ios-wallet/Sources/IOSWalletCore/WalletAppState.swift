@@ -141,6 +141,10 @@ public struct WalletAppState {
     }
 }
 
+enum WalletOperationLocale {
+    @TaskLocal static var current: WalletLocale = .en
+}
+
 public enum WalletOperation: Hashable, Sendable { case general, refresh, disclosure, issuance, signing, membership }
 
 @MainActor @Observable
@@ -284,9 +288,12 @@ public final class WalletViewModel {
         let epoch = revision
         let active = gateway
         let id = UUID()
+        let locale = state.locale
         let task = Task {
             try Task.checkCancellation()
-            return try await operation(active)
+            return try await WalletOperationLocale.$current.withValue(locale) {
+                try await operation(active)
+            }
         }
         operations[kind] = (id, { task.cancel() })
         state.runningOperations.insert(kind)

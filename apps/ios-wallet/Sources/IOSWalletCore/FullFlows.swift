@@ -335,7 +335,6 @@ struct PaymentFlow {
     private var review: PaymentReview?
     private var nonce: String?
     private var response: PaymentAuthorization?
-    private var failures: [Date] = []
 
     init() throws {
         issuer = try WalletECDSA.generate()
@@ -379,17 +378,21 @@ struct PaymentFlow {
     }
 
     mutating func authorize(_ supplied: PaymentReview, hasPossession: Bool, pin: inout Data,
-                            unsignedConfirmed: Bool, now: Date) throws -> PaymentAuthorization {
+                            unsignedConfirmed: Bool, now: Date, failures: [Date],
+                            commitFailures: ([Date]) throws -> Void) throws -> PaymentAuthorization {
         defer { pin.eraseWalletBytes() }
         guard let review, let nonce, let transactionHash, now < review.expires else { clear(); throw WalletIssue.requestExpired }
         guard review == supplied else { clear(); throw WalletIssue.alteredPayment }
         guard !review.unsigned || unsignedConfirmed else { throw WalletIssue.unsignedConfirmation }
         guard hasPossession else { throw WalletIssue.missingFactor }
-        failures.removeAll { $0 <= now.addingTimeInterval(-600) }
-        guard failures.count < 5 else { clear(); throw WalletIssue.pinLocked }
+        let recentFailures = failures.filter { $0 > now.addingTimeInterval(-600) }
+        guard recentFailures.count < 5 else { clear(); throw WalletIssue.pinLocked }
         let expected = Data(Self.fixturePIN.utf8)
         guard pin.count == expected.count, zip(pin, expected).reduce(UInt8(0), { $0 | ($1.0 ^ $1.1) }) == 0
-        else { failures.append(now); throw WalletIssue.missingFactor }
+        else {
+            try commitFailures(recentFailures + [now])
+            throw WalletIssue.missingFactor
+        }
         let token = try WalletFixtureJWS.sign(type: "kb+jwt", claims: [
             "aud": "https://payment.rp.bg-open-wallet.test", "nonce": nonce, "response_mode": "direct_post.jwt",
             "jti": walletReference(), "amr": ["pop", "pin"], "transaction_id": review.id,

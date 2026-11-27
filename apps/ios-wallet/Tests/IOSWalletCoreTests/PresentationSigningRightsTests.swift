@@ -1199,7 +1199,10 @@ private func assertDeviceEngagementStructure(
     try requireTest(try reader.integer() == 2 && reader.integer() == 1 && reader.mapCount() == 3, "BLE GATT method")
     try requireTest(try reader.integer() == 0 && reader.boolean() == true, "BLE wallet-peripheral mode")
     try requireTest(try reader.integer() == 1 && reader.boolean() == false, "BLE central-client mode")
-    try requireTest(try reader.integer() == 10 && reader.text() == engagement.bleServiceUUID && reader.finished, "BLE service UUID")
+    let uuidBytes = try WalletEncoding.decodeHex(
+        engagement.bleServiceUUID.replacingOccurrences(of: "-", with: ""), field: "BLE service UUID")
+    try requireTest(uuidBytes.count == 16, "BLE service UUID length")
+    try requireTest(try reader.integer() == 10 && reader.bytes() == uuidBytes && reader.finished, "BLE service UUID")
 }
 
 private func assertSessionTranscriptStructure(_ transcript: Data, engagement: Data) throws {

@@ -39,6 +39,10 @@ SAFE_PATH = re.compile(r"^(?!/)(?!.*(?:^|/)\.\.(?:/|$))(?!.*\\)[A-Za-z0-9._/-]+$
 # named here so that the per-component attribution below reads as an explicit
 # repository-owned decision rather than as a repeated literal.
 GRADLE_LOCK = "gradle/verification-metadata.xml"
+ANDROID_VERIFIER_DIR = "apps/verifier/android"
+ANDROID_VERIFIER_LOCK = f"{ANDROID_VERIFIER_DIR}/gradle/verification-metadata.xml"
+ANDROID_VERIFIER_SETTINGS = f"{ANDROID_VERIFIER_DIR}/settings.gradle.kts"
+ANDROID_APK_BUILD = "scripts/demo/build-android-apks.sh"
 NPM_LOCK = "package-lock.json"
 PYTHON_LOCK = "scripts/build/requirements.lock"
 # The two Go checksum files BGOW-001.130 adds with the SPIRE KeyManager module
@@ -554,6 +558,10 @@ def normalized_path(value: object) -> str:
 
 
 def is_native_lock(path: str) -> bool:
+    # The standalone verifier has its own Gradle closure. Its lock is checked
+    # with the APK build path, outside the sealed component lock inventory.
+    if path == ANDROID_VERIFIER_LOCK:
+        return False
     if path in OWNER_LOCK_NAMESPACE_PATHS or any(path == prefix[:-1] or path.startswith(prefix) for prefix in EXCLUDED_PREFIXES):
         return False
     in_scope = "/" not in path or any(path.startswith(prefix) for prefix in RECURSIVE_ROOTS)
@@ -974,6 +982,8 @@ def validate_lock_consumption(
                     f"UNREGISTERED_BUILD_ROOT_DESCRIPTOR: {row.consumer_path} is outside every "
                     f"registered Gradle project"
                 )
+        if row.component_id == "APP-VERIFIER" and row.lock_path == GRADLE_LOCK:
+            validate_android_verifier_lock_consumption(root, repository_files)
         rendered.append(
             {
                 "component_id": row.component_id,
@@ -983,6 +993,24 @@ def validate_lock_consumption(
             }
         )
     return rendered
+
+
+def validate_android_verifier_lock_consumption(root: Path, tracked: set[str] | None) -> None:
+    paths = (ANDROID_VERIFIER_LOCK, ANDROID_VERIFIER_SETTINGS, ANDROID_APK_BUILD)
+    for path in paths:
+        candidate = root / path
+        if candidate.is_symlink() or not candidate.is_file() or (tracked is not None and path not in tracked):
+            raise RegistryError(f"NATIVE_LOCK_NOT_CONSUMED: APP-VERIFIER requires tracked {path}")
+    apk_build = (root / ANDROID_APK_BUILD).read_text(encoding="utf-8").splitlines()
+    settings = (root / ANDROID_VERIFIER_SETTINGS).read_text(encoding="utf-8")
+    if (
+        f'verifier="$root/{ANDROID_VERIFIER_DIR}"' not in apk_build
+        or '"$gradle" "${build_args[@]}" --dependency-verification strict --project-dir "$verifier" :assembleDebug'
+        not in apk_build
+        or 'check(file("gradle/verification-metadata.xml").isFile)' not in settings
+        or "gradle.startParameter.dependencyVerificationMode == DependencyVerificationMode.STRICT" not in settings
+    ):
+        raise RegistryError("NATIVE_LOCK_NOT_CONSUMED: APP-VERIFIER APK build must verify standalone Gradle dependencies")
 
 
 def _owning_registered_project(path: str, registered: set[str]) -> str | None:

@@ -156,8 +156,15 @@ extension SyntheticDemoGateway {
         return try recorded(.payment) {
             try verifyUserProof(possession, scope: .payment(review.id))
             var mutablePIN = pin.withUnsafeBytes { Data($0) }
-            return try payment.authorize(review, hasPossession: true, pin: &mutablePIN,
-                                         unsignedConfirmed: unsignedConfirmed, now: clock())
+            var flow = payment
+            defer { payment = flow }
+            return try flow.authorize(review, hasPossession: true, pin: &mutablePIN,
+                                      unsignedConfirmed: unsignedConfirmed, now: clock(),
+                                      failures: vault.paymentPINFailures ?? []) { failures in
+                var next = vault
+                next.paymentPINFailures = failures
+                try saveVault(next)
+            }
         }
     }
 

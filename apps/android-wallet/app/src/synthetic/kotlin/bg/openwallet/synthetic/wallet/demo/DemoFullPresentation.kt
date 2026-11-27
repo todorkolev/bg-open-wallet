@@ -155,7 +155,7 @@ internal class DemoPeerExchange(private val now: () -> Long) {
             require(ble.size == 3 && ble[0] == 2L && ble[1] == 1L)
             val options = ble[2] as Map<*, *>
             require(options.keys == setOf(0L, 1L, 10L) && options[0L] == true && options[1L] == false)
-            java.util.UUID.fromString(options[10L] as String)
+            require((options[10L] as? ByteArray)?.size == 16)
         } finally {
             raw.fill(0)
         }

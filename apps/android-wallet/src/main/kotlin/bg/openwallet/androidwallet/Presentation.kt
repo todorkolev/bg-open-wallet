@@ -323,7 +323,7 @@ class WalletOwnedMdocEngagement private constructor(
             val retrievalOptions = CborEncoding.map(
                 CborEncoding.integer(0L) to cborBoolean(true),
                 CborEncoding.integer(1L) to cborBoolean(false),
-                CborEncoding.integer(10L) to CborEncoding.text(uuid),
+                CborEncoding.integer(10L) to CborEncoding.bytes(uuidBytes),
             )
             val engagement = CborEncoding.map(
                 CborEncoding.integer(0L) to CborEncoding.text(DEVICE_ENGAGEMENT_VERSION),

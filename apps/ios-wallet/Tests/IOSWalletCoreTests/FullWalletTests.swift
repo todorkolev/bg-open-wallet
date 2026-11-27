@@ -442,6 +442,64 @@ final class MemoryWalletStorage: DemoWalletStorage {
     }
 }
 
+@Test @MainActor func activeLanguageLocalizesBrowserIntermediaryAndSigningPreview() async throws {
+    let gateway = try demo()
+    _ = try await activate(gateway)
+    try await issuePID(gateway)
+    let model = WalletViewModel(demo: gateway, live: gateway, locale: .en)
+    await model.beginDisclosure(.browser)
+    #expect(model.state.disclosure?.intermediary?.name == "Identity Request Intermediary")
+    let english = try #require(await model.perform(.signing) { try await $0.reviewSigning() })
+    #expect(String(decoding: english.pdf, as: UTF8.self).contains("Sample document for signing"))
+
+    model.state.locale = .bg
+    await model.beginDisclosure(.browser)
+    #expect(model.state.disclosure?.intermediary?.name == "Посредник при заявки за самоличност")
+    let bulgarian = try #require(await model.perform(.signing) { try await $0.reviewSigning() })
+    let wire = String(decoding: bulgarian.pdf, as: UTF8.self)
+    #expect(wire.contains("/ToUnicode"))
+    #expect(wire.contains(DemoSigningCyrillicFont.hexText("Примерен документ за подписване")))
+    #expect(!wire.contains("Sample document for signing"))
+    #expect(bulgarian.digest != english.digest)
+    #expect(try DemoSigning.sign(bulgarian.pdf, now: now).validation == .valid)
+}
+
+@Test func paymentPINRetryWindowSurvivesRelaunch() async throws {
+    let storage = MemoryWalletStorage()
+    let clock = AuditClock()
+    func open() throws -> SyntheticDemoGateway { try SyntheticDemoGateway(storage: storage, clock: clock.read) }
+    let signer = try await activate(open())
+
+    for attempt in 1...5 {
+        let reopened = try open()
+        let review = try await reopened.beginPayment(type: .payment, scenario: .signed)
+        let proof = try await signer.authorize(.payment(review.id), on: reopened)
+        await #expect(throws: WalletIssue.missingFactor) {
+            try await reopened.authorizePayment(review: review, possession: proof, pin: Data("000000".utf8),
+                                                unsignedConfirmed: false)
+        }
+        let bytes = try #require(try storage.load(.vault))
+        #expect(try JSONDecoder().decode(DemoVault.self, from: bytes).paymentPINFailures?.count == attempt)
+    }
+
+    clock.set(now.addingTimeInterval(599))
+    let locked = try open()
+    let lockedReview = try await locked.beginPayment(type: .payment, scenario: .signed)
+    let lockedProof = try await signer.authorize(.payment(lockedReview.id), on: locked)
+    await #expect(throws: WalletIssue.pinLocked) {
+        try await locked.authorizePayment(review: lockedReview, possession: lockedProof,
+                                          pin: Data(PaymentFlow.fixturePIN.utf8), unsignedConfirmed: false)
+    }
+
+    clock.set(now.addingTimeInterval(600))
+    let available = try open()
+    let availableReview = try await available.beginPayment(type: .payment, scenario: .signed)
+    let availableProof = try await signer.authorize(.payment(availableReview.id), on: available)
+    let token = try await available.authorizePayment(review: availableReview, possession: availableProof,
+                                                     pin: Data(PaymentFlow.fixturePIN.utf8), unsignedConfirmed: false)
+    #expect(token.reviewID == availableReview.id)
+}
+
 @Test func corruptHistoryIsQuarantinedAcrossRestartAndCredentialsSurvive() async throws {
     let storage = MemoryWalletStorage()
     let gateway = try demo(storage)
@@ -629,8 +687,13 @@ private func liveCatalogueStep(_ source: CatalogueSnapshotInput) throws -> Scrip
 }
 
 private func liveCredential(key: WalletECDSAKey, keyID: String, issuer: String = DemoMembershipIssuer.origin) throws -> String {
-    let jwt = try WalletFixtureJWS.sign(type: "dc+sd-jwt", claims: ["iss": issuer], key: key, kid: keyID)
-    return String(decoding: jwt, as: UTF8.self) + "~"
+    let salt = WalletEncoding.base64URL(Data(repeating: 1, count: 16))
+    let disclosure = try WalletEncoding.base64URL(CanonicalJSON.encode([salt, "member", true] as [Any]))
+    let jwt = try WalletFixtureJWS.sign(type: "dc+sd-jwt", claims: [
+        "iss": issuer, "vct": DemoMembershipIssuer.credentialType, "_sd_alg": "sha-256",
+        "_sd": [WalletEncoding.base64URL(WalletCrypto.sha256(Data(disclosure.utf8)))],
+    ], key: key, kid: keyID)
+    return String(decoding: jwt, as: UTF8.self) + "~" + disclosure + "~"
 }
 
 private func liveMembershipStart(_ catalogueStep: ScriptedLiveTransport.Step, status: Int,
@@ -1059,6 +1122,72 @@ func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBe
     #expect(await authorizer.installationAttempts == 1)
     #expect(try await gateway.finishMembership(reference: pending.reference).count == 1)
     #expect(try await authorizer.installed() == [pending.reference: [credential]])
+    #expect(await transport.isEmpty)
+}
+
+@Test func liveMembershipRetiresStagedResponseWhenAnApprovedCatalogueRemovesTheIssuer() async throws {
+    let key = try WalletECDSA.generate()
+    let issuer = try DemoMembershipIssuer()
+    let admission = catalogue(key, issuer: issuer)
+    let original = try DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID)
+    let accepted = try await admission.refresh(original)
+    let removed = try DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID,
+        version: 2, previous: accepted.checkpoint.digest, membershipAdmitted: false)
+    let restored = try DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID,
+        version: 3, previous: WalletEncoding.sha256Hex(removed.profileIndex))
+    let source = try liveCatalogueStep(original)
+    let absent = try liveCatalogueStep(removed)
+    let credential = try liveCredential(key: issuer.key, keyID: issuer.keyID)
+    let body = "{\"credentials\":[{\"credential\":\"\(credential)\"}]}"
+    let steps = liveMembershipStart(source, status: 200, body: body) + [absent, absent]
+    let transport = ScriptedLiveTransport(steps + (try liveDeferredStart(liveCatalogueStep(restored), reference: "fresh-transaction")))
+    let storage = MemoryWalletStorage()
+    let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey], failure: .beforeCommit)
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, catalogue: admission,
+                                          membership: authorizer, storage: storage, clock: { now })
+
+    await #expect(throws: WalletIssue.storage) { try await gateway.startMembership(issuer: .membershipA, mode: .immediate) }
+    let pending = try #require(await gateway.pendingMembership())
+    let staged = try storage.load(.liveMembership)
+    storage.failSave(.liveMembership, true)
+    await #expect(throws: WalletIssue.storage) { try await gateway.finishMembership(reference: pending.reference) }
+    #expect(try storage.load(.liveMembership) == staged)
+
+    storage.failSave(.liveMembership, false)
+    await #expect(throws: LiveWalletError.trustRequired) { try await gateway.finishMembership(reference: pending.reference) }
+    #expect(await authorizer.installationAttempts == 1)
+    #expect(await gateway.pendingMembership() == nil)
+
+    let relaunched = LiveSyntheticHTTPGateway(transport: transport, catalogue: admission,
+                                               membership: authorizer, storage: storage, clock: { now })
+    #expect(await relaunched.pendingMembership() == nil)
+    #expect(try await relaunched.startMembership(issuer: .membershipA, mode: .deferred).reference == "fresh-transaction")
+    #expect(await transport.isEmpty)
+}
+
+@Test func liveMembershipRetiresValidlySignedCredentialWithAnAlteredDisclosure() async throws {
+    let key = try WalletECDSA.generate()
+    let issuer = try DemoMembershipIssuer()
+    let snapshot = try liveCatalogueStep(DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID))
+    let credential = try liveCredential(key: issuer.key, keyID: issuer.keyID)
+    let jwt = credential.split(separator: "~")[0]
+    // Alter only the salt. The signature, claim name, disclosed value and disclosure shape stay valid.
+    let salt = WalletEncoding.base64URL(Data(repeating: 2, count: 16))
+    let modified = try WalletEncoding.base64URL(CanonicalJSON.encode([salt, "member", true] as [Any]))
+    let body = "{\"credentials\":[{\"credential\":\"\(jwt)~\(modified)~\"}]}"
+    let clock = AuditClock()
+    let storage = MemoryWalletStorage()
+    let transport = ScriptedLiveTransport(liveDeferredStart(snapshot) + [snapshot, livePoll(status: 200, body: body)])
+    let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+                                          membership: authorizer, storage: storage, clock: clock.read)
+    let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
+    clock.set(now.addingTimeInterval(5))
+    await #expect(throws: WalletIssue.invalidSignature) { try await gateway.finishMembership(reference: pending.reference) }
+    #expect(await gateway.pendingMembership() == nil)
+    #expect(await authorizer.installationAttempts == 0)
+    let stored = try #require(try storage.load(.liveMembership))
+    #expect(stored.range(of: Data(modified.utf8)) == nil)
     #expect(await transport.isEmpty)
 }
 

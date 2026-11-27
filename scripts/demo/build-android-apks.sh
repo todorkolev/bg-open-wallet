@@ -65,7 +65,7 @@ if [[ ${BGOW_ANDROID_OFFLINE:-0} == 1 || -d /dependencies/maven ]]; then
 fi
 "$gradle" "${build_args[@]}" --project-dir "$wallet" \
   :assembleSyntheticDebug :assembleProductionRelease :verifyProductionBinaryBoundary
-"$gradle" "${build_args[@]}" --project-dir "$verifier" :assembleDebug
+"$gradle" "${build_args[@]}" --dependency-verification strict --project-dir "$verifier" :assembleDebug
 
 find_apk() {
   local directory=$1

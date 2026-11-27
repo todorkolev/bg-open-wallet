@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -362,6 +363,7 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
 
         let snapshot = try await refreshCatalogue()
         try requireMembershipSession(epoch)
+        _ = try requireMembershipIssuer("https://" + pending.issuer.authority, in: snapshot)
         guard clock() < poll.expiresAt else { throw WalletIssue.requestExpired }
         let reference = pending.reference
         let approved = try await authorizer.authorizeDeferred(reference: reference,
@@ -414,14 +416,15 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
                                    authorizer: any LiveMembershipAuthorizer, epoch: Int) async throws -> MembershipProgress {
         try requireMembershipSession(epoch)
         let issuer = "https://" + pending.issuer.authority
-        guard let catalogue, admission.membershipIssuer == issuer, let keyID = admission.membershipKeyID
-        else { throw LiveWalletError.trustRequired }
+        let keyID = try requireMembershipIssuer(issuer, in: admission)
+        guard let catalogue else { throw LiveWalletError.trustRequired }
         let key = try await authorizer.credentialSigningKey(issuer: pending.issuer, keyID: keyID)
         let current = try await catalogue.current()
         try requireMembershipSession(epoch)
         let fingerprint = try WalletEncoding.base64URL(WalletCrypto.sha256(key.spkiDER))
-        guard current.membershipIssuer == issuer, current.membershipKeyID == keyID,
-              keyID == "membership-credential-signer." + fingerprint else { throw LiveWalletError.trustRequired }
+        let currentKeyID = try requireMembershipIssuer(issuer, in: current)
+        guard currentKeyID == keyID, keyID == "membership-credential-signer." + fingerprint
+        else { throw LiveWalletError.trustRequired }
         // Older staged records lack a mode. Require admission for every possible original mode.
         let modes = pending.mode.map { [$0] } ?? MembershipMode.allCases
         guard modes.allSatisfy({ current.membershipModes.contains($0.rawValue) }) else {
@@ -430,16 +433,47 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         }
         do {
             for credential in credentials {
-                let jwt = credential.prefix { $0 != "~" }
-                let claims = try WalletFixtureJWS.verify(Data(jwt.utf8), type: "dc+sd-jwt", key: key, kid: keyID)
-                guard claims["iss"] as? String == issuer else { throw WalletIssue.invalidSignature }
+                try Self.verifyMembershipCredential(credential, issuer: issuer, key: key, keyID: keyID)
             }
         } catch {
             try setPendingMembership(nil)
-            throw error
+            throw WalletIssue.invalidSignature
         }
         try await authorizer.install(transactionID: pending.reference, credentials: credentials, catalogue: current)
         return try completeMembership(pending, count: credentials.count)
+    }
+
+    private func requireMembershipIssuer(_ issuer: String, in admitted: AdmittedCatalogueSnapshot) throws -> String {
+        // A nil issuer is admitted only for an approved definition with an explicit membership: null.
+        if admitted.membershipIssuer == nil {
+            try setPendingMembership(nil)
+            throw LiveWalletError.trustRequired
+        }
+        guard admitted.membershipIssuer == issuer, let keyID = admitted.membershipKeyID
+        else { throw LiveWalletError.trustRequired }
+        return keyID
+    }
+
+    private static func verifyMembershipCredential(_ credential: String, issuer: String,
+                                                    key: WalletECPublicKey, keyID: String) throws {
+        let parts = credential.split(separator: "~", omittingEmptySubsequences: false)
+        // The membership profile issues exactly one disclosed Boolean and no key-binding JWT at issuance.
+        guard parts.count == 3, parts[2].isEmpty else { throw WalletIssue.invalidSignature }
+        let claims = try WalletFixtureJWS.verify(Data(parts[0].utf8), type: "dc+sd-jwt", key: key, kid: keyID)
+        let digest = try WalletEncoding.base64URL(WalletCrypto.sha256(Data(parts[1].utf8)))
+        guard claims["iss"] as? String == issuer,
+              claims["vct"] as? String == DemoMembershipIssuer.credentialType,
+              claims["_sd_alg"] as? String == "sha-256", claims["_sd"] as? [String] == [digest],
+              claims["member"] == nil
+        else { throw WalletIssue.invalidSignature }
+
+        let disclosure = try WalletEncoding.decodeBase64URL(String(parts[1]), field: "membership disclosure")
+        guard let item = try JSONSerialization.jsonObject(with: disclosure) as? [Any], item.count == 3,
+              let salt = item[0] as? String,
+              (try WalletEncoding.decodeBase64URL(salt, field: "membership salt")).count == 16,
+              item[1] as? String == "member",
+              let value = item[2] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID(), value.boolValue
+        else { throw WalletIssue.invalidSignature }
     }
 
     private func requireMembershipSession(_ epoch: Int) throws {

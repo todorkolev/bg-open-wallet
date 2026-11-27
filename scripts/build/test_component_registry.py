@@ -12,7 +12,10 @@ from unittest.mock import patch
 
 import yaml
 
-import component_registry as registry
+if __package__:
+    from . import component_registry as registry
+else:
+    import component_registry as registry
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -274,6 +277,8 @@ def materialize(root: Path, selection: registry.Selection) -> dict[str, str]:
         row.consumer_path
         for row in registry.LOCK_CONSUMPTION_BY_PROFILE[selection.profile_id]
     )
+    if selection.profile_id == registry.FULL_PROFILE_ID:
+        consumers.update((registry.ANDROID_VERIFIER_LOCK, registry.ANDROID_VERIFIER_SETTINGS, registry.ANDROID_APK_BUILD))
     for relative in sorted(consumers):
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -961,6 +966,20 @@ class LockConsumptionTests(unittest.TestCase):
                     sorted(by_component[component.component_id]),
                     sorted(component.native_locks),
                 )
+
+    def test_standalone_android_verifier_depends_on_its_strict_gradle_lock(self) -> None:
+        lock = self.root / registry.ANDROID_VERIFIER_LOCK
+        self.assertNotIn(registry.ANDROID_VERIFIER_LOCK, self.tracked)
+        script = self.root / registry.ANDROID_APK_BUILD
+        script.write_text(script.read_text(encoding="utf-8").replace(
+            "--dependency-verification strict", "--dependency-verification lenient"
+        ), encoding="utf-8")
+        with self.assertRaisesRegex(registry.RegistryError, "NATIVE_LOCK_NOT_CONSUMED: APP-VERIFIER APK build"):
+            registry.validate_lock_consumption(self.root, self.tracked)
+        shutil.copyfile(REPOSITORY_ROOT / registry.ANDROID_APK_BUILD, script)
+        lock.unlink()
+        with self.assertRaisesRegex(registry.RegistryError, "NATIVE_LOCK_NOT_CONSUMED: APP-VERIFIER requires tracked"):
+            registry.validate_lock_consumption(self.root, self.tracked)
 
     def test_the_six_delta_roots_resolve_locked_dependencies_through_the_build(self) -> None:
         rows = {

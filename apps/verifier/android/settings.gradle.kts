@@ -1,3 +1,5 @@
+import org.gradle.api.artifacts.verification.DependencyVerificationMode
+
 pluginManagement {
     repositories {
         val provisioned = file("/dependencies/maven")
@@ -38,6 +40,13 @@ dependencyResolutionManagement {
     versionCatalogs {
         create("libs") { from(files("../../../gradle/libs.versions.toml")) }
     }
+}
+
+check(file("gradle/verification-metadata.xml").isFile) {
+    "Standalone Android verifier dependency verification metadata is missing."
+}
+check(gradle.startParameter.dependencyVerificationMode == DependencyVerificationMode.STRICT) {
+    "The standalone Android verifier requires strict dependency verification."
 }
 
 rootProject.name = "verifier-android"

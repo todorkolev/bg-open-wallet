@@ -24,7 +24,11 @@ internal class SyntheticFullGateway(
     private val catalogue = lazy { DemoCatalogue(clock, androidSdk, abi) }
     private val migration = lazy { DemoMigration(catalogue.value, clock, wallet, commit) }
     private val peer = lazy { DemoPeerExchange(::now) }
-    private val payment = lazy { DemoPayment(::now) }
+    private val payment = lazy {
+        DemoPayment(::now, DemoPin(::now, { wallet().full.paymentPinFailures }) { failures ->
+            updateFull { copy(paymentPinFailures = failures) }
+        })
+    }
     private var deferred: Deferred? = null
     private var holder: WalletOwnedMdocEngagement? = null
     private var predicate: PredicateRequest? = null

@@ -270,6 +270,28 @@ class SyntheticFullGatewayTest {
     }
 
     @Test
+    fun localPinCounterAndLockoutSurviveWalletRestart() = runBlocking {
+        val vault = Vault()
+        vault.activated()
+        repeat(5) { index ->
+            val flow = vault.open().full
+            val review = flow.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+            refuse(FullIssue.MISSING_FACTOR) { flow.authorizePayment(review, true, "000000".toCharArray(), false) }
+            assertEquals(index + 1, vault.storage.load().wallet.full.paymentPinFailures.size)
+        }
+
+        vault.clock.epoch += 599
+        val locked = vault.open().full
+        val lockedReview = locked.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+        refuse(FullIssue.PIN_LOCKED) { locked.authorizePayment(lockedReview, true, DEMO_PIN.toCharArray(), false) }
+
+        vault.clock.epoch++
+        val reopened = vault.open().full
+        val review = reopened.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+        assertNotNull(reopened.authorizePayment(review, true, DEMO_PIN.toCharArray(), false))
+    }
+
+    @Test
     fun browserRequestBindsOriginActorsAndDisjointScopesBeforeConsent() = runBlocking {
         val wallet = Vault().activated()
         wallet.beginPid(PidScenario.STANDARD)

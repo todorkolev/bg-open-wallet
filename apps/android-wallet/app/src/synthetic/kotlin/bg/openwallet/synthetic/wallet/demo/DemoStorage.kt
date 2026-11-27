@@ -34,4 +34,5 @@ internal data class FullWalletState(
     val paymentReplay: Map<String, Long> = emptyMap(),
     val verifierUses: List<Long> = emptyList(),
     val migrationItems: Map<String, StoredMigrationItem> = emptyMap(),
+    val paymentPinFailures: List<Long> = emptyList(),
 )

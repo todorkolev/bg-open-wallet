@@ -126,15 +126,29 @@ final class DemoPIDTransaction {
 }
 
 enum DemoSigning {
-    static func pdf() -> Data {
-        let text = "BT /F1 24 Tf 68 710 Td (BG Open Wallet) Tj 0 -40 Td /F1 15 Tf (Sample document for signing) Tj 0 -28 Td (This sample has no legal effect.) Tj ET"
+    static func pdf(locale: WalletLocale = .en) -> Data {
+        let text: String
+        let fonts: String
+        var localizedFontObjects: [String] = []
+        switch locale {
+        case .en:
+            text = "/F1 15 Tf (Sample document for signing) Tj 0 -28 Td (This sample has no legal effect.) Tj"
+            fonts = "/F1 4 0 R"
+        case .bg:
+            let heading = DemoSigningCyrillicFont.hexText("Примерен документ за подписване")
+            let notice = DemoSigningCyrillicFont.hexText("Този пример няма правно действие.")
+            text = "/F2 15 Tf <\(heading)> Tj 0 -28 Td <\(notice)> Tj"
+            fonts = "/F1 4 0 R /F2 6 0 R"
+            localizedFontObjects = DemoSigningCyrillicFont.pdfObjects(startingAt: 6)
+        }
+        let stream = "BT /F1 24 Tf 68 710 Td (BG Open Wallet) Tj 0 -40 Td \(text) ET"
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << \(fonts) >> >> /Contents 5 0 R >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-            "<< /Length \(text.utf8.count) >>\nstream\n\(text)\nendstream",
-        ]
+            "<< /Length \(stream.utf8.count) >>\nstream\n\(stream)\nendstream",
+        ] + localizedFontObjects
         var file = "%PDF-1.7\n"
         var offsets: [Int] = []
         for (index, object) in objects.enumerated() {
@@ -226,15 +240,19 @@ enum DemoCatalogue {
     static func input(releaseKey: WalletECDSAKey, membershipKeyID: String, version: Int = 1,
                       previous: String = "NONE_INITIAL", expiresAt: String = "2100-01-01T00:00:00Z",
                       state: String = "APPROVED", runID: String = "ios-wallet-demo",
-                      membershipModes: [MembershipMode] = MembershipMode.allCases) throws -> CatalogueSnapshotInput {
+                      membershipModes: [MembershipMode] = MembershipMode.allCases,
+                      membershipAdmitted: Bool = true) throws -> CatalogueSnapshotInput {
         let from = "2020-01-01T00:00:00Z"
         let overlay = ["profile_id": "synthetic-full-v1", "execution_overlay": syntheticFullProfile]
+        let membership: [String: Any] = try [
+            "issuer": DemoMembershipIssuer.origin, "issuer_key_id": membershipKeyID,
+            "profile_id": "synthetic-generic-attestation-v1", "vct": DemoMembershipIssuer.credentialType,
+            "rulebook": "synthetic-membership-v1", "schema": DemoMembershipIssuer.credentialType,
+            "standard_pin": WalletEncoding.sha256Hex(Data("synthetic-membership-v1".utf8)),
+            "disclosure_claims": ["member"], "modes": membershipModes.map(\.rawValue),
+        ]
         let definition = try CanonicalJSON.encode([
-            "membership": ["issuer": DemoMembershipIssuer.origin, "issuer_key_id": membershipKeyID,
-                           "profile_id": "synthetic-generic-attestation-v1", "vct": DemoMembershipIssuer.credentialType,
-                           "rulebook": "synthetic-membership-v1", "schema": DemoMembershipIssuer.credentialType,
-                           "standard_pin": WalletEncoding.sha256Hex(Data("synthetic-membership-v1".utf8)),
-                           "disclosure_claims": ["member"], "modes": membershipModes.map(\.rawValue)],
+            "membership": membershipAdmitted ? membership as Any : NSNull(),
             "provider_roles": ["DEMO_MEMBERSHIP"], "source_profiles": ["DEMO_MEMBERSHIP", "MATCHING_SOURCE"],
         ])
         let binding = try WalletEncoding.sha256Hex(definition)

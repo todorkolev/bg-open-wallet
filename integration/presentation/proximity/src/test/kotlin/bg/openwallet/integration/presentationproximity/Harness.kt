@@ -357,8 +357,11 @@ internal object IndependentProximityOracle {
             "BLE GATT method version")
         checkThat(engagement.integer() == 0L && engagement.boolean(), "wallet is BLE peripheral")
         checkThat(engagement.integer() == 1L && !engagement.boolean(), "reader is BLE central")
-        checkThat(engagement.integer() == 10L && engagement.text() == fixture.engagement.bleServiceUuid && engagement.finished(),
-            "fresh BLE service UUID")
+        checkThat(engagement.integer() == 10L, "BLE peripheral UUID option")
+        val uuidBytes = engagement.bytes()
+        val uuid = java.util.UUID.fromString(fixture.engagement.bleServiceUuid)
+        val expectedUuid = ByteBuffer.allocate(16).putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
+        checkThat(uuidBytes.contentEquals(expectedUuid) && engagement.finished(), "fresh 16-byte BLE service UUID")
 
         val transcriptReader = IndependentCborReader(fixture.channel.sessionTranscript)
         checkThat(transcriptReader.head(4) == 3L && transcriptReader.head(6) == 24L &&

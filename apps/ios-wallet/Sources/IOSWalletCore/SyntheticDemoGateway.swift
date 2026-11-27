@@ -84,6 +84,7 @@ struct DemoVault: Codable {
     var ageUses = 0
     var ageProofs: [DemoAgeProof.Entry] = []
     var paymentReplay: [String: Date] = [:]
+    var paymentPINFailures: [Date]?
     var migrationItems: [String: MigrationImportedItem] = [:]
     var migrationReissuance: [String: MigrationCredentialInfo] = [:]
 }
@@ -387,7 +388,9 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
                                     controller: relyingParty, recipients: [relyingParty], retentionSeconds: 300,
                                     claims: claims, intermediary: isBrowser ? BrowserIntermediary(
                                         browserOrigin: "https://egov-login.rp.bg-open-wallet.test",
-                                        name: "Synthetic Civic Intermediary", authority: "wallet.bg-open-wallet.test",
+                                        name: WalletOperationLocale.current == .bg
+                                            ? "Посредник при заявки за самоличност" : "Identity Request Intermediary",
+                                        authority: "wallet.bg-open-wallet.test",
                                         purpose: "forward_authorized_response", relyingPartyClaims: Set(claims.keys),
                                         intermediaryClaims: []
                                     ) : nil, expires: now.addingTimeInterval(120), credentialExpiresAt: projection.expires)
@@ -429,7 +432,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
 
     public func reviewSigning() async throws -> WalletSigningReview {
         try requireActive()
-        let pdf = DemoSigning.pdf()
+        let pdf = DemoSigning.pdf(locale: WalletOperationLocale.current)
         let review = WalletSigningReview(id: try walletReference(), pdf: pdf, digest: try WalletEncoding.sha256Hex(pdf))
         signing = (review, clock().addingTimeInterval(120))
         return review
