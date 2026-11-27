@@ -12,6 +12,7 @@ internal data class DeferredMembership(
     val intervalSeconds: Long,
     val nextPollAt: Long,
     val credentials: List<String> = emptyList(),
+    val authorizationExpiresAt: Long? = null,
 )
 
 /** Serializes polling and installation over the same durable wallet journal. */
@@ -29,6 +30,7 @@ internal class LiveDeferredMembership(private val vault: EncryptedWalletStorage)
                     row["reference"] as String, row["issuer"] as String,
                     row["account"] as String, row["interval"] as Long,
                     row["next_poll"] as Long, (row["credentials"] as List<*>).map { it as String },
+                    row["authorization_expires_at"] as Long?,
                 )
             }
         } finally {
@@ -43,8 +45,15 @@ internal class LiveDeferredMembership(private val vault: EncryptedWalletStorage)
     private fun update(reference: String, issuer: String, account: String, replacement: List<DeferredMembership>) {
         val rows = entries().filterNot { it.reference == reference && it.issuer == issuer && it.account == account }
         val plaintext = json(mapOf("pending" to (rows + replacement).map {
-            mapOf("reference" to it.reference, "issuer" to it.issuer, "account" to it.account,
-                "interval" to it.intervalSeconds, "next_poll" to it.nextPollAt, "credentials" to it.credentials)
+            buildMap {
+                put("reference", it.reference)
+                put("issuer", it.issuer)
+                put("account", it.account)
+                put("interval", it.intervalSeconds)
+                put("next_poll", it.nextPollAt)
+                put("credentials", it.credentials)
+                it.authorizationExpiresAt?.let { expiry -> put("authorization_expires_at", expiry) }
+            }
         }))
         vault.write(vault.seal(plaintext, aad))
     }

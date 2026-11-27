@@ -59,6 +59,19 @@ class LiveSyntheticHttpGatewayTest {
                 ),
             ))
 
+        fun deferredIssuance() {
+            var requests = 0
+            route("/membership/.well-known/openid-credential-issuer") { respond(it, 200, issuerMetadata()) }
+            route("/membership/credential-offer") {
+                respond(it, 200, json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN)))
+            }
+            route("/membership/fresh-proof") { respond(it, 200, json(mapOf("c_nonce" to "fresh-nonce"))) }
+            route("/membership/issue") {
+                val id = if (++requests == 1) "deferred-transaction" else "fresh-transaction"
+                respond(it, 202, json(mapOf("transaction_id" to id, "interval" to 5)))
+            }
+        }
+
         fun route(path: String, handler: (HttpExchange) -> Unit) {
             server.createContext(path) { exchange -> exchange.use { handler(it) } }
         }
@@ -124,7 +137,10 @@ class LiveSyntheticHttpGatewayTest {
         }
     }
 
-    private open class MembershipAuthorization : LiveMembershipAuthorization {
+    private open class MembershipAuthorization(
+        private val clock: Clock,
+        private val tokenExpiresInSeconds: Long? = null,
+    ) : LiveMembershipAuthorization {
         var account = "wallet-account"
         var authorizations = 0
         var wrongProofTarget = false
@@ -136,7 +152,8 @@ class LiveSyntheticHttpGatewayTest {
             assertEquals(MEMBERSHIP_ORIGIN, objectOf(offer)["credential_issuer"])
             assertEquals("fresh-nonce", nonce)
             val proofTarget = if (wrongProofTarget) URI("https://other.example.org/issue") else destination
-            return LiveMembershipProofs(headers(proofTarget), "wallet-attestation", listOf("holder-jwt"))
+            return LiveMembershipProofs(headers(proofTarget), "wallet-attestation", listOf("holder-jwt"),
+                clock.instant(), tokenExpiresInSeconds)
         }
 
         override suspend fun deferred(transactionId: String, destination: URI): LiveMembershipHeaders {
@@ -161,7 +178,7 @@ class LiveSyntheticHttpGatewayTest {
     @Test
     fun issuerEndpointAndOfferMismatchesAreRejectedBeforeAuthorization() = runBlocking {
         Services().use { runtime ->
-            val authorization = MembershipAuthorization()
+            val authorization = MembershipAuthorization(runtime.clock)
             var metadata = runtime.issuerMetadata(issuer = "https://unexpected.example.org")
             var offerIssuer = "https://unexpected.example.org"
             var credentialRequests = 0
@@ -210,7 +227,7 @@ class LiveSyntheticHttpGatewayTest {
             val installed = mutableMapOf<String, List<String>>()
             var calls = 0
             var polls = 0
-            val authorization = object : MembershipAuthorization() {
+            val authorization = object : MembershipAuthorization(runtime.clock, tokenExpiresInSeconds = 10) {
                 override suspend fun installDeferred(pending: DeferredMembership, catalogue: AdmittedCatalogueSnapshot) {
                     assertEquals(1L, catalogue.version)
                     assertEquals(account, pending.account)
@@ -273,6 +290,7 @@ class LiveSyntheticHttpGatewayTest {
             assertEquals(1, polls)
             assertEquals(listOf("verified-by-live-session"), runtime.journal().entries().single().credentials)
             assertFalse(String(requireNotNull(runtime.journalBytes)).contains("verified-by-live-session"))
+            runtime.clock.now = runtime.clock.now.plusSeconds(5)
             assertEquals("Interrupted after local commit", runCatching {
                 runtime.gateway(authorization).finishMembership(pending.reference)
             }.exceptionOrNull()?.message)
@@ -291,23 +309,10 @@ class LiveSyntheticHttpGatewayTest {
     @Test
     fun deferredMembershipDiscardsOnlyTheExpiredTransactionAndCanStartAgain() = runBlocking {
         Services().use { runtime ->
-            val authorization = MembershipAuthorization()
-            var issues = 0
+            val authorization = MembershipAuthorization(runtime.clock, tokenExpiresInSeconds = 60)
             var status: Int? = 503
             var errorBody = json(mapOf("error" to "invalid_transaction_id"))
-            runtime.route("/membership/.well-known/openid-credential-issuer") {
-                Services.respond(it, 200, runtime.issuerMetadata())
-            }
-            runtime.route("/membership/credential-offer") {
-                Services.respond(it, 200, json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN)))
-            }
-            runtime.route("/membership/fresh-proof") {
-                Services.respond(it, 200, json(mapOf("c_nonce" to "fresh-nonce")))
-            }
-            runtime.route("/membership/issue") {
-                val id = if (++issues == 1) "deferred-transaction" else "fresh-transaction"
-                Services.respond(it, 202, json(mapOf("transaction_id" to id, "interval" to 5)))
-            }
+            runtime.deferredIssuance()
             runtime.route("/membership/collect") { exchange ->
                 status?.let { Services.respond(exchange, it, errorBody) }
             }
@@ -325,7 +330,7 @@ class LiveSyntheticHttpGatewayTest {
                 runtime.gateway(authorization).finishMembership(pending.reference)
             })
             assertEquals(pending, runtime.gateway(authorization).startMembership(runtime.issuer, MembershipMode.DEFERRED))
-            assertEquals(1, issues)
+            assertEquals(1, authorization.authorizations)
 
             status = null
             runtime.clock.now = runtime.clock.now.plusSeconds(5)
@@ -351,7 +356,91 @@ class LiveSyntheticHttpGatewayTest {
             assertTrue(runtime.gateway(authorization).pendingMembership(runtime.issuer).isEmpty())
             assertEquals("fresh-transaction",
                 runtime.gateway(authorization).startMembership(runtime.issuer, MembershipMode.DEFERRED).reference)
-            assertEquals(2, issues)
+            assertEquals(2, authorization.authorizations)
+        }
+    }
+
+    @Test
+    fun invalidTokenRetiresOnlyTheMatchingMembershipAtTheOriginalDeadline() = runBlocking {
+        Services().use { runtime ->
+            val authorization = object : MembershipAuthorization(runtime.clock, tokenExpiresInSeconds = 15) {
+                override suspend fun authorize(
+                    offer: ByteArray, nonce: String, mode: MembershipMode, destination: URI,
+                ): LiveMembershipProofs {
+                    val proofs = super.authorize(offer, nonce, mode, destination)
+                    runtime.clock.now = runtime.clock.now.plusSeconds(2)
+                    return proofs
+                }
+            }
+            runtime.deferredIssuance()
+            var status = 401
+            runtime.route("/membership/collect") {
+                if (status == 401) it.responseHeaders.set("WWW-Authenticate", "DPoP")
+                val error = if (status == 401) "invalid_token" else "temporarily_unavailable"
+                Services.respond(it, status, json(mapOf("error" to error)))
+            }
+
+            val deadline = runtime.clock.now.plusSeconds(15)
+            val pending = runtime.gateway(authorization).startMembership(runtime.issuer, MembershipMode.DEFERRED)
+            val journal = runtime.journal()
+            val entry = journal.entries().single()
+            assertEquals(deadline.toEpochMilli(), entry.authorizationExpiresAt)
+            val otherAccount = entry.copy(account = "another-account")
+            val otherIssuer = entry.copy(issuer = "https://another-issuer.example")
+            journal.put(otherAccount)
+            journal.put(otherIssuer)
+
+            runtime.clock.now = deadline.minusSeconds(5)
+            assertEquals(LiveIssue.REQUEST_REFUSED, liveFailure {
+                runtime.gateway(authorization).finishMembership(pending.reference)
+            })
+            assertEquals(pending, runtime.gateway(authorization).startMembership(runtime.issuer, MembershipMode.DEFERRED))
+            assertEquals(1, authorization.authorizations)
+            val refreshedEntry = journal.entries().single { it.account == entry.account && it.issuer == entry.issuer }
+            assertEquals(deadline.toEpochMilli(), refreshedEntry.authorizationExpiresAt)
+
+            runtime.clock.now = deadline
+            status = 503
+            assertEquals(LiveIssue.SERVICE_UNAVAILABLE, liveFailure {
+                runtime.gateway(authorization).finishMembership(pending.reference)
+            })
+            assertEquals(listOf(pending), runtime.gateway(authorization).pendingMembership(runtime.issuer))
+
+            status = 401
+            runtime.clock.now = runtime.clock.now.plusSeconds(5)
+            val failure = runCatching { runtime.gateway(authorization).finishMembership(pending.reference) }.exceptionOrNull()
+            assertEquals(FullIssue.REQUEST_EXPIRED, (failure as FullRefusal).issue)
+            assertEquals(setOf(otherAccount, otherIssuer), journal.entries().toSet())
+            assertTrue(runtime.gateway(authorization).pendingMembership(runtime.issuer).isEmpty())
+            assertEquals("fresh-transaction",
+                runtime.gateway(authorization).startMembership(runtime.issuer, MembershipMode.DEFERRED).reference)
+            assertEquals(2, authorization.authorizations)
+        }
+    }
+
+    @Test
+    fun missingTokenLifetimeAndLegacyRowsUseABoundedDeadlineAcrossRetries() = runBlocking {
+        Services().use { runtime ->
+            val authorization = MembershipAuthorization(runtime.clock)
+            runtime.deferredIssuance()
+            runtime.route("/membership/collect") { Services.respond(it, 401, json(mapOf("error" to "invalid_token"))) }
+
+            val deadline = runtime.clock.now.plusSeconds(900)
+            val pending = runtime.gateway(authorization).startMembership(runtime.issuer, MembershipMode.DEFERRED)
+            val entry = runtime.journal().entries().single()
+            assertEquals(deadline.toEpochMilli(), entry.authorizationExpiresAt)
+            runtime.journal().put(entry.copy(authorizationExpiresAt = null))
+            assertNull(runtime.journal().entries().single().authorizationExpiresAt)
+
+            runtime.clock.now = deadline.minusSeconds(5)
+            assertEquals(LiveIssue.REQUEST_REFUSED, liveFailure {
+                runtime.gateway(authorization).finishMembership(pending.reference)
+            })
+            assertEquals(deadline.toEpochMilli(), runtime.journal().entries().single().authorizationExpiresAt)
+            runtime.clock.now = deadline
+            val failure = runCatching { runtime.gateway(authorization).finishMembership(pending.reference) }.exceptionOrNull()
+            assertEquals(FullIssue.REQUEST_EXPIRED, (failure as FullRefusal).issue)
+            assertTrue(runtime.journal().entries().isEmpty())
         }
     }
 

@@ -14,6 +14,7 @@ import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URI
 import java.time.Clock
+import java.time.Instant
 import java.util.Base64
 import kotlinx.coroutines.sync.withLock
 import javax.net.ssl.HttpsURLConnection
@@ -33,7 +34,14 @@ internal interface LiveMembershipAuthorization {
 }
 
 internal class LiveMembershipHeaders(val accessToken: String, val dpop: String)
-internal class LiveMembershipProofs(val headers: LiveMembershipHeaders, val wia: String, val jwtProofs: List<String>)
+internal class LiveMembershipProofs(
+    val headers: LiveMembershipHeaders,
+    val wia: String,
+    val jwtProofs: List<String>,
+    val tokenReceivedAt: Instant,
+    /** The original token response's expires_in, in seconds. */
+    val tokenExpiresInSeconds: Long? = null,
+)
 
 internal interface LivePresentationAuthorization {
     suspend fun requestReference(): String
@@ -146,8 +154,10 @@ internal class LiveSyntheticHttpGateway(
             val journal = deferredMembership ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
             val binding = account ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
             val interval = body.pollInterval()
+            val lifetime = proofs.tokenExpiresInSeconds?.takeIf { it >= 0 }
+                ?.coerceAtMost(MAX_MEMBERSHIP_TOKEN_SECONDS) ?: MAX_MEMBERSHIP_TOKEN_SECONDS
             val pending = DeferredMembership(body.string("transaction_id").opaqueId(), routes.issuer.toASCIIString(), binding,
-                interval, nextPoll(interval))
+                interval, nextPoll(interval), authorizationExpiresAt = proofs.tokenReceivedAt.plusSeconds(lifetime).toEpochMilli())
             journal.put(pending)
             return pending.progress()
         }
@@ -173,17 +183,27 @@ internal class LiveSyntheticHttpGateway(
                 val destination = membershipRoutes(issuer, policy).deferred
                 val headers = authorizer.deferred(reference, destination)
                 requireRefusal(authorizer.accountBinding() == account)
-                pending = pending.copy(nextPollAt = nextPoll(pending.intervalSeconds))
+                // Older rows were last scheduled after token receipt. Fix the fallback before rescheduling.
+                val authorizationExpiresAt = pending.authorizationExpiresAt
+                    ?: pending.nextPollAt + (MAX_MEMBERSHIP_TOKEN_SECONDS - pending.intervalSeconds) * 1_000
+                pending = pending.copy(nextPollAt = nextPoll(pending.intervalSeconds), authorizationExpiresAt = authorizationExpiresAt)
                 journal.put(pending)
                 val response = exchangeAt(destination, "POST", json(mapOf("transaction_id" to reference)),
-                    headers = headers.wire(destination), expected = setOf(200, 202, HttpURLConnection.HTTP_BAD_REQUEST))
-                val body = responseObject(response.body)
-                if (response.code == HttpURLConnection.HTTP_BAD_REQUEST) {
-                    if (body["error"] != "invalid_transaction_id") throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+                    headers = headers.wire(destination), expected = setOf(
+                        200, 202, HttpURLConnection.HTTP_BAD_REQUEST, HttpURLConnection.HTTP_UNAUTHORIZED,
+                    ))
+                if (response.code >= 400) {
+                    val expired = when (response.code) {
+                        HttpURLConnection.HTTP_BAD_REQUEST -> responseObject(response.body)["error"] == "invalid_transaction_id"
+                        HttpURLConnection.HTTP_UNAUTHORIZED -> clock.millis() >= authorizationExpiresAt
+                        else -> false
+                    }
+                    if (!expired) throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
                     requireRefusal(authorizer.accountBinding() == account)
                     journal.remove(pending)
                     throw FullRefusal(FullIssue.REQUEST_EXPIRED)
                 }
+                val body = responseObject(response.body)
                 if (response.code == 202) {
                     requireRefusal(body.string("transaction_id") == reference)
                     val interval = body.pollInterval()
@@ -367,12 +387,15 @@ internal class LiveSyntheticHttpGateway(
                 if (code !in expected) throw LiveRefusal(
                     if (code in 500..599 || code == 429) LiveIssue.SERVICE_UNAVAILABLE else LiveIssue.REQUEST_REFUSED,
                 )
+                // HttpURLConnection can discard a 401 body when the POST uses fixed-length streaming.
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED) return@withContext WireResponse(code, byteArrayOf())
                 if (type != null && !type.equals(connection.contentType?.substringBefore(';')?.trim(), ignoreCase = true)) {
                     throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
                 }
-                val bodyLimit = if (code == HttpURLConnection.HTTP_BAD_REQUEST) minOf(limit, 4_096) else limit
+                val badRequest = code == HttpURLConnection.HTTP_BAD_REQUEST
+                val bodyLimit = if (badRequest) minOf(limit, 4_096) else limit
                 if (connection.contentLengthLong > bodyLimit) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-                val stream = if (code == HttpURLConnection.HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
+                val stream = if (badRequest) connection.errorStream else connection.inputStream
                 val body = stream?.use { it.boundedBody(bodyLimit) } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
                 WireResponse(code, body)
             } finally {
@@ -511,6 +534,8 @@ internal class LiveSyntheticHttpGateway(
     override suspend fun clearFullSession() { activePresentation = null }
 
     private companion object {
+        // The membership issuer accepts access tokens with a lifetime of at most 15 minutes.
+        const val MAX_MEMBERSHIP_TOKEN_SECONDS = 900L
         const val compactCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_."
     }
 }
