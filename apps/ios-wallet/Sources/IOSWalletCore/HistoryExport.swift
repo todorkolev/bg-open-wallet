@@ -55,7 +55,8 @@ public enum SyntheticHistoryExport {
     }
 
     public static func deriveFixtureKey(passwordUTF8: Data, p2s: Data) throws -> Data {
-        let password = try validatedPassword(passwordUTF8)
+        var password = try validatedPassword(passwordUTF8)
+        defer { password.eraseWalletBytes() }
         return try WalletCrypto.pbkdf2SHA256(
             password: password, salt: pbes2SaltInput(p2s: p2s),
             iterations: iterationCount, bytes: 16

@@ -258,7 +258,7 @@ final class IOSWalletCoreTests: XCTestCase {
         XCTAssertThrowsError(try PhysicalIPAContract.verifyStoredZipShape(twoApps))
     }
 
-    func testAC5RenderableSurfaceAllowlistHasNoTrustMarkCertificationOrLiveLink() throws {
+    func testAC5BilingualShellAndAppHaveNoTrustMarkCertificationOrLiveLink() throws {
         XCTAssertEqual(CertificationAssertion.allCases, expectedCertifications)
         XCTAssertEqual(ShellSurface.allCases, expectedSurfaces)
         for certification in expectedCertifications {
@@ -278,10 +278,14 @@ final class IOSWalletCoreTests: XCTestCase {
         let swiftFiles = try FileManager.default.contentsOfDirectory(at: facade, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }
         let source = try swiftFiles.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
-        XCTAssertEqual(source.components(separatedBy: "Text(").count - 1, 1)
-        for forbidden in ["Link(", "Image(", "ShareLink(", "EU Digital Identity Wallet Trust Mark"] {
-            XCTAssertFalse(source.contains(forbidden), "render facade gained a non-allowlisted surface")
+        for forbidden in ["Link(", "ShareLink(", "openURL", "certification-status", "Trust Mark", "trustMark"] {
+            XCTAssertFalse(source.contains(forbidden), "wallet exposed an external or certification surface: \(forbidden)")
         }
+        let images = source.split(separator: "\n").filter { $0.range(of: #"\bImage\("#, options: .regularExpression) != nil }
+        XCTAssertFalse(images.isEmpty)
+        XCTAssertTrue(images.allSatisfy { $0.contains("Image(systemName:") || $0.contains("Image(uiImage: image)") })
+        let shell = try String(contentsOf: facade.appendingPathComponent("ContentView.swift"), encoding: .utf8)
+        XCTAssertTrue(shell.contains(".safeAreaInset(edge: .top, spacing: 0) { WalletBanner("))
     }
 
     func testAC6ExactDERAuthorityAllowlistAnchorsOnlyHostPolicyAndResultConsumption() throws {
@@ -320,7 +324,7 @@ final class IOSWalletCoreTests: XCTestCase {
         )
         for required in [
             "SecTrustSetAnchorCertificates(trust,", "SecTrustSetAnchorCertificatesOnly(trust, true)",
-            "SecPolicyCreateSSL(true, requestedAuthority", "SecTrustEvaluateWithError(trust,", "SyntheticTransportTrust.admit(plan, evaluationSucceeded: succeeded)",
+            "SecPolicyCreateSSL(true, requestedAuthority", "SecTrustEvaluateWithError(trust,", "SyntheticTransportTrust.admit(plan, evaluationSucceeded:",
         ] {
             XCTAssertEqual(facade.components(separatedBy: required).count - 1, 1)
         }

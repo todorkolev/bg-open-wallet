@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 public enum WalletContractError: Error, Equatable, CustomStringConvertible {
@@ -127,7 +128,7 @@ enum CanonicalJSON {
 
     static func integer(_ object: [String: Any], _ key: String) throws -> Int {
         guard let value = object[key] as? NSNumber,
-              String(cString: value.objCType) != "c"
+              CFGetTypeID(value) != CFBooleanGetTypeID()
         else { throw WalletContractError.rejected("\(key) is not an integer") }
         let integer = value.intValue
         try requireContract(NSNumber(value: integer) == value, "\(key) is not an exact integer")

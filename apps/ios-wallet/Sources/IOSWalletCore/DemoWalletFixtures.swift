@@ -1,0 +1,364 @@
+import Foundation
+
+enum DemoActivation {
+    static func commit(attempt: String, issued: Date, key: String, recovery: String, now: Date) throws -> WalletUnitSummary {
+        let unit = try walletReference()
+        let binding = try WalletEncoding.sha256Hex(Data((attempt + key + recovery).utf8))
+        let formatter = ISO8601DateFormatter()
+        let fields = [
+            "account_handle": try walletReference(), "unit_handle": unit, "activation_request_id": attempt,
+            "activation_binding_digest": binding, "activation_attempt": "1",
+            "challenge_issued_at": formatter.string(from: issued), "challenge_expires_at": formatter.string(from: issued.addingTimeInterval(120)),
+            "webauthn_credential_id": recovery, "webauthn_rp_id": "selfcare.bg-open-wallet.test",
+            "webauthn_origin": "https://selfcare.bg-open-wallet.test", "webauthn_user_verification": "VERIFIED",
+            "webauthn_confirmation_digest": try WalletEncoding.sha256Hex(Data(recovery.utf8)),
+            "independent_recovery_enrollment": "CONFIRMED",
+            "recovery_enrollment_receipt_digest": try WalletEncoding.sha256Hex(Data(("recovery:" + recovery).utf8)),
+            "keystore_key_digest": key, "selected_keystore_evidence_digest": binding, "selected_keystore_result": "PASS",
+            "user_control_challenge": try demoChallenge(), "user_control_proof_digest": binding, "user_control_result": "PASS",
+            "future_attestation_capability": "AUTHORIZED", "idempotency_disposition": "FIRST_COMMIT",
+            "project_activation_phase": "COMMITTED", "arf_resulting_state": "OPERATIONAL",
+            "activation_receipt_digest": try WalletEncoding.sha256Hex(Data((unit + binding).utf8)),
+            "credential_flow_wia_count": "0", "credential_flow_ka_count": "0", "cancelled": "false", "abandoned": "false",
+        ]
+        _ = try WalletUnitActivationClient().activate(ActivationWireRequest(fields: fields),
+                                                       trustedNowEpochSecond: Int64(now.timeIntervalSince1970))
+        return WalletUnitSummary(id: unit, keyDigest: key)
+    }
+}
+
+func demoChallenge() throws -> String {
+    var random = OSRandomOctets()
+    return WalletEncoding.base64URL(try random.next(count: 32))
+}
+
+final class DemoPIDTransaction {
+    let client: PIDIssuanceClient
+    private let transaction: PIDAuthorizationTokenTransaction
+    private let targets: [String]
+    private let issuer: WalletECDSAKey
+    private var formats: [String: Data] = [:]
+    private var exchanges: [PIDCredentialExchange] = []
+    private var simulateNonce: Bool
+
+    init(now: Date, simulateNonce: Bool) throws {
+        let time = Int64(now.timeIntervalSince1970)
+        transaction = try PIDAuthorizationTokenTransaction(
+            authorizationRequestID: walletReference(), issuanceTransactionID: walletReference(), runID: walletReference(),
+            authorizationBindingDigest: WalletEncoding.sha256Hex(Data(walletReference().utf8)),
+            wiaDigest: WalletEncoding.sha256Hex(Data(walletReference().utf8)),
+            accessTokenDigest: WalletEncoding.sha256Hex(Data(walletReference().utf8)),
+            ordinaryDPoPJKT: demoChallenge(), proofOfAgeFamilyDPoPJKT: demoChallenge(),
+            parCount: 1, tokenCount: 1, issuedAt: time, expiresAt: time + 120
+        )
+        targets = try [demoChallenge(), demoChallenge()]
+        issuer = try WalletECDSA.generate()
+        client = try PIDIssuanceClient(transaction: transaction)
+        self.simulateNonce = simulateNonce
+    }
+
+    func advance(now: Date) throws -> (document: WalletDocument, formats: [String: Data])? {
+        let time = Int64(now.timeIntervalSince1970)
+        guard time < transaction.expiresAt else { throw WalletIssue.expiredAttestation }
+        if client.state == .pairPending {
+            let first = exchanges[0]
+            let second = exchanges[1]
+            let binding = try WalletEncoding.sha256Hex(Data((first.credentialDigest + second.credentialDigest).utf8))
+            let receipt = try client.activate(receipt: .init(issuanceTransactionID: transaction.issuanceTransactionID,
+                runID: transaction.runID, mdocCredentialDigest: first.credentialDigest, sdJWTCredentialDigest: second.credentialDigest,
+                mdocTargetKeyJKT: first.targetKeyJKT, sdJWTTargetKeyJKT: second.targetKeyJKT,
+                pairBindingDigest: binding, receiptDigest: WalletEncoding.sha256Hex(Data(("pid:" + binding).utf8)),
+                activatedAt: time, expiresAt: time + 86_400, gateLiftCount: 1), trustedNow: time)
+            return (WalletDocument(id: transaction.issuanceTransactionID, kind: .pid, issuer: "pid.bg-open-wallet.test",
+                                   issuedAt: now, expires: Date(timeIntervalSince1970: Double(receipt.expiresAt)),
+                                   formats: ["mDoc", "SD-JWT VC"], receipt: receipt.receiptDigest, count: 2), formats)
+        }
+        let ordinal = exchanges.count
+        guard ordinal < 2 else { throw WalletIssue.invalidTransition }
+        let format = PIDContract.exactFormatOrder[ordinal]
+        let target = targets[ordinal]
+        let nonce = try demoChallenge()
+        let offer = try credential(format: format, expiry: time + 86_400, target: target)
+        let configuration = PIDContract.configurationByFormat[format] ?? ""
+        let exchange = try PIDCredentialExchange(
+            format: format, formatOrdinal: ordinal, configurationID: configuration,
+            credentialEndpoint: "https://pid.bg-open-wallet.test/openid4vci/\(transaction.runID)/credential",
+            targetKeyJKT: target, cNonce: nonce, kaNonce: nonce, kaTargetKeyJKT: target,
+            proofNonce: nonce, proofJWKJKT: target, proofCount: 1, wiaDigest: transaction.wiaDigest,
+            accessTokenDigest: transaction.accessTokenDigest, credentialDPoPJKT: transaction.ordinaryDPoPJKT,
+            credentialDigest: WalletEncoding.sha256Hex(offer), credentialCount: 1, usableBeforePairActivation: false, observedAt: time
+        )
+        if simulateNonce {
+            simulateNonce = false
+            try client.submit(exchange, outcome: .authenticatedInvalidNonceNoSideEffects)
+            throw WalletIssue.invalidNonce
+        }
+        try client.submit(exchange, outcome: .success)
+        exchanges.append(exchange)
+        formats[configuration] = offer
+        return nil
+    }
+
+    private func credential(format: PIDFormat, expiry: Int64, target: String) throws -> Data {
+        if format == .mdoc {
+            let claims = CborEncoding.map([
+                (CborEncoding.text("docType"), CborEncoding.text("eu.europa.ec.eudi.pid.1")),
+                (CborEncoding.text("given_name"), CborEncoding.text("Elena")),
+                (CborEncoding.text("family_name"), CborEncoding.text("Ivanova")),
+                (CborEncoding.text("holder"), CborEncoding.text(target)),
+            ])
+            return try CborEncoding.array(CborEncoding.bytes(claims), CoseSign1.signDetached(claims, key: issuer))
+        }
+        let disclosures = try [("family_name", "Ivanova"), ("given_name", "Elena")].map { name, value in
+            WalletEncoding.base64URL(try CanonicalJSON.encode([demoChallenge(), name, value]))
+        }
+        let digests = try disclosures.map { WalletEncoding.base64URL(try WalletCrypto.sha256(Data($0.utf8))) }
+        var credential = try WalletFixtureJWS.sign(type: "dc+sd-jwt", claims: [
+            "iss": "https://pid.bg-open-wallet.test", "vct": "urn:eudi:pid:1", "exp": expiry,
+            "_sd": digests, "_sd_alg": "sha-256", "cnf": ["jkt": target],
+        ], key: issuer)
+        credential.append(contentsOf: ("~" + disclosures.joined(separator: "~") + "~").utf8)
+        return credential
+    }
+}
+
+enum DemoPresentation {
+    static func consume(_ consent: WalletConsent, selected: Set<String>) throws {
+        let key = try WalletECDSA.generate()
+        var random = OSRandomOctets()
+        let values = selected.sorted().compactMap { name -> [String: Any]? in
+            switch consent.claims[name] {
+            case let .text(value): [name: value]
+            case let .boolean(value): [name: value]
+            case nil: nil
+            }
+        }
+        var response = try WalletFixtureJWS.sign(type: "synthetic-disclosure+jwt", claims: [
+            "aud": consent.relyingParty, "jti": consent.id, "claims": values,
+        ], key: key)
+        defer { response.eraseWalletBytes() }
+        let recipient = try WalletECDSA.generate().publicKey
+        let request = try ValidatedOpenID4VPRequest(
+            issuedAt: Int64(consent.expires.timeIntervalSince1970) - 120, expiresAt: Int64(consent.expires.timeIntervalSince1970),
+            clientID: consent.relyingParty, nonce: demoChallenge(), state: consent.id,
+            responseURI: "https://" + consent.relyingParty + "/oid4vp/response/" + consent.id,
+            responseKeyID: recipient.rfc7638Thumbprint, responsePublicKey: recipient, requestedClaims: selected
+        )
+        var wire = try OpenID4VPResponseEncryptor.encrypt(request: request,
+            pidPresentation: String(decoding: response, as: UTF8.self), random: &random)
+        wire.eraseWalletBytes()
+    }
+}
+
+enum DemoSigning {
+    static func pdf() -> Data {
+        let text = "BT /F1 24 Tf 68 710 Td (SYNTHETIC TEST) Tj 0 -40 Td /F1 15 Tf (BG Open Wallet - Civic Services Demo) Tj 0 -28 Td (Generated signing sample. No legal effect.) Tj ET"
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Length \(text.utf8.count) >>\nstream\n\(text)\nendstream",
+        ]
+        var file = "%PDF-1.7\n"
+        var offsets: [Int] = []
+        for (index, object) in objects.enumerated() {
+            offsets.append(file.utf8.count)
+            file += "\(index + 1) 0 obj\n\(object)\nendobj\n"
+        }
+        let xref = file.utf8.count
+        file += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+        for offset in offsets { file += String(format: "%010d 00000 n \n", offset) }
+        file += "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
+        return Data(file.utf8)
+    }
+
+    static func sign(_ pdf: Data, now: Date) throws -> WalletSigningResult {
+        let adapter = try SyntheticOpaqueKeyAdapter(profile: .synthetic)
+        let client = try SyntheticDeviceSigningClient(
+            manifest: .init(signatureVerified: true, selectedLanes: [.syntheticOpaque], profile: .synthetic),
+            synthetic: adapter, physical: nil, now: { now }
+        )
+        let epoch = Int64(now.timeIntervalSince1970)
+        let id = try walletReference()
+        let staged = try client.stage(keyID: id, csrDER: DerEncoding.sequence(DerEncoding.utf8(id)), requestID: id,
+                                      runID: walletReference(), challenge: .init(value: demoChallenge(),
+                                                                                 issuedAt: epoch, expiresAt: epoch + 300), trustedNow: epoch)
+        defer { try? adapter.destroy(staged.handle) }
+        let publicKey = try WalletECDSA.publicKey(fromSPKI: client.publicKeySPKI())
+        let chain = try X509SyntheticIssuer.issue(publicKey: publicKey, options: .init(purpose: .documentSigning), now: now)
+        try client.acceptCertificate(chain)
+        let policy = try adapter.freshAuthorization(for: staged.handle, operation: "SIGN", sequence: 2)
+        var signed = try client.signPDF(handle: staged.handle, freshAuthorization: policy, pdfBytes: pdf)
+        defer { signed.eraseWalletBytes() }
+        let receipt = try client.finalize(.valid)
+        return WalletSigningResult(digest: receipt.signedDocumentDigest, validation: receipt.validation, assurance: .none)
+    }
+}
+
+struct DemoMembershipIssuer: MigrationTrustView {
+    static let origin = "https://membership.issuer.bg-open-wallet.test"
+    static let type = "SyntheticMembershipCredential"
+    static let credentialType = "urn:bg-open-wallet:synthetic:demo-membership:1"
+    let key: WalletECDSAKey
+    let keyID: String
+
+    init() throws {
+        key = try WalletECDSA.demoMembershipKey()
+        keyID = "membership-credential-signer." + WalletEncoding.base64URL(try WalletCrypto.sha256(key.publicKey.spkiDER))
+    }
+
+    func info(for issuer: FullIssuer) -> MigrationCredentialInfo {
+        MigrationCredentialInfo(credentialIdentifier: Self.type, format: "jwt_vc_json",
+                                issuerIdentifier: [.init(type: "synthetic", identifier: issuer.rawValue)],
+                                issuerType: "NonQEAAProvider",
+                                issuerName: issuer == .membershipA ? "Synthetic BG Membership Issuer A" : "Synthetic BG Membership Issuer B",
+                                supplyPointURL: url(for: issuer))
+    }
+
+    func issue(issuer: FullIssuer, expires: Date) throws -> Data {
+        try WalletFixtureJWS.sign(type: "JWT", claims: [
+            "iss": url(for: issuer), "jti": walletReference(), "exp": Int(expires.timeIntervalSince1970),
+            "vc": ["type": ["VerifiableCredential", Self.type], "credentialSubject": ["member": true]],
+        ], key: key, kid: keyID)
+    }
+
+    func issuer(for url: String) -> FullIssuer? {
+        FullIssuer.allCases.first { $0.country == "BG" && self.url(for: $0) == url }
+    }
+
+    private func url(for issuer: FullIssuer) -> String { "https://" + issuer.authority + "/" + issuer.rawValue }
+
+    func issuer(_ issuer: String, keyID: String) -> MigrationIssuerTrust {
+        guard let provider = self.issuer(for: issuer), keyID == self.keyID else { return .unauthorized }
+        return .authorized(key.publicKey, info(for: provider))
+    }
+
+    func status(issuer: String, credentialID: String, now: Date) -> MigrationCredentialStatus { .valid }
+}
+
+enum DemoCatalogue {
+    static func input(releaseKey: WalletECDSAKey, membershipKeyID: String, version: Int = 1,
+                      previous: String = "NONE_INITIAL", expiresAt: String = "2100-01-01T00:00:00Z",
+                      state: String = "APPROVED", runID: String = "ios-wallet-demo") throws -> CatalogueSnapshotInput {
+        let from = "2020-01-01T00:00:00Z"
+        let overlay = ["profile_id": "synthetic-full-v1", "execution_overlay": syntheticFullProfile]
+        let definition = try CanonicalJSON.encode([
+            "membership": ["issuer": DemoMembershipIssuer.origin, "issuer_key_id": membershipKeyID,
+                           "profile_id": "synthetic-generic-attestation-v1", "vct": DemoMembershipIssuer.credentialType,
+                           "rulebook": "synthetic-membership-v1", "schema": DemoMembershipIssuer.credentialType,
+                           "standard_pin": WalletEncoding.sha256Hex(Data("synthetic-membership-v1".utf8)),
+                           "disclosure_claims": ["member"], "modes": MembershipMode.allCases.map(\.rawValue)],
+            "provider_roles": ["DEMO_MEMBERSHIP"], "source_profiles": ["DEMO_MEMBERSHIP", "MATCHING_SOURCE"],
+        ])
+        let binding = try WalletEncoding.sha256Hex(definition)
+        var documents = try [
+            "definition": definition,
+            "state": CanonicalJSON.encode(["definition_sha256": binding, "state": state,
+                                           "effective_from": from, "effective_until": expiresAt]),
+            "deployment": CanonicalJSON.encode(overlay.merging(["definition_sha256": binding]) { base, _ in base }),
+        ]
+        func proof(_ kind: String, fields: [String: Any]) throws -> Data {
+            try CanonicalJSON.encode(fields.merging([
+                "kind": kind, "profile_id": AgePredicateRequest.profile, "version": 1,
+            ]) { base, _ in base })
+        }
+        let proofDefinition = try proof("ProfileDefinition", fields: ["cryptography": [
+            "circuit_sha256": WalletEncoding.sha256Hex(Data(DemoAgeProof.circuit.utf8)),
+            "proof_system_version": DemoAgeProof.proofSystem, "parameter_set": "p256",
+        ]])
+        let proofBinding = try WalletEncoding.sha256Hex(proofDefinition)
+        let proofState = try proof("ProfileState", fields: ["definition_sha256": proofBinding, "lifecycle": "EXPERIMENTAL",
+                                                           "effective_from": from, "effective_until": expiresAt])
+        let proofDeployment = try proof("ProfileDeploymentPolicy", fields: [
+            "definition_sha256": proofBinding, "state_sha256": WalletEncoding.sha256Hex(proofState),
+            "mode": "ZKP_REQUIRED", "execution_overlay": syntheticFullProfile, "limits": ["max_proof_bytes": 1_024],
+            "allowed_builds": [["platform": "IOS", "build_sha256": WalletEncoding.sha256Hex(Data(DemoAgeProof.build.utf8)),
+                                "sdk": 17, "abi": "portable-fixture"]],
+        ])
+        var fields: [String: Any] = try Dictionary(uniqueKeysWithValues: documents.map {
+            ("\($0.key)_sha256", try WalletEncoding.sha256Hex($0.value))
+        })
+        let proofDocuments = ["definition": proofDefinition, "state": proofState, "deployment": proofDeployment]
+        fields["proof_profile"] = try Dictionary(uniqueKeysWithValues: proofDocuments.map {
+            ("\($0.key)_sha256", try WalletEncoding.sha256Hex($0.value))
+        })
+        for (name, data) in proofDocuments { documents["proof_\(name)"] = data }
+        fields["namespace"] = "urn:bg-open-wallet:synthetic:catalogue:1"
+        fields["snapshot_version"] = version
+        fields["previous_snapshot_reference"] = previous
+        fields["migration_profile"] = ["profile_id": TS10Migration.profileID, "schema_sha256": try TS10Migration.schemaDigest]
+        let index = try CanonicalJSON.encode(fields)
+        let release = try overlay.merging(["run_id": runID, "issued_at": from, "expires_at": expiresAt,
+                                          "active_local_profile_manifest_digest": WalletEncoding.sha256Hex(index)]) { base, _ in base }
+        let kid = "release-manifest-signer." + WalletEncoding.base64URL(try WalletCrypto.sha256(releaseKey.publicKey.spkiDER))
+        let signed = try WalletFixtureJWS.sign(type: "application/vnd.bg-open-wallet.release-manifest.v1+jws",
+                                              claims: release, key: releaseKey, kid: kid)
+        return CatalogueSnapshotInput(releaseManifest: String(decoding: signed, as: UTF8.self),
+                                      profileIndex: index, documents: documents)
+    }
+}
+
+enum DemoAgeProof {
+    static let proofSystem = "synthetic-possession-v1"
+    static let build = "ios-wallet-demo"
+    static let circuit = "local-age-possession-fixture-v1"
+
+    struct Entry: Codable {
+        var key: Data
+        let attestation: Data
+    }
+
+    static func issue(for document: WalletDocument, issuer: WalletECDSAKey) throws -> [Entry] {
+        try (0..<document.count).map { ordinal in
+            let holder = try WalletECDSA.generate()
+            let attested = try WalletFixtureJWS.sign(type: "synthetic-age-pool+jwt", claims: [
+                "profile": AgePredicateRequest.profile, "predicate": AgePredicateRequest.name,
+                "credential": document.id, "ordinal": ordinal, "exp": Int(document.expires.timeIntervalSince1970),
+                "holder": holder.publicKey.rfc7638Thumbprint,
+            ], key: issuer)
+            return try Entry(key: WalletECDSA.fixturePrivateEncoding(holder), attestation: attested)
+        }
+    }
+
+    static func prove(request: AgePredicateRequest, document: WalletDocument, ordinal: Int, key: Data,
+                      attestation: Data, issuer: WalletECPublicKey) throws {
+        let holder = try WalletECDSA.fixtureKey(from: key)
+        let claims = try WalletFixtureJWS.verify(attestation, type: "synthetic-age-pool+jwt", key: issuer)
+        guard Set(claims.keys) == ["profile", "predicate", "credential", "ordinal", "exp", "holder"],
+              claims["profile"] as? String == AgePredicateRequest.profile,
+              claims["predicate"] as? String == AgePredicateRequest.name, claims["credential"] as? String == document.id,
+              try CanonicalJSON.integer(claims, "ordinal") == ordinal,
+              try CanonicalJSON.integer(claims, "exp") == Int(document.expires.timeIntervalSince1970),
+              try claims["holder"] as? String == holder.publicKey.rfc7638Thumbprint
+        else { throw WalletIssue.ageRequired }
+        var payload = try CanonicalJSON.encode([
+            syntheticFullProfile, AgePredicateRequest.profile, AgePredicateRequest.name,
+            request.id, Int(request.expires.timeIntervalSince1970),
+        ])
+        defer { payload.eraseWalletBytes() }
+        var signature = try WalletECDSA.signRaw(payload, with: holder)
+        defer { signature.eraseWalletBytes() }
+        guard WalletECDSA.verifyRaw(signature, data: payload, publicKey: holder.publicKey) else { throw WalletIssue.ageRequired }
+    }
+
+    static func requireAdmitted(_ snapshot: AdmittedCatalogueSnapshot, now: Date) throws {
+        let definition = try CanonicalJSON.parseObject(snapshot.document("proof_definition"), field: "definition")
+        let state = try CanonicalJSON.parseObject(snapshot.document("proof_state"), field: "state")
+        let deployment = try CanonicalJSON.parseObject(snapshot.document("proof_deployment"), field: "deployment")
+        let formatter = ISO8601DateFormatter()
+        guard let from = formatter.date(from: try CanonicalJSON.string(state, "effective_from")),
+              let until = formatter.date(from: try CanonicalJSON.string(state, "effective_until")),
+              now >= from, now < until, state["lifecycle"] as? String == "EXPERIMENTAL",
+              deployment["mode"] as? String == "ZKP_REQUIRED",
+              let crypto = definition["cryptography"] as? [String: String],
+              try crypto["circuit_sha256"] == WalletEncoding.sha256Hex(Data(circuit.utf8)),
+              crypto["proof_system_version"] == proofSystem, crypto["parameter_set"] == "p256",
+              let builds = deployment["allowed_builds"] as? [[String: Any]]
+        else { throw CatalogueAdmissionError.proofBlocked }
+        let buildDigest = try WalletEncoding.sha256Hex(Data(build.utf8))
+        guard builds.contains(where: { $0["platform"] as? String == "IOS" &&
+            $0["build_sha256"] as? String == buildDigest && $0["abi"] as? String == "portable-fixture" })
+        else { throw CatalogueAdmissionError.proofBlocked }
+    }
+}

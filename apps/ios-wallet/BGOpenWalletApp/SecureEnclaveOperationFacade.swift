@@ -1,53 +1,64 @@
 #if canImport(LocalAuthentication) && canImport(Security)
 import Foundation
+import IOSWalletCore
 import LocalAuthentication
 import Security
 
-/// Physical facade only. BGOW-001.49 must execute this on iOS 17+ and bind its
-/// evidence to a real Secure Enclave key and a fresh authorization per use.
+@MainActor
 enum SecureEnclaveOperationFacade {
-    static func createP256SigningKey(tag: Data) throws -> SecKey {
-        var accessError: Unmanaged<CFError>?
-        guard let access = SecAccessControlCreateWithFlags(
-            nil,
-            kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-            [.privateKeyUsage, .userPresence],
-            &accessError
-        ) else { throw accessError!.takeRetainedValue() }
-        let attributes: [CFString: Any] = [
-            kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrKeySizeInBits: 256,
-            kSecAttrTokenID: kSecAttrTokenIDSecureEnclave,
-            kSecPrivateKeyAttrs: [
-                kSecAttrIsPermanent: true,
-                kSecAttrApplicationTag: tag,
-                kSecAttrAccessControl: access,
-            ],
-        ]
-        var keyError: Unmanaged<CFError>?
-        guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &keyError) else {
-            throw keyError!.takeRetainedValue()
-        }
-        return key
-    }
-
-    static func freshAuthorization(reason: String) async throws -> LAContext {
+    static func authorize(challenge: String, reason: String, enroll: Bool = false) async throws -> WalletDeviceEvidence {
+        #if targetEnvironment(simulator)
+        return try WalletDeviceEvidence.synthetic(challenge: challenge)
+        #else
+        let tag = Data(("bg.openwallet.signing." + UUID().uuidString).utf8)
         let context = LAContext()
         context.localizedReason = reason
-        guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) else {
-            throw LAError(.authenticationFailed)
-        }
-        return context
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        defer { context.invalidate() }
+        guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        else { throw LAError(.authenticationFailed) }
+
+        var keyError: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(
+            nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence], &keyError
+        ) else { throw failure(keyError) }
+        let identity: [CFString: Any] = [
+            kSecClass: kSecClassKey, kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrApplicationTag: tag,
+        ]
+        let attributes: [CFString: Any] = [
+            kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256,
+            kSecAttrTokenID: kSecAttrTokenIDSecureEnclave,
+            kSecPrivateKeyAttrs: [
+                kSecAttrIsPermanent: true, kSecAttrApplicationTag: tag, kSecAttrAccessControl: access,
+            ],
+        ]
+        guard SecKeyCreateRandomKey(attributes as CFDictionary, &keyError) != nil else { throw failure(keyError) }
+        var committed = false
+        defer { if !committed { SecItemDelete(identity as CFDictionary) } }
+        var query = identity
+        query[kSecReturnRef] = true
+        query[kSecUseAuthenticationContext] = context
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let item, CFGetTypeID(item) == SecKeyGetTypeID()
+        else { throw WalletIssue.reauthentication }
+        let key = item as! SecKey
+        guard let publicKey = SecKeyCopyPublicKey(key),
+              let point = SecKeyCopyExternalRepresentation(publicKey, &keyError) as Data?,
+              point.count == 65, point.first == 4 else { throw failure(keyError) }
+        let publicValue = try WalletECDSA.publicKey(x: Data(point[1..<33]), y: Data(point[33..<65]))
+        guard let signature = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256,
+                                                   Data(challenge.utf8) as CFData, &keyError) as Data?
+        else { throw failure(keyError) }
+        committed = enroll
+        return WalletDeviceEvidence(publicKey: publicValue, signature: signature)
+        #endif
     }
 
-    static func sign(_ payload: Data, key: SecKey, authorizedContext: LAContext) throws -> Data {
-        let attributes: [CFString: Any] = [kSecUseAuthenticationContext: authorizedContext]
-        _ = attributes // query binding is exercised and evidenced by BGOW-001.49.
-        var error: Unmanaged<CFError>?
-        guard let signature = SecKeyCreateSignature(
-            key, .ecdsaSignatureMessageX962SHA256, payload as CFData, &error
-        ) as Data? else { throw error!.takeRetainedValue() }
-        return signature
+    private static func failure(_ error: Unmanaged<CFError>?) -> any Error {
+        if let error { return error.takeRetainedValue() }
+        return WalletIssue.reauthentication
     }
 }
 #endif

@@ -11,6 +11,10 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
     <key>CFBundleVersion</key><string>1</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Verify wallet operations with Face ID.</string>
+    <key>BGOWLiveReleaseKeySPKI</key><string>$(BGOW_LIVE_RELEASE_KEY_SPKI)</string>
+    <key>BGOWLiveRunID</key><string>$(BGOW_LIVE_RUN_ID)</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
     <key>UILaunchScreen</key><dict/>

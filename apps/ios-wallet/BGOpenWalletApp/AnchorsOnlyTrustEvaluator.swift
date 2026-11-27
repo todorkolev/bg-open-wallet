@@ -5,24 +5,56 @@ import IOSWalletCore
 
 enum AnchorsOnlyTrustEvaluator {
     static func evaluate(_ trust: SecTrust, requestedAuthority: String) throws {
-        let plan = try SyntheticTransportTrust.plan(for: requestedAuthority)
+        let plan = try SyntheticTransportTrust.plan(for: requestedAuthority, fullProfile: true)
         let certificates = try plan.anchorDERs.map { der -> SecCertificate in
             guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else {
-                throw WalletContractError.rejected("bundled transport root is not DER X.509")
+                throw LiveWalletError.trustRequired
             }
             return certificate
         }
         let policy = SecPolicyCreateSSL(true, requestedAuthority as CFString)
-        SecTrustSetPolicies(trust, policy)
-        guard SecTrustSetAnchorCertificates(trust, certificates as CFArray) == errSecSuccess else {
-            throw WalletContractError.rejected("SecTrustSetAnchorCertificates failed")
+        guard SecTrustSetPolicies(trust, policy) == errSecSuccess,
+              SecTrustSetAnchorCertificates(trust, certificates as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess else { throw LiveWalletError.trustRequired }
+        try SyntheticTransportTrust.admit(plan, evaluationSucceeded: SecTrustEvaluateWithError(trust, nil), fullProfile: true)
+    }
+}
+
+final class PinnedWalletTransport: NSObject, URLSessionTaskDelegate, WalletHTTPTransport, Sendable {
+    func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.urlCache = nil
+        settings.httpCookieStorage = nil
+        settings.httpShouldSetCookies = false
+        settings.urlCredentialStorage = nil
+        let session = URLSession(configuration: settings, delegate: self, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, http.expectedContentLength <= limit,
+              http.url?.host == request.url?.host else { throw LiveWalletError.unexpectedResponse }
+        var body = Data()
+        for try await byte in bytes {
+            guard body.count < limit else { throw LiveWalletError.unexpectedResponse }
+            body.append(byte)
         }
-        guard SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess else {
-            throw WalletContractError.rejected("SecTrustSetAnchorCertificatesOnly failed")
+        return WalletHTTPResponse(status: http.statusCode, contentType: http.value(forHTTPHeaderField: "Content-Type"), body: body)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
+              (try? AnchorsOnlyTrustEvaluator.evaluate(trust, requestedAuthority: space.host)) != nil else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
         }
-        var error: CFError?
-        let succeeded = SecTrustEvaluateWithError(trust, &error)
-        try SyntheticTransportTrust.admit(plan, evaluationSucceeded: succeeded)
+        completionHandler(.useCredential, URLCredential(trust: trust))
     }
 }
 #endif

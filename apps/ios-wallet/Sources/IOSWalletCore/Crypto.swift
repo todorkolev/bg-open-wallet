@@ -1,5 +1,7 @@
 import Foundation
 
+#if os(Linux)
+
 @_silgen_name("EVP_sha256")
 private func EVP_sha256() -> OpaquePointer?
 @_silgen_name("EVP_Digest")
@@ -257,3 +259,52 @@ enum WalletCrypto {
         return Data(output)
     }
 }
+
+#else
+import CommonCrypto
+import CryptoKit
+
+enum WalletCrypto {
+    static func sha256(_ data: Data) throws -> Data { Data(SHA256.hash(data: data)) }
+
+    static func hmacSHA256(key: Data, data: Data) throws -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: data, using: SymmetricKey(data: key)))
+    }
+
+    static func pbkdf2SHA256(password: Data, salt: Data, iterations: Int, bytes: Int) throws -> Data {
+        var output = Data(count: bytes)
+        let status = output.withUnsafeMutableBytes { result in
+            password.withUnsafeBytes { pass in
+                salt.withUnsafeBytes { seed in
+                    CCKeyDerivationPBKDF(
+                        CCPBKDFAlgorithm(kCCPBKDF2), pass.bindMemory(to: CChar.self).baseAddress, password.count,
+                        seed.bindMemory(to: UInt8.self).baseAddress, salt.count,
+                        CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(iterations),
+                        result.bindMemory(to: UInt8.self).baseAddress, bytes
+                    )
+                }
+            }
+        }
+        try requireContract(status == kCCSuccess, "PBKDF2 failed")
+        return output
+    }
+
+    static func aesWrap(key: Data, plaintextKey: Data) throws -> Data {
+        try AES.KeyWrap.wrap(SymmetricKey(data: plaintextKey), using: SymmetricKey(data: key))
+    }
+
+    static func aesUnwrap(key: Data, wrappedKey: Data) throws -> Data {
+        try AES.KeyWrap.unwrap(wrappedKey, using: SymmetricKey(data: key)).withUnsafeBytes { Data($0) }
+    }
+
+    static func aesGCMEncrypt(key: Data, iv: Data, aad: Data, plaintext: Data) throws -> (Data, Data) {
+        let box = try AES.GCM.seal(plaintext, using: SymmetricKey(data: key), nonce: AES.GCM.Nonce(data: iv), authenticating: aad)
+        return (box.ciphertext, box.tag)
+    }
+
+    static func aesGCMDecrypt(key: Data, iv: Data, aad: Data, ciphertext: Data, tag: Data) throws -> Data {
+        let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: ciphertext, tag: tag)
+        return try AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: aad)
+    }
+}
+#endif

@@ -64,16 +64,20 @@ public enum SyntheticTransportTrust {
         return decoded
     }
 
-    public static func plan(for authority: String) throws -> TrustEvaluationPlan {
-        try requireContract(authorities.contains(authority), "authority is outside the exact trust allowlist")
+    public static let fullAuthorities = authorities + [
+        "catalogue.bg-open-wallet.test", "membership.issuer.bg-open-wallet.test",
+    ]
+
+    public static func plan(for authority: String, fullProfile: Bool = false) throws -> TrustEvaluationPlan {
+        try requireContract((fullProfile ? fullAuthorities : authorities).contains(authority), "authority is outside the exact trust allowlist")
         return TrustEvaluationPlan(
             authority: authority, anchorDERs: [try bundledRootDER()], anchorsOnly: true,
             sslPolicyHost: authority, evaluationResultConsumed: true, usedSystemAnchor: false
         )
     }
 
-    public static func admit(_ plan: TrustEvaluationPlan, evaluationSucceeded: Bool) throws {
-        try requireContract(authorities.contains(plan.authority), "authority is outside the exact trust allowlist")
+    public static func admit(_ plan: TrustEvaluationPlan, evaluationSucceeded: Bool, fullProfile: Bool = false) throws {
+        try requireContract((fullProfile ? fullAuthorities : authorities).contains(plan.authority), "authority is outside the exact trust allowlist")
         let root = try bundledRootDER()
         try requireContract(plan.anchorDERs.count == 1 && plan.anchorDERs[0] == root, "extra or wrong trust anchor")
         try requireContract(plan.anchorsOnly, "SecTrust anchors-only must be true")

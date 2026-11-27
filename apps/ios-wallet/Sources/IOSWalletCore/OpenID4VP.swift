@@ -1,5 +1,11 @@
 import Foundation
 
+#if canImport(Security) && !os(Linux)
+import Security
+#endif
+
+#if os(Linux)
+
 @_silgen_name("d2i_X509") private func oid4vpD2IX509(
   _ certificate: UnsafeMutablePointer<OpaquePointer?>?,
   _ input: UnsafeMutablePointer<UnsafePointer<UInt8>?>?, _ count: Int
@@ -69,6 +75,8 @@ import Foundation
 @_silgen_name("X509_VERIFY_PARAM_set_flags") private func oid4vpVerificationParametersSetFlags(
   _ parameters: OpaquePointer?, _ flags: UInt64
 ) -> Int32
+
+#endif
 
 public enum OpenID4VPRejection: String, CaseIterable, Sendable {
   case jarAbsent = "JAR_ABSENT"
@@ -429,6 +437,7 @@ public enum OpenID4VPRequestValidator {
   }
 }
 
+#if os(Linux)
 private enum OpenID4VPX509 {
   private static let policyCheckAndAnchorSignatureFlags: UInt64 = 0x80 | 0x4000
 
@@ -560,6 +569,91 @@ private enum OpenID4VPX509 {
     return Data(output)
   }
 }
+
+#else
+private enum OpenID4VPX509 {
+    static func validate(
+        chainWithoutRoot: [Data], acceptedRootDER: Data, intervalStart: Int64, intervalEnd: Int64
+    ) throws -> Data {
+        let refusal = OpenID4VPRefusal(reason: .x5cChainInvalid)
+        do {
+            let all = chainWithoutRoot + [acceptedRootDER]
+            guard all.count >= 2, Set(all).count == all.count else { throw refusal }
+            let certificates = try all.map { der in
+                guard let cert = SecCertificateCreateWithData(nil, der as CFData) else { throw refusal }
+                return cert
+            }
+            let extensions = try all.map(certificateExtensions)
+            let keyUsage = DerEncoding.oid("2.5.29.15")
+            let constraints = DerEncoding.oid("2.5.29.19")
+            let eku = DerEncoding.oid("2.5.29.37")
+            let leaf = extensions[0]
+            guard leaf[keyUsage] == DerEncoding.value(tag: 0x03, Data([7, 0x80])),
+                  leaf[eku] == DerEncoding.sequence(DerEncoding.oid(X509SyntheticIssuer.readerAuthEKUOID))
+            else { throw refusal }
+            if let basic = leaf[constraints] {
+                var reader = DERReader(basic)
+                var values = DERReader(try reader.read(tag: 0x30))
+                if !values.isAtEnd {
+                    guard try values.read(tag: 0x01) == Data([0]) else { throw refusal }
+                }
+                guard reader.isAtEnd, values.isAtEnd else { throw refusal }
+            }
+            for issuer in extensions.dropFirst() {
+                guard let usage = issuer[keyUsage], let basic = issuer[constraints] else { throw refusal }
+                var usageReader = DERReader(usage)
+                let bits = try usageReader.read(tag: 0x03)
+                var basicReader = DERReader(basic)
+                var values = DERReader(try basicReader.read(tag: 0x30))
+                guard usageReader.isAtEnd, bits.count >= 2, bits[1] & 0x04 != 0,
+                      try values.read(tag: 0x01) == Data([0xff]) else { throw refusal }
+            }
+            guard let root = certificates.last else { throw refusal }
+            for time in [intervalStart, intervalEnd] {
+                var trust: SecTrust?
+                guard SecTrustCreateWithCertificates(certificates as CFArray, SecPolicyCreateBasicX509(), &trust) == errSecSuccess,
+                      let trust,
+                      SecTrustSetAnchorCertificates(trust, [root] as CFArray) == errSecSuccess,
+                      SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+                      SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
+                      SecTrustSetVerifyDate(trust, Date(timeIntervalSince1970: Double(time)) as CFDate) == errSecSuccess,
+                      SecTrustEvaluateWithError(trust, nil),
+                      let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+                      chain.map({ SecCertificateCopyData($0) as Data }) == all else { throw refusal }
+            }
+            guard let key = SecCertificateCopyKey(certificates[0]),
+                  let point = SecKeyCopyExternalRepresentation(key, nil) as Data?,
+                  point.count == 65, point.first == 4 else { throw refusal }
+            return try WalletECDSA.publicKey(x: Data(point[1..<33]), y: Data(point[33..<65])).spkiDER
+        } catch { throw refusal }
+    }
+
+    private static func certificateExtensions(_ der: Data) throws -> [Data: Data] {
+        var envelope = DERReader(der)
+        var certificate = DERReader(try envelope.read(tag: 0x30))
+        var body = DERReader(try certificate.read(tag: 0x30))
+        if body.nextTag == 0xa0 { _ = try body.read(tag: 0xa0) }
+        _ = try body.read(tag: 0x02)
+        for _ in 0..<5 { _ = try body.read(tag: 0x30) }
+        for optional in [UInt8(0x81), 0x82] where body.nextTag == optional {
+            _ = try body.read(tag: optional)
+        }
+        var wrapper = DERReader(try body.read(tag: 0xa3))
+        var items = DERReader(try wrapper.read(tag: 0x30))
+        var result: [Data: Data] = [:]
+        while !items.isAtEnd {
+            var item = DERReader(try items.read(tag: 0x30))
+            let oid = DerEncoding.value(tag: 0x06, try item.read(tag: 0x06))
+            if item.nextTag == 0x01 { _ = try item.read(tag: 0x01) }
+            let value = try item.read(tag: 0x04)
+            try requireContract(item.isAtEnd && result[oid] == nil, "invalid certificate extensions")
+            result[oid] = value
+        }
+        try requireContract(wrapper.isAtEnd && body.isAtEnd && envelope.isAtEnd, "invalid certificate envelope")
+        return result
+    }
+}
+#endif
 
 public enum OpenID4VPResponseEncryptor {
   public static func encrypt(

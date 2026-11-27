@@ -1,5 +1,11 @@
 import Foundation
 
+#if canImport(CryptoKit) && !os(Linux)
+import CryptoKit
+#endif
+
+#if os(Linux)
+
 @_silgen_name("EC_KEY_new_by_curve_name")
 private func EC_KEY_new_by_curve_name(_ nid: Int32) -> OpaquePointer?
 @_silgen_name("EC_KEY_generate_key")
@@ -32,6 +38,14 @@ private func d2i_PUBKEY(
     _ key: UnsafeMutablePointer<OpaquePointer?>?, _ input: UnsafeMutablePointer<UnsafePointer<UInt8>?>?,
     _ inputCount: Int
 ) -> OpaquePointer?
+@_silgen_name("i2d_PrivateKey")
+private func i2d_PrivateKey(
+    _ key: OpaquePointer?, _ output: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?
+) -> Int32
+@_silgen_name("d2i_AutoPrivateKey")
+private func d2i_AutoPrivateKey(
+    _ key: UnsafeMutablePointer<OpaquePointer?>?, _ input: UnsafeMutablePointer<UnsafePointer<UInt8>?>?, _ count: Int
+) -> OpaquePointer?
 @_silgen_name("EVP_MD_CTX_new")
 private func EVP_MD_CTX_new() -> OpaquePointer?
 @_silgen_name("EVP_MD_CTX_free")
@@ -56,8 +70,6 @@ private func EVP_DigestVerify(
     _ context: OpaquePointer?, _ signature: UnsafePointer<UInt8>?, _ signatureCount: Int,
     _ data: UnsafePointer<UInt8>?, _ dataCount: Int
 ) -> Int32
-@_silgen_name("RAND_bytes")
-private func RAND_bytes(_ output: UnsafeMutablePointer<UInt8>?, _ outputCount: Int32) -> Int32
 @_silgen_name("EVP_sha256")
 private func cryptoStructuresEVPSHA256() -> OpaquePointer?
 @_silgen_name("EVP_PKEY_CTX_new")
@@ -72,6 +84,8 @@ private func EVP_PKEY_derive_set_peer(_ context: OpaquePointer?, _ peer: OpaqueP
 private func EVP_PKEY_derive(
     _ context: OpaquePointer?, _ output: UnsafeMutablePointer<UInt8>?, _ outputCount: UnsafeMutablePointer<Int>?
 ) -> Int32
+
+#endif
 
 public struct WalletECPublicKey: Hashable, Sendable {
     public let x: Data
@@ -98,6 +112,7 @@ public struct WalletECPublicKey: Hashable, Sendable {
     }
 }
 
+#if os(Linux)
 public final class WalletECDSAKey: @unchecked Sendable {
     fileprivate let key: OpaquePointer
     public let publicKey: WalletECPublicKey
@@ -111,6 +126,36 @@ public final class WalletECDSAKey: @unchecked Sendable {
 }
 
 public enum WalletECDSA {
+    /// Published synthetic Android/iOS membership issuer fixture. Keep it out of Live Mode.
+    static func demoMembershipKey() throws -> WalletECDSAKey {
+        try fixtureKey(from: WalletEncoding.decodeBase64URL(
+            "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgFDy8iYuqRi-xZEXoVTe0lvMNBsG35RCBDbJU7gbxBV6hRANCAAR4AqTjFsSVNqtmWds1yspKDHdBMVE9FUIUlrcHl9uUAR9rsdrV17nyypRAabmJSQP35kRQ9r3pDhi1xaZBvEs1",
+            field: "synthetic membership signing fixture"
+        ))
+    }
+
+    static func fixtureKey(from der: Data) throws -> WalletECDSAKey {
+        let imported = der.withUnsafeBytes { bytes in
+            var cursor = bytes.bindMemory(to: UInt8.self).baseAddress
+            return d2i_AutoPrivateKey(nil, &cursor, der.count)
+        }
+        guard let imported else { throw WalletIssue.invalidSignature }
+        do { return try WalletECDSAKey(key: imported, publicKey: exportPublicKey(imported)) }
+        catch { EVP_PKEY_free(imported); throw error }
+    }
+
+    static func fixturePrivateEncoding(_ key: WalletECDSAKey) throws -> Data {
+        let count = Int(i2d_PrivateKey(key.key, nil))
+        try requireContract((1...256).contains(count), "fixture private key length is invalid")
+        var output = Data(count: count)
+        let written = output.withUnsafeMutableBytes { bytes in
+            var cursor = bytes.bindMemory(to: UInt8.self).baseAddress
+            return i2d_PrivateKey(key.key, &cursor)
+        }
+        try requireContract(written == count, "fixture private key encoding failed")
+        return output
+    }
+
     public static func generate() throws -> WalletECDSAKey {
         guard let ecKey = EC_KEY_new_by_curve_name(415) else {
             throw WalletContractError.rejected("OpenSSL P-256 EC allocation failed")
@@ -260,6 +305,76 @@ public enum WalletECDSA {
     }
 }
 
+#else
+public final class WalletECDSAKey: Sendable {
+    fileprivate let key: P256.Signing.PrivateKey
+    public let publicKey: WalletECPublicKey
+
+    fileprivate init(key: P256.Signing.PrivateKey) throws {
+        self.key = key
+        self.publicKey = try WalletECDSA.publicKey(fromSPKI: key.publicKey.derRepresentation)
+    }
+}
+
+public enum WalletECDSA {
+    /// Same published synthetic membership fixture as the Linux and Android lanes.
+    static func demoMembershipKey() throws -> WalletECDSAKey {
+        let scalar = Data(hex: "143cbc898baa462fb16445e85537b496f30d06c1b7e510810db254ee06f1055e")
+        return try WalletECDSAKey(key: P256.Signing.PrivateKey(rawRepresentation: scalar))
+    }
+
+    static func fixtureKey(from der: Data) throws -> WalletECDSAKey {
+        try WalletECDSAKey(key: P256.Signing.PrivateKey(derRepresentation: der))
+    }
+
+    static func fixturePrivateEncoding(_ key: WalletECDSAKey) throws -> Data {
+        key.key.derRepresentation
+    }
+
+    public static func generate() throws -> WalletECDSAKey {
+        try WalletECDSAKey(key: P256.Signing.PrivateKey())
+    }
+
+    public static func signDER(_ data: Data, with key: WalletECDSAKey) throws -> Data {
+        try key.key.signature(for: data).derRepresentation
+    }
+
+    public static func signRaw(_ data: Data, with key: WalletECDSAKey) throws -> Data {
+        try ECDSASignatureCodec.derToRawLowS(signDER(data, with: key))
+    }
+
+    public static func verifyDER(_ signature: Data, data: Data, publicKey: WalletECPublicKey) -> Bool {
+        guard let key = try? P256.Signing.PublicKey(derRepresentation: publicKey.spkiDER),
+              let sig = try? P256.Signing.ECDSASignature(derRepresentation: signature) else { return false }
+        return key.isValidSignature(sig, for: data)
+    }
+
+    public static func verifyRaw(_ signature: Data, data: Data, publicKey: WalletECPublicKey) -> Bool {
+        guard let der = try? ECDSASignatureCodec.rawToDER(signature) else { return false }
+        return verifyDER(der, data: data, publicKey: publicKey)
+    }
+
+    public static func publicKey(fromSPKI spki: Data) throws -> WalletECPublicKey {
+        let key = try P256.Signing.PublicKey(derRepresentation: spki)
+        try requireContract(key.derRepresentation == spki, "public key SPKI is not canonical P-256")
+        return try WalletECPublicKey(x: Data(key.rawRepresentation.prefix(32)),
+                                     y: Data(key.rawRepresentation.suffix(32)), spkiDER: spki)
+    }
+
+    public static func publicKey(x: Data, y: Data) throws -> WalletECPublicKey {
+        try requireContract(x.count == 32 && y.count == 32, "public key coordinates are not P-256")
+        let key = try P256.Signing.PublicKey(rawRepresentation: x + y)
+        return try publicKey(fromSPKI: key.derRepresentation)
+    }
+
+    public static func sharedSecret(privateKey: WalletECDSAKey, peerPublicKey: WalletECPublicKey) throws -> Data {
+        let own = try P256.KeyAgreement.PrivateKey(rawRepresentation: privateKey.key.rawRepresentation)
+        let peer = try P256.KeyAgreement.PublicKey(derRepresentation: peerPublicKey.spkiDER)
+        return try own.sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { Data($0) }
+    }
+}
+#endif
+
 enum ECDSASignatureCodec {
     private static let order = Array(Data(hex: "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"))
     private static let halfOrder = Array(Data(hex: "7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8"))
@@ -384,6 +499,7 @@ struct DERReader {
     private let bytes: Data
     private(set) var offset = 0
     var isAtEnd: Bool { offset == bytes.count }
+    var nextTag: UInt8? { isAtEnd ? nil : bytes[offset] }
 
     init(_ bytes: Data) { self.bytes = bytes }
 
@@ -550,9 +666,8 @@ public enum X509SyntheticIssuer {
     }
 
     private static func random(count: Int) throws -> Data {
-        var bytes = [UInt8](repeating: 0, count: count)
-        let status = bytes.withUnsafeMutableBufferPointer { RAND_bytes($0.baseAddress, Int32(count)) }
-        try requireContract(status == 1, "OpenSSL random generation failed")
+        var random = OSRandomOctets()
+        var bytes = try random.next(count: count)
         if bytes.allSatisfy({ $0 == 0 }) { bytes[bytes.count - 1] = 1 }
         return Data(bytes)
     }

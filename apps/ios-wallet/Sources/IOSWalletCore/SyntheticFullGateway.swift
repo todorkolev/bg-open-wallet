@@ -1,0 +1,255 @@
+import Foundation
+
+extension SyntheticDemoGateway {
+    public func issuers() async throws -> [FullIssuer] {
+        let admitted = try await admittedCatalogue()
+        return FullIssuer.admitted(by: admitted).filter { $0 == .crossBorder || admitted.membershipKeyID == membershipIssuer.keyID }
+    }
+
+    public func startMembership(issuer: FullIssuer, mode: MembershipMode) async throws -> MembershipProgress {
+        guard issuer.country == "BG" else { throw WalletIssue.crossBorderBlocked }
+        let admitted = try await admittedCatalogue()
+        try requireActive()
+        guard FullIssuer.admitted(by: admitted).contains(issuer), admitted.membershipKeyID == membershipIssuer.keyID,
+              admitted.membershipModes.contains(mode.rawValue) else { throw WalletIssue.invalidIssuanceMode }
+        let existing = vault.documents.contains { $0.kind == .membership && $0.issuer == issuer.rawValue }
+        guard existing == (mode == .reissue) else { throw WalletIssue.invalidIssuanceMode }
+        deferred = nil
+        let reference = try walletReference()
+        if mode == .deferred {
+            deferred = (reference, issuer, clock().addingTimeInterval(120))
+            return MembershipProgress(reference: reference, pending: true, count: 0)
+        }
+        return try installMembership(issuer: issuer, count: mode == .batch ? 2 : 1, reference: reference)
+    }
+
+    public func finishMembership(reference: String) async throws -> MembershipProgress {
+        let admitted = try await admittedCatalogue()
+        try requireActive()
+        guard let deferred, deferred.reference == reference, deferred.expires > clock(),
+              FullIssuer.admitted(by: admitted).contains(deferred.issuer), admitted.membershipKeyID == membershipIssuer.keyID
+        else { self.deferred = nil; throw WalletIssue.requestExpired }
+        self.deferred = nil
+        return try installMembership(issuer: deferred.issuer, count: 1, reference: reference)
+    }
+
+    private func installMembership(issuer: FullIssuer, count: Int, reference: String) throws -> MembershipProgress {
+        let now = clock()
+        let expiry = now.addingTimeInterval(86_400)
+        let attestation = try (0..<count).map { _ in try membershipIssuer.issue(issuer: issuer, expires: expiry) }
+        let document = WalletDocument(id: reference, kind: .membership, issuer: issuer.rawValue,
+                                      issuedAt: now, expires: expiry, formats: ["JWT VC JSON"], receipt: nil, count: count)
+        try updateVault {
+            for existing in $0.documents where existing.kind == .membership && existing.issuer == issuer.rawValue {
+                $0.membership[existing.id] = nil
+            }
+            $0.documents.removeAll { $0.kind == .membership && $0.issuer == issuer.rawValue }
+            $0.documents.append(document)
+            $0.membership[reference] = attestation
+        }
+        try record(.issuance, transactionID: reference)
+        return MembershipProgress(reference: reference, pending: false, count: count)
+    }
+
+    public func startPeer() throws -> PeerEngagement {
+        try requireActive()
+        _ = try activeAge()
+        return try peer.start(now: clock())
+    }
+
+    public func authorizePeer(qrURI: String, trust: PeerTrust, consent: Bool) throws -> PeerDisclosure? {
+        try requireActive()
+        return try recorded(.peer, denied: !consent) {
+            _ = try activeAge()
+            return try peer.authorize(qrURI: qrURI, trust: trust, consent: consent, now: clock())
+        }
+    }
+
+    public func verifyFixturePeer(trust: PeerTrust) throws -> PeerDisclosure {
+        try requireActive()
+        return try recorded(.peer) {
+            let now = clock()
+            var raw = try peer.fixture(trust: trust, now: now)
+            return try peer.verify(&raw, now: now)
+        }
+    }
+
+    public func beginAgePredicate() async throws -> AgePredicateRequest {
+        let admitted = try await admittedCatalogue()
+        try DemoAgeProof.requireAdmitted(admitted, now: clock())
+        try requireActive()
+        let credential = try activeAge()
+        return try predicate.begin(available: credential.count - vault.ageUses, now: clock())
+    }
+
+    public func finishAgePredicate(id: String, consent: Bool) async throws -> AgePredicateProof? {
+        let admitted = try await admittedCatalogue()
+        try DemoAgeProof.requireAdmitted(admitted, now: clock())
+        try requireActive()
+        return try recorded(.predicate, denied: !consent) {
+            let credential = try activeAge()
+            let remaining = credential.count - vault.ageUses
+            var flow = predicate
+            defer { predicate = flow }
+            return try flow.finish(id: id, consent: consent, available: remaining, now: clock()) { request in
+                let ordinal = vault.ageUses
+                guard vault.ageProofs.indices.contains(ordinal), !vault.ageProofs[ordinal].key.isEmpty
+                else { throw WalletIssue.predicateReplay }
+                var secret = vault.ageProofs[ordinal].key.withUnsafeBytes { Data($0) }
+                defer { secret.eraseWalletBytes() }
+                let attestation = vault.ageProofs[ordinal].attestation
+                try updateVault {
+                    $0.ageProofs[ordinal].key.eraseWalletBytes()
+                    $0.ageUses += 1
+                }
+                try DemoAgeProof.prove(request: request, document: credential, ordinal: ordinal, key: secret,
+                                      attestation: attestation, issuer: membershipIssuer.key.publicKey)
+            }
+        }
+    }
+
+    public func beginPayment(type: PaymentType, scenario: PaymentScenario) throws -> PaymentReview {
+        try requireActive()
+        do { return try payment.begin(type, scenario: scenario, now: clock()) }
+        catch {
+            try record(.payment, .failure, reason: (error as? WalletIssue)?.rawValue)
+            throw error
+        }
+    }
+
+    public func authorizePayment(review: PaymentReview, possession: WalletDeviceEvidence, pin: Data,
+                                 unsignedConfirmed: Bool) throws -> PaymentAuthorization {
+        try requireActive()
+        return try recorded(.payment) {
+            try verifyUserProof(possession, challenge: review.id)
+            var mutablePIN = pin.withUnsafeBytes { Data($0) }
+            return try payment.authorize(review, hasPossession: true, pin: &mutablePIN,
+                                         unsignedConfirmed: unsignedConfirmed, now: clock())
+        }
+    }
+
+    public func acceptPayment(_ response: PaymentAuthorization, status: PaymentStatus) throws -> PaymentOutcome {
+        var flow = payment
+        defer { payment = flow }
+        return try flow.accept(response, status: status, replay: vault.paymentReplay, now: clock()) { next in
+            try updateVault { $0.paymentReplay = next }
+        }
+    }
+
+    public func cancelPayment(reviewID: String) throws {
+        if payment.cancel(reviewID: reviewID) { try record(.payment, .failure, reason: WalletIssue.denied.rawValue) }
+    }
+
+    public func beginSecondDevice() throws -> SecondDeviceEnrollment {
+        try requireActive()
+        return try secondDevice.begin(units: vault.units, now: clock())
+    }
+
+    public func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) throws {
+        try requireActive()
+        let digest = try evidence.verify(challenge: challenge)
+        let unit = try secondDevice.finish(challenge, units: vault.units, keyDigest: digest,
+                                           independentRecovery: confirmedRecovery, now: clock())
+        try updateVault { $0.units.append(unit) }
+        try record(.secondDevice)
+    }
+
+    public func exportMigration(choices: [String: MigrationChoice], passphrase: Data,
+                                authorization: WalletDeviceEvidence) async throws -> MigrationExport {
+        let admitted = try await admittedCatalogue()
+        try requireActive()
+        guard !choices.isEmpty, choices.keys.allSatisfy({ key in vault.documents.contains { $0.id == key } })
+        else { throw WalletIssue.invalidTransition }
+        try verifyUserProof(authorization, challenge: WalletAuthorizationScope.migration(choices))
+        let rows = vault.documents.compactMap { document -> MigrationExportItem? in
+            guard let choice = choices[document.id] else { return nil }
+            let info = migrationInfo(document)
+            let tokens = vault.membership[document.id]
+            return MigrationExportItem(info: info, deviceBound: document.kind != .membership || tokens?.count != 1,
+                                       choice: choice, credential: tokens?.first)
+        }
+        let transaction = try walletReference()
+        let codec = TS10Migration(catalogue: admitted, trust: membershipIssuer, destination: LocalMigrationInventory(),
+                                  history: migrationHistory, clock: clock)
+        var secret = passphrase.withUnsafeBytes { Data($0) }
+        var random = OSRandomOctets()
+        do {
+            let result = try codec.export(transactionID: transaction, items: rows, password: &secret,
+                                          random: &random, authorize: { _ in true })
+            try record(.migrationExport, transactionID: transaction)
+            return result
+        } catch {
+            try record(.migrationExport, .failure, reason: (error as? MigrationReason)?.rawValue, transactionID: transaction)
+            throw error
+        }
+    }
+
+    public func importMigration(compact: Data, lock: MigrationOwnerLock, passphrase: Data) async throws -> MigrationImportResult {
+        let admitted = try await admittedCatalogue()
+        try requireActive()
+        let id = try walletReference()
+        let inventory = LocalMigrationInventory()
+        let codec = TS10Migration(catalogue: admitted, trust: membershipIssuer, destination: inventory,
+                                  history: migrationHistory, clock: clock)
+        var secret = passphrase.withUnsafeBytes { Data($0) }
+        do {
+            let result = try codec.importBytes(transactionID: id, compact: compact, ownerLock: lock, password: &secret)
+            var next = vault
+            let entries = try result.items.map { item -> MigrationImportedItem in
+                let marker = "\(lock.objectSHA256):\(item.position)"
+                if let existing = next.migrationItems[marker], existing.disposition == .success { return existing }
+                next.migrationItems[marker] = item
+                next.migrationReissuance[marker] = inventory.reissuance(for: lock.objectSHA256, position: item.position)
+                guard item.disposition == .success,
+                      let bytes = inventory.credential(for: lock.objectSHA256, position: item.position)
+                else { return item }
+                let fields = try TS10Migration.verifiedMembershipFields(bytes)
+                guard let provider = membershipIssuer.issuer(for: fields.issuer) else { throw MigrationReason.unauthorizedIssuer }
+                if let existing = next.documents.first(where: { $0.kind == .membership && $0.issuer == provider.rawValue }) {
+                    if next.membership[existing.id]?.contains(bytes) == true { return item }
+                    let refused = MigrationImportedItem(position: item.position, credentialType: item.credentialType,
+                                                        disposition: .failure, reason: .storageFailure)
+                    next.migrationItems[marker] = refused
+                    return refused
+                }
+                let document = WalletDocument(id: fields.id, kind: .membership, issuer: provider.rawValue,
+                                              issuedAt: clock(), expires: fields.expires, formats: ["JWT VC JSON"], receipt: nil, count: 1)
+                next.documents.append(document)
+                next.membership[fields.id] = [bytes]
+                return item
+            }
+            try updateVault { $0 = next }
+            let committed = MigrationImportResult(items: entries)
+            let reason = committed.disposition == .pending && entries.contains { $0.disposition == .success }
+                ? MigrationReason.partialImport : entries.compactMap(\.reason).first
+            try record(.migrationImport, committed.disposition, reason: reason?.rawValue, transactionID: id)
+            return committed
+        } catch {
+            try record(.migrationImport, .failure, reason: (error as? MigrationReason)?.rawValue, transactionID: id)
+            throw error
+        }
+    }
+
+    private func migrationInfo(_ document: WalletDocument) -> MigrationCredentialInfo {
+        if document.kind == .membership, let issuer = FullIssuer(rawValue: document.issuer) { return membershipIssuer.info(for: issuer) }
+        let isPID = document.kind == .pid
+        return MigrationCredentialInfo(
+            credentialIdentifier: isPID ? "eu.europa.ec.eudi.pid.1" : DisclosureMinimizer.ageDocumentType,
+            format: "mso_mdoc", issuerIdentifier: [.init(type: "synthetic", identifier: isPID ? "pid" : "age")],
+            issuerType: isPID ? "PIDProvider" : "NonQEAAProvider",
+            issuerName: isPID ? "Synthetic Bulgarian PID Issuer" : "Synthetic Proof of Age Issuer",
+            supplyPointURL: isPID ? "https://pid.bg-open-wallet.test" : "https://attest.bg-open-wallet.test"
+        )
+    }
+
+    private func recorded<T>(_ kind: ActivityKind, denied: Bool = false, run: () throws -> T) throws -> T {
+        let result: T
+        do { result = try run() }
+        catch {
+            try record(kind, .failure, reason: (error as? WalletIssue)?.rawValue ?? WalletIssue.invalidTransition.rawValue)
+            throw error
+        }
+        try record(kind, denied ? .failure : .success, reason: denied ? WalletIssue.denied.rawValue : nil)
+        return result
+    }
+}
