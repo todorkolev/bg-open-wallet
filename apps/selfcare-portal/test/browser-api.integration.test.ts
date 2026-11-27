@@ -1,86 +1,105 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { mkdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
+import type { Readable, Writable } from "node:stream";
 
 import { SelfCareApplication, type SelfCareAuthority } from "../src/application.ts";
 import { verifyRootAxePin } from "../src/axe-pin.ts";
 import { ChallengeSessionStore } from "../src/challenge-session-store.ts";
-import { HOLDER_LIFECYCLE_PROFILE, SCREEN_PATHS } from "../src/profile.ts";
+import { HOLDER_LIFECYCLE_PROFILE, SCREEN_PATHS, WEBAUTHN_PROFILE } from "../src/profile.ts";
+import { fullProvider, type FullProvider } from "../src/full-provider.ts";
 import { createSelfCareServer } from "../src/server.ts";
 import { VirtualAuthenticator, type CredentialResolver } from "../src/webauthn.ts";
 
-const CHROME_PATH = "/work/web-dependencies/browser/chrome-headless-shell-linux64/chrome-headless-shell";
+const BROWSER_WORK = process.env.BGOW_SELFCARE_BROWSER_WORK_ROOT ?? "/work";
+const CHROME_PATH = process.env.BGOW_SELFCARE_CHROME ??
+  "/work/web-dependencies/browser/chrome-headless-shell-linux64/chrome-headless-shell";
 const CHROME_LIBRARY_PATH = "/work/web-dependencies/runtime/usr/lib/x86_64-linux-gnu:/work/web-dependencies/browser/chrome-headless-shell-linux64";
 const EXPECTED_AXE_VERSION = "4.10.3";
 const EXPECTED_AXE_INTEGRITY = "sha512-Xm7bpRXnDSX2YE2YFfBk2FnF0ep6tmG7xPh8iHee8MIcrgq762Nkce856dYtJYLkuIoYZvGfTs/PbZhideTcEg==";
 const ACCOUNT = "a_b3BhcXVlX2FjY291bnQ";
 
 class Cdp {
-  readonly #socket: WebSocket;
+  readonly #input: Writable;
+  readonly #output: Readable;
   #nextId = 1;
+  readonly #events = new Map<string, (params: any) => void>();
   readonly #pending = new Map<number, { reject(reason: unknown): void; resolve(value: unknown): void }>();
 
-  private constructor(socket: WebSocket) {
-    this.#socket = socket;
-    socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data));
-      if (typeof message.id !== "number") return;
-      const pending = this.#pending.get(message.id);
-      if (pending === undefined) return;
-      this.#pending.delete(message.id);
-      if (message.error !== undefined) pending.reject(new Error(JSON.stringify(message.error)));
-      else pending.resolve(message.result);
+  constructor(input: Writable, output: Readable) {
+    this.#input = input;
+    this.#output = output;
+    let buffered = "";
+    output.setEncoding("utf8").on("data", (chunk: string) => {
+      buffered += chunk;
+      let end = buffered.indexOf("\0");
+      while (end !== -1) {
+        this.#receive(JSON.parse(buffered.slice(0, end)));
+        buffered = buffered.slice(end + 1);
+        end = buffered.indexOf("\0");
+      }
     });
   }
 
-  static async connect(url: string): Promise<Cdp> {
-    const socket = new WebSocket(url);
-    await new Promise<void>((resolve, reject) => {
-      socket.addEventListener("open", () => resolve(), { once: true });
-      socket.addEventListener("error", () => reject(new Error("CDP_SOCKET_OPEN_REJECTED")), { once: true });
-    });
-    return new Cdp(socket);
+  #receive(message: any): void {
+    if (typeof message.id !== "number") {
+      this.#events.get(message.method)?.(message.params);
+      return;
+    }
+    const pending = this.#pending.get(message.id);
+    if (pending === undefined) return;
+    this.#pending.delete(message.id);
+    if (message.error !== undefined) pending.reject(new Error(JSON.stringify(message.error)));
+    else pending.resolve(message.result);
   }
 
   send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
-      this.#socket.send(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }));
+      const timeout = setTimeout(() => {
+        this.#pending.delete(id);
+        reject(new Error("CDP timed out: " + method));
+      }, 10_000);
+      this.#pending.set(id, {
+        resolve(value) { clearTimeout(timeout); resolve(value); },
+        reject(error) { clearTimeout(timeout); reject(error); },
+      });
+      this.#input.write(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }) + "\0");
     });
   }
 
-  close(): void { this.#socket.close(); }
+  on(method: string, callback: (params: any) => void): void { this.#events.set(method, callback); }
+
+  close(): void {
+    this.#input.destroy();
+    this.#output.destroy();
+  }
 }
 
-async function launchChrome(): Promise<{ cdp: Cdp; process: ChildProcessWithoutNullStreams; sessionId: string }> {
+async function launchChrome(): Promise<{ cdp: Cdp; process: ChildProcess; sessionId: string }> {
+  const env = { ...process.env, HOME: join(BROWSER_WORK, "web-dependencies/home"), LD_LIBRARY_PATH: CHROME_LIBRARY_PATH };
+  await mkdir(env.HOME, { recursive: true });
+  assert.match(execFileSync(CHROME_PATH, ["--version"], { env, encoding: "utf8" }), /\b152\.0\.7977\.54\s*$/);
   const browser = spawn(CHROME_PATH, [
     "--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-proxy-server",
-    "--remote-debugging-port=0", "--remote-allow-origins=*",
-    `--user-data-dir=/work/selfcare-browser-profile-${process.pid}`, "about:blank",
-  ], { env: { ...process.env, HOME: "/work/web-dependencies/home", LD_LIBRARY_PATH: CHROME_LIBRARY_PATH } });
-  const webSocketUrl = await new Promise<string>((resolve, reject) => {
-    let output = "";
-    const timeout = setTimeout(() => reject(new Error(`CHROME_START_TIMEOUT:${output}`)), 15_000);
-    browser.stderr.on("data", (chunk) => {
-      output += String(chunk);
-      const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(output);
-      if (match !== null) { clearTimeout(timeout); resolve(match[1]); }
-    });
-    browser.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`CHROME_EXITED:${code}:${output}`)); });
-  });
-  const cdp = await Cdp.connect(webSocketUrl);
-  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+    "--remote-debugging-pipe", "--disable-background-networking", "about:blank",
+  ], { env, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  const cdp = new Cdp(browser.stdio[3] as Writable, browser.stdio[4] as Readable);
+  const { targetInfos } = await cdp.send("Target.getTargets");
+  const page = targetInfos.find((target: { type: string }) => target.type === "page");
+  assert.ok(page, "Chromium must open an active initial page");
+  const { targetId } = page;
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   await cdp.send("Page.enable", {}, sessionId);
   return { cdp, process: browser, sessionId };
 }
 
 async function navigate(cdp: Cdp, sessionId: string, url: string): Promise<void> {
-  await cdp.send("Page.navigate", { url }, sessionId);
+  const result = await cdp.send("Page.navigate", { url }, sessionId);
+  assert.equal(result.errorText, undefined, result.errorText);
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const result = await cdp.send("Runtime.evaluate", { expression: "document.readyState", returnByValue: true }, sessionId);
     if (result.result.value === "complete") return;
@@ -160,7 +179,7 @@ test("AC4 sealed browser runs exact root axe pin over every Bulgarian and Englis
   const pin = await verifyRootAxePin(process.env.BGOW_AXE_CORE_VERSION);
   assert.equal(pin.version, EXPECTED_AXE_VERSION);
   assert.equal(pin.integrity, EXPECTED_AXE_INTEGRITY);
-  const rootRequire = createRequire(join(process.cwd(), "package.json"));
+  const rootRequire = createRequire(new URL("../../../package.json", import.meta.url));
   const installed = rootRequire("axe-core/package.json") as { version: string };
   assert.equal(installed.version, EXPECTED_AXE_VERSION);
   const axeSource = await readFile(rootRequire.resolve("axe-core/axe.min.js"), "utf8");
@@ -395,4 +414,242 @@ test("AC5 every non-WebAuthn recovery factor set is rejected and valid session e
     assert.equal(replacement.value.privateKeyRestore, "PROHIBITED");
     assert.equal(HOLDER_LIFECYCLE_PROFILE.terminalRevocation, "IRREVERSIBLE");
   } finally { subject.server.close(); }
+});
+
+const FULL_ORIGIN = WEBAUTHN_PROFILE.allowedOrigins[0];
+const DEMO_ACCOUNT = Buffer.alloc(16, 1).toString("base64url");
+const DEMO_ATTEMPT = Buffer.alloc(16, 2).toString("base64url");
+const DEMO_BINDING = Buffer.alloc(32, 3).toString("base64url");
+
+test("FULL routes are absent off profile and check the exact browser Origin before forwarding CSRF", async () => {
+  const ordinary = createSelfCareServer(undefined, fullProvider("SYNTHETIC_E2E_V1", "http://wallet-provider"));
+  const requests: unknown[] = [];
+  const full = createSelfCareServer(undefined, {
+    async request(operation, value, headers) {
+      requests.push({ operation, value, headers });
+      return { status: 400, value: { error: "ENROLLMENT_REFUSED" } };
+    },
+  });
+  const [defaultUrl, fullUrl] = await Promise.all([listen(ordinary), listen(full)]);
+  try {
+    assert.equal((await fetch(defaultUrl + "/enroll")).status, 404);
+    assert.equal((await post(defaultUrl, "/api/full/enrollment/start", {}, { origin: FULL_ORIGIN })).response.status, 404);
+    assert.equal((await fetch(defaultUrl + "/full.js")).status, 404);
+    const rights = await post(fullUrl, "/api/rights", { controller: "controller-one" });
+    assert.equal(rights.response.status, 202);
+    assert.equal(rights.value.state, "intake");
+    const claimed = await post(fullUrl, "/api/rights", { controller: "controller-one", state: "completed" });
+    assert.equal(claimed.response.status, 400);
+    assert.equal((await post(fullUrl, "/api/notices", {})).response.status, 404);
+    for (const origin of ["https://bg-open-wallet.test", FULL_ORIGIN + ":444", "null"]) {
+      const result = await post(fullUrl, "/api/full/enrollment/complete", {}, { origin });
+      assert.deepEqual(result.value, { error: "ORIGIN_REJECTED" });
+    }
+    assert.deepEqual((await post(fullUrl, "/api/full/enrollment/complete", {})).value, { error: "ORIGIN_REJECTED" });
+    assert.deepEqual(requests, []);
+    const forwarded = await post(fullUrl, "/api/full/enrollment/complete", { challenge: "challenge" }, {
+      origin: FULL_ORIGIN, "x-csrf-token": "csrf",
+    });
+    assert.equal(forwarded.response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(requests, [{
+      operation: "enrollment/complete", value: { challenge: "challenge" },
+      headers: { authorization: undefined, csrf: "csrf" },
+    }]);
+  } finally {
+    ordinary.close();
+    full.close();
+  }
+});
+
+async function evaluate(chrome: Awaited<ReturnType<typeof launchChrome>>, expression: string) {
+  const evaluation = await chrome.cdp.send("Runtime.evaluate", {
+    expression, returnByValue: true, userGesture: true,
+  }, chrome.sessionId);
+  assert.equal(evaluation.exceptionDetails, undefined, JSON.stringify(evaluation.exceptionDetails));
+  return evaluation.result.value;
+}
+
+async function expectText(chrome: Awaited<ReturnType<typeof launchChrome>>, id: string, expected: string) {
+  let actual = "";
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    actual = await evaluate(chrome, `document.getElementById(${JSON.stringify(id)}).textContent`);
+    if (actual === expected) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const error = await evaluate(chrome, 'document.getElementById("error")?.textContent');
+  assert.equal(actual, expected, error || undefined);
+}
+
+test("FULL Bulgarian and English enrollment and lifecycle states pass pinned browser axe", async () => {
+  const pin = await verifyRootAxePin(process.env.BGOW_AXE_CORE_VERSION);
+  assert.equal(pin.version, EXPECTED_AXE_VERSION);
+  assert.equal(pin.integrity, EXPECTED_AXE_INTEGRITY);
+  const rootRequire = createRequire(new URL("../../../package.json", import.meta.url));
+  assert.equal(rootRequire("axe-core/package.json").version, EXPECTED_AXE_VERSION);
+  const axeSource = await readFile(rootRequire.resolve("axe-core/axe.min.js"), "utf8");
+  let scenario: "ready" | "expired" | "refused" | "error" = "ready";
+  let credentialId: string | undefined;
+  const provider: FullProvider = {
+    async request(operation, value, headers) {
+      if (operation === "enrollment/start") {
+        if (scenario === "refused") return { status: 400, value: { error: "ENROLLMENT_REFUSED" } };
+        if (scenario === "error") return { status: 503, value: { error: "AUTHORITY_UNAVAILABLE" } };
+        assert.deepEqual(value, {
+          accountReference: DEMO_ACCOUNT, attemptId: DEMO_ATTEMPT, bindingSecret: DEMO_BINDING,
+        });
+        return {
+          status: 200,
+          value: {
+            challenge: Buffer.alloc(32, 4).toString("base64url"),
+            confirmation: Buffer.alloc(32, 5).toString("base64url"),
+            csrfToken: "enrollment-csrf",
+            expiresAt: Date.now() + (scenario === "expired" ? -1 : 30_000),
+          },
+        };
+      }
+      if (operation === "enrollment/complete") {
+        assert.equal(headers.csrf, "enrollment-csrf");
+        assert.equal(value.credentialId, value.confirmationCredentialId);
+        assert.equal(typeof value.attestationObject, "string");
+        const registration = JSON.parse(Buffer.from(String(value.clientDataJSON), "base64url").toString());
+        assert.deepEqual(Object.keys(registration).sort(), ["challenge", "crossOrigin", "origin", "type"]);
+        assert.equal(registration.crossOrigin, false);
+        assert.equal(registration.type, "webauthn.create");
+        assert.equal(registration.origin, FULL_ORIGIN);
+        const confirmation = JSON.parse(Buffer.from(String(value.confirmationClientDataJSON), "base64url").toString());
+        assert.deepEqual(Object.keys(confirmation).sort(), ["challenge", "crossOrigin", "origin", "type"]);
+        assert.equal(confirmation.crossOrigin, false);
+        assert.equal(confirmation.type, "webauthn.get");
+        assert.equal(confirmation.challenge, Buffer.alloc(32, 5).toString("base64url"));
+        assert.equal(confirmation.origin, FULL_ORIGIN);
+        assert.equal((Buffer.from(String(value.confirmationAuthenticatorData), "base64url")[32] & 4), 4);
+        credentialId = String(value.credentialId);
+        return { status: 200, value: { state: "ENROLLED" } };
+      }
+      if (operation === "auth/start" || operation === "lifecycle/start") {
+        if (operation === "lifecycle/start") assert.equal(headers.csrf, "session-csrf");
+        return { status: 200, value: { challenge: Buffer.alloc(32, 6).toString("base64url"), expiresAt: Date.now() + 15_000 } };
+      }
+      if (operation === "auth/complete") {
+        assert.equal(value.credentialId, credentialId);
+        return { status: 200, value: { sessionId: "session", csrfToken: "session-csrf", expiresAt: Date.now() + 90_000 } };
+      }
+      assert.equal(operation, "lifecycle/complete");
+      assert.equal(headers.authorization, "Bearer session");
+      assert.equal(headers.csrf, "session-csrf");
+      assert.equal(value.credentialId, credentialId);
+      return { status: 200, value: { state: "REVOKED", receipt: "receipt" } };
+    },
+  };
+  const server = createSelfCareServer(undefined, provider);
+  const base = await listen(server);
+  const chrome = await launchChrome();
+  let proxyError: unknown;
+  try {
+    chrome.cdp.on("Fetch.requestPaused", ({ requestId, request }) => {
+      void (async () => {
+        try {
+          const headers = new Headers(request.headers);
+          headers.delete("host");
+          const response = await fetch(base + request.url.slice(FULL_ORIGIN.length), {
+            method: request.method, body: request.postData, headers,
+          });
+          const responseHeaders = [...response.headers].map(([name, value]) => ({ name, value }));
+          await chrome.cdp.send("Fetch.fulfillRequest", {
+            requestId, responseCode: response.status, responseHeaders,
+            body: Buffer.from(await response.arrayBuffer()).toString("base64"),
+          }, chrome.sessionId);
+        } catch (error) {
+          proxyError = error;
+          await chrome.cdp.send("Fetch.failRequest", { requestId, errorReason: "Failed" }, chrome.sessionId);
+        }
+      })();
+    });
+    await chrome.cdp.send("Fetch.enable", { patterns: [{ urlPattern: FULL_ORIGIN + "/*" }] }, chrome.sessionId);
+    await chrome.cdp.send("WebAuthn.enable", {}, chrome.sessionId);
+    const { authenticatorId } = await chrome.cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+      protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true,
+      isUserVerified: true, automaticPresenceSimulation: true,
+    } }, chrome.sessionId);
+
+    const prepare = async () => {
+      await evaluate(chrome, `
+        document.getElementById("enrollment-account").value = ${JSON.stringify(DEMO_ACCOUNT)};
+        document.getElementById("attempt-id").value = ${JSON.stringify(DEMO_ATTEMPT)};
+        document.getElementById("binding-secret").value = ${JSON.stringify(DEMO_BINDING)};
+        document.getElementById("enrollment-prepare").click();`);
+    };
+    for (const locale of ["bg", "en"] as const) {
+      const expected = locale === "bg" ? {
+        ready: "Записването е подготвено. Създайте ключа за достъп.",
+        enrolled: "Ключът за възстановяване е записан.",
+        authReady: "Входът е подготвен. Потвърдете с ключа си.",
+        signedIn: "Влязохте с независимия си ключ за достъп.",
+        revoked: "Устройството е окончателно прекратено.",
+        expired: "Записването изтече. Подгответе го отново.",
+        refused: "Записването е отказано. Проверете данните за активиране.",
+        error: "Връзката с доставчика прекъсна. Проверете състоянието, преди да повторите действието.",
+      } : {
+        ready: "Enrollment is ready. Create your passkey.",
+        enrolled: "Your recovery passkey is saved.",
+        authReady: "Sign-in is ready. Confirm with your passkey.",
+        signedIn: "You signed in with your independent passkey.",
+        revoked: "The Wallet Unit is permanently revoked.",
+        expired: "Enrollment expired. Prepare it again.",
+        refused: "Enrollment was refused. Check your activation details.",
+        error: "The provider connection was interrupted. Check the status before trying the action again.",
+      };
+      const audit = async (state: string) => {
+        assert.deepEqual(await axeViolations(chrome.cdp, chrome.sessionId, axeSource), [], `${locale}/${state}`);
+      };
+      await navigate(chrome.cdp, chrome.sessionId, `${FULL_ORIGIN}/enroll?lang=${locale}`);
+      assert.equal(await evaluate(chrome, "document.documentElement.lang"), locale);
+      assert.equal(await evaluate(chrome, "Boolean(document.querySelector('main .notice[role=note]'))"), true);
+      assert.equal(await evaluate(chrome, "document.querySelector('main .notice').textContent.trim()"), "SYNTHETIC TEST / NOT CERTIFIED");
+      await audit("empty");
+
+      scenario = "ready";
+      await prepare();
+      await expectText(chrome, "status", expected.ready);
+      assert.equal(await evaluate(chrome, "document.activeElement.id"), "enrollment-create");
+      assert.equal(await evaluate(chrome, "document.getElementById('binding-secret').value"), "");
+      await audit("challenge-ready");
+
+      await evaluate(chrome, "document.getElementById('enrollment-create').click()");
+      await expectText(chrome, "status", expected.enrolled);
+      assert.equal(await evaluate(chrome, "document.getElementById('enrollment-next').hidden"), false);
+      await audit("enrolled");
+
+      await evaluate(chrome, "document.getElementById('full-auth-prepare').click()");
+      await expectText(chrome, "status", expected.authReady);
+      await evaluate(chrome, "document.getElementById('full-auth-confirm').click()");
+      await expectText(chrome, "status", expected.signedIn);
+      await audit("populated");
+
+      await evaluate(chrome, `
+        document.getElementById("full-action").value = "REVOKE";
+        document.querySelector("#full-lifecycle-form button").click();`);
+      await expectText(chrome, "status", expected.revoked);
+      assert.equal(await evaluate(chrome, "document.getElementById('mailbox-link').hidden"), false);
+      await audit("lifecycle-completed");
+
+      for (const state of ["expired", "refused", "error"] as const) {
+        scenario = state;
+        await navigate(chrome.cdp, chrome.sessionId, `${FULL_ORIGIN}/enroll?lang=${locale}&scenario=${state}`);
+        await prepare();
+        await expectText(chrome, "error", expected[state]);
+        await audit(state);
+      }
+      assert.equal(await evaluate(chrome, "localStorage.length + sessionStorage.length"), 0);
+      await navigate(chrome.cdp, chrome.sessionId, `${FULL_ORIGIN}/rights?lang=${locale}`);
+      assert.equal(await evaluate(chrome, "document.querySelector('#authentication-form, #rights-state') === null"), true);
+      await audit("independent-rights-intake");
+      assert.equal(proxyError, undefined);
+      await chrome.cdp.send("WebAuthn.clearCredentials", { authenticatorId }, chrome.sessionId);
+    }
+  } finally {
+    chrome.cdp.close();
+    chrome.process.kill("SIGTERM");
+    server.close();
+  }
 });

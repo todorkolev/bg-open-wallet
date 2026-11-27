@@ -142,11 +142,27 @@ process holds no signing private key. The exact TS3 profile comes from
   Status expiry is teardown +31 days and issuance fails on root-cap, 31-day
   maintenance, or maximum credential-validity horizon conflicts.
 
+## FULL Self-Care enrollment
+
+Set `BGOW_EXECUTION_OVERLAY=SYNTHETIC_FULL_V1` only in the isolated synthetic
+FULL deployment. Apply `V2__selfcare_recovery_enrollment.sql` through the
+migration job before starting the provider. The Self-Care BFF reaches the
+fixed `/v1/selfcare/` operations over the isolated network.
+
+FULL activation accepts `attempt_id`, `binding_secret`, `device_evidence`
+and `device_evidence_signature`. The provider reads the public recovery
+credential from the verified enrollment for that same bootstrap. It checks
+the independent recovery key against Wallet Unit keys before committing.
+Enrollment produces a public-key record only. A browser session requires a
+separate assertion after activation, and a governed lifecycle action requires
+another fresh assertion. The existing lifecycle worker delivers the existing
+synthetic revocation notice.
+
 ## State and deployment boundary
 
 Durable state is PostgreSQL. The service process performs no DDL; the schema is
-provided as `src/main/resources/db/migration/V1__wallet_provider.sql` for the
-separate Flyway migration job and credential required by canon. The JDBC driver
+provided under `src/main/resources/db/migration/` for the separate Flyway
+migration job and credential required by canon. The JDBC driver
 is `org.postgresql:postgresql:42.7.8`.
 Canon selects PostgreSQL 18 and Flyway 12 but does not pin a JDBC driver version
 (`docs/architecture/implementation-technology-stack.md:71` and

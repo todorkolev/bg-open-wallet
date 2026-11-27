@@ -50,6 +50,7 @@ private class TestContext(
     statusRootOffsetDays: Long = 61,
     teardownOffsetDays: Long = 1,
     withLifecycle: Boolean = false,
+    executionOverlay: String? = null,
 ) {
     val clock = MutableClock(Instant.parse("2026-08-24T12:00:00Z"))
     private val lifecycleStore = InMemoryLifecycleStore()
@@ -86,6 +87,7 @@ private class TestContext(
             IssuanceKind.PROOF_OF_AGE to "https://attest.bg-open-wallet.test",
         ),
         issuerCallbackSecret = callbackSecret,
+        executionOverlay = executionOverlay,
     )
     val service = newService(repository, keyOperations)
 
@@ -1814,6 +1816,303 @@ private fun testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation() {
     }
 }
 
+private class SelfCareFixture : AutoCloseable {
+    val context = TestContext(withLifecycle = true, executionOverlay = "SYNTHETIC_FULL_V1")
+    val routes = RunningRoutes(context.service, context.lifecycle)
+    val lifecycle = checkNotNull(context.lifecycle)
+    val bootstrap = context.service.startBootstrap(StartBootstrapCommand())
+    private val registrationKey = ecKeyPair()
+    val credentialId = Encoding.base64Url(ByteArray(32) { it.toByte() })
+    val binding = mapOf("accountReference" to bootstrap.accountHandle, "attemptId" to bootstrap.attemptId)
+
+    fun post(operation: String, value: Map<String, String>, csrf: String? = null, session: String? = null,
+             origin: String = "https://selfcare.bg-open-wallet.test"): RouteResponse =
+        routes.post(
+            "/v1/selfcare/$operation", Json.objectOf(*value.map { (key, item) -> key to Json.quote(item) }.toTypedArray()),
+            headers = buildMap {
+                put("Origin", origin)
+                csrf?.let { put("X-CSRF-Token", it) }
+                session?.let { put("Authorization", "Bearer $it") }
+            },
+        )
+
+    fun begin(enrollmentBinding: Map<String, String> = binding, secret: String = bootstrap.bindingSecret) =
+        post("enrollment/start", enrollmentBinding + ("bindingSecret" to secret))
+
+    fun evidence(
+        issued: JsonValue.Object,
+        origin: String = "https://selfcare.bg-open-wallet.test",
+        rpId: String = "selfcare.bg-open-wallet.test",
+        flags: Int = 0x45,
+        confirmationFlags: Int = 0x05,
+        signingKey: KeyPair = registrationKey,
+        registeredKey: KeyPair = registrationKey,
+    ): Map<String, String> {
+        val challenge = issued.string("challenge")
+        val registration = Json.objectOf(
+            "type" to Json.quote("webauthn.create"), "challenge" to Json.quote(challenge),
+            "origin" to Json.quote(origin), "crossOrigin" to "false",
+        )
+        val proof = assertion(issued.string("confirmation"), 1, signingKey, confirmationFlags)
+        return binding + mapOf(
+            "challenge" to challenge,
+            "credentialId" to credentialId,
+            "clientDataJSON" to Encoding.base64Url(registration.toByteArray()),
+            "attestationObject" to Encoding.base64Url(attestation(bootstrap, registeredKey, credentialId, rpId, flags)),
+            "confirmationCredentialId" to proof.getValue("credentialId"),
+            "confirmationClientDataJSON" to proof.getValue("clientDataJSON"),
+            "confirmationAuthenticatorData" to proof.getValue("authenticatorData"),
+            "confirmationSignature" to proof.getValue("signature"),
+        )
+    }
+
+    fun assertion(challenge: String, count: Int, key: KeyPair = registrationKey, flags: Int = 0x05): Map<String, String> {
+        val client = Json.objectOf(
+            "type" to Json.quote("webauthn.get"), "challenge" to Json.quote(challenge),
+            "origin" to Json.quote("https://selfcare.bg-open-wallet.test"), "crossOrigin" to "false",
+        ).toByteArray()
+        val auth = Encoding.sha256("selfcare.bg-open-wallet.test".toByteArray()) +
+            byteArrayOf(flags.toByte()) + ByteBuffer.allocate(4).putInt(count).array()
+        return mapOf(
+            "challenge" to challenge, "credentialId" to credentialId,
+            "clientDataJSON" to Encoding.base64Url(client), "authenticatorData" to Encoding.base64Url(auth),
+            "signature" to Encoding.base64Url(sign(key.private, auth + Encoding.sha256(client))),
+        )
+    }
+
+    fun enroll() {
+        val issued = begin().json()
+        check(Encoding.decodeBase64Url(issued.string("challenge")).size == 32)
+        check(Encoding.decodeBase64Url(issued.string("confirmation")).size == 32)
+        check(issued.string("challenge") != issued.string("confirmation"))
+        val response = post("enrollment/complete", evidence(issued), csrf = issued.string("csrfToken"))
+        check(response.status == 200 && response.json().fields == mapOf("state" to JsonValue.StringValue("ENROLLED"))) {
+            "enrollment result: ${response.status} ${response.body}"
+        }
+    }
+
+    fun activate(walletKey: KeyPair = ecKeyPair()): RouteResponse {
+        val keys = listOf(DeviceKey(WalletProviderService.WIA_POP_HANDLE, walletKey.public.toJwk()))
+        val evidence = context.deviceEvidence(bootstrap, keys)
+        return routes.post("/v1/bootstrap/activate", Json.objectOf(
+            "attempt_id" to Json.quote(bootstrap.attemptId), "binding_secret" to Json.quote(bootstrap.bindingSecret),
+            "device_evidence" to Json.quote(Encoding.base64Url(evidence)),
+            "device_evidence_signature" to Json.quote(Encoding.base64Url(sign(context.adapterKeyPair.private, evidence))),
+        ))
+    }
+
+    fun login(account: String = bootstrap.accountHandle, count: Int = 2): RouteResponse {
+        val issued = post("auth/start", mapOf("accountReference" to account)).json()
+        return post("auth/complete", assertion(issued.string("challenge"), count))
+    }
+
+    fun requireNonOperational() {
+        val activation = activate()
+        check(activation.status != 200 && activation.json().string("code") == "WUA_RECOVERY_ENROLLMENT_REQUIRED") {
+            "unit reached activation without a verified enrollment: ${activation.body}"
+        }
+        check(context.repository.findUnit(bootstrap.unitHandle) == null)
+        check(lifecycle.unit(bootstrap.unitHandle) == null)
+        check(lifecycle.queuedNotificationCommandIds().isEmpty())
+    }
+
+    override fun close() = routes.close()
+}
+
+private fun RouteResponse.json() = Json.parse(body) as JsonValue.Object
+
+private fun testFullSelfCareLifecycle() = SelfCareFixture().use { fixture ->
+    fixture.requireNonOperational()
+    fixture.enroll()
+    check(fixture.context.repository.findUnit(fixture.bootstrap.unitHandle) == null)
+    check(fixture.lifecycle.queuedNotificationCommandIds().isEmpty())
+    check(fixture.login().json().string("error") == "ASSERTION_REJECTED")
+    check(fixture.activate().json().string("state") == "OPERATIONAL")
+    check(fixture.lifecycle.queuedNotificationCommandIds().isEmpty())
+
+    val session = fixture.login().json()
+    val token = session.string("sessionId")
+    val csrf = session.string("csrfToken")
+    check(fixture.post("lifecycle/start", mapOf("action" to "REVOKE"), session = token).json().string("error") == "CSRF_REJECTED")
+    val issued = fixture.post("lifecycle/start", mapOf("action" to "REVOKE"), csrf, token).json()
+    val assertion = fixture.assertion(issued.string("challenge"), 3)
+    val result = fixture.post("lifecycle/complete", assertion, csrf, token).json()
+    check(result.string("state") == "REVOKED")
+    val receipt = result.string("receipt")
+
+    val replay = fixture.post("lifecycle/complete", assertion, csrf, token)
+    check(replay.status == 400 && replay.json().string("error") == "ASSERTION_REJECTED")
+    check(fixture.lifecycle.queuedNotificationCommandIds() == listOf(receipt))
+    val received = mutableListOf<Map<String, String>>()
+    val sink = object : SyntheticNotificationSink {
+        override val endpoint = java.net.URI("https://mailbox.bg-open-wallet.test")
+        override val boundary = "synthetic-notification-sink-v1"
+        override fun deliver(destination: String, template: String, oneTimeReference: String): Boolean {
+            received += mapOf("destination" to destination, "template" to template, "one_time_reference" to oneTimeReference)
+            return true
+        }
+    }
+    fixture.lifecycle.deliverNotification(receipt, sink)
+    check(received.size == 1)
+    check(received.single().getValue("template") == "UNIT_REVOKED_BG_EN_V1")
+    check(received.single().getValue("destination").matches(Regex("[a-f0-9]{32}")))
+    check(received.single().getValue("one_time_reference").matches(Regex("[a-f0-9]{32}")))
+    fixture.lifecycle.deliverNotification(receipt, sink)
+    check(received.size == 1)
+    check(fixture.lifecycle.queuedNotificationCommandIds().isEmpty())
+
+    val recovered = fixture.login(count = 4).json()
+    check(token != recovered.string("sessionId"))
+    check(fixture.post("units", emptyMap(), recovered.string("csrfToken"), recovered.string("sessionId")).json().string("state") == "REVOKED")
+    fixture.context.clock.advance(Duration.ofMinutes(15))
+    check(fixture.post("units", emptyMap(), csrf, token).json().string("error") == "SESSION_EXPIRED")
+}
+
+private fun testFullSelfCareProfileIsolation() {
+    val context = TestContext(withLifecycle = true, executionOverlay = "SYNTHETIC_E2E_V1")
+    RunningRoutes(context.service, context.lifecycle).use { routes ->
+        val headers = mapOf("Origin" to "https://selfcare.bg-open-wallet.test")
+        check(routes.post("/v1/selfcare/enrollment/start", "{}", headers = headers).status == 404)
+        check(routes.post("/v1/selfcare/auth/start", "{}", headers = headers).status == 404)
+        check(context.activate().activation.state == UnitState.OPERATIONAL)
+    }
+}
+
+private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
+    "selfcare-full-enroll-assert-revoke-notify-and-recover" to ::testFullSelfCareLifecycle,
+    "selfcare-non-full-routes-absent" to ::testFullSelfCareProfileIsolation,
+    "selfcare-full-authentication-anti-enumeration-and-lockout" to {
+        SelfCareFixture().use { fixture ->
+            fixture.enroll()
+            check(fixture.activate().status == 200)
+            val existing = fixture.bootstrap.accountHandle
+            val missing = SecureValues().id128()
+            val sample = fixture.post("auth/start", mapOf("accountReference" to existing))
+            val unknown = fixture.post("auth/start", mapOf("accountReference" to missing))
+            check(sample.status == unknown.status && sample.json().fields.keys == unknown.json().fields.keys)
+            val failure = fixture.post("auth/complete", fixture.assertion(unknown.json().string("challenge"), 2))
+            check(failure.json().string("error") == "ASSERTION_REJECTED")
+            repeat(5) {
+                val issued = fixture.post("auth/start", mapOf("accountReference" to existing)).json()
+                val invalid = fixture.post("auth/complete", fixture.assertion(issued.string("challenge"), 2, ecKeyPair()))
+                check(invalid.status == failure.status && invalid.body == failure.body)
+            }
+            val locked = fixture.login()
+            check(locked.status == failure.status && locked.body == failure.body)
+            fixture.context.clock.advance(Duration.ofMinutes(30))
+            check(fixture.login().status == 200)
+        }
+    },
+    "selfcare-full-activation-refuses-inline-registration" to {
+        SelfCareFixture().use { fixture ->
+            val legacy = activationBody(fixture.context, fixture.bootstrap)
+            val response = fixture.routes.post("/v1/bootstrap/activate", legacy)
+            check(response.status != 200)
+            fixture.requireNonOperational()
+        }
+    },
+    "selfcare-enrollment-wrong-http-origin" to {
+        SelfCareFixture().use { fixture ->
+            val issued = fixture.begin().json()
+            val response = fixture.post("enrollment/complete", fixture.evidence(issued), issued.string("csrfToken"),
+                origin = "https://other.bg-open-wallet.test")
+            check(response.status == 400 && response.json().string("error") == "ORIGIN_REJECTED")
+            fixture.requireNonOperational()
+        }
+    },
+    "selfcare-enrollment-csrf" to {
+        SelfCareFixture().use { fixture ->
+            val issued = fixture.begin().json()
+            for (token in listOf(null, SecureValues().sessionToken())) {
+                val response = fixture.post("enrollment/complete", fixture.evidence(issued), token)
+                check(response.status == 400 && response.json().string("error") == "ENROLLMENT_REFUSED")
+                fixture.requireNonOperational()
+            }
+        }
+    },
+    "selfcare-enrollment-wrong-bootstrap-secret" to {
+        SelfCareFixture().use { fixture ->
+            val unknown = fixture.binding + ("attemptId" to SecureValues().id128())
+            val invalid = fixture.begin(secret = SecureValues().sessionToken())
+            val absent = fixture.begin(unknown)
+            check(invalid.status == 400 && invalid.body == absent.body)
+            fixture.requireNonOperational()
+        }
+    },
+    "selfcare-enrollment-wrong-account" to {
+        SelfCareFixture().use { fixture ->
+            val other = fixture.context.service.startBootstrap(StartBootstrapCommand())
+            val binding = fixture.binding + ("accountReference" to other.accountHandle)
+            check(fixture.begin(binding).json().string("error") == "ENROLLMENT_REFUSED")
+            val issued = fixture.begin().json()
+            val response = fixture.post("enrollment/complete", fixture.evidence(issued) + binding, issued.string("csrfToken"))
+            check(response.status == 400 && response.json().string("error") == "ENROLLMENT_REFUSED")
+            fixture.requireNonOperational()
+        }
+    },
+    "selfcare-enrollment-cancelled" to {
+        SelfCareFixture().use { fixture ->
+            val issued = fixture.begin().json()
+            val token = issued.string("csrfToken")
+            val cancelled = fixture.post("enrollment/cancel", fixture.binding + ("challenge" to issued.string("challenge")), token)
+            check(cancelled.status == 200 && cancelled.json().string("state") == "CANCELLED")
+            val response = fixture.post("enrollment/complete", fixture.evidence(issued), token)
+            check(response.status == 400 && response.json().string("error") == "ENROLLMENT_REFUSED")
+            fixture.requireNonOperational()
+        }
+    },
+    "selfcare-enrollment-consumed-challenge-replay" to {
+        SelfCareFixture().use { fixture ->
+            val issued = fixture.begin().json()
+            val token = issued.string("csrfToken")
+            val initial = fixture.post("enrollment/complete", fixture.evidence(issued, flags = 0x41), token)
+            check(initial.status == 400 && initial.json().string("error") == "ENROLLMENT_REFUSED")
+            val replay = fixture.post("enrollment/complete", fixture.evidence(issued), token)
+            check(replay.status == 400 && replay.json().string("error") == "ENROLLMENT_REFUSED")
+            fixture.requireNonOperational()
+        }
+    },
+    "selfcare-enrollment-expired" to {
+        SelfCareFixture().use { fixture ->
+            val issued = fixture.begin().json()
+            fixture.context.clock.advance(Duration.ofMinutes(5))
+            val response = fixture.post("enrollment/complete", fixture.evidence(issued), issued.string("csrfToken"))
+            check(response.status == 400 && response.json().string("error") == "ENROLLMENT_EXPIRED")
+            check(fixture.context.repository.findRecoveryEnrollment(fixture.bootstrap.attemptId) == null)
+            check(fixture.context.repository.findUnit(fixture.bootstrap.unitHandle) == null)
+        }
+    },
+    "selfcare-enrollment-recovery-key-rejected-as-device-key" to {
+        SelfCareFixture().use { fixture ->
+            val issued = fixture.begin().json()
+            val shared = ecKeyPair()
+            val proof = fixture.evidence(issued, signingKey = shared, registeredKey = shared)
+            check(fixture.post("enrollment/complete", proof, issued.string("csrfToken")).status == 200)
+            val denied = fixture.activate(shared)
+            check(denied.status != 200 && denied.json().string("code") == "WUA_RECOVERY_ENROLLMENT_REQUIRED")
+            check(fixture.context.repository.findUnit(fixture.bootstrap.unitHandle) == null)
+        }
+    },
+).apply {
+    val invalid: Map<String, (SelfCareFixture, JsonValue.Object) -> Map<String, String>> = mapOf(
+        "wrong-client-origin" to { fixture, issued -> fixture.evidence(issued, origin = "https://example.test") },
+        "wrong-rp-id" to { fixture, issued -> fixture.evidence(issued, rpId = "bg-open-wallet.test") },
+        "missing-registration-uv" to { fixture, issued -> fixture.evidence(issued, flags = 0x41) },
+        "missing-confirmation-uv" to { fixture, issued -> fixture.evidence(issued, confirmationFlags = 0x01) },
+        "wrong-confirmation-key" to { fixture, issued -> fixture.evidence(issued, signingKey = ecKeyPair()) },
+    )
+    invalid.forEach { (name, payload) ->
+        put("selfcare-enrollment-$name") {
+            SelfCareFixture().use { fixture ->
+                val issued = fixture.begin().json()
+                val response = fixture.post("enrollment/complete", payload(fixture, issued), issued.string("csrfToken"))
+                check(response.status == 400 && response.json().string("error") == "ENROLLMENT_REFUSED")
+                fixture.requireNonOperational()
+            }
+        }
+    }
+}
+
 fun main(args: Array<String>) {
     val tests = linkedMapOf<String, () -> Unit>(
         "activation-idempotency" to ::testActivationAndIdempotency,
@@ -1853,7 +2152,10 @@ fun main(args: Array<String>) {
             val counts = ConditionVerification.run(PathHolder.componentRoot())
             check(counts == LedgerCounts(19, 42))
         },
-    ).apply { putAll(lifecycleTests()) }
+    ).apply {
+        putAll(lifecycleTests())
+        putAll(fullSelfCareTests())
+    }
     check(tests.keys.containsAll(NORMAL_RECONCILIATION_PROPERTIES)) {
         "a reconciliation obligation points to an unregistered test"
     }

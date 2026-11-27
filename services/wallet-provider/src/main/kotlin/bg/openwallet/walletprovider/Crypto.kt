@@ -17,6 +17,7 @@ import java.security.spec.ECPublicKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import java.util.Base64
 
 object Encoding {
@@ -158,17 +159,26 @@ class WebAuthnVerifier(
     private val rpId: String = "selfcare.bg-open-wallet.test",
     private val origin: String = "https://selfcare.bg-open-wallet.test",
 ) {
-    fun verify(bootstrap: Bootstrap, clientDataJson: ByteArray, attestationObject: ByteArray): WebAuthnCredential {
+    fun verify(bootstrap: Bootstrap, clientDataJson: ByteArray, attestationObject: ByteArray): WebAuthnCredential =
+        verifyRegistration(bootstrap.webauthnChallenge, bootstrap.expiresAt, clientDataJson, attestationObject, 16..16)
+
+    internal fun verifyRegistration(
+        challenge: String,
+        expiresAt: Instant,
+        clientDataJson: ByteArray,
+        attestationObject: ByteArray,
+        credentialLengths: IntRange,
+    ): WebAuthnCredential {
         val clientDataBytes = clientDataJson.copyOf()
         val attestationBytes = attestationObject.copyOf()
-        if (!clock.instant().isBefore(bootstrap.expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
+        if (!clock.instant().isBefore(expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
         val client = Json.parse(clientDataBytes.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
             ?: throw WalletProviderException("WUA_WEBAUTHN_INVALID")
         if (client.fields.keys != setOf("type", "challenge", "origin", "crossOrigin")) {
             throw WalletProviderException("WUA_WEBAUTHN_INVALID")
         }
         if (client.string("type") != "webauthn.create" ||
-            client.string("challenge") != bootstrap.webauthnChallenge ||
+            client.string("challenge") != challenge ||
             client.string("origin") != origin ||
             (client.fields["crossOrigin"] as? JsonValue.BooleanValue)?.value != false
         ) {
@@ -196,7 +206,7 @@ class WebAuthnVerifier(
         val signCount = ByteBuffer.wrap(authData, 33, 4).int.toLong() and 0xffffffffL
         val credentialLength = ByteBuffer.wrap(authData, 53, 2).short.toInt() and 0xffff
         val credentialEnd = 55 + credentialLength
-        if (credentialLength != 16 || credentialEnd >= authData.size) {
+        if (credentialLength !in credentialLengths || credentialEnd >= authData.size) {
             throw WalletProviderException("WUA_WEBAUTHN_INVALID")
         }
         val credentialId = Encoding.base64Url(authData.copyOfRange(55, credentialEnd))

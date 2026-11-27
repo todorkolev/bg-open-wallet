@@ -33,6 +33,7 @@ class WalletProviderConfig(
     val cleanupSigner: SignerBinding,
     expectedIssuers: Map<IssuanceKind, String>,
     issuerCallbackSecret: ByteArray,
+    val executionOverlay: String? = null,
 ) {
     val expectedIssuers: Map<IssuanceKind, String> = expectedIssuers.toMap()
     private val issuerCallbackSecretBytes = issuerCallbackSecret.copyOf()
@@ -56,10 +57,16 @@ class WalletProviderService(
     private val statusCandidate: () -> Int = { java.security.SecureRandom().nextInt(12_288) },
     private val lifecycle: WalletLifecycleService? = null,
 ) {
+    val fullSelfCareEnabled: Boolean get() = config.executionOverlay == FULL_EXECUTION_OVERLAY
+    internal val selfCare by lazy {
+        if (fullSelfCareEnabled) FullSelfCare(repository, checkNotNull(lifecycle), clock, secureValues) else null
+    }
+
     private val repositoryReadinessInFlight = AtomicBoolean()
     private val keyReadinessInFlight = AtomicBoolean()
 
     init {
+        require(!fullSelfCareEnabled || lifecycle != null)
         config.wiaSigner.validateAt(clock.instant())
         config.kaSigner.validateAt(clock.instant())
         config.cleanupSigner.validateAt(clock.instant())
@@ -127,7 +134,10 @@ class WalletProviderService(
         }
         if (bootstrap.disposition != BootstrapDisposition.OPEN) throw WalletProviderException("WUA_REPLAY")
         if (!clock.instant().isBefore(bootstrap.expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
-        val webAuthn = try {
+        val webAuthn = if (fullSelfCareEnabled) {
+            repository.findRecoveryEnrollment(bootstrap.attemptId)
+                ?: throw WalletProviderException("WUA_RECOVERY_ENROLLMENT_REQUIRED")
+        } else try {
             webAuthnVerifier.verify(bootstrap, command.clientDataJson, command.attestationObject)
         } catch (error: WalletProviderException) {
             throw error
@@ -260,6 +270,9 @@ class WalletProviderService(
         val count = if (command.kind == IssuanceKind.PROOF_OF_AGE) 30 else 1
         if (command.targetKeys.size != count || command.targetKeys.distinct().size != count) {
             throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
+        }
+        if (fullSelfCareEnabled && unit.webAuthn.publicKey in command.targetKeys) {
+            throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
         }
         val targetKeys = command.targetKeys.mapIndexed { index, jwk ->
             jwk.requireValid()

@@ -534,6 +534,26 @@ class WalletLifecycleService internal constructor(
     }
 
     @Synchronized
+    internal fun selfCareUnit(accountHandle: String): String? =
+        store.load().units.values.firstOrNull { it.accountHandle == accountHandle }?.unitHandle
+
+    @Synchronized
+    internal fun selfCareState(accountHandle: String, unitHandle: String): String? {
+        val snapshot = store.load()
+        val unit = snapshot.units[unitHandle]?.takeIf { it.accountHandle == accountHandle } ?: return null
+        if (unit.state != UnitState.REVOKED &&
+            (snapshot.userHolds.values.any { it.unitHandle == unitHandle && it.releasedAt == null } ||
+                snapshot.riskHolds.values.any { it.unitHandle == unitHandle && it.releasedAt == null })
+        ) return "HELD"
+        return unit.state.name
+    }
+
+    @Synchronized
+    internal fun confirmSelfCareAssertion(assertion: HolderAssertion) {
+        store.save(authenticated(store.load(), assertion))
+    }
+
+    @Synchronized
     internal fun registerStatusSource(unitHandle: String, reference: StatusIndexRef) {
         var snapshot = store.load()
         require(reference.kind != StatusIndexKind.PROOF_OF_AGE_STATUS)
@@ -1005,7 +1025,7 @@ class WalletLifecycleService internal constructor(
     }
 }
 
-private class WebAuthnLifecycleAssertionVerifier(
+internal class WebAuthnLifecycleAssertionVerifier(
     private val clock: Clock,
     private val rpId: String = "selfcare.bg-open-wallet.test",
     private val origin: String = "https://selfcare.bg-open-wallet.test",

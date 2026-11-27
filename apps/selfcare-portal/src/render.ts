@@ -129,12 +129,12 @@ function supportControls(locale: Locale): string {
       <button type="submit" data-session-required disabled>${copy.support}</button></form></section>`;
 }
 
-function rightsControls(locale: Locale): string {
+function rightsControls(locale: Locale, intakeOnly = false): string {
   const copy = controls[locale];
   return `<section class="card" aria-labelledby="rights-actions-heading"><h2 id="rights-actions-heading">${copy.rights}</h2>
     <form id="rights-form" aria-describedby="status"><label for="controller">${copy.controller}</label>
       <input id="controller" name="controller" value="controller-one" pattern="[a-z][a-z0-9-]{2,63}" required>
-      <label for="rights-state">${copy.state}</label><select id="rights-state" name="state">${RIGHTS_STATES.map((state) => `<option value="${state}">${state}</option>`).join("")}</select>
+      ${intakeOnly ? "" : `<label for="rights-state">${copy.state}</label><select id="rights-state" name="state">${RIGHTS_STATES.map((state) => `<option value="${state}">${state}</option>`).join("")}</select>`}
       <button type="submit">${copy.rights}</button></form></section>`;
 }
 
@@ -188,13 +188,91 @@ function setSession(value){session={sessionId:value.sessionId,csrfToken:value.cs
 async function send(path,options={}){const response=await fetch(path,options);const body=await response.json();if(!response.ok){if(body.error==='SESSION_EXPIRED'||body.error==='SESSION_REJECTED'){session=null;document.querySelectorAll('[data-session-required]').forEach(control=>{control.disabled=true;});clearProtected();}throw new Error(body.error||'REQUEST_REJECTED');}return body;}
 function jsonOptions(value,protectedRequest=false,bearerOnly=false){const headers={'content-type':'application/json'};if(protectedRequest||bearerOnly){if(session===null)throw new Error('SESSION_REJECTED');headers.authorization='Bearer '+session.sessionId;if(protectedRequest)headers['x-csrf-token']=session.csrfToken;}return {method:'POST',headers,body:JSON.stringify(value)};}
 async function perform(action){try{await action();}catch(error){status.textContent=text.error+' '+(error instanceof Error?error.message:'REQUEST_REJECTED');}}
-authenticationForm.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{const body=await send('/api/auth/challenges',jsonOptions({accountReference:account.value}));challengeState={accountReference:account.value,challenge:body.challenge,publicKey:body.publicKey};completeButton.disabled=false;cancelButton.disabled=false;status.textContent=text.challenge;});});
-cancelButton.addEventListener('click',()=>perform(async()=>{await send('/api/auth/cancellations',jsonOptions({challenge:challengeState.challenge}));challengeState=null;completeButton.disabled=true;cancelButton.disabled=true;status.textContent=text.cancelled;}));
-completeButton.addEventListener('click',()=>perform(async()=>{if(challengeState===null)throw new Error('CHALLENGE_NOT_ACTIVE');const publicKey={...challengeState.publicKey,challenge:base64urlBytes(challengeState.publicKey.challenge),allowCredentials:challengeState.publicKey.allowCredentials.map(item=>({...item,id:base64urlBytes(item.id)}))};const credential=await navigator.credentials.get({publicKey});if(credential===null)throw new Error('ASSERTION_REJECTED');const assertion={authenticatorData:base64url(credential.response.authenticatorData),clientDataJSON:base64url(credential.response.clientDataJSON),credentialId:base64url(credential.rawId),signature:base64url(credential.response.signature)};const body=await send('/api/auth/assertions',jsonOptions({accountReference:challengeState.accountReference,assertion}));challengeState=null;completeButton.disabled=true;cancelButton.disabled=true;setSession(body);status.textContent=text.ready;}));
+authenticationForm?.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{const body=await send('/api/auth/challenges',jsonOptions({accountReference:account.value}));challengeState={accountReference:account.value,challenge:body.challenge,publicKey:body.publicKey};completeButton.disabled=false;cancelButton.disabled=false;status.textContent=text.challenge;});});
+cancelButton?.addEventListener('click',()=>perform(async()=>{await send('/api/auth/cancellations',jsonOptions({challenge:challengeState.challenge}));challengeState=null;completeButton.disabled=true;cancelButton.disabled=true;status.textContent=text.cancelled;}));
+completeButton?.addEventListener('click',()=>perform(async()=>{if(challengeState===null)throw new Error('CHALLENGE_NOT_ACTIVE');const publicKey={...challengeState.publicKey,challenge:base64urlBytes(challengeState.publicKey.challenge),allowCredentials:challengeState.publicKey.allowCredentials.map(item=>({...item,id:base64urlBytes(item.id)}))};const credential=await navigator.credentials.get({publicKey});if(credential===null)throw new Error('ASSERTION_REJECTED');const assertion={authenticatorData:base64url(credential.response.authenticatorData),clientDataJSON:base64url(credential.response.clientDataJSON),credentialId:base64url(credential.rawId),signature:base64url(credential.response.signature)};const body=await send('/api/auth/assertions',jsonOptions({accountReference:challengeState.accountReference,assertion}));challengeState=null;completeButton.disabled=true;cancelButton.disabled=true;setSession(body);status.textContent=text.ready;}));
 document.querySelector('#load-units')?.addEventListener('click',()=>perform(async()=>{clearProtected();if(session===null)throw new Error('SESSION_REJECTED');const body=await send('/api/units',{headers:{authorization:'Bearer '+session.sessionId}});unitList.replaceChildren(...body.units.map(unit=>{const item=document.createElement('li');item.textContent=unit.unitReference+' — '+unit.state;return item;}));outcomePanel.hidden=false;unitList.hidden=false;outcome.textContent='';status.textContent=text.success;}));
 document.querySelector('#lifecycle-form')?.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{clearProtected();const action=document.querySelector('#lifecycle-action').value;show(await send('/api/lifecycle-actions',jsonOptions({action},true)));});});
 document.querySelector('#recovery-form')?.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{clearProtected();const activationKind=document.querySelector('#activation-kind').value;const request={activationKind,factors:[...document.querySelectorAll('input[name="factor"]:checked')].map(input=>input.value),lostUnitOverlap:document.querySelector('#lost-unit-overlap').checked};if(activationKind==='LOST_UNIT_REPLACEMENT')request.lostUnitPrerequisite='COMPLETE_UNIT_TERMINAL_WIA_KA_INVALID_OUTBOX_COMMIT';show(await send('/api/recovery',jsonOptions(request,true)));});});
 document.querySelector('#send-notice')?.addEventListener('click',()=>perform(async()=>{clearProtected();show(await send('/api/notices',jsonOptions({},true)));}));
 document.querySelector('#support-form')?.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{clearProtected();show(await send('/api/support',jsonOptions({runScope:document.querySelector('#run-scope').value},true)));});});
-document.querySelector('#rights-form')?.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{show(await send('/api/rights',jsonOptions({controller:document.querySelector('#controller').value,state:document.querySelector('#rights-state').value})));});});
+document.querySelector('#rights-form')?.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{show(await send('/api/rights',jsonOptions({controller:document.querySelector('#controller').value,state:document.querySelector('#rights-state')?.value})));});});
 `;
+
+export function renderFullScreen(locale: Locale): string {
+  const other = locale === "bg" ? "en" : "bg";
+  const copy = locale === "bg" ? {
+    navigation: "Език", language: "English", title: "Грижа за портфейла",
+    heading: "Настройте независим ключ за възстановяване",
+    details: "Използвайте данните от започнатото активиране. Изберете ключ за достъп, който ще остане достъпен, ако загубите устройството с портфейла. След създаването потвърдете с новия ключ.",
+    activate: "След записването на ключа завършете активирането в портфейла. После влезте тук с ключа си.",
+    account: "Препратка към профила", attempt: "Идентификатор на активирането", secret: "Код за свързване от портфейла",
+    prepare: "Подготви записване", create: "Създай ключ за достъп", cancel: "Отмени",
+    signIn: "Вход с ключ за достъп",
+    startSignIn: "Подготви вход", confirmSignIn: "Потвърди входа",
+    device: "Управление на устройството", load: "Провери състоянието",
+    action: "Действие при загубено устройство", hold: "Временно блокиране",
+    revoke: "Окончателно прекратяване", confirmAction: "Потвърди действието с ключа",
+    mailbox: "Отвори синтетичната пощенска кутия",
+  } : {
+    navigation: "Language", language: "Български", title: "Wallet self-care",
+    heading: "Set up an independent recovery passkey",
+    details: "Use the details from your pending activation. Choose a passkey you can still access if you lose the device that holds your wallet. After creating it, confirm with your new passkey.",
+    activate: "After saving the passkey, finish activation in the wallet. Then sign in here with your passkey.",
+    account: "Account reference", attempt: "Activation identifier", secret: "Binding code from your wallet",
+    prepare: "Prepare enrollment", create: "Create passkey", cancel: "Cancel",
+    signIn: "Sign in with a passkey",
+    startSignIn: "Prepare sign-in", confirmSignIn: "Confirm sign-in",
+    device: "Manage the Wallet Unit", load: "Check status",
+    action: "Action for a lost device", hold: "Temporarily hold the unit",
+    revoke: "Permanently revoke the unit", confirmAction: "Confirm the action with your passkey",
+    mailbox: "Open the synthetic mailbox",
+  };
+  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="referrer" content="no-referrer"><title>${copy.title}</title><style>${style}</style></head>
+    <body><header><div><h1>${copy.title}</h1><nav aria-label="${copy.navigation}"><a lang="${other}" hreflang="${other}" href="/enroll?lang=${other}">${copy.language}</a></nav></div></header>
+    <main id="main"><p class="notice" role="note"><span lang="en">SYNTHETIC TEST / NOT CERTIFIED</span></p>
+      <p><a href="/rights?lang=${locale}">${LABELS[locale].rightsHeading}</a></p>
+      <section class="card" aria-labelledby="enrollment-heading"><h2 id="enrollment-heading">${copy.heading}</h2><p>${copy.details}</p>
+        <form id="enrollment-form" method="post" action="/enroll" aria-describedby="status">
+          <label for="enrollment-account">${copy.account}</label><input id="enrollment-account" name="account" required maxlength="22" autocomplete="off">
+          <label for="attempt-id">${copy.attempt}</label><input id="attempt-id" name="attempt" required maxlength="22" autocomplete="off">
+          <label for="binding-secret">${copy.secret}</label><input id="binding-secret" name="secret" type="password" required maxlength="43" autocomplete="off">
+          <div class="actions"><button type="submit" id="enrollment-prepare">${copy.prepare}</button>
+            <button id="enrollment-create" type="button" disabled>${copy.create}</button>
+            <button id="enrollment-cancel" type="button" class="secondary" disabled>${copy.cancel}</button></div>
+        </form><p id="enrollment-next" hidden>${copy.activate}</p>
+      </section>
+      <section class="card" aria-labelledby="authentication-heading"><h2 id="authentication-heading">${copy.signIn}</h2>
+        <form id="full-auth-form" aria-describedby="status">
+          <label for="full-account">${copy.account}</label><input id="full-account" name="account" required maxlength="22" autocomplete="username">
+          <div class="actions"><button id="full-auth-prepare" type="submit">${copy.startSignIn}</button>
+            <button id="full-auth-confirm" type="button" disabled>${copy.confirmSignIn}</button></div>
+        </form>
+      </section>
+      <section class="card" id="device-controls" aria-labelledby="device-heading" hidden><h2 id="device-heading">${copy.device}</h2>
+        <button id="full-load-unit" type="button">${copy.load}</button>
+        <form id="full-lifecycle-form" aria-describedby="status"><label for="full-action">${copy.action}</label>
+          <select id="full-action" name="action"><option value="HOLD">${copy.hold}</option><option value="REVOKE">${copy.revoke}</option></select>
+          <button type="submit">${copy.confirmAction}</button></form>
+        <p id="unit-outcome" hidden></p>
+        <a id="mailbox-link" href="https://mailbox.bg-open-wallet.test" hidden>${copy.mailbox}</a>
+      </section>
+      <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
+      <p id="error" role="alert" aria-live="assertive" aria-atomic="true"></p>
+    </main><footer><p>${LABELS[locale].synthetic}</p></footer>
+    <script type="module" src="/full.js"></script></body></html>`;
+}
+
+export function renderFullRightsScreen(locale: Locale): string {
+  const copy = LABELS[locale];
+  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="referrer" content="no-referrer"><title>${copy.rightsHeading}</title><style>${style}</style></head>
+    <body><header><div><h1>${copy.rightsHeading}</h1><a href="/enroll?lang=${locale}">${copy.title}</a></div></header>
+    <main id="main"><p class="notice" role="note"><span lang="en">SYNTHETIC TEST / NOT CERTIFIED</span></p>
+      <p>${copy.rightsBody}</p>${rightsControls(locale, true)}
+      <p id="status" role="status" aria-live="polite"></p>
+      <section id="outcome-panel" class="card" aria-labelledby="outcome-heading" hidden><h2 id="outcome-heading">${controls[locale].outcome}</h2>
+        <ul id="unit-list" hidden></ul><pre id="outcome"></pre></section></main>
+    <script type="module" src="/app.js" data-locale="${locale}" data-path="/rights"></script></body></html>`;
+}

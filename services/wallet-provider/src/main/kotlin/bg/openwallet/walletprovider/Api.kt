@@ -46,6 +46,32 @@ fun Application.walletProviderApi(
                 }
             }
         }
+        service.selfCare?.let { selfCare ->
+            SELFCARE_REQUEST_FIELDS.forEach { (operation, fields) ->
+                post("/v1/selfcare/$operation") {
+                    call.response.header(HttpHeaders.CacheControl, "no-store")
+                    call.response.header("Referrer-Policy", "no-referrer")
+                    call.response.header("X-Content-Type-Options", "nosniff")
+                    val (payload, status) = try {
+                        if (call.request.headers.getAll(HttpHeaders.Origin) != listOf(SELFCARE_ORIGIN)) {
+                            throw SelfCareRejected("ORIGIN_REJECTED")
+                        }
+                        call.requireJsonContentType()
+                        val request = call.receiveSelfCareObject(fields)
+                        selfCare.handle(
+                            operation, request, call.request.local.remoteHost,
+                            call.request.headers.getAll(HttpHeaders.Authorization)?.singleOrNull(),
+                            call.request.headers.getAll("X-CSRF-Token")?.singleOrNull(),
+                        ) to HttpStatusCode.OK
+                    } catch (error: SelfCareRejected) {
+                        Json.objectOf("error" to Json.quote(error.code)) to HttpStatusCode.BadRequest
+                    } catch (_: RuntimeException) {
+                        "{\"error\":\"REQUEST_REJECTED\"}" to HttpStatusCode.BadRequest
+                    }
+                    call.respondText(payload, ContentType.Application.Json, status)
+                }
+            }
+        }
         post("/v1/bootstrap") {
             publicResponse {
                 call.requireJsonContentType()
@@ -69,15 +95,17 @@ fun Application.walletProviderApi(
             publicResponse {
                 call.requireJsonContentType()
                 call.rejectUnexpectedRequest(setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"))
+                val activationFields = setOf("attempt_id", "binding_secret", "device_evidence", "device_evidence_signature")
+                val registrationFields = setOf("attestation_object", "client_data_json")
                 val request = call.receiveObject(
-                    setOf("attempt_id", "attestation_object", "binding_secret", "client_data_json", "device_evidence", "device_evidence_signature"),
+                    if (service.fullSelfCareEnabled) activationFields else activationFields + registrationFields,
                 )
                 val result = service.activate(
                     ActivateCommand(
                         request.string("attempt_id"),
                         request.string("binding_secret"),
-                        Encoding.decodeBase64Url(request.string("client_data_json")),
-                        Encoding.decodeBase64Url(request.string("attestation_object")),
+                        if (service.fullSelfCareEnabled) byteArrayOf() else Encoding.decodeBase64Url(request.string("client_data_json")),
+                        if (service.fullSelfCareEnabled) byteArrayOf() else Encoding.decodeBase64Url(request.string("attestation_object")),
                         Encoding.decodeBase64Url(request.string("device_evidence")),
                         Encoding.decodeBase64Url(request.string("device_evidence_signature")),
                     ),
@@ -470,6 +498,22 @@ fun Application.walletProviderApi(
     }
 }
 
+private val SELFCARE_ENROLLMENT_BINDING = setOf("accountReference", "attemptId")
+private val SELFCARE_ASSERTION_FIELDS = setOf("challenge", "credentialId", "clientDataJSON", "authenticatorData", "signature")
+private val SELFCARE_REQUEST_FIELDS = mapOf(
+    "enrollment/start" to SELFCARE_ENROLLMENT_BINDING + "bindingSecret",
+    "enrollment/complete" to SELFCARE_ENROLLMENT_BINDING + setOf(
+        "challenge", "credentialId", "clientDataJSON", "attestationObject", "confirmationCredentialId",
+        "confirmationClientDataJSON", "confirmationAuthenticatorData", "confirmationSignature",
+    ),
+    "enrollment/cancel" to SELFCARE_ENROLLMENT_BINDING + "challenge",
+    "auth/start" to setOf("accountReference"),
+    "auth/complete" to SELFCARE_ASSERTION_FIELDS,
+    "units" to emptySet(),
+    "lifecycle/start" to setOf("action"),
+    "lifecycle/complete" to SELFCARE_ASSERTION_FIELDS,
+)
+
 private val LIFECYCLE_ASSERTION_FIELDS = setOf(
     "account_handle", "authenticator_data", "challenge_id", "client_data_json", "credential_id",
     "request_id", "signature", "unit_handle",
@@ -495,6 +539,13 @@ private suspend fun io.ktor.server.application.ApplicationCall.receiveObject(
     val text = receiveText()
     if (text.toByteArray(Charsets.UTF_8).size > 1_048_576) throw WalletProviderException("WUA_REQUEST_INVALID")
     return parseRequestObject(text, allowedFields, requiredFields)
+}
+
+@Suppress("DEPRECATION")
+private suspend fun io.ktor.server.application.ApplicationCall.receiveSelfCareObject(fields: Set<String>): JsonValue.Object {
+    val bytes = receiveChannel().readRemaining(65_537L).readBytes()
+    if (bytes.size > 65_536) throw SelfCareRejected("REQUEST_REJECTED")
+    return parseRequestObject(strictUtf8(bytes), fields)
 }
 
 @Suppress("DEPRECATION")

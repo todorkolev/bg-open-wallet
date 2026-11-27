@@ -2,8 +2,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 
 import { SelfCareApplication } from "./application.ts";
 import { EXTERNAL_RECOVERY_FACTORS, type RecoveryRequest } from "./recovery-policy.ts";
-import { RIGHTS_STATES, SCREEN_PATHS, type Locale, type RightsState } from "./profile.ts";
-import { CLIENT_SCRIPT, renderScreen } from "./render.ts";
+import { RIGHTS_STATES, SCREEN_PATHS, WEBAUTHN_PROFILE, type Locale, type RightsState } from "./profile.ts";
+import { CLIENT_SCRIPT, renderScreen, renderFullScreen, renderFullRightsScreen } from "./render.ts";
+import { FULL_CLIENT_SCRIPT } from "./full-client.ts";
+import { FULL_OPERATIONS, fullProvider, type FullProvider } from "./full-provider.ts";
 import type { WebAuthnAssertion } from "./webauthn.ts";
 
 const MAXIMUM_BODY_BYTES = 65_536;
@@ -91,10 +93,45 @@ function recoveryRequest(value: Record<string, unknown>): RecoveryRequest {
   return value as unknown as RecoveryRequest;
 }
 
-export function createSelfCareServer(application = new SelfCareApplication()) {
+export function createSelfCareServer(application = new SelfCareApplication(), provider?: FullProvider) {
   return createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     try {
+      if (provider !== undefined) {
+        if (request.method === "GET" && ["/", "/enroll", "/status"].includes(url.pathname)) {
+          html(response, renderFullScreen(locale(url)));
+          return;
+        }
+        if (request.method === "GET" && url.pathname === "/rights") {
+          html(response, renderFullRightsScreen(locale(url)));
+          return;
+        }
+        if (request.method === "GET" && url.pathname === "/full.js") {
+          response.writeHead(200, { ...sharedHeaders, "content-type": "text/javascript; charset=utf-8" });
+          response.end(FULL_CLIENT_SCRIPT);
+          return;
+        }
+        if (request.method === "POST") {
+          const operation = FULL_OPERATIONS.find((item) => url.pathname === "/api/full/" + item);
+          if (operation !== undefined) {
+            if (request.headersDistinct.origin?.length !== 1 || request.headers.origin !== WEBAUTHN_PROFILE.allowedOrigins[0]) {
+              throw new Error("ORIGIN_REJECTED");
+            }
+            if (request.headers["content-type"] !== "application/json") throw new Error("MALFORMED_INPUT_REJECTED");
+            const result = await provider.request(operation, await body(request), {
+              authorization: request.headersDistinct.authorization?.length === 1 ? request.headers.authorization : undefined,
+              csrf: request.headersDistinct["x-csrf-token"]?.length === 1 ? csrf(request) : undefined,
+            });
+            json(response, result.status, result.value);
+            return;
+          }
+        }
+        // Rights intake remains accessible independently of a wallet or holder session.
+        if (!["/api/rights", "/app.js"].includes(url.pathname)) {
+          json(response, 404, { error: "ROUTE_NOT_FOUND" });
+          return;
+        }
+      }
       if (request.method === "GET" && SCREEN_PATHS.includes(url.pathname as never)) {
         html(response, renderScreen({
           path: url.pathname as (typeof SCREEN_PATHS)[number],
@@ -170,7 +207,7 @@ export function createSelfCareServer(application = new SelfCareApplication()) {
       }
       if (request.method === "POST" && url.pathname === "/api/rights") {
         const value = await body(request);
-        const expected = value.state === undefined ? ["controller"] : ["controller", "state"];
+        const expected = provider !== undefined || value.state === undefined ? ["controller"] : ["controller", "state"];
         exactKeys(value, expected);
         if (typeof value.controller !== "string" ||
             (value.state !== undefined && (typeof value.state !== "string" || !RIGHTS_STATES.includes(value.state as never)))) {
@@ -184,4 +221,9 @@ export function createSelfCareServer(application = new SelfCareApplication()) {
       json(response, 400, { error: error instanceof Error ? error.message : "REQUEST_REJECTED" });
     }
   });
+}
+
+if (import.meta.main) {
+  const provider = fullProvider(process.env.BGOW_EXECUTION_OVERLAY, process.env.BGOW_SELFCARE_WALLET_PROVIDER_URL);
+  createSelfCareServer(undefined, provider).listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
 }

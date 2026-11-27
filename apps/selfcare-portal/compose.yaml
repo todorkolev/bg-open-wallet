@@ -1,20 +1,26 @@
-# Repository-owned BGOW scaffold Compose profile for APP-SELFCARE.
-# Bounded skeleton over the empty component skeleton: it declares the future
-# inner image build binding only. It is not DOD-011 deployable runtime
-# evidence, it does not require the component Dockerfile or inner image to
-# exist yet, and it implements no transport, network or admission plane.
 name: bgow-app-selfcare
 services:
-  app-selfcare:
+  selfcare-service:
+    image: oci-selfcare-service
     build:
       context: "."
       dockerfile: "Dockerfile"
     profiles:
-      - "scaffold"
-    network_mode: "none"
+      - "synthetic-full-v1"
+    environment:
+      BGOW_EXECUTION_OVERLAY: "SYNTHETIC_FULL_V1"
+      BGOW_SELFCARE_WALLET_PROVIDER_URL: "${BGOW_SELFCARE_WALLET_PROVIDER_URL:?Set the isolated Wallet Provider URL}"
+    expose:
+      - "8080"
+    networks:
+      - full
     read_only: true
     user: "1000:1000"
     cap_drop:
       - "ALL"
     security_opt:
       - "no-new-privileges:true"
+networks:
+  full:
+    external: true
+    name: "${BGOW_FULL_NETWORK:?Set the isolated FULL network}"

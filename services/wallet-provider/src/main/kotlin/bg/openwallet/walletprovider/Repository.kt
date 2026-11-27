@@ -12,6 +12,8 @@ interface WalletRepository {
     fun findBootstrap(attemptId: String): Bootstrap?
     fun insertBootstrap(bootstrap: Bootstrap): Boolean
     fun updateBootstrapDisposition(attemptId: String, disposition: BootstrapDisposition)
+    fun findRecoveryEnrollment(attemptId: String): WebAuthnCredential?
+    fun saveRecoveryEnrollment(attemptId: String, credential: WebAuthnCredential, now: Instant): Boolean
     fun findUnit(unitHandle: String): UnitRecord?
     fun findUnitByCredentialId(credentialId: String): UnitRecord?
     fun findUnitBySessionTokenHash(sessionTokenHash: String): UnitRecord?
@@ -36,6 +38,7 @@ class InMemoryWalletRepository internal constructor(
     private val lifecycleStore: LifecycleStore? = null,
 ) : WalletRepository {
     private val bootstraps = linkedMapOf<String, Bootstrap>()
+    private val enrollments = linkedMapOf<String, WebAuthnCredential>()
     private val units = linkedMapOf<String, UnitRecord>()
     private val nonces = linkedMapOf<String, IssuerNonce>()
     private val statusIndices = mutableSetOf<Pair<String, Int>>()
@@ -57,8 +60,25 @@ class InMemoryWalletRepository internal constructor(
     }
     override fun updateBootstrapDisposition(attemptId: String, disposition: BootstrapDisposition) = synchronized(this) {
         val current = bootstraps[attemptId] ?: throw WalletProviderException("WUA_REPLAY")
+        if (current.disposition == BootstrapDisposition.COMMITTED) throw WalletProviderException("WUA_REPLAY")
         bootstraps[attemptId] = current.copy(disposition = disposition)
     }
+    override fun findRecoveryEnrollment(attemptId: String): WebAuthnCredential? =
+        synchronized(this) { enrollments[attemptId] }
+
+    override fun saveRecoveryEnrollment(attemptId: String, credential: WebAuthnCredential, now: Instant): Boolean =
+        synchronized(this) {
+            val bootstrap = bootstraps[attemptId] ?: return@synchronized false
+            if (bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt) ||
+                attemptId in enrollments || enrollments.values.any {
+                    it.credentialId == credential.credentialId || it.publicKey == credential.publicKey
+                } || units.values.any { unit -> unit.deviceKeys.values.any { it.publicKey == credential.publicKey } } ||
+                credential.publicKey.canonicalJson() in targetKeys
+            ) return@synchronized false
+            enrollments[attemptId] = credential
+            true
+        }
+
     override fun findUnit(unitHandle: String): UnitRecord? = synchronized(this) { units[unitHandle] }
     override fun findUnitByCredentialId(credentialId: String): UnitRecord? = synchronized(this) {
         units.values.firstOrNull { it.webAuthn.credentialId == credentialId }
@@ -85,6 +105,9 @@ class InMemoryWalletRepository internal constructor(
         }
         if (units.values.any { it.webAuthn.credentialId == unit.webAuthn.credentialId }) {
             throw WalletProviderException("WUA_REPLAY")
+        }
+        if (unit.deviceKeys.values.any { device -> enrollments.values.any { it.publicKey == device.publicKey } }) {
+            throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
         }
         val stagedUnits = LinkedHashMap(units).apply { put(unit.unitHandle, unit) }
         if (failAfterActivationUnitWrite) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
@@ -139,6 +162,9 @@ class InMemoryWalletRepository internal constructor(
         if (currentNonce != preparation.nonce || currentNonce.consumed) {
             throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         }
+        if (preparation.targetKeys.any { target -> enrollments.values.any { it.publicKey == target.publicKey } }) {
+            throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
+        }
         val canonicalKeys = preparation.targetKeys.map { it.publicKey.canonicalJson() }
         if (canonicalKeys.any { it in targetKeys }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
         val stagedStatus = mutableSetOf<Pair<String, Int>>()
@@ -183,13 +209,15 @@ class JdbcWalletRepository internal constructor(
     private val activationCommitHook: () -> Unit = {},
     private val issuanceCommitHook: () -> Unit = {},
     private val lifecycleStore: JdbcLifecycleStore? = null,
+    private val fullSelfCareEnabled: Boolean = false,
 ) : WalletRepository {
     init { Class.forName("org.postgresql.Driver") }
 
     override fun ping(): Boolean = try {
         connection().use { connection ->
             connection.setNetworkTimeout(DIRECT_EXECUTOR, READINESS_TIMEOUT_MILLIS)
-            connection.isValid(READINESS_TIMEOUT_SECONDS) && requiredTables.all { table ->
+            connection.isValid(READINESS_TIMEOUT_SECONDS) &&
+                (if (fullSelfCareEnabled) requiredTables + "wp_recovery_enrollment" else requiredTables).all { table ->
                 queryOne(connection, "SELECT to_regclass(current_schema() || ?) IS NOT NULL", ".$table") { it.getBoolean(1) } == true
             }
         }
@@ -214,13 +242,58 @@ class JdbcWalletRepository internal constructor(
     }
     override fun updateBootstrapDisposition(attemptId: String, disposition: BootstrapDisposition) {
         connection().use { connection ->
-            connection.prepareStatement("UPDATE wp_bootstrap SET disposition=? WHERE attempt_id=?").use { statement ->
+            connection.prepareStatement("UPDATE wp_bootstrap SET disposition=? WHERE attempt_id=? AND disposition<>'COMMITTED'").use { statement ->
                 statement.setString(1, disposition.name)
                 statement.setString(2, attemptId)
                 if (statement.executeUpdate() != 1) throw WalletProviderException("WUA_REPLAY")
             }
         }
     }
+    override fun findRecoveryEnrollment(attemptId: String): WebAuthnCredential? = connection().use {
+        queryOne(it, "SELECT * FROM wp_recovery_enrollment WHERE attempt_id=?", attemptId) { row ->
+            WebAuthnCredential(
+                row.getString("credential_id"), P256PublicJwk(row.getString("public_x"), row.getString("public_y")),
+                row.getLong("sign_count"),
+            )
+        }
+    }
+
+    override fun saveRecoveryEnrollment(attemptId: String, credential: WebAuthnCredential, now: Instant): Boolean =
+        connection().use { connection ->
+            connection.autoCommit = false
+            lockRecoveryKeys(connection)
+            val bootstrap = queryOne(
+                connection, "SELECT * FROM wp_bootstrap WHERE attempt_id=? FOR UPDATE", attemptId, mapper = ::bootstrap,
+            ) ?: return@use false
+            if (bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt)) return@use false
+            val key = credential.publicKey
+            val isTargetKey = queryOne(
+                connection, "SELECT 1 FROM wp_target_key WHERE public_jwk=?", key.canonicalJson(),
+            ) { true } == true
+            val isDeviceKey = connection.prepareStatement(
+                """SELECT 1 FROM wp_unit, LATERAL unnest(string_to_array(device_keys, ';')) AS key
+                   WHERE split_part(key, ',', 2)=? AND split_part(key, ',', 3)=? LIMIT 1""",
+            ).use { statement ->
+                statement.setString(1, key.x)
+                statement.setString(2, key.y)
+                statement.executeQuery().use { it.next() }
+            }
+            if (isTargetKey || isDeviceKey) return@use false
+            val inserted = connection.prepareStatement(
+                """INSERT INTO wp_recovery_enrollment(attempt_id,credential_id,public_x,public_y,sign_count)
+                    VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING""",
+            ).use { statement ->
+                statement.setString(1, attemptId)
+                statement.setString(2, credential.credentialId)
+                statement.setString(3, credential.publicKey.x)
+                statement.setString(4, credential.publicKey.y)
+                statement.setLong(5, credential.signCount)
+                statement.executeUpdate() == 1
+            }
+            connection.commit()
+            inserted
+        }
+
     override fun findUnit(unitHandle: String): UnitRecord? = connection().use {
         queryOne(it, "SELECT * FROM wp_unit WHERE unit_handle = ?", unitHandle, mapper = ::unit)
     }
@@ -235,6 +308,7 @@ class JdbcWalletRepository internal constructor(
         connection().use { connection ->
             connection.autoCommit = false
             try {
+                if (fullSelfCareEnabled) requireSeparateWalletKeys(connection, unit.deviceKeys.values)
                 val current = queryOne(
                     connection, "SELECT * FROM wp_bootstrap WHERE attempt_id=? FOR UPDATE", attemptId, mapper = ::bootstrap,
                 ) ?: throw WalletProviderException("WUA_REPLAY")
@@ -324,6 +398,7 @@ class JdbcWalletRepository internal constructor(
     ): IssuanceResult = connection().use { connection ->
         connection.autoCommit = false
         try {
+            if (fullSelfCareEnabled) requireSeparateWalletKeys(connection, preparation.targetKeys)
             val claimed = connection.prepareStatement(
                 """INSERT INTO wp_issuance_leg(process_id,issuance_kind,request_digest,state,invalidated)
                     VALUES (?,?,?,'CLAIMED',false) ON CONFLICT DO NOTHING""",
@@ -560,6 +635,24 @@ class JdbcWalletRepository internal constructor(
             row.getString("completed_kinds").split(',').filter(String::isNotEmpty).map(IssuanceKind::valueOf).toSet(),
         )
     }
+    // One transaction lock serializes enrollment, activation and issuance across provider instances.
+    private fun lockRecoveryKeys(connection: Connection) {
+        connection.prepareStatement("SELECT pg_advisory_xact_lock(164884126, 89)").use { it.execute() }
+    }
+
+    private fun requireSeparateWalletKeys(connection: Connection, keys: Collection<DeviceKey>) {
+        lockRecoveryKeys(connection)
+        connection.prepareStatement("SELECT 1 FROM wp_recovery_enrollment WHERE public_x=? AND public_y=?").use { query ->
+            for (key in keys) {
+                query.setString(1, key.publicKey.x)
+                query.setString(2, key.publicKey.y)
+                if (query.executeQuery().use { it.next() }) {
+                    throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
+                }
+            }
+        }
+    }
+
     private fun encodeKeys(keys: List<DeviceKey>): String = keys.joinToString(";") {
         listOf(it.handle, it.publicKey.x, it.publicKey.y).joinToString(",")
     }

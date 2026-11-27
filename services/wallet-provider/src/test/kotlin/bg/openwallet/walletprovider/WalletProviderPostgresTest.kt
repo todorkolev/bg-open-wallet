@@ -42,10 +42,53 @@ fun walletProviderPostgresTest(args: Array<String>) {
     val scratch = Path.of(requireNotNull(System.getProperty("bgow.wallet-provider.postgres-scratch")))
     EmbeddedPostgres.withStarted(scratch) { database ->
         migrate(database)
+        testFullRecoveryEnrollmentPersistsAndSeparatesKeys(database)
+        reset(database)
         testActivationAndIssuanceAtomicity(database)
         reset(database)
         testCrossProcessFormatClaim(database, scratch.resolve("children"))
     }
+}
+
+private fun testFullRecoveryEnrollmentPersistsAndSeparatesKeys(database: EmbeddedPostgres) {
+    fun repository() = JdbcWalletRepository(
+        database.jdbcUrl, database.user, database.password, fullSelfCareEnabled = true,
+    )
+    val first = repository()
+    val second = repository()
+    check(first.ping())
+    val clock = PostgresClock()
+    fun bootstrap(): Bootstrap = Bootstrap(
+        SecureValues().id128(), "binding", SecureValues().id128(), SecureValues().id128(),
+        SecureValues().challenge256(), SecureValues().challenge256(), clock.instant(), clock.instant().plusSeconds(300),
+    ).also { check(first.insertBootstrap(it)) }
+    val enrollment = bootstrap()
+    val credential = WebAuthnCredential(SecureValues().id128(), p256Jwk(), 1)
+    check(first.saveRecoveryEnrollment(enrollment.attemptId, credential, clock.instant()))
+    check(second.findRecoveryEnrollment(enrollment.attemptId) == credential)
+    check(!second.saveRecoveryEnrollment(enrollment.attemptId, credential, clock.instant()))
+    check(!second.saveRecoveryEnrollment(bootstrap().attemptId, credential.copy(credentialId = SecureValues().id128()), clock.instant()))
+    check(first.findUnit(enrollment.unitHandle) == null)
+
+    val activation = bootstrap()
+    val device = UnitRecord(
+        activation.accountHandle, activation.unitHandle, UnitState.OPERATIONAL,
+        WebAuthnCredential(SecureValues().id128(), p256Jwk(), 0),
+        mapOf("device-key" to DeviceKey("device-key", credential.publicKey)),
+        SecureValues().id128(), SecureValues().sessionToken(), clock.instant(), clock.instant().plusSeconds(900),
+    )
+    val conflict = runCatching { second.commitActivation(activation.attemptId, "digest", device) }.exceptionOrNull()
+    check(conflict is WalletProviderException && conflict.code == "WUA_INDEPENDENT_RECOVERY_REQUIRED")
+    check(first.findUnit(activation.unitHandle) == null)
+    val deviceKey = p256Jwk()
+    val independent = device.copy(deviceKeys = mapOf("device-key" to DeviceKey("device-key", deviceKey)))
+    check(first.commitActivation(activation.attemptId, "digest", independent).newlyCommitted)
+    val reused = WebAuthnCredential(SecureValues().id128(), deviceKey, 0)
+    check(!second.saveRecoveryEnrollment(bootstrap().attemptId, reused, clock.instant()))
+    val cancelled = bootstrap()
+    first.updateBootstrapDisposition(cancelled.attemptId, BootstrapDisposition.CANCELLED)
+    check(!second.saveRecoveryEnrollment(cancelled.attemptId, WebAuthnCredential(SecureValues().id128(), p256Jwk(), 0), clock.instant()))
+    println("PASS postgres-full-recovery-enrollment-persistence-and-key-separation")
 }
 
 private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
@@ -324,10 +367,11 @@ private fun postgresCoordinate(value: ByteArray): ByteArray {
 }
 
 private fun migrate(database: EmbeddedPostgres) {
-    val migration = Files.readString(Path.of("src/main/resources/db/migration/V1__wallet_provider.sql"))
     DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
-        migration.split(';').map(String::trim).filter(String::isNotEmpty).forEach { sql ->
-            connection.createStatement().use { it.execute(sql) }
+        Files.list(Path.of("src/main/resources/db/migration")).use { paths ->
+            paths.sorted().forEach { path ->
+                connection.createStatement().use { it.execute(Files.readString(path)) }
+            }
         }
     }
 }
@@ -335,7 +379,7 @@ private fun migrate(database: EmbeddedPostgres) {
 private fun reset(database: EmbeddedPostgres) {
     DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
         connection.createStatement().use {
-            it.execute("TRUNCATE wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap")
+            it.execute("TRUNCATE wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap")
             it.execute("UPDATE wp_lifecycle_state SET payload=NULL WHERE singleton_id=1")
         }
     }
