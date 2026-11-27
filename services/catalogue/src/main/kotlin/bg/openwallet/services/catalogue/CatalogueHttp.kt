@@ -58,7 +58,7 @@ class HttpsCatalogueFixtureSource(private val client: HttpClient) : CatalogueFix
         val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
         return response.body().use { body ->
             if (response.statusCode() != 200) refuse(CatalogueReason.SOURCE_NOT_ALLOWED)
-            body.readNBytes(1_800_001)
+            body.readNBytes(MAX_STORED_BYTES.toInt() + 1)
         }
     }
 }

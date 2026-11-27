@@ -94,13 +94,24 @@ class DocumentSignerMaterial(
     }
 }
 
+/** Shared issuer contract for the proximity and remote proof consumers of the same batch. */
+object AgeOnlyMdoc {
+    const val TYPE = "eu.europa.ec.av.1"
+    const val NAMESPACE = "eu.europa.ec.av.1"
+    const val CLAIM = "age_over_18"
+}
+
 class ProofOfAgeMdocIssuer(
     private val material: DocumentSignerMaterial,
     private val clock: Clock,
     private val random: SecureRandom = SecureRandom(),
 ) {
     private val signerFingerprint = sha256Hex(material.signerDer())
-    init { validate(clock.instant()) }
+    init {
+        check(CanonicalAttestationProfile.docType == AgeOnlyMdoc.TYPE &&
+            CanonicalAttestationProfile.namespace == AgeOnlyMdoc.NAMESPACE)
+        validate(clock.instant())
+    }
 
     fun issue(targetKey: PublicJwk, status: StatusReference, now: Instant): ExactBytes {
         validate(now)
@@ -112,7 +123,7 @@ class ProofOfAgeMdocIssuer(
             material.signer().notAfter.toInstant(), material.iaca().notAfter.toInstant(), status.validUntil).minOrNull()!!
         val item = CBORObject.NewMap().Add("digestID", 0)
             .Add("random", ByteArray(CanonicalAttestationProfile.randomBytes).also(random::nextBytes))
-            .Add("elementIdentifier", "age_over_18").Add("elementValue", true)
+            .Add("elementIdentifier", AgeOnlyMdoc.CLAIM).Add("elementValue", true)
         val itemBytes = CBORObject.FromObjectAndTag(item.EncodeToBytes(), 24).EncodeToBytes()
         val items = CBORObject.NewArray().Add(CBORObject.DecodeFromBytes(itemBytes))
         val valueDigests = CBORObject.NewMap().Add(0, java.security.MessageDigest.getInstance(CanonicalAttestationProfile.digestAlgorithm).digest(itemBytes))

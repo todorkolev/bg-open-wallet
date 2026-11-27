@@ -79,6 +79,11 @@ internal data class JsonObject(val values: LinkedHashMap<String, JsonValue>) : J
 internal data class JsonArray(val values: List<JsonValue>) : JsonValue
 internal data class JsonString(val value: String) : JsonValue
 internal data class JsonNumber(val value: Long) : JsonValue
+internal data class JsonBoolean(val value: Boolean) : JsonValue
+internal data object JsonNull : JsonValue
+
+// Borrowed ASCII compact credentials may be zeroed without materializing a String.
+internal class JsonCredential(val bytes: ByteArray) : JsonValue
 
 internal object CanonicalJson {
     fun encode(value: JsonValue): ByteArray = render(value).toByteArray(StandardCharsets.UTF_8)
@@ -87,10 +92,27 @@ internal object CanonicalJson {
         require(bytes.isNotEmpty() && !(bytes.size >= 3 && bytes[0] == 0xef.toByte() && bytes[1] == 0xbb.toByte() && bytes[2] == 0xbf.toByte())) {
             "$label must be non-empty UTF-8 without BOM"
         }
-        val text = Encoding.strictUtf8(bytes, label)
-        val parsed = Parser(text).parse()
+        val parsed = parse(bytes, label)
         require(encode(parsed).contentEquals(bytes)) { "$label is not RFC 8785 canonical JSON" }
         return parsed
+    }
+
+    fun parse(bytes: ByteArray, label: String): JsonValue = Parser(Encoding.strictUtf8(bytes, label)).parse()
+
+    fun <T> withParsedCredentials(bytes: ByteArray, action: (JsonValue) -> T): T {
+        val chars = CharArray(bytes.size)
+        val secrets = mutableListOf<ByteArray>()
+        try {
+            val decoder = StandardCharsets.UTF_8.newDecoder()
+            val text = java.nio.CharBuffer.wrap(chars)
+            val result = decoder.decode(java.nio.ByteBuffer.wrap(bytes), text, true)
+            require(!result.isError && !result.isOverflow) { "invalid credential JSON encoding" }
+            text.flip()
+            return action(Parser(text, secrets).parse())
+        } finally {
+            chars.fill('\u0000')
+            secrets.forEach { it.fill(0) }
+        }
     }
 
     fun obj(vararg entries: Pair<String, JsonValue>): JsonObject {
@@ -101,6 +123,9 @@ internal object CanonicalJson {
     private fun render(value: JsonValue): String = when (value) {
         is JsonString -> quote(value.value)
         is JsonNumber -> value.value.toString()
+        is JsonBoolean -> value.value.toString()
+        JsonNull -> "null"
+        is JsonCredential -> error("Use the credential serializer")
         is JsonArray -> value.values.joinToString(prefix = "[", postfix = "]", separator = ",") { render(it) }
         is JsonObject -> value.values.entries.sortedBy { it.key }
             .joinToString(prefix = "{", postfix = "}", separator = ",") { quote(it.key) + ":" + render(it.value) }
@@ -123,83 +148,120 @@ internal object CanonicalJson {
         append('"')
     }
 
-    private class Parser(private val text: String) {
+    private class Parser(
+        private val text: CharSequence,
+        private val secrets: MutableList<ByteArray>? = null,
+    ) {
         private var position = 0
 
         fun parse(): JsonValue {
-            val result = value()
+            val result = value(0)
+            whitespace()
             require(position == text.length) { "trailing JSON content" }
             return result
         }
 
-        private fun value(): JsonValue {
+        private fun value(depth: Int): JsonValue {
+            require(depth <= 32) { "JSON nesting limit exceeded" }
+            whitespace()
             require(position < text.length) { "unexpected end of JSON" }
             return when (text[position]) {
-                '{' -> objectValue()
-                '[' -> arrayValue()
+                '{' -> objectValue(depth)
+                '[' -> arrayValue(depth)
                 '"' -> JsonString(stringValue())
+                't' -> literal("true", JsonBoolean(true))
+                'f' -> literal("false", JsonBoolean(false))
+                'n' -> literal("null", JsonNull)
                 '-', in '0'..'9' -> numberValue()
                 else -> throw IllegalArgumentException("unsupported JSON value")
             }
         }
 
-        private fun objectValue(): JsonObject {
+        private fun objectValue(depth: Int): JsonObject {
             expect('{')
             val result = linkedMapOf<String, JsonValue>()
-            if (take('}')) return JsonObject(result)
+            if (delimiter('}')) return JsonObject(result)
             while (true) {
                 val key = stringValue()
                 require(result[key] == null) { "duplicate JSON key" }
                 expect(':')
-                result[key] = value()
-                if (take('}')) return JsonObject(result)
+                whitespace()
+                result[key] = if (key == "credential" && secrets != null && position < text.length && text[position] == '"') {
+                    compactCredential(secrets)
+                } else value(depth + 1)
+                if (delimiter('}')) return JsonObject(result)
                 expect(',')
             }
         }
 
-        private fun arrayValue(): JsonArray {
+        private fun arrayValue(depth: Int): JsonArray {
             expect('[')
             val result = mutableListOf<JsonValue>()
-            if (take(']')) return JsonArray(result)
+            if (delimiter(']')) return JsonArray(result)
             while (true) {
-                result += value()
-                if (take(']')) return JsonArray(result)
+                result += value(depth + 1)
+                if (delimiter(']')) return JsonArray(result)
                 expect(',')
             }
         }
 
-        private fun stringValue(): String {
+        private fun compactCredential(secrets: MutableList<ByteArray>): JsonCredential {
+            val scratch = ByteArray(minOf(64 * 1024, text.length - position))
+            var length = 0
+            var compact = true
+            try {
+                readString { character ->
+                    if (length < scratch.size && character.isCompactCredentialCharacter()) {
+                        scratch[length++] = character.code.toByte()
+                    } else compact = false
+                }
+                val bytes = if (compact) scratch.copyOf(length) else ByteArray(0)
+                secrets += bytes
+                return JsonCredential(bytes)
+            } finally {
+                scratch.fill(0)
+            }
+        }
+
+        private fun stringValue(): String = buildString { readString { append(it) } }
+
+        private fun readString(append: (Char) -> Unit) {
             expect('"')
-            return buildString {
-                while (true) {
-                    require(position < text.length) { "unterminated JSON string" }
-                    val current = text[position++]
-                    when (current) {
-                        '"' -> return@buildString
-                        '\\' -> {
-                            require(position < text.length) { "unterminated JSON escape" }
-                            when (val escaped = text[position++]) {
-                                '"', '\\', '/' -> append(escaped)
-                                'b' -> append('\b')
-                                'f' -> append('\u000c')
-                                'n' -> append('\n')
-                                'r' -> append('\r')
-                                't' -> append('\t')
-                                'u' -> {
-                                    require(position + 4 <= text.length) { "short unicode escape" }
-                                    append(text.substring(position, position + 4).toInt(16).toChar())
-                                    position += 4
-                                }
-                                else -> throw IllegalArgumentException("invalid JSON escape")
-                            }
+            while (true) {
+                require(position < text.length) { "unterminated JSON string" }
+                val current = text[position++]
+                when (current) {
+                    '"' -> return
+                    '\\' -> {
+                        require(position < text.length) { "unterminated JSON escape" }
+                        when (val escaped = text[position++]) {
+                            '"', '\\', '/' -> append(escaped)
+                            'b' -> append('\b')
+                            'f' -> append('\u000c')
+                            'n' -> append('\n')
+                            'r' -> append('\r')
+                            't' -> append('\t')
+                            'u' -> append(unicodeEscape())
+                            else -> throw IllegalArgumentException("invalid JSON escape")
                         }
-                        else -> {
-                            require(current.code >= 0x20) { "control character in JSON string" }
-                            append(current)
-                        }
+                    }
+                    else -> {
+                        require(current.code >= 0x20) { "control character in JSON string" }
+                        append(current)
                     }
                 }
             }
+        }
+
+        private fun unicodeEscape(): Char {
+            require(position + 4 <= text.length) { "short unicode escape" }
+            var code = 0
+            repeat(4) {
+                val digit = text[position++].digitToIntOrNull(16)
+                require(digit != null) { "invalid Unicode escape" }
+                code = (code shl 4) or digit
+            }
+            return code.toChar()
         }
 
         private fun numberValue(): JsonNumber {
@@ -215,7 +277,23 @@ internal object CanonicalJson {
             return JsonNumber(text.substring(start, position).toLong())
         }
 
+        private fun literal(token: String, value: JsonValue): JsonValue {
+            require(text.startsWith(token, position)) { "invalid JSON literal" }
+            position += token.length
+            return value
+        }
+
+        private fun whitespace() {
+            while (position < text.length && text[position] in " \t\r\n") position++
+        }
+
+        private fun delimiter(expected: Char): Boolean {
+            whitespace()
+            return take(expected)
+        }
+
         private fun expect(expected: Char) {
+            whitespace()
             require(position < text.length && text[position] == expected) { "expected '$expected'" }
             position++
         }
@@ -229,3 +307,6 @@ internal object CanonicalJson {
         }
     }
 }
+
+internal fun Char.isCompactCredentialCharacter() = this in 'A'..'Z' || this in 'a'..'z' ||
+    this in '0'..'9' || this == '-' || this == '_' || this == '.'

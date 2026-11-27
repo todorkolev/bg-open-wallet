@@ -16,7 +16,7 @@ import java.time.Clock
 import java.time.Instant
 import kotlin.io.path.name
 
-private const val MAX_STORED_BYTES = 1_800_000L
+internal const val MAX_STORED_BYTES = 2_500_000L
 
 /** Writer and reader share a metadata-only, append-only volume. */
 class CataloguePublication(
@@ -117,6 +117,11 @@ class CataloguePublication(
                 .put("definition", urlEncoder.encodeToString(envelope.definition()))
                 .put("state", urlEncoder.encodeToString(envelope.state()))
                 .put("deployment", urlEncoder.encodeToString(envelope.deployment()))
+            envelope.proofProfile?.let { proof ->
+                row.putObject("proof_profile").put("definition", urlEncoder.encodeToString(proof.definition()))
+                    .put("state", urlEncoder.encodeToString(proof.state()))
+                    .put("deployment", urlEncoder.encodeToString(proof.deployment()))
+            }
             return JsonCanonicalizer(catalogueJson.writeValueAsBytes(row)).encodedUTF8
         }
 
@@ -124,14 +129,22 @@ class CataloguePublication(
             if (bytes.size.toLong() !in 1..MAX_STORED_BYTES) refuse(CatalogueReason.INVALID_DOCUMENT)
             val row = try {
                 check(JsonCanonicalizer(bytes).encodedUTF8.contentEquals(bytes))
-                (catalogueJson.readTree(bytes) as ObjectNode).fields("release_manifest", "profile_index", "definition",
-                    "state", "deployment")
+                (catalogueJson.readTree(bytes) as ObjectNode).also {
+                    val fields = arrayOf("release_manifest", "profile_index", "definition", "state", "deployment")
+                    it.fields(*(if (it.has("proof_profile")) fields + "proof_profile" else fields))
+                }
             } catch (_: Exception) {
                 refuse(CatalogueReason.INVALID_DOCUMENT)
             }
+            val proof = row["proof_profile"]?.let {
+                val fields = (it as? ObjectNode ?: refuse(CatalogueReason.INVALID_DOCUMENT))
+                    .fields("definition", "state", "deployment")
+                ProofProfileDocuments(decodeCatalogue(fields.string("definition")), decodeCatalogue(fields.string("state")),
+                    decodeCatalogue(fields.string("deployment")))
+            }
             return CatalogueEnvelope(row.string("release_manifest"), decodeCatalogue(row.string("profile_index")),
                 decodeCatalogue(row.string("definition")), decodeCatalogue(row.string("state")),
-                decodeCatalogue(row.string("deployment")))
+                decodeCatalogue(row.string("deployment")), proof)
         }
     }
 }

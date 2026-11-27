@@ -577,10 +577,13 @@ private fun oracleRender(value: Any): String = when (value) {
     else -> error("unsupported oracle value")
 }
 
-private fun oracleParse(bytes: ByteArray): Any = CanonicalJson.parseCanonical(bytes, "test oracle").toOracle()
-private fun JsonValue.toOracle(): Any = when (this) {
+private fun oracleParse(bytes: ByteArray): Any = requireNotNull(CanonicalJson.parseCanonical(bytes, "test oracle").toOracle())
+private fun JsonValue.toOracle(): Any? = when (this) {
     is JsonString -> value
     is JsonNumber -> value
+    is JsonBoolean -> value
+    JsonNull -> null
+    is JsonCredential -> error("unexpected migration credential")
     is JsonArray -> values.map { it.toOracle() }
     is JsonObject -> values.mapValues { it.value.toOracle() }
 }

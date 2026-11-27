@@ -12,6 +12,9 @@ fun main() {
         "conflict, rollback, supersession and withdrawal" to ::lifecycle,
         "four-eyes command and source isolation" to ::approvalAndEgress,
         "provider projection version and lifecycle" to ::projection,
+        "AgeAtLeast18V1 exact release-bound publication" to ::ageProofPublication,
+        "AgeAtLeast18V1 missing, expired, and incompatible refused" to ::ageProofRefusals,
+        "AgeAtLeast18V1 state changes require a verified successor" to ::ageProofStateChain,
     )
     cases.forEach { (name, run) -> run(); println("PASS catalogue $name") }
 }
@@ -134,4 +137,69 @@ private fun withPublication(test: (CatalogueFixture, FourEyes, CataloguePublicat
 private fun refusal(expected: CatalogueReason, block: () -> Unit) {
     val failure = runCatching(block).exceptionOrNull() as? CatalogueRefusal
     check(failure?.reason == expected) { "Expected $expected, got ${failure?.reason}" }
+}
+
+private val androidProofBuild = ProofDeploymentContext(ProofPlatform.ANDROID, "a".repeat(64), 29, "arm64-v8a")
+private val jvmProofBuild = ProofDeploymentContext(ProofPlatform.JVM, "b".repeat(64), 25, "x86_64")
+private val proofSelection = AgeProofSelection(AGE_AT_LEAST_18_PROFILE, 1, "c".repeat(64), "d".repeat(64),
+    "longfellow-zk-v0.9/circuits-v7", "v7-rate7-cols132", androidProofBuild)
+
+private fun ageDocuments(
+    f: CatalogueFixture,
+    lifecycle: ProofAssuranceState = ProofAssuranceState.EXPERIMENTAL,
+    previous: String? = null,
+): ProofProfileDocuments {
+    val definition = ProofProfileRegistry.definition(proofSelection.circuitSha256, proofSelection.verifierSha256,
+        "e".repeat(64), "f".repeat(64))
+    val definitionDigest = catalogueSha256(definition)
+    val state = ProofProfileRegistry.state(definitionDigest, lifecycle, f.clock.instant().minusSeconds(60),
+        f.clock.instant().plusSeconds(180), previous, "review:crypto", "review:privacy", "1".repeat(64))
+    val deployment = ProofProfileRegistry.deployment(definitionDigest, catalogueSha256(state),
+        ProofReleaseMode.ZKP_REQUIRED, listOf(androidProofBuild, jvmProofBuild), "2".repeat(64))
+    return ProofProfileDocuments(definition, state, deployment)
+}
+
+private fun ageProofPublication() = withPublication { f, _, publication, _ ->
+    val proof = ageDocuments(f)
+    val envelope = f.envelope(proof = proof)
+    publication.publishFixture(envelope)
+    val published = publication.read()
+    check(published.releaseManifest == envelope.releaseManifest)
+    val docs = requireNotNull(published.proofProfile)
+    check(docs.definition().contentEquals(proof.definition()) && docs.state().contentEquals(proof.state()) &&
+        docs.deployment().contentEquals(proof.deployment()))
+    val cache = f.cache()
+    cache.refresh(published)
+    check(cache.ageProof(proofSelection).stateSha256 == catalogueSha256(proof.state()))
+    check(cache.ageProof(proofSelection.copy(context = jvmProofBuild)).mode == ProofReleaseMode.ZKP_REQUIRED)
+    refusal(CatalogueReason.DIGEST_MISMATCH) {
+        cache.refresh(CatalogueEnvelope(envelope.releaseManifest, envelope.profileIndex(), envelope.definition(),
+            envelope.state(), envelope.deployment(), ProofProfileDocuments(proof.definition() + 10.toByte(),
+                proof.state(), proof.deployment())))
+    }
+}
+
+private fun ageProofRefusals() {
+    val f = CatalogueFixture()
+    val cache = f.cache()
+    cache.refresh(f.envelope())
+    refusal(CatalogueReason.MISSING) { cache.ageProof(proofSelection) }
+    cache.refresh(f.envelope(2, catalogueSha256(f.envelope().profileIndex()), proof = ageDocuments(f)))
+    listOf(proofSelection.copy(version = 2), proofSelection.copy(circuitSha256 = "0".repeat(64)),
+        proofSelection.copy(parameterSet = "other"), proofSelection.copy(context = androidProofBuild.copy(sdk = 30)))
+        .forEach { selection -> refusal(CatalogueReason.UNKNOWN) { cache.ageProof(selection) } }
+    f.clock.advance(180)
+    refusal(CatalogueReason.EXPIRED) { cache.ageProof(proofSelection) }
+}
+
+private fun ageProofStateChain() {
+    val f = CatalogueFixture()
+    val cache = f.cache()
+    val first = ageDocuments(f)
+    val head = cache.refresh(f.envelope(proof = first))
+    val blocked = ageDocuments(f, ProofAssuranceState.BLOCKED, catalogueSha256(first.state()))
+    refusal(CatalogueReason.CONFLICT) { cache.refresh(f.envelope(proof = blocked)) }
+    cache.refresh(f.envelope(2, head.reference, proof = blocked))
+    refusal(CatalogueReason.PROFILE_BLOCKED) { cache.ageProof(proofSelection) }
+    refusal(CatalogueReason.ROLLBACK) { cache.refresh(f.envelope(proof = first)) }
 }

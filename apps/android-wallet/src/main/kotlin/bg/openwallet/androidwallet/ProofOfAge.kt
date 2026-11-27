@@ -348,13 +348,17 @@ data class PoaGenerationSnapshot(
     val retirementConfirmed: Boolean,
 )
 
-class ProofOfAgeGenerationStore(initial: PoaGeneration) {
+class ProofOfAgeGenerationStore(
+    initial: PoaGeneration,
+    private val remoteJournal: PoaRemoteConsumptionJournal? = null,
+) {
     private var active = validateGeneration(initial)
     private var draining: PoaGeneration? = null
     private var cutoverAt = 0L
     private var retirementResponse: ByteArray? = null
     private var committedRetirement: PoaRetirementBinding? = null
 
+    @Synchronized
     fun cutover(successor: PoaGeneration, monotonicNow: Long) {
         require(draining == null) { "prior generation retirement still pending" }
         val staged = validateGeneration(successor)
@@ -367,26 +371,31 @@ class ProofOfAgeGenerationStore(initial: PoaGeneration) {
         committedRetirement = null
     }
 
+    @Synchronized
     fun reserve(ordinal: Int) {
         require(active.entries[ordinal] == PoolEntryState.AVAILABLE) { "credential is not available" }
         active.entries[ordinal] = PoolEntryState.RESERVED
     }
 
+    @Synchronized
     fun cancelBeforeConsuming(ordinal: Int) {
         require(active.entries[ordinal] == PoolEntryState.RESERVED) { "only reserved credential can be released" }
         active.entries[ordinal] = PoolEntryState.AVAILABLE
     }
 
+    @Synchronized
     fun beginConsuming(ordinal: Int) {
         require(active.entries[ordinal] == PoolEntryState.RESERVED) { "credential is not reserved" }
-        active.entries[ordinal] = PoolEntryState.CONSUMING
+        commitConsuming(active, ordinal)
     }
 
+    @Synchronized
     fun crashRecovery(ordinal: Int) {
         require(active.entries[ordinal] == PoolEntryState.CONSUMING) { "crash recovery requires consuming state" }
         active.entries[ordinal] = PoolEntryState.CONSUMED
     }
 
+    @Synchronized
     fun retirePrior(binding: PoaRetirementBinding, monotonicNow: Long): ByteArray {
         val priorBinding = committedRetirement
         val priorResponse = retirementResponse
@@ -419,17 +428,68 @@ class ProofOfAgeGenerationStore(initial: PoaGeneration) {
         return binding.responseBytes.copyOf()
     }
 
+    @Synchronized
     fun snapshot() = PoaGenerationSnapshot(active.generationId, draining?.generationId, 1, committedRetirement != null)
+
+    @Synchronized
+    internal fun reserveRemote(expectedGenerationId: Long, ordinal: Int): Long {
+        requireNotNull(remoteJournal) { "remote proof requires a durable consumption journal" }
+        require(active.generationId == expectedGenerationId) { "wrong proof generation" }
+        require(!remoteJournal.wasConsuming(expectedGenerationId, ordinal)) { "credential is already spent" }
+        reserve(ordinal)
+        return active.generationId
+    }
+
+    @Synchronized
+    internal fun cancelRemote(generationId: Long, ordinal: Int) {
+        val generation = generation(generationId)
+        check(generation.entries[ordinal] == PoolEntryState.RESERVED)
+        generation.entries[ordinal] = if (generation === active) PoolEntryState.AVAILABLE else PoolEntryState.CONSUMED
+    }
+
+    @Synchronized
+    internal fun beginRemote(generationId: Long, ordinal: Int) {
+        val generation = generation(generationId)
+        check(generation.entries[ordinal] == PoolEntryState.RESERVED)
+        commitConsuming(generation, ordinal)
+    }
+
+    private fun commitConsuming(generation: PoaGeneration, ordinal: Int) {
+        generation.entries[ordinal] = PoolEntryState.CONSUMING
+        try {
+            remoteJournal?.commitConsuming(generation.generationId, ordinal)
+        } catch (failure: Throwable) {
+            // A failed write can still have committed a marker.
+            generation.entries[ordinal] = PoolEntryState.CONSUMED
+            throw failure
+        }
+    }
+
+    @Synchronized
+    internal fun finishRemote(generationId: Long, ordinal: Int) {
+        val generation = generation(generationId)
+        check(generation.entries[ordinal] == PoolEntryState.CONSUMING)
+        generation.entries[ordinal] = PoolEntryState.CONSUMED
+    }
+
+    private fun generation(generationId: Long): PoaGeneration =
+        if (active.generationId == generationId) active
+        else requireNotNull(draining?.takeIf { it.generationId == generationId })
 
     private fun validateGeneration(generation: PoaGeneration): PoaGeneration {
         require(generation.generationId > 0) { "generation ID must be positive" }
         require(generation.statusReferences.size == ProofOfAgeContract.KEY_COUNT) { "generation requires 30 status references" }
         require(generation.statusReferences.distinct().size == ProofOfAgeContract.KEY_COUNT) { "status references must be distinct" }
         require(generation.entries.keys.toList().sorted() == (0 until ProofOfAgeContract.KEY_COUNT).toList()) { "generation requires ordinals 0..29" }
-        return generation.copy(
-            statusReferences = generation.statusReferences.toList(),
-            entries = generation.entries.toMutableMap(),
-        )
+        val entries = generation.entries.toMutableMap()
+        remoteJournal?.let { journal ->
+            entries.replaceAll { ordinal, state ->
+                if (journal.wasConsuming(generation.generationId, ordinal) || state == PoolEntryState.CONSUMING) {
+                    PoolEntryState.CONSUMED
+                } else state
+            }
+        }
+        return generation.copy(statusReferences = generation.statusReferences.toList(), entries = entries)
     }
 }
 

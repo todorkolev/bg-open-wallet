@@ -23,7 +23,7 @@ const val CATALOGUE_NAMESPACE = "urn:bg-open-wallet:synthetic:catalogue:1"
 enum class CatalogueReason {
     MISSING, UNSIGNED, RELEASE_SIGNATURE, DIGEST_MISMATCH, INVALID_DOCUMENT,
     NOT_YET_EFFECTIVE, EXPIRED, UNKNOWN, CONFLICT, ROLLBACK, SUPERSEDED, WITHDRAWN,
-    SOURCE_NOT_ALLOWED, APPROVAL_REQUIRED, PROJECTION_UNAUTHORISED,
+    SOURCE_NOT_ALLOWED, APPROVAL_REQUIRED, PROJECTION_UNAUTHORISED, PROFILE_BLOCKED,
 }
 
 class CatalogueRefusal(val reason: CatalogueReason) : IllegalStateException(reason.name)
@@ -88,6 +88,7 @@ class CatalogueEnvelope(
     definition: ByteArray,
     state: ByteArray,
     deployment: ByteArray,
+    val proofProfile: ProofProfileDocuments? = null,
 ) {
     private val documents = listOf(profileIndex, definition, state, deployment).map(ByteArray::copyOf)
     fun profileIndex(): ByteArray = documents[0].copyOf()
@@ -133,6 +134,7 @@ class VerifiedCatalogue internal constructor(
     val membership: MembershipPolicy?,
     val providerRoles: Set<ProviderRole>,
     val sourceProfiles: Set<String>,
+    internal val ageProof: VerifiedAgeProofProfile?,
 ) {
     fun requireCurrent(now: Instant): VerifiedCatalogue {
         if (now < effectiveFrom) refuse(CatalogueReason.NOT_YET_EFFECTIVE)
@@ -175,9 +177,20 @@ class CatalogueVerifier(
             release.string("profile_id") != ComponentFoundation.PROFILE_ID) refuse(CatalogueReason.UNKNOWN)
 
         val indexBytes = envelope.profileIndex()
-        requireDigest(indexBytes, release.string("active_local_profile_manifest_digest"))
-        val index = exactCatalogueObject(indexBytes).fields("namespace", "snapshot_version", "previous_snapshot_reference",
+        requireCatalogueDigest(indexBytes, release.string("active_local_profile_manifest_digest"))
+        val index = exactCatalogueObject(indexBytes)
+        val indexFields = arrayOf("namespace", "snapshot_version", "previous_snapshot_reference",
             "definition_sha256", "state_sha256", "deployment_sha256")
+        val proofBinding = index["proof_profile"]
+        val optional = listOf("proof_profile", "migration_profile").filter(index::has)
+        index.fields(*(indexFields + optional))
+        if ((proofBinding == null) != (envelope.proofProfile == null)) refuse(CatalogueReason.MISSING)
+        index["migration_profile"]?.let { row ->
+            val policy = (row as? ObjectNode ?: refuse(CatalogueReason.INVALID_DOCUMENT))
+                .fields("profile_id", "schema_sha256")
+            if (policy.string("profile_id") != "synthetic-ts10-migration-v1" ||
+                !hexDigest.matches(policy.string("schema_sha256"))) refuse(CatalogueReason.UNKNOWN)
+        }
         if (index.string("namespace") != CATALOGUE_NAMESPACE) refuse(CatalogueReason.UNKNOWN)
         val version = index.positive("snapshot_version")
         val previous = index.string("previous_snapshot_reference")
@@ -189,9 +202,9 @@ class CatalogueVerifier(
         val stateBytes = envelope.state()
         val deploymentBytes = envelope.deployment()
         val definitionDigest = index.string("definition_sha256")
-        requireDigest(definitionBytes, definitionDigest)
-        requireDigest(stateBytes, index.string("state_sha256"))
-        requireDigest(deploymentBytes, index.string("deployment_sha256"))
+        requireCatalogueDigest(definitionBytes, definitionDigest)
+        requireCatalogueDigest(stateBytes, index.string("state_sha256"))
+        requireCatalogueDigest(deploymentBytes, index.string("deployment_sha256"))
         val definition = exactCatalogueObject(definitionBytes).fields("membership", "provider_roles", "source_profiles")
         val state = exactCatalogueObject(stateBytes).fields("definition_sha256", "state", "effective_from", "effective_until")
         val deployment = exactCatalogueObject(deploymentBytes).fields("definition_sha256", "profile_id", "execution_overlay")
@@ -212,7 +225,9 @@ class CatalogueVerifier(
         val membership = definition["membership"].takeUnless { it.isNull }?.let(::membershipPolicy)
         return VerifiedCatalogue(version, catalogueSha256(indexBytes), previous, lifecycle, from, until,
             releaseFrom, releaseUntil, definitionDigest, membership, java.util.Set.copyOf(roles),
-            definition.tokens("source_profiles", opaqueId))
+            definition.tokens("source_profiles", opaqueId), envelope.proofProfile?.let {
+                ProofProfileRegistry.verify(proofBinding as? ObjectNode ?: refuse(CatalogueReason.INVALID_DOCUMENT), it)
+            })
     }
 
     private fun membershipPolicy(node: JsonNode): MembershipPolicy {
@@ -254,18 +269,32 @@ class CatalogueVerifier(
         return exactCatalogueObject(decodeCatalogue(parts[1]))
     }
 
-    private fun requireDigest(bytes: ByteArray, digest: String) {
-        if (!hexDigest.matches(digest) || catalogueSha256(bytes) != digest) refuse(CatalogueReason.DIGEST_MISMATCH)
-    }
+}
+
+internal fun requireCatalogueDigest(bytes: ByteArray, digest: String) {
+    if (!hexDigest.matches(digest) || catalogueSha256(bytes) != digest) refuse(CatalogueReason.DIGEST_MISMATCH)
 }
 
 internal fun checkCatalogueSuccessor(prior: VerifiedCatalogue?, next: VerifiedCatalogue, minimumVersion: Long) {
     if (next.version < minimumVersion || prior != null && next.version < prior.version) refuse(CatalogueReason.ROLLBACK)
-    if (prior == null) return
+    if (prior == null) {
+        if (next.version == 1L && next.ageProof?.previousStateSha256 != null) refuse(CatalogueReason.CONFLICT)
+        return
+    }
     if (next.releaseIssuedAt < prior.releaseIssuedAt) refuse(CatalogueReason.ROLLBACK)
     if (next.version == prior.version && next.reference != prior.reference ||
         next.version > prior.version && (next.version != prior.version + 1 ||
             next.previousReference != prior.reference)) refuse(CatalogueReason.CONFLICT)
+    val previousProof = prior.ageProof
+    val nextProof = next.ageProof
+    if (previousProof != null) {
+        if (nextProof == null || nextProof.definitionSha256 != previousProof.definitionSha256 ||
+            nextProof.stateSha256 != previousProof.stateSha256 && nextProof.previousStateSha256 != previousProof.stateSha256) {
+            refuse(CatalogueReason.CONFLICT)
+        }
+    } else if (nextProof?.previousStateSha256 != null) {
+        refuse(CatalogueReason.CONFLICT)
+    }
 }
 
 /** Process-local consumer state. Refresh is called by the composition or scheduler, never by a credential request. */
@@ -301,4 +330,11 @@ class CatalogueCache(
 
     @Synchronized
     fun current(): VerifiedCatalogue = current?.requireCurrent(clock.instant()) ?: refuse(refusal)
+
+    @Synchronized
+    fun ageProof(selection: AgeProofSelection): VerifiedAgeProofProfile {
+        val now = clock.instant()
+        val catalogue = current?.requireCurrent(now) ?: refuse(refusal)
+        return (catalogue.ageProof ?: refuse(CatalogueReason.MISSING)).requireUse(now, selection)
+    }
 }

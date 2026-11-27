@@ -38,7 +38,7 @@ class CatalogueFixture(
         issuer: String = MEMBERSHIP_ISSUER, standardPin: String = pin, rule: String = rulebook,
         state: String = "APPROVED", canonicalDefinition: Boolean = true, sourceProfiles: String = """["synthetic-registry-v1"]""",
         until: Instant = clock.instant().plusSeconds(7200), manifestOverlay: String = FULL_OVERLAY,
-        membershipIncluded: Boolean = true,
+        membershipIncluded: Boolean = true, proof: ProofProfileDocuments? = null,
     ): CatalogueEnvelope {
         val membership = if (membershipIncluded) """
           {"issuer":"$issuer","issuer_key_id":"${kid("membership-credential-signer", credentialSigner)}",
@@ -56,7 +56,12 @@ class CatalogueFixture(
             "profile_id":"synthetic-full-v1","execution_overlay":"$FULL_OVERLAY"}""")
         val index = canonical("""{"namespace":"$CATALOGUE_NAMESPACE","snapshot_version":$version,
             "previous_snapshot_reference":"$previous","definition_sha256":"$definitionDigest",
-            "state_sha256":"${catalogueSha256(stateBytes)}","deployment_sha256":"${catalogueSha256(deployment)}"}""")
+            "state_sha256":"${catalogueSha256(stateBytes)}","deployment_sha256":"${catalogueSha256(deployment)}"}""").let {
+            if (proof == null) it else {
+                val row = exactCatalogueObject(it).set("proof_profile", proof.indexBinding())
+                JsonCanonicalizer(catalogueJson.writeValueAsBytes(row)).encodedUTF8
+            }
+        }
         val digest = catalogueSha256(index)
         val header = canonical("""{"alg":"ES256","kid":"$releaseKeyId",
             "typ":"application/vnd.bg-open-wallet.release-manifest.v1+jws"}""")
@@ -65,7 +70,7 @@ class CatalogueFixture(
             "expires_at":"${clock.instant().plusSeconds(86_340)}"}""")
         val input = "${encoder.encodeToString(header)}.${encoder.encodeToString(manifest)}"
         val signature = sign(releaseSigner, input.toByteArray())
-        return CatalogueEnvelope("$input.${encoder.encodeToString(signature)}", index, definition, stateBytes, deployment)
+        return CatalogueEnvelope("$input.${encoder.encodeToString(signature)}", index, definition, stateBytes, deployment, proof)
     }
 
     companion object {

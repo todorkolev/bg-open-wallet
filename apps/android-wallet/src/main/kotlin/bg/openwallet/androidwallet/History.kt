@@ -56,6 +56,8 @@ enum class TransactionType {
  * operation for this type finished; for an external hand-off it is never
  * recipient delivery, recipient action or completed erasure.
  */
+enum class MigrationHistoryAction { EXPORT, IMPORT }
+
 enum class TransactionResult { Completed, NotCompleted }
 
 /** The pinned DPA contact channel vocabulary. */
@@ -569,7 +571,9 @@ object LocalHistoryFieldOracle {
         is JsonString -> value.value.isBlank()
         is JsonArray -> value.values.isEmpty()
         is JsonObject -> value.values.isEmpty()
-        is JsonNumber -> false
+        is JsonNumber, is JsonBoolean -> false
+        JsonNull -> true
+        is JsonCredential -> throw HistoryContractViolation("CREDENTIAL_VALUE", "local history")
     }
 }
 
@@ -1059,13 +1063,21 @@ object LocalHistoryWriters {
         )
     }
 
-    /**
-     * A credential reissuance. CALLER-COMPOSED: neither core performs one, so
-     * this writer derives nothing and activates nothing. The actual FULL
-     * reissuance producers stay with their existing owners. It is deliberately
-     * unreachable from any producer path, which is what keeps a retry inside an
-     * issuance flow from ever being recorded as a reissuance.
-     */
+    /** TS10 1.2 uses OtherTransaction for local export and import. */
+    fun migration(
+        transactionIdentifier: String,
+        time: String,
+        action: MigrationHistoryAction,
+        disposition: MigrationDisposition,
+        reason: MigrationReason? = null,
+    ): LocalHistoryRecord = otherTransaction(
+        transactionIdentifier, time, disposition == MigrationDisposition.SUCCESS,
+        "$TS10_MIGRATION_PROFILE ${action.name.lowercase()}",
+        mapOf("project_event" to "${TS10_MIGRATION_PROFILE}.${action.name.lowercase()}.${disposition.name.lowercase()}"),
+        reason?.name ?: disposition.name,
+    )
+
+    /** A distinct destination reissuance operation recorded after the issuer flow reports its result. */
     fun credentialReissuance(
         transactionIdentifier: String,
         time: String,

@@ -188,6 +188,10 @@ object SyntheticHistoryExport {
     }
 
     fun deriveFixtureKey(passwordUtf8: ByteArray, p2s: ByteArray): ByteArray {
+        return deriveKey(passwordUtf8, p2s)
+    }
+
+    internal fun deriveKey(passwordUtf8: ByteArray, p2s: ByteArray): ByteArray {
         val password = validatePassword(passwordUtf8)
         return try {
             pbkdf2HmacSha256(password, pbes2SaltInput(p2s), P2C, 16)
@@ -274,35 +278,45 @@ object SyntheticHistoryExport {
         mac.init(SecretKeySpec(password, "HmacSHA256"))
         val blockIndex = byteArrayOf(0, 0, 0, 1)
         var current = mac.doFinal(salt + blockIndex)
+        var next = ByteArray(current.size)
         val result = current.copyOf()
-        repeat(iterations - 1) {
-            current = mac.doFinal(current)
-            for (index in result.indices) result[index] = (result[index].toInt() xor current[index].toInt()).toByte()
+        try {
+            repeat(iterations - 1) {
+                mac.update(current)
+                mac.doFinal(next, 0)
+                for (index in result.indices) result[index] = (result[index].toInt() xor next[index].toInt()).toByte()
+                val previous = current
+                current = next
+                next = previous
+            }
+            return result.copyOf(length)
+        } finally {
+            current.fill(0)
+            next.fill(0)
+            result.fill(0)
         }
-        current.fill(0)
-        return result.copyOf(length).also { result.fill(0) }
     }
 
-    private fun aesWrap(keyEncryptionKey: ByteArray, contentKey: ByteArray): ByteArray {
+    internal fun aesWrap(keyEncryptionKey: ByteArray, contentKey: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AESWrap")
         cipher.init(Cipher.WRAP_MODE, SecretKeySpec(keyEncryptionKey, "AES"))
         return cipher.wrap(SecretKeySpec(contentKey, "AES"))
     }
 
-    private fun aesUnwrap(keyEncryptionKey: ByteArray, wrappedKey: ByteArray): ByteArray {
+    internal fun aesUnwrap(keyEncryptionKey: ByteArray, wrappedKey: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AESWrap")
         cipher.init(Cipher.UNWRAP_MODE, SecretKeySpec(keyEncryptionKey, "AES"))
         return cipher.unwrap(wrappedKey, "AES", Cipher.SECRET_KEY).encoded
     }
 
-    private fun aesGcmEncrypt(key: ByteArray, iv: ByteArray, aad: ByteArray, plaintext: ByteArray): ByteArray {
+    internal fun aesGcmEncrypt(key: ByteArray, iv: ByteArray, aad: ByteArray, plaintext: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
         cipher.updateAAD(aad)
         return cipher.doFinal(plaintext)
     }
 
-    private fun aesGcmDecrypt(key: ByteArray, iv: ByteArray, aad: ByteArray, encrypted: ByteArray): ByteArray {
+    internal fun aesGcmDecrypt(key: ByteArray, iv: ByteArray, aad: ByteArray, encrypted: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
         cipher.updateAAD(aad)
