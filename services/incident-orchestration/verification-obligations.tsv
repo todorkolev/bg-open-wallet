@@ -10,3 +10,5 @@ FULL	full-incident-four-eyes-authority-and-safe-audit	FULL proposals require a s
 FULL	full-incident-partial-dispatch-replay-and-deadline	FULL dispatch reconciles timeout and restart using a hop-local id without resetting the deadline
 JOURNAL-ROOT-EXCLUSIVITY	journal-root-contention-and-recovery	One writer owns the journal root and reopening recovers the committed lineage.
 AC3	journal-entry-retention-and-lineage	Individual expiry preserves live case metadata and payload, restarts with original evidence hashes, and rejects corrupt boundaries.
+AC3	case-survives-expired-detection	Retained case state admits assessment and prevents repeated intake after detection expires.
+AC3	pending-deadlines-survive-journal-expiry	Pending clocks survive journal expiry and restart, and each due escalation is recorded once.

@@ -156,7 +156,7 @@ class ProviderNotifications(
             purge()
             val row = requireEntry(providerId, version)
             val delivery = row.delivery
-            if (delivery.state !in setOf(DeliveryState.SUBMITTED, DeliveryState.AMBIGUOUS, DeliveryState.ACCEPTED,
+            if (row.inFlight || delivery.state !in setOf(DeliveryState.SUBMITTED, DeliveryState.AMBIGUOUS, DeliveryState.ACCEPTED,
                     DeliveryState.SIMULATED_PUBLISHED, DeliveryState.WITHDRAWN)) return delivery
             row to delivery
         }

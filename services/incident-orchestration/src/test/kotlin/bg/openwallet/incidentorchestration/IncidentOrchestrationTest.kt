@@ -151,10 +151,12 @@ private fun ac3AuditLineageRetentionAndTamper() = fixture().use { f ->
 
 private fun journalPrunesIndividualEntriesAndPreservesLineage() = fixture().use { f ->
     val oldTime = f.clock.now
-    val purgeTime = oldTime.plus(Duration.ofDays(30))
+    val purgeTime = oldTime.plus(Duration.ofDays(31))
     val old = IncidentAlert("expired-case", "expired scope", "expired narrative")
     val live = IncidentAlert("live-case", "current scope", "current narrative")
     check(f.service.intake("old-intake", old) is CommandResult.Accepted)
+    f.clock.now = oldTime.plus(Duration.ofHours(24))
+    check(f.service.escalateDeadlines().single().caseId == old.caseId)
     val expiredPrefixHash = f.service.journal().last().contentHash
 
     f.clock.now = purgeTime.minus(Duration.ofHours(1))
@@ -191,6 +193,65 @@ private fun journalPrunesIndividualEntriesAndPreservesLineage() = fixture().use 
     bytes[anchorHashOffset] = if (bytes[anchorHashOffset] == 'a'.code.toByte()) 'b'.code.toByte() else 'a'.code.toByte()
     Files.write(f.statePath, bytes, StandardOpenOption.TRUNCATE_EXISTING)
     check(runCatching { SyntheticIncidentOrchestration(f.statePath, f.clock::read).use { } }.isFailure)
+}
+
+private fun caseSurvivesExpiredDetection() = fixture().use { f ->
+    val start = f.clock.now
+    val alert = IncidentAlert("active-case", "solution", "initial observations")
+    val assessment = IncidentAssessment(ReliabilityImpact.AFFECTED, "solution", NamedRole("reviewer", "ASSESSOR"), true)
+    check(f.service.intake("original-intake", alert) is CommandResult.Accepted)
+    f.clock.now = start.plus(Duration.ofDays(1))
+    check(f.service.escalateDeadlines().single().kind == EscalationTaskKind.NOTICE_DEADLINE_OVERDUE)
+    f.clock.now = start.plus(Duration.ofDays(29))
+    check(f.service.assess("later-assessment", alert.caseId, assessment) is CommandResult.Accepted)
+    f.clock.now = start.plus(Duration.ofDays(31))
+    f.service.purgeExpiredData()
+    check(f.service.journal().single().kind == "ASSESSMENT")
+    f.service.close()
+
+    SyntheticIncidentOrchestration(f.statePath, f.clock::read).use { restored ->
+        check(restored.state(alert.caseId) == WorkflowState.DECISION_PENDING)
+        expectRefusal(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT, restored.intake("original-intake", alert))
+        expectRefusal(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT, restored.intake("repeat-intake", alert))
+        check(restored.assess("new-assessment", alert.caseId, assessment) is CommandResult.Accepted)
+    }
+}
+
+private fun pendingDeadlinesSurviveJournalExpiry() = fixture().use { f ->
+    val start = f.clock.now
+    val approval = seedDecisionPending(f)
+    val caseId = "case-001"
+    check(f.service.decide("suspension", caseId, "suspension-decision", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND, approval)
+        is CommandResult.Accepted)
+    val drill = f.service.runCompressedDrill(caseId, start)
+    f.clock.now = start.plus(Duration.ofDays(31))
+    f.service.purgeExpiredData()
+    check(f.service.journal().isEmpty() && !f.service.payloadPresent(caseId))
+    f.service.close()
+
+    SyntheticIncidentOrchestration(f.statePath, f.clock::read).use { restored ->
+        check(restored.state(caseId) == WorkflowState.SUSPENDED)
+        check(restored.escalateDeadlines().single().kind == EscalationTaskKind.NOTICE_DEADLINE_OVERDUE)
+        f.clock.now = drill.remediationDeadline.minusSeconds(1)
+        restored.purgeExpiredData()
+        check(restored.escalateDeadlines().isEmpty())
+        f.clock.now = drill.remediationDeadline
+        check(restored.escalateDeadlines() == listOf(
+            DeadlineEscalationTask(caseId, EscalationTaskKind.WITHDRAWAL_DECISION_REQUIRED, drill.remediationDeadline),
+        ))
+        check(restored.state(caseId) == WorkflowState.WITHDRAWAL_PENDING)
+    }
+    SyntheticIncidentOrchestration(f.statePath, f.clock::read).use { restored ->
+        f.clock.now = drill.withdrawalActionDeadline.minusSeconds(1)
+        check(restored.escalateDeadlines().isEmpty())
+        f.clock.now = drill.withdrawalActionDeadline
+        check(restored.escalateDeadlines() == listOf(
+            DeadlineEscalationTask(caseId, EscalationTaskKind.WITHDRAWAL_ACTION_OVERDUE, drill.withdrawalActionDeadline),
+        ))
+        f.clock.now = drill.withdrawalActionDeadline.plus(Duration.ofDays(30))
+        restored.purgeExpiredData()
+        check(restored.journal().isEmpty() && restored.escalateDeadlines().isEmpty() && restored.verifyEvidenceLineage())
+    }
 }
 
 private fun ac4SyntheticOnlyNoExternalAuthority() = fixture().use { f ->
@@ -293,6 +354,8 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "full-incident-partial-dispatch-replay-and-deadline" to ::fullIncidentPartialDispatchReplayAndDeadline,
     "journal-root-contention-and-recovery" to ::journalRootContentionAndRecovery,
     "journal-entry-retention-and-lineage" to ::journalPrunesIndividualEntriesAndPreservesLineage,
+    "case-survives-expired-detection" to ::caseSurvivesExpiredDetection,
+    "pending-deadlines-survive-journal-expiry" to ::pendingDeadlinesSurviveJournalExpiry,
     "ac1-immutable-timeline-alert-never-breach" to ::ac1ImmutableTimelineAlertNeverBreach,
     "ac2-named-distinct-four-eyes" to ::ac2NamedDistinctFourEyes,
     "ac3-drill-restart-replay-escalation" to ::ac3DrillRestartReplayEscalation,

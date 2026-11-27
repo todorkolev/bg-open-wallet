@@ -1,5 +1,9 @@
 package bg.openwallet.pidprovider
 
+import bg.openwallet.statusservice.IndexState
+import bg.openwallet.statusservice.PidStatusListReader
+import bg.openwallet.statusservice.StatusList
+
 import bg.openwallet.adapters.identitymatching.CountryPairFixture
 import bg.openwallet.adapters.identitymatching.GeneratedCountryPairSource
 import bg.openwallet.adapters.identitymatching.MATCHING_COUNTRY_PAIR
@@ -249,6 +253,7 @@ internal object BaselineOracle {
     val poaReleaseMaximumMillis = poaReleaseWindow.groupValues[2].toLong().also {
         check(poaReleaseMinimumMillis <= it) { "baseline PoA release window is reversed" }
     }
+    val statusEntriesPerList = scalar(lines, "entries_per_list").toInt()
     val statusAllocatableCardinality = scalar(lines, "allocatable_cardinality_per_list").toInt()
     val sdJwtSignerLogicalKeyId = run {
         val purposeIndex = lines.indexOfFirst { it.trim() == "purpose: PID_SD_JWT_VC_SIGNING" }
@@ -374,6 +379,7 @@ private class Fixture(
     private val deployedComposition: Boolean = false,
     matchingFixture: CountryPairFixture? = null,
     beforeMatchingRead: (MatchingBinding) -> Unit = {},
+    plannedTeardown: Instant? = null,
 ) {
     val now: Instant = initialNow
     val clock = MutableClock(now)
@@ -406,6 +412,8 @@ private class Fixture(
     val sdIssuerKey = sdIssuerCertificates.leafKey
     val sdIssuerKeyVersion = deriveKeyVersionId(BaselineOracle.sdJwtSignerLogicalKeyId, sdIssuerKey.public)
     val certs = certificates(now)
+    private val teardownAt = plannedTeardown ?: if (deployedComposition) certs.teardown else now.plus(Duration.ofDays(10))
+    private val attestationExpiry = teardownAt.plusSeconds(ATTESTATION_STATUS_RETENTION_SECONDS)
     val poaGrantKey = ecKey()
     val poaTokenKey = ecKey()
     private val cleanupKey = ecKey()
@@ -452,8 +460,8 @@ private class Fixture(
                 sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), stateStore,
             AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
                 BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
-                canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), now.plusSeconds(41 * 24 * 3600L)),
-            certs.teardown, CanonicalLineageConfiguration(null, ReissuanceKind.INITIAL, null, null),
+                canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), attestationExpiry),
+            teardownAt, CanonicalLineageConfiguration(null, ReissuanceKind.INITIAL, null, null),
             cleanupKey.public, cleanupCounterpart, consentKey.public, unitInvalidationKey.public, poaReleaseDelay,
             attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver,
         )
@@ -465,13 +473,13 @@ private class Fixture(
                 sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, stateStore,
             AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
                 BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
-                canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), now.plusSeconds(41 * 24 * 3600L)),
+                canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), attestationExpiry),
             statusIndexRandom = statusRandom,
             poaGrantKey = poaGrantKey, poaTokenKey = poaTokenKey,
             walletCleanup = cleanup, consentAuthority = consentAuthority,
             unitInvalidationAuthority = invalidationAuthority,
             poaReleaseDelay = poaReleaseDelay,
-            attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver,
+            attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver, plannedTeardown = teardownAt,
         )
     }
     val http = HttpContractHarness(service)
@@ -564,12 +572,12 @@ private class Fixture(
             sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, stateStore,
         AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
             BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
-            canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), now.plusSeconds(41 * 24 * 3600L)),
+            canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), attestationExpiry),
         poaGrantKey = poaGrantKey, poaTokenKey = poaTokenKey,
         walletCleanup = cleanup, consentAuthority = consentAuthority,
         unitInvalidationAuthority = invalidationAuthority,
         poaReleaseDelay = releaseDelay,
-        attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver,
+        attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver, plannedTeardown = teardownAt,
     )
 
     fun consentDecision(
@@ -756,7 +764,7 @@ private class Fixture(
     )
 
     private fun fresh(prefix: String): String = "$prefix-${sequence.incrementAndGet()}"
-    private fun status(uri: String, idx: Int) = JSON.createObjectNode().put("exp", now.plusSeconds(41 * 24 * 3600L).epochSecond)
+    private fun status(uri: String, idx: Int) = JSON.createObjectNode().put("exp", attestationExpiry.epochSecond)
         .set("status", JSON.createObjectNode().set("status_list", JSON.createObjectNode().put("idx", idx).put("uri", uri)))
 
     fun statusUri(role: AttestationSignerRole): String = canonicalStatusUri(when (role) {
@@ -1530,7 +1538,8 @@ private fun testUniqueStatusIndices() {
     val statusRandom = object : SecureRandom() {
         override fun nextInt(bound: Int): Int = 42.also { check(it in 0 until bound) }
     }
-    val f = Fixture(statusRandom = statusRandom)
+    val persistence = MemoryPidPersistence()
+    val f = Fixture(PidStateStore(persistence), statusRandom = statusRandom)
     val first = f.begin("status-first")
     val firstMdoc = f.issue(first, PidConfiguration.MDOC, ecKey())
     val firstSd = f.issue(first, PidConfiguration.SD_JWT, ecKey())
@@ -1538,9 +1547,13 @@ private fun testUniqueStatusIndices() {
     val secondMdoc = f.issue(second, PidConfiguration.MDOC, ecKey())
     val secondSd = f.issue(second, PidConfiguration.SD_JWT, ecKey())
     val issued = listOf(firstMdoc, firstSd, secondMdoc, secondSd)
-    check(issued.map { it.status.idx } == listOf(42, 42, 43, 43))
     check(issued.map { it.status }.toSet().size == issued.size)
-    check(issued.all { it.status.idx in 0 until BaselineOracle.statusAllocatableCardinality })
+    issued.groupBy { it.status.uri }.forEach { (uri, credentials) ->
+        val decoys = persistence.statusLayout(uri)
+        val free = decoys.indices.filter { decoys[it].toInt() == 0 }
+        check(decoys.count { it.toInt() != 0 } == 4_096)
+        check(credentials.map { it.status.idx } == listOf(free[42], free[43]))
+    }
     issued.forEach { credential ->
         when (credential.configuration) {
             PidConfiguration.MDOC -> check(decodeMdoc(credential.encoded.bytes()).mso["status"]["status_list"]["idx"].AsInt32() == credential.status.idx)
@@ -1550,7 +1563,7 @@ private fun testUniqueStatusIndices() {
             }
         }
     }
-    println("PROOF unique-status-indices csprng=true allocatable=${BaselineOracle.statusAllocatableCardinality} free_slot_selection=42_to_43 type_separated=true no_reuse=true canonical_record_round_trip=true ctr010_handshake=out_of_scope")
+    println("PROOF unique-status-indices csprng=true allocatable=${BaselineOracle.statusAllocatableCardinality} free_ranks=42_to_43 decoys_excluded=true type_separated=true no_reuse=true canonical_record_round_trip=true")
 }
 
 private const val STATUS_LIST_ASSIGNMENT_LIMIT = 9_216
@@ -1568,18 +1581,19 @@ private fun testStatusListRollover() {
         val allocation = StatusIndexAllocation(f.runId, seed.issuanceId, PidConfiguration.MDOC, index)
         check(persistence.commitCredential(seed, nonce, emptySet(), persistencePremises(), allocation) == PersistenceOutcome.APPLIED)
     }
-    assertStatusListRollover(f)
+    assertStatusListRollover(f) { ref -> persistence.statusLayout(ref.uri)[ref.idx].toInt() == 0 }
 }
 
-private fun assertStatusListRollover(f: Fixture) {
+private fun assertStatusListRollover(f: Fixture, reservedWithoutDecoy: (StatusReference) -> Boolean) {
     val last = f.issue(f.begin("status-last"), PidConfiguration.MDOC, ecKey())
-    check(last.status.idx == STATUS_LIST_ASSIGNMENT_LIMIT - 1 && last.status.uri.endsWith("/list-1"))
+    check(last.status.idx >= STATUS_LIST_ASSIGNMENT_LIMIT - 1 && last.status.uri.endsWith("/list-1"))
 
     val next = f.begin("status-next")
     val successor = f.issue(next, PidConfiguration.MDOC, ecKey())
     val sd = f.issue(next, PidConfiguration.SD_JWT, ecKey())
-    check(successor.status.idx == 0 && successor.status.uri.contains("/pid-mdoc/") && successor.status.uri.endsWith("/list-2"))
-    check(sd.status.idx == 0 && sd.status.uri.contains("/pid-sd-jwt/") && sd.status.uri.endsWith("/list-1"))
+    check(successor.status.uri.contains("/pid-mdoc/") && successor.status.uri.endsWith("/list-2"))
+    check(sd.status.uri.contains("/pid-sd-jwt/") && sd.status.uri.endsWith("/list-1"))
+    check(listOf(last, successor, sd).all { reservedWithoutDecoy(it.status) })
     val signedStatus = decodeMdoc(successor.encoded.bytes()).mso["status"]["status_list"]
     check(signedStatus["uri"].AsString() == successor.status.uri && signedStatus["idx"].AsInt32() == successor.status.idx)
 }
@@ -1875,6 +1889,7 @@ private fun testPostgresStatusListRollover() {
     })
     val seed = persistenceTransaction("postgres-status-list-seed").copy(runId = f.runId)
     persistence.purgeIdentityMaterial()
+    database.sql("DELETE FROM pid_status_list_layout").fetch().rowsUpdated().block()
     try {
         check(persistence.create(seed) == PersistenceOutcome.APPLIED)
         val allocation = StatusIndexAllocation(f.runId, seed.issuanceId, PidConfiguration.MDOC, 0)
@@ -1883,7 +1898,19 @@ private fun testPostgresStatusListRollover() {
             SELECT :run,:list,1,idx,:id,'MDOC',clock_timestamp() FROM generate_series(0, :last) AS slot(idx)
         """.trimIndent()).bind("run", f.runId).bind("list", allocation.listUri).bind("id", seed.issuanceId)
             .bind("last", STATUS_LIST_ASSIGNMENT_LIMIT - 2).fetch().rowsUpdated().block() == (STATUS_LIST_ASSIGNMENT_LIMIT - 1).toLong())
-        assertStatusListRollover(f)
+        val reader = PidStatusListReader(database)
+        val lists = mutableMapOf<String, StatusList>()
+        assertStatusListRollover(f) { ref ->
+            val list = lists.getOrPut(ref.uri) { checkNotNull(reader.load(ref.uri)) }
+            list.validateCredentialReference(ref.idx)
+            list.stateAt(ref.idx) == IndexState.ASSIGNED && ref.idx !in list.decoySnapshot()
+        }
+        check(lists.getValue(allocation.listUri).assignedCount == STATUS_LIST_ASSIGNMENT_LIMIT)
+        check(lists.getValue(allocation.listUri).sealed)
+        val pending = persistence.reserveStatus(seed, PidConfiguration.SD_JWT, SecureRandom())
+        val reopened = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
+        check(reopened.reserveStatus(seed, PidConfiguration.SD_JWT, SecureRandom()) == pending)
+        checkNotNull(reader.load(pending.listUri)).validateCredentialReference(pending.index)
 
         // A candidate selected before rollover cannot assign an unused slot in the sealed list.
         val nonce = "sealed-list-nonce"
@@ -1893,6 +1920,7 @@ private fun testPostgresStatusListRollover() {
         check(persistence.loadNonce(nonce)?.used == false)
     } finally {
         persistence.purgeIdentityMaterial()
+        database.sql("DELETE FROM pid_status_list_layout").fetch().rowsUpdated().block()
     }
 }
 
@@ -2573,7 +2601,7 @@ private fun testMdocContract() {
     parsedDs.verify(f.certs.iaca.publicKey)
     check(f.certs.crl.nextUpdate.toInstant().isAfter(f.now) && !f.certs.crl.nextUpdate.toInstant().isAfter(f.now.plusSeconds(24 * 3600)))
     check(!f.certs.crl.isRevoked(parsedDs))
-    check(mso["status"]["status_list"]["idx"].AsInt32() in 0 until BaselineOracle.statusAllocatableCardinality)
+    check(mso["status"]["status_list"]["idx"].AsInt32() in 0 until BaselineOracle.statusEntriesPerList)
     val second = decodeMdoc(f.issue(f.begin("same-signer"), PidConfiguration.MDOC, ecKey()).encoded.bytes())
     check(msoInstant(second.mso, "signed") == msoInstant(mso, "signed"))
     check(msoInstant(second.mso, "validFrom") == msoInstant(mso, "validFrom"))
@@ -3211,7 +3239,9 @@ private fun testTeardownR2dbcReadback() {
     tables.forEach { table -> database.sql("DELETE FROM $table").fetch().rowsUpdated().block() }
     val store = PidStateStore(R2dbcPidPersistence(database,
         TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC()))
-    val fixture = Fixture(store)
+    val fresh = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val plannedTeardown = fresh.plus(Duration.ofDays(1))
+    val fixture = Fixture(store, initialNow = fresh, plannedTeardown = plannedTeardown)
     val epoch = activePoaEpoch(fixture)
     fixture.http.poaGrant(poaGrantRequest(fixture, epoch).first)
     fixture.captureInvalidationEvidence(epoch.flow.issuanceId)
@@ -3223,8 +3253,15 @@ private fun testTeardownR2dbcReadback() {
         database.sql("SELECT count(*) AS count FROM $table").map { row, _ -> (row.get("count") as Number).toLong() }.one().block() ?: 0L
     }
     check(before.values.all { it > 0L }) { "teardown fixture did not populate every store: $before" }
-    fixture.clock.advance(Duration.ofDays(10))
-    check(fixture.service.purgeAtTeardown() == 2)
+    val worker = PidTeardownWorker(fixture.service)
+    fixture.clock.advance(Duration.ofDays(1).minusSeconds(1))
+    worker.purgeExpiredMaterial()
+    val stillLive = tables.associateWith { table ->
+        database.sql("SELECT count(*) AS count FROM $table").map { row, _ -> (row.get("count") as Number).toLong() }.one().block()
+    }
+    check(stillLive == before) { "purge worker removed material before the configured teardown: $stillLive" }
+    fixture.clock.advance(Duration.ofSeconds(1))
+    check(fixture.clock.instant() == plannedTeardown && fixture.service.purgeAtTeardown() == 2)
     val after = tables.associateWith { table ->
         database.sql("SELECT count(*) AS count FROM $table").map { row, _ -> (row.get("count") as Number).toLong() }.one().block() ?: -1L
     }

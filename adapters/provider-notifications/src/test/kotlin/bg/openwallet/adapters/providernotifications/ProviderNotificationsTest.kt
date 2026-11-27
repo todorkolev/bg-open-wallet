@@ -134,22 +134,28 @@ private fun slowDeliveryDoesNotBlockOtherAttempts() {
     val started = CountDownLatch(1)
     val release = CountDownLatch(1)
     val slowCalls = AtomicInteger()
+    val currentCalls = AtomicInteger()
     val publication = AtomicReference<Ts2Receipt>()
     val receiver = object : SyntheticTs2Receiver {
         override fun submit(endpoint: URI, value: Ts2Package, expectedEtag: String): Ts2Reply {
             val receipt = Ts2Receipt("r".repeat(22), value.providerId, value.version, value.digest, "\"accepted\"", true)
             if (value.providerId != slowId) return Ts2Reply.Accepted(receipt)
             slowCalls.incrementAndGet()
-            publication.set(receipt)
+            publication.set(receipt.copy(version = value.version - 1))
             started.countDown()
             check(release.await(5, TimeUnit.SECONDS))
-            return Ts2Reply.Rejected
+            publication.set(receipt)
+            return Ts2Reply.Accepted(receipt)
         }
 
-        override fun current(endpoint: URI, providerId: String): Ts2Receipt? = publication.get()
+        override fun current(endpoint: URI, providerId: String): Ts2Receipt? {
+            currentCalls.incrementAndGet()
+            return publication.get()
+        }
     }
     val adapter = ProviderNotifications(registry.registry, receiver, registry.fixture.clock, registry.fixture.teardown)
     val slowVersion = adapter.queue(slow, "\"initial\"").version
+    check(slowVersion == 2L)
     Executors.newVirtualThreadPerTaskExecutor().use { executor ->
         try {
             val pending = executor.submit<Delivery> { adapter.attempt(slowId, slowVersion) }
@@ -161,9 +167,11 @@ private fun slowDeliveryDoesNotBlockOtherAttempts() {
             check(fastDelivery.get(2, TimeUnit.SECONDS).state == DeliveryState.ACCEPTED)
             val duplicate = adapter.attempt(slowId, slowVersion)
             check(duplicate.state == DeliveryState.SUBMITTED && duplicate.attempts == 1 && slowCalls.get() == 1)
-            check(adapter.reconcile(slowId, slowVersion).state == DeliveryState.SIMULATED_PUBLISHED)
+            check(adapter.reconcile(slowId, slowVersion) == duplicate && currentCalls.get() == 0)
             release.countDown()
-            check(pending.get(2, TimeUnit.SECONDS).state == DeliveryState.SIMULATED_PUBLISHED)
+            val accepted = pending.get(2, TimeUnit.SECONDS)
+            check(accepted.state == DeliveryState.ACCEPTED && accepted.receipt?.version == slowVersion)
+            check(adapter.reconcile(slowId, slowVersion).state == DeliveryState.SIMULATED_PUBLISHED)
         } finally {
             release.countDown()
         }

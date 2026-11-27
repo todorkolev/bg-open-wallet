@@ -180,6 +180,9 @@ func (a *Archive) Gossip(peer TreeHead, observedAt time.Time) error {
 func (a *Archive) Recover(origin string) ([]TreeHead, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.lock == nil {
+		return nil, os.ErrClosed
+	}
 	directory := filepath.Dir(a.historyPath(origin, 1))
 	entries, err := os.ReadDir(directory)
 	if errors.Is(err, os.ErrNotExist) {
@@ -194,7 +197,13 @@ func (a *Archive) Recover(origin string) ([]TreeHead, error) {
 	}
 	items := make([]item, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || filepath.Ext(entry.Name()) != ".json" {
+		if target, ok := stagingTarget(entry); ok && isHistoryRecordName(target) {
+			if err := os.Remove(filepath.Join(directory, entry.Name())); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if !entry.Type().IsRegular() || !isHistoryRecordName(entry.Name()) {
 			return nil, errors.New("archive contains unexpected filesystem entry")
 		}
 		encoded, err := os.ReadFile(filepath.Join(directory, entry.Name()))
@@ -308,6 +317,12 @@ func (a *Archive) PurgeJournals(now time.Time) error {
 		}
 		for _, entry := range entries {
 			path := filepath.Join(directory, entry.Name())
+			if target, ok := stagingTarget(entry); ok && releasewire.RequireDigest(strings.TrimSuffix(target, ".json")) == nil {
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+				continue
+			}
 			encoded, err := os.ReadFile(path)
 			if err != nil {
 				return err
@@ -362,6 +377,24 @@ func (a *Archive) writeJournalLocked(class string, at time.Time, detail string) 
 		return err
 	}
 	return writeImmutable(filepath.Join(a.root, "journal", class, digest(encoded)+".json"), encoded)
+}
+
+// Staging names use the target file name and a canonical Unix nanosecond suffix.
+func stagingTarget(entry os.DirEntry) (string, bool) {
+	target, suffix, found := strings.Cut(entry.Name(), ".new-")
+	if !found || !entry.Type().IsRegular() || filepath.Ext(target) != ".json" {
+		return "", false
+	}
+	stamp, err := strconv.ParseInt(suffix, 10, 64)
+	return target, err == nil && strconv.FormatInt(stamp, 10) == suffix
+}
+
+func isHistoryRecordName(name string) bool {
+	if len(name) != 25 || filepath.Ext(name) != ".json" {
+		return false
+	}
+	size, err := strconv.ParseUint(name[:20], 10, 64)
+	return err == nil && size > 0 && fmt.Sprintf("%020d.json", size) == name
 }
 
 func writeImmutable(path string, value []byte) error {

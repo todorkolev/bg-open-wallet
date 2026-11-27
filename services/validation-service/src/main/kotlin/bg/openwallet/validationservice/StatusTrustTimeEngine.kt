@@ -9,7 +9,7 @@ internal object StatusTrustTimeEngine {
     fun validate(
         request: StatusTrustTimeRequest,
         budget: Budget,
-        signerStatus: KeyStatus = request.signerStatus,
+        keyStatusResolver: ((String) -> KeyStatus?)? = null,
     ): List<ValidationFinding> {
         budget.check()
         val root = parseCertificate(request.trustedRootDer)
@@ -34,6 +34,11 @@ internal object StatusTrustTimeEngine {
             FindingDimension.SIGNATURE, FindingCode.WRONG_KEY_ID,
             ValidationObservation.SIGNATURE_INVALID, "status signer key version mismatch")
         verifyEs256(jws, leaf.publicKey)
+        val signerStatus = if (keyStatusResolver == null) request.signerStatus
+        else keyStatusResolver(logicalKeyId) ?: refuse(
+            FindingDimension.CHAIN, FindingCode.WRONG_KEY, ValidationObservation.TRUST_UNKNOWN,
+            "OPS-KEYS has no local lifecycle state for status signer",
+        )
         requireRule(signerStatus == KeyStatus.CURRENT || signerStatus == KeyStatus.RETIRED_VALIDATION_ONLY,
             FindingDimension.STATUS, FindingCode.WRONG_KEY, ValidationObservation.STATUS_INVALID,
             "status signer state is not validation-capable")

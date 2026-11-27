@@ -49,6 +49,12 @@ class StatusServiceConfiguration {
         TransactionalOperator.create(R2dbcTransactionManager(connectionFactory))
     @Bean fun statusRepository(databaseClient: DatabaseClient, transactions: TransactionalOperator): R2dbcStatusRepository =
         R2dbcStatusRepository(databaseClient, transactions)
+    @Bean
+    fun pidStatusListReader(databaseClient: DatabaseClient): PidStatusListReader {
+        val url = System.getenv("BGOW_STATUS_PID_ALLOCATION_R2DBC_URL")?.takeIf(String::isNotBlank)
+        return PidStatusListReader(url?.let { DatabaseClient.create(ConnectionFactories.get(it)) } ?: databaseClient)
+    }
+
     @Bean fun privateOperationSeal(): PrivateOperationSeal = PrivateOperationSeal()
     @Bean fun statusStateStore(repository: R2dbcStatusRepository, seal: PrivateOperationSeal): StatusStateStore =
         StatusStateStore(repository, seal)

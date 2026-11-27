@@ -92,6 +92,22 @@ private fun ac1() {
         setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id"), statusHeader = true,
     )
     check(payload["ttl"].asLong() == 900L && payload["exp"].asLong() - payload["iat"].asLong() == 2_678_400L)
+    val pidUri = "https://status.bg-open-wallet.test/pid-mdoc/v1/run/list-1"
+    val pidSigner = TestSigner("pid-status-signer")
+    val pidPublisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test", listOf(pidSigner), authority)
+    expectRefusal(RefusalCode.INVALID_WIRE) { pidPublisher.publish(two, pidUri, at, epoch = 1) }
+    val pidType = StatusListType.PID_MDOC
+    val decoys = PidStatusLists.newLayout(pidUri, pidType, emptySet(), SecureRandom())
+    val index = PidStatusLists.reserve(pidUri, pidType, decoys, emptySet(), RandomIndexSource { 0 })
+    val exact = PidStatusLists.restore(pidUri, pidType, decoys, setOf(index))
+    val wire = pidPublisher.publish(exact, pidUri, at, epoch = 1)
+    val pidPayload = CompactJwsCodec(pidSigner).verify(
+        wire.compact.bytes(), "statuslist+jwt",
+        setOf("iss", "sub", "iat", "exp", "ttl", "status_list", "profile_id", "run_id", "pid_status_epoch"), statusHeader = true,
+    )
+    val values = decodeStatusList(2, pidPayload["status_list"]["lst"].asString())
+    check(values[index] == StatusCode.VALID.code && exact.stateAt(index) == IndexState.ASSIGNED)
+    check(values.indices.all { values[it] == decoys[it].toInt() })
     authority.available = false
     expectRefusal(RefusalCode.AUTHORITY_UNAVAILABLE) { publisher.publish(one, uri, at.plusSeconds(1)) }
     println("PROOF AC#1 attack=decoy-reference,forced-collision,rollover-9216,stale-authority red=DECOY_REFERENCE+retry+ALLOCATION_SEALED+AUTHORITY_UNAVAILABLE")

@@ -60,6 +60,49 @@ func postWire(t *testing.T, client *http.Client, endpoint string, wire any) (int
 	return response.StatusCode, encoded, err
 }
 
+func TestArchiveRecoveryDiscardsInterruptedHistoryWrite(t *testing.T) {
+	fixture := newVerificationFixture(t, fixtureOptions{sequence: 1, witnessOffset: 2 * time.Minute, durableOffset: 3 * time.Minute})
+	genesis := fixture.predecessorInputs[0]
+	successor := fixture.input
+	root := t.TempDir()
+	archive, err := OpenArchive(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := testTrustPins(t, genesis)
+	now := func() time.Time { return successor.DurableAt }
+	first, err := NewRuntimeVerifier(archive, now, pins).VerifyAndArchive(genesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	staged := archive.historyPath(first.Head.Origin, first.Head.Size+1) + ".new-1700000000000000000"
+	if err := os.WriteFile(staged, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive, err = OpenArchive(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = archive.Close() })
+	heads, err := archive.Recover(first.Head.Origin)
+	if err != nil || len(heads) != 1 || heads[0] != first.Head {
+		t.Fatalf("unexpected recovered history: heads=%v err=%v", heads, err)
+	}
+	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("orphaned staging file remains: %v", err)
+	}
+	if _, err := NewRuntimeVerifier(archive, now, pins).VerifyAndArchive(successor); err != nil {
+		t.Fatalf("verification after archive recovery: %v", err)
+	}
+	heads, err = archive.Recover(first.Head.Origin)
+	if err != nil || len(heads) != 2 {
+		t.Fatalf("successor missing from recovered history: heads=%v err=%v", heads, err)
+	}
+}
+
 func TestProductionRuntimeWiresVerifyAndDurableArchive(t *testing.T) {
 	fixture := newVerificationFixture(t, fixtureOptions{sequence: 1, witnessOffset: 2 * time.Minute, durableOffset: 3 * time.Minute})
 	genesis := fixture.predecessorInputs[0]

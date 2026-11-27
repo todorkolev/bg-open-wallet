@@ -1,10 +1,14 @@
 package bg.openwallet.validationservice
 
+import bg.openwallet.infra.keys.Approval
+import bg.openwallet.infra.keys.KeyCatalogue
+import bg.openwallet.infra.keys.TypedKeyBroker
 import bg.openwallet.infra.keys.CanonicalJson
 import bg.openwallet.infra.keys.JsonArray
 import bg.openwallet.infra.keys.JsonString
 import bg.openwallet.infra.keys.KeyStatus
 import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 import java.security.KeyPair
 import java.security.cert.X509Certificate
 import java.time.Instant
@@ -37,6 +41,16 @@ internal fun statusTrustTimeEngineKat() {
     )
 
     expect(validation.validate(request()), ValidationOutcome.VALID)
+    val catalogue = KeyCatalogue.load(Path.of("infra/key-management/catalogue.json"))
+    val broker = TypedKeyBroker("status-validation-test", catalogue)
+    val brokerBackedValidation = ValidationService(broker)
+    expect(brokerBackedValidation.validate(request()), ValidationOutcome.INDETERMINATE, FindingCode.WRONG_KEY)
+    val issuer = broker.provisionStaticCatalogue()
+    val signer = checkNotNull(catalogue.static("wia-status-signer"))
+    val signerIdentity = issuer.issue("spiffe://bg-open-wallet.test/svc-status")
+    expect(brokerBackedValidation.validate(request()), ValidationOutcome.VALID)
+    check(broker.revoke(signerIdentity, signer.keyId, signer.domain, setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker"))))
+    expect(brokerBackedValidation.validate(request()), ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
     val siblingKey = Oracle.p256()
     val siblingLeaf = Oracle.certificate("other-status-leaf", "status-root", siblingKey, chain.rootPair, null, chain.root)
     val siblingList = Oracle.jws(header + ("x5c" to Oracle.x5c(siblingLeaf)), payload, siblingKey)

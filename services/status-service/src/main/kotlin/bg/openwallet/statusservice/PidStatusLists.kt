@@ -1,0 +1,58 @@
+package bg.openwallet.statusservice
+
+import org.springframework.r2dbc.core.DatabaseClient
+import java.security.SecureRandom
+
+internal val StatusListType.isPid: Boolean
+    get() = this == StatusListType.PID_MDOC || this == StatusListType.PID_SD_JWT_VC
+
+/**
+ * PID reserves against this status-owned layout before signing. The private backing store
+ * persists one immutable layout per exact URI and serializes assignments for each format.
+ */
+object PidStatusLists {
+    private val uriPattern = Regex("https://status\\.bg-open-wallet\\.test/(pid-mdoc|pid-sd-jwt)/v1/[^/]+/list-[1-9][0-9]*")
+    internal fun isPidListUri(uri: String): Boolean = uriPattern.matches(uri)
+
+    fun newLayout(uri: String, type: StatusListType, assigned: Set<Int>, random: SecureRandom): ByteArray {
+        requirePidUri(uri, type)
+        val decoys = ByteArray(STATUS_ENTRY_COUNT)
+        StatusList.createWithDecoys(uri, type, random, assigned).decoySnapshot().forEach { (index, code) ->
+            decoys[index] = code.toByte()
+        }
+        return decoys
+    }
+
+    fun reserve(uri: String, type: StatusListType, decoys: ByteArray, assigned: Set<Int>, random: RandomIndexSource): Int =
+        restore(uri, type, decoys, assigned).allocateByRank(random)
+
+    fun restore(uri: String, type: StatusListType, decoys: ByteArray, assigned: Set<Int>): StatusList {
+        requirePidUri(uri, type)
+        return StatusList.restorePid(uri, type, decoys, assigned)
+    }
+
+    private fun requirePidUri(uri: String, type: StatusListType) {
+        val format = uriPattern.matchEntire(uri)?.groupValues?.get(1)
+        require(when (type) {
+            StatusListType.PID_MDOC -> format == "pid-mdoc"
+            StatusListType.PID_SD_JWT_VC -> format == "pid-sd-jwt"
+            else -> false
+        }) { "status URI does not match the PID credential format" }
+    }
+}
+
+/** The read-only publication view exposes indices and decoys without issuance identifiers. */
+class PidStatusListReader(private val database: DatabaseClient) {
+    fun load(uri: String): StatusList? = database.sql(
+        "SELECT configuration, decoys, assigned FROM pid_status_publication_input WHERE list_id=:uri",
+    ).bind("uri", uri).map { row, _ ->
+        val type = when (row.get("configuration", String::class.java)) {
+            "MDOC" -> StatusListType.PID_MDOC
+            "SD_JWT" -> StatusListType.PID_SD_JWT_VC
+            else -> throw StatusRefusal(RefusalCode.INVALID_WIRE)
+        }
+        val decoys = checkNotNull(row.get("decoys", ByteArray::class.java))
+        val assigned = checkNotNull(row.get("assigned", Array<Int>::class.java)).toSet()
+        PidStatusLists.restore(uri, type, decoys, assigned)
+    }.one().block()
+}

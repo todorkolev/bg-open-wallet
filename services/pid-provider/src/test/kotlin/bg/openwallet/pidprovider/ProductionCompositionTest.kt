@@ -77,9 +77,19 @@ internal fun testProductionCompositionStartup() {
         // Spring's own record of which singletons the container built, in creation order.
         "--logging.level.org.springframework.beans.factory.support.DefaultListableBeanFactory=DEBUG",
     )
-    val child = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(childLog.toFile())
-        .also { builder -> builder.environment().apply { clear(); putAll(productionEnvironment(database, scratch)) } }
-        .start()
+    val environment = productionEnvironment(database, scratch)
+    fun start(log: Path, env: Map<String, String>) = ProcessBuilder(command).redirectErrorStream(true)
+        .redirectOutput(log.toFile()).also { builder -> builder.environment().apply { clear(); putAll(env) } }.start()
+    val invalidLog = scratch.resolve("invalid-teardown.log")
+    val invalid = start(invalidLog, environment + ("BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT" to
+        environment.getValue("BGOW_PLANNED_TEARDOWN")))
+    try {
+        check(invalid.waitFor(30, TimeUnit.SECONDS) && invalid.exitValue() != 0 && !portAccepts(servicePort))
+        check("must be 31 days after BGOW_PLANNED_TEARDOWN" in Files.readString(invalidLog))
+    } finally {
+        if (invalid.isAlive) invalid.destroyForcibly().waitFor(5, TimeUnit.SECONDS)
+    }
+    val child = start(childLog, environment)
     try {
         val deadline = System.nanoTime() + Duration.ofSeconds(180).toNanos()
         while (!portAccepts(servicePort) && child.isAlive && System.nanoTime() < deadline) Thread.sleep(100)
@@ -264,7 +274,7 @@ private fun productionEnvironment(database: EmbeddedPostgres, scratch: Path): Ma
         put("BGOW_PID_DOCUMENT_SIGNER_CERTIFICATE_DER", der(signer.ds.encoded))
         put("BGOW_PID_IACA_CERTIFICATE_DER", der(signer.iaca.encoded))
         put("BGOW_PID_DOCUMENT_SIGNER_CRL_DER", der(signer.crl.encoded))
-        put("BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT", now.plusSeconds(41 * 24 * 3600L).toString())
+        put("BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT", signer.teardown.plusSeconds(ATTESTATION_STATUS_RETENTION_SECONDS).toString())
         put("BGOW_PID_WIA_STATUS_INDEX", "7")
         put("BGOW_PID_KA_STATUS_INDEX", "11")
         put("BGOW_PID_WALLET_CLEANUP_AUTHORITY_PUBLIC_KEY_X509", spki(cleanupAuthority))

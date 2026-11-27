@@ -1,5 +1,6 @@
 package bg.openwallet.demostack
 
+import bg.openwallet.pidprovider.ATTESTATION_STATUS_RETENTION_SECONDS
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.X509v2CRLBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
@@ -37,7 +38,7 @@ internal fun pidMaterial() {
     setting("IACA_CERTIFICATE_DER", b64Std(caCert.encoded))
     setting("SD_JWT_SIGNER_KEY_VERSION", kid("pid-sd-jwt-signer", sd.public))
     setting("SD_JWT_CERTIFICATE_CHAIN_DER", b64Std(sdCert.encoded))
-    setting("ATTESTATION_STATUS_EXPIRES_AT", teardown.toString())
+    setting("ATTESTATION_STATUS_EXPIRES_AT", teardown.plusSeconds(ATTESTATION_STATUS_RETENTION_SECONDS).toString())
     setting("WIA_STATUS_INDEX", "1")
     setting("KA_STATUS_INDEX", "2")
     setting("JDBC_URL", "jdbc:postgresql://postgres:5432/pid")

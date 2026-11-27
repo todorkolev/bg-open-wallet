@@ -23,7 +23,9 @@ import java.util.concurrent.ConcurrentHashMap
 const val INCIDENT_PROFILE_ID: String = "SYNTHETIC_E2E_V1"
 internal const val JOURNAL_LOCK_FILE = ".incident-journal.lock"
 private const val LEGACY_STORE_MAGIC = "BGOW_INCIDENT_STATE_V1"
-private const val STORE_MAGIC = "BGOW_INCIDENT_STATE_V2"
+private const val SEGMENTED_STORE_MAGIC = "BGOW_INCIDENT_STATE_V2"
+private const val STORE_MAGIC = "BGOW_INCIDENT_STATE_V3"
+private const val ESCALATION_PREFIX = "escalation:"
 private val HASH_PATTERN = Regex("[0-9a-f]{64}")
 private const val ZERO_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
 private val PAYLOAD_RETENTION: Duration = Duration.ofHours(24)
@@ -156,6 +158,18 @@ internal data class PayloadRecord(
     val expiresAt: Instant,
 )
 
+internal data class ScheduledDeadline(val commandId: String, val kind: DeadlineKind, val dueAt: Instant)
+
+internal data class PendingDeadline(
+    val sourceHash: String,
+    val caseId: String,
+    val kind: DeadlineKind,
+    val dueAt: Instant,
+    val state: WorkflowState,
+) {
+    fun integrityHash() = digestStrings(sourceHash, caseId, kind.name, dueAt.toString(), state.name)
+}
+
 private sealed interface JournalSegment {
     val firstSequence: Long
     val lastSequence: Long
@@ -185,6 +199,7 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
     private val temporaryPrefix = ".${path.fileName}.stage-"
     private val journal = mutableListOf<JournalSegment>()
     private val payloads = linkedMapOf<String, PayloadRecord>()
+    private val pendingDeadlines = linkedMapOf<String, PendingDeadline>()
     private val lockChannel: FileChannel
 
     init {
@@ -235,29 +250,92 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
     private fun requireOpen() = check(lockChannel.isOpen) { "incident journal is closed" }
 
     @Synchronized
-    fun append(caseId: String, commandId: String, kind: String, occurredAt: Instant, metadata: Map<String, String>): CommandResult {
+    fun append(
+        caseId: String,
+        commandId: String,
+        kind: String,
+        occurredAt: Instant,
+        metadata: Map<String, String>,
+        deadlines: List<ScheduledDeadline> = emptyList(),
+        payload: PayloadRecord? = null,
+        escalationOf: String? = null,
+    ): CommandResult {
         requireOpen()
+        val retained = entries().associateBy(JournalEntry::commandId)
         val commandDigest = digestStrings("command", caseId, kind, canonicalMetadata(metadata))
-        journal.asSequence().filterIsInstance<RetainedEntry>().map { it.entry }.firstOrNull { it.commandId == commandId }?.let { existing ->
+        retained[commandId]?.let { existing ->
             return if (existing.commandDigest == commandDigest) CommandResult.Replayed(existing)
             else CommandResult.Refused(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT)
         }
-        val prior = journal.lastOrNull()?.contentHash ?: ZERO_HASH
-        val sequence = journal.lastOrNull()?.let { Math.incrementExact(it.lastSequence) } ?: 0L
-        val hash = entryHash(sequence, caseId, commandId, commandDigest, kind, occurredAt, prior, metadata)
-        val entry = JournalEntry(sequence, caseId, commandId, commandDigest, kind, occurredAt, prior, hash, metadata)
-        val retained = RetainedEntry(entry)
-        persist(journal + retained, payloads.values.toList())
-        journal += retained
+        if (deadlines.any { it.commandId in retained } ||
+            (escalationOf == null && commandId.startsWith(ESCALATION_PREFIX)) ||
+            (escalationOf != null && escalationOf !in pendingDeadlines)
+        ) return CommandResult.Refused(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT)
+
+        val appended = mutableListOf<RetainedEntry>()
+        fun stage(id: String, entryKind: String, fields: Map<String, String>): JournalEntry {
+            val predecessor = appended.lastOrNull() ?: journal.lastOrNull()
+            val prior = predecessor?.contentHash ?: ZERO_HASH
+            val sequence = predecessor?.let { Math.incrementExact(it.lastSequence) } ?: 0L
+            val digest = digestStrings("command", caseId, entryKind, canonicalMetadata(fields))
+            val hash = entryHash(sequence, caseId, id, digest, entryKind, occurredAt, prior, fields)
+            return JournalEntry(sequence, caseId, id, digest, entryKind, occurredAt, prior, hash, fields)
+                .also { appended += RetainedEntry(it) }
+        }
+
+        val entry = stage(commandId, kind, metadata)
+        deadlines.forEach { deadline ->
+            stage(deadline.commandId, "DEADLINE", mapOf(
+                "deadline" to deadline.dueAt.toString(),
+                "deadline_kind" to deadline.kind.name,
+                "project_state" to metadata.getValue("project_state"),
+            ))
+        }
+        val nextDeadlines = pendingDeadlines.toMutableMap()
+        appended.forEach { applyDeadlineEvent(nextDeadlines, it.entry) }
+        val nextPayloads = payloads.toMutableMap()
+        payload?.let { nextPayloads[it.caseId] = it }
+        persist(journal + appended, nextPayloads.values.toList(), nextDeadlines.values)
+        journal += appended
+        payloads.putAll(nextPayloads)
+        pendingDeadlines.clear()
+        pendingDeadlines.putAll(nextDeadlines)
         return CommandResult.Accepted(entry)
     }
 
     @Synchronized
-    fun putPayload(record: PayloadRecord) {
+    fun pending(): List<PendingDeadline> {
         requireOpen()
-        val next = payloads.toMutableMap().also { it[record.caseId] = record }
-        persist(journal, next.values.toList())
-        payloads[record.caseId] = record
+        return pendingDeadlines.values.sortedBy { it.dueAt }
+    }
+
+    @Synchronized
+    fun state(caseId: String): WorkflowState? =
+        entries().lastOrNull { it.caseId == caseId }?.metadata?.get("project_state")?.let(WorkflowState::valueOf)
+            ?: pendingDeadlines.values.firstOrNull { it.caseId == caseId }?.state
+
+    private fun applyDeadlineEvent(deadlines: MutableMap<String, PendingDeadline>, entry: JournalEntry) {
+        val metadata = entry.metadata
+        val state = metadata["project_state"]?.let(WorkflowState::valueOf) ?: return
+        if (entry.kind == "DEADLINE") {
+            deadlines[entry.contentHash] = PendingDeadline(
+                entry.contentHash, entry.caseId, DeadlineKind.valueOf(metadata.getValue("deadline_kind")),
+                Instant.parse(metadata.getValue("deadline")), state,
+            )
+        }
+        if (entry.kind == "ESCALATION") deadlines.remove(entry.commandId.removePrefix(ESCALATION_PREFIX))
+        if (entry.kind == "DECISION") {
+            val discharged = when (metadata["decision_value"]) {
+                SyntheticDecisionValue.SYNTHETIC_ONLY_REESTABLISH.name ->
+                    setOf(DeadlineKind.REMEDIATION_THREE_MONTHS, DeadlineKind.WITHDRAWAL_ACTION_72H)
+                SyntheticDecisionValue.SYNTHETIC_ONLY_WITHDRAW.name -> setOf(DeadlineKind.REMEDIATION_THREE_MONTHS)
+                else -> emptySet()
+            }
+            deadlines.values.removeIf { it.caseId == entry.caseId && it.kind in discharged }
+        }
+        deadlines.replaceAll { _, deadline ->
+            if (deadline.caseId == entry.caseId) deadline.copy(state = state) else deadline
+        }
     }
 
     @Synchronized
@@ -281,7 +359,7 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
             }
         }
         if (!metadataExpired && nextPayloads.size == payloads.size) return
-        persist(nextJournal, nextPayloads.values.toList())
+        persist(nextJournal, nextPayloads.values.toList(), pendingDeadlines.values)
         payloads.clear()
         payloads.putAll(nextPayloads)
         journal.clear()
@@ -323,7 +401,11 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
         return true
     }
 
-    private fun persist(entries: List<JournalSegment>, records: List<PayloadRecord>) {
+    private fun persist(
+        entries: List<JournalSegment>,
+        records: List<PayloadRecord>,
+        deadlines: Collection<PendingDeadline>,
+    ) {
         val temporary = Files.createTempFile(parent, temporaryPrefix, ".new")
         try {
             DataOutputStream(BufferedOutputStream(Files.newOutputStream(temporary))).use { output ->
@@ -352,6 +434,15 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
                     output.writeLong(record.expiresAt.epochSecond)
                     output.writeInt(record.expiresAt.nano)
                 }
+                output.writeInt(deadlines.size)
+                deadlines.forEach { deadline ->
+                    output.writeString(deadline.sourceHash)
+                    output.writeString(deadline.caseId)
+                    output.writeString(deadline.kind.name)
+                    output.writeString(deadline.dueAt.toString())
+                    output.writeString(deadline.state.name)
+                    output.writeString(deadline.integrityHash())
+                }
             }
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { it.force(true) }
             FileChannel.open(parent, StandardOpenOption.READ).use { directory ->
@@ -367,9 +458,9 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
         if (!Files.exists(path)) return
         DataInputStream(BufferedInputStream(Files.newInputStream(path))).use { input ->
             val version = input.readString()
-            check(version == STORE_MAGIC || version == LEGACY_STORE_MAGIC) { "invalid incident state snapshot" }
+            check(version in setOf(STORE_MAGIC, SEGMENTED_STORE_MAGIC, LEGACY_STORE_MAGIC)) { "invalid incident state snapshot" }
             repeat(input.readBoundedCount()) {
-                val tag = if (version == STORE_MAGIC) input.readUnsignedByte() else 0
+                val tag = if (version == LEGACY_STORE_MAGIC) 0 else input.readUnsignedByte()
                 journal += when (tag) {
                     0 -> RetainedEntry(input.readJournalEntry())
                     1 -> PrunedRange(input.readLong(), input.readLong(), input.readString(), input.readString())
@@ -383,6 +474,18 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
                     Instant.ofEpochSecond(input.readLong(), input.readInt().toLong()),
                 )
                 payloads[record.caseId] = record
+            }
+            if (version == STORE_MAGIC) {
+                repeat(input.readBoundedCount()) {
+                    val deadline = PendingDeadline(
+                        input.readString(), input.readString(), DeadlineKind.valueOf(input.readString()),
+                        Instant.parse(input.readString()), WorkflowState.valueOf(input.readString()),
+                    )
+                    check(HASH_PATTERN.matches(deadline.sourceHash) && input.readString() == deadline.integrityHash() &&
+                        pendingDeadlines.put(deadline.sourceHash, deadline) == null) { "invalid pending incident deadline" }
+                }
+            } else {
+                journal.filterIsInstance<RetainedEntry>().forEach { applyDeadlineEvent(pendingDeadlines, it.entry) }
             }
             check(input.read() == -1) { "trailing incident state bytes" }
         }
@@ -426,9 +529,11 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
 
     override fun close() = store.close()
 
+    @Synchronized
     fun intake(commandId: String, alert: IncidentAlert): CommandResult {
         if (caseExists(alert.caseId)) {
-            val existing = store.entries().first { it.caseId == alert.caseId && it.kind == "DETECTION" }
+            val existing = store.entries().firstOrNull { it.caseId == alert.caseId && it.kind == "DETECTION" }
+                ?: return CommandResult.Refused(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT)
             val sameAlert = existing.metadata["affected_scope_digest"] == digestStrings(alert.affectedScope) &&
                 existing.metadata["description_digest"] == digestStrings(alert.possibleCompromiseDescription)
             return if (existing.commandId == commandId && sameAlert) {
@@ -436,7 +541,7 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
             } else CommandResult.Refused(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT)
         }
         val now = clock()
-        val result = store.append(
+        return store.append(
             alert.caseId, commandId, "DETECTION", now,
             mapOf(
                 "alert_class" to "POSSIBLE_COMPROMISE_ALERT",
@@ -445,14 +550,13 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
                 "legal_conclusion" to "NOT_DETERMINED",
                 "project_state" to WorkflowState.ASSESSING.name,
             ),
+            deadlines = listOf(ScheduledDeadline("$commandId:notice-24h", DeadlineKind.RECIPIENT_NOTICE_24H,
+                now.plus(Duration.ofHours(24)))),
+            payload = PayloadRecord(alert.caseId, alert.affectedScope, alert.possibleCompromiseDescription, now.plus(PAYLOAD_RETENTION)),
         )
-        if (result is CommandResult.Accepted) {
-            store.putPayload(PayloadRecord(alert.caseId, alert.affectedScope, alert.possibleCompromiseDescription, now.plus(PAYLOAD_RETENTION)))
-            appendDeadline(alert.caseId, "$commandId:notice-24h", DeadlineKind.RECIPIENT_NOTICE_24H, now.plus(Duration.ofHours(24)))
-        }
-        return result
     }
 
+    @Synchronized
     fun assess(commandId: String, caseId: String, assessment: IncidentAssessment): CommandResult {
         if (!caseExists(caseId)) return CommandResult.Refused(IncidentRefusal.UNKNOWN_CASE)
         if (assessment.reviewer.actor.isBlank() || assessment.reviewer.role.isBlank()) {
@@ -472,6 +576,7 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
         )
     }
 
+    @Synchronized
     fun decide(commandId: String, caseId: String, decisionId: String, value: SyntheticDecisionValue, approval: FourEyesApproval): CommandResult {
         if (!caseExists(caseId)) return CommandResult.Refused(IncidentRefusal.UNKNOWN_CASE)
         store.entries().firstOrNull { it.commandId == commandId }?.let { existing ->
@@ -497,7 +602,14 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
             SyntheticDecisionValue.SYNTHETIC_ONLY_ASSOCIATED_UNIT_REVOCATION -> current
         } ?: return CommandResult.Refused(IncidentRefusal.INVALID_WORKFLOW_TRANSITION)
         val now = clock()
-        val result = store.append(
+        val deadlines = if (value == SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND) {
+            val threeMonths = now.atZone(ZoneOffset.UTC).plusMonths(3).toInstant()
+            listOf(
+                ScheduledDeadline("$commandId:remediation-3m", DeadlineKind.REMEDIATION_THREE_MONTHS, threeMonths),
+                ScheduledDeadline("$commandId:withdrawal-72h", DeadlineKind.WITHDRAWAL_ACTION_72H, threeMonths.plus(Duration.ofHours(72))),
+            )
+        } else emptyList()
+        return store.append(
             caseId, commandId, "DECISION", now,
             mapOf(
                 "decision_id" to decisionId,
@@ -510,17 +622,14 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
                 "authority_scope" to "SYNTHETIC_ONLY",
                 "project_state" to next.name,
             ),
+            deadlines = deadlines,
         )
-        if (result is CommandResult.Accepted && value == SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND) {
-            val threeMonths = now.atZone(ZoneOffset.UTC).plusMonths(3).toInstant()
-            appendDeadline(caseId, "$commandId:remediation-3m", DeadlineKind.REMEDIATION_THREE_MONTHS, threeMonths)
-            appendDeadline(caseId, "$commandId:withdrawal-72h", DeadlineKind.WITHDRAWAL_ACTION_72H, threeMonths.plus(Duration.ofHours(72)))
-        }
-        return result
     }
 
+    @Synchronized
     fun recordPortability(commandId: String, caseId: String, decisionId: String, action: PortabilityAction): CommandResult =
         recordAction(commandId, caseId, decisionId, "ACTION_PORTABILITY", action, mapOf("available" to action.availabilityPreserved.toString()))
+    @Synchronized
     fun recordStatus(commandId: String, caseId: String, decisionId: String, action: StatusAction): CommandResult {
         if (action.workKind == StatusWorkKind.ASSOCIATED_UNIT_REVOCATION) {
             val separateUnitDecision = store.entries().any {
@@ -531,48 +640,52 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
         }
         return recordAction(commandId, caseId, decisionId, "ACTION_STATUS", action, mapOf("status_work" to action.workKind.name))
     }
+    @Synchronized
     fun recordContainment(commandId: String, caseId: String, decisionId: String, action: ContainmentAction): CommandResult =
         recordAction(commandId, caseId, decisionId, "ACTION_CONTAINMENT", action, mapOf("control_ref" to action.controlReference))
+    @Synchronized
     fun recordRecipientNotice(commandId: String, caseId: String, decisionId: String, action: RecipientNoticeAction): CommandResult =
         recordAction(
             commandId, caseId, decisionId, "ACTION_RECIPIENT_NOTICE", action,
             mapOf("recipient" to action.recipient.name, "package_version" to action.packageVersion.toString()),
         )
 
+    @Synchronized
     fun attemptDeliveryStatusAsDecision(caseId: String, status: SyntheticDeliveryState): CommandResult {
         if (!caseExists(caseId)) return CommandResult.Refused(IncidentRefusal.UNKNOWN_CASE)
         require(status.name.isNotBlank())
         return CommandResult.Refused(IncidentRefusal.DELIVERY_STATUS_NOT_AUTHORITY_DECISION)
     }
 
+    @Synchronized
     fun escalateDeadlines(): List<DeadlineEscalationTask> {
         val now = clock()
         val created = mutableListOf<DeadlineEscalationTask>()
-        store.entries().filter { it.kind == "DEADLINE" }.forEach { deadlineEntry ->
-            val deadline = Instant.parse(deadlineEntry.metadata.getValue("deadline"))
-            if (now.isBefore(deadline)) return@forEach
-            val deadlineKind = DeadlineKind.valueOf(deadlineEntry.metadata.getValue("deadline_kind"))
-            val taskKind = when (deadlineKind) {
+        store.pending().takeWhile { !now.isBefore(it.dueAt) }.forEach { pending ->
+            val deadline = pending.dueAt
+            val taskKind = when (pending.kind) {
                 DeadlineKind.RECIPIENT_NOTICE_24H -> EscalationTaskKind.NOTICE_DEADLINE_OVERDUE
                 DeadlineKind.REMEDIATION_THREE_MONTHS -> EscalationTaskKind.WITHDRAWAL_DECISION_REQUIRED
                 DeadlineKind.WITHDRAWAL_ACTION_72H -> EscalationTaskKind.WITHDRAWAL_ACTION_OVERDUE
             }
             val result = store.append(
-                deadlineEntry.caseId, "escalation:${deadlineEntry.contentHash}", "ESCALATION", now,
+                pending.caseId, ESCALATION_PREFIX + pending.sourceHash, "ESCALATION", now,
                 mapOf(
                     "deadline" to deadline.toString(),
                     "task_kind" to taskKind.name,
                     "authority_outcome" to "NONE_AUTOMATION_PROHIBITED",
                     "project_state" to if (taskKind == EscalationTaskKind.WITHDRAWAL_DECISION_REQUIRED) {
                         WorkflowState.WITHDRAWAL_PENDING.name
-                    } else state(deadlineEntry.caseId).name,
+                    } else state(pending.caseId).name,
                 ),
+                escalationOf = pending.sourceHash,
             )
-            if (result is CommandResult.Accepted) created += DeadlineEscalationTask(deadlineEntry.caseId, taskKind, deadline)
+            if (result is CommandResult.Accepted) created += DeadlineEscalationTask(pending.caseId, taskKind, deadline)
         }
         return created
     }
 
+    @Synchronized
     fun runCompressedDrill(caseId: String, suspensionAt: Instant): DrillReport {
         require(caseExists(caseId))
         val threeMonths = suspensionAt.atZone(ZoneOffset.UTC).plusMonths(3).toInstant()
@@ -592,6 +705,7 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
         )
     }
 
+    @Synchronized
     fun purgeExpiredData() = store.purge(clock())
     fun payloadPresent(caseId: String): Boolean = store.payloadPresent(caseId)
     fun journal(): List<JournalEntry> = store.entries()
@@ -599,8 +713,7 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
         AuditRecord(it.sequence, digestStrings("case", it.caseId), it.contentHash, it.kind, it.occurredAt)
     }
     fun verifyEvidenceLineage(): Boolean = store.verifyLineage()
-    fun state(caseId: String): WorkflowState = store.entries().lastOrNull { it.caseId == caseId }
-        ?.metadata?.get("project_state")?.let(WorkflowState::valueOf)
+    fun state(caseId: String): WorkflowState = store.state(caseId)
         ?: throw IllegalArgumentException(IncidentRefusal.UNKNOWN_CASE.name)
 
     private fun recordAction(
@@ -631,14 +744,6 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
         )
     }
 
-    private fun appendDeadline(caseId: String, commandId: String, kind: DeadlineKind, deadline: Instant) {
-        val result = store.append(
-            caseId, commandId, "DEADLINE", clock(),
-            mapOf("deadline" to deadline.toString(), "deadline_kind" to kind.name, "project_state" to state(caseId).name),
-        )
-        check(result is CommandResult.Accepted || result is CommandResult.Replayed)
-    }
-
     private fun validateApproval(approval: FourEyesApproval): IncidentRefusal? {
         if (approval.decisionOwner.isBlank() || approval.maker.actor.isBlank() || approval.maker.role.isBlank() ||
             approval.checker.actor.isBlank() || approval.checker.role.isBlank()
@@ -648,7 +753,7 @@ class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> I
         return null
     }
 
-    private fun caseExists(caseId: String): Boolean = store.entries().any { it.caseId == caseId && it.kind == "DETECTION" }
+    private fun caseExists(caseId: String): Boolean = store.state(caseId) != null
 }
 
 private fun entryHash(

@@ -13,6 +13,7 @@ class StatusList private constructor(
     val type: StatusListType,
     private val states: Array<IndexState>,
     private val values: IntArray,
+    internal val authoritativePidLayout: Boolean = false,
 ) {
     private var assignments = 0
     private var allocationFrozen = false
@@ -27,15 +28,30 @@ class StatusList private constructor(
         repeat(STATUS_ENTRY_COUNT * 4) {
             val index = random.nextIndex(STATUS_ENTRY_COUNT)
             require(index in 0 until STATUS_ENTRY_COUNT)
-            if (states[index] == IndexState.UNUSED_ALLOCATABLE) {
-                states[index] = IndexState.ASSIGNED
-                values[index] = StatusCode.VALID.code
-                assignments += 1
-                if (assignments == STATUS_ROLLOVER_ASSIGNMENTS) allocationFrozen = true
-                return index
-            }
+            if (states[index] == IndexState.UNUSED_ALLOCATABLE) return assign(index)
         }
         throw StatusRefusal(RefusalCode.ALLOCATION_EXHAUSTED)
+    }
+
+    @Synchronized
+    internal fun allocateByRank(random: RandomIndexSource): Int {
+        if (allocationFrozen) throw StatusRefusal(RefusalCode.ALLOCATION_SEALED)
+        var rank = random.nextIndex(STATUS_ALLOCATABLE_COUNT - assignments)
+        require(rank in 0 until STATUS_ALLOCATABLE_COUNT - assignments)
+        for (index in states.indices) {
+            if (states[index] != IndexState.UNUSED_ALLOCATABLE) continue
+            if (rank-- != 0) continue
+            return assign(index)
+        }
+        throw StatusRefusal(RefusalCode.ALLOCATION_EXHAUSTED)
+    }
+
+    private fun assign(index: Int): Int {
+        states[index] = IndexState.ASSIGNED
+        values[index] = StatusCode.VALID.code
+        assignments += 1
+        if (assignments == STATUS_ROLLOVER_ASSIGNMENTS) allocationFrozen = true
+        return index
     }
 
     @Synchronized
@@ -69,7 +85,7 @@ class StatusList private constructor(
     }
 
     @Synchronized
-    internal fun stagedCopy(): StatusList = StatusList(id, type, states.copyOf(), values.copyOf()).also { staged ->
+    internal fun stagedCopy(): StatusList = StatusList(id, type, states.copyOf(), values.copyOf(), authoritativePidLayout).also { staged ->
         staged.assignments = assignments
         staged.allocationFrozen = allocationFrozen
         staged.successorOpened = successorOpened
@@ -85,11 +101,18 @@ class StatusList private constructor(
         .associateWith { values[it] }
 
     companion object {
-        fun create(id: String, type: StatusListType, random: SecureRandom): StatusList {
+        fun create(id: String, type: StatusListType, random: SecureRandom): StatusList =
+            createWithDecoys(id, type, random, emptySet())
+
+        internal fun createWithDecoys(id: String, type: StatusListType, random: SecureRandom, excluded: Set<Int>): StatusList {
+            require(excluded.size <= STATUS_ROLLOVER_ASSIGNMENTS && excluded.all { it in 0 until STATUS_ENTRY_COUNT })
             val states = Array(STATUS_ENTRY_COUNT) { IndexState.UNUSED_ALLOCATABLE }
             val values = IntArray(STATUS_ENTRY_COUNT)
             val decoys = linkedSetOf<Int>()
-            while (decoys.size < STATUS_DECOY_COUNT) decoys += random.nextInt(STATUS_ENTRY_COUNT)
+            while (decoys.size < STATUS_DECOY_COUNT) {
+                val index = random.nextInt(STATUS_ENTRY_COUNT)
+                if (index !in excluded) decoys += index
+            }
             val shuffled = decoys.toMutableList().also { java.util.Collections.shuffle(it, random) }
             shuffled.forEachIndexed { offset, index ->
                 states[index] = IndexState.RESERVED_DECOY
@@ -100,6 +123,23 @@ class StatusList private constructor(
                 }
             }
             return StatusList(id, type, states, values)
+        }
+
+        internal fun restorePid(id: String, type: StatusListType, decoys: ByteArray, assigned: Set<Int>): StatusList {
+            require(type.isPid && decoys.size == STATUS_ENTRY_COUNT && assigned.size <= STATUS_ROLLOVER_ASSIGNMENTS)
+            require(decoys.all { it in 0..2 } && (1..2).all { code -> decoys.count { it.toInt() == code } == STATUS_DECOY_COUNT / 2 })
+            require(assigned.all { it in decoys.indices && decoys[it].toInt() == 0 })
+            val states = Array(STATUS_ENTRY_COUNT) { index ->
+                when {
+                    decoys[index].toInt() != 0 -> IndexState.RESERVED_DECOY
+                    index in assigned -> IndexState.ASSIGNED
+                    else -> IndexState.UNUSED_ALLOCATABLE
+                }
+            }
+            return StatusList(id, type, states, IntArray(STATUS_ENTRY_COUNT) { decoys[it].toInt() }, authoritativePidLayout = true).also {
+                it.assignments = assigned.size
+                it.allocationFrozen = assigned.size == STATUS_ROLLOVER_ASSIGNMENTS
+            }
         }
     }
 }
@@ -186,6 +226,9 @@ class StatusListPublisher(
         requireOpen: Boolean,
     ): PublishedStatusList {
         if (requireOpen) operationSeal.requireOpen()
+        if (PidStatusLists.isPidListUri(uri) && (!list.authoritativePidLayout || list.id != uri)) {
+            throw StatusRefusal(RefusalCode.INVALID_WIRE)
+        }
         val signer = signerByLogical[list.type.logicalSigner] ?: throw StatusRefusal(RefusalCode.SIGNER_UNAVAILABLE)
         authority.requireCurrent(signer.logicalKeyId, signer.keyVersionId)
         if ((list.type == StatusListType.PID_MDOC || list.type == StatusListType.PID_SD_JWT_VC) != (epoch != null)) {

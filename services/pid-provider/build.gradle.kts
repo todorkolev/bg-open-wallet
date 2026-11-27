@@ -29,6 +29,7 @@ val processResources by tasks.registering(Sync::class) {
 
 dependencies {
     componentRuntime(matchingClasses)
+    componentRuntime(project(path = ":svc-status", configuration = "membershipStatusRuntime"))
     componentRuntime(libs.kotlin.stdlib)
     componentRuntime(libs.spring.boot.starter.webflux)
     componentRuntime(libs.spring.boot.starter.data.r2dbc)

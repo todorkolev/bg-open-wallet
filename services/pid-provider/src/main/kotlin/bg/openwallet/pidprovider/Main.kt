@@ -58,6 +58,7 @@ class PidProviderApplication {
     @Bean
     fun pidIssuanceService(connectionFactory: ConnectionFactory, store: PidStateStore, clock: Clock): PidIssuanceService {
         val runId = required("BGOW_RUN_ID")
+        val plannedTeardown = Instant.parse(required("BGOW_PLANNED_TEARDOWN"))
         val walletRoot = publicKey(required("BGOW_PID_WALLET_ROOT_PUBLIC_KEY_X509"))
         val receiptKey = keyPair("BGOW_PID_RECEIPT")
         val poaGrantKey = keyPair("BGOW_PID_POA_GRANT")
@@ -73,7 +74,7 @@ class PidProviderApplication {
         val dsCertificate = certificate(required("BGOW_PID_DOCUMENT_SIGNER_CERTIFICATE_DER"))
         val material = DocumentSignerMaterial(
             required("BGOW_PID_DOCUMENT_SIGNER_KEY_VERSION"), Instant.parse(required("BGOW_PID_DOCUMENT_SIGNER_ACTIVATED_AT")),
-            Instant.parse(required("BGOW_PLANNED_TEARDOWN")), dsKey, dsCertificate.encoded.copyOf(),
+            plannedTeardown, dsKey, dsCertificate.encoded.copyOf(),
             certificate(required("BGOW_PID_IACA_CERTIFICATE_DER")).encoded.copyOf(), crl(required("BGOW_PID_DOCUMENT_SIGNER_CRL_DER")).encoded.copyOf(),
         )
         val statusExpiry = Instant.parse(required("BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT"))
@@ -86,7 +87,7 @@ class PidProviderApplication {
                 CanonicalPidProfile.statusUri(CanonicalPidProfile.wiaStatusTemplate, runId, "list-1"),
                 CanonicalPidProfile.statusUri(CanonicalPidProfile.kaStatusTemplate, runId, "list-1"), statusExpiry,
                 required("BGOW_PID_WIA_STATUS_INDEX").toInt(), required("BGOW_PID_KA_STATUS_INDEX").toInt()),
-            Instant.parse(required("BGOW_PLANNED_TEARDOWN")), lineage,
+            plannedTeardown, lineage,
             publicKey(required("BGOW_PID_WALLET_CLEANUP_AUTHORITY_PUBLIC_KEY_X509")), UnavailableWalletCleanupCounterpart,
             publicKey(required("BGOW_PID_POA_CONSENT_AUTHORITY_PUBLIC_KEY_X509")),
             publicKey(required("BGOW_PID_UNIT_INVALIDATION_AUTHORITY_PUBLIC_KEY_X509")),
@@ -128,7 +129,7 @@ class PidProviderApplication {
             consentAuthority = VerifiedPoaConsentAuthority(consentAuthority, clock::instant),
             unitInvalidationAuthority = VerifiedUnitInvalidationAuthority(unitInvalidationAuthority, clock::instant),
             poaReleaseDelay = poaReleaseDelay, attestationSignerTrust = attestationSignerTrust,
-            attestationStatusResolver = attestationStatusResolver)
+            attestationStatusResolver = attestationStatusResolver, plannedTeardown = plannedTeardown)
     }
 
     @Bean fun teardownWorker(service: PidIssuanceService): PidTeardownWorker = PidTeardownWorker(service)

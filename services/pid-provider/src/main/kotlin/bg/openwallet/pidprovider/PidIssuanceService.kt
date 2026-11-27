@@ -76,6 +76,8 @@ data class AttestationProfile(
     val kaStatusIndex: Int = 11,
 )
 
+const val ATTESTATION_STATUS_RETENTION_SECONDS = 31 * 24 * 60 * 60L
+
 class PidIssuanceService(
     private val activeRunId: String,
     walletAuthority: java.security.PublicKey,
@@ -101,13 +103,19 @@ class PidIssuanceService(
     private val poaReleaseDelay: java.time.Duration = java.time.Duration.ofMillis(CanonicalPidProfile.poaReleaseMinimumMillis),
     attestationSignerTrust: AttestationSignerTrust? = null,
     attestationStatusResolver: AttestationStatusResolver = unavailableAttestationStatus,
+    private val plannedTeardown: Instant? = null,
 ) {
+    private val teardownAt = plannedTeardown
+        ?: attestationProfile.statusExpiresAt.minusSeconds(ATTESTATION_STATUS_RETENTION_SECONDS)
     private val certificateVerifier = PidCertificateVerifier(
         attestationSignerTrust, attestationStatusResolver, poaTokenKey.public, clock, attestationProfile, store::replaySeen,
     )
     private var metrics = FlowMetrics(0, 0, 0, 0, 0)
 
     init {
+        require(attestationProfile.statusExpiresAt.minusSeconds(ATTESTATION_STATUS_RETENTION_SECONDS) == teardownAt) {
+            "BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT must be 31 days after BGOW_PLANNED_TEARDOWN"
+        }
         require(attestationSignerTrust == null || attestationSignerTrust.matchesIssuer(walletAuthority)) {
             "Attestation signer CA certificate must match the configured wallet authority key"
         }
@@ -248,14 +256,14 @@ class PidIssuanceService(
         transaction.accessTokenExpiresAt = expiry
         transaction.record = sourceDecision.record
         transaction.poaAgeOver18 = ageOver18
-        transaction.poaPredicateValidUntil = minOf(sourceDecision.record.validUntil, plannedTeardown())
+        transaction.poaPredicateValidUntil = minOf(sourceDecision.record.validUntil, teardownAt)
         transaction.predecessor = sourceDecision.predecessorPairReference
         transaction.reissuanceKind = sourceDecision.reissuanceKind
         transaction.unitInvalidationEvidenceDigest = lostUnitEvidence?.artifactDigest
         transaction.poaFamilyState = PoaFamilyState.INACTIVE
         transaction.poaCurrentRefreshTokenSha256 = sha256Hex(refreshToken.toByteArray(Charsets.US_ASCII))
         transaction.poaUsedWiaDigests.add(transaction.wiaDigest)
-        transaction.poaRefreshAbsoluteExpiry = plannedTeardown()
+        transaction.poaRefreshAbsoluteExpiry = teardownAt
         transaction.state = PairState.READY_TO_ISSUE
         transaction.authorizationCode = null
         store.save(transaction, listOfNotNull(predecessorGuard),
@@ -298,7 +306,7 @@ class PidIssuanceService(
 
     @Synchronized fun refreshPoa(command: PoaRefreshCommand): PoaTokenResult {
         requireRun(command.runId)
-        if (!clock.instant().isBefore(plannedTeardown())) {
+        if (!clock.instant().isBefore(teardownAt)) {
             purgeAtTeardown()
             throw ProtocolFailure(FailureReason.EXPIRED)
         }
@@ -309,7 +317,7 @@ class PidIssuanceService(
         val suppliedDigest = sha256Hex(command.refreshToken.toByteArray(Charsets.US_ASCII))
         val transaction = store.findByPoaRefreshTokenDigest(suppliedDigest) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         val now = clock.instant()
-        val teardown = plannedTeardown()
+        val teardown = teardownAt
         val absoluteExpiry = transaction.poaRefreshAbsoluteExpiry ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (!now.isBefore(teardown) || !now.isBefore(absoluteExpiry) || transaction.poaFamilyState != PoaFamilyState.ACTIVE) {
             throw ProtocolFailure(FailureReason.EXPIRED)
@@ -389,7 +397,7 @@ class PidIssuanceService(
 
     @Synchronized fun grantPoa(command: PoaGrantCommand): PoaGrantResult {
         requireRun(command.runId)
-        if (!clock.instant().isBefore(plannedTeardown())) {
+        if (!clock.instant().isBefore(teardownAt)) {
             purgeAtTeardown()
             throw ProtocolFailure(FailureReason.EXPIRED)
         }
@@ -397,7 +405,7 @@ class PidIssuanceService(
         val transaction = store.findByPoaAccessToken(command.accessToken) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         certificateVerifier.verifyPoaAccessToken(command.accessToken, transaction)
         val accessExpiry = transaction.poaAccessTokenExpiresAt ?: throw ProtocolFailure(FailureReason.CONFLICT)
-        if (!clock.instant().isBefore(accessExpiry) || !clock.instant().isBefore(plannedTeardown())) {
+        if (!clock.instant().isBefore(accessExpiry) || !clock.instant().isBefore(teardownAt)) {
             transaction.poaFamilyState = PoaFamilyState.REVOKED
             transaction.poaAccessToken = null
             transaction.poaRotationResponse = null
@@ -453,7 +461,7 @@ class PidIssuanceService(
         if (!clock.instant().isBefore(predicateValidUntil)) throw ProtocolFailure(FailureReason.EXPIRED)
         val predicateEvidenceDigest = localPredicateEvidenceDigest(transaction, predicateValue)
         return run {
-            val premises = commitPremises(listOf(dpop), listOf(accessExpiry, wia.validUntil, kaExpiry, predicateValidUntil, plannedTeardown()))
+            val premises = commitPremises(listOf(dpop), listOf(accessExpiry, wia.validUntil, kaExpiry, predicateValidUntil, teardownAt))
             transaction.poaGrantBinding = binding
             if (predicateValue == PredicateValue.TRUE) {
                 val now = clock.instant(); val reference = randomB64(16); val jti = randomB64(16)
@@ -489,7 +497,7 @@ class PidIssuanceService(
                     .put("run_id", command.runId).put("wia_sha256", wiaDigest)
                 transaction.poaCleanupCommandDigest = sha256Hex(Jcs.encode(cleanupNode))
                 transaction.poaFamilyState = PoaFamilyState.REVOKED_PENDING_CLEANUP
-                transaction.poaGrantExpiresAt = minOf(clock.instant().plusSeconds(24 * 60 * 60), plannedTeardown())
+                transaction.poaGrantExpiresAt = minOf(clock.instant().plusSeconds(24 * 60 * 60), teardownAt)
                 store.save(transaction, premises = premises)
                 finishPoaCleanup(store.load(transaction.issuanceId) ?: throw ProtocolFailure(FailureReason.CONFLICT),
                     request["issuance_request_id"].asString(), wiaDigest, kaDigest)
@@ -598,8 +606,7 @@ class PidIssuanceService(
         }
         val record = transaction.record ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         repeat(MAX_STATUS_ALLOCATION_ATTEMPTS) {
-            val allocation = store.statusSlots(transaction.runId, configuration)
-                .choose(transaction, configuration, statusIndexRandom)
+            val allocation = store.reserveStatus(transaction, configuration, statusIndexRandom)
             val statusRef = StatusReference(allocation.index, allocation.listUri)
             val issuedAt = clock.instant()
             val encoded = when (configuration) {
@@ -638,7 +645,7 @@ class PidIssuanceService(
                 return copyCredential(issued)
             }
         }
-        return null // Every allocation raced another writer; the same request can be retried.
+        return null // The exact reservation could not be committed. The request can be retried.
     }
 
     @Synchronized fun activationChallenge(issuanceId: String): ActivationChallenge =
@@ -779,7 +786,8 @@ class PidIssuanceService(
     }
 
     @Synchronized fun purgeAtTeardown(): Int {
-        if (clock.instant().isBefore(plannedTeardown())) return 0
+        val confirmedTeardown = plannedTeardown ?: return 0
+        if (clock.instant().isBefore(confirmedTeardown)) return 0
         return store.purgeIdentityMaterial()
     }
 
@@ -886,6 +894,5 @@ class PidIssuanceService(
         val validUntil = (expiries + replayReservations.map { it.validUntil }).minOrNull()
         return CommitPremises(clock.instant(), validUntil, PersistenceOutcome.PREMISE_EXPIRED, replayReservations)
     }
-    private fun plannedTeardown(): Instant = attestationProfile.statusExpiresAt.minusSeconds(31L * 24 * 60 * 60)
     private fun copyCredential(value: IssuedCredential): IssuedCredential = value.copy(encoded = CredentialBytes(value.encoded.bytes()))
 }

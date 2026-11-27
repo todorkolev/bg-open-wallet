@@ -35,7 +35,7 @@ class ValidationService private constructor(
             val budget = Budget()
             val findings = when (request) {
                 is StatusTrustTimeRequest -> StatusTrustTimeEngine.validate(
-                    request, budget, resolveSignerStatus(request),
+                    request, budget, keyStatusResolver,
                 )
                 is WiaKaRequest -> WalletAttestationEngine.validate(request, budget)
                 is PoaRequest -> PoaEngine.validate(request, budget)
@@ -65,15 +65,6 @@ class ValidationService private constructor(
             FindingDimension.CHAIN, FindingCode.WRONG_KEY, ValidationObservation.CHAIN_INVALID,
             "request PID issuer trust conflicts with service configuration")
         return configuredTrust
-    }
-
-    private fun resolveSignerStatus(request: StatusTrustTimeRequest): KeyStatus {
-        val logicalKeyId = request.signerLogicalKeyId ?: return request.signerStatus
-        val resolver = keyStatusResolver ?: return request.signerStatus
-        return resolver(logicalKeyId) ?: refuse(
-            FindingDimension.CHAIN, FindingCode.WRONG_KEY, ValidationObservation.TRUST_UNKNOWN,
-            "OPS-KEYS has no local lifecycle state for status signer",
-        )
     }
 
     private fun preflight(request: ValidationRequest): ValidationFinding? {
