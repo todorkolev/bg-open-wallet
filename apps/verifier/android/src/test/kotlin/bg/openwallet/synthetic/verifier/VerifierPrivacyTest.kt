@@ -1,0 +1,71 @@
+package bg.openwallet.synthetic.verifier
+
+import bg.openwallet.androidwallet.LocalDiagnosticRecord
+import bg.openwallet.androidwallet.PayloadFreeTelemetryPolicy
+import java.io.File
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VerifierPrivacyTest {
+    private val sources = File(checkNotNull(System.getProperty("verifier.mainSources")))
+    private val canaries = listOf("token", "auth-code", "nonce", "credential", "response", "mdoc-qr", "pii")
+        .map { "bgow-canary-$it-ZdP8Q6n" }
+
+    @Test fun allDiagnosticEventsArePayloadFree() {
+        val records = mutableListOf<LocalDiagnosticRecord>()
+        val diagnostics = VerifierDiagnostics(37) {
+            PayloadFreeTelemetryPolicy.admit(it)
+            records += it
+        }
+        VerifierDiagnostics.HealthCode.entries.forEach(diagnostics::admit)
+        assertTrue(records.size == 2)
+        records.forEach(::checkDiagnosticSurface)
+    }
+
+    @Test fun theDiagnosticOracleDetectsEachCanaryWhenAnEventIsMutated() {
+        val records = mutableListOf<LocalDiagnosticRecord>()
+        VerifierDiagnostics(37, records::add).admit(VerifierDiagnostics.HealthCode.EXCHANGE_COMPLETED)
+        val control = records.single()
+        checkDiagnosticSurface(control)
+        canaries.forEach { canary ->
+            assertThrows(AssertionError::class.java) { checkDiagnosticSurface(control.copy(rawMessage = canary)) }
+            assertThrows(AssertionError::class.java) { checkDiagnosticSurface(control.copy(payload = canary.toByteArray())) }
+            assertThrows(IllegalArgumentException::class.java) {
+                PayloadFreeTelemetryPolicy.admit(control.copy(payload = canary.toByteArray()))
+            }
+        }
+    }
+
+    @Test fun applicationHasNoDataStoreLoggingOrNetworkEntrypoint() {
+        val manifest = sources.resolve("AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("android:allowBackup=\"false\""))
+        assertTrue(manifest.contains("@xml/backup_rules") && manifest.contains("@xml/data_extraction_rules"))
+        assertFalse(manifest.contains("android.permission."))
+        for (path in listOf("xml/backup_rules.xml", "xml/data_extraction_rules.xml")) {
+            val rules = sources.resolve("res/$path").readText()
+            for (domain in listOf("root", "file", "database", "sharedpref", "external", "device_root",
+                "device_file", "device_database", "device_sharedpref")) {
+                assertTrue(rules.contains("exclude domain=\"$domain\" path=\".\""))
+            }
+        }
+        val forbidden = Regex(
+            """android\.util\.Log|\bprintln\(|Timber|FileLogger|Crashlytics|Firebase|""" +
+                """getSharedPreferences\(|openFileOutput\(|getExternalFilesDir\(|https?://""",
+        )
+        val roots = listOf(sources, sources.resolve("../../proximity-core/src/main").canonicalFile)
+        for (root in roots) {
+            assertTrue(root.isDirectory)
+            root.walkTopDown().filter { it.extension == "kt" }.forEach {
+                assertFalse(it.name, forbidden.containsMatchIn(it.readText()))
+            }
+        }
+    }
+
+    private fun checkDiagnosticSurface(record: LocalDiagnosticRecord) {
+        val emitted = record.toString() + record.payload?.decodeToString().orEmpty()
+        assertTrue(canaries.none(emitted::contains))
+        PayloadFreeTelemetryPolicy.admit(record)
+    }
+}

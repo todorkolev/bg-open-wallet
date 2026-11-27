@@ -85,9 +85,6 @@ project(":ops-iam").projectDir = file("infra/iam")
 include(":app-and")
 project(":app-and").projectDir = file("apps/android-wallet")
 
-include(":app-verifier-android")
-project(":app-verifier-android").projectDir = file("apps/verifier/android")
-
 include(":keycloak-ops-keys-provider")
 project(":keycloak-ops-keys-provider").projectDir = file("infra/iam/keycloak-ops-keys-provider")
 
