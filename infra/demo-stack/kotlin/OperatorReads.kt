@@ -7,6 +7,8 @@ import bg.openwallet.apps.operatorportal.OperatorRefusal
 import bg.openwallet.apps.operatorportal.parseJson
 import com.sun.net.httpserver.HttpExchange
 import java.nio.file.Path
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 internal fun operatorReads() {
     val module = OperatorModule.entries.single { it.id == env("OPERATOR_MODULE") }
@@ -49,7 +51,12 @@ internal fun operatorReads() {
         }
     }
     workload.start()
-    awaitShutdown { workload.stop(0) }
+    val refresh = if (module == OperatorModule.RP) Executors.newSingleThreadScheduledExecutor().apply {
+        scheduleWithFixedDelay({
+            runCatching(authority::refreshRegistry).onFailure { System.err.println("RP registry refresh failed") }
+        }, 1, 1, TimeUnit.MINUTES)
+    } else null
+    awaitShutdown { workload.stop(0); refresh?.shutdownNow(); authority.close() }
 }
 
 private fun HttpExchange.respond(body: Any, status: Int = 200) = send(json.writeValueAsString(body), status)

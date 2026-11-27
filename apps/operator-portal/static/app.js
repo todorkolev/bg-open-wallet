@@ -44,6 +44,11 @@ const copy = {
   reference: ["Справочен номер", "Reference"],
   version: ["Версия", "Version"],
   status: ["Статус", "Status"],
+  targetRef: ["Цел на командата", "Command target"],
+  targetVersion: ["Версия на целта", "Target version"],
+  targetCategory: ["Категория на доставчика", "Provider category"],
+  artifactDigest: ["Хеш на артефакта", "Artifact digest"],
+  targetExpiresAt: ["Срок на командата", "Command expiry"],
   admission: ["Допускане от проверяващата услуга", "Verifier admission"],
   category: ["Категория", "Category"],
   transport: ["Разписка за предаване", "Delivery receipt"],
@@ -110,6 +115,8 @@ const copy = {
   DEMO_ISSUER: ["Демонстрационен издател", "Demo issuer"],
   QTSP: ["Доставчик на квалифицирани удостоверителни услуги", "Qualified trust service provider"],
   QEAA: ["Квалифицирано удостоверение за атрибути", "Qualified electronic attestation of attributes"],
+  UNREGISTERED: ["Нерегистриран", "Unregistered"],
+  PENDING_ACTIVATION: ["Очаква активиране", "Pending activation"],
   APPLICATION_PENDING: ["Заявлението се разглежда", "Application pending"],
   WITHDRAWN: ["Оттеглен", "Withdrawn"],
   NOT_ELIGIBLE: ["Не отговаря на условията", "Ineligible"],
@@ -408,7 +415,7 @@ function renderReceipt(result) {
 
 const recordTables = {
   SUSPEND_RP: "relyingParties", REINSTATE_RP: "relyingParties",
-  TRIAGE: "incidents", CONTAIN: "incidents", REQUEST_REVOCATION_NOTICE: "incidents",
+  CONTAIN: "incidents", REQUEST_REVOCATION_NOTICE: "incidents",
   APPROVE_CHANGE: "changes",
 };
 
@@ -426,11 +433,24 @@ function bindRecord(form, action, rows, submit) {
   version.readOnly = true;
   submit.disabled = true;
   if (!candidates.length) form.prepend(element("p", text("noRecord")));
+  const preview = element("dl");
+  preview.className = "command-preview";
+  preview.setAttribute("aria-live", "polite");
+  if (action === "APPROVE_CHANGE") label.after(preview);
   select.addEventListener("change", () => {
     const target = candidates.find((row) => row.reference === select.value);
     reference.value = target?.reference ?? "";
     version.value = target?.version ?? "";
     submit.disabled = !target;
+    if (action === "APPROVE_CHANGE") {
+      preview.replaceChildren();
+      for (const field of ["action", "targetRef", "targetVersion", "targetCategory", "purpose",
+        "artifactDigest", "targetExpiresAt", "changeDigest"]) {
+        if (target?.[field] !== undefined) {
+          preview.append(element("dt", text(field)), element("dd", text(target[field])));
+        }
+      }
+    }
   });
   return select;
 }
@@ -447,7 +467,7 @@ function renderCommand(command, active, views) {
   form.append(submit);
   const kind = recordTables[command.action];
   const target = kind ? bindRecord(form, command.action, views.find((view) => view.kind === kind)?.rows ?? [], submit) : undefined;
-  if (["REGISTER_RP", "REGISTER_PROVIDER"].includes(command.action)) form.elements.version.value = "0";
+  if (["REGISTER_RP", "REGISTER_PROVIDER", "TRIAGE"].includes(command.action)) form.elements.version.value = "0";
   detail.append(element("summary", text(command.action)), form);
 
   form.addEventListener("submit", async (event) => {
@@ -466,7 +486,7 @@ function renderCommand(command, active, views) {
       renderReceipt(result);
       if (!target) {
         form.reset();
-        if (["REGISTER_RP", "REGISTER_PROVIDER"].includes(command.action)) form.elements.version.value = "0";
+        if (["REGISTER_RP", "REGISTER_PROVIDER", "TRIAGE"].includes(command.action)) form.elements.version.value = "0";
       }
       message();
     } catch (error) {

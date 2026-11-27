@@ -26,10 +26,14 @@ x-web: &web
 
 x-jvm: &jvm
   <<: *hardened
+  user: "${BGOW_DEMO_UID:-1000}:${BGOW_DEMO_GID:-1000}"
   image: bgow-demo-stack-jvm
   build:
     context: .runtime/jvm
     dockerfile: ../../Dockerfile.jvm
+    args:
+      DEMO_UID: ${BGOW_DEMO_UID:-1000}
+      DEMO_GID: ${BGOW_DEMO_GID:-1000}
   environment:
     BGOW_RUN_ID: ${BGOW_RUN_ID:-}
   healthcheck: &jvm-health
@@ -89,6 +93,7 @@ services:
       BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
       BGOW_PID_DATABASE_PASSWORD: ${BGOW_PID_DATABASE_PASSWORD:-}
       BGOW_PID_STATUS_DATABASE_PASSWORD: ${BGOW_PID_STATUS_DATABASE_PASSWORD:-}
+      BGOW_PID_ACTIVATION_DATABASE_PASSWORD: ${BGOW_PID_ACTIVATION_DATABASE_PASSWORD:-}
       BGOW_DEMO_MIGRATION_PASSWORD: ${BGOW_DEMO_MIGRATION_PASSWORD:-}
     volumes:
       - ./postgres-init.sh:/postgres-bootstrap.sh:ro
@@ -99,6 +104,7 @@ services:
     <<: *jvm
     command: [migrate]
     environment:
+      BGOW_RUN_ID: ${BGOW_RUN_ID:-}
       BGOW_DEMO_MIGRATION_PASSWORD: ${BGOW_DEMO_MIGRATION_PASSWORD:-}
     volumes:
       - ../../services/wallet-provider/src/main/resources/db/migration:/migrations/wallet:ro
@@ -143,6 +149,8 @@ services:
     command: [verifier]
     volumes:
       - ./.runtime/material/rp-access.p12:/run/material/rp-access.p12:ro
+      - ./.runtime/material/rp-projection-signer.pub:/run/material/rp-projection-signer.pub:ro
+      - ./.runtime/rp-projection:/run/rp-projection:ro
       - ./.runtime/material/pid-iaca.der:/run/material/pid-iaca.der:ro
       - ./.runtime/material/pid-sd-jwt.pub:/run/material/pid-sd-jwt.pub:ro
       - ./.runtime/wallet-material/demo-pid-status.pub:/run/material/demo-pid-status.pub:ro
@@ -155,12 +163,14 @@ services:
     depends_on:
       verifier-state-expiry: {condition: service_started}
       pid-status: {condition: service_healthy}
+      operator-rp-registrar: {condition: service_healthy}
     healthcheck:
       <<: *jvm-health
       test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8082/health']
     environment:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
       BGOW_VERIFIER_BACKEND_TOKEN: ${BGOW_VERIFIER_BACKEND_TOKEN:-}
+      BGOW_PID_ACTIVATION_DATABASE_PASSWORD: ${BGOW_PID_ACTIVATION_DATABASE_PASSWORD:-}
       BGOW_VERIFIER_PORTAL_USE_CASES: RP-SYN-EGOV-LOGIN
       BGOW_VERIFIER_EDGE_ADDRESS: &edge-address 172.30.44.2
       BGOW_VERIFIER_PORTAL_STATE_DIR: &verifier-state-dir /run/verifier-state
@@ -194,6 +204,8 @@ services:
       - ./.runtime/material/membership-credential-signer.key:/run/material/membership-credential-signer.key:ro
       - ./.runtime/material/membership-authorisation-signer.pub:/run/material/membership-authorisation-signer.pub:ro
       - ./.runtime/material/membership-attestation-ca.pub:/run/material/membership-attestation-ca.pub:ro
+      - ./.runtime/material/membership-wia.pub:/run/material/membership-wia.pub:ro
+      - ./.runtime/material/membership-ka.pub:/run/material/membership-ka.pub:ro
       - ./.runtime/material/membership-status-signer.key:/run/material/membership-status-signer.key:ro
       - ./.runtime/material/membership-status-signer.pub:/run/material/membership-status-signer.pub:ro
       - ./.runtime/material/membership-credential-signer.pub:/run/material/membership-credential-signer.pub:ro
@@ -346,11 +358,26 @@ services:
 
   operator-rp-registrar:
     <<: *operator-authority
-    environment: {<<: *authority-env, OPERATOR_MODULE: rp-registrar}
+    environment:
+      <<: *authority-env
+      OPERATOR_MODULE: rp-registrar
+      BGOW_DEMO_SOURCE_COMMIT: ${BGOW_DEMO_SOURCE_COMMIT:-}
     volumes:
       - ./.runtime/tls/operator-truststore.p12:/run/tls/operator-truststore.p12:ro
       - ./.runtime/material/operator-approval-keys.json:/run/material/operator-approval-keys.json:ro
       - ./.runtime/operator-state/rp-registrar:/run/operator-state
+      - ./.runtime/material/rp-projection-signer.key:/run/material/rp-projection-signer.key:ro
+      - ./.runtime/material/rp-projection-signer.pub:/run/material/rp-projection-signer.pub:ro
+      - ./.runtime/material/rp-maker.key:/run/material/rp-maker.key:ro
+      - ./.runtime/material/rp-maker.pub:/run/material/rp-maker.pub:ro
+      - ./.runtime/material/rp-checker.key:/run/material/rp-checker.key:ro
+      - ./.runtime/material/rp-checker.pub:/run/material/rp-checker.pub:ro
+      - ./.runtime/material/rp-lookup.pub:/run/material/rp-lookup.pub:ro
+      - ./.runtime/material/audit-dsse-signer.key:/run/material/audit-dsse-signer.key:ro
+      - ./.runtime/material/audit-dsse-signer.pub:/run/material/audit-dsse-signer.pub:ro
+      - ./.runtime/material/rp-onboarding-synthetic-v1.json:/run/material/rp-onboarding-synthetic-v1.json:ro
+      - ./.runtime/material/rp-synthetic-full-v1.json:/run/material/rp-synthetic-full-v1.json:ro
+      - ./.runtime/rp-projection:/run/rp-projection
 
   operator-provider-registrar:
     <<: *operator-authority
@@ -359,6 +386,12 @@ services:
       - ./.runtime/tls/operator-truststore.p12:/run/tls/operator-truststore.p12:ro
       - ./.runtime/material/operator-approval-keys.json:/run/material/operator-approval-keys.json:ro
       - ./.runtime/operator-state/provider-registrar:/run/operator-state
+      - ./.runtime/material/provider-maker.key:/run/material/provider-maker.key:ro
+      - ./.runtime/material/provider-maker.pub:/run/material/provider-maker.pub:ro
+      - ./.runtime/material/provider-checker.key:/run/material/provider-checker.key:ro
+      - ./.runtime/material/provider-checker.pub:/run/material/provider-checker.pub:ro
+      - ./.runtime/material/release-manifest-signer.pub:/run/material/release-manifest-signer.pub:ro
+      - ./.runtime/material/membership-credential-signer.pub:/run/material/membership-credential-signer.pub:ro
 
   operator-incident:
     <<: *operator-authority
@@ -396,7 +429,10 @@ services:
 
   edge-nginx:
     <<: *hardened
+    depends_on:
+      svc-verifier: {condition: service_healthy}
     image: nginxinc/nginx-unprivileged:alpine
+    group_add: ["${BGOW_DEMO_GID:-1000}"]
     entrypoint: [nginx, -g, 'daemon off;']
     ports: ['${BGOW_DEMO_BIND_IP:-127.0.0.1}:${BGOW_DEMO_HTTPS_PORT:-443}:443']
     volumes:
@@ -441,4 +477,4 @@ volumes:
     driver_opts:
       type: tmpfs
       device: tmpfs
-      o: uid=1000,gid=1000,mode=0700,size=160m,nosuid,nodev,noexec
+      o: uid=${BGOW_DEMO_UID:-1000},gid=${BGOW_DEMO_GID:-1000},mode=0700,size=160m,nosuid,nodev,noexec

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { test } from "node:test";
 import { exactAxeSource } from "../../../integration/accessibility/axe-pin.mjs";
@@ -209,4 +210,49 @@ test("Operator binds a writable command to the selected record version", { timeo
   assert.deepEqual(stack.peers.state.submitted, {
     action: "SUSPEND_RP", reference: "RP-SECOND", version: 7, approval: "fixture.payload.signature",
   });
+});
+
+test("checker can inspect the signed maker command before approving", { timeout: 60_000 }, async t => {
+  const source = await exactAxeSource();
+  const stack = await startOperatorStack({ writable: true });
+  t.after(stack.close);
+  const chrome = await browser(t);
+  const artifact = "b".repeat(64);
+  const expiry = "2099-01-01T00:00:00Z";
+  const maker = { action: "REQUEST_RELEASE", digest: artifact, expiresAt: expiry,
+    purpose: "SYNTHETIC_RELEASE", reference: "RELEASE-TARGET-42", version: 12 };
+  const digest = createHash("sha256").update(JSON.stringify(maker)).digest("hex");
+  const pending = { reference: "CHANGE-FOR-CHECKER", version: 1, action: maker.action,
+    purpose: maker.purpose, changeDigest: digest, expiresAt: expiry, state: "PENDING",
+    targetRef: maker.reference, targetVersion: maker.version, artifactDigest: artifact, targetExpiresAt: expiry,
+    approval: "private.proof.data" };
+  const server = stack.peers.server;
+  const [fixture] = server.listeners("request");
+  server.off("request", fixture);
+  server.on("request", (request, response) => {
+    if (request.url === "/v1/operator/approval" && request.method === "GET") {
+      assert.match(request.headers.authorization, /^Bearer /);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ changes: [pending] }));
+    } else fixture(request, response);
+  });
+
+  for (const locale of ["en", "bg"]) {
+    await chrome.send("Network.clearBrowserCookies");
+    await open(chrome, stack, "approval", locale);
+    await login(chrome, "approval", "checker");
+    await wait(chrome, "Boolean(document.querySelector('#command-forms form select'))");
+    await chrome.run(`{
+      const form = document.querySelector("#command-forms form");
+      form.closest("details").open = true;
+      const select = form.querySelector("select");
+      select.value = "CHANGE-FOR-CHECKER";
+      select.dispatchEvent(new Event("change"));
+    }`);
+    const values = await chrome.run("[...document.querySelectorAll('.command-preview dd')].map(node => node.textContent)");
+    for (const value of [maker.reference, String(maker.version), artifact, expiry, digest]) assert.ok(values.includes(value));
+    assert.ok(!values.includes("private.proof.data"));
+    assert.equal(await chrome.run("document.querySelector('#command-forms input[name=version]').value"), "1");
+    await scan(chrome, source, `checker preview ${locale}`);
+  }
 });

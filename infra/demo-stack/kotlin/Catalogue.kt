@@ -1,5 +1,6 @@
 package bg.openwallet.demostack
 
+import bg.openwallet.attestationprovider.MembershipAttestationSigners
 import bg.openwallet.attestationprovider.MembershipApplication
 import bg.openwallet.attestationprovider.MembershipDeferredCryptography
 import bg.openwallet.attestationprovider.MembershipIssuer
@@ -38,7 +39,7 @@ private val standardPin = digest(RULEBOOK.toByteArray())
 private const val RELEASE = "release-manifest-signer"
 private const val MEMBER = "membership-credential-signer"
 
-private fun catalogueVerifier() = publicKey(RELEASE).let { key ->
+internal fun catalogueVerifier() = publicKey(RELEASE).let { key ->
     CatalogueVerifier(run, kid(RELEASE, key), key, setOf(RULEBOOK), setOf(standardPin))
 }
 
@@ -101,13 +102,9 @@ internal fun attest() {
     val issuer = MembershipIssuer(FULL_OVERLAY, run, clock, teardown, CatalogueCache(catalogueVerifier(), clock, 1),
         signer, DeferredCipher(), MembershipStatusBinding(status), "https://auth.membership.bg-open-wallet.test",
         publicKey("membership-authorisation-signer"), publicKey("membership-attestation-ca"),
+        MembershipAttestationSigners(listOf(publicKey("membership-wia").encoded), listOf(publicKey("membership-ka").encoded)),
         { uri, index, time -> check(uri in validWalletStatus && index == 55 && time < teardown) }, RULEBOOK, standardPin, setOf("member"))
-    val snapshot = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build().use { client ->
-        client.send(HttpRequest.newBuilder(URI("http://svc-catalogue:8080/snapshots/current"))
-            .timeout(Duration.ofSeconds(5)).build(), HttpResponse.BodyHandlers.ofByteArray())
-    }
-    check(snapshot.statusCode() == 200)
-    issuer.refreshCatalogue(CataloguePublication.decode(snapshot.body()))
+    issuer.refreshCatalogue(currentCatalogue())
     val service = MembershipApplication.start(issuer, tls(), InetSocketAddress(8443))
     val scheduler = Executors.newSingleThreadScheduledExecutor()
     val refresh = status.scheduleRefresh(scheduler)
@@ -125,6 +122,15 @@ internal fun attest() {
         start()
     }
     awaitShutdown { publication.stop(0); refresh.close(); scheduler.shutdownNow(); service.close() }
+}
+
+internal fun currentCatalogue(): CatalogueEnvelope {
+    val snapshot = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build().use { client ->
+        client.send(HttpRequest.newBuilder(URI("http://svc-catalogue:8080/snapshots/current"))
+            .timeout(Duration.ofSeconds(5)).build(), HttpResponse.BodyHandlers.ofByteArray())
+    }
+    if (snapshot.statusCode() != 200) throw java.io.IOException("Catalogue unavailable")
+    return CataloguePublication.decode(snapshot.body())
 }
 
 private class DeferredCipher : MembershipDeferredCryptography {

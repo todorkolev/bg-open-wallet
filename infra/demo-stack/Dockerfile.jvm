@@ -1,5 +1,7 @@
 FROM eclipse-temurin:25-jre-alpine
 WORKDIR /demo
-COPY --chown=1000:1000 . .
-USER 1000:1000
+ARG DEMO_UID=1000
+ARG DEMO_GID=1000
+COPY --chown=${DEMO_UID}:${DEMO_GID} . .
+USER ${DEMO_UID}:${DEMO_GID}
 ENTRYPOINT ["/demo/entrypoint-jvm.sh"]

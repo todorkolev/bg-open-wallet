@@ -117,3 +117,12 @@ code { overflow-wrap: anywhere; }
 
 .sign-in, .receipt:not(:empty) { border-radius: .65rem; box-shadow: 0 6px 18px #15392d0d; }
 #read-only { padding: .65rem .85rem; border-radius: .4rem; background: #e2ece9; }
+
+.command-preview {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.35rem 0.75rem;
+}
+.command-preview:empty { display: none; }
+.command-preview dt { font-weight: 600; }
+.command-preview dd { margin: 0; overflow-wrap: anywhere; }

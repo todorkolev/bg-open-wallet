@@ -3,10 +3,13 @@ set -euo pipefail
 cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")"
 source ./lock.sh
 if [[ ! -f .runtime/compose.env ]]; then
-  rm -rf -- .runtime
   exit 0
 fi
-compose=(docker compose -f runtime.demo.yml --env-file .runtime/compose.env)
-# Stop the verifier and expiry worker, then remove their shared tmpfs volume.
+read_run_id
+if [[ $(owner || true) != "$checkout_id $BGOW_RUN_ID" ]]; then
+  printf '%s\n' 'This checkout does not own the demo project on the selected Docker daemon.' >&2
+  exit 1
+fi
 "${compose[@]}" down -v --remove-orphans
+docker container rm "$owner_container" >/dev/null
 rm -rf -- .runtime

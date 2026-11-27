@@ -81,6 +81,7 @@ private class Fixture : AutoCloseable {
     @Volatile var unavailable = false
     @Volatile var lastCommand: CommandCall? = null
     @Volatile var lastFilter: String? = null
+    @Volatile var readReply: JsonObject? = null
     @Volatile var commandReply: ((JsonObject) -> Pair<Int, JsonObject>)? = null
 
     val origin = "https://127.0.0.1:${remote.address.port}"
@@ -149,7 +150,7 @@ private class Fixture : AutoCloseable {
                         val audit = mapOf("hopId" to hop, "occurredAt" to "2026-11-10T08:00:00Z", "event" to "ACCESS_CHECKED",
                             "outcome" to "ALLOWED", "privatePayload" to "must not be relayed")
                         val rp = mapOf("reference" to "rp-example", "version" to 1, "status" to "SUSPENDED", "admission" to "RP_REVOKED")
-                        response = when (path.substringAfterLast('/')) {
+                        response = readReply ?: when (path.substringAfterLast('/')) {
                             "audit" -> mapOf("events" to listOf(audit))
                             "rp-registrar" -> mapOf("relyingParties" to listOf(rp), "changes" to emptyList<Any>())
                             "provider-registrar" -> mapOf(
@@ -548,6 +549,35 @@ private fun approvalRoleAndReceipt() = Fixture().use { fixture ->
     }
 }
 
+private fun checkedMakerPreview() = Fixture().use { fixture ->
+    fixture.app(APPROVAL).use { app ->
+        val checker = fixture.signIn(app, Alg.ES256, listOf(CHECKER))
+        val until = "2026-12-01T10:00:00Z"
+        val artifact = "c".repeat(64)
+        val maker = sortedMapOf("action" to "REQUEST_RELEASE", "digest" to artifact, "expiresAt" to until,
+            "purpose" to "SYNTHETIC_RELEASE", "reference" to "release-42", "version" to 12)
+        val hash = java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+            .digest(encodeJson(maker).toByteArray(UTF_8)))
+        val preview = mapOf("reference" to "change-42", "version" to 1, "action" to "REQUEST_RELEASE",
+            "targetRef" to "release-42", "targetVersion" to 12, "artifactDigest" to artifact, "targetExpiresAt" to until,
+            "purpose" to "SYNTHETIC_RELEASE", "changeDigest" to hash, "expiresAt" to "2026-12-01T09:59:00Z",
+            "state" to "PENDING", "approval" to "private.proof.material", "unexpected" to "private text")
+        fixture.readReply = mapOf("changes" to listOf(preview))
+        val raw = app.view(checker).expect(200).json()
+        val table = jsonObject((raw["tables"] as List<*>).single())
+        val row = jsonObject((table["rows"] as List<*>).single())
+        check(row["targetRef"] == "release-42" && jsonInteger(row["targetVersion"]) == 12L)
+        check(row["artifactDigest"] == artifact && row["targetExpiresAt"] == until && row["changeDigest"] == hash)
+        check("approval" !in row && "unexpected" !in row)
+        for (invalid in listOf(preview - "targetRef", preview + ("targetVersion" to 13),
+            preview + ("artifactDigest" to "d".repeat(64)), preview + ("targetExpiresAt" to "2026-12-01T10:01:00Z"),
+        )) {
+            fixture.readReply = mapOf("changes" to listOf(invalid))
+            app.view(checker).expect(503, "BACKEND_UNAVAILABLE")
+        }
+    }
+}
+
 private fun scopedProjectionAndReceipts() = Fixture().use { fixture ->
     fixture.app(PROVIDER).use { app ->
         val maker = fixture.signIn(app, Alg.ES256, listOf(REGISTRAR, MAKER))
@@ -749,6 +779,7 @@ fun main() {
         "read-only peer advertises and enforces no writes" to ::readOnlyPeer,
         "CSRF, origin and signed command forwarding" to ::csrfAndOrigin,
         "approval role and authoritative receipt" to ::approvalRoleAndReceipt,
+        "checker preview is allowlisted and bound to the canonical maker digest" to ::checkedMakerPreview,
         "provider projections and strict authority receipts" to ::scopedProjectionAndReceipts,
         "MFA TTL, logout and pending login purge" to ::expiryAndLogout,
         "token and login transaction expiry" to ::tokenAndTransactionExpiry,

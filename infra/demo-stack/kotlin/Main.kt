@@ -1,5 +1,9 @@
 package bg.openwallet.demostack
 
+import bg.openwallet.pidprovider.PidConfiguration
+import bg.openwallet.pidprovider.pidStatusUri
+import bg.openwallet.pidprovider.statusListType
+import bg.openwallet.statusservice.PidStatusLists
 import bg.openwallet.verifier.watchPortalStateExpiry
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -23,6 +27,7 @@ import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.PublicKey
+import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
@@ -138,6 +143,7 @@ fun main(args: Array<String>) {
         "trust" -> trust()
         "device-signing" -> deviceSigning()
         "wallet-material" -> walletMaterial(Path.of(args[1]))
+        "rp-material" -> rpMaterial(Path.of(args[1]))
         "pid-material" -> pidMaterial(Path.of(args[1]))
         "pid-status" -> pidStatus()
         "pid-revoke" -> revokePid(args[1])
@@ -167,20 +173,48 @@ private fun migrate() {
                 // The PID application validates the migration history at startup.
                 if (database == "pid") {
                     statement.executeUpdate("GRANT SELECT ON TABLE public.flyway_schema_history TO $runtimeRole")
-                    // A reserved or issued slot is not valid for presentation until pair activation.
-                    // Only anonymous slots cross the status publication boundary.
+                    // Publication receives only anonymous status inputs. Pair activation
+                    // is checked separately after the Verifier authenticates a credential.
                     statement.executeUpdate("""
                         CREATE OR REPLACE VIEW public.demo_pid_status_projection AS
-                        SELECT slots.list_id, slots.status_index, slots.status_value
-                        FROM public.pid_status_publication_slot slots
-                        WHERE slots.status_value <> 0 OR EXISTS (
-                            SELECT FROM public.pid_status_index_allocation allocation
-                            JOIN public.pid_activation_receipt receipt USING (issuance_id)
-                            WHERE allocation.list_id = slots.list_id AND allocation.status_index = slots.status_index
-                              AND allocation.credential_committed
-                        )
+                        SELECT layout.list_id, layout.decoys,
+                               coalesce(slots.assigned, ARRAY[]::integer[]) AS assigned,
+                               coalesce(slots.assigned_status, ARRAY[]::integer[]) AS assigned_status
+                        FROM public.pid_status_list_layout layout
+                        LEFT JOIN public.pid_status_publication_input slots USING (list_id)
                     """.trimIndent())
                     statement.executeUpdate("GRANT SELECT ON public.demo_pid_status_projection TO pid_status_reader")
+                    statement.executeUpdate("""
+                        CREATE OR REPLACE FUNCTION public.demo_pid_pair_active(p_list text, p_index integer)
+                        RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+                            SELECT EXISTS (
+                                SELECT FROM public.pid_status_index_allocation allocation
+                                JOIN public.pid_activation_receipt receipt USING (issuance_id)
+                                WHERE allocation.list_id = p_list AND allocation.status_index = p_index
+                                  AND allocation.credential_committed
+                            )
+                        $$
+                    """.trimIndent())
+                    statement.executeUpdate("REVOKE ALL ON FUNCTION public.demo_pid_pair_active(text, integer) FROM PUBLIC")
+                    statement.executeUpdate("GRANT EXECUTE ON FUNCTION public.demo_pid_pair_active(text, integer) TO pid_activation_reader")
+                }
+            }
+            if (database == "pid") {
+                val random = SecureRandom()
+                connection.prepareStatement("""
+                    INSERT INTO public.pid_status_list_layout(list_id, run_id, configuration, decoys)
+                    VALUES (?, ?, ?, ?) ON CONFLICT (list_id) DO NOTHING
+                """.trimIndent()).use { statement ->
+                    // Publish the initial lists before issuance so issuing the
+                    // first credential does not change the shape of the wire.
+                    for (configuration in PidConfiguration.entries) {
+                        val uri = pidStatusUri(run, configuration, 1)
+                        statement.setString(1, uri)
+                        statement.setString(2, run)
+                        statement.setString(3, configuration.name)
+                        statement.setBytes(4, PidStatusLists.newLayout(uri, configuration.statusListType, emptySet(), random))
+                        statement.executeUpdate()
+                    }
                 }
             }
             connection.commit()

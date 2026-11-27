@@ -1,6 +1,9 @@
 package bg.openwallet.apps.operatorportal
 
 import java.net.URI
+import java.nio.charset.StandardCharsets.UTF_8
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.time.Instant
 
 internal val auditFilters = mapOf(
@@ -45,7 +48,7 @@ private val audit = mapOf(
     "event" to choices(auditFilters.getValue("event")), "outcome" to choices(auditFilters.getValue("outcome")),
 )
 private val rp = mapOf(
-    "reference" to pattern(identifier), "version" to version, "status" to choices("REGISTERED", "SUSPENDED", "CANCELLED"),
+    "reference" to pattern(identifier), "version" to version, "status" to choices("REGISTERED", "SUSPENDED", "CANCELLED", "UNREGISTERED", "PENDING_ACTIVATION"),
     "admission" to choices("ADMITTED", "RP_REVOKED", "PENDING"),
 )
 private val provider = mapOf(
@@ -83,6 +86,9 @@ internal class OperatorBackend(
         "reference" to pattern(identifier), "version" to version, "action" to choices(module.actions.asList()),
         "purpose" to choices(changePurposes), "changeDigest" to pattern(digest), "expiresAt" to time, "state" to phase,
     )
+    private val target = mapOf("targetRef" to pattern(identifier), "targetVersion" to version)
+    private val artifact = mapOf("artifactDigest" to pattern(digest), "targetExpiresAt" to time)
+    private val targetCategory = mapOf("targetCategory" to choices(providerCategories))
     private val views: Map<String, Schema> = when (module) {
         OperatorModule.AUDIT -> mapOf("events" to audit)
         OperatorModule.RP -> mapOf("relyingParties" to rp, "changes" to change)
@@ -106,7 +112,7 @@ internal class OperatorBackend(
                 require(records.size <= 200)
                 val rows = records.map {
                     val record = jsonObject(it)
-                    schema.mapValues { (field, validate) -> validate(record[field]) ?: error("Invalid read model field") }
+                    if (kind == "changes") changeRow(record) else project(record, schema)
                 }
                 mapOf("kind" to kind, "fields" to schema.keys.toList(), "rows" to rows)
             }
@@ -115,6 +121,34 @@ internal class OperatorBackend(
         } catch (_: Exception) {
             throw OperatorRefusal("BACKEND_UNAVAILABLE", 503)
         }
+    }
+
+    private fun project(record: JsonObject, schema: Schema): JsonObject =
+        schema.mapValues { (field, validate) -> validate(record[field]) ?: error("Invalid read model field") }
+
+    private fun changeRow(record: JsonObject): JsonObject {
+        if (!writesEnabled && target.keys.none(record::containsKey)) return project(record, change)
+        val action = record["action"] as? String ?: error("Missing maker action")
+        require(action in module.actions && action != "APPROVE_CHANGE")
+        val extras = module.extraFields(action)
+        val fields = target + when {
+            "digest" in extras -> artifact
+            "category" in extras -> targetCategory
+            else -> emptyMap()
+        }
+        val row = project(record, change + fields)
+        val maker = sortedMapOf(
+            "action" to action, "reference" to row.getValue("targetRef"), "version" to row.getValue("targetVersion"),
+        )
+        if ("digest" in extras) {
+            maker["digest"] = row.getValue("artifactDigest")
+            maker["expiresAt"] = row.getValue("targetExpiresAt")
+            maker["purpose"] = row.getValue("purpose")
+        }
+        if ("category" in extras) maker["category"] = row.getValue("targetCategory")
+        val expected = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encodeJson(maker).toByteArray(UTF_8)))
+        require(row["changeDigest"] == expected)
+        return row
     }
 
     fun submit(identity: OperatorIdentity, fields: Map<String, String>, requests: OperatorRequests): OperatorReceipt {

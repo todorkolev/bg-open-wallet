@@ -38,7 +38,7 @@ function padded(body) {
   return packet;
 }
 
-export async function issueLivePid({ runId, runtime, settings, url, call, form, post, json, status, internalRequest, compose, fixtureJws, sha256, waitForWalletStatus }) {
+export async function issueLivePid({ runId, runtime, settings, url, call, form, post, json, status, internalRequest, compose, fixtureJws, sha256, waitForWalletStatus, beforeActivation }) {
   const pid = url("pid").origin;
   const path = (operation) => url("pid", `/openid4vci/${runId}/${operation}`);
   const oauth = (operation) => url("pid", `/oauth/${runId}/${operation}`);
@@ -196,6 +196,8 @@ export async function issueLivePid({ runId, runtime, settings, url, call, form, 
   const issuanceId = compose("exec", "-T", "postgres", "psql", "-U", "demo_admin", "-d", "pid", "-At", "-c",
     `SELECT issuance_id FROM pid_status_index_allocation WHERE list_id='${list.uri}' AND status_index=${list.idx}`);
   assert.match(issuanceId, /^[A-Za-z0-9_-]{22}$/);
+  const issuedCredential = { jwt, disclosures: disclosures.filter(Boolean), holder: sd.privateKey, issuanceId, list };
+  await beforeActivation(issuedCredential);
   const route = "pid-pair-activation";
   const activation = json(await call(path(`${route}/${issuanceId}`)));
   const activationProof = {
@@ -211,5 +213,5 @@ export async function issueLivePid({ runId, runtime, settings, url, call, form, 
     }, activationProof, key.privateKey)),
   }));
   assert.match(receipt.receipt, /^[^.]+\.[^.]+\.[^.]+$/);
-  return { jwt, disclosures: disclosures.filter(Boolean), holder: sd.privateKey, issuanceId, list };
+  return issuedCredential;
 }

@@ -38,8 +38,10 @@ read-only mounts and sends HSTS, CSP, `nosniff`, `no-referrer` and
 `X-Frame-Options: DENY`. Each portal's browser API and health paths go to a
 non-root Java 25 container with a read-only filesystem, all capabilities
 dropped, and privilege escalation disabled. The Node.js image runs the
-synthetic Mailbox Viewer and TS12 PSP fixtures. A Kotlin workload serves the
-Operator read projections on the private network.
+synthetic Mailbox Viewer and TS12 PSP fixtures. The Operator authority workloads serve read projections on the private network.
+They record checked RP lifecycle commands through SVC-RPREG, provider
+registrations through SVC-PREG, and containment and notification handoffs
+through SVC-INCIDENT.
 
 | Portal | Static page | Browser routes |
 | --- | --- | --- |
@@ -56,8 +58,10 @@ and issues a host-only session cookie. The smoke verifies the deployed images
 and mount options, compares served assets with the repository, and exercises
 the public BFF routes over TLS.
 
-The demo provisions one RP access credential per run. The verifier and an
-independent expiry worker share a tmpfs volume for browser handoffs. Restarting
+The Verifier pins the run's RP projection key and refreshes the signed
+registry chain from a read-only mount. The smoke suspends the e-government
+RP with two approvals, then checks that normal admission denies it.
+The Verifier and an independent expiry worker share a tmpfs volume for browser handoffs. Restarting
 the verifier preserves unexpired handoffs and the run's source limits. The
 smoke restarts the verifier during an encrypted PID handoff and checks one-time
 delivery. The expiry worker removes overdue state while the verifier is stopped.
@@ -83,9 +87,12 @@ host address, such as `10.0.2.2` with the standard Android emulator. Use
 flows use port 443 because the repository's canonical OIDC callbacks and
 wallet URIs omit a port.
 
-`down.sh` removes the project's containers, networks, database volumes,
-verifier state volume and `.runtime/` secrets. Docker retains the built images
-as a local cache. Remove the run CA from the test trust store after use.
+Lifecycle commands share a host lock. A stopped Docker container reserves the
+Compose project for one checkout and run, including across failed startup
+attempts. Run `down.sh` from the owning checkout to release the project. It
+removes the containers, networks, volumes and `.runtime/` secrets. Docker
+retains the built images as a local cache. Remove the run CA from the test
+trust store after use.
 
 ## Synthetic dependencies
 
@@ -94,8 +101,8 @@ Keycloak's local ES256 key and builds the repository's MFA gate and claims mappe
 for the actual Keycloak 26.6.2 image. A demo mapper supplies the portal's access-token
 subject and encodes Keycloak's contextual replay ID. The smoke uses ephemeral synthetic WebAuthn
 authenticators, completes real authorization-code exchanges and checks rejection
-of foreign module cookies and an authenticated AUDITOR write. Operator read
-models are empty synthetic projections with writes refused.
+of foreign module cookies and an authenticated AUDITOR write. Checkers see
+the canonical maker command fields and their verified digest before approval.
 
 The Verifier proves the e-government OpenID4VP signed request path. Membership
 proves issuance against local synthetic authorization and wallet attestation

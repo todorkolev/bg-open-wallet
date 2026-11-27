@@ -24,6 +24,6 @@ issue edge 'DNS:*.bg-open-wallet.test,DNS:*.rp.bg-open-wallet.test,DNS:*.operato
 issue workload 'DNS:trust.bg-open-wallet.test,DNS:membership.issuer.bg-open-wallet.test'
 openssl pkcs12 -export -in "$tls/workload.pem" -inkey "$tls/workload.key" -out "$tls/workload.p12" -passout pass:
 rm -- "$tls/root.key" "$tls/workload.key" "$tls/workload.pem"
-chmod 0644 "$tls/root-ca.pem" "$tls/edge.pem" "$tls/edge.key" "$tls/workload.p12"
+chmod 0644 "$tls/root-ca.pem" "$tls/edge.pem"
 mv -T -- "$tls" .runtime/tls
 trap - EXIT

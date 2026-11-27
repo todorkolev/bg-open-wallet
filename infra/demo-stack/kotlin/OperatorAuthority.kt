@@ -27,11 +27,24 @@ private const val proofType = "application/vnd.bg-open-wallet.demo-operator-appr
 private val referencePattern = Regex("[A-Za-z0-9][A-Za-z0-9_-]{2,95}")
 private val hexDigest = Regex("[a-f0-9]{64}")
 
-/** Run-local authority for the FULL Operator lanes. Only this workload can commit its module journal. */
-internal class DemoOperatorAuthority(private val module: OperatorModule, private val stateDirectory: Path) {
+internal data class CheckedApproval(
+    val maker: String, val makerKey: String, val makerProof: String,
+    val checker: String, val checkerKey: String, val checkerProof: String, val expiry: Instant,
+)
+
+/** Validates the workforce proofs and hands each checked command to its owning module. */
+internal class DemoOperatorAuthority(private val module: OperatorModule, private val stateDirectory: Path) : AutoCloseable {
     private val state = stateDirectory.resolve("${module.id}.json")
     private val pins = parseJson(Files.readAllBytes(material.resolve("operator-approval-keys.json")))
     private val runId = run
+    private val rp = if (module == OperatorModule.RP) DemoRpAuthority(stateDirectory).also { it.publish() } else null
+    private val provider = if (module == OperatorModule.PROVIDER) DemoProviderAuthority(stateDirectory) else null
+    private val incident = if (module == OperatorModule.INCIDENT) DemoIncidentAuthority(stateDirectory) else null
+
+    override fun close() { incident?.close() }
+
+    @Synchronized
+    fun refreshRegistry() { rp?.refresh() }
 
     @Synchronized
     fun read(query: String?): Map<String, Any> {
@@ -54,16 +67,19 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         val models = changes.filter { it["committed"] != null }.mapNotNull { it["result"]?.let(::jsonObject) }
         val projections = changes.takeLast(200).map { change ->
             val details = jsonObject(change["details"])
-            mapOf("reference" to change.getValue("reference"), "version" to 1, "action" to details.getValue("action"),
+            val command = mapOf("targetRef" to details.getValue("reference"), "targetVersion" to details.getValue("version")) +
+                details["category"]?.let { mapOf("targetCategory" to it) }.orEmpty() +
+                details["digest"]?.let { mapOf("artifactDigest" to it, "targetExpiresAt" to details.getValue("expiresAt")) }.orEmpty()
+            command + mapOf("reference" to change.getValue("reference"), "version" to 1, "action" to details.getValue("action"),
                 "purpose" to change.getValue("purpose"), "changeDigest" to change.getValue("digest"),
                 "expiresAt" to change.getValue("expires"), "state" to if (change["committed"] == null) "PENDING" else "COMMITTED")
         }
         val rows = models.associateBy { it["reference"] }.values.toList().takeLast(200)
         return when (module) {
-            OperatorModule.RP -> mapOf("relyingParties" to rows, "changes" to projections)
-            OperatorModule.PROVIDER -> mapOf("providers" to rows.filter { "category" in it },
+            OperatorModule.RP -> mapOf("relyingParties" to checkNotNull(rp).rows(), "changes" to projections)
+            OperatorModule.PROVIDER -> mapOf("providers" to checkNotNull(provider).rows().takeLast(200),
                 "catalogue" to rows.filter { "releaseDigest" in it }, "changes" to projections)
-            OperatorModule.INCIDENT -> mapOf("incidents" to rows, "changes" to projections)
+            OperatorModule.INCIDENT -> mapOf("incidents" to checkNotNull(incident).rows().takeLast(200), "changes" to projections)
             OperatorModule.APPROVAL -> mapOf("changes" to projections)
             OperatorModule.AUDIT -> error("audit is handled separately")
         }
@@ -113,55 +129,47 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         if (prior["maker"] == actor.subject) throw OperatorRefusal("SAME_PRINCIPAL")
         if (prior["makerKey"] == proof.keyId) throw OperatorRefusal("SAME_KEY")
         if (version != 1L || prior["committed"] != null) throw OperatorRefusal("STALE_VERSION")
+        if (prior["checker"] != null && (prior["checker"] != actor.subject || prior["checkerKey"] != proof.keyId)) {
+            throw OperatorRefusal("INVALID_APPROVAL")
+        }
         if (!time.isBefore(Instant.parse(prior["expires"] as String))) throw OperatorRefusal("APPROVAL_EXPIRED")
         val approved = jsonObject(prior["details"])
         val previous = changes.asReversed().firstNotNullOfOrNull { change ->
             change["result"]?.let(::jsonObject)?.takeIf { it["reference"] == approved["reference"] }
         }
-        val result = execute(approved, previous, time)
+        val checked = CheckedApproval(
+            prior.getValue("maker") as String, prior.getValue("makerKey") as String, prior.getValue("makerProof") as String,
+            actor.subject, proof.keyId, proofId, minOf(proof.expiry, Instant.parse(prior["expires"] as String)),
+        )
+        val checkedChange = prior + mapOf("checker" to actor.subject, "checkerKey" to proof.keyId, "checkerProof" to proofId)
+        save(changes.map { if (it === prior) checkedChange else it })
+        val result = try {
+            execute(approved, previous, reference, checked)
+        } catch (refusal: OperatorRefusal) {
+            if (refusal.status != 503) throw refusal
+            return 202 to mapOf("state" to "PENDING", "reference" to reference, "reason" to refusal.code)
+        } catch (_: java.io.IOException) {
+            return 202 to mapOf("state" to "PENDING", "reference" to reference, "reason" to "BACKEND_UNAVAILABLE")
+        }
         val committed = event(if (module == OperatorModule.APPROVAL) "OPERATION_DECIDED" else "OPERATION_EXECUTED", "COMMITTED", time)
-        val updated = prior + mapOf("checker" to actor.subject, "checkerProof" to proofId, "committed" to committed, "result" to result)
+        val updated = checkedChange + mapOf("committed" to committed, "result" to result)
         save(changes.map { if (it === prior) updated else it })
         return 200 to mapOf("state" to "COMMITTED", "reference" to reference, "auditReference" to committed.getValue("hopId"))
     }
 
-    private fun execute(details: JsonObject, previous: JsonObject?, now: Instant): JsonObject? {
-        val version = jsonInteger(details["version"])!!
-        if (version != (jsonInteger(previous?.get("version")) ?: 0L)) throw OperatorRefusal("STALE_VERSION")
-        val reference = details.getValue("reference")
-        val base = mapOf("reference" to reference, "version" to version + 1)
-        return when (details["action"]) {
-            "REGISTER_RP" -> {
-                if (previous != null) throw OperatorRefusal("STALE_VERSION")
-                base + mapOf("status" to "REGISTERED", "admission" to "ADMITTED")
-            }
-            "SUSPEND_RP", "REINSTATE_RP" -> {
-                val suspend = details["action"] == "SUSPEND_RP"
-                if (previous?.get("status") != if (suspend) "REGISTERED" else "SUSPENDED") throw OperatorRefusal("RP_REVOKED")
-                base + if (suspend) mapOf("status" to "SUSPENDED", "admission" to "RP_REVOKED")
-                    else mapOf("status" to "REGISTERED", "admission" to "ADMITTED")
-            }
-            "REGISTER_PROVIDER" -> {
-                if (previous != null) throw OperatorRefusal("STALE_VERSION")
-                base + mapOf("category" to details.getValue("category"), "status" to "REGISTERED",
-                    "transport" to "NOT_SENT", "publication" to "NOT_PUBLISHED")
-            }
-            // A digest by itself cannot prove a signed catalogue artifact was admitted by SVC-CATALOG.
+    private fun execute(details: JsonObject, previous: JsonObject?, changeRef: String, approval: CheckedApproval): JsonObject? {
+        val action = details.getValue("action") as String
+        val version = checkNotNull(jsonInteger(details["version"]))
+        val reference = details.getValue("reference") as String
+        return when (action) {
+            "REGISTER_RP", "SUSPEND_RP", "REINSTATE_RP" ->
+                checkNotNull(rp).execute(reference, version, action, changeRef, approval)
+            "REGISTER_PROVIDER" -> checkNotNull(provider)
+                .register(reference, details.getValue("category") as String, version, changeRef, approval)
             "PUBLISH_SNAPSHOT" -> throw OperatorRefusal("PACKAGE_REJECTED")
-            "TRIAGE" -> {
-                if (previous != null) throw OperatorRefusal("STALE_VERSION")
-                base + mapOf("finding" to "REPORTED", "assessment" to "AFFECTED", "decision" to "DECISION_PENDING",
-                    "approval" to "COMMITTED", "execution" to "PENDING", "dispatch" to "NOT_SENT",
-                    "deadline" to now.plusSeconds(86_400).toString())
-            }
-            "CONTAIN", "REQUEST_REVOCATION_NOTICE" -> {
-                if (previous == null) throw OperatorRefusal("AUTHORITY_REQUIRED")
-                if (details["action"] == "CONTAIN") {
-                    previous + base + mapOf("finding" to "CONFIRMED", "decision" to "CONTAIN", "execution" to "COMMITTED")
-                } else {
-                    if (previous["execution"] != "COMMITTED") throw OperatorRefusal("AUTHORITY_REQUIRED")
-                    previous + base + mapOf("decision" to "REVOKE", "dispatch" to "QUEUED")
-                }
+            "TRIAGE", "CONTAIN", "REQUEST_REVOCATION_NOTICE" -> {
+                if (version != (jsonInteger(previous?.get("version")) ?: 0L)) throw OperatorRefusal("STALE_VERSION")
+                checkNotNull(incident).execute(action, reference, changeRef, previous, approval)
             }
             "REQUEST_RELEASE", "REQUEST_CATALOGUE_CHANGE", "REQUEST_KEY_ACTION" -> null
             else -> throw OperatorRefusal("ACTION_REFUSED")
@@ -208,5 +216,6 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         return (document["changes"] as List<*>).map(::jsonObject)
     }
 
-    private fun save(changes: List<JsonObject>) = replaceProjection(state, json.writeValueAsString(mapOf("run" to runId, "changes" to changes)))
+    private fun save(changes: List<JsonObject>) =
+        replaceProjection(state, json.writeValueAsString(mapOf("run" to runId, "changes" to changes)), durable = true)
 }

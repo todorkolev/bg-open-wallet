@@ -22,7 +22,7 @@ gradle.projectsEvaluated {
     def ids = [
         'svc-verifier', 'svc-val', 'adp-sca', 'ops-keys', 'ops-evidence',
         'svc-catalog', 'svc-attest', 'svc-status', 'svc-trust', 'svc-wp', 'svc-pid',
-        'device-signing-e2e', 'app-and', 'app-operator'
+        'device-signing-e2e', 'app-and', 'app-operator', 'svc-rpreg', 'svc-preg', 'svc-incident', 'adp-rp-access-ca', 'adp-incident-notif'
     ]
     def projects = ids.collect { root.project(":$it") }
     def gradleLib = new File(gradle.gradleHomeDir, 'lib')
@@ -32,6 +32,11 @@ gradle.projectsEvaluated {
         def output = component.layout.buildDirectory.dir('classes/main')
         friends.add(output.get().asFile)
         runtime.from(output)
+    }
+    // Some component runtime configurations also include a JAR of another
+    // demo component. Prefer the class directories so Kotlin friend access
+    // consistently uses the same module that is packaged in the launcher.
+    projects.each { component ->
         def dependencies = component.configurations.findByName('componentRuntime')
         if (dependencies != null) runtime.from(dependencies)
         def resources = component.tasks.findByName('processResources')
