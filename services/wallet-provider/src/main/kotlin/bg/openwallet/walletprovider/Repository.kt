@@ -3,6 +3,7 @@ package bg.openwallet.walletprovider
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
+import java.time.Clock
 import java.time.Instant
 import java.time.Duration
 import java.util.Properties
@@ -18,6 +19,7 @@ private fun requireAvailableSlot(active: Int, maximum: Int) {
 
 interface WalletRepository {
     fun ping(): Boolean
+    fun rightsIntakeQueues(clock: Clock): RightsIntakeQueues = RightsIntakeQueues(clock)
     fun findBootstrap(attemptId: String): Bootstrap?
     fun insertBootstrap(bootstrap: Bootstrap): Boolean
     fun updateBootstrapDisposition(attemptId: String, disposition: BootstrapDisposition)
@@ -285,13 +287,16 @@ class JdbcWalletRepository internal constructor(
 ) : WalletRepository {
     init { Class.forName("org.postgresql.Driver") }
 
+    override fun rightsIntakeQueues(clock: Clock) = RightsIntakeQueues(clock, ::connection)
+
     override fun ping(): Boolean = try {
+        val tables = if (fullSelfCareEnabled) requiredTables + setOf("wp_recovery_enrollment", "wp_rights_intake_inbox")
+            else requiredTables
         connection().use { connection ->
             connection.setNetworkTimeout(DIRECT_EXECUTOR, READINESS_TIMEOUT_MILLIS)
-            connection.isValid(READINESS_TIMEOUT_SECONDS) &&
-                (if (fullSelfCareEnabled) requiredTables + "wp_recovery_enrollment" else requiredTables).all { table ->
+            connection.isValid(READINESS_TIMEOUT_SECONDS) && tables.all { table ->
                 queryOne(connection, "SELECT to_regclass(current_schema() || ?) IS NOT NULL", ".$table") { it.getBoolean(1) } == true
-                }
+            }
         }
     } catch (_: Exception) { false }
 

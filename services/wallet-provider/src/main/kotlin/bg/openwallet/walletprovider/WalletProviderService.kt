@@ -68,7 +68,7 @@ class WalletProviderService(
     private val lifecycle: WalletLifecycleService? = null,
 ) {
     val fullSelfCareEnabled: Boolean get() = config.executionOverlay == FULL_EXECUTION_OVERLAY
-    val rightsIntakeQueues = if (fullSelfCareEnabled) RightsIntakeQueues(clock) else null
+    val rightsIntakeQueues = if (fullSelfCareEnabled) repository.rightsIntakeQueues(clock) else null
     internal val selfCare by lazy {
         rightsIntakeQueues?.let { FullSelfCare(repository, checkNotNull(lifecycle), clock, secureValues, it) }
     }

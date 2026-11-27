@@ -424,7 +424,10 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
               keyID == "membership-credential-signer." + fingerprint else { throw LiveWalletError.trustRequired }
         // Older staged records lack a mode. Require admission for every possible original mode.
         let modes = pending.mode.map { [$0] } ?? MembershipMode.allCases
-        guard modes.allSatisfy({ current.membershipModes.contains($0.rawValue) }) else { throw WalletIssue.invalidIssuanceMode }
+        guard modes.allSatisfy({ current.membershipModes.contains($0.rawValue) }) else {
+            try setPendingMembership(nil)
+            throw WalletIssue.invalidIssuanceMode
+        }
         do {
             for credential in credentials {
                 let jwt = credential.prefix { $0 != "~" }

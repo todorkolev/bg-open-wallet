@@ -2498,6 +2498,35 @@ private fun testPublicSelfCareIntake() {
     }.exceptionOrNull() is IllegalArgumentException)
 }
 
+internal fun testRightsIntakeSurvivesServiceRestart(database: EmbeddedPostgres) {
+    val clock = MutableClock(Instant.parse("2026-08-24T12:00:00.123456Z"))
+    fun provider(): Pair<WalletProviderService, WalletLifecycleService?> {
+        val context = TestContext(withLifecycle = true, executionOverlay = FULL_EXECUTION_OVERLAY, clockOverride = clock)
+        val repository = JdbcWalletRepository(database.jdbcUrl, database.user, database.password, fullSelfCareEnabled = true)
+        return context.newService(repository, context.keyOperations) to context.lifecycle
+    }
+
+    val controller = "pid-issuer"
+    val receivedAt = clock.instant()
+    val (first, lifecycle) = provider()
+    val receipt = SelfCareBffClient(first, lifecycle).use { client ->
+        val response = client.request("/api/selfcare/rights", mapOf("controller" to controller))
+        check(response.statusCode() == 202 && response.headers().firstValue("Set-Cookie").isEmpty) { response.body() }
+        val body = response.json()
+        check(body.fields.keys == setOf("controller", "receipt", "state"))
+        check(body.string("controller") == controller && body.string("state") == "intake")
+        body.string("receipt")
+    }
+
+    val restarted = checkNotNull(provider().first.rightsIntakeQueues)
+    val expected = RightsIntake(controller, receipt, receivedAt, receivedAt.plus(Duration.ofHours(24)))
+    check(restarted.pending(controller) == listOf(expected))
+    check(restarted.pending("wallet-provider").isEmpty() && restarted.pending("egov-service").isEmpty())
+    clock.advance(Duration.ofHours(24))
+    check(restarted.pending(controller).isEmpty())
+    println("PASS postgres-selfcare-rights-intake-survives-service-restart")
+}
+
 private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
     "selfcare-kotlin-bff-enrollment-session-activation-revocation-migration" to ::testSelfCareBffFullWorkflow,
     "selfcare-kotlin-bff-forwarded-header-and-profile-refusal" to ::testSelfCareBffProxyAndProfile,

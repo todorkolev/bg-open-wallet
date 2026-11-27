@@ -1947,10 +1947,15 @@ private fun testPostgresStatusListRollover() {
 }
 
 private fun testUpgradeWithSealedPidStatusList() {
+    val first = upgradeSealedPidStatusList("pid_sealed_list_upgrade")
+    val second = upgradeSealedPidStatusList("pid_sealed_list_upgrade_repeat")
+    check(first != second) { "Independent upgrades chose the same decoy positions" }
+}
+
+private fun upgradeSealedPidStatusList(schema: String): Set<Int> {
     val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL"))
     val user = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER"))
     val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD"))
-    val schema = "pid_sealed_list_upgrade"
     fun migration() = Flyway.configure().dataSource(jdbcUrl, user, password)
         .schemas(schema).locations("classpath:db/migration")
     migration().target("2").load().migrate()
@@ -1999,6 +2004,7 @@ private fun testUpgradeWithSealedPidStatusList() {
         checkNotNull(reader.load(allocation.listUri)).validateCredentialReference(allocation.index)
         val reloaded = checkNotNull(reader.load(listUri))
         check(reloaded.packed().contentEquals(sealed.packed()) && reloaded.decoySnapshot() == decoys)
+        return decoys.keys
     } finally {
         DriverManager.getConnection(jdbcUrl, user, password).use { connection ->
             connection.createStatement().use { it.executeUpdate("DROP SCHEMA $schema CASCADE") }

@@ -50,6 +50,7 @@ fun walletProviderPostgresTest(args: Array<String>) {
     val scratch = Path.of(requireNotNull(System.getProperty("bgow.wallet-provider.postgres-scratch")))
     EmbeddedPostgres.withStarted(scratch) { database ->
         migrate(database)
+        testRightsIntakeSurvivesServiceRestart(database)
         testFullRecoveryEnrollmentPersistsAndSeparatesKeys(database)
         reset(database)
         testFullUnitQuotaTransactions(database)
@@ -562,7 +563,7 @@ private fun migrate(database: EmbeddedPostgres) {
 private fun reset(database: EmbeddedPostgres) {
     DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
         connection.createStatement().use {
-            it.execute("TRUNCATE wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap")
+            it.execute("TRUNCATE wp_rights_intake_inbox,wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap")
             it.execute("UPDATE wp_lifecycle_state SET payload=NULL WHERE singleton_id=1")
         }
     }

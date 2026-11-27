@@ -275,6 +275,7 @@ await check("PostgreSQL 18 and exact Wallet Provider, ABCA and PID Flyway migrat
   assert.equal(query("wallet", history), [
     "1:V1__wallet_provider.sql", "2:V2__selfcare_recovery_enrollment.sql",
     "3:V3__multi_unit_entitlement.sql", "4:V4__verifier_wallet_provisioning.sql",
+    "5:V5__rights_intake_inbox.sql",
   ].join("\n"));
   assert.equal(query("abca", history), "1:V1__abca.sql");
   assert.equal(query("pid", history), [
@@ -286,7 +287,7 @@ await check("PostgreSQL 18 and exact Wallet Provider, ABCA and PID Flyway migrat
   assert.equal(query("wallet", `SELECT count(*) FROM information_schema.tables WHERE table_schema='public'
     AND table_name IN ('wp_bootstrap','wp_unit','wp_issuer_nonce','wp_status_index','wp_issuance_process',
     'wp_issuance_leg','wp_target_key','wp_cleanup','wp_lifecycle_state','wp_lifecycle_outbox',
-    'wp_recovery_enrollment','wp_w2w_fixture','wp_w2w_reader_key','wp_w2w_provision_attempt');`), "14");
+    'wp_recovery_enrollment','wp_w2w_fixture','wp_w2w_reader_key','wp_w2w_provision_attempt','wp_rights_intake_inbox');`), "15");
   assert.equal(query("wallet", `SELECT count(*) FROM information_schema.columns WHERE table_schema='public'
     AND table_name='wp_bootstrap' AND column_name='additional_unit';`), "1");
   assert.equal(query("abca", `SELECT count(*) FROM information_schema.tables WHERE table_schema='public'
@@ -700,7 +701,7 @@ await check("Self-Care serves static assets and enforces Wallet Provider BFF ori
   status(await post(url("selfcare", "/v1/selfcare/auth/start"), { accountReference: opaque(16) }, { origin }), 404);
 });
 
-await check("Signed-out Self-Care intake issues controller receipts and rejects caller dispositions", async () => {
+await check("Signed-out Self-Care persists controller receipts and rejects caller dispositions", async () => {
   const rights = url("selfcare", "/api/selfcare/rights");
   const headers = { origin: rights.origin };
   const receipts = new Set();
@@ -711,6 +712,9 @@ await check("Signed-out Self-Care intake issues controller receipts and rejects 
     const result = json(response, 202);
     assert.deepEqual(result, { controller, receipt: result.receipt, state: "intake" });
     assert.match(result.receipt, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(compose("exec", "-T", "postgres", "psql", "-U", "demo_admin", "-d", "wallet", "-At",
+      "-v", "ON_ERROR_STOP=1", "-c", `SELECT controller FROM wp_rights_intake_inbox
+        WHERE receipt_id = '${result.receipt}' AND expires_at = created_at + INTERVAL '24 hours';`), controller);
     receipts.add(result.receipt);
   }
   assert.equal(receipts.size, 3);

@@ -1,6 +1,6 @@
 -- Reconstruct missing layouts for all pre-V3 allocations, including sealed lists.
--- Previously persisted decoys remain immutable. For legacy lists without decoys,
--- rank the free slots by a stable hash of the URI and index.
+-- For each missing layout, rank its free slots using fresh random values that
+-- are discarded after backfill. Previously persisted decoys remain immutable.
 INSERT INTO pid_status_list_layout (list_id, run_id, configuration, decoys)
 SELECT legacy.list_id, legacy.run_id, legacy.configuration, layout.decoys
 FROM (
@@ -11,7 +11,7 @@ FROM (
 CROSS JOIN LATERAL (
     WITH ranked_decoys AS (
         SELECT slot.status_index, row_number() OVER (
-            ORDER BY sha256(convert_to(legacy.list_id || ':' || slot.status_index, 'UTF8')), slot.status_index
+            ORDER BY pg_catalog.gen_random_uuid(), slot.status_index
         ) AS rank
         FROM generate_series(0, 16383) AS slot(status_index)
         WHERE NOT EXISTS (
