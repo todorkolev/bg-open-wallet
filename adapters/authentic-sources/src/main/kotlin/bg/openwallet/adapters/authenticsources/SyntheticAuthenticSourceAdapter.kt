@@ -1,5 +1,7 @@
 package bg.openwallet.adapters.authenticsources
 
+import bg.openwallet.services.catalogue.CatalogueEnvelope
+import bg.openwallet.services.catalogue.CatalogueRefusal
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.time.Duration
@@ -14,12 +16,17 @@ class SyntheticAuthenticSourceAdapter private constructor(
     records: List<SyntheticRecord>,
     private val store: BoundedResultStore,
     enforceGeneratedRegistry: Boolean,
+    private val cataloguePolicy: CatalogueSourcePolicy? = null,
 ) {
     constructor(clock: () -> Instant) : this(
         clock,
         SyntheticRegistry.generate(),
         BoundedResultStore(clock),
         true,
+    )
+
+    constructor(clock: () -> Instant, cataloguePolicy: CatalogueSourcePolicy) : this(
+        clock, SyntheticRegistry.generate(), BoundedResultStore(clock), true, cataloguePolicy,
     )
 
     private val records = records.toList()
@@ -37,6 +44,11 @@ class SyntheticAuthenticSourceAdapter private constructor(
 
     fun lookup(request: LookupEnvelope, sourceId: String): AdapterDecision {
         validateLookupEnvelope(request)?.let { return AdapterDecision.refused(it) }
+        try {
+            cataloguePolicy?.requireSourceProfile(request.payload.sourceProfileId)
+        } catch (failure: CatalogueRefusal) {
+            return AdapterDecision.refused("CATALOGUE_SNAPSHOT_${failure.reason.name}")
+        }
         if (!sourceId.startsWith("SYN-")) {
             return AdapterDecision.refused("SOURCE_IDENTIFIER_NOT_SYNTHETIC")
         }
@@ -118,9 +130,14 @@ class SyntheticAuthenticSourceAdapter private constructor(
         return AdapterDecision.accepted(result, null)
     }
 
-    /** CTR-031 is absent by construction: there is no connector, endpoint, credential or store call. */
+    /** The inherited E2E endpoint remains disabled. FULL refresh is an independent policy-plane command. */
     fun invokeCatalogue(@Suppress("UNUSED_PARAMETER") request: Any?): AdapterDecision =
         AdapterDecision.refused("CATALOGUE_ROUTE_DISABLED")
+
+    fun refreshCatalogue(envelope: CatalogueEnvelope?) {
+        val policy = cataloguePolicy ?: error("CATALOGUE_ROUTE_DISABLED")
+        policy.refresh(envelope)
+    }
 
     fun deleteTransaction(transactionId: String): Boolean = store.delete(transactionId)
 

@@ -15,6 +15,7 @@ val canonicalProfile = rootProject.file("baseline/test-profiles/onboarding-synth
 }
 
 val componentRuntime by configurations.creating
+val opsKeysClasses = project(":ops-keys").layout.buildDirectory.dir("classes/main")
 
 val processResources by tasks.registering(Sync::class) {
     from(canonicalProfile) { into("canonical") }
@@ -23,6 +24,9 @@ val processResources by tasks.registering(Sync::class) {
 
 dependencies {
     componentRuntime(libs.kotlin.stdlib)
+    componentRuntime(files(opsKeysClasses).builtBy(":ops-keys:compileKotlin"))
+    componentRuntime(project(path = ":svc-catalog", configuration = "catalogueRuntime"))
+    componentRuntime(project(path = ":svc-status", configuration = "membershipStatusRuntime"))
     componentRuntime(libs.spring.boot.starter.webflux)
     componentRuntime(libs.cose.java)
     componentRuntime(libs.json.canonicalization)
@@ -34,7 +38,8 @@ val compileKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(mainSources)
+    inputs.files(mainSources, componentRuntime)
+    dependsOn(componentRuntime)
     outputs.dir(mainClasses)
     doFirst {
         args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", componentRuntime.asPath,
@@ -43,16 +48,19 @@ val compileKotlin by tasks.registering(JavaExec::class) {
     }
 }
 
+val catalogueFixtures by configurations.creating
+dependencies { catalogueFixtures(project(path = ":svc-catalog", configuration = "catalogueTestFixtures")) }
+
 val compileTestKotlin by tasks.registering(JavaExec::class) {
     group = "build"
-    dependsOn(compileKotlin)
+    dependsOn(compileKotlin, catalogueFixtures)
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources)
+    inputs.files(testSources, catalogueFixtures)
     outputs.dir(testClasses)
     doFirst {
-        args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, componentRuntime).asPath,
+        args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, componentRuntime, catalogueFixtures).asPath,
             "-d", testClasses.get().asFile.absolutePath, "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}",
             "-jvm-target", "25", *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray())
     }
@@ -76,3 +84,11 @@ tasks.register<JavaExec>("runAttestationProvider") {
 
 val attestationProviderCheck = tasks.named("check") { dependsOn(attestationProviderTest) }
 rootProject.tasks.named("check") { dependsOn(attestationProviderCheck) }
+
+val membershipIssuerTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    dependsOn(compileTestKotlin, processResources)
+    mainClass.set("bg.openwallet.attestationprovider.MembershipIssuerTestKt")
+    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, catalogueFixtures)
+}
+tasks.named("check") { dependsOn(membershipIssuerTest) }

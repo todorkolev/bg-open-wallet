@@ -24,6 +24,7 @@ val componentRuntime by configurations.creating
 dependencies {
     componentRuntime(libs.kotlin.stdlib)
     componentRuntime(libs.json.canonicalization)
+    componentRuntime("tools.jackson.core:jackson-databind:3.1.4")
 }
 
 val compileKotlin by tasks.registering(JavaExec::class) {
@@ -76,3 +77,34 @@ val foundationTest by tasks.registering(JavaExec::class) {
 
 val componentCheck = tasks.named("check") { dependsOn(foundationTest) }
 rootProject.tasks.named("check") { dependsOn(componentCheck) }
+
+// Export the shared CTR-031 verifier alongside its locked runtime dependencies.
+val catalogueRuntime by configurations.creating {
+    extendsFrom(componentRuntime)
+    isCanBeConsumed = true
+    isCanBeResolved = false
+}
+val catalogueJar by tasks.registering(Jar::class) {
+    dependsOn(compileKotlin)
+    from(mainClasses)
+}
+artifacts.add(catalogueRuntime.name, catalogueJar)
+
+val catalogueTestFixtures by configurations.creating {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+}
+val catalogueTestFixturesJar by tasks.registering(Jar::class) {
+    dependsOn(compileTestKotlin)
+    from(testClasses) { include("**/CatalogueFixture*.class", "**/FixtureClock*.class") }
+    archiveClassifier = "test-fixtures"
+}
+artifacts.add(catalogueTestFixtures.name, catalogueTestFixturesJar)
+
+val cataloguePublicationTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    dependsOn(compileTestKotlin)
+    mainClass.set("bg.openwallet.services.catalogue.CataloguePublicationTestKt")
+    classpath = files(testClasses, mainClasses, componentRuntime)
+}
+tasks.named("check") { dependsOn(cataloguePublicationTest) }

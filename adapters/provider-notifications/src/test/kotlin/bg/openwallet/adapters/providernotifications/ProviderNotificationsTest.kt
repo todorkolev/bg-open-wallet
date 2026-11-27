@@ -1,0 +1,118 @@
+package bg.openwallet.adapters.providernotifications
+
+import bg.openwallet.services.catalogue.ProviderRole
+import bg.openwallet.services.providerregistry.RegistryAction
+import bg.openwallet.services.providerregistry.RegistryFixture
+import bg.openwallet.services.providerregistry.RegistryRefusal
+import java.net.URI
+
+fun main() {
+    mapOf(ProviderRole.WRP_REGISTRAR to "WRPRegistrar", ProviderRole.WALLET_PROVIDER to "WalletProvider",
+        ProviderRole.PID_PROVIDER to "PIDProvider", ProviderRole.RP_ACCESS_CA to "WRPAccCertProvider").forEach { (role, type) ->
+        positive(role, type)
+        println("PASS TS2 $type")
+    }
+    for (category in listOf("PubEAA", "QTSP", "QEAA", "NON_QUALIFIED_EAA")) {
+        val refusal = runCatching { requireTs2Category(category) }.exceptionOrNull() as? NotificationRefusal
+        check(refusal?.reason == NotificationReason.CATEGORY_NOT_ADMITTED)
+        if (category == "PubEAA") check(refusal.promotionGate == "REGULATION_2025_1569_ARTICLE_5_ANNEX_III_REAL_ACTOR")
+        println("PASS TS2 ineligible $category")
+    }
+    val tests = listOf(::retryAndAmbiguous, ::rejectionAndStaleEtag, ::reconcileDrift, ::unapprovedAndExpired)
+    tests.forEach { it(); println("PASS TS2 ${it.name}") }
+}
+
+private class Receiver : SyntheticTs2Receiver {
+    var calls = 0
+    var result: Ts2Reply? = null
+    var seen: Ts2Package? = null
+    var publication: Ts2Receipt? = null
+    var reply: Ts2Receipt? = null
+
+    override fun submit(endpoint: URI, value: Ts2Package, expectedEtag: String): Ts2Reply {
+        check(endpoint == SYNTHETIC_TS2_RECEIVER && expectedEtag == "\"initial\"")
+        calls++
+        if (seen?.version == value.version) check(seen?.idempotencyKey == value.idempotencyKey)
+        seen = value
+        val receipt = Ts2Receipt("r".repeat(22), value.providerId, value.version, value.digest, "\"accepted\"", false)
+        reply = receipt
+        return result ?: Ts2Reply.Accepted(receipt)
+    }
+
+    override fun current(endpoint: URI, providerId: String): Ts2Receipt? {
+        check(endpoint == SYNTHETIC_TS2_RECEIVER)
+        return publication
+    }
+}
+
+private class Case {
+    val f = RegistryFixture()
+    val receiver = Receiver()
+    val adapter = ProviderNotifications(f.registry, receiver, f.fixture.clock, f.fixture.teardown)
+    fun event(role: ProviderRole = ProviderRole.PID_PROVIDER) = f.approved(role)
+}
+
+private fun positive(role: ProviderRole, type: String) {
+    val c = Case()
+    val event = c.event(role)
+    val (id, version) = event.projection.let { it.providerId to it.version }
+    check(c.adapter.queue(event, "\"initial\"").state == DeliveryState.QUEUED)
+    check(c.adapter.attempt(id, version).state == DeliveryState.ACCEPTED)
+    check(c.adapter.queue(event, "\"initial\"").state == DeliveryState.ACCEPTED)
+    val bytes = checkNotNull(c.receiver.seen).bytes().decodeToString()
+    check(""""providerType":"$type"""" in bytes)
+    check(listOf("maker", "checker", "credential", "private").none { it in bytes })
+    c.receiver.publication = c.receiver.reply?.copy(published = true)
+    check(c.adapter.reconcile(id, version).state == DeliveryState.SIMULATED_PUBLISHED && c.receiver.calls == 1)
+}
+
+private fun retryAndAmbiguous() {
+    val c = Case()
+    val event = c.event()
+    val (id, version) = event.projection.let { it.providerId to it.version }
+    c.receiver.result = Ts2Reply.Timeout
+    c.adapter.queue(event, "\"initial\"")
+    repeat(2) { check(c.adapter.attempt(id, version).state == DeliveryState.SUBMITTED) }
+    repeat(2) { check(c.adapter.attempt(id, version).state == DeliveryState.AMBIGUOUS) }
+    check(c.receiver.calls == 3)
+    c.receiver.publication = c.receiver.reply?.copy(published = true)
+    check(c.adapter.reconcile(id, version).state == DeliveryState.SIMULATED_PUBLISHED)
+}
+
+private fun rejectionAndStaleEtag() {
+    for ((result, state) in listOf(Ts2Reply.Rejected to DeliveryState.REJECTED, Ts2Reply.StaleEtag to DeliveryState.STALE_ETAG)) {
+        val c = Case()
+        val event = c.event()
+        c.receiver.result = result
+        c.adapter.queue(event, "\"initial\"")
+        check(c.adapter.attempt(event.projection.providerId, event.projection.version).state == state)
+        check(c.f.registry.catalogueProjection(c.f.peer, event.projection.providerId) == event.projection)
+    }
+}
+
+private fun reconcileDrift() {
+    val c = Case()
+    val event = c.event()
+    val (id, version) = event.projection.let { it.providerId to it.version }
+    c.adapter.queue(event, "\"initial\"")
+    c.adapter.attempt(id, version)
+    c.receiver.publication = c.receiver.reply?.copy(digest = "0".repeat(64))
+    check(c.adapter.reconcile(id, version).state == DeliveryState.DRIFT)
+    val newEvent = c.f.decide(c.f.command(RegistryAction.ROLL_KEY, c.f.application().copy(publicKeySha256 = "b".repeat(64)), version))
+    c.adapter.queue(newEvent, "\"initial\"")
+    c.adapter.attempt(id, version + 1)
+    c.receiver.publication = c.receiver.reply?.copy(version = version + 2)
+    check(c.adapter.reconcile(id, version + 1).state == DeliveryState.SUPERSEDED)
+}
+
+private fun unapprovedAndExpired() {
+    val c = Case()
+    val applied = c.f.apply(c.f.application())
+    check(runCatching { c.adapter.queue(applied, "\"initial\"") }.exceptionOrNull() is RegistryRefusal)
+    check(c.receiver.calls == 0)
+    val event = c.f.decide(c.f.command(RegistryAction.APPROVE, c.f.application(), 1))
+    c.adapter.queue(event, "\"initial\"")
+    c.f.fixture.clock.advance(86_400)
+    check(runCatching { c.adapter.attempt(event.projection.providerId, event.projection.version) }.exceptionOrNull() is NotificationRefusal)
+    check(c.receiver.calls == 0)
+}

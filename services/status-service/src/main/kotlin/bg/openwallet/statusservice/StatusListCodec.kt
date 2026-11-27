@@ -69,12 +69,14 @@ class StatusList private constructor(
     }
 
     @Synchronized
-    internal fun stagedFinalization(): StatusList = StatusList(id, type, states.copyOf(), values.copyOf()).also { staged ->
+    internal fun stagedCopy(): StatusList = StatusList(id, type, states.copyOf(), values.copyOf()).also { staged ->
         staged.assignments = assignments
         staged.allocationFrozen = allocationFrozen
         staged.successorOpened = successorOpened
-        staged.freezeAndInvalidateAssigned()
     }
+
+    @Synchronized
+    internal fun stagedFinalization(): StatusList = stagedCopy().also(StatusList::freezeAndInvalidateAssigned)
 
     @Synchronized fun packed(): ByteArray = pack(type.bits, values)
     @Synchronized fun stateAt(index: Int): IndexState = states[index]

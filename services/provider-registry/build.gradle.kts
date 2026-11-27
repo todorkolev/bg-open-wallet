@@ -23,6 +23,7 @@ val componentRuntime by configurations.creating
 
 dependencies {
     componentRuntime(libs.kotlin.stdlib)
+    componentRuntime(project(path = ":svc-catalog", configuration = "catalogueRuntime"))
     componentRuntime(libs.json.canonicalization)
 }
 
@@ -32,7 +33,8 @@ val compileKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(mainSources)
+    inputs.files(mainSources, componentRuntime)
+    dependsOn(componentRuntime)
     outputs.dir(mainClasses)
     doFirst {
         args(
@@ -44,19 +46,22 @@ val compileKotlin by tasks.registering(JavaExec::class) {
     }
 }
 
+val catalogueFixtures by configurations.creating
+dependencies { catalogueFixtures(project(path = ":svc-catalog", configuration = "catalogueTestFixtures")) }
+
 val compileTestKotlin by tasks.registering(JavaExec::class) {
     group = "build"
     description = "Compiles the SVC-PREG foundation regressions"
-    dependsOn(compileKotlin)
+    dependsOn(compileKotlin, catalogueFixtures)
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources)
+    inputs.files(testSources, catalogueFixtures)
     outputs.dir(testClasses)
     doFirst {
         args(
             "-Werror", "-java-parameters", "-no-stdlib", "-no-reflect",
-            "-classpath", files(mainClasses, componentRuntime).asPath,
+            "-classpath", files(mainClasses, componentRuntime, catalogueFixtures).asPath,
             "-d", testClasses.get().asFile.absolutePath,
             "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}", "-jvm-target", "25",
             *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
@@ -76,3 +81,33 @@ val foundationTest by tasks.registering(JavaExec::class) {
 
 val componentCheck = tasks.named("check") { dependsOn(foundationTest) }
 rootProject.tasks.named("check") { dependsOn(componentCheck) }
+
+val providerRegistryRuntime by configurations.creating {
+    extendsFrom(componentRuntime)
+    isCanBeConsumed = true
+    isCanBeResolved = false
+}
+val providerRegistryJar by tasks.registering(Jar::class) {
+    dependsOn(compileKotlin)
+    from(mainClasses)
+}
+artifacts.add(providerRegistryRuntime.name, providerRegistryJar)
+
+val providerRegistryTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    dependsOn(compileTestKotlin)
+    mainClass.set("bg.openwallet.services.providerregistry.ProviderRegistryTestKt")
+    classpath = files(testClasses, mainClasses, componentRuntime, catalogueFixtures)
+}
+tasks.named("check") { dependsOn(providerRegistryTest) }
+
+val providerRegistryTestFixtures by configurations.creating {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+}
+val providerRegistryTestFixturesJar by tasks.registering(Jar::class) {
+    dependsOn(compileTestKotlin)
+    from(testClasses) { include("**/RegistryFixture*.class") }
+    archiveClassifier = "test-fixtures"
+}
+artifacts.add(providerRegistryTestFixtures.name, providerRegistryTestFixturesJar)

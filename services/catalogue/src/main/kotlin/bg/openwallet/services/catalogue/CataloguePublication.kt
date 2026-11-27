@@ -1,0 +1,229 @@
+package bg.openwallet.services.catalogue
+
+import org.erdtman.jcs.JsonCanonicalizer
+import tools.jackson.databind.node.ObjectNode
+import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardOpenOption.READ
+import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.StandardOpenOption.CREATE
+import java.time.Clock
+import java.time.Instant
+import kotlin.io.path.name
+
+private const val MAX_STORED_BYTES = 1_800_000L
+
+/** Writer and reader share a metadata-only, append-only volume. */
+class CataloguePublication(
+    directory: Path,
+    private val verifier: CatalogueVerifier,
+    private val overlayApprovals: FourEyes,
+    private val clock: Clock,
+    private val minimumVersion: Long,
+) {
+    private val directory = Files.createDirectories(directory).toRealPath()
+
+    init { require(minimumVersion > 0) }
+
+    fun publishOverlay(
+        envelope: CatalogueEnvelope, maker: DetachedApproval, checker: DetachedApproval,
+    ): VerifiedCatalogue {
+        val now = clock.instant()
+        val next = verifier.verify(envelope, now)
+        overlayApprovals.verify(overlayCommand(next.reference), maker, checker, now)
+        return append(envelope, next, now)
+    }
+
+    internal fun publishFixture(envelope: CatalogueEnvelope): VerifiedCatalogue {
+        val now = clock.instant()
+        return append(envelope, verifier.verify(envelope, now), now)
+    }
+
+    private fun append(envelope: CatalogueEnvelope, next: VerifiedCatalogue, now: Instant): VerifiedCatalogue = locked {
+        if (now < next.effectiveFrom) refuse(CatalogueReason.NOT_YET_EFFECTIVE)
+        if (now >= next.effectiveUntil) refuse(CatalogueReason.EXPIRED)
+        val prior = head()
+        checkCatalogueSuccessor(prior?.second, next, minimumVersion)
+        if (prior?.first?.releaseManifest == envelope.releaseManifest && prior.second.reference == next.reference) {
+            return@locked next
+        }
+        if (prior != null && prior.second.version == next.version && next.releaseIssuedAt <= prior.second.releaseIssuedAt) {
+            refuse(CatalogueReason.CONFLICT)
+        }
+
+        val target = directory.resolve("%016d-%019d.snapshot".format(java.util.Locale.ROOT, next.version,
+            next.releaseIssuedAt.epochSecond))
+        if (Files.exists(target, NOFOLLOW_LINKS)) refuse(CatalogueReason.CONFLICT)
+        val scratch = Files.createTempFile(directory, ".catalogue-", ".pending")
+        try {
+            FileChannel.open(scratch, WRITE).use { channel ->
+                val bytes = ByteBuffer.wrap(encode(envelope))
+                while (bytes.hasRemaining()) channel.write(bytes)
+                channel.force(true)
+            }
+            Files.move(scratch, target, ATOMIC_MOVE)
+            FileChannel.open(directory, READ).use { it.force(true) }
+        } finally {
+            Files.deleteIfExists(scratch)
+        }
+        next
+    }
+
+    fun read(snapshotReference: String? = null): CatalogueEnvelope = locked {
+        val (envelope, record) = head() ?: refuse(CatalogueReason.MISSING)
+        val now = clock.instant()
+        if (now < record.releaseIssuedAt) refuse(CatalogueReason.NOT_YET_EFFECTIVE)
+        record.requireCurrent(now)
+        if (snapshotReference == null || snapshotReference == record.reference) return@locked envelope
+        if (files().dropLast(1).any { readRecord(it).second.reference == snapshotReference }) {
+            refuse(CatalogueReason.SUPERSEDED)
+        }
+        refuse(CatalogueReason.UNKNOWN)
+    }
+
+    private fun files(): List<Path> = Files.list(directory).use { files ->
+        files.filter { file -> file.name.matches(Regex("[0-9]{16}-[0-9]{19}\\.snapshot")) }
+            .sorted().toList()
+    }
+
+    private fun head(): Pair<CatalogueEnvelope, VerifiedCatalogue>? = files().lastOrNull()?.let(::readRecord)
+
+    private fun readRecord(path: Path): Pair<CatalogueEnvelope, VerifiedCatalogue> {
+        if (!Files.isRegularFile(path, NOFOLLOW_LINKS) || Files.size(path) !in 1..MAX_STORED_BYTES) {
+            refuse(CatalogueReason.INVALID_DOCUMENT)
+        }
+        val envelope = decode(Files.readAllBytes(path))
+        return envelope to verifier.verifyStored(envelope)
+    }
+
+    private fun <T> locked(action: () -> T): T = synchronized(processLock) {
+        FileChannel.open(directory.resolve(".lock"), CREATE, WRITE, NOFOLLOW_LINKS).use { channel ->
+            channel.lock().use { action() }
+        }
+    }
+
+    companion object {
+        private val processLock = Any()
+        fun overlayCommand(reference: String) = catalogueSha256("BGOW_CATALOGUE_OVERLAY_V1\n$reference".toByteArray())
+
+        fun encode(envelope: CatalogueEnvelope): ByteArray {
+            val row = catalogueJson.createObjectNode().put("release_manifest", envelope.releaseManifest)
+                .put("profile_index", urlEncoder.encodeToString(envelope.profileIndex()))
+                .put("definition", urlEncoder.encodeToString(envelope.definition()))
+                .put("state", urlEncoder.encodeToString(envelope.state()))
+                .put("deployment", urlEncoder.encodeToString(envelope.deployment()))
+            return JsonCanonicalizer(catalogueJson.writeValueAsBytes(row)).encodedUTF8
+        }
+
+        fun decode(bytes: ByteArray): CatalogueEnvelope {
+            if (bytes.size.toLong() !in 1..MAX_STORED_BYTES) refuse(CatalogueReason.INVALID_DOCUMENT)
+            val row = try {
+                check(JsonCanonicalizer(bytes).encodedUTF8.contentEquals(bytes))
+                (catalogueJson.readTree(bytes) as ObjectNode).fields("release_manifest", "profile_index", "definition",
+                    "state", "deployment")
+            } catch (_: Exception) {
+                refuse(CatalogueReason.INVALID_DOCUMENT)
+            }
+            return CatalogueEnvelope(row.string("release_manifest"), decodeCatalogue(row.string("profile_index")),
+                decodeCatalogue(row.string("definition")), decodeCatalogue(row.string("state")),
+                decodeCatalogue(row.string("deployment")))
+        }
+    }
+}
+
+private const val SOURCE_HOST = "catalogue.fixture.bg-open-wallet.test"
+
+fun interface CatalogueFixtureSource {
+    fun read(uri: URI): ByteArray
+}
+
+/** The only catalogue component that receives a source transport. */
+class CatalogueIngestionWorker(
+    private val publication: CataloguePublication,
+    private val source: CatalogueFixtureSource,
+    allowlist: Map<URI, String>,
+) {
+    private val pins = java.util.Map.copyOf(allowlist)
+
+    init {
+        require(pins.all { (uri, pin) -> uri.host == SOURCE_HOST && syntheticHttpsEndpoint(uri.toString()) &&
+            uri.rawPath.startsWith("/") && hexDigest.matches(pin) })
+    }
+
+    fun ingest(uri: URI): VerifiedCatalogue {
+        val digest = pins[uri] ?: refuse(CatalogueReason.SOURCE_NOT_ALLOWED)
+        val bytes = source.read(uri)
+        if (bytes.size.toLong() !in 1..MAX_STORED_BYTES || catalogueSha256(bytes) != digest) {
+            refuse(CatalogueReason.DIGEST_MISMATCH)
+        }
+        return publication.publishFixture(CataloguePublication.decode(bytes))
+    }
+}
+
+enum class ProviderState { APPLIED, REGISTERED, SUSPENDED, WITHDRAWN }
+
+data class ProviderProjection(
+    val providerId: String,
+    val role: ProviderRole,
+    val endpoint: String,
+    val version: Long,
+    val state: ProviderState,
+    val expiresAt: Instant,
+) {
+    init { require(opaqueId.matches(providerId) && syntheticHttpsEndpoint(endpoint) && version > 0) }
+}
+
+/** Read view over a CTR-040 workload-authenticated input supplied by the service composition. */
+class CatalogueProviderView(
+    private val expectedRegistryIdentity: String,
+    private val clock: Clock,
+    private val catalogue: CatalogueCache,
+    private val teardown: Instant,
+) {
+    private val entries = mutableMapOf<String, ProviderProjection>()
+    private val failures = mutableMapOf<String, CatalogueReason>()
+
+    @Synchronized
+    fun accept(authenticatedPeer: String, projection: ProviderProjection) {
+        if (authenticatedPeer != expectedRegistryIdentity) refuse(CatalogueReason.PROJECTION_UNAUTHORISED)
+        val now = clock.instant()
+        val prior = entries[projection.providerId]
+        val failure = when {
+            prior != null && projection.version < prior.version -> CatalogueReason.ROLLBACK
+            prior != null && (projection.role != prior.role || projection.endpoint != prior.endpoint ||
+                projection.version == prior.version && projection != prior ||
+                prior.state == ProviderState.WITHDRAWN && projection.state != prior.state) -> CatalogueReason.CONFLICT
+            projection.expiresAt > minOf(teardown, now.plusSeconds(2_592_000)) -> CatalogueReason.INVALID_DOCUMENT
+            now >= projection.expiresAt -> CatalogueReason.EXPIRED
+            else -> null
+        }
+        if (failure != null) {
+            failures[projection.providerId] = failure
+            refuse(failure)
+        }
+        entries[projection.providerId] = projection
+        failures.remove(projection.providerId)
+    }
+
+    @Synchronized
+    fun read(providerId: String): ProviderProjection {
+        failures[providerId]?.let(::refuse)
+        val row = entries[providerId] ?: refuse(CatalogueReason.MISSING)
+        if (clock.instant() >= row.expiresAt) refuse(CatalogueReason.EXPIRED)
+        if (row.state != ProviderState.REGISTERED) refuse(CatalogueReason.WITHDRAWN)
+        if (row.role !in catalogue.current().providerRoles) refuse(CatalogueReason.UNKNOWN)
+        return row
+    }
+
+    @Synchronized
+    fun teardown() {
+        check(clock.instant() >= teardown)
+        entries.clear()
+        failures.clear()
+    }
+}

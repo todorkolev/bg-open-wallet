@@ -15,6 +15,7 @@ enum class StatusListType(val bits: Int, val logicalSigner: String) {
     PID_MDOC(2, "pid-status-signer"),
     PID_SD_JWT_VC(2, "pid-status-signer"),
     PROOF_OF_AGE_MDOC(1, "poa-status-signer"),
+    GENERIC_MEMBERSHIP_SD_JWT_VC(2, "membership-status-signer"),
 }
 
 enum class IndexState { RESERVED_DECOY, UNUSED_ALLOCATABLE, ASSIGNED }

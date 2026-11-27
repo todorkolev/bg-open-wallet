@@ -112,3 +112,22 @@ tasks.register<JavaExec>("bootRun") {
 
 val statusServiceCheck = tasks.named("check") { dependsOn(statusServiceTest, statusServicePostgresTest) }
 rootProject.tasks.named("check") { dependsOn(statusServiceCheck) }
+
+val membershipStatusTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    dependsOn(compileTestKotlin, processResources)
+    mainClass.set("bg.openwallet.statusservice.MembershipStatusTestKt")
+    classpath = files(testClasses, mainClasses, mainResources, componentRuntime, opsKeysClasses)
+}
+tasks.named("check") { dependsOn(membershipStatusTest) }
+
+val membershipStatusRuntime by configurations.creating {
+    extendsFrom(componentRuntime)
+    isCanBeConsumed = true
+    isCanBeResolved = false
+}
+val membershipStatusJar by tasks.registering(Jar::class) {
+    dependsOn(compileKotlin)
+    from(mainClasses)
+}
+artifacts.add(membershipStatusRuntime.name, membershipStatusJar)
