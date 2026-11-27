@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { canonicalize } from "../onboarding/oracle/evaluator/jcs.mjs";
+import { sha256 } from "./http.mjs";
+import { fixtureRequest, PROFILE, TRANSACTIONS } from "./payment.mjs";
+import { subject } from "./test-fixture.mjs";
+
+const ROOT = new URL("../../../", import.meta.url);
+const API = new URL("upstream/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications/docs/technical-specifications/api/", ROOT);
+const authorization = (html) => html.match(/id="authorized-payload" lang="en">([^<]+)/)[1]
+  .replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
+const field = (html, name) => html.match(new RegExp(`name="${name}" value="([^"]+)"`))[1];
+const authorizedField = (html, id) => html.match(new RegExp(`id="${id}-outcome" lang="en">([^<]+)`))[1];
+
+function assertOutcomes(html, wallet, psp, payment) {
+  assert.deepEqual(["wallet", "psp", "payment"].map((id) => authorizedField(html, id)), [wallet, psp, payment]);
+}
+
+async function start(browser, type = "PAYMENT") {
+  const response = await browser.post("/start", { profile: PROFILE, transaction_type: type });
+  assert.equal(response.status, 201);
+  const html = await response.text();
+  return { html, common: { id: field(html, "id"), binding: field(html, "binding") } };
+}
+
+test("payment demo's four schema digests and type names match the local TS12 and CTR-033 pins", async () => {
+  const contract = JSON.parse(await readFile(new URL("packages/contracts/payment-sca/v1/full/contract.schema.json", ROOT)));
+  assert.deepEqual(Object.keys(TRANSACTIONS), contract.properties.request_sca_authorization.properties.transaction_type.enum);
+  for (const [name, fixture] of Object.entries(TRANSACTIONS)) {
+    const bytes = await readFile(new URL(`ts12-${fixture.type.replaceAll(":", "-")}-data-model.json`, API));
+    assert.equal(sha256(bytes), fixture.schemaSha256, name);
+    const schema = JSON.parse(bytes);
+    const payload = fixtureRequest(name).payload;
+    assert.ok(schema.required.every((property) => Object.hasOwn(payload, property)));
+    assert.ok(Object.keys(payload).every((property) => Object.hasOwn(schema.properties, property)));
+  }
+});
+
+for (const [type, metadata] of Object.entries(TRANSACTIONS)) {
+  test(`${type} starts with the exact authorized payload and consistent binding`, async (t) => {
+    const app = await subject(t, "payment");
+    const browser = await app.browser();
+    const { html, common } = await start(browser, type);
+    const request = fixtureRequest(type, common.id);
+    const encodedJson = authorization(html);
+    const authorized = {
+      type: metadata.type, payload: request.payload,
+      credential_ids: ["synthetic-sca-attestation"], transaction_data_hashes_alg: ["sha-256"],
+    };
+    assert.equal(encodedJson, canonicalize(authorized));
+    assert.equal(common.binding, sha256(Buffer.from(encodedJson).toString("base64url")));
+    assertOutcomes(html, "PENDING", "PENDING", "NOT_STARTED");
+    assert.match(html, /SYNTHETIC TEST \/ NOT CERTIFIED/);
+  });
+
+  test(`${type} refuses missing dynamic-linking data before allocating a transaction`, async (t) => {
+    const app = await subject(t, "payment");
+    const browser = await app.browser();
+    const valid = fixtureRequest(type);
+    for (const missing of Object.keys(valid.payload)) {
+      const invalid = structuredClone(valid);
+      delete invalid.payload[missing];
+      const rejected = await browser.postJson("/start", invalid);
+      assert.equal(rejected.status, 422, missing);
+      assert.doesNotMatch(await rejected.text(), /authorized-payload|wallet-outcome/);
+    }
+    for (const wrong of [
+      { ...valid, profile: "production" }, { ...valid, transaction_type: "UNSUPPORTED" },
+      { ...valid, payload: { ...valid.payload, account_history: "real-data" } },
+    ]) assert.equal((await browser.postJson("/start", wrong)).status, 422);
+    assert.equal((await browser.postJson("/start", valid)).status, 201);
+    assert.equal((await browser.postJson("/start", valid)).status, 409);
+  });
+}
+
+test("wallet validity leaves acknowledgement pending and settlement untouched until two separate actions", async (t) => {
+  const app = await subject(t, "payment");
+  const browser = await app.browser();
+  const { common } = await start(browser);
+  const action = (stage, outcome, fields = {}) => browser.post("/outcome", { ...common, stage, outcome, ...fields });
+  assert.equal((await action("payment", "SETTLED")).status, 409);
+  assert.equal((await action("psp", "ACK")).status, 409);
+  assert.equal((await action("wallet", "VALID", { binding: "changed" })).status, 422);
+  const authentication = await action("wallet", "VALID");
+  assert.equal(authentication.status, 200);
+  assertOutcomes(await authentication.text(), "VALID", "PENDING", "NOT_STARTED");
+  assert.equal((await action("wallet", "CANCELLED")).status, 409);
+  assert.equal((await action("payment", "SETTLED")).status, 409);
+  assertOutcomes(await (await action("psp", "ACK")).text(), "VALID", "ACK", "NOT_STARTED");
+  assertOutcomes(await (await action("payment", "SETTLED")).text(), "VALID", "ACK", "SETTLED");
+  assert.equal((await action("payment", "DECLINED")).status, 409);
+});
+
+test("cancellation, wallet refusal, PSP outage, and payment decline are distinct outcomes", async (t) => {
+  const app = await subject(t, "payment");
+  const browser = await app.browser();
+  for (const [wallet, psp, payment] of [
+    ["CANCELLED", "PENDING", "NOT_STARTED"],
+    ["REFUSED", "PENDING", "NOT_STARTED"],
+    ["VALID", "OUTAGE", "NOT_STARTED"],
+    ["VALID", "ACK", "DECLINED"],
+  ]) {
+    const { common } = await start(browser);
+    const action = (stage, outcome) => browser.post("/outcome", { ...common, stage, outcome });
+    let result = await action("wallet", wallet);
+    if (psp !== "PENDING") result = await action("psp", psp);
+    if (payment !== "NOT_STARTED") result = await action("payment", payment);
+    assert.equal(result.status, 200);
+    assertOutcomes(await result.text(), wallet, psp, payment);
+    assert.equal((await action("payment", "SETTLED")).status, 409);
+  }
+});
+
+test("non-payment requests never become settlement requests even after PSP acknowledgement", async (t) => {
+  const app = await subject(t, "payment");
+  const browser = await app.browser();
+  for (const type of ["LOGIN_RISK_TRANSACTION", "ACCOUNT_ACCESS", "E_MANDATE"]) {
+    const { common } = await start(browser, type);
+    await browser.post("/outcome", { ...common, stage: "wallet", outcome: "VALID" });
+    const ack = await browser.post("/outcome", { ...common, stage: "psp", outcome: "ACK" });
+    assertOutcomes(await ack.text(), "VALID", "ACK", "NOT_STARTED");
+    assert.equal((await browser.post("/outcome", { ...common, stage: "payment", outcome: "SETTLED" })).status, 409);
+  }
+});
+
+test("expired payment sessions lose their payload and foreign browser sessions cannot act", async (t) => {
+  const app = await subject(t, "payment");
+  const browser = await app.browser();
+  const other = await app.browser();
+  const { common } = await start(browser);
+  const input = { ...common, stage: "wallet", outcome: "VALID" };
+  assert.equal((await other.post("/outcome", input)).status, 403);
+  assert.equal((await browser.post("/outcome", input, { origin: "https://wrong.test" })).status, 403);
+  app.advance(5 * 60_000);
+  const expiry = await browser.post("/outcome", input);
+  assert.equal(expiry.status, 410);
+  assert.doesNotMatch(await expiry.text(), /authorized-payload|Synthetic Demo Merchant/);
+});

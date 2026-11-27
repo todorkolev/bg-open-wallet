@@ -1,0 +1,259 @@
+import {
+  browserForms, escapeHtml, exactKeys, hidden, HttpError, isOpaque, machineAuthorized,
+  opaque, page, readForm, readJson, scriptDigest, send, sendJson, sha256, viewError,
+} from "./http.mjs";
+
+export const MAILBOX_ORIGIN = "https://mailbox.bg-open-wallet.test";
+export const SINK = "synthetic-notification-sink-v1";
+export const TEMPLATE = "UNIT_REVOKED_BG_EN_V1";
+export const READ_ACTION = "READ_LIFECYCLE_NOTICE";
+const CHALLENGE_TTL = 5 * 60_000;
+const DAY = 24 * 60 * 60_000;
+const ACK_TIMEOUT = 30_000;
+const RETRY_DELAYS = [0, 60_000, 300_000, 900_000, 3_600_000];
+const BINDING_FIELDS = ["run_id", "destination", "read_action"];
+
+function validBinding({ run_id, destination, read_action }) {
+  return isOpaque(run_id, 16) && isOpaque(destination, 16) && read_action === READ_ACTION;
+}
+
+function instant(text) {
+  if (typeof text !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(text)) return NaN;
+  const ms = Date.parse(text);
+  const normalized = text.includes(".") ? text : text.replace("Z", ".000Z");
+  return Number.isFinite(ms) && new Date(ms).toISOString() === normalized ? ms : NaN;
+}
+
+function noticeKey({ run_id, destination }) {
+  return sha256(`CTR-015:\0${run_id}\0${destination}`);
+}
+
+function challengeDigest(binding, challenge) {
+  return sha256(`CTR-015:\0${noticeKey(binding)}\0${binding.read_action}\0${challenge}`);
+}
+
+function receipt(record) {
+  return { state: record.state, attempts: record.attempts };
+}
+
+/** A bounded volatile sink. The handoff callback receives no unit or user data. */
+export function createMailbox({ now = Date.now, handoff = () => true } = {}) {
+  const records = new Map();
+
+  function fail(record, time) {
+    record.attempt = undefined;
+    if (record.attempts === RETRY_DELAYS.length) {
+      record.state = "FAILED_FINAL";
+      return;
+    }
+    record.state = "FAILED_RETRYABLE";
+    record.nextAttempt = time + RETRY_DELAYS[record.attempts];
+  }
+
+  function tick() {
+    const time = now();
+    for (const [key, record] of records) {
+      if (time >= record.receiptUntil) {
+        records.delete(key);
+        continue;
+      }
+      if (time >= record.payloadUntil) {
+        if (record.payload) {
+          record.state = ["DELIVERED", "FAILED_FINAL"].includes(record.state) ? "DELETED" : "EXPIRED";
+          record.payload = undefined;
+          record.attempt = undefined;
+          record.nextAttempt = undefined;
+          record.queuedAt = undefined;
+        }
+        continue;
+      }
+      if (record.attempt && time >= record.attempt.until) fail(record, record.attempt.until);
+      if (["QUEUED", "FAILED_RETRYABLE"].includes(record.state) && time >= record.nextAttempt) {
+        record.state = "HANDED_OFF";
+        const attempt = { until: Math.min(time + ACK_TIMEOUT, record.payloadUntil) };
+        record.attempt = attempt;
+        record.attempts++;
+        record.nextAttempt = undefined;
+        const finish = (delivered) => {
+          const finishedAt = now();
+          if (record.attempt !== attempt || finishedAt >= attempt.until) return;
+          if (delivered === true) {
+            record.attempt = undefined;
+            record.state = "DELIVERED";
+          } else {
+            fail(record, finishedAt);
+          }
+        };
+        const delivery = { template_id: record.payload.template, attempt_number: record.attempts };
+        Promise.resolve().then(() => handoff(delivery)).then(finish, () => finish(false));
+      }
+    }
+  }
+
+  return {
+    tick,
+    enqueue(input) {
+      if (!exactKeys(input, ["contract_id", "profile", "run_id", "destination", "template_id", "committed_at", "queued_at"])
+          || input.contract_id !== "CTR-015" || input.profile !== SINK || input.template_id !== TEMPLATE
+          || !validBinding({ ...input, read_action: READ_ACTION })) throw new HttpError(422);
+      const committedAt = instant(input.committed_at);
+      const queuedAt = instant(input.queued_at);
+      const time = now();
+      if (!(committedAt <= queuedAt && queuedAt <= time && queuedAt - committedAt <= 60_000
+          && time < committedAt + DAY)) throw new HttpError(422);
+      tick();
+      const key = noticeKey(input);
+      const previous = records.get(key);
+      if (previous) {
+        if (previous.payloadUntil !== committedAt + DAY || previous.queuedAt !== queuedAt) throw new HttpError(409);
+        return receipt(previous);
+      }
+      if (records.size >= 1024) throw new HttpError(503);
+      const record = {
+        payload: { template: TEMPLATE }, payloadUntil: committedAt + DAY, receiptUntil: committedAt + 30 * DAY,
+        state: "QUEUED", queuedAt, nextAttempt: queuedAt, attempts: 0,
+      };
+      records.set(key, record);
+      return receipt(record);
+    },
+    receipt(binding) {
+      tick();
+      const record = records.get(noticeKey(binding));
+      if (!record) throw new HttpError(404);
+      return receipt(record);
+    },
+    issue(binding) {
+      tick();
+      const record = records.get(noticeKey(binding));
+      if (record?.state !== "DELIVERED" || record.payload.challenge) throw new HttpError(409);
+      const challenge = opaque(32);
+      const expiresAt = Math.min(now() + CHALLENGE_TTL, record.payloadUntil);
+      record.payload.challenge = { digest: challengeDigest(binding, challenge), expiresAt };
+      return { challenge, expires_at: new Date(expiresAt).toISOString() };
+    },
+    read(binding, challenge) {
+      tick();
+      const record = records.get(noticeKey(binding));
+      const expected = record?.payload?.challenge;
+      if (!validBinding(binding) || !isOpaque(challenge, 32) || !expected || expected.consumed
+          || challengeDigest(binding, challenge) !== expected.digest) throw new HttpError(403);
+      if (now() >= expected.expiresAt) throw new HttpError(410);
+      expected.consumed = true;
+      expected.digest = undefined;
+      return { template: record.payload.template, state: record.state };
+    },
+  };
+}
+
+const COPY = {
+  bg: {
+    title: "Тестова пощенска кутия", empty: "Въведете данните за еднократен прочит от тестовия подател.",
+    populated: "Известието е доставено в тестовата пощенска кутия.",
+    refused: "Достъпът до известието е отказан.", expired: "Срокът на еднократния код изтече.",
+    error: "Заявката не може да бъде обработена.", run: "Идентификатор на изпълнението",
+    destination: "Адрес на тестовата кутия", challenge: "Еднократен код", read: "Прочети известието",
+    heading: "Известие за отмяна", notice: "Тестовата инстанция на портфейла е отменена.",
+    effect: "Прочитането на известието не възстановява портфейла.",
+  },
+  en: {
+    title: "Synthetic mailbox", empty: "Enter the one-time read details from the test sender.",
+    populated: "The notice was delivered to the synthetic mailbox.",
+    refused: "Access to the notice was refused.", expired: "The one-time code has expired.",
+    error: "The request could not be processed.", run: "Run identifier", destination: "Synthetic mailbox address",
+    challenge: "One-time code", read: "Read notice", heading: "Revocation notice",
+    notice: "The synthetic wallet unit has been revoked.",
+    effect: "Reading this notice does not restore the wallet.",
+  },
+};
+
+// Fetch keeps the challenge out of document navigation history and clears the
+// field before awaiting the response. The form writes no client-side state.
+const READ_SCRIPT = `
+function enableRead() {
+  const form = document.querySelector("main form");
+  if (!form) return;
+  const button = form.querySelector("button");
+  button.disabled = false;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const body = new URLSearchParams(new FormData(form));
+    form.reset();
+    button.disabled = true;
+    try {
+      const result = await fetch(form.action, {
+        method: "POST", body, cache: "no-store", credentials: "same-origin", redirect: "error",
+      });
+      const doc = new DOMParser().parseFromString(await result.text(), "text/html");
+      const main = doc.querySelector("main");
+      document.querySelector("main").replaceWith(main);
+      enableRead();
+      main.focus();
+    } catch {
+      const main = document.querySelector("main");
+      main.querySelector("[role=status]").textContent = form.dataset.error;
+      main.dataset.state = "error";
+      main.focus();
+      button.disabled = false;
+    }
+  });
+}
+enableRead();
+`;
+const VIEW_CSP = [`script-src ${scriptDigest(READ_SCRIPT)}`, "connect-src 'self'"];
+
+function render(lang, state, csrf, notice) {
+  const copy = COPY[lang];
+  const content = notice
+    ? `<article aria-labelledby="notice"><h2 id="notice">${copy.heading}</h2>
+<p id="notice-body">${copy.notice}</p><p><code>${escapeHtml(notice.state)}</code></p><p>${copy.effect}</p></article>`
+    : csrf && `<form action="/read?lang=${lang}" method="post" autocomplete="off" data-error="${copy.error}">
+${hidden("csrf", csrf)}${hidden("read_action", READ_ACTION)}
+<label for="run_id">${copy.run}</label>
+<input id="run_id" name="run_id" required minlength="22" maxlength="22" spellcheck="false" autocapitalize="off">
+<label for="destination">${copy.destination}</label>
+<input id="destination" name="destination" required minlength="22" maxlength="22" spellcheck="false" autocapitalize="off">
+<label for="challenge">${copy.challenge}</label>
+<input id="challenge" name="challenge" type="password" required minlength="43" maxlength="43" autocomplete="off" spellcheck="false">
+<div><button disabled>${copy.read}</button></div></form>
+<noscript>${lang === "bg" ? "Еднократният прочит изисква JavaScript." : "One-time reading requires JavaScript."}</noscript>`;
+  return page({ lang, title: copy.title, message: copy[state], state, content, script: csrf ? READ_SCRIPT : "" });
+}
+
+export function createMailboxHandler({ origin = MAILBOX_ORIGIN, key, now = Date.now, mailbox = createMailbox({ now }) } = {}) {
+  const browser = browserForms(origin, now);
+  return async (request, response) => {
+    let lang = "bg";
+    let api = false;
+    let csrf;
+    try {
+      const route = browser.route(request);
+      lang = route.lang;
+      api = route.path.startsWith("/api/");
+      if (api && request.method === "POST") {
+        machineAuthorized(request, key);
+        const input = await readJson(request);
+        if (route.path === "/api/notice") return sendJson(response, 202, mailbox.enqueue(input));
+        if (!exactKeys(input, BINDING_FIELDS) || !validBinding(input)) throw new HttpError(422);
+        if (route.path === "/api/receipt") return sendJson(response, 200, mailbox.receipt(input));
+        if (route.path === "/api/challenge") return sendJson(response, 201, mailbox.issue(input));
+      }
+      if (route.path === "/" && request.method === "GET") {
+        csrf = browser.csrf(browser.open(request, response));
+        return send(response, 200, render(lang, "empty", csrf), "text/html", VIEW_CSP);
+      }
+      if (route.path === "/read" && request.method === "POST") {
+        browser.checkOrigin(request);
+        const { csrf: submitted, challenge, ...binding } = await readForm(request);
+        browser.verify(request, submitted);
+        csrf = submitted;
+        if (!exactKeys(binding, BINDING_FIELDS)) throw new HttpError(422);
+        return send(response, 200, render(lang, "populated", undefined, mailbox.read(binding, challenge)));
+      }
+      throw new HttpError(404);
+    } catch (error) {
+      const { status, state } = viewError(error);
+      if (api) return sendJson(response, status, { error: state });
+      return send(response, status, render(lang, state, csrf), "text/html", VIEW_CSP);
+    }
+  };
+}

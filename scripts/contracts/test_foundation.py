@@ -4069,13 +4069,32 @@ class ExternallyOwnedPathTests(unittest.TestCase):
             "packages/testkit/control-execution/smoke_full_contracts.py",
             "packages/testkit/control-execution/test_full_control_execution.py",
         }
+        demo_apps = {
+            "packages/testkit/demo/README.md": "BGOW-001.88",
+            "packages/testkit/demo/browser.test.mjs": "BGOW-001.88",
+            "packages/testkit/demo/http.mjs": "BGOW-001.88",
+            "packages/testkit/demo/mailbox.mjs": "BGOW-001.88",
+            "packages/testkit/demo/mailbox.test.mjs": "BGOW-001.88",
+            "packages/testkit/demo/payment.mjs": "BGOW-001.140",
+            "packages/testkit/demo/payment.test.mjs": "BGOW-001.140",
+            "packages/testkit/demo/server.mjs": "BGOW-001.88",
+            "packages/testkit/demo/test-fixture.mjs": "BGOW-001.88",
+        }
+        self.assertEqual(
+            demo_apps,
+            {
+                relative: foundation.DECLARED_COMPONENT_ROOT_OWNERSHIP[relative]
+                for relative in demo_apps
+            },
+        )
         self.assertEqual(
             b10_component_manifests
             | g2_onboarding_fixtures
             | g2_semantic_lab
             | run2_conformance_suite
             | run2_workspace_registration
-            | run2_full_control_execution_kit,
+            | run2_full_control_execution_kit
+            | set(demo_apps),
             set(foundation.DECLARED_NON_GENERATED_PATHS),
         )
         # One pair for every component root this generator writes into. A

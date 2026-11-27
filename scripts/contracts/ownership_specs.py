@@ -110,6 +110,15 @@ COMPONENT_ROOT_OWNERSHIP: tuple[tuple[str, str], ...] = (
     ("packages/testkit/control-execution/full_control_execution.py", "BGOW-001.144"),
     ("packages/testkit/control-execution/smoke_full_contracts.py", "BGOW-001.144"),
     ("packages/testkit/control-execution/test_full_control_execution.py", "BGOW-001.144"),
+    ("packages/testkit/demo/README.md", "BGOW-001.88"),
+    ("packages/testkit/demo/browser.test.mjs", "BGOW-001.88"),
+    ("packages/testkit/demo/http.mjs", "BGOW-001.88"),
+    ("packages/testkit/demo/mailbox.mjs", "BGOW-001.88"),
+    ("packages/testkit/demo/mailbox.test.mjs", "BGOW-001.88"),
+    ("packages/testkit/demo/payment.mjs", "BGOW-001.140"),
+    ("packages/testkit/demo/payment.test.mjs", "BGOW-001.140"),
+    ("packages/testkit/demo/server.mjs", "BGOW-001.88"),
+    ("packages/testkit/demo/test-fixture.mjs", "BGOW-001.88"),
     # G2 onboarding lab: non-security persona and content fixtures, and the
     # declarative wallet-unit capacity model beside them. Committed bytes with
     # no generator and no seed, which is what makes them reproducible without a
