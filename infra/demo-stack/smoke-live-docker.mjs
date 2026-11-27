@@ -278,7 +278,8 @@ await check("PostgreSQL 18 and exact Wallet Provider, ABCA and PID Flyway migrat
   ].join("\n"));
   assert.equal(query("abca", history), "1:V1__abca.sql");
   assert.equal(query("pid", history), [
-    "1:V1__pid_provider.sql", "2:V2__pid_lookup_and_status_lists.sql", "3:V3__pid_status_reservation.sql",
+    "1:V1__pid_provider.sql", "2:V2__pid_lookup_and_status_lists.sql",
+    "3:V3__pid_status_reservation.sql", "4:V4__pid_status_publication_slots.sql",
   ].join("\n"));
   assert.equal(query("pid", `SELECT count(*) FROM information_schema.columns WHERE table_schema='public'
     AND table_name='pid_status_index_allocation' AND column_name IN ('list_number', 'list_id', 'credential_committed');`), "3");
