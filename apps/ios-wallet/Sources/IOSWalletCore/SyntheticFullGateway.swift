@@ -49,7 +49,8 @@ extension SyntheticDemoGateway {
         let admitted = try await admittedCatalogue()
         if let installed = installedMembership(reference: reference) { return installed }
         guard let deferred = try currentDeferredMembership(), deferred.reference == reference,
-              FullIssuer.admitted(by: admitted).contains(deferred.issuer), admitted.membershipKeyID == membershipIssuer.keyID
+              FullIssuer.admitted(by: admitted).contains(deferred.issuer), admitted.membershipKeyID == membershipIssuer.keyID,
+              admitted.membershipModes.contains(MembershipMode.deferred.rawValue)
         else { throw WalletIssue.requestExpired }
         return try installMembership(issuer: deferred.issuer, count: 1, reference: reference)
     }

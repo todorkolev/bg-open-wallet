@@ -189,6 +189,7 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
 
         let reference: String
         let issuer: FullIssuer
+        let mode: MembershipMode?
         var phase: Phase
 
         var poll: MembershipPoll? {
@@ -303,13 +304,13 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
             let poll = MembershipPoll(authorizationReference: authorization, expiresAt: proofs.accessTokenExpiresAt,
                                       interval: interval, nextPollAt: min(now.addingTimeInterval(TimeInterval(interval)),
                                                                           proofs.accessTokenExpiresAt))
-            let pending = PendingMembership(reference: reference, issuer: issuer, phase: .awaiting(poll))
+            let pending = PendingMembership(reference: reference, issuer: issuer, mode: mode, phase: .awaiting(poll))
             try setPendingMembership(pending)
             try requireMembershipSession(epoch)
             return pending.progress
         }
         let credentials = try parseCredentials(fields)
-        let pending = PendingMembership(reference: try walletReference(), issuer: issuer, phase: .received(credentials))
+        let pending = PendingMembership(reference: try walletReference(), issuer: issuer, mode: mode, phase: .received(credentials))
         try stageReceivedMembership(pending)
         return try await installMembership(pending, credentials: credentials, admission: snapshot, authorizer: membership, epoch: epoch)
     }
@@ -380,9 +381,10 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         let fields = try parseResponse(response.body)
         if response.status == 200 {
             let credentials = try parseCredentials(fields)
-            next.phase = .received(credentials)
-            try stageReceivedMembership(next)
-            return try await installMembership(next, credentials: credentials,
+            let received = PendingMembership(reference: reference, issuer: pending.issuer, mode: pending.mode ?? .deferred,
+                                             phase: .received(credentials))
+            try stageReceivedMembership(received)
+            return try await installMembership(received, credentials: credentials,
                                                admission: snapshot, authorizer: authorizer, epoch: epoch)
         }
 
@@ -420,10 +422,18 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         let fingerprint = try WalletEncoding.base64URL(WalletCrypto.sha256(key.spkiDER))
         guard current.membershipIssuer == issuer, current.membershipKeyID == keyID,
               keyID == "membership-credential-signer." + fingerprint else { throw LiveWalletError.trustRequired }
-        for credential in credentials {
-            let jwt = credential.prefix { $0 != "~" }
-            let claims = try WalletFixtureJWS.verify(Data(jwt.utf8), type: "dc+sd-jwt", key: key, kid: keyID)
-            guard claims["iss"] as? String == issuer else { throw WalletIssue.invalidSignature }
+        // Older staged records lack a mode. Require admission for every possible original mode.
+        let modes = pending.mode.map { [$0] } ?? MembershipMode.allCases
+        guard modes.allSatisfy({ current.membershipModes.contains($0.rawValue) }) else { throw WalletIssue.invalidIssuanceMode }
+        do {
+            for credential in credentials {
+                let jwt = credential.prefix { $0 != "~" }
+                let claims = try WalletFixtureJWS.verify(Data(jwt.utf8), type: "dc+sd-jwt", key: key, kid: keyID)
+                guard claims["iss"] as? String == issuer else { throw WalletIssue.invalidSignature }
+            }
+        } catch {
+            try setPendingMembership(nil)
+            throw error
         }
         try await authorizer.install(transactionID: pending.reference, credentials: credentials, catalogue: current)
         return try completeMembership(pending, count: credentials.count)

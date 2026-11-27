@@ -225,7 +225,8 @@ struct DemoMembershipIssuer: MigrationTrustView {
 enum DemoCatalogue {
     static func input(releaseKey: WalletECDSAKey, membershipKeyID: String, version: Int = 1,
                       previous: String = "NONE_INITIAL", expiresAt: String = "2100-01-01T00:00:00Z",
-                      state: String = "APPROVED", runID: String = "ios-wallet-demo") throws -> CatalogueSnapshotInput {
+                      state: String = "APPROVED", runID: String = "ios-wallet-demo",
+                      membershipModes: [MembershipMode] = MembershipMode.allCases) throws -> CatalogueSnapshotInput {
         let from = "2020-01-01T00:00:00Z"
         let overlay = ["profile_id": "synthetic-full-v1", "execution_overlay": syntheticFullProfile]
         let definition = try CanonicalJSON.encode([
@@ -233,7 +234,7 @@ enum DemoCatalogue {
                            "profile_id": "synthetic-generic-attestation-v1", "vct": DemoMembershipIssuer.credentialType,
                            "rulebook": "synthetic-membership-v1", "schema": DemoMembershipIssuer.credentialType,
                            "standard_pin": WalletEncoding.sha256Hex(Data("synthetic-membership-v1".utf8)),
-                           "disclosure_claims": ["member"], "modes": MembershipMode.allCases.map(\.rawValue)],
+                           "disclosure_claims": ["member"], "modes": membershipModes.map(\.rawValue)],
             "provider_roles": ["DEMO_MEMBERSHIP"], "source_profiles": ["DEMO_MEMBERSHIP", "MATCHING_SOURCE"],
         ])
         let binding = try WalletEncoding.sha256Hex(definition)

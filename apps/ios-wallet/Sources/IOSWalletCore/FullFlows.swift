@@ -64,7 +64,7 @@ public enum FullIssuer: String, CaseIterable, Codable, Sendable {
     }
 }
 
-public enum MembershipMode: String, CaseIterable, Sendable {
+public enum MembershipMode: String, CaseIterable, Codable, Sendable {
     case immediate = "IMMEDIATE"
     case deferred = "DEFERRED"
     case batch = "BATCH"

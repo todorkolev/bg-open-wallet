@@ -130,6 +130,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     }
 
     init(storage: any DemoWalletStorage, enrollmentKeys: EnrollmentKeyStaging? = nil, clock: @escaping @Sendable () -> Date,
+         membershipModes: [MembershipMode] = MembershipMode.allCases,
          consumePresentation: @escaping @Sendable (WalletConsent, Set<String>) throws -> Void) throws {
         self.storage = storage
         self.enrollmentKeys = enrollmentKeys
@@ -139,7 +140,8 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         let issuer = try DemoMembershipIssuer()
         catalogue = CatalogueAdmission(runID: "ios-wallet-demo", releaseKey: releaseKey.publicKey,
                                        checkpoints: LocalCatalogueCheckpoints(), clock: clock)
-        catalogueInput = try DemoCatalogue.input(releaseKey: releaseKey, membershipKeyID: issuer.keyID)
+        catalogueInput = try DemoCatalogue.input(releaseKey: releaseKey, membershipKeyID: issuer.keyID,
+                                                  membershipModes: membershipModes)
         membershipIssuer = issuer
         peer = try PeerFlow()
         payment = try PaymentFlow()
