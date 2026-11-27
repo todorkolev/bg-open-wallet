@@ -387,7 +387,7 @@ internal fun WalletApp(
                                     }
                                 }
                                 WalletScreen.EXPORT -> HistoryExportScreen(modifier, wallet.history, session)
-                                WalletScreen.QUARANTINE -> HistoryQuarantineScreen(modifier, wallet, session)
+                                WalletScreen.QUARANTINE -> HistoryQuarantineScreen(modifier, wallet)
                                 WalletScreen.RIGHTS -> RightsScreen(modifier, session, handoffKind) {
                                     val refusal = session.journey as? WalletJourney.Refused
                                     if (handoffKind == HandoffKind.BLOCKED_REQUEST && refusal != null) {

@@ -73,4 +73,10 @@ internal fun disclosureRequesterLabel(value: String): Int? = null
 internal fun disclosureLawfulBasisLabel(value: String): Int? = null
 
 @Suppress("UNUSED_PARAMETER")
+internal fun signingFileNameLabel(value: String): Int? = null
+
+@Suppress("UNUSED_PARAMETER")
+internal fun paymentFixtureLabel(key: String, value: String): Int? = null
+
+@Suppress("UNUSED_PARAMETER")
 internal fun fixtureCredentialTypeLabel(type: String?): Int? = null

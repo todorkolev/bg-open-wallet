@@ -78,7 +78,7 @@ internal fun HomeScreen(
             }
         } else WalletSetupCard(state, onActivation)
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            SectionHeading(R.string.quick_actions)
+            SectionHeading(if (active) R.string.quick_actions else R.string.coming_later)
             BoxWithConstraints {
                 if (maxWidth < 345.dp || LocalDensity.current.fontScale > 1.25f) {
                     GroupSurface {
@@ -207,19 +207,14 @@ private enum class PreviewService(@StringRes val label: Int, @DrawableRes val ic
 private fun ServicePreview(service: PreviewService, onClick: (() -> Unit)?, horizontal: Boolean = false) {
     val content: @Composable () -> Unit = {
         IconTile(service.icon)
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(stringResource(service.label), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-            if (onClick == null) Text(
-                stringResource(R.string.coming_later),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(stringResource(service.label), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
     }
     val tagged = Modifier.fillMaxWidth().testTag(service.tag)
     val action = if (onClick != null) tagged.clickable(role = Role.Button, onClick = onClick)
-        else tagged.semantics(mergeDescendants = true) { disabled()
-        role = Role.Button }
+        else tagged.semantics(mergeDescendants = true) {
+            disabled()
+            role = Role.Button
+        }
     val modifier = action.heightIn(min = 48.dp).padding(11.dp)
     if (horizontal) {
         Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

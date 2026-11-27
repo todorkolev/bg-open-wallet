@@ -221,7 +221,7 @@ class SyntheticFullGatewayTest {
         assertEquals(4, history.size)
         history.forEach {
             val raw = String(SyntheticCorePrimitives.history(it))
-            assertFalse(raw.contains(DEMO_PIN) || raw.contains("BG00TEST") || raw.contains("Synthetic Civic Services"))
+            assertFalse(raw.contains(DEMO_PIN) || raw.contains("BG00TEST") || raw.contains(DEMO_PAYEE_NAME))
         }
     }
 

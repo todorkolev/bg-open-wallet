@@ -3,10 +3,12 @@ package bg.openwallet.synthetic.wallet
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.aspectRatio
@@ -14,7 +16,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,7 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -37,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import bg.openwallet.synthetic.wallet.gateway.*
 import bg.openwallet.synthetic.wallet.net.ConnectionMode
 import bg.openwallet.synthetic.wallet.zkp.PredicateProofDetails
+import java.text.NumberFormat
+import java.util.Currency
 import java.util.Locale
 
 @Composable
@@ -145,10 +149,8 @@ internal fun PredicateScreen(modifier: Modifier, actions: FullActions, mode: Con
         ScreenContent(Modifier.weight(1f)) {
             ScreenHeading(R.string.full_predicate, R.string.full_predicate_intro)
             InfoGroup {
-                InfoField(R.string.full_predicate_circuit, stringResource(R.string.claim_age), "predicate_circuit")
-                HorizontalDivider()
                 BodyText(R.string.full_predicate_private)
-                if (SYNTHETIC_UI && mode == ConnectionMode.DEMO) BodyText(R.string.full_predicate_fixture)
+                if (SYNTHETIC_UI && mode == ConnectionMode.DEMO) BodyText(R.string.full_predicate_demo)
             }
             FullProblem(actions)
             if (finished) SectionHeading(
@@ -156,7 +158,7 @@ internal fun PredicateScreen(modifier: Modifier, actions: FullActions, mode: Con
                 Modifier.testTag("predicate_result"),
             )
             result?.let { proof ->
-                InfoGroup {
+                TechnicalDetails("predicate_technical_details") {
                     InfoField(R.string.full_predicate_engine, proof.engine)
                     InfoField(R.string.full_predicate_circuit_sha, proof.circuitSha256, "predicate_circuit_sha")
                     Text(stringResource(R.string.full_predicate_timing, proof.proveMillis, proof.verifyMillis))
@@ -169,7 +171,7 @@ internal fun PredicateScreen(modifier: Modifier, actions: FullActions, mode: Con
                     actions.run({ request = it }) { startAgePredicate() }
                 }
             } else GroupSurface {
-                CheckRow(stringResource(R.string.claim_age), "", checked, "predicate_checked", !actions.busy) { checked = it }
+                CheckRow(stringResource(R.string.full_predicate_consent), "", checked, "predicate_checked", !actions.busy) { checked = it }
             }
         }
         if (active != null) EqualDecision("predicate", !actions.busy, checked, { finish(false) }, { finish(true) })
@@ -191,74 +193,86 @@ internal fun PaymentScreen(modifier: Modifier, actions: FullActions) {
         accepted = false
         actions.run({ review = it }) { startPayment(type, scenario) }
     }
-    ScreenContent(modifier, verticalSpacing = 14.dp) {
-        ScreenHeading(R.string.full_payment, R.string.full_payment_intro)
-        FullProblem(actions)
-        val response = authorization
-        if (response != null || accepted) {
-            SectionHeading(R.string.full_payment_authenticated, Modifier.testTag("payment_auth_result"))
-            BodyText(R.string.full_payment_boundary)
-            if (SYNTHETIC_UI && accepted) BodyText(R.string.full_payment_simulated)
-            else if (SYNTHETIC_UI && response != null) {
-                ActionButton(R.string.full_payment_simulate, "payment_simulate", !actions.busy) {
-                    actions.run({
-                        accepted = true
-                        authorization = null
-                    }) { acceptPayment(response, PaymentStatus.CURRENT) }
+    Column(modifier.fillMaxSize()) {
+        ScreenContent(Modifier.weight(1f), verticalSpacing = 14.dp) {
+            ScreenHeading(R.string.full_payment, R.string.full_payment_intro)
+            FullProblem(actions)
+            val response = authorization
+            if (response != null || accepted) {
+                SectionHeading(R.string.full_payment_authenticated, Modifier.testTag("payment_auth_result"))
+                BodyText(R.string.full_payment_boundary)
+                if (SYNTHETIC_UI && accepted) BodyText(R.string.full_payment_simulated)
+                else if (SYNTHETIC_UI && response != null) {
+                    ActionButton(R.string.full_payment_simulate, "payment_simulate", !actions.busy) {
+                        actions.run({
+                            accepted = true
+                            authorization = null
+                        }) { acceptPayment(response, PaymentStatus.CURRENT) }
+                    }
                 }
             }
-        }
-        if (pending == null && response == null) {
-            GroupSurface {
-                Column {
-                    PaymentType.entries.forEachIndexed { index, candidate ->
-                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
-                        CheckRow(stringResource(candidate.label()), "", type == candidate,
-                            "payment_type_${candidate.name.lowercase(Locale.ROOT)}", !actions.busy) {
-                            if (it) type = candidate
+            if (pending == null && response == null) {
+                GroupSurface {
+                    Column {
+                        PaymentType.entries.forEachIndexed { index, candidate ->
+                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
+                            CheckRow(stringResource(candidate.label()), "", type == candidate,
+                                "payment_type_${candidate.name.lowercase(Locale.ROOT)}", !actions.busy) {
+                                if (it) type = candidate
+                            }
                         }
                     }
                 }
-            }
-            ActionButton(R.string.full_payment_review, "payment_review", !actions.busy) { start(PaymentScenario.SIGNED) }
-            if (SYNTHETIC_UI) ActionButton(R.string.full_payment_unsigned, "payment_unsigned", !actions.busy, secondary = true) { start(PaymentScenario.UNSIGNED) }
-            if (SYNTHETIC_UI) ActionButton(R.string.full_payment_invalid, "payment_bad_signature", !actions.busy, secondary = true) { start(PaymentScenario.INVALID_SIGNATURE) }
-        } else if (pending != null) {
-            InfoGroup {
-                SectionHeading(pending.type.label())
-                TransactionFields(pending.payload)
-            }
-            BodyText(R.string.full_payment_boundary)
-            if (pending.unsigned) {
-                Notice(R.string.full_payment_unsigned, R.string.full_payment_warning, "payment_unsigned_warning")
-                GroupSurface {
-                    CheckRow(stringResource(R.string.full_payment_ack), "", unsignedConfirmed, "payment_unsigned_confirm", !actions.busy) {
-                        unsignedConfirmed = it
+                ActionButton(R.string.full_payment_review, "payment_review", !actions.busy) { start(PaymentScenario.SIGNED) }
+                if (SYNTHETIC_UI) ActionButton(R.string.full_payment_unsigned, "payment_unsigned", !actions.busy, secondary = true) { start(PaymentScenario.UNSIGNED) }
+                if (SYNTHETIC_UI) ActionButton(R.string.full_payment_invalid, "payment_bad_signature", !actions.busy, secondary = true) { start(PaymentScenario.INVALID_SIGNATURE) }
+            } else if (pending != null) {
+                InfoGroup {
+                    SectionHeading(pending.type.label())
+                    TransactionFields(pending.payload)
+                }
+                BodyText(R.string.full_payment_boundary)
+                if (pending.unsigned) {
+                    Notice(R.string.full_payment_unsigned, R.string.full_payment_warning, "payment_unsigned_warning")
+                    GroupSurface {
+                        CheckRow(stringResource(R.string.full_payment_ack), "", unsignedConfirmed, "payment_unsigned_confirm", !actions.busy) {
+                            unsignedConfirmed = it
+                        }
                     }
                 }
+                GroupSurface {
+                    CheckRow(stringResource(R.string.full_payment_possession), "", possession, "payment_possession", !actions.busy) { possession = it }
+                }
+                PaymentPinField(pin, { pin = it }, "payment_pin")
             }
-            GroupSurface {
-                CheckRow(stringResource(R.string.full_payment_possession), "", possession, "payment_possession", !actions.busy) { possession = it }
-            }
-            PaymentPinField(pin, { pin = it }, "payment_pin")
-            ActionButton(R.string.full_payment_authorize, "payment_authorize",
-                !actions.busy && possession && pin.length == 6 && (!pending.unsigned || unsignedConfirmed)) {
-                val supplied = pin.toCharArray()
-                pin = ""
-                val confirmedPossession = possession
-                val confirmedUnsigned = unsignedConfirmed
-                actions.run({
-                    authorization = it
-                    review = null
+        }
+        if (pending != null) Surface(tonalElevation = 2.dp) {
+            Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 20.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ActionButton(
+                    R.string.full_payment_authorize, "payment_authorize",
+                    enabled = !actions.busy && possession && pin.length == 6 && (!pending.unsigned || unsignedConfirmed),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    val supplied = pin.toCharArray()
+                    pin = ""
+                    val confirmedPossession = possession
+                    val confirmedUnsigned = unsignedConfirmed
+                    actions.run({
+                        authorization = it
+                        review = null
+                        possession = false
+                        unsignedConfirmed = false
+                    }) { authorizePayment(pending, confirmedPossession, supplied, confirmedUnsigned) }
+                }
+                ActionButton(R.string.cancel, "payment_cancel", !actions.busy, secondary = true, modifier = Modifier.weight(1f)) {
+                    pin = ""
                     possession = false
                     unsignedConfirmed = false
-                }) { authorizePayment(pending, confirmedPossession, supplied, confirmedUnsigned) }
-            }
-            ActionButton(R.string.cancel, "payment_cancel", !actions.busy, secondary = true) {
-                pin = ""
-                possession = false
-                unsignedConfirmed = false
-                actions.run({ review = null }) { cancelPayment(pending.id) }
+                    actions.run({ review = null }) { cancelPayment(pending.id) }
+                }
             }
         }
     }
@@ -266,23 +280,21 @@ internal fun PaymentScreen(modifier: Modifier, actions: FullActions) {
 
 @Composable
 private fun TransactionFields(fields: Map<*, *>) {
-    val amount = fields["amount"]
-    val currency = fields["currency"]
-    if (amount != null && currency != null) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth >= 250.dp && LocalDensity.current.fontScale <= 1.3f) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f)) { TransactionField("amount", amount) }
-                    Column(Modifier.weight(1f)) { TransactionField("currency", currency) }
-                }
-            } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TransactionField("amount", amount)
-                TransactionField("currency", currency)
-            }
-        }
+    val amount = fields["amount"]?.toString()?.toBigDecimalOrNull()
+    val currency = (fields["currency"] as? String)?.let { runCatching { Currency.getInstance(it) }.getOrNull() }
+    val formatted = if (amount != null && currency != null) {
+        NumberFormat.getCurrencyInstance(LocalConfiguration.current.locales[0]).apply {
+            this.currency = currency
+            minimumFractionDigits = currency.defaultFractionDigits.coerceAtLeast(0)
+            maximumFractionDigits = maxOf(minimumFractionDigits, amount.stripTrailingZeros().scale())
+        }.format(amount)
+    } else null
+    if (formatted != null) {
+        Text(formatted, Modifier.testTag("payment_amount"), style = MaterialTheme.typography.headlineMedium)
     }
+    fields["payee"]?.let { TransactionField("payee", it) }
     fields.forEach { (key, value) ->
-        if (amount == null || currency == null || key !in setOf("amount", "currency")) {
+        if (key != "payee" && (formatted == null || key !in setOf("amount", "currency"))) {
             TransactionField(key as String, requireNotNull(value))
         }
     }
@@ -310,9 +322,25 @@ private fun TransactionField(key: String, value: Any) {
         else -> R.string.full_payload_payment
     }
     if (value is Map<*, *>) {
+        val payeeName = if (key == "payee") value["name"] as? String else null
+        if (payeeName != null) {
+            InfoField(label, transactionValue("name", payeeName), "payment_payee")
+            TransactionFields(value.filterKeys { it != "name" })
+            return
+        }
         SectionHeading(label)
         TransactionFields(value)
-    } else InfoField(label, value.toString(), "payment_${key}")
+    } else InfoField(label, transactionValue(key, value.toString()), "payment_$key")
+}
+
+@Composable
+private fun transactionValue(key: String, value: String): String {
+    val label = when {
+        key == "action" && value == "new_device_login" -> R.string.payment_new_device_login
+        key == "frequency" && value == "MNTH" -> R.string.payment_monthly
+        else -> paymentFixtureLabel(key, value)
+    }
+    return label?.let { stringResource(it) } ?: value
 }
 
 @StringRes

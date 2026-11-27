@@ -69,9 +69,12 @@ internal fun SettingsScreen(
                     DetailRow(
                         R.drawable.ic_key,
                         R.string.signing_key_boundary,
-                        if (session.physicalKeyLane) R.string.signing_key_physical else R.string.signing_key_synthetic,
+                        if (session.physicalKeyLane) R.string.signing_key_confirmation else R.string.signing_key_synthetic,
                     )
                 }
+            }
+            if (session.physicalKeyLane) TechnicalDetails("privacy_technical_details") {
+                InfoField(R.string.signing_key_boundary, stringResource(R.string.signing_key_physical))
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -110,7 +113,7 @@ private fun LanguageOption(option: WalletLocale, selectedLocale: WalletLocale, o
 private fun ConnectionSettings(session: WalletSession) {
     val mode = session.connectionMode
     val settings = session.liveSettings
-    var editing by remember(mode) { mutableStateOf(false) }
+    var draft by remember(mode, settings) { mutableStateOf<LiveSettings?>(null) }
     var verified by remember(mode, settings) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         SectionHeading(R.string.connection_mode)
@@ -124,12 +127,17 @@ private fun ConnectionSettings(session: WalletSession) {
             }
         }
         if (mode == ConnectionMode.LIVE) {
-            if (editing) {
-                LiveEndpointEditor(settings, session.busy, { editing = false }) { updated ->
-                    session.saveConnection(updated) { editing = false }
+            val currentDraft = draft
+            TechnicalDetails("connection_technical_details") {
+                if (currentDraft != null) {
+                    LiveEndpointEditor(currentDraft, session.busy, { draft = it }, { draft = null }) {
+                        session.saveConnection(currentDraft) { draft = null }
+                    }
+                } else {
+                    ActionButton(R.string.connection_edit, "connection_edit", !session.busy, secondary = true) { draft = settings }
                 }
-            } else {
-                ActionButton(R.string.connection_edit, "connection_edit", !session.busy, secondary = true) { editing = true }
+            }
+            if (currentDraft == null) {
                 ActionButton(R.string.connection_verify, "connection_verify", !session.busy, secondary = true) {
                     verified = false
                     session.run(onDone = { verified = true }) { full.issuerCatalogue() }
@@ -158,36 +166,37 @@ private fun ConnectionOption(title: Int, detail: Int, tag: String, selected: Boo
 }
 
 @Composable
-private fun LiveEndpointEditor(settings: LiveSettings, busy: Boolean, onCancel: () -> Unit, onSave: (LiveSettings) -> Unit) {
-    var draft by remember(settings) { mutableStateOf(settings) }
+private fun LiveEndpointEditor(
+    draft: LiveSettings, busy: Boolean, onChange: (LiveSettings) -> Unit, onCancel: () -> Unit, onSave: () -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         BodyText(connectionHostInstructions)
         if (!SYNTHETIC_UI || BuildConfig.DEBUG) {
             for (service in LiveService.entries) {
                 OutlinedTextField(
                     draft.bases.getValue(service), { address ->
-                        if (address.length <= 256) draft = draft.copy(bases = draft.bases + (service to address))
+                        if (address.length <= 256) onChange(draft.copy(bases = draft.bases + (service to address)))
                     },
                     Modifier.fillMaxWidth().testTag("connection_url_${service.name.lowercase(Locale.ROOT)}"),
                     label = { Text(stringResource(service.label())) }, singleLine = true, enabled = !busy,
                 )
             }
         }
-        OutlinedTextField(draft.runId, { if (it.length <= 96) draft = draft.copy(runId = it) },
+        OutlinedTextField(draft.runId, { if (it.length <= 96) onChange(draft.copy(runId = it)) },
             Modifier.fillMaxWidth().testTag("connection_run"), label = { Text(stringResource(R.string.connection_run)) },
             singleLine = true, enabled = !busy,
         )
-        OutlinedTextField(draft.releaseSpki, { if (it.length <= 512) draft = draft.copy(releaseSpki = it) },
+        OutlinedTextField(draft.releaseSpki, { if (it.length <= 512) onChange(draft.copy(releaseSpki = it)) },
             Modifier.fillMaxWidth().testTag("connection_release_key"),
             label = { Text(stringResource(R.string.connection_release_key)) }, singleLine = true, enabled = !busy,
         )
         if (SYNTHETIC_UI) {
-            OutlinedTextField(draft.tlsRoot, { if (it.length <= 8192) draft = draft.copy(tlsRoot = it) },
+            OutlinedTextField(draft.tlsRoot, { if (it.length <= 8192) onChange(draft.copy(tlsRoot = it)) },
                 Modifier.fillMaxWidth().testTag("connection_tls_root"),
                 label = { Text(stringResource(R.string.connection_tls_root)) }, minLines = 2, maxLines = 3, enabled = !busy,
             )
         }
-        ActionButton(R.string.connection_save, "connection_save", !busy) { onSave(draft) }
+        ActionButton(R.string.connection_save, "connection_save", !busy, onClick = onSave)
         ActionButton(R.string.cancel, "connection_cancel", !busy, secondary = true, onClick = onCancel)
     }
 }

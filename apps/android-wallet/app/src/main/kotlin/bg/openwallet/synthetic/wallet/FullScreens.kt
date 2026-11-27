@@ -93,7 +93,11 @@ internal class FullActions(private val session: WalletSession) {
 
     fun clearIssue() { problem = null }
 
-    fun <T> run(onDone: (T) -> Unit = {}, operation: suspend FullFlowGateway.() -> T) {
+    fun <T> run(
+        onDone: (T) -> Unit = {},
+        onProblem: (FullFlowProblem) -> Unit = {},
+        operation: suspend FullFlowGateway.() -> T,
+    ) {
         if (busy) return
         clearIssue()
         session.run(onFailure = { failure ->
@@ -104,6 +108,7 @@ internal class FullActions(private val session: WalletSession) {
                 is LiveRefusal -> FullFlowProblem.Connection(failure.issue)
                 else -> null
             }
+            problem?.let(onProblem)
             problem != null
         }, onDone = onDone) { full.operation() }
     }
@@ -172,13 +177,14 @@ internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: F
         } else {
             InfoGroup {
                 SectionHeading(issuer.localizedLabel())
-                InfoField(R.string.full_issuer_provenance, issuer.authority)
                 InfoField(R.string.full_issuer_status, stringResource(R.string.full_domestic_entry))
                 val result = progress
                 if (result?.pending == true) {
                     BodyText(R.string.full_membership_pending)
                     ActionButton(R.string.full_issuer_finish, "membership_finish", !actions.busy) {
-                        actions.run({ progress = it }) { finishMembership(result.reference) }
+                        actions.run(onDone = { progress = it }, onProblem = {
+                            if (it == FullFlowProblem.Operation(FullIssue.REQUEST_EXPIRED)) progress = null
+                        }) { finishMembership(result.reference) }
                     }
                 } else if (result != null) {
                     Text(stringResource(R.string.full_membership_issued, result.count), Modifier.testTag("membership_issued"))
@@ -197,6 +203,9 @@ internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: F
                 actions.clearIssue()
                 picked = null
                 progress = null
+            }
+            TechnicalDetails("issuer_technical_details") {
+                InfoField(R.string.full_issuer_provenance, issuer.authority)
             }
         }
     }

@@ -153,11 +153,8 @@ private fun Home(fixture: ProximityFixture, onSelect: (ProximityFixture) -> Unit
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Glyph(Symbol.SCAN, Modifier.size(36.dp), MaterialTheme.colorScheme.onPrimaryContainer)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(R.string.age_check), style = MaterialTheme.typography.titleLarge)
-
-                    }
+                    Glyph(Symbol.CHECK, Modifier.size(36.dp), MaterialTheme.colorScheme.onPrimaryContainer)
+                    Text(stringResource(R.string.age_check), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 }
             }
         }
@@ -214,12 +211,6 @@ private fun FixturePicker(fixture: ProximityFixture, onSelect: (ProximityFixture
 private fun Exchange(screen: VerifierScreen.Exchange, onExchange: () -> Unit, onBack: () -> Unit) {
     Column(Modifier.fillMaxWidth().testTag("verifier_exchange"), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         ScreenHeading(R.string.exchange_title, R.string.exchange_intro)
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                SectionHeading(R.string.session_details)
-                ExchangeFacts(screen.stage)
-            }
-        }
         if (screen.working) {
             Column(
                 Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
@@ -234,6 +225,7 @@ private fun Exchange(screen: VerifierScreen.Exchange, onExchange: () -> Unit, on
             }
             TextButton(onBack, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.back)) }
         }
+        ProtocolDetails(screen.stage)
     }
 }
 
@@ -298,17 +290,25 @@ private fun Result(check: CompletedCheck, onReset: () -> Unit) {
     Button(onReset, Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("verifier_new_check")) {
         Text(stringResource(R.string.new_check))
     }
+    ProtocolDetails(check.stage, outcome as? CheckOutcome.Refused)
+}
+
+@Composable
+private fun ProtocolDetails(stage: ExchangeStage, refusal: CheckOutcome.Refused? = null) {
     var showDetails by remember { mutableStateOf(false) }
-    TextButton(
-        onClick = { showDetails = !showDetails },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verifier_protocol_details"),
-    ) {
-        Text(stringResource(if (showDetails) R.string.hide_protocol_details else R.string.show_protocol_details))
-    }
-    if (showDetails) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionHeading(R.string.session_details)
-            ExchangeFacts(check.stage, outcome as? CheckOutcome.Refused)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(
+            onClick = { showDetails = !showDetails },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verifier_protocol_details"),
+        ) {
+            Text(stringResource(if (showDetails) R.string.hide_protocol_details else R.string.show_protocol_details))
+        }
+        if (showDetails) {
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ExchangeFacts(stage, refusal)
+                }
+            }
         }
     }
 }
@@ -369,7 +369,7 @@ private fun SectionHeading(@StringRes text: Int) {
     Text(stringResource(text), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
 }
 
-private enum class Symbol { SCAN, DOWN, CHECK, REFUSE, MINUS }
+private enum class Symbol { DOWN, CHECK, REFUSE, MINUS }
 
 @Composable
 private fun Glyph(symbol: Symbol, modifier: Modifier, color: Color) {
@@ -379,13 +379,6 @@ private fun Glyph(symbol: Symbol, modifier: Modifier, color: Color) {
             drawLine(color, Offset(x1 * unit, y1 * unit), Offset(x2 * unit, y2 * unit), 1.8f * unit, StrokeCap.Round)
         }
         when (symbol) {
-            Symbol.SCAN -> {
-                line(3, 8, 3, 3); line(3, 3, 8, 3)
-                line(16, 3, 21, 3); line(21, 3, 21, 8)
-                line(21, 16, 21, 21); line(21, 21, 16, 21)
-                line(8, 21, 3, 21); line(3, 21, 3, 16)
-                line(5, 12, 19, 12)
-            }
             Symbol.DOWN -> { line(6, 9, 12, 15); line(12, 15, 18, 9) }
             Symbol.CHECK -> { line(4, 12, 9, 17); line(9, 17, 20, 6) }
             Symbol.REFUSE -> { line(6, 6, 18, 18); line(18, 6, 6, 18) }

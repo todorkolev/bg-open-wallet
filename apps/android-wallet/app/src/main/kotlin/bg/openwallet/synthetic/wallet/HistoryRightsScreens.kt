@@ -90,9 +90,6 @@ internal fun HistoryScreen(
                 }
             }
         }
-        if (wallet.history.isNotEmpty() && wallet.quarantine == null) {
-            ActionButton(R.string.history_quarantine_test, "history_quarantine_test", secondary = true, onClick = onQuarantine)
-        }
     }
 }
 
@@ -113,7 +110,6 @@ internal fun HistoryDetailScreen(modifier: Modifier, record: LocalHistoryRecord,
         InfoGroup {
             InfoField(R.string.history_date, historyDate(entry))
             InfoField(R.string.history_result, stringResource(entry.transactionResult.label()))
-            InfoField(R.string.history_identifier, entry.transactionIdentifier)
             when (val payload = record.payload) {
                 is PresentationPayload -> {
                     InfoField(R.string.consent_rp, disclosureRequesterLabel(payload.relyingParty.name)?.let { stringResource(it) } ?: payload.relyingParty.name)
@@ -122,8 +118,9 @@ internal fun HistoryDetailScreen(modifier: Modifier, record: LocalHistoryRecord,
                     }
                 }
                 is SigningSealingPayload -> {
-                    payload.fileName?.let { InfoField(R.string.signing_title, it) }
-                    InfoField(R.string.signing_digest, payload.dtbsrDigest)
+                    payload.fileName?.let { name ->
+                        InfoField(R.string.signing_title, signingFileNameLabel(name)?.let { stringResource(it) } ?: name)
+                    }
                     InfoField(R.string.history_result, stringResource(payload.finalValidationOutcome.label()))
                 }
                 is CredentialIssuancePayload -> InfoField(R.string.credential_type, payload.issuedCredentialTypes.map { credentialTypeName(it) }.distinct().joinToString())
@@ -141,6 +138,10 @@ internal fun HistoryDetailScreen(modifier: Modifier, record: LocalHistoryRecord,
                 else -> Unit
             }
             if (record.payload.nonCompletionReason == "user_denied") BodyText(R.string.refusal_denied)
+        }
+        TechnicalDetails("history_technical_details") {
+            InfoField(R.string.history_identifier, entry.transactionIdentifier)
+            (record.payload as? SigningSealingPayload)?.let { InfoField(R.string.signing_digest, it.dtbsrDigest) }
         }
         Retention()
         ActionButton(R.string.history_delete, "history_delete", secondary = true) { confirm = true }
@@ -208,42 +209,32 @@ internal fun HistoryExportScreen(modifier: Modifier, history: List<LocalHistoryR
                 InfoGroup(Modifier.testTag("history_export_result").semantics { liveRegion = LiveRegionMode.Polite }) {
                     SectionHeading(R.string.history_export_verified)
                     Text(stringResource(R.string.history_export_verified_body, export.metadata.selectedRecordIds.size))
-                    Text("${SyntheticHistoryExport.ALG} / ${SyntheticHistoryExport.ENC}", style = MaterialTheme.typography.labelMedium)
                 }
                 ActionButton(R.string.history_export_save, "history_export_save") { save("wallet-history.jwe") }
                 SaveStatus(saveStatus)
+                TechnicalDetails("history_export_technical_details") {
+                    InfoField(R.string.history_export_encryption, "${SyntheticHistoryExport.ALG} / ${SyntheticHistoryExport.ENC}")
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun HistoryQuarantineScreen(modifier: Modifier, wallet: WalletSnapshot, session: WalletSession) {
-    var confirm by remember { mutableStateOf(false) }
+internal fun HistoryQuarantineScreen(modifier: Modifier, wallet: WalletSnapshot) {
+    val evidence = wallet.quarantine ?: return
     var saved by remember { mutableStateOf<Boolean?>(null) }
-    val evidence = wallet.quarantine
-    val bytes = evidence?.let {
-        json(mapOf("ciphertext_sha256" to it.ciphertextDigest, "encrypted_bytes" to it.byteCount, "profile" to if (SYNTHETIC_UI) "synthetic-history-quarantine-v1" else "wallet-history-quarantine-v1"))
-    }
+    val bytes = json(mapOf("ciphertext_sha256" to evidence.ciphertextDigest, "encrypted_bytes" to evidence.byteCount,
+        "profile" to if (SYNTHETIC_UI) "synthetic-history-quarantine-v1" else "wallet-history-quarantine-v1"))
     val save = fileSaver(bytes) { saved = it }
     ScreenContent(modifier) {
-        if (evidence == null && SYNTHETIC_UI) {
-            ScreenHeading(R.string.history_quarantine_test, R.string.history_quarantine_warning)
-            ActionButton(R.string.history_quarantine_test, "history_quarantine_trigger", !session.busy) { confirm = true }
-        } else if (evidence != null) {
-            ScreenHeading(R.string.history_quarantine, R.string.history_quarantine_body)
-            InfoGroup(Modifier.testTag("history_recovery_evidence")) {
-                SectionHeading(R.string.history_quarantine_evidence)
-                Text(stringResource(R.string.history_quarantine_bytes, evidence.byteCount))
-                InfoField(R.string.history_quarantine_hash, evidence.ciphertextDigest)
-            }
-            ActionButton(R.string.history_quarantine_export, "history_quarantine_export") { save("wallet-quarantine.json") }
-            SaveStatus(saved)
+        ScreenHeading(R.string.history_quarantine, R.string.history_quarantine_body)
+        ActionButton(R.string.history_quarantine_export, "history_quarantine_export") { save("wallet-quarantine.json") }
+        SaveStatus(saved)
+        TechnicalDetails("history_recovery_evidence") {
+            Text(stringResource(R.string.history_quarantine_bytes, evidence.byteCount))
+            InfoField(R.string.history_quarantine_hash, evidence.ciphertextDigest)
         }
-    }
-    if (SYNTHETIC_UI && confirm) Confirmation(R.string.history_quarantine_test, R.string.history_quarantine_warning,
-        R.string.history_quarantine_test, "history_quarantine_confirm", { confirm = false }) {
-        session.run { quarantineHistory() }
     }
 }
 

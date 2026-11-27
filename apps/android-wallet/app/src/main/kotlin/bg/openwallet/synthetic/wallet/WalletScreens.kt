@@ -113,10 +113,6 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
                 }
                 if (!compact) {
                     Text(issuerDisplay(item), color = WalletMint, style = MaterialTheme.typography.bodySmall)
-                    if (pid) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CardPill(stringResource(R.string.format_mdoc))
-                        CardPill(stringResource(R.string.format_sd_jwt))
-                    } else Generation(item, Color.White, "poa_generation")
                 }
                 Text(
                     if (expired) stringResource(R.string.credential_expired)
@@ -126,14 +122,6 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun CardPill(label: String) {
-    Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFF1B514A), contentColor = WalletMint) {
-        Text(label, Modifier.padding(horizontal = 9.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -164,16 +152,24 @@ internal fun CredentialDetailScreen(modifier: Modifier, item: WalletCredential, 
         ScreenHeading(R.string.document_detail, R.string.document_detail_intro)
         InfoGroup {
             InfoField(R.string.credential_issuer, issuerDisplay(item), "credential_issuer")
-            InfoField(R.string.credential_type,
-                stringResource(if (item.kind == CredentialKind.PID) R.string.pid_pair_type else item.kind.title()),
-                "credential_type")
+            InfoField(R.string.credential_type, stringResource(item.kind.title()), "credential_type")
             InfoField(R.string.credential_validity, stringResource(R.string.validity_dates,
                 instantLabel(item.validFrom), instantLabel(item.validUntil)), "credential_validity")
-            item.receiptDigest?.let { InfoField(R.string.receipt_digest, it, "pid_receipt_digest") }
-            Generation(item, MaterialTheme.colorScheme.onSurface, "poa_generation")
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionHeading(R.string.claims_heading)
+            InfoGroup {
+                item.claims.forEach { (id, value) ->
+                    Column(Modifier.testTag("credential_claim_$id").semantics(mergeDescendants = true) {}) {
+                        Text(claimName(id), style = MaterialTheme.typography.labelMedium)
+                        Text(claimValue(value), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        }
+        TechnicalDetails("credential_technical_details") {
+            item.receiptDigest?.let { InfoField(R.string.receipt_digest, it, "pid_receipt_digest") }
+            Generation(item, MaterialTheme.colorScheme.onSurface, "poa_generation")
             if (item.kind == CredentialKind.PID) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PidFormat.entries.forEach { choice ->
@@ -185,15 +181,7 @@ internal fun CredentialDetailScreen(modifier: Modifier, item: WalletCredential, 
                 }
             }
             val claims = if (item.kind == CredentialKind.PID) item.pidFormatClaims.getValue(format) else item.claims
-            InfoGroup {
-                claims.forEach { (id, value) ->
-                    Column(Modifier.testTag("credential_claim_$id").semantics(mergeDescendants = true) {}) {
-                        Text(claimName(id), style = MaterialTheme.typography.labelMedium)
-                        Text(claimValue(value), style = MaterialTheme.typography.bodyLarge)
-                        if (item.kind == CredentialKind.AGE) Text(id, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
+            claims.forEach { (id, value) -> InfoField(R.string.raw_claim_id, id + " · " + claimValue(value)) }
         }
         ActionButton(R.string.delete_local, "credential_delete", secondary = true) { confirm = true }
     }
@@ -338,7 +326,6 @@ internal fun IssueScreen(
                 BodyText(R.string.poa_batch_intro)
                 if (age != null) {
                     SectionHeading(R.string.poa_issued, Modifier.testTag("poa_issuance_result"))
-                    Generation(age.credential, MaterialTheme.colorScheme.onSurface, "poa_generation")
                     ActionButton(R.string.activation_go_documents, "poa_documents", onClick = onDocuments)
                 } else {
                     ActionButton(if (hasAge) R.string.already_issued else R.string.poa_issue,

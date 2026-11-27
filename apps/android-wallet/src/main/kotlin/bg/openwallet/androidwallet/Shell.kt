@@ -55,11 +55,11 @@ object WalletShell {
     private val title = BilingualText("BG Open Wallet", "BG Open Wallet")
     private val flowLabels = mapOf(
         CriticalFlow.UNIT_ACTIVATION to BilingualText("Активиране на портфейл", "Activate wallet"),
-        CriticalFlow.PID_ISSUANCE_ACTIVATION to BilingualText("Издаване и активиране на PID", "Issue and activate PID"),
-        CriticalFlow.ONLINE_AUTHORIZATION to BilingualText("Разрешаване на онлайн споделяне", "Authorize online disclosure"),
-        CriticalFlow.PROXIMITY_AUTHORIZATION to BilingualText("Разрешаване на споделяне наблизо", "Authorize proximity disclosure"),
+        CriticalFlow.PID_ISSUANCE_ACTIVATION to BilingualText("Добави данни за самоличност", "Add identity details"),
+        CriticalFlow.ONLINE_AUTHORIZATION to BilingualText("Сподели онлайн", "Share online"),
+        CriticalFlow.PROXIMITY_AUTHORIZATION to BilingualText("Сподели на място", "Share in person"),
         CriticalFlow.LOST_UNIT_REPLACEMENT to BilingualText("Замяна на изгубено устройство", "Replace lost device"),
-        CriticalFlow.SELF_CARE_RECOVERY to BilingualText("Независимо възстановяване", "Independent recovery"),
+        CriticalFlow.SELF_CARE_RECOVERY to BilingualText("Възстанови достъпа", "Recover access"),
         CriticalFlow.SYNTHETIC_SIGNING_VALIDATION to BilingualText("Подписване и проверка", "Signing and validation"),
         CriticalFlow.RIGHTS_SUPPORT_HANDOFF to BilingualText("Права и поддръжка", "Rights and support"),
     )

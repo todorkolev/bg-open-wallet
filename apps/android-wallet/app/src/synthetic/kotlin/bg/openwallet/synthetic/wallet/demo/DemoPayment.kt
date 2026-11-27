@@ -16,6 +16,7 @@ import javax.crypto.spec.SecretKeySpec
 
 internal const val FULL_PROFILE = "SYNTHETIC_FULL_V1"
 internal const val DEMO_PIN = "482619"
+internal const val DEMO_PAYEE_NAME = "Sample payee"
 internal val PAYMENT_PARTY = HistoryParty(
     "synthetic-payment-rp", "relying-party", "Synthetic PSP", "https://payment.rp.bg-open-wallet.test", "BG",
 )
@@ -167,7 +168,7 @@ internal class DemoPayment(private val now: () -> Long) {
 
     private fun fixture(type: PaymentType, id: String): Map<String, Any> {
         val payment = mapOf(
-            "transaction_id" to id, "payee" to mapOf("name" to "Synthetic Civic Services", "id" to "BG00TEST00000000000000"),
+            "transaction_id" to id, "payee" to mapOf("name" to DEMO_PAYEE_NAME, "id" to "BG00TEST00000000000000"),
             "amount" to 25L, "currency" to "EUR",
         )
         return when (type) {

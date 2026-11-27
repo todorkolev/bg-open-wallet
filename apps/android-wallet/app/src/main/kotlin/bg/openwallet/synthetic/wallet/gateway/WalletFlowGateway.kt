@@ -1,6 +1,7 @@
 package bg.openwallet.synthetic.wallet.gateway
 
 import bg.openwallet.androidwallet.ActivationReceipt
+import bg.openwallet.androidwallet.BilingualText
 import bg.openwallet.androidwallet.ConsequenceWarning
 import bg.openwallet.androidwallet.DisclosureValue
 import bg.openwallet.androidwallet.HistoryDeletionOutcome
@@ -117,6 +118,7 @@ internal class DisclosureSelection(private val required: Set<String>) {
 internal data class DisclosureResult(val fields: Set<String>, val compactJwe: ByteArray)
 internal data class SigningReview(
     val id: String, val digest: String, val fileSize: Int, val profile: String, val fileName: String, val format: String,
+    val previewText: BilingualText,
 )
 internal class SigningRejected(val result: TypedValidationResult) : IllegalArgumentException()
 internal data class ExportResult(val metadata: HistoryExportMetadata, val ciphertext: ByteArray)

@@ -162,7 +162,7 @@ internal class DemoPidTransaction(
 }
 
 private fun syntheticClaims() = linkedMapOf(
-    "family_name" to "TESTOVA", "given_name" to "MILA", "personal_administrative_number" to "SYN-BG-0001",
+    "family_name" to "Testova", "given_name" to "Mila", "personal_administrative_number" to "SYN-BG-0001",
 )
 
 internal fun signed(type: String, body: Map<String, Any>, key: KeyPair) =

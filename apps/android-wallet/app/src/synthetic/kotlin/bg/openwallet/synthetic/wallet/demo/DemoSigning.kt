@@ -11,7 +11,12 @@ import java.security.Signature
 import java.time.Clock
 import java.util.Locale
 
-internal const val DEMO_PDF_FILENAME = "synthetic-test.pdf"
+internal const val DEMO_PDF_FILENAME = "Sample document for signing.pdf"
+
+private val sampleDocumentText = BilingualText(
+    "Този документ служи за пробно подписване.\nТой не създава задължения.",
+    "This document is for a signing test.\nIt creates no obligations.",
+)
 
 internal class DemoSigning(
     private val clock: Clock,
@@ -20,7 +25,7 @@ internal class DemoSigning(
 ) {
     private val source = generatePdf()
     val review = SigningReview(reference(), digest(source), source.size, SyntheticDeviceSigningClient.PROFILE_ID,
-        DEMO_PDF_FILENAME, SyntheticDeviceSigningClient.PADES_PROFILE)
+        DEMO_PDF_FILENAME, SyntheticDeviceSigningClient.PADES_PROFILE, sampleDocumentText)
 
     fun sign(reviewId: String): Pair<SyntheticSigningReceipt, LocalHistoryRecord> {
         require(review.id == reviewId)
@@ -128,7 +133,9 @@ internal class DemoSigning(
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
     private fun generatePdf(): ByteArray {
-        val stream = "BT /F1 20 Tf 48 700 Td (Synthetic Wallet Test Document) Tj ET"
+        val stream = sampleDocumentText.en.lineSequence().joinToString(
+            separator = " 0 -28 Td ", prefix = "BT /F1 20 Tf 48 700 Td ", postfix = " ET",
+        ) { line -> "($line) Tj" }
         val objects = listOf(
             "<< /Type /Catalog /Pages 2 0 R /AcroForm 6 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

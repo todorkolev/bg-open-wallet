@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.SyntheticSigningReceipt
 import bg.openwallet.androidwallet.TypedValidationResult
+import bg.openwallet.androidwallet.WalletLocale
 import bg.openwallet.synthetic.wallet.gateway.*
 
 @Composable
@@ -72,7 +74,7 @@ internal fun ConsentScreen(
     val policy = remember(request.id) { DisclosureSelection(request.claims.keys) }
     Column(modifier.fillMaxSize()) {
         ScreenContent(Modifier.weight(1f)) {
-            ScreenHeading(R.string.consent_title, R.string.consent_select)
+            ScreenHeading(R.string.consent_title, R.string.consent_review_intro)
             InfoGroup {
                 Column(Modifier.testTag("disclosure_rp"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -118,12 +120,16 @@ internal fun ConsentScreen(
                     InfoField(R.string.full_intermediary_scope, browser.intermediaryClaims.map { claimName(it) }.joinToString())
                 }
             }
-            GroupSurface {
-                Column {
-                    request.claims.entries.forEachIndexed { index, (id, value) ->
-                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
-                        CheckRow(claimName(id), claimValue(value), id in selected, "disclosure_claim_$id", !busy) {
-                            onSelection(if (it) selected + id else selected - id)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHeading(R.string.consent_share_details)
+                BodyText(R.string.consent_select)
+                GroupSurface {
+                    Column {
+                        request.claims.entries.forEachIndexed { index, (id, value) ->
+                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
+                            CheckRow(claimName(id), claimValue(value), id in selected, "disclosure_claim_$id", !busy) {
+                                onSelection(if (it) selected + id else selected - id)
+                            }
                         }
                     }
                 }
@@ -221,6 +227,7 @@ internal fun PresentationRefusalScreen(
 internal fun SigningReviewScreen(
     modifier: Modifier, review: SigningReview, busy: Boolean, onCancel: () -> Unit, onAuthorize: () -> Unit,
 ) {
+    val locale = if (LocalConfiguration.current.locales[0].language == "bg") WalletLocale.BG else WalletLocale.EN
     ScreenContent(modifier) {
         ScreenHeading(R.string.signing_title, R.string.signing_intro)
         InfoGroup {
@@ -228,19 +235,24 @@ internal fun SigningReviewScreen(
                 verticalAlignment = Alignment.CenterVertically) {
                 IconTile(R.drawable.ic_documents)
                 Column {
-                    Text(review.fileName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(stringResource(R.string.signing_summary, review.fileSize), style = MaterialTheme.typography.bodySmall)
+                    Text(admittedLabel(review.fileName, signingFileNameLabel(review.fileName)),
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
             }
             HorizontalDivider()
-            InfoField(R.string.signing_digest, review.digest, "signing_digest")
-            InfoField(R.string.signing_profile, "${review.profile} · ${review.format}",
-                "signing_profile")
+            SectionHeading(R.string.signing_preview)
+            Text(review.previewText.inLocale(locale), Modifier.testTag("signing_document_preview"),
+                style = MaterialTheme.typography.bodyLarge)
         }
-        BodyText(R.string.signing_no_effect)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionButton(R.string.signing_authorize, "signing_authorize", !busy, onClick = onAuthorize)
+            BodyText(R.string.signing_no_effect)
             ActionButton(R.string.cancel, "signing_cancel", !busy, secondary = true, onClick = onCancel)
+        }
+        TechnicalDetails("signing_technical_details") {
+            Text(stringResource(R.string.signing_summary, review.fileSize), style = MaterialTheme.typography.bodySmall)
+            InfoField(R.string.signing_digest, review.digest, "signing_digest")
+            InfoField(R.string.signing_profile, "${review.profile} · ${review.format}", "signing_profile")
         }
     }
 }
@@ -255,8 +267,10 @@ internal fun SigningResultScreen(
         InfoGroup {
             Text(stringResource((receipt?.validation ?: requireNotNull(failure)).label()), style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold)
-            if (receipt != null) InfoField(R.string.signed_pdf_digest, receipt.signedDocumentDigest)
         }
         ActionButton(R.string.done, onClick = onDone)
+        if (receipt != null) TechnicalDetails("signing_result_technical_details") {
+            InfoField(R.string.signed_pdf_digest, receipt.signedDocumentDigest)
+        }
     }
 }

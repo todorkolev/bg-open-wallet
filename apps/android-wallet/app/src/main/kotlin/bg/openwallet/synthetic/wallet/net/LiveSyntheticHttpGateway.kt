@@ -176,8 +176,14 @@ internal class LiveSyntheticHttpGateway(
                 pending = pending.copy(nextPollAt = nextPoll(pending.intervalSeconds))
                 journal.put(pending)
                 val response = exchangeAt(destination, "POST", json(mapOf("transaction_id" to reference)),
-                    headers = headers.wire(destination), expected = setOf(200, 202))
+                    headers = headers.wire(destination), expected = setOf(200, 202, HttpURLConnection.HTTP_BAD_REQUEST))
                 val body = responseObject(response.body)
+                if (response.code == HttpURLConnection.HTTP_BAD_REQUEST) {
+                    if (body["error"] != "invalid_transaction_id") throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+                    requireRefusal(authorizer.accountBinding() == account)
+                    journal.remove(pending)
+                    throw FullRefusal(FullIssue.REQUEST_EXPIRED)
+                }
                 if (response.code == 202) {
                     requireRefusal(body.string("transaction_id") == reference)
                     val interval = body.pollInterval()
@@ -364,8 +370,10 @@ internal class LiveSyntheticHttpGateway(
                 if (type != null && !type.equals(connection.contentType?.substringBefore(';')?.trim(), ignoreCase = true)) {
                     throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
                 }
-                if (connection.contentLengthLong > limit) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-                val body = connection.inputStream.use { it.boundedBody(limit) }
+                val bodyLimit = if (code == HttpURLConnection.HTTP_BAD_REQUEST) minOf(limit, 4_096) else limit
+                if (connection.contentLengthLong > bodyLimit) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+                val stream = if (code == HttpURLConnection.HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
+                val body = stream?.use { it.boundedBody(bodyLimit) } ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
                 WireResponse(code, body)
             } finally {
                 connection.disconnect()

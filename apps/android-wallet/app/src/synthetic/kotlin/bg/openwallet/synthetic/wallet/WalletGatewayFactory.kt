@@ -5,6 +5,8 @@ import android.os.Build
 import bg.openwallet.androidwallet.KeyLane
 import bg.openwallet.synthetic.wallet.demo.DemoIssuer
 import bg.openwallet.synthetic.wallet.demo.DEMO_PIN
+import bg.openwallet.synthetic.wallet.demo.DEMO_PAYEE_NAME
+import bg.openwallet.synthetic.wallet.demo.DEMO_PDF_FILENAME
 import bg.openwallet.synthetic.wallet.demo.EncryptedDemoStorage
 import bg.openwallet.synthetic.wallet.demo.PID_ISSUER
 import bg.openwallet.synthetic.wallet.demo.RP_PURPOSE
@@ -103,6 +105,21 @@ internal fun disclosureRequesterLabel(value: String): Int? = when (value) {
 
 internal fun disclosureLawfulBasisLabel(value: String): Int? =
     R.string.consent_lawful_not_applicable.takeIf { value == RP_LAWFUL_BASIS }
+
+internal fun signingFileNameLabel(value: String): Int? = when (value) {
+    DEMO_PDF_FILENAME, "synthetic-test.pdf" -> R.string.signing_sample_filename
+    else -> null
+}
+
+internal fun paymentFixtureLabel(key: String, value: String): Int? = when (key to value) {
+    "name" to DEMO_PAYEE_NAME -> R.string.payment_sample_payee
+    "service" to "Synthetic Banking" -> R.string.payment_sample_banking
+    "legal_name" to "Synthetic Account Services" -> R.string.payment_sample_account_service
+    "brand_name" to "Account Demo" -> R.string.payment_sample_account_brand
+    "description" to "Read synthetic account balances" -> R.string.payment_sample_account_description
+    "purpose" to "Recurring civic services" -> R.string.payment_sample_mandate_purpose
+    else -> null
+}
 
 internal fun fixtureCredentialTypeLabel(type: String?): Int? = when (type) {
     MEMBERSHIP_TYPE, CATALOGUE_MEMBERSHIP_TYPE -> CredentialKind.MEMBERSHIP.title()

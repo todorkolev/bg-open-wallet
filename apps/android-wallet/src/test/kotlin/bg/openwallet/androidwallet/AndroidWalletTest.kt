@@ -373,11 +373,11 @@ private fun expectedShellRendering(locale: WalletLocale, flow: CriticalFlow): Li
     val title = "BG Open Wallet"
     val action = when (flow) {
         CriticalFlow.UNIT_ACTIVATION -> if (locale == WalletLocale.BG) "Активиране на портфейл" else "Activate wallet"
-        CriticalFlow.PID_ISSUANCE_ACTIVATION -> if (locale == WalletLocale.BG) "Издаване и активиране на PID" else "Issue and activate PID"
-        CriticalFlow.ONLINE_AUTHORIZATION -> if (locale == WalletLocale.BG) "Разрешаване на онлайн споделяне" else "Authorize online disclosure"
-        CriticalFlow.PROXIMITY_AUTHORIZATION -> if (locale == WalletLocale.BG) "Разрешаване на споделяне наблизо" else "Authorize proximity disclosure"
+        CriticalFlow.PID_ISSUANCE_ACTIVATION -> if (locale == WalletLocale.BG) "Добави данни за самоличност" else "Add identity details"
+        CriticalFlow.ONLINE_AUTHORIZATION -> if (locale == WalletLocale.BG) "Сподели онлайн" else "Share online"
+        CriticalFlow.PROXIMITY_AUTHORIZATION -> if (locale == WalletLocale.BG) "Сподели на място" else "Share in person"
         CriticalFlow.LOST_UNIT_REPLACEMENT -> if (locale == WalletLocale.BG) "Замяна на изгубено устройство" else "Replace lost device"
-        CriticalFlow.SELF_CARE_RECOVERY -> if (locale == WalletLocale.BG) "Независимо възстановяване" else "Independent recovery"
+        CriticalFlow.SELF_CARE_RECOVERY -> if (locale == WalletLocale.BG) "Възстанови достъпа" else "Recover access"
         CriticalFlow.SYNTHETIC_SIGNING_VALIDATION -> if (locale == WalletLocale.BG) "Подписване и проверка" else "Signing and validation"
         CriticalFlow.RIGHTS_SUPPORT_HANDOFF -> if (locale == WalletLocale.BG) "Права и поддръжка" else "Rights and support"
     }

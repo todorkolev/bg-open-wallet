@@ -32,18 +32,16 @@ internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, action
         InfoGroup {
             SectionHeading(R.string.full_units)
             if (wallet.units.isEmpty()) BodyText(R.string.full_activation_required)
-            wallet.units.forEachIndexed { index, unit ->
-                Text(stringResource(R.string.full_unit_number, index + 1))
-                InfoField(R.string.full_unit_key, unit.keyId, "unit_key_${index + 1}")
-            }
+            else Text(stringResource(R.string.full_units_in_use, wallet.units.size))
         }
         FullProblem(actions)
         val pending = challenge
         if (pending == null) {
-            ActionButton(
-                if (wallet.units.size < 2) R.string.full_device_enroll else R.string.full_device_attempt_third,
-                "device_enroll", !actions.busy,
-            ) { actions.run({ challenge = it }) { beginSecondUnit() } }
+            if (wallet.units.size < 2) {
+                ActionButton(R.string.full_device_enroll, "device_enroll", !actions.busy) {
+                    actions.run({ challenge = it }) { beginSecondUnit() }
+                }
+            }
         } else {
             InfoGroup {
                 BodyText(R.string.full_recovery_required)
@@ -58,6 +56,17 @@ internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, action
         GroupSurface {
             FullRow(R.string.full_migration, R.string.full_migration_intro, R.drawable.ic_recovery, "device_open_migration", onMigration)
         }
+        if (wallet.units.isNotEmpty()) TechnicalDetails("device_technical_details") {
+            wallet.units.forEachIndexed { index, unit ->
+                Text(stringResource(R.string.full_unit_number, index + 1))
+                InfoField(R.string.full_unit_key, unit.keyId, "unit_key_${index + 1}")
+            }
+            if (SYNTHETIC_UI && pending == null && wallet.units.size >= 2) {
+                ActionButton(R.string.full_device_attempt_third, "device_enroll", !actions.busy, secondary = true) {
+                    actions.run({ challenge = it }) { beginSecondUnit() }
+                }
+            }
+        }
     }
 }
 
@@ -65,6 +74,7 @@ internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, action
 internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: MigrationJourney) {
     val context = LocalContext.current
     val resolver = context.contentResolver
+    val exportFilename = stringResource(R.string.migration_filename)
     val step = journey.step
     val documents = journey.documents.orEmpty()
     val choices = journey.choices
@@ -149,7 +159,7 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                     InfoField(R.string.migration_expected_digest, local.ownerLock.objectSha256, "migration_export_digest")
                 }
                 ActionButton(R.string.full_migration_save, "migration_save", !actions.busy, secondary = true) {
-                    save.launch("bgow-ts10.jwe")
+                    save.launch(exportFilename)
                 }
                 if (export.saved) BodyText(R.string.full_migration_saved)
             }
