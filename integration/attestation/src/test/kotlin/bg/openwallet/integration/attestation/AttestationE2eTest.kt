@@ -21,12 +21,19 @@ import bg.openwallet.integration.onboarding.MutableClock
 import bg.openwallet.pidprovider.PoaFamilyState
 import bg.openwallet.walletprovider.IssuanceKind
 import org.erdtman.jcs.JsonCanonicalizer
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom
 import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 private fun testInitialAndDailyRealChain() {
+    checkHandshakeCountsAgainstExchangeDeadline()
     val wire = Canon.profileWire
     checkThat(wire.profileId == Canon.profileId, "independent profile_id literal drifted from canonical profile")
     checkThat(wire.docType == Canon.docType, "independent doc_type literal drifted from canonical profile")
@@ -45,7 +52,7 @@ private fun testInitialAndDailyRealChain() {
         checkThat(response.releaseElapsedMillis in Canon.releaseMinimumMillis..Canon.releaseMaximumMillis,
             "$phase credential response release window drifted: ${response.releaseElapsedMillis}ms")
         checkThat(response.endToEndElapsedNanos <= Duration.ofSeconds(30).toNanos(),
-            "$phase credential response exceeded 30s through final DATA: ${response.endToEndElapsedNanos / 1_000_000}ms")
+            "$phase credential exchange exceeded 30s from TCP connect through final DATA: ${response.endToEndElapsedNanos / 1_000_000}ms")
     }
 
     RealPoaChain("ac1-real-chain").use { chain ->
@@ -101,6 +108,30 @@ private fun testInitialAndDailyRealChain() {
             "release_window=5000..5100 initial_release_ms=${initialResponse.releaseElapsedMillis} " +
             "initial_end_to_end_ms=${initialResponse.endToEndElapsedNanos / 1_000_000} " +
             "daily_end_to_end_ms=${dailyResponse.endToEndElapsedNanos / 1_000_000} no_presentation_refill=true all_30_retired=true")
+    }
+}
+
+private fun checkHandshakeCountsAgainstExchangeDeadline() {
+    val budget = Duration.ofMillis(600)
+    val root = tlsCerts(Instant.now()).root
+    ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { listener ->
+        listener.soTimeout = 3_000
+        Executors.newVirtualThreadPerTaskExecutor().use { peers ->
+            val clientHello = peers.submit<Boolean> {
+                listener.accept().use { peer ->
+                    peer.soTimeout = 3_000
+                    // Read the TLS ClientHello and wait for the client to close while awaiting a reply.
+                    peer.getInputStream().readAllBytes().firstOrNull() == 22.toByte()
+                }
+            }
+            val started = System.nanoTime()
+            val client = RawH2Client(listener.localPort, root, exchangeTimeout = budget)
+            val failure = runCatching { client.exchange(emptyList(), ByteArray(0)) }.exceptionOrNull()
+            val elapsed = Duration.ofNanos(System.nanoTime() - started)
+            checkThat(clientHello.get(3, TimeUnit.SECONDS), "the TLS handshake reached the peer")
+            checkThat(failure is SocketTimeoutException && elapsed >= budget && elapsed < Duration.ofSeconds(2),
+                "the exchange deadline closes a stalled TLS handshake: $failure after $elapsed")
+        }
     }
 }
 

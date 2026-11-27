@@ -6,14 +6,18 @@ import java.io.EOFException
 import java.io.IOException
 import java.net.InetAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.ExtendedSSLSession
@@ -45,11 +49,14 @@ internal class CanonicalH2Server(
     bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
     port: Int = 0,
     private val random: SecureRandom = SecureRandom(),
+    private val exchangeTimeout: Duration = Duration.ofSeconds(30),
+    maxConcurrentExchanges: Int = 32,
 ) : AutoCloseable {
     private val server = tlsContext(tlsMaterial).serverSocketFactory.createServerSocket(port, 50, bindAddress) as SSLServerSocket
     private val running = AtomicBoolean(true)
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
-    private val permits = Semaphore(32)
+    private val permits = Semaphore(maxConcurrentExchanges)
+    private val deadlines = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     private val active = ConcurrentHashMap.newKeySet<Socket>()
 
     init {
@@ -61,17 +68,22 @@ internal class CanonicalH2Server(
     private val acceptor = Thread.ofVirtual().name("svc-attest-h2-accept").start {
         while (running.get()) {
             val socket = try { server.accept() } catch (_: java.net.SocketException) { break }
+            val deadline = System.nanoTime() + exchangeTimeout.toNanos()
             if (!permits.tryAcquire()) {
                 closeSocket(socket)
                 continue
             }
             active.add(socket)
             executor.execute {
+                val worker = Thread.currentThread()
+                // Interrupting socket I/O on a virtual thread closes the socket, including during a blocked write.
+                val timeout = deadlines.schedule(worker::interrupt, deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
                 try {
-                    handle(socket)
+                    handle(socket, deadline)
                 } catch (_: IOException) {
                     // TLS or transport failure before a request could be attributed.
                 } finally {
+                    timeout.cancel(false)
                     active.remove(socket)
                     permits.release()
                 }
@@ -86,14 +98,16 @@ internal class CanonicalH2Server(
         acceptor.join()
         active.forEach(::closeSocket)
         executor.close()
+        deadlines.shutdownNow()
     }
 
     private fun closeSocket(socket: Socket) {
         try { socket.close() } catch (_: IOException) { }
     }
 
-    private fun handle(socket: Socket) {
+    private fun handle(socket: Socket, deadline: Long) {
         socket.use { connection ->
+            requireExchangeTime(deadline)
             val tls = connection as SSLSocket
             tls.enabledProtocols = arrayOf("TLSv1.3")
             tls.enabledCipherSuites = arrayOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384")
@@ -102,11 +116,11 @@ internal class CanonicalH2Server(
             tls.startHandshake()
             val sni = (tls.session as? ExtendedSSLSession)?.requestedServerNames?.singleOrNull() as? SNIHostName
             if (tls.applicationProtocol != "h2" || sni?.asciiName != "attest.bg-open-wallet.test" || tls.session.protocol != "TLSv1.3") return
-            connection.soTimeout = 35_000
+            connection.soTimeout = 0
             connection.tcpNoDelay = true
             val input = BufferedInputStream(connection.getInputStream())
             val output = BufferedOutputStream(connection.getOutputStream())
-            val flow = FlowControl(input, output)
+            val flow = FlowControl(input, output, deadline)
             try {
                 try {
                     val request = readRequest(flow)
@@ -118,11 +132,19 @@ internal class CanonicalH2Server(
             } catch (_: Exception) {
                 // An unframeable or unauthenticated message cannot be attributed; close without an oracle.
             } finally {
-                try { writeFrame(output, 7, 0, 0, ByteBuffer.allocate(8).putInt(1).putInt(0).array()); output.flush() } catch (_: Exception) { }
+                try {
+                    requireExchangeTime(deadline)
+                    writeFrame(output, 7, 0, 0, ByteBuffer.allocate(8).putInt(1).putInt(0).array())
+                    output.flush()
+                } catch (_: Exception) { }
                 // This profile prohibits TLS session resumption across its fixed one-request connections.
                 tls.session.invalidate()
             }
         }
+    }
+
+    private fun requireExchangeTime(deadline: Long) {
+        if (deadline - System.nanoTime() <= 0) throw SocketTimeoutException("HTTP/2 exchange deadline exceeded")
     }
 
     private fun readRequest(flow: FlowControl): RawRequest {
@@ -247,6 +269,7 @@ internal class CanonicalH2Server(
     private inner class FlowControl(
         private val input: BufferedInputStream,
         private val output: BufferedOutputStream,
+        private val deadline: Long,
     ) {
         private var peerInitialWindow = H2_DEFAULT_WINDOW
         private var outboundStream = H2_DEFAULT_WINDOW.toLong()
@@ -257,9 +280,10 @@ internal class CanonicalH2Server(
         private var requestEnded = false
 
         fun start() {
+            requireExchangeTime(deadline)
             val preface = input.readNBytes(24)
             if (!preface.contentEquals("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))) throw EOFException()
-            val settings = readFrame(input)
+            val settings = nextFrame()
             if (settings.type != 4 || settings.flags != 0) throw EOFException()
             applySettings(settings, initial = true)
 
@@ -274,7 +298,7 @@ internal class CanonicalH2Server(
 
         fun readStreamFrame(): Frame {
             while (true) {
-                val frame = readFrame(input)
+                val frame = nextFrame()
                 if (handleControl(frame)) continue
                 trackRequest(frame)
                 return frame
@@ -282,6 +306,7 @@ internal class CanonicalH2Server(
         }
 
         fun writeResponse(response: WireResponse) {
+            requireExchangeTime(deadline)
             val headers = listOf(Header(":status", response.status.toString())) + response.headers
             writeFrame(output, 1, 4, H2_STREAM, encodeNeverIndexed(headers))
             output.flush()
@@ -292,13 +317,14 @@ internal class CanonicalH2Server(
                 val count = minOf(H2_FRAME_BYTES, bodySize - offset)
                 // The canonical profile requires whole DATA frames, including padded error responses.
                 while (outboundConnection < count || outboundStream < count) {
-                    val frame = readFrame(input)
+                    val frame = nextFrame()
                     if (!handleControl(frame)) {
                         // A rejection can leave part of the bounded request in flight.
                         if (frame.type != 0 || requestEnded) throw EOFException()
                         trackRequest(frame)
                     }
                 }
+                requireExchangeTime(deadline)
                 val end = offset + count
                 writeFrame(output, 0, if (end == bodySize) 1 else 0, H2_STREAM, response.body.copyOfRange(offset, end))
                 outboundConnection -= count
@@ -307,6 +333,13 @@ internal class CanonicalH2Server(
                 output.flush()
             }
             output.flush()
+        }
+
+        private fun nextFrame(): Frame {
+            requireExchangeTime(deadline)
+            val frame = readFrame(input)
+            requireExchangeTime(deadline)
+            return frame
         }
 
         private fun trackRequest(frame: Frame) {

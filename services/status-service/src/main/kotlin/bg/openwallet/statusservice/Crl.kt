@@ -62,7 +62,10 @@ class CrlPublisher(
         lastChange?.let { if (at > it.plus(Duration.ofMinutes(15))) throw StatusRefusal(RefusalCode.CRL_STALE) }
         val number = highest + 1
         val next = at.plus(kind.maximumNextUpdate)
-        val distributionPoint = distributionPoint(documentType, runId)
+        val distributionPoint = when (kind) {
+            CrlKind.DOCUMENT_SIGNER -> mdocDistributionPoint(documentType, runId)
+            CrlKind.DEVICE_SIGNING -> "https://trust.bg-open-wallet.test/device-signing/$runId/crl.crl"
+        }
         val namespace = CrlNamespace(profileId, runId, issuerRootKeyVersionId, distributionPoint)
         val builder = X509v2CRLBuilder(JcaX509CertificateHolder(issuer).subject, Date.from(at))
             .setNextUpdate(Date.from(next))
@@ -96,7 +99,7 @@ class MdocCrlConsumer(
         catch (failure: Exception) { throw StatusRefusal(RefusalCode.CRL_UNAVAILABLE, failure) }
         val namespace = readNamespace(crl)
         if (publication.namespace() != namespace ||
-            namespace.distributionPointUri != distributionPoint(publication.documentType, namespace.runId)
+            namespace.distributionPointUri != mdocDistributionPoint(publication.documentType, namespace.runId)
         ) throw StatusRefusal(RefusalCode.CRL_STALE)
         val issuer = issuerRoots[namespace.issuerRootKeyVersionId] ?: throw StatusRefusal(RefusalCode.CRL_STALE)
         if (crl.issuerX500Principal != issuer.subjectX500Principal) throw StatusRefusal(RefusalCode.CRL_STALE)
@@ -129,7 +132,7 @@ class MdocCrlConsumer(
 
 private val CRL_NAMESPACE_OID = ASN1ObjectIdentifier("1.3.6.1.4.1.55555.1.1")
 
-private fun distributionPoint(documentType: String, runId: String): String =
+private fun mdocDistributionPoint(documentType: String, runId: String): String =
     "https://trust.bg-open-wallet.test/mdoc/$documentType/crl/$runId.crl"
 
 private fun encodeNamespace(namespace: CrlNamespace): DERSequence = DERSequence(arrayOf(

@@ -361,14 +361,18 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
                                 authorizer: any LiveMembershipAuthorizer, epoch: Int) async throws -> MembershipProgress {
         if clock() < poll.nextPollAt { return pending.progress }
 
-        let snapshot = try await refreshCatalogue()
+        _ = try await refreshCatalogue()
+        guard let catalogue else { throw LiveWalletError.trustRequired }
+        let snapshot = try await catalogue.current()
         try requireMembershipSession(epoch)
-        _ = try requireMembershipIssuer("https://" + pending.issuer.authority, in: snapshot)
+        let keyID = try requireDeferredMembership(pending, in: snapshot)
         guard clock() < poll.expiresAt else { throw WalletIssue.requestExpired }
         let reference = pending.reference
         let approved = try await authorizer.authorizeDeferred(reference: reference,
                                                                authorizationReference: poll.authorizationReference)
+        let current = try await catalogue.current()
         try requireMembershipSession(epoch)
+        guard try requireDeferredMembership(pending, in: current) == keyID else { throw LiveWalletError.trustRequired }
         let now = clock()
         guard now < poll.expiresAt else { throw WalletIssue.requestExpired }
         let headers = try Self.membershipHeaders(accessToken: approved.accessToken, dpop: approved.dpop)
@@ -387,7 +391,7 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
                                              phase: .received(credentials))
             try stageReceivedMembership(received)
             return try await installMembership(received, credentials: credentials,
-                                               admission: snapshot, authorizer: authorizer, epoch: epoch)
+                                               admission: current, authorizer: authorizer, epoch: epoch)
         }
 
         let error = fields["error"] as? String
@@ -441,6 +445,15 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         }
         try await authorizer.install(transactionID: pending.reference, credentials: credentials, catalogue: current)
         return try completeMembership(pending, count: credentials.count)
+    }
+
+    private func requireDeferredMembership(_ pending: PendingMembership, in admitted: AdmittedCatalogueSnapshot) throws -> String {
+        let keyID = try requireMembershipIssuer("https://" + pending.issuer.authority, in: admitted)
+        guard admitted.membershipModes.contains(MembershipMode.deferred.rawValue) else {
+            try setPendingMembership(nil)
+            throw WalletIssue.invalidIssuanceMode
+        }
+        return keyID
     }
 
     private func requireMembershipIssuer(_ issuer: String, in admitted: AdmittedCatalogueSnapshot) throws -> String {

@@ -21,7 +21,10 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import tools.jackson.databind.node.ArrayNode
 import java.math.BigInteger
+import java.io.EOFException
+import java.io.IOException
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -700,6 +703,7 @@ private fun testTransportAndReleaseWindow() = Fixture("transport-window").use { 
     check(runCatching { RawH2Client(fixture.port(), fixture.tls.root, applicationProtocols = arrayOf("http/1.1"))
         .exchange(headers, request.padded.bytes()) }.isFailure)
     testResetWhileFlowControlled(fixture)
+    testAbsoluteExchangeDeadline(fixture)
     println("PROOF transport-and-release-window tls=1.3-only alpn=h2-only hpack=literal-never-indexed no_huffman=true table_zero=true exact_header_order=true request_bad_frame=refused response_frames=64x16384 release_ms=${badFrame.releaseElapsedMillis}")
 }
 
@@ -760,6 +764,30 @@ private fun testShutdownClosesStalledHandshake(): Unit = Fixture("stalled-handsh
         // JSSE can send a TLS alert before closing an unfinished handshake.
         stalled.getInputStream().readAllBytes()
     }
+}
+
+private fun testAbsoluteExchangeDeadline(fixture: Fixture) {
+    val budget = Duration.ofSeconds(2)
+    CanonicalH2Server(fixture.service, fixture.tls.material, exchangeTimeout = budget, maxConcurrentExchanges = 1).use { server ->
+        val client = RawH2Client(server.localPort, fixture.tls.root)
+        val metadata = listOf(":method" to "GET", ":scheme" to "https", ":authority" to "attest.bg-open-wallet.test",
+            ":path" to "/.well-known/openid-credential-issuer")
+        for (stall in StalledH2Exchange.entries) {
+            val start = System.nanoTime()
+            client.checkDeadline(metadata, fixture.runId, stall)
+            val elapsed = Duration.ofNanos(System.nanoTime() - start)
+            check(elapsed >= budget.minusMillis(250) && elapsed < budget.plusSeconds(2)) { "$stall closed after $elapsed" }
+            // Socket closure can reach the peer just before the worker returns its only permit.
+            val retryDeadline = System.nanoTime() + Duration.ofSeconds(1).toNanos()
+            while (true) {
+                val result = runCatching { client.exchange(metadata, ByteArray(0), readTimeoutMillis = 1_000) }
+                if (result.getOrNull()?.status == 200) break
+                check(System.nanoTime() < retryDeadline) { "Exchange permit leaked after $stall: ${result.exceptionOrNull()}" }
+                Thread.sleep(10)
+            }
+        }
+    }
+    println("PROOF absolute-exchange-deadline stalled=partial-request,inbound-control,outbound-control permit=reused")
 }
 
 private fun testCommitAndReplayPersistenceFailure() = Fixture("state-persistence-failure").use { fixture ->
@@ -1131,6 +1159,8 @@ private data class H2Result(
     val tlsProtocol: String, val alpn: String,
 )
 
+private enum class StalledH2Exchange { PARTIAL_REQUEST, REQUEST_CONTROL_FRAMES, RESPONSE_CONTROL_FRAMES }
+
 private class RawH2Client(
     private val port: Int,
     trustRoot: X509Certificate,
@@ -1142,6 +1172,51 @@ private class RawH2Client(
         val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null); setCertificateEntry("transport-root", trustRoot) }
         val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }
         context = SSLContext.getInstance("TLSv1.3").apply { init(null, trust.trustManagers, SecureRandom()) }
+    }
+
+    fun checkDeadline(headers: List<Pair<String, String>>, runId: String, stall: StalledH2Exchange) {
+        Socket("127.0.0.1", port).use { raw ->
+            val socket = connect(raw, 4_000)
+            val output = socket.getOutputStream().buffered()
+            val input = socket.getInputStream().buffered()
+            output.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+            writeFrame(output, 4, 0, 0, ByteBuffer.allocate(12).putShort(1).putInt(0).putShort(4).putInt(0).array())
+            output.flush()
+            check(readFrame(input).type == 4)
+            check(readFrame(input).type == 8)
+            check(readFrame(input).type == 4)
+            if (stall == StalledH2Exchange.RESPONSE_CONTROL_FRAMES) {
+                writeFrame(output, 1, 5, 1, encodeHeaders(headers, 0x10, false))
+                output.flush()
+                check(readFrame(input).type == 1)
+            } else {
+                writeFrame(output, 1, 4, 1, encodeHeaders(nonceHeaders(runId), 0x10, false))
+                output.flush()
+            }
+            var acks = 0
+            try {
+                if (stall == StalledH2Exchange.PARTIAL_REQUEST) {
+                    output.write(0)
+                    output.flush()
+                    check(input.read() == -1)
+                } else {
+                    val clientDeadline = System.nanoTime() + Duration.ofSeconds(4).toNanos()
+                    while (true) {
+                        check(System.nanoTime() < clientDeadline) { "Server kept the stalled exchange open: $stall" }
+                        val ping = ByteBuffer.allocate(8).putLong(acks.toLong()).array()
+                        writeFrame(output, 6, 0, 0, ping)
+                        output.flush()
+                        val reply = readFrame(input)
+                        check(reply.type == 6 && reply.flags == 1 && reply.payload.contentEquals(ping))
+                        acks++
+                        Thread.sleep(25)
+                    }
+                }
+            } catch (closed: IOException) {
+                check(closed !is SocketTimeoutException) { "Client I/O timed out before the server closed $stall" }
+            }
+            if (stall != StalledH2Exchange.PARTIAL_REQUEST) check(acks > 1) { "$stall never processed control frames" }
+        }
     }
     fun exchange(
         headers: List<Pair<String, String>>,
@@ -1156,14 +1231,8 @@ private class RawH2Client(
         resetAfterHeaders: Boolean = false,
     ): H2Result {
         Socket("127.0.0.1", port).use { raw ->
-            val socket = context.socketFactory.createSocket(raw, "attest.bg-open-wallet.test", port, true) as SSLSocket
-            socket.enabledProtocols = tlsProtocols
-            socket.enabledCipherSuites = if ("TLSv1.2" in tlsProtocols) arrayOf("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256") else
-                arrayOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384")
-            socket.sslParameters = socket.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS"; applicationProtocols = this@RawH2Client.applicationProtocols }
-            socket.startHandshake()
-            socket.tcpNoDelay = true
-            socket.soTimeout = readTimeoutMillis; val output = socket.getOutputStream().buffered(); val input = socket.getInputStream().buffered()
+            val socket = connect(raw, readTimeoutMillis)
+            val output = socket.getOutputStream().buffered(); val input = socket.getInputStream().buffered()
             output.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
             writeFrame(output, 4, 0, 0, ByteBuffer.allocate(12).putShort(1).putInt(headerTableSize)
                 .putShort(4).putInt(if (resetAfterHeaders) 0 else 16_384).array())
@@ -1221,9 +1290,22 @@ private class RawH2Client(
                 socket.session.protocol, socket.applicationProtocol)
         }
     }
+
+    private fun connect(raw: Socket, readTimeoutMillis: Int): SSLSocket {
+        val socket = context.socketFactory.createSocket(raw, "attest.bg-open-wallet.test", port, true) as SSLSocket
+        socket.enabledProtocols = tlsProtocols
+        socket.enabledCipherSuites = if ("TLSv1.2" in tlsProtocols) arrayOf("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256") else
+            arrayOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384")
+        socket.sslParameters = socket.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS"; applicationProtocols = this@RawH2Client.applicationProtocols }
+        socket.soTimeout = readTimeoutMillis
+        socket.startHandshake()
+        socket.tcpNoDelay = true
+        return socket
+    }
+
     private data class Frame(val type: Int, val flags: Int, val stream: Int, val payload: ByteArray)
     private fun readFrame(input: java.io.InputStream): Frame {
-        val header = input.readNBytes(9); check(header.size == 9)
+        val header = input.readNBytes(9); if (header.size != 9) throw EOFException()
         val length = ((header[0].toInt() and 255) shl 16) or ((header[1].toInt() and 255) shl 8) or (header[2].toInt() and 255)
         return Frame(header[3].toInt() and 255, header[4].toInt() and 255, ByteBuffer.wrap(header, 5, 4).int and 0x7fffffff, input.readNBytes(length))
     }

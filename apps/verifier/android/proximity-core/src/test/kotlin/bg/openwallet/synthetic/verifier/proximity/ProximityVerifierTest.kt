@@ -3,9 +3,9 @@ package bg.openwallet.synthetic.verifier.proximity
 import bg.openwallet.androidwallet.CborEncoding
 import bg.openwallet.androidwallet.CoseSign1
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
+import bg.openwallet.androidwallet.X509Certificates
+import java.security.GeneralSecurityException
 import java.security.Signature
-import java.security.interfaces.ECPublicKey
-import java.time.Instant
 import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,40 +48,61 @@ class ProximityVerifierTest {
     }
 
     @Test fun refusesForeignCredentialIssuerAfterReaderAuthentication() {
-        val verifier = SyntheticProximityVerifier(keys, registration, fixtureIssuer = p256KeyPair().private)
+        val foreignDer = requireNotNull(javaClass.getResourceAsStream("foreign-iaca.base64")).bufferedReader()
+            .use { Base64.getDecoder().decode(it.readText().trim()) }
+        val foreign = X509Certificates.parse(foreignDer)
+        val holder = SyntheticAgeHolder.load()
+        assertEquals(holder.admittedIaca.subjectX500Principal, foreign.subjectX500Principal)
+        assertEquals(0, foreign.basicConstraints)
+        val verifier = SyntheticProximityVerifier(keys, registration, holder, admittedIaca = foreign)
         assertEquals(
             CompletedCheck(CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED), ExchangeStage.READER_AUTH_VERIFIED, true),
             verifier.check(ProximityFixture.ADULT),
         )
     }
 
-    @Test fun rejectsAnUnboundIssuerItemAndUncertifiedDeviceKey() {
-        val issuer = p256KeyPair()
-        val device = p256KeyPair()
+    @Test fun rejectsAnUnboundIssuerItemAnAlteredMsoAndAnUncertifiedDeviceKey() {
+        val holder = SyntheticAgeHolder.load()
         val uncertifiedDevice = p256KeyPair()
-        val now = Instant.now()
         ProximitySessionEraser().use { eraser ->
             val wire = ProximityWire(eraser)
             val transcript = byteArrayOf(0x80.toByte())
             val authentication = wire.deviceAuthentication(transcript)
-            val credential = wire.issueFixtureCredential(device.public as ECPublicKey, issuer.private, now)
-            val proof = FixtureAgeProof(credential, CoseSign1.signDetached(device.private, authentication))
-            wire.verifyAgeProof(proof, issuer.public, authentication, now)
+            val credential = holder.issuerSigned()
+            val proof = FixtureAgeProof(credential, holder.deviceKey.sign(authentication))
+            fun verify(candidate: FixtureAgeProof) =
+                wire.verifyAgeProof(candidate, holder.admittedIaca, authentication, holder.verificationTime)
+            verify(proof)
 
-            val changedItem = credential.item.copyOf().apply {
-                // Change the issuer item's random salt and keep the disclosed Boolean and structure intact.
-                val saltHead = indexOf(0x50.toByte())
-                this[saltHead + 1] = (this[saltHead + 1].toInt() xor 1).toByte()
+            val changedItem = credential.copyOf().apply {
+                val saltPrefix = CborEncoding.text("random") + byteArrayOf(0x58, 0x20)
+                val saltStart = offsetOf(saltPrefix) + saltPrefix.size
+                this[saltStart] = (this[saltStart].toInt() xor 1).toByte()
             }
             assertThrows(IllegalArgumentException::class.java) {
-                wire.verifyAgeProof(proof.copy(credential = credential.copy(item = changedItem)), issuer.public, authentication, now)
+                verify(proof.copy(issuerSigned = changedItem))
+            }
+            val changedMso = credential.copyOf().apply {
+                this[offsetOf("fixture-list".encodeToByteArray())] = 'F'.code.toByte()
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                verify(proof.copy(issuerSigned = changedMso))
             }
             val wrongSignature = CoseSign1.signDetached(uncertifiedDevice.private, authentication)
             assertThrows(IllegalArgumentException::class.java) {
-                wire.verifyAgeProof(proof.copy(deviceSignature = wrongSignature), issuer.public, authentication, now)
+                verify(proof.copy(deviceSignature = wrongSignature))
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                wire.verifyAgeProof(proof, holder.admittedIaca, authentication, holder.verificationTime.plusSeconds(3_600))
+            }
+            assertThrows(GeneralSecurityException::class.java) {
+                wire.verifyAgeProof(proof, holder.admittedIaca, authentication, holder.verificationTime.plusSeconds(40 * 86_400L))
             }
         }
     }
+
+    private fun ByteArray.offsetOf(sequence: ByteArray): Int =
+        (0..size - sequence.size).first { start -> sequence.indices.all { this[start + it] == sequence[it] } }
 
     @Test fun acceptsOnlyTheSixteenByteBleUuidOption() {
         val wallet = WalletOwnedMdocEngagement.start()

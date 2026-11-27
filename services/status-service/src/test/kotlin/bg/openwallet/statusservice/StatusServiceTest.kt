@@ -345,7 +345,9 @@ private fun ac5() {
     consumer.validate(independent, independent.thisUpdate)
     println("PROOF AC#5 independent-namespace-state high-a=1 low-first-b=0 accepted=true")
     val device = publisher.publish("device-signing", CrlKind.DEVICE_SIGNING, at.plus(Duration.ofMinutes(16)), emptyList())
+    check(device.distributionPoint == "https://trust.bg-open-wallet.test/device-signing/$runId/crl.crl")
     check(device.nextUpdate == device.thisUpdate.plus(Duration.ofMinutes(60)))
+    expectRefusal(RefusalCode.CRL_STALE) { consumer.validate(device, device.thisUpdate) }
     println("PROOF AC#5 attack=late-change,signed-der-stale-wrapper-launder,rollback,fork,namespace,unavailable,wrong-media,oversize red=CRL_STALE+CRL_UNAVAILABLE consumers=all device-cap=60m")
 }
 

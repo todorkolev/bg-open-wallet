@@ -43,8 +43,14 @@ internal fun testSigningAuthority(
     return SyntheticSigningAuthority(binding, der, broker, earlyRenewalAt)
 }
 
-private fun testRoot(runId: String, start: Instant, teardown: Instant, pathLength: Int = 0):
-    Triple<DeviceSigningRootBinding, ByteArray, DeviceSigningBrokerHandle> {
+internal data class TestSigningRoot(
+    val binding: DeviceSigningRootBinding,
+    val der: ByteArray,
+    val broker: DeviceSigningBrokerHandle,
+    val privateKey: java.security.PrivateKey,
+)
+
+internal fun testRoot(runId: String, start: Instant, teardown: Instant, pathLength: Int = 0): TestSigningRoot {
     val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
     val name = X500Name("CN=synthetic-signing-ca-v1")
     val der = JcaX509v3CertificateBuilder(name, BigInteger.ONE, Date.from(start),
@@ -53,14 +59,15 @@ private fun testRoot(runId: String, start: Instant, teardown: Instant, pathLengt
         .addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
         .build(JcaContentSignerBuilder("SHA256withECDSA").build(key.private)).encoded
     val digest = sha256Hex(der)
-    return Triple(DeviceSigningRootBinding(runId, start, teardown, digest, digest), der, object : DeviceSigningBrokerHandle {
+    val broker = object : DeviceSigningBrokerHandle {
         override fun publicKeySpki(): ByteArray = key.public.encoded
         override fun signCertificateOrCrl(tbsDer: ByteArray): ByteArray = Signature.getInstance("SHA256withECDSA").run {
             initSign(key.private)
             update(tbsDer)
             sign()
         }
-    })
+    }
+    return TestSigningRoot(DeviceSigningRootBinding(runId, start, teardown, digest, digest), der, broker, key.private)
 }
 
 internal fun checkRootRefusals(runId: String, start: Instant, assertThat: (Boolean, String) -> Unit) {

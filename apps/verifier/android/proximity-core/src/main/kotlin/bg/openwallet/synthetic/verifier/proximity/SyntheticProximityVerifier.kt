@@ -16,11 +16,9 @@ import bg.openwallet.androidwallet.ProximitySessionBinding
 import bg.openwallet.androidwallet.ProximityTransport
 import bg.openwallet.androidwallet.WalletOwnedMdocEngagement
 import java.security.GeneralSecurityException
-import java.security.KeyPair
-import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
-import java.time.Instant
 import javax.crypto.Cipher
 
 enum class ProximityFixture { ADULT, UNDER_18, READER_AUTH_UNSET, NULL_CERTIFICATE, FOREIGN_ROOT, EXPIRED_CERTIFICATE }
@@ -55,12 +53,10 @@ data class CompletedCheck(
 class SyntheticProximityVerifier internal constructor(
     private val keys: ReaderAuthKeyStore,
     private val registration: SyntheticReaderRegistration,
-    credentialIssuer: KeyPair = p256KeyPair(),
-    private val fixtureIssuer: PrivateKey = credentialIssuer.private,
+    private val holder: SyntheticAgeHolder = SyntheticAgeHolder.load(),
+    private val admittedIaca: X509Certificate = holder.admittedIaca,
     private val newEraser: () -> ProximitySessionEraser = { ProximitySessionEraser() },
 ) {
-    private val trustedCredentialIssuer = credentialIssuer.public
-
     fun check(
         fixture: ProximityFixture,
         onProgress: (ExchangeStage) -> Unit = {},
@@ -109,7 +105,7 @@ class SyntheticProximityVerifier internal constructor(
         val readerAuthentication = wire.readerAuthentication(transcript, items)
         val registration = registration.current
         val detached = ReaderAuthenticator(keys).authenticate(registration, certificateFor(fixture), readerAuthentication, eraser)
-        val deviceKey = DeviceAuthenticationKey.generate()
+        val deviceKey = holder.deviceKey
         val binding = ProximitySessionBinding(engagement.publicKey, readerKey.public, registration.leaf, deviceKey.publicKey)
         progress(ExchangeStage.READER_AUTH_VERIFIED)
 
@@ -131,16 +127,13 @@ class SyntheticProximityVerifier internal constructor(
             requestedFinalSessionStatus = ProximityPresentationClient.FINAL_SESSION_STATUS,
         )
         val signature = holderResponse(request, fixture, deviceKey)?.let(eraser::own)
-        val proof = signature?.let {
-            val credential = wire.issueFixtureCredential(deviceKey.publicKey as ECPublicKey, fixtureIssuer, Instant.now())
-            FixtureAgeProof(credential, it)
-        }
+        val proof = signature?.let { FixtureAgeProof(eraser.own(holder.issuerSigned()), it) }
         val response = holderChannel.encryptDeviceResponse(wire.fixtureResponse(proof))
         eraser.own(response.ciphertextAndTag)
         val ciphertext = wire.terminalCiphertext(eraser.own(response.encoded))
         val plaintext = wire.crypt(Cipher.DECRYPT_MODE, sessionKeys.device, direction = 1, ciphertext, BufferKind.RESPONSE)
         val received = wire.readFixtureResponse(plaintext)
-        if (received != null) wire.verifyAgeProof(received, trustedCredentialIssuer, deviceAuthentication, Instant.now())
+        if (received != null) wire.verifyAgeProof(received, admittedIaca, deviceAuthentication, holder.verificationTime)
         return CheckOutcome.Verified(ageOver18 = received != null)
     }
 

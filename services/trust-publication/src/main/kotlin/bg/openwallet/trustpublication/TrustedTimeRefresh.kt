@@ -115,15 +115,18 @@ class TrustedTimeConsumer(
 
             val serverTime = payload.instant("server_time")
             val expires = payload.instant("expires_at")
+            if (currentMonotonicNanos < responseMonotonicNanos || currentBootEpoch.isBlank()) reject(RefusalCode.REFRESH_REBOOT)
+            // The proof was issued after the challenge was sent. This bounds its age using monotonic time.
+            val maximumProofAge = Duration.ofNanos(currentMonotonicNanos - requestMonotonicNanos)
+            if (expires != serverTime.plusSeconds(profile.refreshExpirySeconds) ||
+                maximumProofAge >= Duration.between(serverTime, expires)) reject(RefusalCode.REFRESH_EXPIRED)
             val wallNow = wallClock.instant()
-            if (expires != serverTime.plusSeconds(profile.refreshExpirySeconds) || wallNow >= expires) reject(RefusalCode.REFRESH_EXPIRED)
             if (Duration.between(wallNow, serverTime).abs() > Duration.ofMinutes(profile.issuedAtSkewMinutes)) reject(RefusalCode.REFRESH_SKEW)
             if (serverTime < context.runStart || serverTime < anchorIssued ||
                 serverTime >= context.teardown || serverTime >= anchorExpires) reject(RefusalCode.REFRESH_STALE)
-            if (currentMonotonicNanos < responseMonotonicNanos || currentBootEpoch.isBlank()) reject(RefusalCode.REFRESH_REBOOT)
             val previousDigest = anchorPayload.text("previous_digest")
             val head = if (chainPages.isNotEmpty()) {
-                chainVerifier.verify(chainPages, anchorSequence, anchorDigest, prior?.head, wallNow)
+                chainVerifier.verify(chainPages, anchorSequence, anchorDigest, prior?.head, serverTime)
             } else {
                 val linked = when {
                     anchorSequence == 0L -> previousDigest == profile.emptyChainValue && anchorDigest == expectedGenesisDigest
@@ -165,7 +168,9 @@ class TrustedTimeConsumer(
             else -> reject(RefusalCode.REFRESH_STALE)
         }
         if (elapsed > maximum) reject(RefusalCode.REFRESH_STALE)
-        return seed.signedUtc.plus(elapsed)
+        val now = seed.signedUtc.plus(elapsed)
+        if (now >= current.head.expiresAt) reject(RefusalCode.REFRESH_STALE)
+        return now
     }
 
     fun diagnosticState(): TrustedTimeState? = accepted?.seed

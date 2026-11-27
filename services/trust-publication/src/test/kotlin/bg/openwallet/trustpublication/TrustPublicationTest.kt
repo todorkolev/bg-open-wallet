@@ -21,6 +21,7 @@ fun main(args: Array<String>) {
         "challenge-bound-trusted-time-ac2" to ::challengeBoundTrustedTime,
         "refresh-head-chain-break-ac2" to ::refreshHeadChainBreak,
         "refresh-trusted-time-catch-up" to ::refreshTrustedTimeCatchUp,
+        "refresh-trusted-time-signed-head-expiry" to ::refreshTrustedTimeSignedHeadExpiry,
         "bounded-atomic-chain-recovery-ac3" to ::boundedAtomicChainRecovery,
         "tls-and-disabled-boundaries-ac4" to ::tlsAndDisabledBoundaries,
         "full-publication-under-inherited-roots-ac14" to ::fullPublicationUnderInheritedRoots,
@@ -166,10 +167,14 @@ private fun challengeBoundTrustedTime() {
             .exceptionOrNull().isRefusal(RefusalCode.REFRESH_SKEW))
     }
     fresh().also { (candidate, c, p) ->
-        candidate.clock.now = candidate.clock.now.plusSeconds(61)
         val client = timeConsumer(candidate)
-        check(runCatching { client.verifyAndSeed(p.bytes(), c, candidate.anchors.current(), 0, 1, 1, "boot") }
+        val head = candidate.anchors.current()
+        val signedTime = candidate.clock.now
+        check(runCatching { client.verifyAndSeed(p.bytes(), c, head, 0, 1,
+            Duration.ofSeconds(candidate.profile.refreshExpirySeconds).toNanos(), "boot") }
             .exceptionOrNull().isRefusal(RefusalCode.REFRESH_EXPIRED))
+        candidate.clock.now = signedTime.plusSeconds(candidate.profile.refreshExpirySeconds + 1)
+        check(client.verifyAndSeed(p.bytes(), c, head, 0, 1, 1, "boot").signedUtc == signedTime)
     }
     fresh().also { (candidate, c, p) ->
         val real = candidate.anchors.current()
@@ -300,6 +305,37 @@ private fun refreshTrustedTimeCatchUp() {
     check(nextSeed.anchorSequence == nextTip.sequence && nextSeed.anchorDigest == sha256Hex(nextTip.compact.bytes()))
     check(consumer.trustedNow(2, "boot-after-offline", "LOW") == nextSeed.signedUtc)
     check(runCatching { consumer.trustedNow(2, "boot-first", "LOW") }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_REBOOT))
+}
+
+private fun refreshTrustedTimeSignedHeadExpiry() {
+    val env = TestEnvironment.create()
+    val direct = timeConsumer(env)
+    val genesis = env.anchors.current()
+    val firstChallenge = B64.encodeToString(ByteArray(32) { 83 })
+    val firstProof = env.refresh.refresh(refreshRequest(env, firstChallenge))
+    direct.verifyAndSeed(firstProof.bytes(), firstChallenge, genesis, 0, 1, 1, "boot")
+    env.clock.now = RUN_START.plus(Duration.ofMinutes(15))
+    check(env.anchors.heartbeatIfDue())
+    val head = env.anchors.current()
+    check(head.sequence == 1L)
+    val page = Jcs.encode(env.anchors.chainPage(0, head.sequence))
+    val signedTime = head.expiresAt.minusSeconds(20)
+    env.clock.now = signedTime
+    val challenge = B64.encodeToString(ByteArray(32) { 84 })
+    val proof = env.refresh.refresh(refreshRequest(env, challenge))
+    env.clock.now = signedTime.plusSeconds(30)
+    check(env.clock.now > head.expiresAt)
+    for ((consumer, pages) in listOf(direct to emptyList(), timeConsumer(env) to listOf(page))) {
+        val seed = consumer.verifyAndSeed(proof.bytes(), challenge, head, 2, 3, 3, "boot", chainPages = pages)
+        check(seed.signedUtc == signedTime)
+        val boundary = seed.monotonicReadingNanos + Duration.ofSeconds(20).toNanos()
+        for (risk in listOf("LOW", "ELEVATED")) {
+            check(consumer.trustedNow(boundary - 1, "boot", risk) == head.expiresAt.minusNanos(1))
+            for (at in listOf(boundary, boundary + 1)) {
+                check(runCatching { consumer.trustedNow(at, "boot", risk) }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
+            }
+        }
+    }
 }
 
 private fun boundedAtomicChainRecovery() {

@@ -4,9 +4,14 @@ import bg.openwallet.androidwallet.AdmissionProfile
 import bg.openwallet.androidwallet.KeyAdapterSelector
 import bg.openwallet.androidwallet.SyntheticOpaqueKeyAdapter
 import bg.openwallet.androidwallet.TypedValidationResult
+import bg.openwallet.statusservice.CrlKind
+import bg.openwallet.statusservice.CrlPublisher
 import bg.openwallet.statusservice.EmbeddedPostgres
 import bg.openwallet.validationservice.FindingCode
+import bg.openwallet.validationservice.PadesRequest
+import bg.openwallet.validationservice.ValidationContext
 import bg.openwallet.validationservice.ValidationOutcome
+import bg.openwallet.validationservice.ValidationService
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -22,6 +27,7 @@ private val START = Instant.now().truncatedTo(ChronoUnit.SECONDS)
 private val TESTS: LinkedHashMap<String, (EmbeddedPostgres) -> Unit> = linkedMapOf(
     "ac1-manifest-lane-parity" to ::ac1ManifestLaneParity,
     "ac2-ca-pades-validation" to ::ac2CaPadesValidation,
+    "device-signing-crl-publication" to { deviceSigningCrlPublication() },
     "ctr044-http-and-jdk-chain-oracle" to ::ctr044Http,
     "ac3-typed-validation-history" to ::ac3TypedValidationHistory,
     "ac4-rotation-crash-revocation" to ::ac4RotationCrashRevocation,
@@ -128,6 +134,29 @@ private fun ctr044Http(postgres: EmbeddedPostgres) {
     checkRootRefusals(runId, START, ::checkThat)
     val authority = testSigningAuthority(runId, START, START.plus(Duration.ofDays(2)), START.plusSeconds(30))
     exerciseSigningHttp(authority, START, ::checkThat)
+}
+
+private fun deviceSigningCrlPublication() {
+    val runId = id(127)
+    val root = testRoot(runId, START, START.plus(Duration.ofDays(2)))
+    val authority = SyntheticSigningAuthority(root.binding, root.der, root.broker)
+    val manifest = validManifest()
+    val flow = DeviceSigningFlow(ManifestAdmission.admit(manifest), { manifest }, runId, TestClock(START), authority)
+    val unit = flow.stage("status-service-crl", id(128))
+    val signed = flow.signAndValidate("status-service-crl", unit, CanonicalWysiwys.prepare(intent("status-service-crl"), START))
+    val publisher = CrlPublisher(DeviceSigningCanon.PROFILE_ID, runId, "synthetic-signing-ca-v1.${sha256Hex(authority.rootCertificate.publicKey.encoded)}",
+        authority.rootCertificate, root.privateKey)
+    val publication = publisher.publish("device-signing", CrlKind.DEVICE_SIGNING, START, emptyList())
+    val validator = ValidationService()
+    val context = ValidationContext("PAdES-B-B", DeviceSigningCanon.PROFILE_ID, "1",
+        "synthetic-device-signing-policy-v1", "1", START)
+    val report = validator.validate(PadesRequest(context, signed.signedPdf, root.der, publication.der.bytes(), START))
+    checkThat(report.result == ValidationOutcome.VALID, "SVC-VAL accepts the exact scoped SVC-STATUS CRL: ${report.findings}")
+
+    val revoked = publisher.publish("device-signing", CrlKind.DEVICE_SIGNING, START, listOf(unit.issued.serial))
+    val rejected = validator.validate(PadesRequest(context, signed.signedPdf, root.der, revoked.der.bytes(), START))
+    checkThat(rejected.result == ValidationOutcome.INVALID && rejected.findings.any { it.code == FindingCode.REVOKED },
+        "SVC-VAL applies a revocation from the same SVC-STATUS publisher")
 }
 
 private fun ac3TypedValidationHistory(postgres: EmbeddedPostgres) {
