@@ -77,9 +77,9 @@ export function renderPage(page: Page): string {
     ${receipt.reference ? `<p>${t("reference")} <code>${escape(receipt.reference)}</code></p>` : ""}
     ${receipt.auditReference ? `<p>${t("auditReference")} <code>${escape(receipt.auditReference)}</code></p>` : ""}
     <a href="${localized}">${t(config.id)}</a></section>`
-    : code ? `<div class="notice" role="${state === "signed-out" ? "status" : "alert"}" aria-live="${state === "signed-out" ? "polite" : "assertive"}">
+    : code ? `<div class="notice" data-reason="${escape(code)}" role="${state === "signed-out" ? "status" : "alert"}" aria-live="${state === "signed-out" ? "polite" : "assertive"}">
       <p>${t(state === "expired" ? "expired" : code === "INVALID_INPUT" ? "invalid" : state === "error" ? "error" :
-        state === "signed-out" ? "signedOut" : "denied")}</p>${state !== "signed-out" ? `<code>${escape(code)}</code>` : ""}</div>` : "";
+        state === "signed-out" ? "signedOut" : "denied")}</p></div>` : "";
   return `<!doctype html>
 <html lang="${locale}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -89,8 +89,7 @@ export function renderPage(page: Page): string {
 <a class="skip" href="#main">${t("skip")}</a>
 <header><div class="utility"><span>BG Open Wallet / ${t("portal")}</span>
 <nav aria-label="${t("language")}"><a href="${path}?lang=bg" lang="bg" hreflang="bg"${locale === "bg" ? ' aria-current="true"' : ""}>Български</a>
-<a href="${path}?lang=en" lang="en" hreflang="en"${locale === "en" ? ' aria-current="true"' : ""}>English</a></nav></div>
-<div class="test-banner">${t("banner")}</div></header>
+<a href="${path}?lang=en" lang="en" hreflang="en"${locale === "en" ? ' aria-current="true"' : ""}>English</a></nav></div></header>
 <main id="main" tabindex="-1">
 <div class="title"><div><h1>${t(config.id)}</h1><p>${t(`${config.id}.help`)}</p></div>
 ${session ? `<form method="post" action="${path}/logout?lang=${locale}">${csrf}<button class="secondary" type="submit">${t("logout")}</button></form>` : ""}</div>

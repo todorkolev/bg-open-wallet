@@ -29,7 +29,7 @@ a:hover { text-decoration-thickness: .14em; }
 }
 .skip:focus { transform: none; }
 .shell { width: min(var(--shell), calc(100% - 3rem)); margin-inline: auto; }
-header { background: #fff; }
+header { background: #fff; border-bottom: 1px solid var(--line); }
 .utility, .title {
   display: flex;
   align-items: center;
@@ -43,10 +43,7 @@ header { background: #fff; }
 nav { display: flex; flex-wrap: wrap; gap: 1.1rem; }
 nav a { display: inline-flex; align-items: center; min-height: 2.75rem; padding-inline: .15rem; }
 nav [aria-current] { color: var(--ink); text-decoration-thickness: .16em; font-weight: 720; }
-.notice-band { background: #fbe6b9; color: #573005; }
-.notice-band p { display: flex; flex-wrap: wrap; gap: .15rem 1.5rem; margin-block: 0; padding-block: .65rem; color: inherit; max-width: none; }
-.notice-band span, .notice-band strong { font-size: .82rem; font-weight: 750; letter-spacing: .02em; }
-main { padding-block: 2.5rem 4rem; }
+main { padding-block: 1.75rem 3rem; }
 .title { align-items: flex-end; border-bottom: 2px solid var(--accent); padding-bottom: 1.25rem; margin-bottom: 1.5rem; }
 h1, h2, h3 { line-height: 1.2; margin: 0 0 .65rem; text-wrap: balance; }
 h1 { font-size: 2.25rem; }
@@ -117,3 +114,6 @@ code { overflow-wrap: anywhere; }
   .brand span { display: block; margin: 0; padding: 0; border: 0; }
   .filters > div { flex-basis: 100%; }
 }
+
+.sign-in, .receipt:not(:empty) { border-radius: .65rem; box-shadow: 0 6px 18px #15392d0d; }
+#read-only { padding: .65rem .85rem; border-radius: .4rem; background: #e2ece9; }

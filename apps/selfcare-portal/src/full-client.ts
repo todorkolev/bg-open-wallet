@@ -17,6 +17,9 @@ const messages = {
     unitsEmpty: "Няма устройства за този профил.",
     unitsLoaded: "Състоянията на устройствата са обновени.",
     unit: "Устройство",
+    target: "Потвърдете действието за устройство",
+    checkStatus: "Обновете списъка, за да проверите състоянието.",
+    readNotice: "Използвайте еднократния код от известието в пощенската кутия.",
     unitRejected: "Изберете устройство от актуалния списък.",
     activationApproved: "Активирането е потвърдено. Довършете го в новия портфейл.",
     states: {
@@ -42,6 +45,9 @@ const messages = {
     unitsEmpty: "There are no Wallet Units for this account.",
     unitsLoaded: "Wallet Unit statuses are up to date.",
     unit: "Wallet Unit",
+    target: "Confirm this action for device",
+    checkStatus: "Refresh the device list to check the status.",
+    readNotice: "Use the one-time code from the sender to read the notice in the mailbox.",
     unitRejected: "Choose a Wallet Unit from the current list.",
     activationApproved: "Activation approved. Finish activating in the new wallet.",
     states: {
@@ -116,6 +122,7 @@ function clearUnits() {
   emptyInventory.hidden = true;
   unitSelect.length = 1;
   lifecycleForm.hidden = true;
+  updateTarget();
 }
 
 function clearReceipt() {
@@ -130,7 +137,7 @@ function resetSession() {
   if (deviceControls) {
     deviceControls.hidden = true;
     outcome.hidden = true;
-    outcome.textContent = "";
+    for (const id of ["unit-action", "unit-result", "unit-next"]) element(id).textContent = "";
     mailboxLink.hidden = true;
     clearUnits();
   }
@@ -316,11 +323,29 @@ authConfirm.addEventListener("click", () => perform(async () => {
   }, Math.max(0, session.expiresAt - Date.now()));
 }));
 
-function showOutcome(result) {
-  outcome.textContent = copy.states[result.state] ?? "";
+function actionLabel() {
+  return element("full-action").selectedOptions[0].textContent;
+}
+
+function updateTarget() {
+  if (!unitSelect) return;
+  const target = element("full-action-summary");
+  target.hidden = !unitSelect.value;
+  target.textContent = unitSelect.value ? actionLabel() + " · " + copy.target + " " + unitSelect.value : "";
+  element("full-action-confirm").disabled = !unitSelect.value || unitSelect.disabled;
+}
+
+unitSelect?.addEventListener("change", updateTarget);
+element("full-action")?.addEventListener("change", updateTarget);
+
+function showOutcome(result, action, unitReference) {
+  const label = copy.states[result.state] ?? copy.error;
+  element("unit-action").textContent = action + " · " + unitReference;
+  element("unit-result").textContent = label;
+  element("unit-next").textContent = result.state === "REVOKED" ? copy.readNotice : copy.checkStatus;
   outcome.hidden = false;
   mailboxLink.hidden = result.state !== "REVOKED";
-  status(outcome.textContent);
+  status(label);
 }
 
 async function loadUnits(current) {
@@ -342,7 +367,8 @@ async function loadUnits(current) {
     }
   });
   if (Array.from(unitSelect.options).some((option) => option.value === selected)) unitSelect.value = selected;
-  if (unitSelect.length === 2) unitSelect.selectedIndex = 1;
+  else unitSelect.value = "";
+  updateTarget();
   inventory.hidden = result.units.length === 0;
   emptyInventory.textContent = copy.unitsEmpty;
   emptyInventory.hidden = result.units.length !== 0;
@@ -352,9 +378,6 @@ async function loadUnits(current) {
 
 element("full-load-unit")?.addEventListener("click", () => perform(async () => {
   if (!session) return;
-  outcome.hidden = true;
-  mailboxLink.hidden = true;
-  clearUnits();
   status(await loadUnits(session) ? copy.unitsLoaded : copy.unitsEmpty);
 }));
 
@@ -363,17 +386,26 @@ lifecycleForm?.addEventListener("submit", (event) => {
   perform(async () => {
     if (!session) return;
     const current = session;
-    const action = element("full-action").value;
+    const actionSelect = element("full-action");
+    const action = actionSelect.value;
     const unitReference = unitSelect.value;
-    const challenge = await send("lifecycle/start", { action, unitReference }, current);
-    const confirmation = await assertion(challenge);
-    if (session !== current) throw new Error("SESSION_EXPIRED");
-    const result = await send("lifecycle/complete", confirmation, current);
-    if (session !== current) throw new Error("SESSION_EXPIRED");
-    showOutcome(result);
-    clearUnits();
-    element("full-load-unit").focus();
-    await loadUnits(current);
+    if (!unitReference) throw new Error("UNIT_REFERENCE_REJECTED");
+    const label = actionLabel();
+    updateTarget();
+    unitSelect.disabled = actionSelect.disabled = element("full-action-confirm").disabled = true;
+    try {
+      const challenge = await send("lifecycle/start", { action, unitReference }, current);
+      const confirmation = await assertion(challenge);
+      if (session !== current) throw new Error("SESSION_EXPIRED");
+      const result = await send("lifecycle/complete", confirmation, current);
+      if (session !== current) throw new Error("SESSION_EXPIRED");
+      showOutcome(result, label, unitReference);
+      element("full-load-unit").focus();
+      await loadUnits(current);
+    } finally {
+      unitSelect.disabled = actionSelect.disabled = false;
+      updateTarget();
+    }
   });
 });
 

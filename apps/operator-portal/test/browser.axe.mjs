@@ -184,3 +184,85 @@ test("pinned axe scans all five modules in both languages and six states", { tim
     }
   }
 });
+
+test("static Operator hides writes for a read-only peer and binds writable commands to the selected record version", { timeout: 30_000 }, async (t) => {
+  const chrome = await browser(t);
+  const axe = await axeSource();
+  const assets = new Map(await Promise.all([
+    ["/modules/rp-registrar", "index.html", "text/html"], ["/style.css", "style.css", "text/css"],
+    ["/app.js", "app.js", "text/javascript"],
+  ].map(async ([path, file, media]) => [path, { body: await readFile(new URL(`../static/${file}`, import.meta.url)), media }])));
+  assets.set("/__axe.js", { body: axe, media: "text/javascript" });
+  let writable = false;
+  let submitted;
+  const server = createServer(async (request, response) => {
+    const path = new URL(request.url, "http://127.0.0.1").pathname;
+    const asset = assets.get(path);
+    if (asset) return response.writeHead(200, { "content-type": asset.media }).end(asset.body);
+    const json = (status, value) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+    if (path === "/api/modules/rp-registrar/session") return json(200, {
+      roles: ["REGISTRAR", "MAKER"], remaining: 60, csrf: "fixture",
+      commands: writable ? [{ action: "SUSPEND_RP", fields: [] }] : [], filters: {}, options: {},
+    });
+    if (path === "/api/modules/rp-registrar/view") return json(200, { tables: [{
+      kind: "relyingParties", fields: ["reference", "version", "status", "admission"], rows: [
+        { reference: "RP-FIRST", version: 4, status: "REGISTERED", admission: "ADMITTED" },
+        { reference: "RP-SECOND", version: 7, status: "REGISTERED", admission: "ADMITTED" },
+      ],
+    }] });
+    if (path === "/api/modules/rp-registrar/changes") {
+      const bytes = [];
+      for await (const chunk of request) bytes.push(chunk);
+      submitted = Object.fromEntries(new URLSearchParams(Buffer.concat(bytes).toString()));
+      return json(202, { state: "PENDING", reference: "CHANGE-SECOND" });
+    }
+    json(404, { error: "ROUTE_REFUSED" });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const base = `http://127.0.0.1:${server.address().port}/modules/rp-registrar?lang=en`;
+  const wait = async (expression) => {
+    for (let i = 0; i < 100; i++) {
+      if (await chrome.run(expression)) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.fail(expression);
+  };
+  await chrome.send("Page.navigate", { url: base });
+  await wait("document.querySelector('#tables tbody') && !document.getElementById('workspace').hidden");
+  assert.equal(await chrome.run("document.querySelector('#read-only').textContent"), "This module is read-only.");
+  assert.equal(await chrome.run("document.querySelector('#command-forms form') === null"), true);
+
+  writable = true;
+  await chrome.send("Page.navigate", { url: base + "&writable" });
+  await wait("Boolean(document.querySelector('#command-forms form'))");
+  assert.equal(await chrome.run("document.getElementById('read-only').hidden"), true);
+  await chrome.run("document.querySelector('#command-forms details').open = true");
+  assert.equal(await chrome.run("document.querySelector('#command-forms button').disabled"), true);
+  await chrome.run(`{
+    const select = document.querySelector("#command-forms select");
+    select.value = "RP-SECOND";
+    select.dispatchEvent(new Event("change"));
+  }`);
+  assert.deepEqual(await chrome.run(`Array.from(document.querySelectorAll('[name=reference],[name=version]'), input =>
+    [input.value, input.readOnly])`), [["RP-SECOND", true], ["7", true]]);
+  await chrome.run(`new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "/__axe.js";
+    script.onload = resolve;
+    script.onerror = reject;
+    document.head.append(script);
+  })`);
+  assert.deepEqual(await chrome.run(`axe.run(document, { runOnly: {
+    type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"],
+  } }).then(result => result.violations.map(violation => violation.id))`), []);
+  await chrome.run(`{
+    document.querySelector("[name=approval]").value = "fixture-approval";
+    document.querySelector("#command-forms button").click();
+  }`);
+  await wait("document.querySelector('#receipt').dataset.state === 'PENDING'");
+  assert.deepEqual(submitted, {
+    action: "SUSPEND_RP", reference: "RP-SECOND", version: "7", csrf: "fixture", approval: "fixture-approval",
+  });
+  t.diagnostic("static axe scans: 1, violations: 0");
+});

@@ -72,7 +72,7 @@ test("BGOW-001.92 real portal, SDK, signed request, wallet handoff and backend r
   assert.equal(both.filter((reply) => reply.response.status === 200).length, 1);
   assert.equal(ok.value.result.outcome, "VALID");
   assert.deepEqual(ok.value.result.claims, { family_name: "Synthetic", given_name: "Person", personal_administrative_number: "SYN-0001" });
-  assert.match(ok.value.rendered, /Typed result: VALID/);
+  assert.match(ok.value.rendered, /data-outcome="VALID">Valid presentation/);
   assert.match(ok.value.rendered, /<dd>Synthetic<\/dd>/);
   const postDeliveryReplay = await callback(valid.path, valid.response);
   assert.equal(postDeliveryReplay.status, 409);
@@ -86,7 +86,7 @@ test("BGOW-001.92 real portal, SDK, signed request, wallet handoff and backend r
     assert.equal(result.value.result.outcome, expected);
     assert.ok(result.value.result.findingCodes.includes(finding), JSON.stringify(result.value.result));
     assert.equal(Object.hasOwn(result.value.result, "claims"), false);
-    assert.match(result.value.rendered, new RegExp(`Типизиран резултат: ${expected}`));
+    assert.match(result.value.rendered, new RegExp(`data-outcome="${expected}"`));
   }
 
   const missingRp = await post(restarted.base, "/api/presentations", AGE);

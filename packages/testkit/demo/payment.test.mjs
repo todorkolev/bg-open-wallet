@@ -11,7 +11,7 @@ const API = new URL("upstream/eu-digital-identity-wallet/eudi-doc-standards-and-
 const authorization = (html) => html.match(/id="authorized-payload" lang="en">([^<]+)/)[1]
   .replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
 const field = (html, name) => html.match(new RegExp(`name="${name}" value="([^"]+)"`))[1];
-const authorizedField = (html, id) => html.match(new RegExp(`id="${id}-outcome" lang="en">([^<]+)`))[1];
+const authorizedField = (html, id) => html.match(new RegExp(`id="${id}-outcome" data-outcome="([^"]+)"`))[1];
 
 function assertOutcomes(html, wallet, psp, payment) {
   assert.deepEqual(["wallet", "psp", "payment"].map((id) => authorizedField(html, id)), [wallet, psp, payment]);
@@ -51,7 +51,7 @@ for (const [type, metadata] of Object.entries(TRANSACTIONS)) {
     assert.equal(encodedJson, canonicalize(authorized));
     assert.equal(common.binding, sha256(Buffer.from(encodedJson).toString("base64url")));
     assertOutcomes(html, "PENDING", "PENDING", "NOT_STARTED");
-    assert.match(html, /SYNTHETIC TEST \/ NOT CERTIFIED/);
+    assert.doesNotMatch(html, /SYNTHETIC TEST \/ NOT CERTIFIED/);
   });
 
   test(`${type} refuses missing dynamic-linking data before allocating a transaction`, async (t) => {

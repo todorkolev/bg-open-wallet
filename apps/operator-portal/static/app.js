@@ -1,6 +1,5 @@
 const copy = {
   portal: ["Операторски портал", "Operator portal"],
-  banner: ["САМО ЗА СИНТЕТИЧНИ ТЕСТОВЕ / БЕЗ СЕРТИФИКАЦИЯ", "SYNTHETIC TEST / NOT CERTIFIED"],
   skip: ["Към основното съдържание", "Skip to main content"],
   language: ["Език", "Language"],
   login: ["Вход чрез Keycloak", "Sign in with Keycloak"],
@@ -23,6 +22,10 @@ const copy = {
   "approval.help": ["Проверете предложената промяна, целта и срока ѝ преди одобрение.",
     "Inspect the proposed change, purpose and expiry before approving."],
   records: ["Показани записи", "Records shown"],
+  readOnly: ["Този модул е достъпен само за преглед.", "This module is read-only."],
+  chooseRecord: ["Изберете запис", "Choose a record"],
+  noRecord: ["Няма подходящи записи за това действие.", "There are no eligible records for this action."],
+  BACKEND_READ_ONLY: ["Тази услуга е достъпна само за преглед.", "The service is read-only."],
   empty: ["Няма записи за показване.", "No records to display."],
   filters: ["Филтри за събития", "Event filters"],
   all: ["Всички", "All"],
@@ -336,10 +339,12 @@ async function loadView() {
     const view = await request(`${api}/view?${query}`, { signal: active.controller.signal });
     if (session !== active || version !== requestVersion) return;
     tables.replaceChildren(...view.tables.map(renderTable));
+    forms.replaceChildren(...active.commands.map((command) => renderCommand(command, active, view.tables)));
     message();
   } catch (error) {
     if (version === requestVersion) {
       tables.replaceChildren();
+      forms.replaceChildren();
       handleError(error, active);
     }
   }
@@ -388,7 +393,36 @@ function renderReceipt(result) {
   receipt.append(refresh);
 }
 
-function renderCommand(command, active) {
+const recordTables = {
+  SUSPEND_RP: "relyingParties", REINSTATE_RP: "relyingParties",
+  TRIAGE: "incidents", CONTAIN: "incidents", REQUEST_REVOCATION_NOTICE: "incidents",
+  APPROVE_CHANGE: "changes",
+};
+
+function bindRecord(form, action, rows, submit) {
+  const reference = form.elements.reference;
+  const version = form.elements.version;
+  const select = element("select");
+  const label = element("label", text("chooseRecord"));
+  label.append(select);
+  select.add(new Option(text("chooseRecord"), ""));
+  const candidates = rows.filter((row) => action !== "APPROVE_CHANGE" || row.state === "PENDING");
+  for (const row of candidates) select.add(new Option(row.reference, row.reference));
+  form.prepend(label);
+  reference.readOnly = true;
+  version.readOnly = true;
+  submit.disabled = true;
+  if (!candidates.length) form.prepend(element("p", text("noRecord")));
+  select.addEventListener("change", () => {
+    const target = candidates.find((row) => row.reference === select.value);
+    reference.value = target?.reference ?? "";
+    version.value = target?.version ?? "";
+    submit.disabled = !target;
+  });
+  return select;
+}
+
+function renderCommand(command, active, views) {
   const detail = element("details");
   const form = element("form");
   form.autocomplete = "off";
@@ -398,6 +432,9 @@ function renderCommand(command, active) {
   }
   const submit = element("button", text("submit"));
   form.append(submit);
+  const kind = recordTables[command.action];
+  const target = kind ? bindRecord(form, command.action, views.find((view) => view.kind === kind)?.rows ?? [], submit) : undefined;
+  if (["REGISTER_RP", "REGISTER_PROVIDER"].includes(command.action)) form.elements.version.value = "0";
   detail.append(element("summary", text(command.action)), form);
 
   form.addEventListener("submit", async (event) => {
@@ -414,7 +451,10 @@ function renderCommand(command, active) {
       const result = await request(`${api}/changes`, { method: "POST", body, signal: active.controller.signal });
       if (session !== active) return;
       renderReceipt(result);
-      form.reset();
+      if (!target) {
+        form.reset();
+        if (["REGISTER_RP", "REGISTER_PROVIDER"].includes(command.action)) form.elements.version.value = "0";
+      }
       message();
     } catch (error) {
       handleError(error, active);
@@ -449,7 +489,7 @@ async function begin() {
     logout.hidden = false;
     showFilters(session.filters);
     commands.hidden = !session.commands.length;
-    forms.replaceChildren(...session.commands.map((command) => renderCommand(command, session)));
+    find("read-only").hidden = session.commands.length > 0;
     await loadView();
   } catch (error) {
     if (version !== requestVersion) return;

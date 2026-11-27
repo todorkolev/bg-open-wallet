@@ -1,6 +1,5 @@
 const copy = {
   portal: ["Операторски портал", "Operator portal"],
-  banner: ["САМО ЗА СИНТЕТИЧНИ ТЕСТОВЕ / БЕЗ СЕРТИФИКАЦИЯ", "SYNTHETIC TEST / NOT CERTIFIED"],
   skip: ["Към основното съдържание", "Skip to main content"],
   language: ["Език", "Language"],
   login: ["Вход чрез Keycloak", "Sign in with Keycloak"],

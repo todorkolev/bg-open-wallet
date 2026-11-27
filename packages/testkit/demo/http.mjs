@@ -3,10 +3,12 @@ import { canonicalize } from "../onboarding/oracle/evaluator/jcs.mjs";
 
 const STYLE = `
 :root { color-scheme: light; font: 100%/1.6 system-ui, sans-serif; color: #152d2a; background: #f2f7f5; }
-body { margin: 0 auto; max-width: 52rem; padding: 1.5rem; }
-header, main { background: white; border: 1px solid #768b84; border-radius: .75rem; padding: clamp(1rem, 4vw, 2rem); margin-bottom: 1rem; }
+body { margin: 0 auto; max-width: 56rem; padding: 1rem; }
+header, main { background: white; border: 1px solid #adc3bb; border-radius: .65rem; padding: clamp(1rem, 3vw, 1.5rem); margin-bottom: 1rem; box-shadow: 0 6px 18px #15392d0d; }
 h1, h2 { line-height: 1.2; margin-block: 0 .75rem; }
-.banner { font-weight: 700; color: #234e46; }
+header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .5rem 1rem; }
+header h1 { font-size: clamp(1.45rem, 4vw, 2rem); margin: 0; }
+[aria-current="page"] { font-weight: 700; }
 nav { display: flex; gap: 1rem; flex-wrap: wrap; }
 a { color: #005c4b; }
 label, dt { display: block; font-weight: 700; margin-top: .75rem; }
@@ -14,9 +16,19 @@ dd { margin-inline-start: 0; overflow-wrap: anywhere; }
 input, select, button { box-sizing: border-box; max-width: 100%; font: inherit; padding: .55rem .8rem; border: 1px solid #48665f; border-radius: .4rem; }
 input { width: 28rem; }
 button { margin-block: .75rem .25rem; color: white; background: #005747; cursor: pointer; }
-button + button { margin-inline-start: .5rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+.key-facts, .results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem 1.5rem; margin-block: .75rem; }
+.key-facts dt, .results dt { margin: 0; }
+.key-facts dd { font-size: 1.04rem; }
+.results { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: .7rem 0; border-block: 1px solid #adc3bb; }
+.results dd { margin-top: .2rem; }
+details { margin-top: .9rem; }
+@media (max-width: 33rem) { .key-facts, .results { grid-template-columns: 1fr; } }
 :focus-visible { outline: .2rem solid #a13e02; outline-offset: .2rem; }
 summary { cursor: pointer; }
+.recovery { display: inline-flex; align-items: center; min-height: 2.65rem; padding: 0 .75rem; margin-top: .35rem;
+  border: 1px solid #48665f; border-radius: .4rem; font-weight: 650; }
+.recovery:hover { background: #edf4f1; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #edf4f1; padding: .75rem; }
 fieldset { border: 1px solid #768b84; margin: 1rem 0; }
 legend { font-weight: 700; }
@@ -170,29 +182,76 @@ export function escapeHtml(value) {
 
 export const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
 
-export function page({ lang, title, state, message, content = "", script = "" }) {
+const LOCALE_SCRIPT = `
+function swapLanguage() {
+  const current = document.querySelector("main");
+  const template = document.querySelector("#alternate");
+  const replacement = template.content.firstElementChild;
+  for (const control of current.querySelectorAll("input:not([type=hidden]), select")) {
+    const translated = replacement.querySelector("#" + CSS.escape(control.id));
+    if (translated) {
+      translated.value = control.value;
+      if (control.type === "password") control.value = "";
+    }
+  }
+  for (const detail of current.querySelectorAll("details[id]")) {
+    const translated = replacement.querySelector("#" + CSS.escape(detail.id));
+    if (translated) translated.open = detail.open;
+  }
+  current.replaceWith(replacement);
+  template.content.replaceChildren(current);
+  const lang = replacement.lang;
+  document.documentElement.lang = lang;
+  document.title = replacement.dataset.title;
+  document.querySelector("h1").textContent = replacement.dataset.title;
+  document.querySelector("nav").setAttribute("aria-label", lang === "bg" ? "Език" : "Language");
+  for (const link of document.querySelectorAll("[data-locale]")) {
+    if (link.lang === lang) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  replacement.dispatchEvent(new Event("translated", { bubbles: true }));
+}
+document.querySelector("nav").addEventListener("click", (event) => {
+  const link = event.target.closest("[data-locale]");
+  if (!link) return;
+  event.preventDefault();
+  if (link.lang !== document.documentElement.lang && !document.querySelector("main").hasAttribute("aria-busy")) swapLanguage();
+});
+`;
+
+export function page({ lang, state, view, script = "" }) {
+  const other = lang === "bg" ? "en" : "bg";
+  const main = (locale) => {
+    const { title, message, content } = view(locale);
+    return `<main lang="${locale}" data-title="${title}" data-state="${state}" tabindex="-1">
+${message ? `<p role="status">${message}</p>` : ""}
+${content}
+</main>`;
+  };
   return `<!doctype html>
 <html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title}</title><style>${STYLE}</style>
+<title>${view(lang).title}</title><style>${STYLE}</style>
 </head>
 <body>
 <header>
-<p class="banner" lang="en">SYNTHETIC TEST / NOT CERTIFIED</p>
-<h1>${title}</h1>
+<h1>${view(lang).title}</h1>
 <nav aria-label="${lang === "bg" ? "Език" : "Language"}">
-<a href="/?lang=bg" lang="bg"${lang === "bg" ? ' aria-current="page"' : ""}>Български</a>
-<a href="/?lang=en" lang="en"${lang === "en" ? ' aria-current="page"' : ""}>English</a>
+<a href="/?lang=bg" lang="bg" data-locale${lang === "bg" ? ' aria-current="page"' : ""}>Български</a>
+<a href="/?lang=en" lang="en" data-locale${lang === "en" ? ' aria-current="page"' : ""}>English</a>
 </nav>
 </header>
-<main data-state="${state}" tabindex="-1">
-<p role="status">${message}</p>
-${content}
-</main>
+${main(lang)}
+<template id="alternate">${main(other)}</template>
+<script>${LOCALE_SCRIPT}</script>
 ${script ? `<script>${script}</script>` : ""}
 </body></html>`;
+}
+
+export function viewCsp(...scripts) {
+  return `script-src ${[LOCALE_SCRIPT, ...scripts].map(scriptDigest).join(" ")}`;
 }
 
 export function viewError(error) {

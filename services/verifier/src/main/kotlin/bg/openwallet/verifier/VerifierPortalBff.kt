@@ -10,12 +10,16 @@ private const val MEMBERSHIP_HOST = "membership.rp.bg-open-wallet.test"
 private const val PORTAL_COOKIE = "__Host-bgow-verifier"
 private const val SESSION_SECONDS = 900L
 private const val SESSION_RENEWAL_SECONDS = REQUEST_TTL_SECONDS + 15
+private const val PID_USE_CASE_ID = "RP-SYN-EGOV-LOGIN"
+private const val CAPABILITIES_PATH = "/api/portal/capabilities"
+private const val ASSISTED_START = "/api/portal/assisted/start"
+private const val ASSISTED_COMPLETE = "/api/portal/assisted/complete"
 private const val REQUESTS_PATH = "/api/portal/requests"
 private const val SESSION_PATH = "/auth/portal/session"
 private val OWNED_PATH = Regex("$REQUESTS_PATH/([A-Za-z0-9_-]{43})(/cancel)?")
 private val TOKEN = Regex("[A-Za-z0-9_-]{43}")
 private val PORTAL_INTENTS = mapOf(
-    "RP-SYN-EGOV-LOGIN" to PresentationIntent("ONLINE_OPENID4VP", ACTIVE_ROUTE_POLICIES.getValue("ONLINE_OPENID4VP").claims),
+    PID_USE_CASE_ID to PresentationIntent("ONLINE_OPENID4VP", ACTIVE_ROUTE_POLICIES.getValue("ONLINE_OPENID4VP").claims),
     "RP-SYN-DEMO-MEMBERSHIP-B" to PresentationIntent(AGE_PROOF_ROUTE, setOf("age_at_least_18")),
     "RP-SYN-DEMO-MEMBERSHIP-A" to PresentationIntent(BROWSER_INTERMEDIARY_ROUTE, setOf("given_name", "member")),
 )
@@ -31,11 +35,16 @@ internal class VerifierPortalBff(
         val csrf: String,
         val expiresAt: Instant,
         val requests: MutableMap<String, Instant> = mutableMapOf(),
+        val assisted: MutableMap<String, Instant> = mutableMapOf(),
     )
 
     private val proxy = PortalProxy(trustedProxyCidrs)
     private val entropy = SystemEntropy()
     private val sessions = mutableMapOf<String, Session>()
+    // Only advertise lanes explicitly composed by the deployment.
+    private val useCases = System.getenv("BGOW_VERIFIER_PORTAL_USE_CASES")?.split(',')?.toSet() ?: setOf(PID_USE_CASE_ID)
+
+    init { require(useCases.isNotEmpty() && PORTAL_INTENTS.keys.containsAll(useCases)) }
 
     fun handles(path: String) = path.startsWith("/api/portal/") || path.startsWith("/auth/portal/")
 
@@ -78,6 +87,10 @@ internal class VerifierPortalBff(
     private fun route(exchange: HttpExchange, origin: String, source: String) {
         val path = exchange.requestURI.rawPath
         val method = exchange.requestMethod
+        if (path == CAPABILITIES_PATH) {
+            if (method != "GET") reject(405, "METHOD_NOT_ALLOWED")
+            return send(exchange, 200, mapOf("useCases" to useCases.sorted(), "assisted" to true))
+        }
         if (path == SESSION_PATH) {
             if (method != "POST") reject(405, "METHOD_NOT_ALLOWED")
             require(exchange.requestBody.read() == -1)
@@ -87,7 +100,7 @@ internal class VerifierPortalBff(
             return send(exchange, 200, mapOf("csrfToken" to session.csrf, "expiresAt" to session.expiresAt.toString()))
         }
         val owned = OWNED_PATH.matchEntire(path)
-        if (path != REQUESTS_PATH && owned == null) reject(404, "ROUTE_NOT_FOUND")
+        if (path !in setOf(REQUESTS_PATH, ASSISTED_START, ASSISTED_COMPLETE) && owned == null) reject(404, "ROUTE_NOT_FOUND")
         val expected = if (owned != null && owned.groupValues[2].isEmpty()) "GET" else "POST"
         if (method != expected) reject(405, "METHOD_NOT_ALLOWED")
         val (_, session) = session(exchange, origin, source)
@@ -95,6 +108,7 @@ internal class VerifierPortalBff(
         if (csrf == null || !MessageDigest.isEqual(csrf.toByteArray(UTF_8), session.csrf.toByteArray(UTF_8))) {
             reject(403, "CSRF_REJECTED")
         }
+        if (path == ASSISTED_START || path == ASSISTED_COMPLETE) return assisted(exchange, session, path)
         if (owned == null) return start(exchange, session)
         val id = owned.groupValues[1]
         val expiresAt = synchronized(this) { session.requests[requestKey(id)] } ?: reject(404, "REQUEST_NOT_FOUND")
@@ -110,15 +124,40 @@ internal class VerifierPortalBff(
         send(exchange, 200, result?.publicResponse() ?: mapOf("requestId" to id, "state" to "PENDING"))
     }
 
-    private fun start(exchange: HttpExchange, session: Session) {
+    private fun input(exchange: HttpExchange): Map<String, Any?> {
         require(exchange.requestHeaders["Content-Type"]?.singleOrNull() == "application/json")
         val body = exchange.requestBody.readNBytes(1025)
-        val input = try {
+        return try {
             require(body.size in 1..1024)
             StrictJson.objectValue(body)
         } catch (_: Exception) {
             reject(400, "REQUEST_REJECTED")
         }
+    }
+
+    private fun assisted(exchange: HttpExchange, session: Session, path: String) {
+        val input = input(exchange)
+        val now = backend.clock.instant()
+        if (path == ASSISTED_START) {
+            require(input.keys == setOf("useCaseId"))
+            if (input["useCaseId"] !in useCases) throw VerifierRefusal(RefusalCode.UNSUPPORTED_ROUTE)
+            val reference = b64Url(entropy.bytes(32))
+            synchronized(this) {
+                session.assisted.values.removeIf { !now.isBefore(it) }
+                if (session.assisted.size >= 32) reject(429, "REQUEST_LIMIT_REACHED")
+                check(session.assisted.putIfAbsent(requestKey(reference), now.plusSeconds(REQUEST_TTL_SECONDS)) == null)
+            }
+            return send(exchange, 201, mapOf("reference" to reference))
+        }
+        require(input.keys == setOf("reference"))
+        val reference = (input["reference"] as? String)?.takeIf(TOKEN::matches) ?: reject(400, "REQUEST_REJECTED")
+        val expiry = synchronized(this) { session.assisted.remove(requestKey(reference)) }
+        if (expiry == null || !now.isBefore(expiry)) reject(410, "ASSISTED_REFERENCE_GONE")
+        send(exchange, 200, mapOf("result" to "TEST_ONLY_ALTERNATIVE_COMPLETED"))
+    }
+
+    private fun start(exchange: HttpExchange, session: Session) {
+        val input = input(exchange)
         require(input.keys == setOf("useCaseId"))
         val useCaseId = input["useCaseId"] as? String ?: reject(400, "REQUEST_REJECTED")
         val intent = PORTAL_INTENTS[useCaseId] ?: throw VerifierRefusal(RefusalCode.UNSUPPORTED_ROUTE)

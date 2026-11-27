@@ -15,14 +15,19 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 
 internal fun verifier() {
     val rootKey = keyPair("rp-root")
     val leafKey = p256()
     val root = certificate("Demo RP access CA", "Demo RP access CA", rootKey, rootKey, 10, true)
     val leaf = certificate("Demo e-government RP", "Demo RP access CA", leafKey, rootKey, 11, false)
-    val issuerKey = p256()
-    val issuerRoot = certificate("Demo PID trust root", "Demo PID trust root", issuerKey, issuerKey, 12, true)
+    val issuerRoot = Files.newInputStream(Path.of("/run/material/pid-iaca.der")).use {
+        CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
+    }
     val rpId = "rp-syn-egov-login"
     val claims = sortedSetOf("family_name", "given_name", "personal_administrative_number")
     val binding = ProjectionBinding(rpId, "urn:bgow:synthetic:service:egov-login", "$rpId-v1",
@@ -53,7 +58,7 @@ internal fun verifier() {
             "previous_digest" to "0".repeat(64), "issued_at" to now.toString(), "expires_at" to teardown.toString(),
             "payload_digest" to digest(canonical(decision)), "payload" to decision), registryKey)
     registry.accept(listOf(projection.toByteArray(Charsets.US_ASCII)))
-    val builder = OnlineRequestBuilder(clock, SystemEntropy(), credentials, hash(issuerKey.public.encoded).copyOf(20))
+    val builder = OnlineRequestBuilder(clock, SystemEntropy(), credentials, hash(issuerRoot.publicKey.encoded).copyOf(20))
     val backend = PresentationBackend(run, clock, builder, registry,
         ValidatedPidPresentation(clock, issuerRoot.encoded, PidStatusProjection { _, _, _ -> LocalStatus.UNKNOWN }))
     val edge = InetAddress.ofLiteral(env("BGOW_VERIFIER_EDGE_ADDRESS"))

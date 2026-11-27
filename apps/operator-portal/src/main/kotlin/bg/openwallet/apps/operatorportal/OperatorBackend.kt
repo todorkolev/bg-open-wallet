@@ -75,6 +75,7 @@ internal class OperatorBackend(
     private val module: OperatorModule,
     endpoint: String,
     private val peer: OperatorPeer = OperatorPeer(),
+    val writesEnabled: Boolean = true,
 ) {
     private val origin = httpsEndpoint(endpoint).also { require(it.rawPath.isEmpty() || it.rawPath == "/") }
     private val route = "/v1/operator/${module.id}"
@@ -119,6 +120,7 @@ internal class OperatorBackend(
     fun submit(identity: OperatorIdentity, fields: Map<String, String>, requests: OperatorRequests): OperatorReceipt {
         authorize(identity)
         if (OperatorRole.AUDITOR in identity.roles) throw OperatorRefusal("AUDITOR_WRITE_DENIED")
+        if (!writesEnabled) throw OperatorRefusal("BACKEND_READ_ONLY")
         val action = fields["action"] ?: throw OperatorRefusal("ACTION_REFUSED")
         if (!module.allowsAction(action, identity.roles)) throw OperatorRefusal("ACTION_REFUSED")
         val command = command(action, fields)

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, X509Certificate } from "node:crypto";
+import {
+  createCipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync,
+  randomBytes, sign, verify, X509Certificate,
+} from "node:crypto";
 import { readFileSync } from "node:fs";
 import { request } from "node:https";
 import { fileURLToPath } from "node:url";
@@ -119,6 +122,56 @@ function fixtureJws(header, payload, key) {
   if (s > order / 2n) Buffer.from((order - s).toString(16).padStart(64, "0"), "hex").copy(raw, 32);
   return `${input}.${raw.toString("base64url")}`;
 }
+function encryptWalletResponse(request, body) {
+  const recipient = request.client_metadata.jwks.keys[0];
+  const sender = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const apu = randomBytes(16);
+  const apv = Buffer.from(request.nonce);
+  const enc = "A256GCM";
+  const protectedHeader = Buffer.from(canonicalize({
+    alg: "ECDH-ES", enc, kid: recipient.kid, epk: sender.publicKey.export({ format: "jwk" }),
+    apu: apu.toString("base64url"), apv: apv.toString("base64url"),
+  })).toString("base64url");
+  const u32 = (value) => {
+    const bytes = Buffer.alloc(4);
+    bytes.writeUInt32BE(value);
+    return bytes;
+  };
+  const secret = diffieHellman({ privateKey: sender.privateKey, publicKey: createPublicKey({ format: "jwk", key: recipient }) });
+  const info = [Buffer.from(enc), apu, apv].flatMap((bytes) => [u32(bytes.length), bytes]);
+  const key = sha256(Buffer.concat([u32(1), secret, ...info, u32(256)]));
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(protectedHeader));
+  const ciphertext = Buffer.concat([cipher.update(canonicalize(body)), cipher.final()]);
+  return [protectedHeader, "", ...[iv, ciphertext, cipher.getAuthTag()].map((bytes) => bytes.toString("base64url"))].join(".");
+}
+
+function fixturePid(request) {
+  const fields = Object.fromEntries(runtime("pid.env").toString().trim().split("\n")
+    .filter((line) => line.startsWith("BGOW_PID_SD_JWT_"))
+    .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+  const signer = createPrivateKey({
+    key: Buffer.from(fields.BGOW_PID_SD_JWT_PRIVATE_KEY_PKCS8, "base64"), format: "der", type: "pkcs8",
+  });
+  const holder = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const disclosures = [["family_name", "Example"], ["given_name", "Person"], ["personal_administrative_number", "SYN-0001"]]
+    .map(([name, value]) => Buffer.from(canonicalize([opaque(16), name, value])).toString("base64url"));
+  const iat = Math.floor(Date.now() / 1000);
+  const jwt = fixtureJws({
+    kid: fields.BGOW_PID_SD_JWT_SIGNER_KEY_VERSION, typ: "dc+sd-jwt", x5c: [fields.BGOW_PID_SD_JWT_CERTIFICATE_CHAIN_DER],
+  }, {
+    _sd: disclosures.map((disclosure) => sha256(disclosure).toString("base64url")).sort(),
+    _sd_alg: "sha-256", cnf: { jwk: holder.publicKey.export({ format: "jwk" }) },
+    exp: iat + 120, iat, nbf: iat, iss: url("pid").origin, vct: "urn:eudi:pid:1",
+    status: { status_list: { idx: 7, uri: url("pid", "/status/demo").href } },
+  }, signer);
+  const presentation = [jwt, ...disclosures, ""].join("~");
+  return presentation + fixtureJws({ typ: "kb+jwt" }, {
+    aud: request.client_id, iat, nonce: request.nonce, sd_hash: sha256(presentation).toString("base64url"),
+  }, holder.privateKey);
+}
+
 function compose(...args) {
   return execFileSync("docker", ["compose", "-f", "docker-compose.yml", "--env-file", ".runtime/compose.env", ...args],
     { cwd: directory, timeout: 20_000, encoding: "utf8" }).trim();
@@ -241,18 +294,21 @@ await check("Keycloak 26.6.2 publishes live workforce discovery and ES256 JWKS",
 const verifierOrigin = url("verifier").origin;
 const requestsPath = "/api/portal/requests";
 const intent = { useCaseId: "RP-SYN-EGOV-LOGIN" };
-async function verifierSession() {
-  const session = status(await call(url("verifier", "/auth/portal/session"), {
-    method: "POST", headers: { origin: verifierOrigin },
+async function verifierSession(label = "verifier") {
+  const origin = url(label).origin;
+  const session = status(await call(url(label, "/auth/portal/session"), {
+    method: "POST", headers: { origin },
   }), 200);
   const cookie = secureCookie(session, "__Host-bgow-verifier");
   const { csrfToken } = json(session);
   assert.match(csrfToken, /^[A-Za-z0-9_-]{43}$/);
-  return { cookie, origin: verifierOrigin, "X-CSRF-Token": csrfToken };
+  return { cookie, origin, "X-CSRF-Token": csrfToken };
 }
 
-await check("Verifier Portal serves static assets and creates a live Kotlin ES256 OpenID4VP request", async () => {
+await check("Verifier serves the advertised PID lane through signed request, encrypted reply and one-time result", async () => {
   await staticPortal("verifier", "verifier");
+  const readiness = json(await call(url("verifier", "/api/portal/capabilities")));
+  assert.deepEqual(readiness, { useCases: [intent.useCaseId], assisted: true });
   const headers = await verifierSession();
   const waiting = json(await post(url("verifier", requestsPath), intent, headers), 201);
   assert.match(waiting.requestId, /^[A-Za-z0-9_-]{43}$/);
@@ -271,7 +327,39 @@ await check("Verifier Portal serves static assets and creates a live Kotlin ES25
   const ownedPath = `${requestsPath}/${waiting.requestId}`;
   assert.equal(json(await call(url("verifier", ownedPath), { headers })).state, "PENDING");
   assert.equal(json(await call(url("verifier", ownedPath), { headers: await verifierSession() }), 404).error, "REQUEST_NOT_FOUND");
-  status(await call(url("verifier", ownedPath + "/cancel"), { method: "POST", headers }), 204);
+  const response = encryptWalletResponse(payload, {
+    state: payload.state, vp_token: { pid: [fixturePid(payload)] },
+  });
+  status(await form(new URL(payload.response_uri), { response }), 200);
+  const result = json(await call(url("verifier", ownedPath), { headers }));
+  assert.equal(result.state, "INDETERMINATE");
+  assert.deepEqual(result.claims, {});
+  assert.ok(result.findingCodes.includes("STATUS_UNKNOWN"));
+  assert.equal(json(await call(url("verifier", ownedPath), { headers }), 409).error, "RESULT_ALREADY_DELIVERED");
+
+  const cancelled = json(await post(url("verifier", requestsPath), intent, headers), 201);
+  status(await call(url("verifier", `${requestsPath}/${cancelled.requestId}/cancel`), { method: "POST", headers }), 204);
+});
+
+await check("Verifier isolates the membership host and offers a session-bound one-time alternative", async () => {
+  await staticPortal("membership.rp", "verifier");
+  const landing = status(await call(url("membership.rp")), 200);
+  assert.match(landing.headers["content-security-policy"], /connect-src 'self' https:\/\/egov-login\.rp\.bg-open-wallet\.test;/);
+  assert.match((await call(url("verifier"))).headers["content-security-policy"], /connect-src 'self';/);
+  const headers = await verifierSession();
+  const memberHeaders = await verifierSession("membership.rp");
+  assert.equal(json(await post(url("verifier", requestsPath), { useCaseId: "RP-SYN-DEMO-MEMBERSHIP-A" }, headers), 403).error, "BROWSER_ORIGIN_MISMATCH");
+  assert.equal(json(await post(url("membership.rp", requestsPath), { useCaseId: "RP-SYN-DEMO-MEMBERSHIP-A" }, memberHeaders), 422).state, "UNSUPPORTED");
+  assert.equal(json(await post(url("verifier", requestsPath), { useCaseId: "RP-SYN-DEMO-MEMBERSHIP-B" }, headers), 422).state, "UNSUPPORTED");
+
+  const begin = url("verifier", "/api/portal/assisted/start");
+  const complete = url("verifier", "/api/portal/assisted/complete");
+  assert.equal(json(await post(begin, intent, { ...headers, "X-CSRF-Token": opaque(32) }), 403).error, "CSRF_REJECTED");
+  const reference = json(await post(begin, intent, headers), 201);
+  assert.match(reference.reference, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(json(await post(complete, reference, await verifierSession()), 410).error, "ASSISTED_REFERENCE_GONE");
+  assert.deepEqual(json(await post(complete, reference, headers)), { result: "TEST_ONLY_ALTERNATIVE_COMPLETED" });
+  assert.equal(json(await post(complete, reference, headers), 410).error, "ASSISTED_REFERENCE_GONE");
 });
 
 await check("Verifier refuses client verdicts and keeps the protected control API private", async () => {
@@ -471,6 +559,7 @@ async function signIn(module) {
   assert.equal(session.headers.location, `/modules/${module}?lang=en`);
   const view = json(await call(operatorUrl(module, operatorApi(module) + "/session"), { headers: { cookie } }));
   assert.deepEqual(view.roles.sort(), operators[module].roles);
+  assert.deepEqual(view.commands, []);
   assert.match(view.csrf, /^[A-Za-z0-9_-]{43}$/);
   return { cookie, csrf: view.csrf };
 }
@@ -501,7 +590,8 @@ await check("Authenticated AUDITOR write is refused by the real Operator Portal"
 });
 
 await check("Self-Care serves static assets and enforces Wallet Provider BFF origin and sessions", async () => {
-  await staticPortal("selfcare", "selfcare-portal");
+  await staticPortal("selfcare", "selfcare-portal", "/rights");
+  status(await call(url("verifier", "/rights")), 404);
   const origin = url("selfcare").origin;
   for (const path of ["/auth/selfcare/start", "/api/full/auth/start"]) {
     const response = json(await post(url("selfcare", path), { accountReference: opaque(16) }, { origin }));
@@ -552,7 +642,7 @@ await check("Mailbox delivers a CTR-015 notice with a 256-bit read challenge and
 
 function outcomes(html, wallet, psp, payment) {
   for (const [scope, value] of Object.entries({ wallet, psp, payment })) {
-    assert.ok(html.includes(`id="${scope}-outcome" lang="en">${value}</dd>`), `Unexpected ${scope} outcome`);
+    assert.ok(html.includes(`id="${scope}-outcome" data-outcome="${value}"`), `Unexpected ${scope} outcome`);
   }
 }
 for (const [type, transaction] of Object.entries(TRANSACTIONS)) {

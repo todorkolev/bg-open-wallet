@@ -324,7 +324,7 @@ for (const [id, roles] of fixtures.slice(0, 5) as readonly (readonly [Module, re
         assert.match(response.text, /<header>.*aria-label=.*<main id="main" tabindex="-1">.*<h1>/s);
         assert.match(response.text, /class="skip" href="#main"/);
         assert.match(response.text, /aria-live="(polite|assertive)"/);
-        assert.match(response.text, locale === "bg" ? /СИНТЕТИЧНИ ТЕСТОВЕ/ : /SYNTHETIC TEST \/ NOT CERTIFIED/);
+        assert.doesNotMatch(response.text, /СИНТЕТИЧНИ ТЕСТОВЕ|SYNTHETIC TEST \/ NOT CERTIFIED/);
         assert.doesNotMatch(response.text, /Trust Mark|<script(?! src)/i);
         for (const label of response.text.matchAll(/<label for="([^"]+)">/g)) assert.ok(response.text.includes(`id="${label[1]}"`));
       }

@@ -135,7 +135,7 @@ test("pinned axe and browser smoke cover 16 payment and 10 mailbox states across
   async function scan(app, lang, state, type = "") {
     await browser.state(state);
     assert.equal(await evaluate("document.documentElement.lang"), lang);
-    assert.equal(await evaluate("String(document.querySelector('.banner').textContent)"), "SYNTHETIC TEST / NOT CERTIFIED");
+    assert.doesNotMatch(await evaluate("document.body.textContent"), /SYNTHETIC TEST \/ NOT CERTIFIED/);
     assert.equal(await evaluate("document.querySelectorAll('header h1, main [role=status]').length"), 2);
     await evaluate(`${axe}\nvoid 0`);
     const violations = await evaluate(`axe.run(document, {
@@ -158,10 +158,19 @@ test("pinned axe and browser smoke cover 16 payment and 10 mailbox states across
     const mailboxUrl = `${mailbox.origin}/?lang=${lang}`;
     await browser.go(mailboxUrl);
     await scan("mailbox", lang, "empty");
+    const other = lang === "bg" ? "en" : "bg";
+    const switchTo = (language) => evaluate(`document.querySelector('[data-locale][lang="${language}"]').click(); true`);
+    await evaluate(`document.querySelector('#run_id').value = ${JSON.stringify(notice.run_id)}`);
+    await switchTo(other);
+    assert.equal(await evaluate("document.querySelector('#run_id').value"), notice.run_id);
+    await switchTo(lang);
     const history = (await browser.command("Page.getNavigationHistory")).entries.length;
     await read(notice);
     await scan("mailbox", lang, "populated");
+    await switchTo(other);
     assert.equal(await evaluate("!!document.querySelector('#notice-body')"), true);
+    await switchTo(lang);
+    assert.match(await evaluate("document.querySelector('article a').textContent"), /Прочети друго известие|Read another notice/);
     assert.equal(await evaluate("location.href"), mailboxUrl);
     assert.equal((await browser.command("Page.getNavigationHistory")).entries.length, history);
     await browser.go(mailboxUrl);
@@ -189,13 +198,20 @@ test("pinned axe and browser smoke cover 16 payment and 10 mailbox states across
         document.querySelector("main button").click(); true`);
       await scan("payment", lang, "populated", type);
       assert.equal(await evaluate("document.querySelectorAll('#wallet-outcome,#psp-outcome,#payment-outcome').length"), 3);
+      const details = await evaluate("document.querySelector('#authorized-payload').textContent");
+      await switchTo(other);
+      assert.equal(await evaluate("document.querySelector('#authorized-payload').textContent"), details);
+      assert.equal(await evaluate("document.querySelector('main details').open"), false);
+      await switchTo(lang);
     }
 
     await evaluate(`document.querySelector('button[value="VALID"]').click(); true`);
-    await until(() => evaluate("document.querySelector('#wallet-outcome')?.textContent === 'VALID'"));
-    assert.equal(await evaluate("document.querySelector('#payment-outcome').textContent"), "NOT_STARTED");
+    await until(() => evaluate("document.querySelector('#wallet-outcome')?.dataset.outcome === 'VALID'"));
+    assert.equal(await evaluate("document.querySelector('#payment-outcome').dataset.outcome"), "NOT_STARTED");
     await evaluate(`document.querySelector('button[value="ACK"]').click(); true`);
-    await until(() => evaluate("document.querySelector('#psp-outcome')?.textContent === 'ACK'"));
+    await until(() => evaluate("document.querySelector('#psp-outcome')?.dataset.outcome === 'ACK'"));
+    await switchTo(other);
+    assert.match(await evaluate("document.querySelector('main a').textContent"), /Започни друга операция|Start another operation/);
     await browser.go(paymentUrl);
     await evaluate(`document.querySelector("main button").click(); true`);
     await browser.state("populated");

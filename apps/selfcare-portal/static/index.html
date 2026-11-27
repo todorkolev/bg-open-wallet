@@ -19,8 +19,17 @@
     </div>
   </header>
   <main class="shell" id="main">
+    <nav class="page-nav" aria-label="Раздели" data-label="navigation">
+      <a id="home-link" href="/" data-copy="home">Грижа за портфейла</a>
+      <a id="rights-link" href="/rights" data-copy="rights">Права върху личните данни</a>
+    </nav>
+    <section id="rights-view" aria-labelledby="rights-heading" hidden>
+      <h1 id="rights-heading" data-copy="rights">Права върху личните данни</h1>
+      <p data-copy="rightsIntro">За достъп, поправка или изтриване на личните ви данни се обърнете към администратора, който ги обработва.</p>
+      <p data-copy="rightsNext">Използвайте контакта в уведомлението за поверителност на доставчика или на услугата, при която сте представили данните.</p>
+    </section>
+    <div id="wallet-view">
     <h1 data-copy="title">Грижа за портфейла</h1>
-    <p class="notice" role="note" lang="en">SYNTHETIC TEST / NOT CERTIFIED</p>
     <section aria-labelledby="login-heading" id="sign-in">
       <h2 id="login-heading" data-copy="signIn">Вход с ключ за достъп</h2>
       <form id="login">
@@ -57,6 +66,7 @@
         </div>
         <button id="load-units" type="button" class="secondary" data-copy="refresh">Обнови устройствата</button>
         <ul id="units-list" class="inventory"></ul>
+        <p id="units-empty" data-copy="empty" hidden>Няма устройства за този профил.</p>
         <form id="lifecycle" hidden>
           <label for="unit" data-copy="selectUnit">Устройство за действието</label>
           <select id="unit" required></select>
@@ -66,8 +76,18 @@
             <option value="REVOKE" data-copy="revoke">Окончателно прекратяване</option>
           </select>
           <p class="description" data-copy="revokeDetails">Действието засяга само избраното устройство. Окончателното прекратяване е необратимо.</p>
-          <button type="submit" data-copy="confirmAction">Потвърди действието с ключ за достъп</button>
+          <p id="action-summary" aria-live="polite" hidden></p>
+          <button type="submit" id="confirm-action" aria-describedby="action-summary" data-copy="confirmAction">Потвърди действието с ключ за достъп</button>
         </form>
+        <section id="operation" class="feedback" aria-labelledby="operation-heading" hidden>
+          <h3 id="operation-heading" data-copy="operation">Резултат от действието</h3>
+          <dl>
+            <dt data-copy="operationAction">Действие</dt><dd id="operation-action"></dd>
+            <dt data-copy="operationOutcome">Резултат</dt><dd id="operation-outcome"></dd>
+            <dt data-copy="operationNext">Следваща стъпка</dt><dd id="operation-next"></dd>
+          </dl>
+          <a id="mailbox-link" href="https://mailbox.bg-open-wallet.test/" data-copy="mailbox" hidden>Отвори пощенската кутия</a>
+        </section>
       </section>
       <section aria-labelledby="migration-heading">
         <h2 id="migration-heading" data-copy="migration">Прехвърляне към ново устройство</h2>
@@ -93,6 +113,7 @@
           <div class="actions"><button type="submit" data-copy="confirmActivation">Потвърди активирането с ключ за достъп</button></div>
         </form>
       </section>
+    </div>
     </div>
     <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
     <p id="error" role="alert"></p>

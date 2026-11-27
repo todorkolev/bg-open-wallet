@@ -25,7 +25,6 @@ header { background: #fff; }
 nav { display: flex; align-items: center; gap: 1rem; }
 nav a { display: inline-block; padding-block: .32rem; }
 nav [aria-current] { color: var(--ink); text-decoration-thickness: .16em; }
-.test-banner { background: #fbe6b9; color: #573005; padding: .55rem max(1.5rem, calc((100% - var(--content)) / 2)); font-weight: 750; font-size: .85rem; letter-spacing: .025em; }
 main { padding-block: 2rem 5rem; }
 .title { border-bottom: 2px solid var(--accent); padding-bottom: 1.25rem; margin-bottom: 1.8rem; }
 h1, h2 { line-height: 1.2; margin: 0 0 .6rem; text-wrap: balance; }
@@ -65,7 +64,6 @@ details form :is(input, select):not([type="hidden"]) { margin-bottom: .75rem; }
 code { overflow-wrap: anywhere; }
 @media (max-width: 40rem) {
   .utility, main { width: calc(100% - 2rem); }
-  .test-banner { padding-inline: 1rem; }
   main { padding-top: 1.4rem; }
   h1 { font-size: 1.75rem; }
 }

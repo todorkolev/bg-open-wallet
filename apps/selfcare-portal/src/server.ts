@@ -9,6 +9,17 @@ import { FULL_OPERATIONS, fullProvider, type FullProvider } from "./full-provide
 import type { WebAuthnAssertion } from "./webauthn.ts";
 
 const MAXIMUM_BODY_BYTES = 65_536;
+const EXPECTED_REFUSALS = new Set([
+  "ACCOUNT_LOCKED", "ASSERTION_REJECTED", "AUTHENTICATION_INPUT_REJECTED",
+  "CHALLENGE_BINDING_REJECTED", "CHALLENGE_CANCELLED", "CHALLENGE_EXPIRED",
+  "CHALLENGE_NOT_ACTIVE", "CHALLENGE_REPLAYED", "CSRF_REJECTED",
+  "MALFORMED_INPUT_REJECTED", "ORIGIN_REJECTED", "RECOVERY_FACTOR_REJECTED",
+  "RECOVERY_INDEPENDENT_WEBAUTHN_REQUIRED", "RECOVERY_KIND_REJECTED", "RECOVERY_LIFECYCLE_BINDING_REJECTED",
+  "RECOVERY_TERMINAL_PREREQUISITE_REQUIRED", "RECOVERY_UNIT_OVERLAP_PROHIBITED", "RIGHTS_CONTROLLER_SCOPE_REJECTED",
+  "RIGHTS_HANDLE_EXPIRED", "RIGHTS_STATE_REJECTED", "ROUTE_CONTROLLER_REJECTED",
+  "SESSION_EXPIRED", "SESSION_REJECTED", "SOURCE_RATE_LIMITED",
+  "SUPPORT_RUN_SCOPE_REJECTED", "WEBAUTHN_CLIENT_DATA_REJECTED",
+]);
 
 function exactKeys(value: Record<string, unknown>, expected: readonly string[]): void {
   if (JSON.stringify(Object.keys(value).sort()) !== JSON.stringify([...expected].sort())) {
@@ -118,10 +129,11 @@ export function createSelfCareServer(application = new SelfCareApplication(), pr
               throw new Error("ORIGIN_REJECTED");
             }
             if (request.headers["content-type"] !== "application/json") throw new Error("MALFORMED_INPUT_REJECTED");
-            const result = await provider.request(operation, await body(request), {
+            const input = await body(request);
+            const result = await provider.request(operation, input, {
               authorization: request.headersDistinct.authorization?.length === 1 ? request.headers.authorization : undefined,
               csrf: request.headersDistinct["x-csrf-token"]?.length === 1 ? csrf(request) : undefined,
-            });
+            }).catch(() => ({ status: 503, value: { error: "AUTHORITY_UNAVAILABLE" } }));
             json(response, result.status, result.value);
             return;
           }
@@ -218,7 +230,11 @@ export function createSelfCareServer(application = new SelfCareApplication(), pr
       }
       json(response, 404, { error: "ROUTE_NOT_FOUND" });
     } catch (error) {
-      json(response, 400, { error: error instanceof Error ? error.message : "REQUEST_REJECTED" });
+      if (error instanceof Error && EXPECTED_REFUSALS.has(error.message)) {
+        json(response, 400, { error: error.message });
+      } else {
+        json(response, 503, { error: "AUTHORITY_UNAVAILABLE" });
+      }
     }
   });
 }

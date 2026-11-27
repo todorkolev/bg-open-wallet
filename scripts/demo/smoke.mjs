@@ -8,7 +8,7 @@ import { REGISTERED_USE_CASES } from "../../apps/verifier/src/profile.ts";
 import { READ_ACTION, SINK, TEMPLATE } from "../../packages/testkit/demo/mailbox.mjs";
 import { fixtureRequest, PROFILE, TRANSACTIONS } from "../../packages/testkit/demo/payment.mjs";
 import { canonicalize } from "../../packages/testkit/onboarding/oracle/evaluator/jcs.mjs";
-import { HOST, MODULE_IDS, opaque, operatorOrigin, SYNTHETIC } from "./local-peers.mjs";
+import { HOST, MODULE_IDS, opaque, operatorOrigin } from "./local-peers.mjs";
 
 const LANGUAGES = ["bg", "en"];
 const MODULE_TITLES = {
@@ -56,12 +56,12 @@ function json(response, expected) {
   return JSON.parse(response.text);
 }
 
-function page(response, lang, heading, marker = SYNTHETIC, expected = 200) {
+function page(response, lang, heading, expected = 200) {
   status(response, expected);
   assert.match(response.headers["content-type"], /^text\/html/);
   assert.match(response.text, new RegExp(`<html lang="${lang}"`));
   assert.ok(response.text.includes(heading), `Missing localized content: ${heading}`);
-  assert.ok(response.text.includes(marker), "Missing synthetic safety notice");
+  assert.doesNotMatch(response.text, /SYNTHETIC TEST \/ NOT CERTIFIED|САМО ЗА СИНТЕТИЧНИ ТЕСТОВЕ/);
   assert.doesNotMatch(response.text, /(?:eudi[-_ ]wallet[-_ ]?)?trust[-_ ]*mark|<img\b[^>]*\b(?:badge|logo)/iu,
     "Unexpected trust mark or badge");
   const directives = (response.headers["content-security-policy"] ?? "").split(";")
@@ -101,7 +101,7 @@ function cookie(response, name) {
 
 function outcomes(html, wallet, psp, payment) {
   for (const [scope, value] of Object.entries({ wallet, psp, payment })) {
-    assert.ok(html.includes(`id="${scope}-outcome" lang="en">${value}</dd>`), `Unexpected ${scope} outcome`);
+    assert.ok(html.includes(`id="${scope}-outcome" data-outcome="${value}"`), `Unexpected ${scope} outcome`);
   }
 }
 
@@ -129,7 +129,7 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
   const moduleURL = (id) => operatorOrigin(id, operatorPort);
 
   for (const [index, lang] of LANGUAGES.entries()) {
-    await run("Verifier", `${lang.toUpperCase()} pages, marker, no trust mark, CSP and cache`, async () => {
+    await run("Verifier", `${lang.toUpperCase()} pages, no trust mark, CSP and cache`, async () => {
       const heading = index === 0 ? "Референтен проверител" : "Reference verifier";
       for (const id of Object.keys(REGISTERED_USE_CASES)) {
         const response = await call(origins.verifier, `/?lang=${lang}&use_case=${id}`);
@@ -140,23 +140,21 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
     await run("Operator", `${lang.toUpperCase()} all five module pages and safety headers`, async () => {
       for (const id of MODULE_IDS) {
         const response = await call(moduleURL(id), `${moduleConfig(id).path}?lang=${lang}`);
-        page(response, lang, MODULE_TITLES[id][index], index === 0
-          ? "САМО ЗА СИНТЕТИЧНИ ТЕСТОВЕ / БЕЗ СЕРТИФИКАЦИЯ" : SYNTHETIC);
+        page(response, lang, MODULE_TITLES[id][index]);
       }
     });
     await run("Self-care", `${lang.toUpperCase()} all six screens and safety headers`, async () => {
       for (const path of SCREEN_PATHS) {
         const response = await call(origins.selfcare, `${path}?lang=${lang}`);
-        page(response, lang, SELFCARE_TITLES[path][index], index === 0
-          ? "Само синтетичен тест" : "Synthetic test only");
+        page(response, lang, SELFCARE_TITLES[path][index]);
       }
     });
     await run("Mailbox", `${lang.toUpperCase()} viewer page and safety headers`, async () => {
-      page(await call(origins.mailbox, `/?lang=${lang}`), lang, ["Тестова пощенска кутия", "Synthetic mailbox"][index]);
+      page(await call(origins.mailbox, `/?lang=${lang}`), lang, ["Пощенска кутия", "Mailbox"][index]);
     });
     await run("PSP", `${lang.toUpperCase()} demo page and safety headers`, async () => {
       page(await call(origins.payment, `/?lang=${lang}`), lang,
-        ["Тестова платежна автентикация", "Synthetic payment authentication"][index]);
+        ["Потвърждение на платежна операция", "Payment authorization"][index]);
     });
   }
 
@@ -313,11 +311,11 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
     const read = await browser(origins.mailbox);
     const access = { ...binding, challenge };
     const notice = await read("/read", access);
-    page(notice, "en", "The synthetic wallet unit has been revoked.");
+    page(notice, "en", "The wallet device was permanently revoked.");
     assert.ok(!notice.text.includes(challenge));
     assert.equal(notice.headers.location, undefined);
     const replay = await read("/read", access);
-    page(replay, "en", "Access to the notice was refused.", SYNTHETIC, 403);
+    page(replay, "en", "Access to the notice was refused.", 403);
     assert.doesNotMatch(replay.text, /id="notice-body"/);
     assert.ok(!replay.text.includes(challenge));
     assert.equal(json(await machine("/api/challenge", binding), 409).error, "refused");
@@ -325,7 +323,7 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
 
   async function transaction(post, type) {
     const response = await post("/start", { profile: PROFILE, transaction_type: type });
-    page(response, "en", "Data to authorize", SYNTHETIC, 201);
+    page(response, "en", "Next action", 201);
     const id = field(response.text, "id");
     const binding = field(response.text, "binding");
     const credential = "synthetic-sca-attestation";

@@ -1,6 +1,6 @@
 import {
-  browserForms, escapeHtml, exactKeys, hidden, HttpError, isOpaque, machineAuthorized,
-  opaque, page, readForm, readJson, scriptDigest, send, sendJson, sha256, viewError,
+  browserForms, exactKeys, hidden, HttpError, isOpaque, machineAuthorized,
+  opaque, page, readForm, readJson, viewCsp, send, sendJson, sha256, viewError,
 } from "./http.mjs";
 
 export const MAILBOX_ORIGIN = "https://mailbox.bg-open-wallet.test";
@@ -147,21 +147,23 @@ export function createMailbox({ now = Date.now, handoff = () => true } = {}) {
 
 const COPY = {
   bg: {
-    title: "Тестова пощенска кутия", empty: "Въведете данните за еднократен прочит от тестовия подател.",
-    populated: "Известието е доставено в тестовата пощенска кутия.",
+    title: "Пощенска кутия", empty: "Въведете данните за еднократен прочит, които сте получили от подателя.",
+    populated: "Известието е доставено.",
     refused: "Достъпът до известието е отказан.", expired: "Срокът на еднократния код изтече.",
-    error: "Заявката не може да бъде обработена.", run: "Идентификатор на изпълнението",
-    destination: "Адрес на тестовата кутия", challenge: "Еднократен код", read: "Прочети известието",
-    heading: "Известие за отмяна", notice: "Тестовата инстанция на портфейла е отменена.",
+    error: "Заявката не може да бъде обработена.", run: "Код на сесията",
+    destination: "Адрес на пощенската кутия", challenge: "Еднократен код", read: "Прочети известието",
+    heading: "Известие за прекратяване", notice: "Устройството на портфейла е окончателно прекратено.",
+    another: "Прочети друго известие",
     effect: "Прочитането на известието не възстановява портфейла.",
   },
   en: {
-    title: "Synthetic mailbox", empty: "Enter the one-time read details from the test sender.",
-    populated: "The notice was delivered to the synthetic mailbox.",
+    title: "Mailbox", empty: "Enter the one-time reading details you received from the sender.",
+    populated: "The notice was delivered.",
     refused: "Access to the notice was refused.", expired: "The one-time code has expired.",
-    error: "The request could not be processed.", run: "Run identifier", destination: "Synthetic mailbox address",
+    error: "The request could not be processed.", run: "Session code", destination: "Mailbox address",
     challenge: "One-time code", read: "Read notice", heading: "Revocation notice",
-    notice: "The synthetic wallet unit has been revoked.",
+    notice: "The wallet device was permanently revoked.",
+    another: "Read another notice",
     effect: "Reading this notice does not restore the wallet.",
   },
 };
@@ -173,12 +175,15 @@ function enableRead() {
   const form = document.querySelector("main form");
   if (!form) return;
   const button = form.querySelector("button");
+  if (!button.disabled && form.dataset.ready) return;
   button.disabled = false;
+  form.dataset.ready = "true";
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const body = new URLSearchParams(new FormData(form));
     form.reset();
     button.disabled = true;
+    form.closest("main").setAttribute("aria-busy", "true");
     try {
       const result = await fetch(form.action, {
         method: "POST", body, cache: "no-store", credentials: "same-origin", redirect: "error",
@@ -186,10 +191,12 @@ function enableRead() {
       const doc = new DOMParser().parseFromString(await result.text(), "text/html");
       const main = doc.querySelector("main");
       document.querySelector("main").replaceWith(main);
+      document.querySelector("#alternate").replaceWith(doc.querySelector("#alternate"));
       enableRead();
       main.focus();
     } catch {
       const main = document.querySelector("main");
+      main.removeAttribute("aria-busy");
       main.querySelector("[role=status]").textContent = form.dataset.error;
       main.dataset.state = "error";
       main.focus();
@@ -197,15 +204,17 @@ function enableRead() {
     }
   });
 }
+document.addEventListener("translated", enableRead);
 enableRead();
 `;
-const VIEW_CSP = [`script-src ${scriptDigest(READ_SCRIPT)}`, "connect-src 'self'"];
+const VIEW_CSP = [viewCsp(READ_SCRIPT), "connect-src 'self'"];
 
 function render(lang, state, csrf, notice) {
-  const copy = COPY[lang];
-  const content = notice
+  const view = (lang) => {
+    const copy = COPY[lang];
+    const content = notice
     ? `<article aria-labelledby="notice"><h2 id="notice">${copy.heading}</h2>
-<p id="notice-body">${copy.notice}</p><p><code>${escapeHtml(notice.state)}</code></p><p>${copy.effect}</p></article>`
+<p id="notice-body">${copy.notice}</p><p>${copy.effect}</p><a class="recovery" href="/?lang=${lang}">${copy.another}</a></article>`
     : csrf && `<form action="/read?lang=${lang}" method="post" autocomplete="off" data-error="${copy.error}">
 ${hidden("csrf", csrf)}${hidden("read_action", READ_ACTION)}
 <label for="run_id">${copy.run}</label>
@@ -216,7 +225,9 @@ ${hidden("csrf", csrf)}${hidden("read_action", READ_ACTION)}
 <input id="challenge" name="challenge" type="password" required minlength="43" maxlength="43" autocomplete="off" spellcheck="false">
 <div><button disabled>${copy.read}</button></div></form>
 <noscript>${lang === "bg" ? "Еднократният прочит изисква JavaScript." : "One-time reading requires JavaScript."}</noscript>`;
-  return page({ lang, title: copy.title, message: copy[state], state, content, script: csrf ? READ_SCRIPT : "" });
+    return { title: copy.title, message: copy[state], content: content || "" };
+  };
+  return page({ lang, state, view, script: READ_SCRIPT });
 }
 
 export function createMailboxHandler({ origin = MAILBOX_ORIGIN, key, now = Date.now, mailbox = createMailbox({ now }) } = {}) {
@@ -247,7 +258,7 @@ export function createMailboxHandler({ origin = MAILBOX_ORIGIN, key, now = Date.
         browser.verify(request, submitted);
         csrf = submitted;
         if (!exactKeys(binding, BINDING_FIELDS)) throw new HttpError(422);
-        return send(response, 200, render(lang, "populated", undefined, mailbox.read(binding, challenge)));
+        return send(response, 200, render(lang, "populated", undefined, mailbox.read(binding, challenge)), "text/html", VIEW_CSP);
       }
       throw new HttpError(404);
     } catch (error) {

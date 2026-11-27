@@ -28,30 +28,30 @@ const EXPECTED_CLAIMS = Object.freeze({
 const EXPECTED_PRESENTATION_TEXT = Object.freeze({
   "RP-SYN-EGOV-LOGIN": Object.freeze({
     bg: Object.freeze({
-      purpose: "Вход в изолирана синтетична електронна услуга",
+      purpose: "Вход в електронната услуга",
       disclosureLabels: Object.freeze(["Фамилно име", "Собствено име", "Синтетичен административен номер"]),
-      controller: "Синтетичен администратор на услугата за вход — тест",
-      recipient: "Синтетична услуга за вход — тест",
+      controller: "Администратор на услугата за вход",
+      recipient: "Електронна услуга за вход",
     }),
     en: Object.freeze({
-      purpose: "Sign in to an isolated synthetic e-government service",
+      purpose: "Sign in to the e-government service",
       disclosureLabels: Object.freeze(["Family name", "Given name", "Synthetic administrative number"]),
-      controller: "Synthetic controller for the login service — test",
-      recipient: "Synthetic login service — test",
+      controller: "Sign-in service controller",
+      recipient: "e-Government Sign-In Service",
     }),
   }),
   "RP-SYN-AGE-CHECK": Object.freeze({
     bg: Object.freeze({
       purpose: "Проверка само дали лицето е навършило 18 години",
       disclosureLabels: Object.freeze(["Навършени 18 години — да или не"]),
-      controller: "Синтетичен администратор на проверката за възраст — тест",
-      recipient: "Синтетичен терминал за проверка на възраст — тест",
+      controller: "Администратор на проверката за възраст",
+      recipient: "Терминал за проверка на възраст",
     }),
     en: Object.freeze({
       purpose: "Verify only whether the person is at least 18 years old",
       disclosureLabels: Object.freeze(["Over 18 — yes or no"]),
-      controller: "Synthetic controller for the proof-of-age check — test",
-      recipient: "Synthetic proof-of-age terminal — test",
+      controller: "Proof-of-age check controller",
+      recipient: "Proof-of-age terminal",
     }),
   }),
 });
@@ -81,11 +81,14 @@ test("AC1 renders exact registered purposes disclosures and typed states accessi
       assert.ok(html.includes(expected.recipient));
       assert.match(html, /<main id="main">/);
       assert.match(html, /role="status" aria-live="polite"/);
+      assert.doesNotMatch(html, /SYNTHETIC TEST|ONE_TIME_DELIVERY_DELETE|NOT_APPLICABLE_SYNTHETIC/);
+      assert.equal(registered.lawfulBasis, "NOT_APPLICABLE_SYNTHETIC");
+      assert.equal(registered.lawfulBasisSource, "SYNTHETIC_TEST_DECLARATION_NOT_LEGAL_APPROVAL");
     }
   }
   for (const state of EXPECTED_RESULT_STATES) {
-    assert.ok(renderTypedResult({ requestId: REQUEST_ID, outcome: state, findingCodes: [] }, LOGIN.useCaseId, "bg").includes(`Типизиран резултат: ${state}`));
-    assert.ok(renderTypedResult({ requestId: REQUEST_ID, outcome: state, findingCodes: [] }, LOGIN.useCaseId, "en").includes(`Typed result: ${state}`));
+    assert.ok(renderTypedResult({ requestId: REQUEST_ID, outcome: state, findingCodes: [] }, LOGIN.useCaseId, "bg").includes(`data-outcome="${state}"`));
+    assert.ok(renderTypedResult({ requestId: REQUEST_ID, outcome: state, findingCodes: [] }, LOGIN.useCaseId, "en").includes(`data-outcome="${state}"`));
   }
 });
 
@@ -281,8 +284,8 @@ test("the age proof stays INDETERMINATE and rejects acceptance and extra disclos
   assert.throws(() => renderTypedResult({ ...result, outcome: "VALID" }, AGE_PROOF.useCaseId, "en", FULL_PROFILE), /AGE_PROOF_OUTCOME_REJECTED/);
   for (const locale of ["bg", "en"] as const) {
     const html = renderTypedResult(result, AGE_PROOF.useCaseId, locale, FULL_PROFILE);
-    assert.match(html, /INDETERMINATE<\/h2>/);
-    assert.equal((html.match(/<dt>/g) ?? []).length, 5);
+    assert.match(html, /data-outcome="INDETERMINATE"/);
+    assert.equal((html.match(/<dt\b/g) ?? []).length, 5);
     assert.doesNotMatch(html, new RegExp(`result: VALID|резултат: VALID|AGE_PROOF_NON_PRODUCTION|profile_id|birth_date|holder_key|${REQUEST_ID}`));
   }
 });

@@ -11,7 +11,7 @@ import { ReferenceVerifierApplication } from "../src/application.ts";
 import { verifyRootAxePin } from "../src/axe-pin.ts";
 import { FULL_PROFILE, MEMBERSHIP_TYPE } from "../src/profile.ts";
 import {
-  AGE, AGE_PROOF, AGE_PROOF_DATA, AGE_PROOF_RESULT, BROWSER_ENGAGEMENT, fixture, INTERMEDIARY_ORIGIN,
+  AGE, AGE_PROOF, AGE_PROOF_DATA, AGE_PROOF_RESULT, BROWSER_ENGAGEMENT, ENGAGEMENT, fixture, INTERMEDIARY_ORIGIN,
   listen, LOGIN, MEMBERSHIP, post, REQUEST_ID, RP_ORIGIN, RUN_ID, temporaryStore,
 } from "./portal-fixture.ts";
 
@@ -246,8 +246,8 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
   let scans = 0;
   async function scan(state: string, locale: string) {
     assert.equal(await evaluate(cdp, sessionId, "document.documentElement.lang"), locale);
-    assert.equal(await evaluate(cdp, sessionId, "!!document.querySelector('header h1') && !!document.querySelector('main [role=status][aria-live=polite]') && !!document.querySelector('footer')"), true);
-    assert.match(await evaluate(cdp, sessionId, "document.querySelector('.notice').textContent"), /SYNTHETIC TEST \/ NOT CERTIFIED/);
+    assert.equal(await evaluate(cdp, sessionId, "!!document.querySelector('header h1') && !!document.querySelector('main [role=status][aria-live=polite]')"), true);
+    assert.doesNotMatch(await evaluate(cdp, sessionId, "document.body.textContent"), /SYNTHETIC TEST \/ NOT CERTIFIED/);
     assert.deepEqual(await axeViolations(cdp, sessionId, axeSource), [], `${locale}/${state}`);
     scans++;
   }
@@ -256,6 +256,9 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
   }
   async function expectText(selector: string, text: string) {
     await waitFor(cdp, sessionId, `document.querySelector(${JSON.stringify(selector)})?.textContent.includes(${JSON.stringify(text)})`);
+  }
+  async function expectData(selector: string, name: string, value: string) {
+    await waitFor(cdp, sessionId, `document.querySelector(${JSON.stringify(selector)})?.dataset[${JSON.stringify(name)}] === ${JSON.stringify(value)}`);
   }
   for (const locale of ["bg", "en"] as const) {
     for (const useCase of [LOGIN, AGE]) {
@@ -266,12 +269,14 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
       await expectText("#waiting-heading", locale === "bg" ? "Изчакваме портфейла" : "Waiting for the wallet");
       await scan(`waiting/${useCase.useCaseId}`, locale);
       if (useCase === LOGIN) {
+        assert.equal(await evaluate(cdp, sessionId, `!!document.querySelector('svg.wallet-qr[role="img"][aria-label]')`), true);
         assert.equal(await evaluate(cdp, sessionId, `document.querySelector('#qr-payload').textContent === document.querySelector('a[href^="openid4vp:"]').getAttribute('href')`), true);
       } else {
         assert.equal(await evaluate(cdp, sessionId, `document.querySelector('a[href^="openid4vp:"]') === null`), true);
       }
       await click("cancel");
       await waitFor(cdp, sessionId, "!document.querySelector('#start').disabled");
+      assert.equal(await evaluate(cdp, sessionId, "document.querySelector('svg.wallet-qr') === null"), true);
       const reference = subject.application.issueAssistedReference(useCase.useCaseId, "run-browser01");
       await navigate(cdp, sessionId, `${portal.base}/assisted/${reference.reference}?lang=${locale}`);
       await scan(`assisted/${useCase.useCaseId}`, locale);
@@ -281,7 +286,7 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
     for (const state of EXPECTED_RESULT_STATES) {
       subject.respond({ requestId: REQUEST_ID, state, findingCodes: [], claims: state === "VALID" ? SYNTHETIC_CLAIMS : {} });
       await click("start");
-      await expectText("#result-heading", (locale === "bg" ? "Типизиран резултат: " : "Typed result: ") + state);
+      await expectData("#result-heading", "outcome", state);
       if (state === "VALID") await expectText("#result dd", "<Synthetic>");
       await scan(state, locale);
       subject.respond(null);
@@ -295,7 +300,7 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
     for (const [code, status] of [["BACKEND_UNAVAILABLE", 503], ["RP_REVOKED", 403]] as const) {
       subject.refuseStart(new VerifierBackendError(code, status));
       await click("start");
-      await expectText("#result code", code);
+      await expectData("#result [data-reason]", "reason", code);
       await scan(code, locale);
     }
     subject.refuseStart();
@@ -304,7 +309,6 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
       const browser = useCase === MEMBERSHIP;
       if (browser) actors ??= await connectSyntheticBrowserActors(cdp, sessionId, portal.base);
       const origin = browser ? RP_ORIGIN : portal.base;
-      const heading = locale === "bg" ? "Типизиран резултат: " : "Typed result: ";
       const waiting = locale === "bg" ? "Изчакваме портфейла" : "Waiting for the wallet";
       await navigate(cdp, sessionId, `${origin}/?use_case=${useCase.useCaseId}&lang=${locale}`);
       await scan(`${useCase.channel}/empty`, locale);
@@ -317,7 +321,7 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
         assert.equal(await evaluate(cdp, sessionId, "window.refuseCredential = true"), true);
         const cancelled = subject.cancelCalls();
         await click("browser-continue");
-        await expectText("#result code", "BROWSER_PRESENTATION_TERMINAL");
+        await expectData("#result [data-reason]", "reason", "BROWSER_PRESENTATION_TERMINAL");
         assert.equal(subject.cancelCalls(), cancelled + 1);
         await scan("browser/credential-refused", locale);
         await evaluate(cdp, sessionId, "window.refuseCredential = false");
@@ -339,9 +343,9 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
           assert.equal(subject.resultCalls(), reads);
           await click("browser-continue");
         }
-        await expectText("#result-heading", heading + state);
+        await expectData("#result-heading", "outcome", state);
         if (!browser && state === "INDETERMINATE") {
-          assert.deepEqual(await evaluate(cdp, sessionId, "Array.from(document.querySelectorAll('#result dd'), e => e.textContent)"),
+          assert.deepEqual(await evaluate(cdp, sessionId, "Array.from(document.querySelectorAll('#result dd'), e => e.dataset.finding)"),
             ["true", ...Object.values(AGE_PROOF_DATA.findings)]);
           assert.equal(await evaluate(cdp, sessionId, "document.activeElement.id"), "result-heading");
         }
@@ -352,7 +356,7 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
           assert.doesNotMatch(result, /ciphertext|vp_token|personal_administrative_number/);
           if (state === "VALID") {
             assert.match(result, /&lt;Synthetic&gt;/);
-            assert.match(result, /<code lang="en">true<\/code>/);
+            assert.match(result, /data-value="true"/);
           } else {
             assert.doesNotMatch(result, /Synthetic&gt;|<dd>/);
           }
@@ -364,13 +368,13 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
       await click("start");
       await expectText("#waiting-heading", waiting);
       await evaluate(cdp, sessionId, "window.savedNow = Date.now; Date.now = () => window.savedNow() + 301000");
-      await expectText("#result code", "REQUEST_EXPIRED");
+      await expectData("#result [data-reason]", "reason", "REQUEST_EXPIRED");
       await evaluate(cdp, sessionId, "Date.now = window.savedNow");
       await scan(`${useCase.channel}/expired`, locale);
       for (const [code, status] of [["BACKEND_UNAVAILABLE", 503], ["RP_REVOKED", 403]] as const) {
         subject.refuseStart(new VerifierBackendError(code, status));
         await click("start");
-        await expectText("#result code", code);
+        await expectData("#result [data-reason]", "reason", code);
         await scan(`${useCase.channel}/${code}`, locale);
       }
       subject.refuseStart();
@@ -381,6 +385,122 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
   assert.equal(actors.forwards.length, 8);
   assert.equal(scans, 62);
   t.diagnostic(`axe scans: ${scans}, violations: 0`);
+});
+
+test("static Verifier keeps a scannable handoff after a failed poll and clears it at every terminal boundary", async (t) => {
+  const { createServer } = await import("node:http");
+  const assets = new Map(await Promise.all([
+    ["/", "index.html", "text/html"],
+    ["/app.js", "app.js", "application/javascript"],
+    ["/style.css", "style.css", "text/css"],
+  ].map(async ([path, file, media]) => [path, {
+    media, body: await readFile(new URL(`../static/${file}`, import.meta.url)),
+  }] as const)));
+  const source = await readFile(createRequire(new URL("../../../package.json", import.meta.url)).resolve("axe-core/axe.min.js"), "utf8");
+  const requests = "/api/portal/requests";
+  const owned = requests + "/" + REQUEST_ID;
+  let pollCalls = 0;
+  let cancelCalls = 0;
+  let alternativeCompletions = 0;
+  let ttl = 30_000;
+  const server = createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    const asset = assets.get(path);
+    if (asset) {
+      response.writeHead(200, { "content-type": asset.media, "content-security-policy":
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'" });
+      return response.end(asset.body);
+    }
+    const reply = (value: unknown, status = 200) =>
+      response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+    if (path === "/api/portal/capabilities") return reply({ useCases: [LOGIN.useCaseId], assisted: true });
+    if (path === "/auth/portal/session") return reply({ csrfToken: "fixture" });
+    if (path === "/api/portal/assisted/start") return reply({ reference: REQUEST_ID }, 201);
+    if (path === "/api/portal/assisted/complete") {
+      alternativeCompletions++;
+      return reply({ result: "TEST_ONLY_ALTERNATIVE_COMPLETED" });
+    }
+    if (path === requests) return reply({
+      requestId: REQUEST_ID, state: "PENDING", channel: LOGIN.channel, engagement: ENGAGEMENT,
+      expiresAt: new Date(Date.now() + ttl).toISOString(),
+    }, 201);
+    if (path === owned) {
+      if (++pollCalls === 1) return reply({ error: "BACKEND_UNAVAILABLE" }, 503);
+      return reply({ state: "INDETERMINATE", findingCodes: ["STATUS_UNKNOWN"], claims: {} });
+    }
+    if (path === owned + "/cancel") {
+      cancelCalls++;
+      return response.writeHead(204).end();
+    }
+    return reply({ error: "ROUTE_NOT_FOUND" }, 404);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const chrome = await launchChrome();
+  t.after(async () => {
+    chrome.cdp.close();
+    const stopped = new Promise((resolve) => chrome.process.once("exit", resolve));
+    chrome.process.kill("SIGTERM");
+    await stopped;
+    await rm(chrome.profile, { recursive: true, force: true });
+  });
+  const { cdp, sessionId } = chrome;
+  const run = (expression: string) => evaluate(cdp, sessionId, expression, true);
+  const wait = (expression: string) => waitFor(cdp, sessionId, expression);
+  const click = (id: string) => run(`document.getElementById(${JSON.stringify(id)}).click()`);
+  const qr = "document.querySelector('#wallet-qr svg')";
+  const size = (width: number, height: number) =>
+    cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
+  await size(1280, 860);
+  await navigate(cdp, sessionId, `http://127.0.0.1:${address.port}/`);
+  await wait("!document.getElementById('start').disabled");
+  assert.deepEqual(await run("Array.from(document.querySelector('#use-case').options, option => option.value)"), [LOGIN.useCaseId]);
+  assert.equal(await run("['start', 'decline'].every(id => document.getElementById(id).getBoundingClientRect().bottom <= innerHeight)"), true);
+  assert.deepEqual(await axeViolations(cdp, sessionId, source), []);
+  await size(360, 800);
+  assert.equal(await run("document.documentElement.scrollWidth <= innerWidth"), true);
+  await size(1280, 860);
+
+  await click("decline");
+  await wait("!document.getElementById('assisted').hidden");
+  await click("complete-assisted");
+  await wait("document.getElementById('assisted').hidden");
+  assert.equal(alternativeCompletions, 1);
+
+  await click("start");
+  await wait(qr);
+  assert.equal(await run("document.getElementById('wallet').getAttribute('href')"), ENGAGEMENT);
+  assert.equal(await run(`${qr}.getAttribute('role')`), "img");
+  assert.deepEqual(await axeViolations(cdp, sessionId, source), []);
+  await wait("!document.getElementById('retry').hidden");
+  assert.equal(await run(`Boolean(${qr}) && !document.getElementById('cancel').disabled`), true);
+  await click("language");
+  assert.match(await run(`${qr}.getAttribute('aria-label')`), /^QR code/);
+  await click("retry");
+  await wait("document.getElementById('result').dataset.state === 'INDETERMINATE'");
+  assert.equal(await run(`${qr} === null`), true);
+  assert.equal(pollCalls, 2);
+
+  await click("start");
+  await wait(qr);
+  await click("cancel");
+  await wait(`${qr} === null`);
+  assert.equal(cancelCalls, 1);
+
+  ttl = 800;
+  await click("start");
+  await wait(qr);
+  await wait("document.getElementById('result').dataset.state === 'EXPIRED'");
+  assert.equal(await run(`${qr} === null`), true);
+
+  ttl = 30_000;
+  await click("start");
+  await wait(qr);
+  await run("window.dispatchEvent(new PageTransitionEvent('pagehide'))");
+  assert.equal(await run(`${qr} === null && !document.getElementById('wallet').hasAttribute('href')`), true);
+  t.diagnostic("static axe scans: 2, violations: 0");
 });
 
 test("the portal has no result without a reachable backend and rejects client-supplied verdicts", async (t) => {
@@ -441,23 +561,23 @@ test("FULL portal HTML and HTTP expose only the scoped actors, claims and typed 
   const { base, close } = await listen(subject.application);
   t.after(close);
   for (const [locale, ageName, memberName, endActor, intermediary] of [
-    ["bg", "Доказателство за навършени 18 години (AgeAtLeast18V1)",
-      "Представяне през браузър и посредник за проверка на членство", "Крайна доверяваща се страна (RP)", "Посредник"],
-    ["en", "Over-18 predicate proof (AgeAtLeast18V1)",
-      "Browser/intermediary presentation for generic membership", "End relying party (RP)", "Intermediary"],
+    ["bg", "Доказателство за навършени 18 години",
+      "Проверка на членство през браузъра", "Крайна доверяваща се страна (RP)", "Посредник"],
+    ["en", "Proof of age 18 or over",
+      "Browser membership verification", "End relying party (RP)", "Intermediary"],
   ] as const) {
     const home = await fetch(`${base}/?lang=${locale}`);
     const homeHtml = await home.text();
     assert.equal(home.status, 200);
     assert.ok(homeHtml.includes(ageName) && homeHtml.includes(memberName));
-    assert.match(homeHtml, /SYNTHETIC TEST \/ NOT CERTIFIED/);
+    assert.doesNotMatch(homeHtml, /SYNTHETIC TEST \/ NOT CERTIFIED/);
     assert.doesNotMatch(homeHtml, /Trust Mark|analytics|tracking/);
     assert.match(home.headers.get("content-security-policy") ?? "", /connect-src 'self';/);
     const member = await fetch(`${base}/?lang=${locale}&use_case=${MEMBERSHIP.useCaseId}`);
     const memberHtml = await member.text();
     assert.match(member.headers.get("content-security-policy") ?? "", /connect-src 'self' https:\/\/egov-login\.rp\.bg-open-wallet\.test;/);
     assert.ok(memberHtml.includes(`<dt>${endActor}</dt>`));
-    assert.ok(memberHtml.includes(`<dt>${intermediary}</dt><dd><code>rp-syn-browser-intermediary</code></dd>`));
+    assert.ok(memberHtml.includes(`<dt>${intermediary}</dt><dd data-rp="rp-syn-browser-intermediary">`));
     assert.ok(memberHtml.includes(MEMBERSHIP_TYPE));
 
     const startEndpoint = `/api/presentations?lang=${locale}`;
@@ -471,9 +591,9 @@ test("FULL portal HTML and HTTP expose only the scoped actors, claims and typed 
     assert.equal(verifiedAge.response.status, 200);
     assert.equal(verifiedAge.response.headers.get("cache-control"), "no-store");
     assert.deepEqual(verifiedAge.value.result, { outcome: "INDETERMINATE", ageProof: AGE_PROOF_DATA });
-    assert.match(verifiedAge.value.rendered, /INDETERMINATE<\/h2>/);
+    assert.match(verifiedAge.value.rendered, /data-outcome="INDETERMINATE"/);
     for (const [field, value] of Object.entries({ age_at_least_18: true, ...AGE_PROOF_DATA.findings })) {
-      assert.ok(verifiedAge.value.rendered.includes(`>${field}</code></dt><dd><code lang="en">${value}</code>`));
+      assert.match(verifiedAge.value.rendered, new RegExp(`data-claim="${field}">[^<]+</dt><dd data-finding="${value}"`));
     }
     assert.doesNotMatch(JSON.stringify(verifiedAge.value), /birth_date|credential_id|issuer_id|holder_key|\bAPPROVED\b/);
     assert.equal(JSON.stringify(verifiedAge.value).includes(REQUEST_ID), false);
@@ -503,7 +623,7 @@ test("FULL portal HTML and HTTP expose only the scoped actors, claims and typed 
       const received = await post(base, resultEndpoint, { reference: started.value.reference });
       assert.equal(received.response.status, 200);
       assert.deepEqual(received.value.result, { outcome: state, findingCodes, ...(state === "VALID" ? { claims: MEMBERSHIP_CLAIMS } : {}) });
-      assert.ok(received.value.rendered.includes(`${state}</h2>`));
+      assert.ok(received.value.rendered.includes(`data-outcome="${state}"`));
       if (state === "INVALID") {
         assert.match(received.value.rendered, /POLICY_INVALID/);
         assert.doesNotMatch(received.value.rendered, /<dd>/);

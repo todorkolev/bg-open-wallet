@@ -72,7 +72,7 @@ function operatorIndex(response, port) {
     return `<li>${id} · <a href="${base}?lang=bg" lang="bg">Български</a> · <a href="${base}?lang=en" lang="en">English</a></li>`;
   }).join("");
   reply(response, 200, `<!doctype html><html lang="bg"><meta charset="utf-8"><title>Операторски портал / Operator portal</title>
-<h1>Операторски портал <span lang="en">/ Operator portal</span></h1><p lang="en">${SYNTHETIC}</p><ul>${links}</ul></html>`, {
+<h1>Операторски портал <span lang="en">/ Operator portal</span></h1><ul>${links}</ul></html>`, {
     "content-type": "text/html; charset=utf-8",
     "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     "referrer-policy": "no-referrer",

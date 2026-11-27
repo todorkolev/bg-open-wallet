@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { canonicalize } from "../onboarding/oracle/evaluator/jcs.mjs";
 import {
-  browserForms, escapeHtml, exactKeys, hidden, HttpError, page, readForm, readJson, send, sha256, viewError,
+  browserForms, escapeHtml, exactKeys, hidden, HttpError, page, viewCsp, readForm, readJson, send, sha256, viewError,
 } from "./http.mjs";
 
 export const PAYMENT_ORIGIN = "https://payment.rp.bg-open-wallet.test";
@@ -144,12 +144,16 @@ export function createPaymentDemo({ now = Date.now } = {}) {
 
 const COPY = {
   bg: {
-    title: "Тестова платежна автентикация", empty: "Изберете операция от TS12.",
-    populated: "Прегледайте данните и симулирайте резултатите от операцията.",
+    title: "Потвърждение на платежна операция", empty: "Изберете вид операция.",
+    populated: "",
     error: "Заявката не може да бъде обработена.", expired: "Срокът на операцията изтече. Започнете нова.",
-    refused: "Операцията е отказана от тестовия профил.", start: "Започни операция",
+    refused: "Тази операция е отказана.", start: "Започни операция",
     review: "Данни за потвърждение", transaction: "Идентификатор на операцията",
-    exact: "Точни данни за обвързване", hash: "SHA-256 на кодираните данни",
+    another: "Започни друга операция", stage: "Текущ етап", next: "Следващо действие", done: "Операцията приключи",
+    nextWallet: "Изберете резултат в портфейла.", nextPsp: "Отбележете отговора на доставчика.",
+    nextPayment: "Отбележете дали плащането е уредено.", nextDone: "Можете да започнете друга операция.",
+    pending: "Изчаква", notStarted: "Не е започнало",
+    exact: "Технически данни на операцията", hash: "SHA-256 на кодираните данни",
     wallet: "Резултат от автентикацията в портфейла", psp: "Потвърждение от доставчика",
     payment: "Приемане или сетълмент на плащането", amount: "Сума", payee: "Получател",
     reference: "Референция", scope: "Обхват", noPayment: "Тази операция не нарежда плащане.",
@@ -165,11 +169,15 @@ const COPY = {
       ACK: "Потвърждение от доставчика", OUTAGE: "Недостъпен доставчик", SETTLED: "Сетълмент", DECLINED: "Отказ на плащането" },
   },
   en: {
-    title: "Synthetic payment authentication", empty: "Choose a TS12 operation.",
-    populated: "Review the bound data and simulate the operation outcomes.",
+    title: "Payment authorization", empty: "Choose the operation type.",
+    populated: "",
     error: "The request could not be processed.", expired: "This operation has expired. Start a new one.",
-    refused: "The synthetic profile refused the operation.", start: "Start operation",
-    review: "Data to authorize", transaction: "Transaction identifier", exact: "Exact data to bind",
+    refused: "The operation was refused.", start: "Start operation",
+    review: "Data to authorize", transaction: "Transaction identifier", exact: "Technical transaction details",
+    another: "Start another operation", stage: "Current stage", next: "Next action", done: "Operation ended",
+    nextWallet: "Choose the wallet outcome.", nextPsp: "Record the provider response.",
+    nextPayment: "Record whether the payment settled.", nextDone: "You can start another operation.",
+    pending: "Awaiting response", notStarted: "Not started",
     hash: "SHA-256 of the encoded transaction data",
     wallet: "Wallet authentication result", psp: "PSP acknowledgement", payment: "Payment acceptance or settlement",
     amount: "Amount", payee: "Payee", reference: "Reference", scope: "Scope",
@@ -187,54 +195,83 @@ const COPY = {
   },
 };
 
-function transactionDetails(copy, lang, transaction) {
-  const { payload } = transaction.authorized;
-  const payment = transaction.type === "PAYMENT" ? payload : payload.payment_payload;
-  const field = (title, value) => `<dt>${title}</dt><dd>${escapeHtml(value)}</dd>`;
-  const amount = payment && Intl.NumberFormat(lang, { style: "currency", currency: payment.currency }).format(payment.amount);
-  return `<section aria-labelledby="details"><h2 id="details">${copy.review} · ${copy.types[transaction.type]}</h2>
-<dl>${field(copy.transaction, transaction.id)}
-${copy.scopes[transaction.type] ? field(copy.scope, copy.scopes[transaction.type]) : ""}
-${payment ? field(copy.amount, amount) + field(copy.payee, payment.payee.name) : ""}
-${field(copy.reference, payload.reference_number ?? payment?.payee.id ?? payload.aisp?.domain_name ?? payload.service)}
-</dl>
-<details open><summary>${copy.exact}</summary><pre id="authorized-payload" lang="en">${escapeHtml(canonicalize(transaction.authorized))}</pre>
-<dl>${field(copy.hash, transaction.binding)}</dl></details></section>`;
+const field = (title, value) => `<dt>${title}</dt><dd>${escapeHtml(value)}</dd>`;
+
+function actionStage({ wallet, psp, payment, type }) {
+  if (wallet === "PENDING") return "wallet";
+  if (wallet === "VALID" && psp === "PENDING") return "psp";
+  if (type === "PAYMENT" && psp === "ACK" && payment === "NOT_STARTED") return "payment";
+  return "done";
 }
 
-function outcomes(copy, lang, csrf, transaction) {
+function transactionDetails(copy, lang, transaction, stage) {
+  const { payload } = transaction.authorized;
+  const payment = transaction.type === "PAYMENT" ? payload : payload.payment_payload;
+  const amount = payment && Intl.NumberFormat(lang, { style: "currency", currency: payment.currency }).format(payment.amount);
+  const next = { wallet: copy.nextWallet, psp: copy.nextPsp, payment: copy.nextPayment, done: copy.nextDone };
+  return `<section aria-labelledby="details"><h2 id="details">${copy.types[transaction.type]}</h2>
+<dl class="key-facts">
+${payment ? `<div>${field(copy.amount, amount)}</div><div>${field(copy.payee, payment.payee.name)}</div>` : ""}
+<div>${field(copy.stage, copy[stage])}</div><div>${field(copy.next, next[stage])}</div></dl>
+${copy.scopes[transaction.type] ? `<p>${copy.scopes[transaction.type]}</p>` : ""}
+</section>`;
+}
+
+function technicalDetails(copy, transaction) {
+  const { payload } = transaction.authorized;
+  const payment = transaction.type === "PAYMENT" ? payload : payload.payment_payload;
+  return `<details id="technical-details"><summary>${copy.exact}</summary>
+<dl>${field(copy.transaction, transaction.id)}
+${field(copy.reference, payload.reference_number ?? payment?.payee.id ?? payload.aisp?.domain_name ?? payload.service)}
+</dl>
+<pre id="authorized-payload" lang="en">${escapeHtml(canonicalize(transaction.authorized))}</pre>
+<dl>${field(copy.hash, transaction.binding)}</dl></details>`;
+}
+
+function outcomes(copy, lang, csrf, transaction, stage) {
   const { id, binding, wallet, psp, payment, type } = transaction;
   const controls = (stage, label, choices) => choices.length === 0 ? "" : `
 <form method="post" action="/outcome?lang=${lang}">
 ${hidden("csrf", csrf)}${hidden("id", id)}${hidden("binding", binding)}${hidden("stage", stage)}
 <fieldset><legend>${label}</legend>
-${choices.map((choice) => `<button name="outcome" value="${choice}">${copy.actions[choice]}</button>`).join("")}
+<div class="actions">${choices.map((choice) => `<button name="outcome" value="${choice}">${copy.actions[choice]}</button>`).join("")}</div>
 </fieldset></form>`;
-  return `<dl>
-<dt>${copy.wallet}</dt><dd id="wallet-outcome" lang="en">${wallet}</dd>
-<dt>${copy.psp}</dt><dd id="psp-outcome" lang="en">${psp}</dd>
-<dt>${copy.payment}</dt><dd id="payment-outcome" lang="en">${payment}</dd>
-</dl>
+  const result = (name, value, label) => `<div><dt>${label}</dt>
+<dd id="${name}-outcome" data-outcome="${value}">${copy.actions[value] ?? (value === "PENDING" ? copy.pending : copy.notStarted)}</dd></div>`;
+  return `<div role="status"><dl class="results">
+${result("wallet", wallet, copy.wallet)}
+${result("psp", psp, copy.psp)}
+${result("payment", payment, copy.payment)}
+</dl></div>
 ${type === "PAYMENT" ? "" : `<p>${copy.noPayment}</p>`}
-${controls("wallet", copy.wallet, wallet === "PENDING" ? ["VALID", "REFUSED", "CANCELLED"] : [])}
-${controls("psp", copy.psp, wallet === "VALID" && psp === "PENDING" ? ["ACK", "OUTAGE"] : [])}
-${controls("payment", copy.payment, type === "PAYMENT" && psp === "ACK" && payment === "NOT_STARTED" ? ["SETTLED", "DECLINED"] : [])}`;
+${controls("wallet", copy.wallet, stage === "wallet" ? ["VALID", "REFUSED", "CANCELLED"] : [])}
+${controls("psp", copy.psp, stage === "psp" ? ["ACK", "OUTAGE"] : [])}
+${controls("payment", copy.payment, stage === "payment" ? ["SETTLED", "DECLINED"] : [])}
+${stage === "done" ? `<a class="recovery" href="/?lang=${lang}">${copy.another}</a>` : ""}`;
 }
 
 function render(lang, state, csrf, transaction) {
-  const copy = COPY[lang];
+  const view = (lang) => {
+    const copy = COPY[lang];
   const start = csrf && `<form method="post" action="/start?lang=${lang}">
 ${hidden("csrf", csrf)}${hidden("profile", PROFILE)}
 <label for="transaction-type">${copy.empty}</label>
 <select id="transaction-type" name="transaction_type" required>
 ${Object.entries(copy.types).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}
 </select> <button>${copy.start}</button></form>`;
-  const content = transaction ? transactionDetails(copy, lang, transaction) + outcomes(copy, lang, csrf, transaction) : start;
-  return page({ lang, state, title: copy.title, message: copy[state], content });
+    const stage = transaction ? actionStage(transaction) : undefined;
+    const content = transaction
+      ? transactionDetails(copy, lang, transaction, stage) + outcomes(copy, lang, csrf, transaction, stage) + technicalDetails(copy, transaction)
+      : start || "";
+    return { title: copy.title, message: copy[state], content };
+  };
+  return page({ lang, state, view });
 }
 
 export function createPaymentHandler({ origin = PAYMENT_ORIGIN, now = Date.now, demo = createPaymentDemo({ now }) } = {}) {
   const browser = browserForms(origin, now);
+  const viewHeaders = [viewCsp()];
+  const sendView = (response, status, ...args) => send(response, status, render(...args), "text/html", viewHeaders);
   return async (request, response) => {
     let lang = "bg";
     let csrf;
@@ -243,14 +280,14 @@ export function createPaymentHandler({ origin = PAYMENT_ORIGIN, now = Date.now, 
       lang = route.lang;
       if (route.path === "/" && request.method === "GET") {
         csrf = browser.csrf(browser.open(request, response));
-        return send(response, 200, render(lang, "empty", csrf));
+        return sendView(response, 200, lang, "empty", csrf);
       }
       if (request.method !== "POST" || !["/start", "/outcome"].includes(route.path)) throw new HttpError(404);
       browser.checkOrigin(request);
       if (route.path === "/start" && request.headers["content-type"]?.split(";")[0].trim() === "application/json") {
         const owner = browser.verify(request, request.headers["x-csrf-token"]);
         csrf = request.headers["x-csrf-token"];
-        return send(response, 201, render(lang, "populated", csrf, demo.start(await readJson(request), owner)));
+        return sendView(response, 201, lang, "populated", csrf, demo.start(await readJson(request), owner));
       }
       const { csrf: submitted, ...form } = await readForm(request);
       const owner = browser.verify(request, submitted);
@@ -258,13 +295,13 @@ export function createPaymentHandler({ origin = PAYMENT_ORIGIN, now = Date.now, 
       if (route.path === "/start") {
         if (!exactKeys(form, ["profile", "transaction_type"]) || form.profile !== PROFILE) throw new HttpError(422);
         const transaction = demo.start(fixtureRequest(form.transaction_type), owner);
-        return send(response, 201, render(lang, "populated", csrf, transaction));
+        return sendView(response, 201, lang, "populated", csrf, transaction);
       }
       if (!exactKeys(form, ["id", "binding", "stage", "outcome"])) throw new HttpError(422);
-      return send(response, 200, render(lang, "populated", csrf, demo.change(form, owner)));
+      return sendView(response, 200, lang, "populated", csrf, demo.change(form, owner));
     } catch (error) {
       const { status, state } = viewError(error);
-      return send(response, status, render(lang, state, csrf));
+      return sendView(response, status, lang, state, csrf);
     }
   };
 }

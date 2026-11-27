@@ -26,7 +26,14 @@ const copy = {
     loaded: "Състоянията на устройствата са обновени.", empty: "Няма устройства за този профил.",
     INSTALLED: "Инсталирано", OPERATIONAL: "Активно", VALID: "Валидно", HELD: "Временно блокирано", REVOKED: "Окончателно прекратено",
     PENDING: "Действието се обработва.", ACTIVATION_APPROVED: "Активирането е потвърдено. Довършете го в новия портфейл.",
-    PROFILE_DISABLED: "Грижата за портфейла е достъпна само в пълната синтетична среда.",
+    home: "Грижа за портфейла", rights: "Права върху личните данни", navigation: "Раздели",
+    rightsIntro: "За достъп, поправка или изтриване на личните ви данни се обърнете към администратора, който ги обработва.",
+    rightsNext: "Използвайте контакта в уведомлението за поверителност на доставчика или на услугата, при която сте представили данните.",
+    operation: "Резултат от действието", operationAction: "Действие", operationOutcome: "Резултат", operationNext: "Следваща стъпка",
+    mailbox: "Отвори пощенската кутия", readNotice: "Използвайте еднократния код от известието, за да го прочетете в пощенската кутия.",
+    checkStatus: "Можете да обновите списъка, за да проверите състоянието на устройството.",
+    confirmTarget: (action, unit) => `Потвърждавате „${action}“ за устройство ${unit}.`,
+    PROFILE_DISABLED: "Грижата за портфейла в момента е недостъпна.",
     ASSERTION_REJECTED: "Потвърждението е отказано. Подгответе ново потвърждение.",
     ENROLLMENT_REFUSED: "Записването е отказано. Проверете данните за активиране.",
     ENROLLMENT_EXPIRED: "Срокът за записване изтече. Подгответе го отново.",
@@ -62,7 +69,14 @@ const copy = {
     loaded: "Wallet Unit statuses are up to date.", empty: "There are no Wallet Units for this account.",
     INSTALLED: "Installed", OPERATIONAL: "Operational", VALID: "Valid", HELD: "Temporarily held", REVOKED: "Permanently revoked",
     PENDING: "The action is still processing.", ACTIVATION_APPROVED: "Activation approved. Finish activating in the new wallet.",
-    PROFILE_DISABLED: "Self-care is available in the full synthetic environment.",
+    home: "Wallet self-care", rights: "Personal data rights", navigation: "Sections",
+    rightsIntro: "To access, correct or delete your personal data, contact the controller that processes it.",
+    rightsNext: "Use the contact details in the privacy notice from your provider or the service you shared the data with.",
+    operation: "Action result", operationAction: "Action", operationOutcome: "Outcome", operationNext: "Next step",
+    mailbox: "Open the mailbox", readNotice: "Use the one-time code from the sender to read the notice in the mailbox.",
+    checkStatus: "Refresh the device list to check the device status.",
+    confirmTarget: (action, unit) => `Confirm “${action}” for device ${unit}.`,
+    PROFILE_DISABLED: "Wallet self-care is currently unavailable.",
     ASSERTION_REJECTED: "The confirmation was refused. Prepare a new confirmation.",
     ENROLLMENT_REFUSED: "Enrollment was refused. Check your activation details.", ENROLLMENT_EXPIRED: "Enrollment expired. Prepare it again.",
     SESSION_EXPIRED: "Your protected session expired. Sign in again.", SOURCE_RATE_LIMITED: "Too many attempts. Try again later.",
@@ -91,15 +105,25 @@ let steps = [];
 let notice;
 let failure;
 let busy = false;
+let operation;
+const rightsView = location.pathname === "/rights";
+$("wallet-view").hidden = rightsView;
+$("rights-view").hidden = !rightsView;
+$(rightsView ? "rights-link" : "home-link").setAttribute("aria-current", "page");
 
 function translate() {
   document.documentElement.lang = locale;
-  document.title = copy[locale].title;
+  document.title = copy[locale][rightsView ? "rights" : "title"];
+  $("home-link").href = "/?lang=" + locale;
+  $("rights-link").href = "/rights?lang=" + locale;
+  $("mailbox-link").href = "https://mailbox.bg-open-wallet.test/?lang=" + locale;
+  document.querySelectorAll("[data-label]").forEach((node) => node.setAttribute("aria-label", copy[locale][node.dataset.label]));
   $("language").lang = locale === "bg" ? "en" : "bg";
   $("language").textContent = locale === "bg" ? "English" : "Български";
   document.querySelectorAll("[data-copy]").forEach((node) => { node.textContent = copy[locale][node.dataset.copy]; });
   setMessage(notice, failure);
   renderUnits();
+  renderOperation();
   renderSteps();
   renderModes();
 }
@@ -256,6 +280,8 @@ function clearSession() {
   session = undefined;
   inventory = [];
   steps = [];
+  operation = undefined;
+  renderOperation();
   $("protected").hidden = true;
   $("sign-in").hidden = false;
   $("enroll-section").hidden = false;
@@ -319,9 +345,34 @@ function renderUnits() {
     if (state !== "REVOKED") unitSelect.add(new Option(unitReference, unitReference));
   }
   if ([...unitSelect.options].some((option) => option.value === selection)) unitSelect.value = selection;
-  if (unitSelect.options.length === 2) unitSelect.selectedIndex = 1;
+  else unitSelect.value = "";
+  $("units-empty").hidden = inventory.length !== 0;
+  renderActionSummary();
   $("lifecycle").hidden = unitSelect.options.length === 1;
 }
+
+function actionLabel(action) {
+  return copy[locale][action === "REVOKE" ? "revoke" : "hold"];
+}
+
+function renderActionSummary() {
+  const reference = $("unit").value;
+  const summary = $("action-summary");
+  summary.hidden = !reference;
+  summary.textContent = reference ? copy[locale].confirmTarget(actionLabel($("action").value), reference) : "";
+  $("confirm-action").disabled = !reference || $("unit").disabled;
+}
+
+function renderOperation() {
+  $("operation").hidden = !operation;
+  $("mailbox-link").hidden = operation?.state !== "REVOKED";
+  $("operation-action").textContent = operation ? actionLabel(operation.action) + " · " + operation.unitReference : "";
+  $("operation-outcome").textContent = operation ? copy[locale][operation.state] ?? copy[locale].error : "";
+  $("operation-next").textContent = operation ? copy[locale][operation.state === "REVOKED" ? "readNotice" : "checkStatus"] : "";
+}
+
+$("unit").addEventListener("change", renderActionSummary);
+$("action").addEventListener("change", renderActionSummary);
 
 $("load-units").addEventListener("click", () => void perform(async () => {
   await loadUnits(session);
@@ -348,9 +399,23 @@ async function authorize(operation, input) {
 $("lifecycle").addEventListener("submit", (event) => {
   event.preventDefault();
   void perform(async () => {
-    const outcome = await authorize("lifecycle", { unitReference: $("unit").value, action: $("action").value });
-    setMessage(outcome.state);
-    await loadUnits(session);
+    const unitReference = $("unit").value;
+    const action = $("action").value;
+    if (!unitReference || !inventory.some((unit) => unit.unitReference === unitReference && unit.state !== "REVOKED")) {
+      throw new Error("UNIT_REFERENCE_REJECTED");
+    }
+    renderActionSummary();
+    $("unit").disabled = $("action").disabled = $("confirm-action").disabled = true;
+    try {
+      const outcome = await authorize("lifecycle", { unitReference, action });
+      operation = { unitReference, action, state: outcome.state };
+      renderOperation();
+      setMessage(outcome.state);
+      await loadUnits(session);
+    } finally {
+      $("unit").disabled = $("action").disabled = false;
+      renderActionSummary();
+    }
   });
 });
 

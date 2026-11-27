@@ -72,7 +72,7 @@ internal fun verifierBffStaticAssets() {
     val style = Files.readString(root.resolve("style.css"))
     check("<main" in html && "<nav" in html && "<h1" in html && "aria-live" in html)
     check("""<html lang="bg">""" in html && """lang="en">English""" in html && "Български" in script)
-    check("SYNTHETIC TEST / NOT CERTIFIED" in html && "Trust Mark" !in html)
+    check("SYNTHETIC TEST / NOT CERTIFIED" !in html && "Trust Mark" !in html)
     check(Regex("<script[^>]*>.*?</script>", RegexOption.DOT_MATCHES_ALL).findAll(html).map { it.value }.toList() ==
         listOf("""<script type="module" src="/app.js"></script>"""))
     check("localStorage" !in script && "sessionStorage" !in script && "innerHTML" !in script)

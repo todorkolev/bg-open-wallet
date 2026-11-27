@@ -421,6 +421,23 @@ const DEMO_ACCOUNT = Buffer.alloc(16, 1).toString("base64url");
 const DEMO_ATTEMPT = Buffer.alloc(16, 2).toString("base64url");
 const DEMO_BINDING = Buffer.alloc(32, 3).toString("base64url");
 
+test("legacy BFF returns a generic 503 when its provider throws unexpectedly", async (t) => {
+  let calls = 0;
+  const server = createSelfCareServer(undefined, {
+    async request() {
+      calls++;
+      throw new Error("private upstream diagnostic");
+    },
+  });
+  t.after(() => server.close());
+  const origin = await listen(server);
+  const result = await post(origin, "/api/full/auth/start", { accountReference: DEMO_ACCOUNT }, { origin: FULL_ORIGIN });
+  assert.equal(calls, 1);
+  assert.equal(result.response.status, 503);
+  assert.equal(result.response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(result.value, { error: "AUTHORITY_UNAVAILABLE" });
+});
+
 test("FULL routes are absent off profile and check the exact browser Origin before forwarding CSRF", async () => {
   const ordinary = createSelfCareServer(undefined, fullProvider("SYNTHETIC_E2E_V1", "http://wallet-provider"));
   const requests: unknown[] = [];
@@ -493,7 +510,7 @@ test("FULL Bulgarian and English enrollment, multi-unit and migration states pas
   assert.equal(rootRequire("axe-core/package.json").version, EXPECTED_AXE_VERSION);
   const axeSource = await readFile(rootRequire.resolve("axe-core/axe.min.js"), "utf8");
   let scenario: "ready" | "expired" | "refused" | "error" = "ready";
-  let unitScenario: "ready" | "empty" | "error" | "expired" = "ready";
+  let unitScenario: "ready" | "empty" | "replacement" | "error" | "expired" = "ready";
   let activationScenario: "ready" | "error" | "expired" | "refused" = "ready";
   const firstUnit = Buffer.alloc(16, 7).toString("base64url");
   const secondUnit = Buffer.alloc(16, 8).toString("base64url");
@@ -560,7 +577,7 @@ test("FULL Bulgarian and English enrollment, multi-unit and migration states pas
         if (unitScenario === "error") return { status: 503, value: { error: "AUTHORITY_UNAVAILABLE" } };
         if (unitScenario === "expired") return { status: 400, value: { error: "SESSION_EXPIRED" } };
         return { status: 200, value: { units: unitScenario === "empty" ? [] : [
-          { unitReference: firstUnit, state: "OPERATIONAL" },
+          ...(unitScenario === "replacement" ? [] : [{ unitReference: firstUnit, state: "OPERATIONAL" }]),
           { unitReference: secondUnit, state: revoked ? "REVOKED" : "OPERATIONAL" },
         ] } };
       }
@@ -670,8 +687,7 @@ test("FULL Bulgarian and English enrollment, multi-unit and migration states pas
       unitScenario = "ready";
       await navigate(chrome.cdp, chrome.sessionId, `${FULL_ORIGIN}/enroll?lang=${locale}`);
       assert.equal(await evaluate(chrome, "document.documentElement.lang"), locale);
-      assert.equal(await evaluate(chrome, "Boolean(document.querySelector('main .notice[role=note]'))"), true);
-      assert.equal(await evaluate(chrome, "document.querySelector('main .notice').textContent.trim()"), "SYNTHETIC TEST / NOT CERTIFIED");
+      assert.doesNotMatch(await evaluate(chrome, "document.body.textContent"), /SYNTHETIC TEST \/ NOT CERTIFIED/);
       await audit("empty");
 
       scenario = "ready";
@@ -694,6 +710,7 @@ test("FULL Bulgarian and English enrollment, multi-unit and migration states pas
       await evaluate(chrome, `
         document.getElementById("full-unit-reference").value = ${JSON.stringify(secondUnit)};
         document.getElementById("full-action").value = "REVOKE";
+        document.getElementById("full-unit-reference").dispatchEvent(new Event("change"));
         document.querySelector("#full-lifecycle-form button").click();`);
       await expectText(chrome, "status", expected.revoked);
       assert.equal(await evaluate(chrome, "document.getElementById('mailbox-link').hidden"), false);
@@ -712,7 +729,8 @@ test("FULL Bulgarian and English enrollment, multi-unit and migration states pas
       await login();
       revoked = false;
       unitScenario = "empty";
-      const load = () => evaluate(chrome, "document.getElementById('full-load-unit').click()");
+      const load = () => evaluate(chrome, `document.getElementById('status').textContent = "";
+        document.getElementById('full-load-unit').click();`);
       await load();
       await expectText(chrome, "status", expected.emptyUnits);
       await audit("multi-unit/empty");
@@ -726,9 +744,29 @@ test("FULL Bulgarian and English enrollment, multi-unit and migration states pas
         "Array.from(document.querySelector('#full-unit-reference').options, node => node.value)"), ["", firstUnit, secondUnit]);
       await audit("multi-unit/populated");
 
+      const selected = () => evaluate(chrome, "document.querySelector('#full-unit-reference').value");
+      assert.equal(await selected(), "");
+      await evaluate(chrome, `document.querySelector('#full-unit-reference').value = ${JSON.stringify(firstUnit)};
+        document.querySelector('#full-unit-reference').dispatchEvent(new Event('change'));`);
+      await load();
+      await expectText(chrome, "status", expected.unitsLoaded);
+      assert.equal(await selected(), firstUnit);
+      assert.match(await evaluate(chrome, "document.querySelector('#full-action-summary').textContent"), new RegExp(firstUnit));
+      unitScenario = "replacement";
+      await load();
+      await expectText(chrome, "status", expected.unitsLoaded);
+      assert.equal(await evaluate(chrome, "document.querySelector('#full-unit-reference').options.length"), 2);
+      assert.equal(await selected(), "");
+      assert.equal(await evaluate(chrome, "document.querySelector('#full-action-confirm').disabled"), true);
+      unitScenario = "ready";
+      await load();
+      await expectText(chrome, "status", expected.unitsLoaded);
+      assert.equal(await evaluate(chrome, "document.querySelector('#full-unit-reference').options.length"), 3);
+
       await evaluate(chrome, `
         document.getElementById("full-unit-reference").value = ${JSON.stringify(firstUnit)};
         document.getElementById("full-action").value = "HOLD";
+        document.getElementById("full-unit-reference").dispatchEvent(new Event("change"));
         document.querySelector("#full-lifecycle-form button").click();`);
       await expectText(chrome, "error", expected.unitRefused);
       await audit("multi-unit/refused");

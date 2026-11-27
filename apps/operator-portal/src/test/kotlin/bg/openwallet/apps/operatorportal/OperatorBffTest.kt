@@ -160,10 +160,10 @@ private class Fixture : AutoCloseable {
         remote.start()
     }
 
-    fun app(module: OperatorModule, trusted: List<String> = loopbackProxyCidrs, static: Boolean = false, directTls: Boolean = false): App {
+    fun app(module: OperatorModule, trusted: List<String> = loopbackProxyCidrs, static: Boolean = false, directTls: Boolean = false, writesEnabled: Boolean = true): App {
         val config = OperatorConfig(module)
         val server = OperatorBffServer(bind, config, OperatorOidcVerifier(issuer, config, clock, peer),
-            OperatorBackend(module, origin, peer), clock, trusted, staticRoot.takeIf { static }, tls.takeIf { directTls })
+            OperatorBackend(module, origin, peer, writesEnabled), clock, trusted, staticRoot.takeIf { static }, tls.takeIf { directTls })
         return App(config, server, client, directTls)
     }
 
@@ -443,6 +443,18 @@ private fun auditReadOnly() = Fixture().use { fixture ->
     }
 }
 
+private fun readOnlyPeer() = Fixture().use { fixture ->
+    fixture.app(RP, writesEnabled = false).use { app ->
+        val cookie = fixture.signIn(app, Alg.ES256, listOf(REGISTRAR, MAKER))
+        val session = app.session(cookie).expect(200).json()
+        check((session["commands"] as List<*>).isEmpty())
+        app.view(cookie).expect(200)
+        app.call("${app.config.api}/changes", listOf(cookie),
+            listOf("csrf" to (session["csrf"] as String), "action" to "REGISTER_RP"))
+            .expect(403, "BACKEND_READ_ONLY")
+    }
+}
+
 private fun csrfAndOrigin() = Fixture().use { fixture ->
     fixture.app(RP).use { app ->
         val cookie = fixture.signIn(app, Alg.RS256, listOf(MAKER, REGISTRAR))
@@ -564,7 +576,8 @@ private fun staticAssets() = Fixture().use { fixture ->
         check(!Regex("\\s(?:style|on[a-z]+)\\s*=", RegexOption.IGNORE_CASE).containsMatchIn(html))
         check("<style" !in html && "localStorage" !in html + js + css && "sessionStorage" !in html + js + css)
         check(!Regex("trust mark|analytics", RegexOption.IGNORE_CASE).containsMatchIn(html + js + css))
-        check(listOf("lang=\"bg\"", "lang=\"en\"", "SYNTHETIC TEST / NOT CERTIFIED", "САМО ЗА СИНТЕТИЧНИ ТЕСТОВЕ",
+        check("SYNTHETIC TEST / NOT CERTIFIED" !in html && "САМО ЗА СИНТЕТИЧНИ ТЕСТОВЕ" !in html)
+        check(listOf("lang=\"bg\"", "lang=\"en\"",
             "<main", "<h1", "aria-live=\"polite\"").all(html::contains))
         check(listOf("Audit viewer", "Одитен преглед", "credentials: \"same-origin\"").all(js::contains))
         check(OPERATOR_CSP in Files.readString(staticRoot.resolve("nginx-operator.conf")))
@@ -594,6 +607,7 @@ fun main() {
         "invalid signatures and ambiguous JWKS" to ::signatureRejection,
         "strict ECDSA DER and P1363 encodings" to ::ecdsaEncoding,
         "auditor write denial and least-data view" to ::auditReadOnly,
+        "read-only peer advertises and enforces no writes" to ::readOnlyPeer,
         "CSRF, origin and signed command forwarding" to ::csrfAndOrigin,
         "approval role and authoritative receipt" to ::approvalRoleAndReceipt,
         "MFA TTL, logout and pending login purge" to ::expiryAndLogout,

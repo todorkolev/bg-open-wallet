@@ -535,7 +535,7 @@ test("AC4 all bilingual screens are accessible structures with no storage, analy
       const approvedScriptTag = `<script type="module" src="/app.js" data-locale="${locale}" data-path="${path}"></script>`;
       assertRenderedHtmlIsOpaque(html, sensitiveValues, approvedScriptTag);
       assertOnlyAllowlistedRendererInputDiffs(path, locale);
-      assert.ok(html.includes(LABELS[locale].synthetic));
+      assert.ok(!html.includes(LABELS[locale].synthetic));
     }
   }
 

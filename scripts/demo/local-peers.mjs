@@ -112,7 +112,7 @@ export function createOperatorPeers({ smoke }) {
         query.set("account", name);
         return `<li><a href="/oidc/auth?${query.toString().replaceAll("&", "&amp;")}">${name} (${roles.join(", ")})</a></li>`;
       }).join("");
-      return reply(response, 200, `<!doctype html><html lang="${locale}"><meta charset="utf-8"><title>${title}</title><h1>${title}</h1><p lang="en">${SYNTHETIC}</p><ul>${links}</ul></html>`, {
+      return reply(response, 200, `<!doctype html><html lang="${locale}"><meta charset="utf-8"><title>${title}</title><h1>${title}</h1><ul>${links}</ul></html>`, {
         "content-type": "text/html; charset=utf-8",
         "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
         "referrer-policy": "no-referrer",

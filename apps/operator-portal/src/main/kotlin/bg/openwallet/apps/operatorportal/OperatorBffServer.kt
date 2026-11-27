@@ -264,7 +264,7 @@ internal class OperatorBffServer(
         "roles" to session.identity.roles.map { it.name },
         "remaining" to (session.expiry - now()).coerceAtLeast(0),
         "csrf" to session.csrf,
-        "commands" to config.module.actions.filter { config.module.allowsAction(it, session.identity.roles) }
+        "commands" to config.module.actions.filter { backend.writesEnabled && config.module.allowsAction(it, session.identity.roles) }
             .map { mapOf("action" to it, "fields" to config.module.extraFields(it)) },
         "filters" to if (config.module == OperatorModule.AUDIT) auditFilters else emptyMap(),
         "options" to mapOf("category" to providerCategories, "purpose" to changePurposes),
@@ -409,7 +409,10 @@ fun main(args: Array<String>) {
         InetSocketAddress(env["OPERATOR_BIND_ADDRESS"] ?: "0.0.0.0", port),
         config,
         OperatorOidcVerifier(env.getValue("OPERATOR_ISSUER"), config, clock, peer),
-        OperatorBackend(module, env.getValue("OPERATOR_BACKEND_ORIGIN"), peer),
+        OperatorBackend(
+            module, env.getValue("OPERATOR_BACKEND_ORIGIN"), peer,
+            writesEnabled = env["OPERATOR_BACKEND_WRITES"]?.toBooleanStrict() ?: false,
+        ),
         clock,
         env["OPERATOR_TRUSTED_PROXY_CIDRS"]?.let { cidrs ->
             if (cidrs.isBlank()) emptyList() else cidrs.split(',').map(String::trim)
