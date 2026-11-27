@@ -49,6 +49,7 @@
 "credential.membership" = "Generic Membership";
 "credential.pid" = "Identity details";
 "credential.valid" = "Valid";
+"details.technical" = "Technical details";
 "device.begin" = "Start second-device enrollment";
 "device.enroll" = "Enroll with a fresh key";
 "device.recovery" = "Confirm the recovery passkey";
@@ -60,6 +61,7 @@
 "disclosure.excessiveRetention" = "Test excessive retention";
 "disclosure.fields" = "Claims to share";
 "disclosure.intermediary" = "Browser and intermediary";
+"disclosure.intermediary.sample" = "Identity Request Intermediary";
 "disclosure.intermediaryMismatch" = "Test unverified intermediary";
 "disclosure.outsideRegistration" = "Test claims outside registration";
 "disclosure.proximity" = "In-person age request";
@@ -209,6 +211,7 @@
 "history.quarantined" = "History quarantined";
 "history.retention" = "Local history retention";
 "history.retention.detail" = "A minimum retention period is pending. Wallet history is kept locally until you choose to delete it.";
+"home.afterActivation" = "After activation";
 "home.critical" = "Wallet services";
 "home.documents" = "Your documents";
 "home.setup" = "Set up your wallet";
@@ -285,9 +288,9 @@
 "payment.unsignedConfirm" = "I accept this unsigned test request.";
 "payment.value.MNTH" = "Monthly";
 "payment.value.accountDemo" = "Account Demo";
-"payment.value.accountServices" = "Synthetic Account Services";
-"payment.value.banking" = "Synthetic Banking";
-"payment.value.civicServices" = "Synthetic Civic Services";
+"payment.value.accountServices" = "Account Services";
+"payment.value.banking" = "Sample Banking";
+"payment.value.civicServices" = "Civic Services";
 "payment.value.new_device_login" = "Sign-in from a new device";
 "payment.value.readBalances" = "View sample account balances";
 "payment.value.recurringServices" = "Recurring payment for civic services";
@@ -313,10 +316,14 @@
 "rights.controller" = "Exercise rights with the controller";
 "rights.detail" = "Choose the destination for the minimum information needed for your request.";
 "rights.dpa" = "Report to the data protection authority";
-"rights.receipt" = "Synthetic handoff receipt";
+"rights.otherChannels" = "Other rights and support options";
+"rights.receipt" = "Handoff receipt";
 "rights.recovery" = "Recover a lost wallet";
+"rights.recovery.detail" = "Start self-care recovery using your separate recovery passkey.";
+"rights.replacement.detail" = "Replace a lost device through recovery handoff or request technical support.";
 "rights.state.hand-off" = "Handed off for review";
 "rights.support" = "Request technical support";
+"rights.supportRights.detail" = "Exercise your rights with the controller, contact support, or report an issue to the data protection authority.";
 "rights.title" = "Rights, recovery and support";
 "settings.backup" = "Wallet files are excluded from backup.";
 "settings.capture" = "Privacy cover during app switching and screen recording.";
@@ -337,7 +344,9 @@
 "signing.prepare" = "Prepare PDF";
 "signing.review" = "Review document before signing";
 "signing.revoked" = "Signing certificate was revoked";
+"signing.sampleBody" = "This sample document has no legal effect.";
 "signing.sampleCertificate" = "Test certificate";
+"signing.sampleTitle" = "Sample document for signing";
 "signing.save" = "Save signed PDF";
 "signing.title" = "Document signing";
 "signing.valid" = "Signature verified";

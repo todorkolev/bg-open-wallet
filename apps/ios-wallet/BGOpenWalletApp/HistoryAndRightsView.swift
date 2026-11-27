@@ -145,26 +145,82 @@ struct HistoryExportView: View {
     }
 }
 
+enum RightsFocus: Equatable {
+    case overview
+    case replacement
+    case recovery
+    case rightsAndSupport
+
+    var titleKey: String {
+        switch self {
+        case .overview: "rights.title"
+        case .replacement: "flow.replacement"
+        case .recovery: "flow.recovery"
+        case .rightsAndSupport: "flow.rights"
+        }
+    }
+
+    var detailKey: String {
+        switch self {
+        case .overview: "rights.detail"
+        case .replacement: "rights.replacement.detail"
+        case .recovery: "rights.recovery.detail"
+        case .rightsAndSupport: "rights.supportRights.detail"
+        }
+    }
+
+    var primaryHandoffs: [WalletHandoff] {
+        switch self {
+        case .overview: [.recovery, .support, .controller, .dpa]
+        case .replacement: [.recovery, .support]
+        case .recovery: [.recovery]
+        case .rightsAndSupport: [.controller, .support, .dpa]
+        }
+    }
+
+    var otherHandoffs: [WalletHandoff] {
+        let primary = Set(primaryHandoffs)
+        return WalletHandoff.allCases.filter { $0 != .blockedRequest && !primary.contains($0) }
+    }
+}
+
 struct RightsView: View {
     let model: WalletViewModel
+    var focus: RightsFocus = .overview
     @Environment(\.walletLanguage) private var language
     @State private var receipt: WalletHandoffResult?
 
     var body: some View {
         WalletPage {
             WalletCard {
-                WalletSectionTitle("rights.title")
-                WalletLabel("rights.detail")
-                ForEach(WalletHandoff.allCases.filter { $0 != .blockedRequest }, id: \.self) { kind in
-                    WalletAction(key: "rights." + kind.rawValue, prominent: false, disabled: model.state.isRunning()) {
+                WalletSectionTitle(focus.titleKey)
+                WalletLabel(focus.detailKey)
+                ForEach(focus.primaryHandoffs, id: \.self) { kind in
+                    WalletAction(key: "rights." + kind.rawValue,
+                                 prominent: focus != .overview && kind == focus.primaryHandoffs.first,
+                                 disabled: model.state.isRunning()) {
                         Task { receipt = await model.perform { try await $0.handoff(kind) } }
+                    }
+                }
+            }
+            if !focus.otherHandoffs.isEmpty {
+                WalletCard {
+                    DisclosureGroup(walletText("rights.otherChannels", language)) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(focus.otherHandoffs, id: \.self) { kind in
+                                WalletAction(key: "rights." + kind.rawValue, prominent: false, disabled: model.state.isRunning()) {
+                                    Task { receipt = await model.perform { try await $0.handoff(kind) } }
+                                }
+                            }
+                        }
+                        .padding(.top, 8)
                     }
                 }
             }
             if let receipt { HandoffReceiptCard(receipt: receipt) }
             WalletProblem(model: model)
         }
-        .navigationTitle(walletText("rights.title", language))
+        .navigationTitle(walletText(focus.titleKey, language))
         .navigationBarTitleDisplayMode(.inline)
     }
 }

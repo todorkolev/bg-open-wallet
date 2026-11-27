@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var model: WalletViewModel
     @Environment(\.colorScheme) private var scheme
+    @State private var rightsFocus: RightsFocus = .overview
 
     var body: some View {
         TabView(selection: Binding(get: { model.state.tab }, set: { model.selectTab($0) })) {
@@ -30,10 +31,10 @@ struct ContentView: View {
 
     @ViewBuilder private func root(_ tab: WalletTab) -> some View {
         switch tab {
-        case .home: HomeView(model: model)
+        case .home: HomeView(model: model, openRights: openRights)
         case .documents: DocumentsView(model: model)
         case .history: HistoryView(model: model)
-        case .settings: SettingsView(model: model)
+        case .settings: SettingsView(model: model, openRights: openRights)
         }
     }
 
@@ -46,10 +47,15 @@ struct ContentView: View {
         case .signing: SigningView(model: model)
         case let .activity(id): HistoryDetailView(model: model, id: id)
         case .historyExport: HistoryExportView(model: model)
-        case .rights: RightsView(model: model)
+        case .rights: RightsView(model: model, focus: rightsFocus)
         case .fullHub: FullFeaturesView(model: model)
         case let .feature(feature): FullFeatureView(model: model, feature: feature)
         }
+    }
+
+    private func openRights(_ focus: RightsFocus) {
+        rightsFocus = focus
+        model.open(.rights)
     }
 
     private func local(_ key: String) -> String { walletText(key, model.state.locale) }

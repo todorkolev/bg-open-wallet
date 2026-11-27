@@ -20,6 +20,7 @@ struct IssuerPickerView: View {
                 WalletRow(key: issuer.localizationKey, icon: issuer == displayedSelection ? "checkmark.circle.fill" : "building.columns") {
                     model.clearCompletedMembership()
                     selected = issuer
+                    mode = availableModes(for: issuer).first ?? .immediate
                     model.clearIssue()
                     if issuer == .crossBorder {
                         Task { await model.startMembership(issuer: issuer, mode: .immediate) }
@@ -30,11 +31,18 @@ struct IssuerPickerView: View {
                 Text(issuer.authority).font(.caption).foregroundStyle(.secondary)
             }
             if pending == nil, let selected, selected != .crossBorder {
-                Picker(walletText("issuer.mode", language), selection: $mode) {
-                    ForEach(MembershipMode.allCases, id: \.self) { mode in WalletLabel("issuer.mode." + mode.rawValue).tag(mode) }
+                let modes = availableModes(for: selected)
+                let activeMode = modes.contains(mode) ? mode : (modes.first ?? .immediate)
+                Picker(walletText("issuer.mode", language), selection: Binding(
+                    get: { activeMode },
+                    set: { mode = $0 }
+                )) {
+                    ForEach(modes, id: \.self) { option in
+                        WalletLabel("issuer.mode." + option.rawValue).tag(option)
+                    }
                 }
                 WalletAction(key: "issuer.issue", disabled: model.state.isRunning(.membership)) {
-                    Task { await model.startMembership(issuer: selected, mode: mode) }
+                    Task { await model.startMembership(issuer: selected, mode: activeMode) }
                 }
             }
             if let progress {
@@ -64,6 +72,18 @@ struct IssuerPickerView: View {
             } catch { return }
             await model.restoreMembership()
         }
+        .onChange(of: model.state.snapshot.documents) { _, _ in
+            guard let selected else { return }
+            let modes = availableModes(for: selected)
+            if !modes.contains(mode), let first = modes.first { mode = first }
+        }
+    }
+
+    private func availableModes(for issuer: FullIssuer) -> [MembershipMode] {
+        let hasExisting = model.state.snapshot.documents.contains {
+            $0.kind == .membership && $0.issuer == issuer.rawValue
+        }
+        return hasExisting ? [.reissue] : [.immediate, .deferred, .batch]
     }
 
     private func load() async {

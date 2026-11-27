@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     let model: WalletViewModel
+    var openRights: ((RightsFocus) -> Void)? = nil
     @Environment(\.walletLanguage) private var language
 
     var body: some View {
@@ -44,7 +45,9 @@ struct SettingsView: View {
                 WalletLabel("settings.screenshot").font(.subheadline).foregroundStyle(.secondary)
             }
             WalletCard {
-                WalletRow(key: "rights.title", icon: "hand.raised") { model.open(.rights) }
+                WalletRow(key: "rights.title", icon: "hand.raised") {
+                    if let openRights { openRights(.overview) } else { model.open(.rights) }
+                }
             }
             WalletProblem(model: model)
         }

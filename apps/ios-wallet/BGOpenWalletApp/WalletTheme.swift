@@ -118,19 +118,37 @@ struct WalletSectionTitle: View {
 struct WalletRow: View {
     let key: String
     let icon: String
+    var badgeKey: String? = nil
+    var disabled = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: icon).frame(width: 28).accessibilityHidden(true)
-                WalletLabel(key).font(.body.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
+                Image(systemName: disabled ? "lock" : icon)
+                    .frame(width: 28)
+                    .foregroundStyle(disabled ? .secondary : .primary)
+                    .accessibilityHidden(true)
+                WalletLabel(key)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(disabled ? .secondary : .primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let badgeKey {
+                    WalletLabel(badgeKey)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
             }
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(disabled)
         .accessibilityIdentifier(key)
     }
 }

@@ -72,7 +72,10 @@ struct DisclosureConsentView: View {
                     Divider()
                     WalletSectionTitle("disclosure.intermediary")
                     WalletField(key: "field.browser", value: intermediary.browserOrigin)
-                    WalletField(key: "field.intermediary", value: intermediary.name + " · " + intermediary.authority)
+                    let intermediaryName = intermediary.name == "Synthetic Civic Intermediary"
+                        ? walletText("disclosure.intermediary.sample", language)
+                        : intermediary.name
+                    WalletField(key: "field.intermediary", value: intermediaryName + " · " + intermediary.authority)
                     WalletField(key: "field.intermediaryPurpose", value: walletText("purpose." + intermediary.purpose, language, fallback: intermediary.purpose))
                     WalletField(key: "field.rpFields", value: intermediary.relyingPartyClaims.sorted().map { walletText("claim." + $0, language, fallback: $0) }.joined(separator: ", "))
                     WalletField(key: "field.intermediaryFields", value: intermediary.intermediaryClaims.isEmpty ?

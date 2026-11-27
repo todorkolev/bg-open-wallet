@@ -3,11 +3,13 @@ import SwiftUI
 
 struct HomeView: View {
     let model: WalletViewModel
+    var openRights: ((RightsFocus) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
+        let isActive = model.state.snapshot.isActive
         WalletPage {
-            if model.state.snapshot.isActive {
+            if isActive {
                 active
             } else {
                 setup
@@ -23,7 +25,15 @@ struct HomeView: View {
                 ForEach(Array(CriticalFlow.allCases.enumerated()), id: \.offset) { index, flow in
                     if index > 0 { Divider() }
                     let entry = destination(flow)
-                    WalletRow(key: entry.key, icon: entry.icon) { model.open(entry.route) }
+                    let locked = entry.requiresActivation && !isActive
+                    WalletRow(
+                        key: entry.key,
+                        icon: entry.icon,
+                        badgeKey: locked ? "home.afterActivation" : nil,
+                        disabled: locked
+                    ) {
+                        open(entry.target)
+                    }
                 }
             }
         }
@@ -72,16 +82,29 @@ struct HomeView: View {
         }
     }
 
-    private func destination(_ flow: CriticalFlow) -> (key: String, icon: String, route: WalletRoute) {
+    private enum FlowTarget {
+        case route(WalletRoute)
+        case rights(RightsFocus)
+    }
+
+    private func open(_ target: FlowTarget) {
+        switch target {
+        case let .route(route): model.open(route)
+        case let .rights(focus):
+            if let openRights { openRights(focus) } else { model.open(.rights) }
+        }
+    }
+
+    private func destination(_ flow: CriticalFlow) -> (key: String, icon: String, target: FlowTarget, requiresActivation: Bool) {
         switch flow {
-        case .unitActivation: ("flow.activation", "lock.shield", .activation)
-        case .pidIssuanceActivation: ("flow.issuance", "person.text.rectangle", .issuance)
-        case .onlineAuthorization: ("flow.online", "checkmark.bubble", .disclosure)
-        case .proximityAuthorization: ("flow.proximity", "qrcode", .feature(.peer))
-        case .lostUnitReplacement: ("flow.replacement", "iphone.gen3", .rights)
-        case .selfCareRecovery: ("flow.recovery", "key.horizontal", .rights)
-        case .syntheticSigningValidation: ("flow.signing", "signature", .signing)
-        case .rightsSupportHandoff: ("flow.rights", "hand.raised", .rights)
+        case .unitActivation: ("flow.activation", "lock.shield", .route(.activation), false)
+        case .pidIssuanceActivation: ("flow.issuance", "person.text.rectangle", .route(.issuance), true)
+        case .onlineAuthorization: ("flow.online", "checkmark.bubble", .route(.disclosure), true)
+        case .proximityAuthorization: ("flow.proximity", "qrcode", .route(.feature(.peer)), true)
+        case .lostUnitReplacement: ("flow.replacement", "iphone.gen3", .rights(.replacement), false)
+        case .selfCareRecovery: ("flow.recovery", "key.horizontal", .rights(.recovery), false)
+        case .syntheticSigningValidation: ("flow.signing", "signature", .route(.signing), true)
+        case .rightsSupportHandoff: ("flow.rights", "hand.raised", .rights(.rightsAndSupport), false)
         }
     }
 }

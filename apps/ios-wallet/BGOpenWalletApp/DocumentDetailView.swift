@@ -23,14 +23,6 @@ struct DocumentDetailView: View {
                     WalletField(key: "field.issuer", value: issuer ?? item.issuer)
                     WalletField(key: "field.issued", value: item.issuedAt.formatted(date: .abbreviated, time: .shortened))
                     WalletField(key: "field.expires", value: item.expires.formatted(date: .abbreviated, time: .shortened))
-                    if item.kind == .pid {
-                        Picker(walletText("field.format", language), selection: $format) {
-                            ForEach(item.formats, id: \.self) { Text($0).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .accessibilityIdentifier("pid-format")
-                        WalletField(key: "field.format", value: format)
-                    }
                     if let claims = model.state.snapshot.documentClaims[id] {
                         ForEach(claims.keys.sorted(), id: \.self) { name in
                             if let value = claims[name] {
@@ -44,8 +36,28 @@ struct DocumentDetailView: View {
                     } else if item.kind == .membership {
                         WalletField(key: "field.issuedCount", value: item.count.formatted())
                     }
-                    if let receipt = item.receipt {
-                        WalletField(key: "field.receipt", value: receipt)
+                }
+                if item.kind == .pid || item.receipt != nil || !item.formats.isEmpty {
+                    WalletCard {
+                        DisclosureGroup(walletText("details.technical", language)) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                if item.kind == .pid {
+                                    Picker(walletText("field.format", language), selection: $format) {
+                                        ForEach(item.formats, id: \.self) { Text($0).tag($0) }
+                                    }
+                                    .pickerStyle(.segmented)
+                                    .accessibilityIdentifier("pid-format")
+                                    WalletField(key: "field.format", value: format)
+                                } else if !item.formats.isEmpty {
+                                    WalletField(key: "field.format", value: item.formats.joined(separator: " + "))
+                                }
+                                if let receipt = item.receipt {
+                                    WalletField(key: "field.receipt", value: receipt)
+                                }
+                            }
+                            .padding(.top, 8)
+                        }
+                        .accessibilityIdentifier("document-technical-details")
                     }
                 }
                 WalletAction(key: "documents.delete", icon: "trash", prominent: false, disabled: model.state.isRunning()) { confirm = true }

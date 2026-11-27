@@ -17,8 +17,11 @@ struct SigningView: View {
                 WalletCard {
                     WalletStatus(key: validationKey(result.validation),
                                  icon: result.validation == .valid ? "checkmark.shield" : "exclamationmark.shield")
-                    WalletField(key: "field.digest", value: result.digest)
                     WalletLabel("signing.effect")
+                    DisclosureGroup(walletText("details.technical", language)) {
+                        WalletField(key: "field.digest", value: result.digest)
+                            .padding(.top, 8)
+                    }
                     if result.validation == .valid {
                         WalletAction(key: "signing.save", icon: "square.and.arrow.down") { exporting = true }
                     }
@@ -27,12 +30,23 @@ struct SigningView: View {
             } else if let review {
                 WalletCard {
                     WalletSectionTitle("signing.review")
-                    PDFPreview(bytes: review.pdf)
-                        .frame(height: 320)
+                    if language == .bg && isSamplePDF(review.pdf) {
+                        LocalizedSampleDocumentPreview(
+                            title: walletText("signing.sampleTitle", language),
+                            bodyText: walletText("signing.sampleBody", language)
+                        )
                         .accessibilityLabel(walletText("signing.pdf", language))
-                    WalletField(key: "field.digest", value: review.digest)
+                    } else {
+                        PDFPreview(bytes: review.pdf)
+                            .frame(height: 320)
+                            .accessibilityLabel(walletText("signing.pdf", language))
+                    }
                     WalletField(key: "field.signingCertificate", value: walletText("signing.sampleCertificate", language))
                     WalletLabel("signing.effect")
+                    DisclosureGroup(walletText("details.technical", language)) {
+                        WalletField(key: "field.digest", value: review.digest)
+                            .padding(.top, 8)
+                    }
                     WalletAction(key: "signing.authorize", icon: "signature", disabled: model.state.isRunning(.signing)) {
                         Task {
                             result = await model.perform(.signing) { gateway in
@@ -75,6 +89,10 @@ struct SigningView: View {
         review = await model.perform(.signing) { try await $0.reviewSigning() }
     }
 
+    private func isSamplePDF(_ bytes: Data) -> Bool {
+        bytes.range(of: Data("Sample document for signing".utf8)) != nil
+    }
+
     private func validationKey(_ validation: TypedValidationResult) -> String {
         switch validation {
         case .valid: "signing.valid"
@@ -98,6 +116,29 @@ private struct SignedPDF: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: bytes)
+    }
+}
+
+private struct LocalizedSampleDocumentPreview: View {
+    let title: String
+    let bodyText: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("BG Open Wallet")
+                .font(.title2.bold())
+            Text(title)
+                .font(.headline)
+            Text(bodyText)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 48)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
+        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.08)))
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -170,14 +170,19 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                 )
                 BodyText(R.string.migration_digest_import)
             }
-            OutlinedTextField(passphrase, { if (it.length <= 128) passphrase = it },
+            OutlinedTextField(passphrase, { passphrase = it },
                 modifier = Modifier.fillMaxWidth().testTag("migration_passphrase"),
                 label = { Text(stringResource(R.string.full_migration_passphrase)) },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                supportingText = { Text(stringResource(R.string.history_export_password_help)) },
+                singleLine = true, enabled = !actions.busy,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
             )
+            val normalizedPassphrase = java.text.Normalizer.normalize(passphrase, java.text.Normalizer.Form.NFC)
+            val passphraseValid = normalizedPassphrase.codePointCount(0, normalizedPassphrase.length) in 14..128 &&
+                normalizedPassphrase.none { it in '\u0000'..'\u001f' || it in '\u007f'..'\u009f' }
             if (token != null) {
-                ActionButton(R.string.full_migration_create, "migration_create", !actions.busy && passphrase.length >= 8) {
+                ActionButton(R.string.full_migration_create, "migration_create", !actions.busy && passphraseValid) {
                     val secret = passphrase.toCharArray()
                     passphrase = ""
                     journey.transition(MigrationStep.Selecting)
@@ -185,7 +190,7 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                 }
             } else {
                 val digest = expectedDigest.lowercase()
-                ActionButton(R.string.migration_import, "migration_import", !actions.busy && passphrase.length >= 8 &&
+                ActionButton(R.string.migration_import, "migration_import", !actions.busy && passphraseValid &&
                     (file == null || digest.matches(Regex("[0-9a-f]{64}")))) {
                     val secret = passphrase.toCharArray()
                     passphrase = ""

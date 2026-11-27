@@ -103,10 +103,9 @@ struct IssuanceView: View {
                 WalletCard {
                     WalletSectionTitle("credential.age")
                     WalletLabel("issuance.age.detail")
-                    WalletAction(key: "issuance.age", icon: "plus.circle", disabled: model.state.isRunning(.issuance)) {
-                        Task { issued = await model.perform(.issuance) { try await $0.issueAge() } != nil }
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        ageAvailability(at: context.date)
                     }
-                    if issued { WalletStatus(key: "status.issued", icon: "checkmark.circle") }
                 }
                 WalletCard {
                     WalletRow(key: "credential.membership", icon: "person.2") { model.open(.feature(.issuers)) }
@@ -139,6 +138,18 @@ struct IssuanceView: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func ageAvailability(at now: Date) -> some View {
+        if model.state.snapshot.documents.contains(where: { $0.kind == .age && $0.isValid(at: now) }) {
+            WalletStatus(key: "credential.valid", icon: "checkmark.circle")
+        } else {
+            WalletAction(key: "issuance.age", icon: "plus.circle", disabled: model.state.isRunning(.issuance)) {
+                Task { issued = await model.perform(.issuance) { try await $0.issueAge() } != nil }
+            }
+            if issued { WalletStatus(key: "status.issued", icon: "checkmark.circle") }
         }
     }
 

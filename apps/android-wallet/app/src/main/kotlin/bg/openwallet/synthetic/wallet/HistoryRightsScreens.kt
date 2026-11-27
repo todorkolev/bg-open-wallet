@@ -119,9 +119,9 @@ internal fun HistoryDetailScreen(modifier: Modifier, record: LocalHistoryRecord,
                 }
                 is SigningSealingPayload -> {
                     payload.fileName?.let { name ->
-                        InfoField(R.string.signing_title, signingFileNameLabel(name)?.let { stringResource(it) } ?: name)
+                        InfoField(R.string.history_document, signingFileNameLabel(name)?.let { stringResource(it) } ?: name)
                     }
-                    InfoField(R.string.history_result, stringResource(payload.finalValidationOutcome.label()))
+                    InfoField(R.string.history_signature_validation, stringResource(payload.finalValidationOutcome.label()))
                 }
                 is CredentialIssuancePayload -> InfoField(R.string.credential_type, payload.issuedCredentialTypes.map { credentialTypeName(it) }.distinct().joinToString())
                 is bg.openwallet.androidwallet.OtherTransactionPayload -> {
