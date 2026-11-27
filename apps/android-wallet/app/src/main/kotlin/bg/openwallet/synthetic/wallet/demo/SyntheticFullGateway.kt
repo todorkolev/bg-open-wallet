@@ -14,6 +14,7 @@ internal class SyntheticFullGateway(
     private val commit: (DemoWalletData, List<LocalHistoryRecord>) -> Unit,
     androidSdk: Int,
     abi: String,
+    private val ageProver: AgePredicateProver,
 ) : FullFlowGateway {
     private fun now() = clock.instant().epochSecond
     private val catalogue = lazy { DemoCatalogue(clock, androidSdk, abi) }
@@ -130,6 +131,7 @@ internal class SyntheticFullGateway(
         val age = activeAge()
         requireFull(age.holderPublicKeys.size == age.credentials.size, FullIssue.AGE_REQUIRED)
         requireFull(age.privateKeys.any { it.isNotEmpty() }, FullIssue.PREDICATE_REPLAY)
+        requireFull(age.ageMdocs.size == age.credentials.size, FullIssue.PREDICATE_REISSUE_REQUIRED)
         PredicateRequest(reference(), now() + 120).also { predicate = it }
     }
 
@@ -139,7 +141,7 @@ internal class SyntheticFullGateway(
             requireFull(request?.id == requestId, FullIssue.PREDICATE_REPLAY)
             predicate = null
             requireFull(now() < requireNotNull(request).expires, FullIssue.REQUEST_EXPIRED)
-            if (!consent) return@recordPresentation false
+            if (!consent) return@recordPresentation null
             val age = activeAge()
             val ordinal = age.privateKeys.indexOfFirst { it.isNotEmpty() }
             requireFull(ordinal >= 0, FullIssue.PREDICATE_REPLAY)
@@ -151,16 +153,19 @@ internal class SyntheticFullGateway(
 
                 override fun commitConsuming(generationId: Long, ordinal: Int) {
                     check(!wasConsuming(generationId, ordinal))
-                    val next = age.copy(privateKeys = age.privateKeys.toMutableList().apply { set(ordinal, ByteArray(0)) })
+                    val next = age.copy(
+                        privateKeys = age.privateKeys.toMutableList().apply { set(ordinal, ByteArray(0)) },
+                        ageMdocs = age.ageMdocs.toMutableList().apply { set(ordinal, ByteArray(0)) },
+                    )
                     commit(wallet().copy(
                         full = wallet().full.copy(consumedAgeOrdinal = ordinal + 1),
                         credentials = wallet().credentials.map { if (it === age) next else it },
                     ), emptyList())
                     age.privateKeys[ordinal].fill(0)
+                    age.ageMdocs[ordinal].fill(0)
                 }
             }
-            demonstrateAgePredicate(age, ordinal, request, source, journal)
-            true
+            demonstrateAgePredicate(age, ordinal, request, source, journal, ageProver, ::now)
         }
     }
 

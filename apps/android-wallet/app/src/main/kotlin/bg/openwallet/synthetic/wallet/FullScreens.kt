@@ -155,6 +155,9 @@ internal fun FullProblem(actions: FullActions) {
         FullIssue.PEER_UNTRUSTED, FullIssue.PEER_REVOKED -> R.string.full_peer_refused
         FullIssue.PEER_QUOTA_EXCEEDED -> R.string.full_peer_quota
         FullIssue.AGE_REQUIRED -> R.string.full_age_required
+        FullIssue.PREDICATE_UNAVAILABLE -> R.string.full_predicate_unavailable
+        FullIssue.PREDICATE_PROOF_FAILED -> R.string.full_predicate_failed
+        FullIssue.PREDICATE_REISSUE_REQUIRED -> R.string.full_predicate_reissue
         FullIssue.PREDICATE_REPLAY, FullIssue.PEER_REPLAY, FullIssue.DUPLICATE_JTI -> R.string.full_already_used
         FullIssue.INVALID_REQUEST_SIGNATURE -> R.string.full_bad_signature
         FullIssue.ALTERED_PAYMENT -> R.string.full_altered_payment

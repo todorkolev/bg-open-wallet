@@ -64,6 +64,12 @@ internal fun SettingsScreen(
                     )
                     HorizontalDivider()
                     DetailRow(R.drawable.ic_device, R.string.diagnostics_title, R.string.diagnostics_body)
+                    HorizontalDivider()
+                    DetailRow(
+                        R.drawable.ic_key,
+                        R.string.signing_key_boundary,
+                        if (session.physicalKeyLane) R.string.signing_key_physical else R.string.signing_key_synthetic,
+                    )
                 }
             }
         }

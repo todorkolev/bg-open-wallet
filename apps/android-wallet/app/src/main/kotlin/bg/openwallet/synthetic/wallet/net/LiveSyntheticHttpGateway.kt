@@ -315,7 +315,7 @@ internal class LiveSyntheticHttpGateway(
         unavailable()
     }
     override suspend fun startAgePredicate(): PredicateRequest = unavailable()
-    override suspend fun finishAgePredicate(requestId: String, consent: Boolean): Boolean = unavailable()
+    override suspend fun finishAgePredicate(requestId: String, consent: Boolean): PredicateProofDetails? = unavailable()
     override suspend fun startPayment(type: PaymentType, scenario: PaymentScenario): PaymentReview = unavailable()
     override suspend fun authorizePayment(review: PaymentReview, possession: Boolean, pin: CharArray, unsignedConfirmed: Boolean): PaymentAuthorization {
         pin.fill('0')

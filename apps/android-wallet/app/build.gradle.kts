@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val keyLane = providers.gradleProperty("bgowKeyLane").orElse("synthetic").get()
+require(keyLane in setOf("synthetic", "physical")) { "bgowKeyLane must be synthetic or physical." }
+
 val runSuffix = providers.gradleProperty("bgowRunSuffix")
 val walletApplicationId = runSuffix.map { suffix ->
     require(suffix.matches(Regex("[0-9a-f]{32}"))) {
@@ -19,6 +22,8 @@ android {
 
     defaultConfig {
         applicationId = walletApplicationId.get()
+        if (keyLane == "physical") applicationIdSuffix = ".physical"
+        buildConfigField("boolean", "PHYSICAL_KEY_LANE", (keyLane == "physical").toString())
         minSdk = 29
         targetSdk = 37
         versionCode = 1
@@ -30,8 +35,8 @@ android {
         compose = true
     }
 
-    // AndroidX publishes this pre-stripped binary. Package it without requiring an NDK.
-    packaging.jniLibs.keepDebugSymbols += "**/libandroidx.graphics.path.so"
+    // Preserve the published native binaries, including the pinned Longfellow payload.
+    packaging.jniLibs.keepDebugSymbols += setOf("**/libandroidx.graphics.path.so", "**/libzkp.so")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -39,8 +44,15 @@ android {
     }
 }
 
+// Multipaz's SecureArea UI is unused. Wallet signing uses the platform BiometricPrompt.
+configurations.configureEach {
+    exclude(group = "androidx.biometric", module = "biometric")
+}
+
 dependencies {
     implementation(project(":wallet-core"))
+    implementation(libs.multipaz.longfellow.android)
+    implementation(libs.multipaz.android)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

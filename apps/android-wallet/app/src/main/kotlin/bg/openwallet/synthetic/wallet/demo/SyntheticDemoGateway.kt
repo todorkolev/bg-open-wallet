@@ -14,6 +14,9 @@ internal class SyntheticDemoGateway(
     private val clock: Clock = Clock.systemUTC(),
     androidSdk: Int = 37,
     abi: String = "x86_64",
+    ageProver: AgePredicateProver = LongfellowAndroidProver(abi),
+    private val keyLane: KeyLane = KeyLane.SYNTHETIC_TEST,
+    private val physicalSigning: PhysicalAndroidKeyBridge? = null,
 ) : WalletFlowGateway {
     private val lock = Mutex()
     private var data = storage.load()
@@ -25,7 +28,7 @@ internal class SyntheticDemoGateway(
     private var blockedReference: String? = null
     private var exportGrant: ExportGrant? = null
 
-    override val full: FullFlowGateway = SyntheticFullGateway(lock, clock, { data.wallet }, ::commit, androidSdk, abi)
+    override val full: FullFlowGateway = SyntheticFullGateway(lock, clock, { data.wallet }, ::commit, androidSdk, abi, ageProver)
 
     private data class ExportGrant(val token: String, val scope: List<String>, val expires: Long)
 
@@ -149,7 +152,8 @@ internal class SyntheticDemoGateway(
 
     override suspend fun reviewSigning() = lock.withLock {
         operational()
-        DemoSigning(clock).also { signing = it }.review
+        val manifest = KeyLaneManifest(true, listOf(keyLane), AdmissionProfile.SYNTHETIC)
+        DemoSigning(clock, manifest, physicalSigning).also { signing = it }.review
     }
 
     override suspend fun sign(reviewId: String) = lock.withLock {
@@ -289,7 +293,13 @@ internal class SyntheticDemoGateway(
     }
 
     private fun save(next: DemoData) {
-        storage.save(next)
-        data = next
+        try {
+            storage.save(next)
+            data = next
+        } catch (failure: HistoryQuarantined) {
+            data = storage.load()
+            exportGrant = null
+            throw failure
+        }
     }
 }

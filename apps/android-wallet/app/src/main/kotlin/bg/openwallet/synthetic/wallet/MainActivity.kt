@@ -19,6 +19,16 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     private val session by viewModels<WalletSession>()
 
+    override fun onStart() {
+        super.onStart()
+        session.signingPrompt.attach(this)
+    }
+
+    override fun onStop() {
+        session.signingPrompt.detach(this)
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WalletWindowProtection(this).enforce()

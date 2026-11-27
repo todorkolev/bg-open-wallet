@@ -15,7 +15,7 @@ class SyntheticDemoGatewayTest {
     private class Vault {
         var bytes: ByteArray? = null
         private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        fun storage() = EncryptedDemoStorage({ bytes?.copyOf() }, { bytes = it.copyOf() }, key)
+        fun storage() = EncryptedWalletStorage({ bytes?.copyOf() }, { bytes = it.copyOf() }, AesGcmWalletCipher(key))
         fun open(clock: Clock = Clock.systemUTC()) = SyntheticDemoGateway(storage(), clock)
     }
 

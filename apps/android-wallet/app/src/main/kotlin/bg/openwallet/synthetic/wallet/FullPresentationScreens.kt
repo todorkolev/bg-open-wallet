@@ -15,6 +15,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -127,13 +128,17 @@ private fun PeerTrust.label() = when (this) {
 internal fun PredicateScreen(modifier: Modifier, actions: FullActions, mode: ConnectionMode) {
     var request by remember { mutableStateOf<PredicateRequest?>(null) }
     var checked by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<Boolean?>(null) }
+    var result by remember { mutableStateOf<PredicateProofDetails?>(null) }
+    var finished by remember { mutableStateOf(false) }
     val active = request
     fun finish(allow: Boolean) {
         val id = active?.id ?: return
         request = null
         checked = false
-        actions.run({ result = it }) { finishAgePredicate(id, allow) }
+        actions.run({
+            result = it
+            finished = true
+        }) { finishAgePredicate(id, allow) }
     }
     Column(modifier) {
         ScreenContent(Modifier.weight(1f)) {
@@ -146,13 +151,21 @@ internal fun PredicateScreen(modifier: Modifier, actions: FullActions, mode: Con
                 if (mode == ConnectionMode.DEMO) BodyText(R.string.full_predicate_fixture)
             }
             FullProblem(actions)
-            if (result != null) SectionHeading(
-                if (result == true) R.string.full_predicate_result else R.string.full_denied,
+            if (finished) SectionHeading(
+                if (result != null) R.string.full_predicate_result else R.string.full_denied,
                 Modifier.testTag("predicate_result"),
             )
+            result?.let { proof ->
+                InfoGroup {
+                    InfoField(R.string.full_predicate_engine, proof.engine)
+                    InfoField(R.string.full_predicate_circuit_sha, proof.circuitSha256, "predicate_circuit_sha")
+                    Text(stringResource(R.string.full_predicate_timing, proof.proveMillis, proof.verifyMillis))
+                }
+            }
             if (active == null) {
                 ActionButton(R.string.full_predicate_review, "predicate_review", !actions.busy) {
                     result = null
+                    finished = false
                     actions.run({ request = it }) { startAgePredicate() }
                 }
             } else GroupSurface {

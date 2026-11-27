@@ -1,6 +1,7 @@
 package bg.openwallet.synthetic.wallet.demo
 
 import bg.openwallet.androidwallet.*
+import bg.openwallet.androidwallet.demo.SyntheticCorePrimitives
 import java.security.KeyPair
 import java.security.PrivateKey
 import java.security.PublicKey
@@ -261,6 +262,7 @@ internal sealed interface StoredCredential {
         val credentials: List<String>,
         val privateKeys: List<ByteArray>,
         val holderPublicKeys: List<ByteArray> = emptyList(),
+        val ageMdocs: List<ByteArray> = emptyList(),
     ) : StoredCredential {
         override val kind = CredentialKind.AGE
 
@@ -299,7 +301,7 @@ internal sealed interface StoredCredential {
 
 private object SyntheticDisclosure {
     fun decode(encoded: String): Pair<String, String> {
-        val value = bg.openwallet.androidwallet.demo.SyntheticCorePrimitives.decode(unb64(encoded)) as List<*>
+        val value = SyntheticCorePrimitives.decode(unb64(encoded)) as List<*>
         require(value.size == 3 && unb64(value[0] as String).size == 16)
         return (value[1] as String) to (value[2] as String)
     }
@@ -321,11 +323,13 @@ internal fun issueAge(at: Long): Pair<StoredCredential.Age, PoaEpochSnapshot> {
         // The provider derives the predicate; no birth date enters the wallet response or store.
         val adult = java.time.LocalDate.of(1990, 1, 1).plusYears(18) <= java.time.Instant.ofEpochSecond(at)
             .atOffset(java.time.ZoneOffset.UTC).toLocalDate()
+        val issuerCertificate = SyntheticCorePrimitives.certificate(issuer.public, reader = false).leafDer
+        val ageMdocs = keyPairs.map { StoredMdoc.issueAgeOnly(issuer, issuerCertificate, it.public, adult, at, at + 86_400) }
         val issued = keys.map { target ->
             signed("synthetic-age-attestation", mapOf(
                 "issuer" to AGE_ISSUER, "vct" to AGE_TYPE, "iat" to at, "exp" to at + 86_400,
                 "age_over_18" to adult.toString(), "generation" to 1, "status" to reference(),
-                "jkt" to target.jkt, "ordinal" to target.ordinal,
+                "jkt" to target.jkt, "ordinal" to target.ordinal, "mdoc_sha256" to digest(ageMdocs[target.ordinal]),
             ), issuer)
         }
         val batchRequest = pad(json(keys.map { it.jkt }), ProofOfAgeContract.BATCH_REQUEST_BYTES)
@@ -340,10 +344,10 @@ internal fun issueAge(at: Long): Pair<StoredCredential.Age, PoaEpochSnapshot> {
                 PoaExchangeOutcome.SUCCESS,
             )
         }
-        val decoded = bg.openwallet.androidwallet.demo.SyntheticCorePrimitives.decode(
+        val decoded = SyntheticCorePrimitives.decode(
             BgowPadV1.decode(batchResponse, ProofOfAgeContract.BATCH_RESPONSE_BYTES),
         ) as List<*>
-        val result = StoredCredential.Age(issuer.public.encoded, decoded.map { it as String }, keyBytes, keyPairs.map { it.public.encoded })
+        val result = StoredCredential.Age(issuer.public.encoded, decoded.map { it as String }, keyBytes, keyPairs.map { it.public.encoded }, ageMdocs)
         result.project()
         check(epoch.state == PoaEpochState.COMMITTED)
         return result to epoch.snapshot()

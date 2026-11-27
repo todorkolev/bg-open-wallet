@@ -97,7 +97,7 @@ class WalletShellTest {
         assertEquals("@xml/backup_rules", application.getAttributeNS(android, "fullBackupContent"))
         assertEquals("@xml/data_extraction_rules", application.getAttributeNS(android, "dataExtractionRules"))
         val tools = "http://schemas.android.com/tools"
-        assertEquals(listOf("android.permission.INTERNET"), manifest.children("uses-permission")
+        assertEquals(listOf("android.permission.INTERNET", "android.permission.USE_BIOMETRIC"), manifest.children("uses-permission")
             .filter { it.getAttributeNS(tools, "node") != "remove" }
             .map { it.getAttributeNS(android, "name") })
         assertEquals("false", application.getAttributeNS(android, "usesCleartextTraffic"))

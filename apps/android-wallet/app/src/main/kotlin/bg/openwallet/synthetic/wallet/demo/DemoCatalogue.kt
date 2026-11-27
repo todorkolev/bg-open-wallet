@@ -19,7 +19,7 @@ internal class DemoCatalogue(private val clock: Clock, sdk: Int = 37, abi: Strin
     private val key = p256()
     val build = RemoteAgeProofBuild(
         digest("android-wallet-demo".toByteArray()), sdk, abi,
-        digest("local-age-possession-fixture-v1".toByteArray()), "synthetic-possession-v1", "p256",
+        LongfellowAndroidProver.CIRCUIT_SHA256, LongfellowAndroidProver.VERSION, LongfellowAndroidProver.PARAMETERS,
     )
     val admission = CatalogueAdmission(DEMO_CATALOGUE_RUN, key.public as ECPublicKey, clock, MemoryCatalogueCheckpoint())
 
@@ -93,7 +93,7 @@ internal fun demoCatalogueEnvelope(
         "allowed_builds" to listOf(mapOf(
             "platform" to "ANDROID", "build_sha256" to build.buildSha256, "sdk" to build.sdk, "abi" to build.abi,
         )),
-        "limits" to mapOf("max_proof_bytes" to 1024),
+        "limits" to mapOf("max_proof_bytes" to LongfellowAndroidProver.MAX_PROOF_BYTES),
     ))
     val proofDocuments = mapOf("definition" to proofDefinition, "state" to proofState, "deployment" to proofDeployment)
     fun Map<String, ByteArray>.digests() = entries.associate { (name, bytes) -> "${name}_sha256" to digest(bytes) }

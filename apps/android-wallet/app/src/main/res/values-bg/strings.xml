@@ -300,8 +300,8 @@
     <string name="full_predicate_circuit">Заявена схема</string>
     <string name="full_predicate_profile">Профил и версия</string>
     <string name="full_predicate_private">Споделя се само потвърждение за навършени 18 години. Датата на раждане и точната възраст остават скрити.</string>
-    <string name="full_predicate_fixture">Портфейлът използва еднократно удостоверение за възраст, преди да изпрати локално тестово доказателство за притежание.</string>
-    <string name="full_predicate_result">Еднократното тестово доказателство е проверено</string>
+    <string name="full_predicate_fixture">Портфейлът създава и проверява доказателството Longfellow на това устройство. При успех използва едно тестово удостоверение.</string>
+    <string name="full_predicate_result">Доказателството Longfellow е проверено на устройството</string>
     <string name="full_predicate_review">Преглед на заявката</string>
     <string name="full_payment">Удостоверяване за плащания</string>
     <string name="full_payment_intro">Прегледайте точните данни от заявката по TS12 и потвърдете два тестови фактора.</string>
@@ -440,4 +440,14 @@
     <string name="migration_digest_mismatch">Шифрованият файл не съответства на очаквания отпечатък.</string>
     <string name="migration_password_incorrect">Шифрованият файл не може да се отвори с тази парола.</string>
     <string name="connection_live_badge">Онлайн режим</string>
+    <string name="full_predicate_engine">Система за доказване</string>
+    <string name="full_predicate_circuit_sha">SHA-256 на схемата</string>
+    <string name="full_predicate_timing">Създаване %1$d мс · Проверка %2$d мс</string>
+    <string name="full_predicate_unavailable">Доказателство за възраст чрез Longfellow не е достъпно на това устройство.</string>
+    <string name="full_predicate_failed">Портфейлът не успя да създаде и провери доказателство за възраст.</string>
+    <string name="full_predicate_reissue">Премахнете старото удостоверение за възраст и издайте ново за доказателство чрез Longfellow.</string>
+    <string name="signing_key_boundary">Ключ за тестово подписване</string>
+    <string name="signing_key_physical">Android Keystore P-256 · StrongBox или TEE · Биометрично потвърждение за всеки подпис</string>
+    <string name="signing_key_synthetic">Тестов ключ със скрит идентификатор · Ниво на гаранция NONE</string>
+    <string name="biometric_signing_title">Потвърдете подписа на портфейла</string>
 </resources>

@@ -8,13 +8,18 @@ import java.util.Locale
 
 internal const val DEMO_PDF_FILENAME = "synthetic-test.pdf"
 
-internal class DemoSigning(private val clock: Clock) {
+internal class DemoSigning(
+    private val clock: Clock,
+    private val manifest: KeyLaneManifest,
+    private val physical: PhysicalAndroidKeyBridge?,
+) {
     private val source = generatePdf()
     val review = SigningReview(reference(), digest(source), source.size, SyntheticDeviceSigningClient.PROFILE_ID)
 
     fun sign(reviewId: String): Pair<SyntheticSigningReceipt, LocalHistoryRecord> {
         require(review.id == reviewId)
-        val adapter = SyntheticOpaqueKeyAdapter(AdmissionProfile.SYNTHETIC)
+        val synthetic = SyntheticOpaqueKeyAdapter(AdmissionProfile.SYNTHETIC)
+        val adapter = KeyAdapterSelector.select(manifest, synthetic, physical)
         val stagedKeyId = reference()
         val handle = adapter.createSigningKey(stagedKeyId)
         try {
@@ -23,7 +28,7 @@ internal class DemoSigning(private val clock: Clock) {
             val csrSignature = adapter.sign(handle, adapter.freshAuthorization(handle, "SIGN", 3), info)
             check(verify(spki, info, csrSignature))
             val csr = SyntheticCorePrimitives.csr(info, csrSignature)
-            // stage() needs the CSR up front. The synthetic adapter has already created the CSR's key.
+            // stage() needs the CSR up front. Reuse the key that signed it.
             var observedSignature: Pair<ByteArray, ByteArray>? = null
             val prestaged = object : SecureKeyAdapter by adapter {
                 override fun createSigningKey(keyId: String): OpaqueKeyHandle {
@@ -39,9 +44,16 @@ internal class DemoSigning(private val clock: Clock) {
                 // The owning scope releases the key even when stage() fails.
                 override fun destroy(handle: OpaqueKeyHandle) = Unit
             }
-            val client = SyntheticDeviceSigningClient(
-                KeyLaneManifest(true, listOf(KeyLane.SYNTHETIC_TEST), AdmissionProfile.SYNTHETIC), prestaged, null, clock,
-            )
+            val client = when (adapter.lane) {
+                KeyLane.SYNTHETIC_TEST -> SyntheticDeviceSigningClient(manifest, prestaged, null, clock)
+                KeyLane.PHYSICAL_ANDROID -> {
+                    val bridge = object : PhysicalAndroidKeyBridge, SecureKeyAdapter by prestaged {
+                        override val lane = KeyLane.PHYSICAL_ANDROID
+                        override val assuranceClaim = AssuranceClaim.NONE
+                    }
+                    SyntheticDeviceSigningClient(manifest, synthetic, bridge, clock)
+                }
+            }
             val now = clock.instant().epochSecond
             val challenge = SyntheticSigningChallenge(reference(32), now, now + 300)
             val stage = client.stage(stagedKeyId, csr, reviewId, reference(), challenge, now)

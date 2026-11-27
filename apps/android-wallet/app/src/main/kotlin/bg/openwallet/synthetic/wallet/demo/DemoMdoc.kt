@@ -1,11 +1,13 @@
 package bg.openwallet.synthetic.wallet.demo
 
 import bg.openwallet.androidwallet.CoseSign1
+import bg.openwallet.androidwallet.DisclosureMinimizer
 import bg.openwallet.androidwallet.OsCsprng
 import bg.openwallet.androidwallet.SyntheticCertificateChain
 import bg.openwallet.androidwallet.demo.DemoCbor
 import bg.openwallet.androidwallet.demo.SyntheticCorePrimitives
 import java.security.KeyPair
+import java.security.PrivateKey
 import java.security.PublicKey
 import java.time.Instant
 
@@ -65,13 +67,42 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
             val items = claims.entries.sortedBy { it.key }.mapIndexed { ordinal, (id, value) ->
                 tagged(mapOf("digestID" to ordinal, "random" to OsCsprng.next(16), "elementIdentifier" to id, "elementValue" to value))
             }
+            val cert = SyntheticCorePrimitives.certificate(issuer.public, reader = false)
+            val encoded = issueIssuerSigned(issuer.private, cert.leafDer, holder, PID_MDOC_TYPE, items, from, until)
+            return StoredMdoc(encoded, cert.rootDer)
+        }
+
+        fun issueAgeOnly(
+            issuer: KeyPair,
+            issuerCertificate: ByteArray,
+            holder: PublicKey,
+            adult: Boolean,
+            from: Long,
+            until: Long,
+        ): ByteArray {
+            val age = tagged(mapOf(
+                "digestID" to 0, "random" to OsCsprng.next(32),
+                "elementIdentifier" to DisclosureMinimizer.AGE_ATTRIBUTE, "elementValue" to adult,
+            ))
+            return issueIssuerSigned(issuer.private, issuerCertificate, holder, AGE_TYPE, listOf(age), from, until)
+        }
+
+        private fun issueIssuerSigned(
+            issuer: PrivateKey,
+            certificate: ByteArray,
+            holder: PublicKey,
+            docType: String,
+            items: List<DemoCbor.Tag>,
+            from: Long,
+            until: Long,
+        ): ByteArray {
             val digests = items.mapIndexed { index, item -> index to sha(DemoCbor.encode(item)) }.toMap()
             val jwk = ecJwk(holder)
             val mso = tagged(mapOf(
                 "version" to "1.0",
                 "digestAlgorithm" to "SHA-256",
-                "docType" to PID_MDOC_TYPE,
-                "valueDigests" to mapOf(PID_MDOC_TYPE to digests),
+                "docType" to docType,
+                "valueDigests" to mapOf(docType to digests),
                 "deviceKeyInfo" to mapOf("deviceKey" to mapOf(
                     1 to 2, -1 to 1, -2 to unb64(jwk.getValue("x")), -3 to unb64(jwk.getValue("y")),
                 )),
@@ -81,11 +112,10 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
                 ),
             ))
             val payload = DemoCbor.encode(mso)
-            val detached = DemoCbor.decode(CoseSign1.signDetached(issuer.private, payload)) as List<*>
-            val cert = SyntheticCorePrimitives.certificate(issuer.public, reader = false)
-            val auth = DemoCbor.Tag(18, listOf(detached[0], mapOf(33 to cert.leafDer), payload, detached[3]))
-            val encoded = DemoCbor.encode(mapOf("nameSpaces" to mapOf(PID_MDOC_TYPE to items), "issuerAuth" to auth))
-            return StoredMdoc(encoded, cert.rootDer)
+            val detached = DemoCbor.decode(CoseSign1.signDetached(issuer, payload)) as List<*>
+            val auth = listOf(detached[0], mapOf(33 to certificate), payload, detached[3])
+            val issuerAuth = if (docType == PID_MDOC_TYPE) DemoCbor.Tag(18, auth) else auth
+            return DemoCbor.encode(mapOf("nameSpaces" to mapOf(docType to items), "issuerAuth" to issuerAuth))
         }
 
         private fun tagged(value: Any) = DemoCbor.Tag(24, DemoCbor.encode(value))

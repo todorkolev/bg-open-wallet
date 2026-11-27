@@ -174,32 +174,48 @@ internal inline fun <T> validated(issue: FullIssue, block: () -> T): T =
         throw FullRefusal(issue)
     }
 
-/** The demo prover and verifier are transport fixtures. Core admits and consumes the pool entry. */
+/** The native proof is prepared and verified before committing the slot and delivering the response. */
 internal fun demonstrateAgePredicate(
     age: StoredCredential.Age,
     ordinal: Int,
     request: PredicateRequest,
     catalogue: DemoCatalogue,
     journal: PoaRemoteConsumptionJournal,
+    prover: AgePredicateProver,
+    now: () -> Long,
     receive: (ByteArray) -> Unit = {},
-) {
+): PredicateProofDetails {
     val verified = age.verifiedCredentials()
     val generation = age.generation(verified)
     val pool = ProofOfAgeGenerationStore(generation, journal)
     val holder = age.holderPublicKeys.getOrNull(ordinal)?.let(::publicKey)
         ?: throw FullRefusal(FullIssue.AGE_REQUIRED)
     requireFull(thumbprint(holder) == verified[ordinal]["jkt"], FullIssue.AGE_REQUIRED)
-    val challenge = json(listOf(FULL_PROFILE, AGE_PROFILE, AGE_PREDICATE, request.id, request.expires))
+    val mdoc = age.ageMdocs.getOrNull(ordinal) ?: throw FullRefusal(FullIssue.PREDICATE_REISSUE_REQUIRED)
+    requireFull(digest(mdoc) == verified[ordinal]["mdoc_sha256"], FullIssue.AGE_REQUIRED)
+    val transcript = DemoCbor.encode(listOf(null, null, listOf(
+        "BGOW_SYNTHETIC_AGE_PREDICATE_V1", AGE_PROFILE, AGE_PREDICATE, LongfellowAndroidProver.CIRCUIT_SHA256,
+        PREDICATE_PARTY.contact, request.id, request.expires,
+    )))
+    var result: PredicateProofDetails? = null
     try {
         RemoteAgeProofConsumer(pool, catalogue.admission, catalogue.build).present(
             generation.generationId, ordinal,
-            prepareLocalProof = { _, selected -> SyntheticCorePrimitives.sign(privateKey(age.privateKeys[selected]), challenge) },
-            sendResponse = { proof ->
-                requireFull(SyntheticCorePrimitives.verify(holder, challenge, proof), FullIssue.AGE_REQUIRED)
-                receive(proof)
+            prepareLocalProof = { _, selected ->
+                val timestamp = now()
+                val proof = prover.prove(AgePredicateInput(mdoc, age.issuerSpki, privateKey(age.privateKeys[selected]), transcript, timestamp))
+                val finishedAt = now()
+                if (finishedAt >= request.expires || finishedAt >= verified[ordinal].getValue("exp") as Long) {
+                    proof.bytes.fill(0)
+                    throw FullRefusal(FullIssue.REQUEST_EXPIRED)
+                }
+                result = proof.details
+                proof.bytes
             },
+            sendResponse = receive,
         )
+        return checkNotNull(result)
     } finally {
-        challenge.fill(0)
+        transcript.fill(0)
     }
 }

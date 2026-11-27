@@ -1,6 +1,7 @@
 package bg.openwallet.synthetic.wallet
 
 import bg.openwallet.androidwallet.*
+import bg.openwallet.androidwallet.demo.DemoCbor
 import bg.openwallet.androidwallet.demo.SyntheticCorePrimitives
 import bg.openwallet.synthetic.wallet.demo.*
 import java.time.Clock
@@ -22,8 +23,18 @@ class SyntheticFullGatewayTest {
         val clock = TestClock()
         private var bytes: ByteArray? = null
         private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val storage = EncryptedDemoStorage({ bytes?.copyOf() }, { bytes = it.copyOf() }, key)
-        fun open() = SyntheticDemoGateway(storage, clock)
+        val storage = EncryptedWalletStorage({ bytes?.copyOf() }, { bytes = it.copyOf() }, AesGcmWalletCipher(key))
+        val proofDetails = PredicateProofDetails("test engine", LongfellowAndroidProver.CIRCUIT_SHA256, 4, 2)
+        val proofInputs = mutableListOf<Pair<ByteArray, ByteArray>>()
+        var proofFailure: FullIssue? = null
+        var advanceWhileProving = 0L
+        private val prover = AgePredicateProver { input ->
+            proofInputs.add(input.issuerSigned.copyOf() to input.transcript.copyOf())
+            proofFailure?.let { throw FullRefusal(it) }
+            clock.epoch += advanceWhileProving
+            VerifiedAgeProof(byteArrayOf(1, 2, 3), proofDetails)
+        }
+        fun open() = SyntheticDemoGateway(storage, clock, ageProver = prover)
 
         suspend fun activated() = open().also {
             it.beginActivation()
@@ -111,22 +122,38 @@ class SyntheticFullGatewayTest {
         refuse(FullIssue.AGE_REQUIRED) { flow.startAgePredicate() }
         wallet.issueProofOfAge()
         val denied = flow.startAgePredicate()
-        assertFalse(flow.finishAgePredicate(denied.id, false))
+        assertNull(flow.finishAgePredicate(denied.id, false))
+        assertTrue(vault.proofInputs.isEmpty())
         assertEquals(0, vault.storage.load().wallet.full.consumedAgeOrdinal)
         val request = flow.startAgePredicate()
-        assertTrue(flow.finishAgePredicate(request.id, true))
+        assertEquals(vault.proofDetails, flow.finishAgePredicate(request.id, true))
         refuse(FullIssue.PREDICATE_REPLAY) { flow.finishAgePredicate(request.id, true) }
         val restarted = vault.open()
         refuse(FullIssue.PREDICATE_REPLAY) { restarted.full.finishAgePredicate(request.id, true) }
         val state = vault.storage.load().wallet
         assertEquals(1, state.full.consumedAgeOrdinal)
-        assertEquals(0, (state.credentials.single() as StoredCredential.Age).privateKeys.first().size)
+        val age = state.credentials.single() as StoredCredential.Age
+        assertTrue(age.privateKeys.first().isEmpty())
+        assertTrue(age.ageMdocs.first().isEmpty())
+        val (issuerSigned, transcript) = vault.proofInputs.single()
+        assertEquals(age.verifiedCredentials().first()["mdoc_sha256"], digest(issuerSigned))
+        val mdoc = DemoCbor.decode(issuerSigned) as Map<*, *>
+        val namespace = mdoc["nameSpaces"] as Map<*, *>
+        assertEquals(setOf(AGE_TYPE), namespace.keys)
+        val item = (namespace[AGE_TYPE] as List<*>).single() as DemoCbor.Tag
+        val claim = DemoCbor.decode(item.value as ByteArray) as Map<*, *>
+        assertEquals(DisclosureMinimizer.AGE_ATTRIBUTE, claim["elementIdentifier"])
+        assertEquals(true, claim["elementValue"])
+        val handover = (DemoCbor.decode(transcript) as List<*>).last() as List<*>
+        assertTrue(handover.containsAll(listOf(AGE_PREDICATE, request.id, request.expires)))
         val history = restarted.snapshot().history.filter { it.envelope.transactionType == TransactionType.Presentation }
         val success = history.single { it.envelope.transactionResult == TransactionResult.Completed }
         assertEquals(listOf(AGE_PREDICATE_CLAIM), (success.payload as PresentationPayload).presentedClaimIdentifiers)
         val projection = String(SyntheticCorePrimitives.history(success))
         assertFalse(projection.contains("1980") || projection.contains("1990") || projection.contains(request.id))
-        assertTrue(restarted.full.finishAgePredicate(restarted.full.startAgePredicate().id, true))
+        assertEquals(vault.proofDetails, restarted.full.finishAgePredicate(restarted.full.startAgePredicate().id, true))
+        assertFalse(issuerSigned.contentEquals(vault.proofInputs.last().first))
+        assertFalse(transcript.contentEquals(vault.proofInputs.last().second))
     }
 
     @Test
@@ -138,6 +165,25 @@ class SyntheticFullGatewayTest {
         vault.clock.epoch = request.expires
         refuse(FullIssue.REQUEST_EXPIRED) { wallet.full.finishAgePredicate(request.id, true) }
         assertEquals(0, vault.storage.load().wallet.full.consumedAgeOrdinal)
+    }
+
+    @Test
+    fun nativeProofFailureAndExpiryDuringProvingLeaveTheSlotAvailable() = runBlocking {
+        val vault = Vault()
+        val wallet = vault.activated()
+        wallet.issueProofOfAge()
+        val flow = wallet.full
+        val failed = flow.startAgePredicate()
+        vault.proofFailure = FullIssue.PREDICATE_PROOF_FAILED
+        refuse(FullIssue.PREDICATE_PROOF_FAILED) { flow.finishAgePredicate(failed.id, true) }
+        assertEquals(0, vault.storage.load().wallet.full.consumedAgeOrdinal)
+
+        vault.proofFailure = null
+        vault.advanceWhileProving = 120
+        val stale = flow.startAgePredicate()
+        refuse(FullIssue.REQUEST_EXPIRED) { flow.finishAgePredicate(stale.id, true) }
+        assertEquals(0, vault.storage.load().wallet.full.consumedAgeOrdinal)
+        assertArrayEquals(vault.proofInputs.first().first, vault.proofInputs.last().first)
     }
 
     @Test
@@ -324,9 +370,12 @@ class SyntheticFullGatewayTest {
             }
         }
         val request = PredicateRequest("age-proof-test", clock.epoch + 120)
+        val prover = AgePredicateProver {
+            VerifiedAgeProof(byteArrayOf(42), PredicateProofDetails("test engine", LongfellowAndroidProver.CIRCUIT_SHA256, 0, 0))
+        }
         var borrowed: ByteArray? = null
         val failure = runCatching {
-            demonstrateAgePredicate(age, 0, request, catalogue, journal) {
+            demonstrateAgePredicate(age, 0, request, catalogue, journal, prover, { clock.epoch }) {
                 assertTrue(consuming)
                 assertTrue(it.any { byte -> byte != 0.toByte() })
                 borrowed = it
@@ -336,7 +385,7 @@ class SyntheticFullGatewayTest {
         assertTrue(failure is java.io.IOException)
         assertTrue(requireNotNull(borrowed).all { it == 0.toByte() })
         assertThrows(IllegalArgumentException::class.java) {
-            demonstrateAgePredicate(age, 0, request, catalogue, journal) { error("spent response would have been sent") }
+            demonstrateAgePredicate(age, 0, request, catalogue, journal, prover, { clock.epoch }) { error("spent response would have been sent") }
         }
     }
 

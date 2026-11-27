@@ -300,8 +300,8 @@
     <string name="full_predicate_circuit">Requested circuit</string>
     <string name="full_predicate_profile">Profile and version</string>
     <string name="full_predicate_private">Only the over-18 predicate is shared. Your date of birth and exact age stay private.</string>
-    <string name="full_predicate_fixture">The wallet consumes one age credential before sending a local synthetic proof. This build uses a proof-of-possession fixture.</string>
-    <string name="full_predicate_result">Single-use test proof verified</string>
+    <string name="full_predicate_fixture">The wallet generates and verifies the Longfellow proof on this device. A successful proof uses one test credential.</string>
+    <string name="full_predicate_result">Native Longfellow proof verified</string>
     <string name="full_predicate_review">Review proof request</string>
     <string name="full_payment">Payment authentication</string>
     <string name="full_payment_intro">Review the exact TS12 request and confirm two test factors.</string>
@@ -440,4 +440,14 @@
     <string name="migration_digest_mismatch">The encrypted file does not match the expected digest.</string>
     <string name="migration_password_incorrect">The encrypted file could not be opened with this passphrase.</string>
     <string name="connection_live_badge">Live mode</string>
+    <string name="full_predicate_engine">Proof engine</string>
+    <string name="full_predicate_circuit_sha">Circuit SHA-256</string>
+    <string name="full_predicate_timing">Generation %1$d ms · Verification %2$d ms</string>
+    <string name="full_predicate_unavailable">Native age proof is unavailable on this device.</string>
+    <string name="full_predicate_failed">The wallet could not generate and verify the age proof.</string>
+    <string name="full_predicate_reissue">Remove the existing age credential and issue a new one for native proof.</string>
+    <string name="signing_key_boundary">Demo signing key</string>
+    <string name="signing_key_physical">Android Keystore P-256 · StrongBox or TEE · Biometric confirmation for each signature</string>
+    <string name="signing_key_synthetic">Synthetic opaque key · Assurance NONE</string>
+    <string name="biometric_signing_title">Authorize wallet signature</string>
 </resources>

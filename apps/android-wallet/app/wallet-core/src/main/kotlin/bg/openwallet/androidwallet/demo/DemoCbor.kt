@@ -9,6 +9,7 @@ object DemoCbor {
 
     fun encode(value: Any?): ByteArray = when (value) {
         null -> CborEncoding.nullValue()
+        is Boolean -> byteArrayOf(if (value) 0xf5.toByte() else 0xf4.toByte())
         is Number -> CborEncoding.integer(value.toLong())
         is String -> CborEncoding.text(value)
         is ByteArray -> CborEncoding.bytes(value)

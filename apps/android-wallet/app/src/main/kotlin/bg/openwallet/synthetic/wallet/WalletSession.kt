@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import bg.openwallet.androidwallet.*
 import bg.openwallet.synthetic.wallet.demo.*
 import bg.openwallet.synthetic.wallet.net.*
+import dalvik.system.BaseDexClassLoader
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -18,10 +19,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class WalletSession(application: Application) : AndroidViewModel(application) {
+    val physicalKeyLane = BuildConfig.PHYSICAL_KEY_LANE
+    val signingPrompt = PlatformSigningPrompt(application)
+
     private val demoGateway: WalletFlowGateway by lazy {
+        val library = (application.classLoader as? BaseDexClassLoader)?.findLibrary("zkp")
+        val libraryDirectory = library?.substringBeforeLast('/')?.substringAfterLast('/')
+        val proofAbi = when (libraryDirectory) {
+            "arm64", "arm64-v8a" -> "arm64-v8a"
+            "x86_64" -> "x86_64"
+            else -> "unavailable"
+        }
         SyntheticDemoGateway(
-            EncryptedDemoStorage.android(application),
-            androidSdk = Build.VERSION.SDK_INT, abi = Build.SUPPORTED_ABIS.first(),
+            EncryptedWalletStorage.android(application),
+            androidSdk = Build.VERSION.SDK_INT, abi = proofAbi,
+            keyLane = if (physicalKeyLane) KeyLane.PHYSICAL_ANDROID else KeyLane.SYNTHETIC_TEST,
+            physicalSigning = if (physicalKeyLane) AndroidKeystorePhysicalBridge(application, signingPrompt) else null,
         )
     }
 
