@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { HttpVerifierTransport } from "../../../packages/rp-sdk/src/index.ts";
 
@@ -29,7 +32,23 @@ test("the RP SDK transport uses the protected verifier control API", async () =>
   await assert.rejects(wrongRun.start({ channel, requestedClaims }), /RP_REVOKED/);
 });
 
-test("Kotlin Verifier BFF resumes a signed wallet handoff across listener restart and delivers its result once", async () => {
+test("the local launcher refuses the wrong run or bearer before listening", async () => {
+  const launcher = fileURLToPath(new URL("../../../scripts/demo/run-synthetic-stack.mjs", import.meta.url));
+  const endpoint = service! + "/v1/presentations/ready";
+  const ready = await fetch(endpoint, { headers: { authorization: "Bearer " + token, "x-bgow-run": runId } });
+  assert.equal(ready.status, 200);
+  assert.deepEqual(await ready.json(), { runId });
+  const launch = promisify(execFile);
+  for (const [selectedRun, selectedToken] of [["B".repeat(21) + "Q", token!], [runId, token === "x".repeat(43) ? "y".repeat(43) : "x".repeat(43)]]) {
+    await assert.rejects(launch(process.execPath, [launcher, "--port-base", "0"], {
+      env: { ...process.env, BGOW_VERIFIER_BACKEND_URL: service, BGOW_VERIFIER_RUN_ID: selectedRun,
+        BGOW_VERIFIER_BACKEND_TOKEN: selectedToken },
+      timeout: 8_000,
+    }), { code: 1, stdout: "", stderr: /External verifier rejected the configured run or token/ });
+  }
+});
+
+test("Kotlin Verifier BFF resumes a signed wallet handoff across cold backend reconstruction and delivers its result once", async () => {
   let now = Date.parse(initialNow!);
   let base = service!;
   const session = await fetch(base + "/auth/portal/session", { method: "POST", headers: forwarded });
@@ -68,10 +87,13 @@ test("Kotlin Verifier BFF resumes a signed wallet handoff across listener restar
   }
 
   const valid = await start("valid");
-  const beforeRestart = base;
-  base = "http://127.0.0.1:" + JSON.parse(await control("/restart")).port;
-  assert.notEqual(base, beforeRestart);
-  await assert.rejects(fetch(beforeRestart + "/api/portal/capabilities"));
+  async function restart() {
+    const previous = base;
+    base = "http://127.0.0.1:" + JSON.parse(await control("/restart")).port;
+    assert.notEqual(base, previous);
+    await assert.rejects(fetch(previous + "/api/portal/capabilities"));
+  }
+  await restart();
   assert.equal((await (await api(valid.owned)).json()).state, "PENDING");
   const submitted = await callback(valid.path, valid.response);
   assert.equal(submitted.status, 200);
@@ -83,12 +105,17 @@ test("Kotlin Verifier BFF resumes a signed wallet handoff across listener restar
     assert.deepEqual(await replay.json(), { error: "RESPONSE_REPLAY" });
   };
   await verifyReplay();
+  await restart();
   const both = await Promise.all([api(valid.owned), api(valid.owned)]);
   assert.deepEqual(both.map((reply) => reply.status).sort(), [200, 409]);
   const ok = await both.find((reply) => reply.ok)!.json();
   assert.equal(ok.state, "VALID");
   assert.deepEqual(ok.claims, { family_name: "Synthetic", given_name: "Person", personal_administrative_number: "SYN-0001" });
   assert.equal((await both.find((reply) => !reply.ok)!.json()).error, "RESULT_ALREADY_DELIVERED");
+  await restart();
+  const alreadyDelivered = await api(valid.owned);
+  assert.equal(alreadyDelivered.status, 409);
+  assert.equal((await alreadyDelivered.json()).error, "RESULT_ALREADY_DELIVERED");
   await verifyReplay();
 
   for (const [mode, state, finding] of [["invalid", "INVALID", "NONCE_MISMATCH"], ["unknown", "INDETERMINATE", "STATUS_UNKNOWN"]] as const) {

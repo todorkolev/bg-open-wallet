@@ -5,6 +5,7 @@ import {
   randomBytes, sign, verify, X509Certificate,
 } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { request as requestHttp } from "node:http";
 import { request } from "node:https";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -673,6 +674,88 @@ await check("Self-Care serves static assets and enforces Wallet Provider BFF ori
     assert.equal(response.headers["cache-control"], "no-store, private");
   }
   status(await post(url("selfcare", "/v1/selfcare/auth/start"), { accountReference: opaque(16) }, { origin }), 404);
+});
+
+await check("Signed-out Self-Care intake issues controller receipts and rejects caller dispositions", async () => {
+  const rights = url("selfcare", "/api/selfcare/rights");
+  const headers = { origin: rights.origin };
+  const receipts = new Set();
+  for (const controller of ["wallet-provider", "pid-issuer", "egov-service"]) {
+    const response = await post(rights, { controller }, headers);
+    assert.equal(response.headers["set-cookie"], undefined);
+    assert.equal(response.headers["cache-control"], "no-store, private");
+    const result = json(response, 202);
+    assert.deepEqual(result, { controller, receipt: result.receipt, state: "intake" });
+    assert.match(result.receipt, /^[A-Za-z0-9_-]{43}$/);
+    receipts.add(result.receipt);
+  }
+  assert.equal(receipts.size, 3);
+  assert.equal(json(await post(rights, { controller: "wallet-provider", state: "completed" }, headers), 400).error,
+    "REQUEST_REJECTED");
+  assert.equal(json(await post(rights, { controller: "wallet-provider" }, { origin: verifierOrigin }), 403).error,
+    "ORIGIN_REJECTED");
+  assert.equal(json(await call(url("selfcare", "/api/selfcare/config"))).mailboxUrl, url("mailbox").href);
+});
+
+await check("Standalone Self-Care verifies and trusts its configured HTTPS upstream", async () => {
+  const docker = (args, timeout = 20_000) =>
+    execFileSync("docker", args, { cwd: directory, timeout, encoding: "utf8" }).trim();
+  const edge = compose("ps", "-q", "edge-nginx");
+  const networks = JSON.parse(docker(["inspect", "-f", "{{json .NetworkSettings.Networks}}", edge]));
+  const ingress = Object.keys(networks).find((name) => name.endsWith("_ingress"));
+  assert.ok(ingress, "Nginx must be reachable from the stack ingress network");
+  const image = docker(["build", "-q", "--pull=false", "-f", "../../apps/selfcare-portal/Dockerfile", "../.."], 90_000);
+  for (const trusted of [true, false]) {
+    const container = "bgow-selfcare-proxy-test-" + opaque(8);
+    try {
+      docker([
+        "run", "-d", "--rm", "--name", container, "--network", ingress, "-p", "127.0.0.1::8080",
+        "--add-host", `${host("selfcare")}:${networks[ingress].IPAddress}`,
+        "--read-only", "--tmpfs", "/tmp:uid=101,gid=101,mode=0700", "--cap-drop", "ALL",
+        "-e", `BGOW_SELFCARE_WALLET_PROVIDER_URL=${url("selfcare").origin}`,
+        ...(trusted ? [
+          "--mount", `type=bind,src=${directory}.runtime/tls/root-ca.pem,dst=/run/test-ca.pem,readonly`,
+          "-e", "BGOW_SELFCARE_UPSTREAM_CA_FILE=/run/test-ca.pem",
+        ] : []),
+        image,
+      ]);
+      const bind = docker(["port", container, "8080/tcp"]);
+      const proxy = "http://" + bind + "/api/selfcare/config";
+      const fromProxy = () => new Promise((resolve, reject) => {
+        const outgoing = requestHttp(proxy, { headers: { Host: host("selfcare") } }, (incoming) => {
+          let body = "";
+          incoming.setEncoding("utf8");
+          incoming.on("data", (chunk) => { body += chunk; });
+          incoming.on("error", reject);
+          incoming.on("end", () => resolve({ status: incoming.statusCode, body }));
+        });
+        outgoing.on("error", reject);
+        outgoing.setTimeout(3_000, () => outgoing.destroy(new Error("Standalone proxy timed out")));
+        outgoing.end();
+      });
+      let response;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        try {
+          response = await fromProxy();
+          break;
+        } catch {
+          await delay(100);
+        }
+      }
+      assert.ok(response, "Standalone Self-Care did not listen");
+      assert.equal(response.status, trusted ? 200 : 502);
+      if (trusted) {
+        assert.deepEqual(JSON.parse(response.body), { mailboxUrl: url("mailbox").href });
+        const config = docker(["exec", container, "cat", "/tmp/selfcare-upstream-tls.conf"]);
+        assert.match(config, /proxy_ssl_verify on;/);
+        assert.match(config, /proxy_ssl_server_name on;/);
+      }
+    } finally {
+      if (spawnSync("docker", ["inspect", container], { stdio: "ignore", timeout: 10_000 }).status === 0) {
+        docker(["rm", "-f", container]);
+      }
+    }
+  }
 });
 
 async function browser(label) {

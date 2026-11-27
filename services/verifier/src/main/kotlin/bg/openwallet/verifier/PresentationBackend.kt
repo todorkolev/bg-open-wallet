@@ -2,6 +2,7 @@ package bg.openwallet.verifier
 
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 
@@ -36,7 +37,8 @@ class PresentationBackend(
     private val store: EphemeralVerifierStore = EphemeralVerifierStore(clock),
     private val entropy: Entropy = SystemEntropy(),
     private val fullLanes: FullPresentationLanes? = null,
-) {
+    stateDirectory: Path? = System.getenv("BGOW_VERIFIER_PORTAL_STATE_DIR")?.let(Path::of),
+) : AutoCloseable {
     private data class OnlineBinding(val state: String, val context: OnlineResponseContext)
     private data class Active(
         val request: PortalPresentation,
@@ -50,7 +52,125 @@ class PresentationBackend(
     private val sessions = mutableMapOf<String, Active>()
     private val terminated = mutableMapOf<String, Terminal>()
 
-    init { require(runId.matches(Regex("[A-Za-z0-9_-]{21}[AQgw]"))) }
+    private val stateFile: PortalStateFile?
+    private var stateWriteFailed = false
+
+    init {
+        require(runId.matches(Regex("[A-Za-z0-9_-]{21}[AQgw]")))
+        stateFile = stateDirectory?.let { PortalStateFile(it, runId) }
+        try {
+            stateFile?.read()?.let {
+                restorePortalState(it)
+                persistPortalState()
+            }
+        } catch (failure: Exception) {
+            stateFile?.close()
+            throw failure
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        stateWriteFailed = true
+        stateFile?.close()
+    }
+
+    @Synchronized
+    internal fun requirePortalState() {
+        check(!stateWriteFailed) { "Verifier portal state is unavailable" }
+    }
+
+    /** Call under the backend lock, including when changing browser ownership. */
+    internal fun persistPortalState() {
+        val file = stateFile ?: return
+        requirePortalState()
+        try {
+            val owned = portalSessions.sessions.values.flatMap { it.requests.keys }.toSet()
+            val online = sessions.values.filter { it.online != null && requestKey(it.request.requestId) in owned }
+            file.write(mapOf(
+                "sessions" to portalSessions.snapshot(),
+                "requests" to online.associate { session ->
+                    val request = session.request
+                    request.requestId to mapOf(
+                        "expiresAt" to request.expiresAt.toString(),
+                        "engagement" to request.engagement,
+                        "audience" to checkNotNull(session.online).context.audience,
+                        "nonce" to session.online.context.nonce,
+                        "state" to session.online.state,
+                        "binding" to bindingDigest(session.binding),
+                        "artifact" to store.pendingArtifact(request.requestId)?.portalSnapshot(),
+                        "result" to store.pendingResult(request.requestId)?.portalSnapshot(),
+                    )
+                },
+                "terminal" to terminated.filterKeys { it in owned }.mapValues { (_, terminal) ->
+                    mapOf("code" to terminal.code.name, "expiresAt" to terminal.expiresAt.toString())
+                },
+            ))
+        } catch (failure: Exception) {
+            stateWriteFailed = true
+            throw failure
+        }
+    }
+
+    private fun restorePortalState(snapshot: Map<String, Any?>) {
+        val now = clock.instant()
+        portalSessions.restore(snapshot.obj("sessions"), now)
+        val owned = portalSessions.sessions.values.flatMap { it.requests.keys }.toSet()
+        for (key in snapshot.obj("terminal").keys.intersect(owned)) {
+            val saved = snapshot.obj("terminal").obj(key)
+            val expiresAt = saved.instant("expiresAt")
+            if (now.isBefore(expiresAt)) terminated[key] = Terminal(RefusalCode.valueOf(saved.text("code")), expiresAt)
+        }
+        val requests = snapshot.obj("requests")
+        for (id in requests.keys) {
+            val key = requestKey(id)
+            if (key !in owned) continue
+            require(Regex("[A-Za-z0-9_-]{43}").matches(id) && key !in terminated)
+            val saved = requests.obj(id)
+            val expiry = saved.instant("expiresAt")
+            if (!now.isBefore(expiry)) {
+                val replayExpiry = expiry.plusSeconds(REPLAY_TTL_SECONDS)
+                if (now.isBefore(replayExpiry)) terminated[key] = Terminal(RefusalCode.REQUEST_EXPIRED, replayExpiry)
+                continue
+            }
+            val binding = requestBuilder.projection
+            if (saved.text("binding") != bindingDigest(binding) || registry.registeredBinding(runId, binding.rpId) != binding) {
+                terminated[key] = Terminal(RefusalCode.RP_REVOKED, expiry.plusSeconds(REPLAY_TTL_SECONDS))
+                continue
+            }
+            val pending = saved["artifact"] != null
+            val ready = saved["result"] != null
+            require(!pending || !ready)
+            if (pending) {
+                val artifact = restorePortalArtifact(saved.obj("artifact"))
+                require(artifact.requestId == id && artifact.expiresAt == expiry &&
+                    artifact.clientId == saved.text("audience") && artifact.nonce == saved.text("nonce") &&
+                    artifact.state == saved.text("state") && nativeEngagement(artifact) == saved.text("engagement"))
+                store.createSession(artifact)
+            } else if (ready && now.isBefore(saved.obj("result").instant("expiresAt"))) {
+                store.restoreResult(restorePortalResult(id, saved.obj("result")))
+            } else {
+                // A crash during response validation cannot make that response admissible again.
+                val reason = if (ready) RefusalCode.RESULT_EXPIRED else RefusalCode.REQUEST_TERMINAL
+                terminated[key] = Terminal(reason, expiry.plusSeconds(REPLAY_TTL_SECONDS))
+                continue
+            }
+            val context = OnlineResponseContext(saved.text("audience"), saved.text("nonce"), binding.allowedClaims)
+            sessions[id] = Active(PortalPresentation(id, "ONLINE_OPENID4VP", expiry, saved.text("engagement")),
+                binding, OnlineBinding(saved.text("state"), context))
+        }
+    }
+
+    private fun bindingDigest(binding: ProjectionBinding): String = sha256Hex(CanonicalJson.bytes(listOf(
+        binding.rpId, binding.serviceId, binding.serviceInstanceId, binding.intendedUse, binding.policyVersion,
+        binding.allowedClaims.sorted(), binding.leafDerSha256, binding.leafSpkiSha256,
+    )))
+
+    private fun portalOwns(id: String): Boolean {
+        if (stateFile == null) return false
+        val key = requestKey(id)
+        return portalSessions.sessions.values.any { key in it.requests }
+    }
 
     @Synchronized
     fun start(intent: PresentationIntent): PortalPresentation {
@@ -121,6 +241,7 @@ class PresentationBackend(
             if (current.online == null && current.full == null) refuse(RefusalCode.UNSUPPORTED_ROUTE)
             current to finishOrRefuse(current) {
                 store.receiveRaw(requestId, sha256Hex(encrypted), encrypted)
+                if (current.online != null && portalOwns(requestId)) persistPortalState()
                 store.claimRaw(requestId)
             }
         }
@@ -140,6 +261,7 @@ class PresentationBackend(
                 val verified = validation.getOrThrow()
                 store.commitVerified(requestId, slot, verified) { session.full?.onCommit?.invoke(verified) }
             }
+            if (session.online != null && portalOwns(requestId)) persistPortalState()
         }
     }
 
@@ -185,11 +307,19 @@ class PresentationBackend(
 
     @Synchronized
     fun purgeExpired() {
+        requirePortalState()
         val now = clock.instant()
+        val sessionExpired = portalSessions.purgeExpired(now)
         sessions.values.filter { !now.isBefore(it.request.expiresAt) }
             .forEach { terminalize(it, RefusalCode.REQUEST_EXPIRED) }
+        val expiredResults = if (stateFile == null) emptyList() else sessions.values.filter { session ->
+            val id = session.request.requestId
+            session.online != null && store.pendingResult(id)?.let { !now.isBefore(it.expiresAt) } == true && portalOwns(id)
+        }
+        expiredResults.forEach { terminalize(it, RefusalCode.RESULT_EXPIRED) }
         terminated.entries.removeIf { !now.isBefore(it.value.expiresAt) }
         store.purgeExpired()
+        if (sessionExpired) persistPortalState()
         fullLanes?.purgeExpired()
     }
 
@@ -223,6 +353,7 @@ class PresentationBackend(
         sessions.remove(id)
         val expiry = if (session.full == null) session.request.expiresAt.plusSeconds(REPLAY_TTL_SECONDS) else session.request.expiresAt
         terminated[requestKey(id)] = Terminal(reason, expiry)
+        if (!stateWriteFailed && session.online != null && portalOwns(id)) persistPortalState()
     }
 
     private fun requestKey(value: String): String = sha256Hex(value.toByteArray(UTF_8))

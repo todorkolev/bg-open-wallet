@@ -75,6 +75,7 @@ private class Fixture : AutoCloseable {
     private val tokenExchanges = ConcurrentHashMap<String, TokenExchange>()
     private val sequence = AtomicInteger()
     @Volatile var duplicateKeys = false
+    @Volatile var es256Jwk: JsonObject? = null
     @Volatile var unavailable = false
     @Volatile var lastCommand: CommandCall? = null
     @Volatile var lastFilter: String? = null
@@ -107,7 +108,9 @@ private class Fixture : AutoCloseable {
                     }
                     path.endsWith("/certs") -> {
                         status = 200
-                        val jwks = keys.map { (alg, key) -> jwk(alg, key) }
+                        val jwks = keys.map { (alg, key) ->
+                            if (alg == Alg.ES256) es256Jwk ?: jwk(alg, key) else jwk(alg, key)
+                        }
                         response = mapOf("keys" to if (duplicateKeys) jwks + jwks else jwks)
                     }
                     path.endsWith("/changes") && exchange.requestMethod == "POST" && token?.startsWith("Bearer ") == true -> {
@@ -430,6 +433,26 @@ private fun signatureRejection() = Fixture().use { fixture ->
     }
 }
 
+private fun wrongCurveJwk() = Fixture().use { fixture ->
+    // Keep the signing key and kid valid so the declared curve is the only reason to refuse it.
+    fixture.es256Jwk = jwk(Alg.ES256, fixture.keys.getValue(Alg.ES256)) + ("crv" to "P-384")
+    fixture.app(INCIDENT).use { app ->
+        val login = app.begin()
+        val (code) = fixture.issue(app, login, Alg.ES256, listOf(MAKER))
+        app.complete(login, code).expect(401, "TOKEN_REFUSED")
+    }
+}
+
+private fun conflictingAlgorithmJwk() = Fixture().use { fixture ->
+    // This is the same P-256 key that signed the token. Only the JWK algorithm conflicts.
+    fixture.es256Jwk = jwk(Alg.ES256, fixture.keys.getValue(Alg.ES256)) + ("alg" to "ES384")
+    fixture.app(INCIDENT).use { app ->
+        val login = app.begin()
+        val (code) = fixture.issue(app, login, Alg.ES256, listOf(MAKER))
+        app.complete(login, code).expect(401, "TOKEN_REFUSED")
+    }
+}
+
 private fun ecdsaEncoding() {
     val raw = ByteArray(64).apply { this[0] = 0x80.toByte(); this[63] = 1 }
     val der = P256Signature.toDer(raw)
@@ -676,6 +699,8 @@ fun main() {
         "phishing-resistant MFA evidence and freshness" to ::phishingResistantMfa,
         "PKCE, state, nonce and token replay" to ::pkceAndReplay,
         "invalid signatures and ambiguous JWKS" to ::signatureRejection,
+        "ES256 rejects a matching kid on the wrong curve" to ::wrongCurveJwk,
+        "ES256 rejects a matching kid with a conflicting algorithm" to ::conflictingAlgorithmJwk,
         "strict ECDSA DER and P1363 encodings" to ::ecdsaEncoding,
         "auditor write denial and least-data view" to ::auditReadOnly,
         "read-only peer advertises and enforces no writes" to ::readOnlyPeer,

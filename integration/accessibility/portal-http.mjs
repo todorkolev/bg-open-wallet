@@ -10,6 +10,18 @@ export const portalHosts = {
 export const selfcarePages = ["/", "/status", "/recovery", "/notices", "/support", "/rights"];
 const assets = new Map([["/index.html", "text/html"], ["/app.js", "text/javascript"], ["/style.css", "text/css"]]);
 
+export async function verifyPortalBackend({ backend, runId, token }, signal) {
+  const response = await fetch(backend + "/v1/presentations/ready", {
+    headers: { authorization: "Bearer " + token, "x-bgow-run": runId },
+    redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+  });
+  if (response.status !== 200 || (await response.json()).runId !== runId) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error("External verifier rejected the configured run or token.");
+  }
+}
+
 export function portalHttp(name, upstream, root = repositoryRoot) {
   const host = portalHosts[name];
   const component = name === "verifier" ? name : "selfcare-portal";

@@ -34,7 +34,13 @@ const copy = {
     PENDING: "Действието се обработва.", ACTIVATION_APPROVED: "Активирането е потвърдено. Довършете го в новия портфейл.",
     home: "Управление на портфейла", rights: "Права върху личните данни", navigation: "Раздели",
     rightsIntro: "За достъп, поправка или изтриване на личните ви данни се обърнете към администратора, който ги обработва.",
-    rightsNext: "Използвайте контакта в уведомлението за поверителност на доставчика или на услугата, при която сте представили данните.",
+    rightsNext: "Можете да подадете искане в тестовата среда без вход или портфейл.",
+    rightsController: "Администратор на личните данни", chooseController: "Изберете администратор",
+    walletController: "Доставчик на портфейла", pidController: "Издател на данни за самоличност",
+    egovController: "Тестова електронна услуга", submitRights: "Подай искане",
+    rightsReceived: (receipt) => `Искането е получено. Входящ номер: ${receipt}`,
+    RIGHTS_CONTROLLER_REJECTED: "Изберете администратор от списъка.",
+    mailboxUnavailable: "Връзката към пощенската кутия е недостъпна.",
     operation: "Резултат от действието", operationAction: "Действие", operationOutcome: "Резултат", operationNext: "Следваща стъпка",
     mailbox: "Отвори пощенската кутия", readNotice: "Използвайте еднократния код от известието, за да го прочетете в пощенската кутия.",
     checkStatus: "Можете да обновите списъка, за да проверите състоянието на устройството.",
@@ -83,7 +89,13 @@ const copy = {
     PENDING: "The action is still processing.", ACTIVATION_APPROVED: "Activation approved. Finish activating in the new wallet.",
     home: "Manage your wallet", rights: "Personal data rights", navigation: "Sections",
     rightsIntro: "To access, correct or delete your personal data, contact the controller that processes it.",
-    rightsNext: "Use the contact details in the privacy notice from your provider or the service you shared the data with.",
+    rightsNext: "You can submit a request in this test environment without signing in or using a wallet.",
+    rightsController: "Data controller", chooseController: "Choose a controller",
+    walletController: "Wallet provider", pidController: "Identity data issuer",
+    egovController: "Test e-government service", submitRights: "Submit request",
+    rightsReceived: (receipt) => `Your request was received for review. Receipt reference: ${receipt}`,
+    RIGHTS_CONTROLLER_REJECTED: "Choose a controller from the list.",
+    mailboxUnavailable: "The mailbox link is unavailable.",
     operation: "Action result", operationAction: "Action", operationOutcome: "Outcome", operationNext: "Next step",
     mailbox: "Open the mailbox", readNotice: "Use the one-time code from the sender to read the notice in the mailbox.",
     checkStatus: "Refresh the device list to check the device status.",
@@ -119,6 +131,8 @@ let notice;
 let failure;
 let busy = false;
 let operation;
+let rightsReceipt;
+let mailboxUrl;
 const pages = {
   "/": ["home", "title"],
   "/status": ["status", "statusTitle"],
@@ -138,9 +152,7 @@ function translate() {
   document.documentElement.lang = locale;
   document.title = copy[locale][title];
   for (const [path, [view]] of Object.entries(pages)) $(view + "-link").href = path + "?lang=" + locale;
-  const mailbox = "https://mailbox.bg-open-wallet.test/?lang=" + locale;
-  $("mailbox-link").href = mailbox;
-  $("notices-mailbox-link").href = mailbox;
+  renderMailbox();
   document.querySelectorAll("[data-label]").forEach((node) => node.setAttribute("aria-label", copy[locale][node.dataset.label]));
   $("language").lang = locale === "bg" ? "en" : "bg";
   $("language").textContent = locale === "bg" ? "English" : "Български";
@@ -152,10 +164,50 @@ function translate() {
   renderModes();
 }
 
+function renderMailbox() {
+  if (mailboxUrl) {
+    mailboxUrl.searchParams.set("lang", locale);
+    $("mailbox-link").href = $("notices-mailbox-link").href = mailboxUrl.href;
+  }
+  $("mailbox-link").hidden = !mailboxUrl || operation?.state !== "REVOKED";
+  $("notices-mailbox-link").hidden = !mailboxUrl;
+}
+
+async function loadMailbox() {
+  try {
+    const value = await send(api + "config");
+    const url = new URL(value.mailboxUrl);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error();
+    mailboxUrl = url;
+    renderMailbox();
+  } catch {
+    if (page === "notices") setMessage(undefined, "mailboxUnavailable");
+  }
+}
+
+$("rights-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void perform(async () => {
+    const controller = $("controller");
+    const selected = controller.value;
+    controller.disabled = $("submit-rights").disabled = true;
+    try {
+      const value = await send(api + "rights", { controller: selected });
+      if (value.controller !== selected || value.state !== "intake" || !/^[A-Za-z0-9_-]{43}$/.test(value.receipt)) {
+        throw new Error("error");
+      }
+      rightsReceipt = value.receipt;
+      setMessage("rightsReceived");
+    } finally {
+      controller.disabled = $("submit-rights").disabled = false;
+    }
+  });
+});
+
 function setMessage(status, error) {
   notice = status;
   failure = error;
-  $("status").textContent = copy[locale][status] ?? "";
+  $("status").textContent = status === "rightsReceived" ? copy[locale].rightsReceived(rightsReceipt) : copy[locale][status] ?? "";
   $("error").textContent = copy[locale][error] ?? "";
 }
 
@@ -181,7 +233,7 @@ async function send(path, body, csrfToken) {
   if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
   const response = await fetch(path, {
     method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: "same-origin", redirect: "error", cache: "no-store",
+    credentials: path === api + "rights" || path === api + "config" ? "omit" : "same-origin", redirect: "error", cache: "no-store",
   });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error);
@@ -405,7 +457,7 @@ function renderActionSummary() {
 
 function renderOperation() {
   $("operation").hidden = !operation;
-  $("mailbox-link").hidden = operation?.state !== "REVOKED";
+  renderMailbox();
   $("operation-action").textContent = operation ? actionLabel(operation.action) + " · " + operation.unitReference : "";
   $("operation-receipt").textContent = operation?.receipt ?? "";
   $("operation-outcome").textContent = operation ? deviceStatus(operation.state) : "";
@@ -451,6 +503,7 @@ $("lifecycle").addEventListener("submit", (event) => {
       const outcome = await authorize("lifecycle", { unitReference, action });
       operation = { unitReference, action, state: outcome.state, receipt: outcome.receipt };
       renderOperation();
+      if (outcome.state === "REVOKED") void loadMailbox();
       setMessage(deviceStates.has(outcome.state) ? outcome.state : "unknownStatus");
       await loadUnits(session);
     } finally {
@@ -516,6 +569,9 @@ window.addEventListener("pagehide", () => {
   $("confirm-login").disabled = $("cancel-login").disabled = true;
   $("login").reset();
   $("enroll").reset();
+  rightsReceipt = undefined;
+  $("rights-form").reset();
   setMessage();
 });
 translate();
+if (page === "notices") void loadMailbox();

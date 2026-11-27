@@ -9,6 +9,7 @@ services:
       - "synthetic-full-v1"
     environment:
       BGOW_SELFCARE_WALLET_PROVIDER_URL: "${BGOW_SELFCARE_WALLET_PROVIDER_URL:?Set the isolated Wallet Provider URL}"
+      BGOW_SELFCARE_UPSTREAM_CA_FILE: "${BGOW_SELFCARE_UPSTREAM_CA_FILE:-/etc/ssl/certs/ca-certificates.crt}"
     expose:
       - "8080"
     networks:

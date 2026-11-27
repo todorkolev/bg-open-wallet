@@ -176,6 +176,17 @@ class EphemeralVerifierStore(
     }
 
     @Synchronized
+    internal fun pendingArtifact(requestId: String): RequestArtifact? = sessions[requestId]
+
+    @Synchronized
+    internal fun pendingResult(requestId: String): MinimizedResult? = results[requestId]?.result
+
+    @Synchronized
+    internal fun restoreResult(result: MinimizedResult) {
+        check(results.putIfAbsent(result.requestId, ResultSlot(result)) == null)
+    }
+
+    @Synchronized
     internal fun hasResult(requestId: String): Boolean = results.containsKey(requestId)
 
     @Synchronized

@@ -368,6 +368,7 @@ private fun oneTimeRetentionReplay() {
         "createSession", "fetch", "receiveRaw", "processRaw", "deliver", "diagnostics", "purgeExpired",
         "cancel\$main", "claimRaw\$main", "validateRaw\$main", "commitVerified\$main", "hasResult\$main",
         "hasReceivedResponse\$main",
+        "pendingArtifact\$main", "pendingResult\$main", "restoreResult\$main",
     )) {
         "ephemeral store surface drifted: $publicMethods"
     }

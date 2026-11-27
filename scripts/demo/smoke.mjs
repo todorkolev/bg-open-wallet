@@ -166,6 +166,22 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
     status(await call(origin, owned + "/cancel", { method: "POST", headers }), 204);
     assert.equal(json(await call(origin, owned, { headers }), 409).error, "REQUEST_TERMINAL");
   });
+  await run("Local clocks", "New Verifier and Self-Care requests advance with wall time", async () => {
+    const origin = origins.selfcare;
+    const headers = await verifierSession();
+    const expiries = async () => {
+      const { expiresAt } = json(await postJson(origins.verifier, requests, intent, headers), 201);
+      const { expiresAt: selfcareExpiry } = json(await postJson(origin, "/auth/selfcare/start",
+        { accountReference: opaque(16) }, { origin }), 200);
+      return [Date.parse(expiresAt), selfcareExpiry];
+    };
+    const first = await expiries();
+    await delay(1_100, undefined, { signal });
+    const second = await expiries();
+    for (const [index, expiresAt] of second.entries()) {
+      assert.ok(expiresAt >= first[index] + 1_000, "request expiry must advance with the real clock");
+    }
+  });
   await run("Verifier", "Reject client-submitted verdict and claim injection", async () => {
     const headers = await verifierSession();
     for (const fields of [{ verdict: "VALID" }, { requestedClaims: ["date_of_birth"] }]) {
@@ -267,6 +283,21 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
     assert.equal(json(await call(origin, "/api/selfcare/units"), 401).error, "SESSION_REJECTED");
     assert.equal(json(await postJson(origin, "/auth/selfcare/start", { accountReference: opaque(16) },
       { origin: origins.verifier }), 403).error, "ORIGIN_REJECTED");
+  });
+
+  await run("Self-care", "Signed-out rights intake and local mailbox address", async () => {
+    const origin = origins.selfcare;
+    const rights = "/api/selfcare/rights";
+    const input = { controller: "pid-issuer" };
+    const receipt = await postJson(origin, rights, input, { origin });
+    assert.equal(receipt.headers["set-cookie"], undefined);
+    assert.equal(receipt.headers["cache-control"], "no-store, private");
+    const value = json(receipt, 202);
+    assert.deepEqual(value, { ...input, state: "intake", receipt: value.receipt });
+    assert.match(value.receipt, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal(json(await postJson(origin, rights, { ...input, state: "completed" }, { origin }), 400).error,
+      "REQUEST_REJECTED");
+    assert.equal(json(await call(origin, "/api/selfcare/config"), 200).mailboxUrl, origins.mailbox);
   });
 
   const browser = async (origin) => {

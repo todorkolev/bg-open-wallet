@@ -19,7 +19,8 @@ https://selfcare.bg-open-wallet.test.
    The recovery page also explains how to select and import encrypted TS10
    content. The new wallet shows the import and reissuance results.
 
-The support and rights pages direct users to their provider or the responsible
+The rights page accepts signed-out requests for a selected synthetic controller and displays an intake receipt.
+The support page directs users to their provider or the responsible
 controller. Enrollment details go in the form body. Browser challenge and
 session tokens live in memory until expiry or navigation.
 
@@ -28,3 +29,5 @@ repository root to check the Kotlin authority and the shipped browser flows.
 For a host browser run, set BGOW_ACCESSIBILITY_WORK_ROOT and
 BGOW_ACCESSIBILITY_WEB_DEPENDENCIES to the directories with the verified
 Chromium runtime and axe archive.
+
+The standalone proxy accepts an HTTP or HTTPS Wallet Provider origin. For HTTPS it verifies the upstream certificate and hostname with the system CA bundle. To use a private CA, mount its bundle read-only and set `BGOW_SELFCARE_UPSTREAM_CA_FILE` to its absolute path in the container.

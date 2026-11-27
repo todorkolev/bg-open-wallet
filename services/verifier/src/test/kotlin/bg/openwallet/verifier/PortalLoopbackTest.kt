@@ -31,7 +31,7 @@ private val START = Instant.parse("2026-08-22T22:40:00Z")
 private val CLAIMS = mapOf("family_name" to "Synthetic", "given_name" to "Person", "personal_administrative_number" to "SYN-0001")
 
 /** The wallet fixture signs a genuine issuer SD-JWT and holder KB-JWT, then encrypts direct_post.jwt. */
-private class LoopbackFixture(val clock: MutableClock) {
+private class LoopbackFixture(val clock: Clock) {
     val entropy = SystemEntropy()
     val access = if (clock.instant() == START) verifierCredentials() else demoVerifierCredentials(clock.instant(), entropy)
     val issuerRoot = entropy.p256KeyPair()
@@ -56,11 +56,15 @@ private class LoopbackFixture(val clock: MutableClock) {
     val token = b64Url(entropy.bytes(32))
     val address = InetSocketAddress("127.0.0.1", 0)
     val builder = OnlineRequestBuilder(clock, entropy, access, ByteArray(20) { 1 })
-    val backend = PresentationBackend(RUN, clock, builder, registry, validator)
-    private fun server() = VerifierHttpServer(address, backend, token, listOf("127.0.0.1/32")).also { it.start() }
+    private fun server(backend: PresentationBackend) =
+        VerifierHttpServer(address, backend, token, listOf("127.0.0.1/32")).also { it.start() }
 
     fun runNodeSuite() {
-        var portal = server()
+        val directory = Files.createTempDirectory("bgow-verifier-portal")
+        fun newBackend() = PresentationBackend(RUN, clock, builder, registry, validator, stateDirectory = directory)
+        var backend = newBackend()
+        check(runCatching { newBackend().close() }.isFailure)
+        var portal = server(backend)
         val driver = HttpServer.create(address, 4)
         driver.createContext("/") { exchange ->
             exchange.use {
@@ -72,7 +76,7 @@ private class LoopbackFixture(val clock: MutableClock) {
                             walletResponse((body["jar"] as String).toByteArray(US_ASCII), body["mode"] as String,
                                 clock.instant(), issuer, issuerCert)
                         }
-                        "/advance" -> { clock.advance(301); "{}".toByteArray(US_ASCII) }
+                        "/advance" -> { (clock as MutableClock).advance(301); "{}".toByteArray(US_ASCII) }
                         "/suspend" -> {
                             val suspended = registryProjection(access.projection, registryKey, clock.instant(),
                                 "SUSPENDED", 1, sha256Hex(genesis))
@@ -82,7 +86,9 @@ private class LoopbackFixture(val clock: MutableClock) {
                         }
                         "/restart" -> {
                             portal.close()
-                            portal = server()
+                            backend.close()
+                            backend = newBackend()
+                            portal = server(backend)
                             CanonicalJson.bytes(mapOf("port" to portal.port))
                         }
                         else -> error("unexpected test driver route")
@@ -113,19 +119,24 @@ private class LoopbackFixture(val clock: MutableClock) {
         } finally {
             driver.stop(0)
             portal.close()
+            backend.close()
+            Files.list(directory).use { entries -> entries.forEach { Files.delete(it) } }
+            Files.delete(directory)
         }
     }
 
     fun serve() {
-        server().use { portal ->
-            println("PORTAL_FIXTURE ${portal.port}")
-            for (command in generateSequence(::readlnOrNull)) {
-                val (operation, id, mode) = command.split(' ')
-                check(operation == "result")
-                val artifact = backend.fetch(id)
-                check(artifact.status == 200)
-                backend.submit(id, walletResponse(artifact.body, mode, clock.instant(), issuer, issuerCert))
-                println("PORTAL_FIXTURE_OK $command")
+        PresentationBackend(RUN, clock, builder, registry, validator).use { backend ->
+            server(backend).use { portal ->
+                println("PORTAL_FIXTURE ${portal.port}")
+                for (command in generateSequence(::readlnOrNull)) {
+                    val (operation, id, mode) = command.split(' ')
+                    check(operation == "result")
+                    val artifact = backend.fetch(id)
+                    check(artifact.status == 200)
+                    backend.submit(id, walletResponse(artifact.body, mode, clock.instant(), issuer, issuerCert))
+                    println("PORTAL_FIXTURE_OK $command")
+                }
             }
         }
     }
@@ -133,8 +144,10 @@ private class LoopbackFixture(val clock: MutableClock) {
 
 internal fun portalLoopbackSmoke() = LoopbackFixture(MutableClock(START)).runNodeSuite()
 
-fun main() {
-    LoopbackFixture(MutableClock(Clock.systemUTC().instant())).serve()
+fun main(args: Array<String>) {
+    require(args.isEmpty() || args.contentEquals(arrayOf("--interactive")))
+    val clock = if (args.isEmpty()) MutableClock(Clock.systemUTC().instant()) else Clock.systemUTC()
+    LoopbackFixture(clock).serve()
 }
 
 private fun demoVerifierCredentials(at: Instant, entropy: Entropy): OnlineRequestCredentials {

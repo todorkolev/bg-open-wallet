@@ -330,11 +330,11 @@ const origin = name => "https://" + portalHosts[name];
 const url = (name, path, locale) => origin(name) + path + "?lang=" + locale;
 const fixturesRoot = await preparePortalFixtures(["selfcare", "verifier"]);
 
-async function withBrowser(names, run) {
+async function withBrowser(names, run, options) {
   const fixtures = {};
   let chrome;
   try {
-    for (const name of names) fixtures[name] = await startPortalFixture(name, fixturesRoot);
+    for (const name of names) fixtures[name] = await startPortalFixture(name, fixturesRoot, options);
     chrome = await launchChrome();
     await connectPortals(chrome, fixtures);
     await run(chrome, fixtures);
@@ -349,6 +349,9 @@ async function openPage(chrome, name, path, locale) {
   await navigate(chrome, url(name, path, locale));
   await waitFor(chrome, `document.documentElement.lang === '${locale}'`, "LOCALE_MISSING");
   if (name === "verifier") await waitFor(chrome, "!document.querySelector('#start').disabled", "VERIFIER_CAPABILITIES");
+  if (name === "selfcare" && path === "/notices") {
+    await waitFor(chrome, "!document.querySelector('#notices-mailbox-link').hidden", "SELFCARE_MAILBOX_READY");
+  }
 }
 
 async function auditPages(chrome, audit) {
@@ -515,11 +518,30 @@ async function runVerifierHandoff() {
   });
 }
 
+async function runSelfCarePublicIntake() {
+  const axe = await exactAxeSource();
+  const mailboxUrl = "http://127.0.0.1:49317/";
+  await withBrowser(["selfcare"], async (chrome) => {
+    for (const locale of LOCALES) {
+      await openPage(chrome, "selfcare", "/rights", locale);
+      await enter(chrome, { controller: "pid-issuer" });
+      await pressEnter(chrome, "#submit-rights");
+      await waitFor(chrome, "document.querySelector('#status').textContent.match(/[A-Za-z0-9_-]{43}$/)",
+        "SELFCARE_RIGHTS_RECEIPT");
+      await axeAudit(chrome, axe, `selfcare:rights-receipt:${locale}`);
+      await openPage(chrome, "selfcare", "/notices", locale);
+      await waitFor(chrome, `document.querySelector('#notices-mailbox-link').href === '${mailboxUrl}?lang=${locale}'`,
+        "SELFCARE_CONFIGURED_MAILBOX");
+    }
+  }, { mailboxUrl });
+}
+
 const tests = [
   ["web-axe-pin-and-rules", runAxePinAndRules],
   ["web-keyboard-reflow-zoom-contrast-ax", runKeyboardReflowZoomContrastAx],
   ["web-dynamic-state-error-timeout-no-colour", runDynamicStateErrorTimeoutNoColour],
   ["web-verifier-handoff", runVerifierHandoff],
+  ["web-selfcare-public-intake", runSelfCarePublicIntake],
 ];
 const runnable = selected === undefined ? tests : tests.filter(([name]) => name === selected);
 assert(runnable.length > 0, `UNKNOWN_WEB_ACCESSIBILITY_TEST:${selected ?? "all"}`);

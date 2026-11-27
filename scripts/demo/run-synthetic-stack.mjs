@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { preparePortalFixtures, startPortalFixture } from "../../integration/accessibility/portal-fixtures.mjs";
-import { portalHosts, portalHttp } from "../../integration/accessibility/portal-http.mjs";
+import { portalHosts, portalHttp, verifyPortalBackend } from "../../integration/accessibility/portal-http.mjs";
 import { createMailbox, createMailboxHandler } from "../../packages/testkit/demo/mailbox.mjs";
 import { createPaymentDemo, createPaymentHandler } from "../../packages/testkit/demo/payment.mjs";
 import { HOST, MODULE_IDS, moduleConfig, opaque, operatorOrigin, reply, SYNTHETIC } from "./local-peers.mjs";
@@ -55,7 +55,10 @@ function verifierConfiguration(env) {
       !["http:", "https:"].includes(url.protocol)) {
     throw new Error("BGOW_VERIFIER_BACKEND_URL must be a bare loopback HTTP(S) origin.");
   }
-  return { backend: url.origin };
+  if (!/^[A-Za-z0-9_-]{21}[AQgw]$/.test(runId) || !/^[A-Za-z0-9_-]{32,256}$/.test(token)) {
+    throw new Error("Invalid external verifier run or token format.");
+  }
+  return { backend: url.origin, runId, token };
 }
 
 function localPortal(name, upstream) {
@@ -123,26 +126,28 @@ async function main() {
   }
 
   try {
+    if (verifier.backend) await verifyPortalBackend(verifier, stop.signal);
     const fixtureNames = verifier.backend ? ["selfcare"] : ["selfcare", "verifier"];
     const buildRoot = await preparePortalFixtures(fixtureNames, { operator: true, signal: stop.signal });
-    const selfcare = await startPortalFixture("selfcare", buildRoot);
+    const mailbox = createMailbox();
+    const mailboxUrl = await demo(ports.mailbox, mailbox, (origin) => createMailboxHandler({ origin, key: mailboxKey, mailbox }));
+    const selfcare = await startPortalFixture("selfcare", buildRoot, { interactive: true, mailboxUrl });
     cleanups.push(selfcare.close);
     let verifierBackend = verifier.backend;
     if (!verifierBackend) {
-      const fixture = await startPortalFixture("verifier", buildRoot);
+      const fixture = await startPortalFixture("verifier", buildRoot, { interactive: true });
       verifierBackend = fixture.base;
       cleanups.push(fixture.close);
     }
     const operator = await startOperatorStack({ port: ports.operator, smoke, buildRoot, signal: stop.signal });
     cleanups.push(operator.close);
 
-    const mailbox = createMailbox();
     const payment = createPaymentDemo();
     const origins = {
       verifier: await listen(localPortal("verifier", verifierBackend), ports.verifier),
       operator: operator.origin,
       selfcare: await listen(localPortal("selfcare", selfcare.base), ports.selfcare),
-      mailbox: await demo(ports.mailbox, mailbox, (origin) => createMailboxHandler({ origin, key: mailboxKey, mailbox })),
+      mailbox: mailboxUrl,
       payment: await demo(ports.payment, payment, (origin) => createPaymentHandler({ origin, demo: payment })),
     };
     const operatorPort = Number(new URL(origins.operator).port);

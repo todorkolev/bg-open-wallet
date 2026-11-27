@@ -15,9 +15,10 @@ internal class SelfCareBffClient(
     service: WalletProviderService,
     lifecycle: WalletLifecycleService?,
     trustedProxyCidrs: List<String> = listOf("127.0.0.1/32"),
+    mailboxUrl: String = System.getenv("BGOW_SELFCARE_MAILBOX_URL") ?: "https://mailbox.bg-open-wallet.test/",
 ) : AutoCloseable {
     private val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
-        walletProviderApi(service, lifecycle, trustedProxyCidrs = trustedProxyCidrs)
+        walletProviderApi(service, lifecycle, trustedProxyCidrs = trustedProxyCidrs, selfCareMailboxUrl = mailboxUrl)
     }.start(wait = false)
     val port = runBlocking { server.engine.resolvedConnectors().single().port }
     private val endpoint = "http://127.0.0.1:$port"

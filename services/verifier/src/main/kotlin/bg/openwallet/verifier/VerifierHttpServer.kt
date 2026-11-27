@@ -41,7 +41,6 @@ class VerifierHttpServer(
         server.start()
         cleanup.scheduleWithFixedDelay({
             backend.purgeExpired()
-            backend.portalSessions.purgeExpired(backend.clock.instant())
         }, 1, 1, TimeUnit.SECONDS)
     }
 
@@ -99,6 +98,13 @@ class VerifierHttpServer(
                     try { backend.submit(id, encrypted, origin) } finally { encrypted.fill(0) }
                     if (origin != null) allowOrigin(exchange, origin)
                     json(exchange, 200, emptyMap())
+                }
+                path == "/v1/presentations/ready" -> {
+                    if (!authorized(exchange)) return@use error(exchange, 403, "RP_REVOKED")
+                    requireMethod(exchange, "GET")
+                    require(exchange.requestBody.read() == -1)
+                    backend.requirePortalState()
+                    json(exchange, 200, mapOf("runId" to backend.runId))
                 }
                 control != null -> {
                     if (!authorized(exchange)) return@use error(exchange, 403, "RP_REVOKED")

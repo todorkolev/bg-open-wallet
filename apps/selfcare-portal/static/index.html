@@ -30,12 +30,22 @@
     <section id="rights-view" aria-labelledby="rights-heading" hidden>
       <h1 id="rights-heading" data-copy="rights">Права върху личните данни</h1>
       <p data-copy="rightsIntro">За достъп, поправка или изтриване на личните ви данни се обърнете към администратора, който ги обработва.</p>
-      <p data-copy="rightsNext">Използвайте контакта в уведомлението за поверителност на доставчика или на услугата, при която сте представили данните.</p>
+      <p id="rights-next" data-copy="rightsNext">Можете да подадете искане в тестовата среда без вход или портфейл.</p>
+      <form id="rights-form" aria-describedby="rights-next">
+        <label for="controller" data-copy="rightsController">Администратор на личните данни</label>
+        <select id="controller" required>
+          <option value="" data-copy="chooseController">Изберете администратор</option>
+          <option value="wallet-provider" data-copy="walletController">Доставчик на портфейла</option>
+          <option value="pid-issuer" data-copy="pidController">Издател на данни за самоличност</option>
+          <option value="egov-service" data-copy="egovController">Тестова електронна услуга</option>
+        </select>
+        <div class="actions"><button type="submit" id="submit-rights" data-copy="submitRights">Подай искане</button></div>
+      </form>
     </section>
     <section id="notices-view" aria-labelledby="notices-heading" hidden>
       <h1 id="notices-heading" data-copy="noticesTitle">Известия</h1>
       <p data-copy="noticesIntro">За да прочетете известие за прекратен достъп, отворете пощенската кутия с еднократния код.</p>
-      <a id="notices-mailbox-link" href="https://mailbox.bg-open-wallet.test/" data-copy="mailbox">Отвори пощенската кутия</a>
+      <a id="notices-mailbox-link" hidden data-copy="mailbox">Отвори пощенската кутия</a>
     </section>
     <section id="support-view" aria-labelledby="support-heading" hidden>
       <h1 id="support-heading" data-copy="supportTitle">Техническа помощ</h1>
@@ -102,7 +112,7 @@
             <dt data-copy="operationReceipt">Номер на действието</dt><dd><code id="operation-receipt"></code></dd>
             <dt data-copy="operationNext">Следваща стъпка</dt><dd id="operation-next"></dd>
           </dl>
-          <a id="mailbox-link" href="https://mailbox.bg-open-wallet.test/" data-copy="mailbox" hidden>Отвори пощенската кутия</a>
+          <a id="mailbox-link" data-copy="mailbox" hidden>Отвори пощенската кутия</a>
         </section>
       </section>
       <section aria-labelledby="migration-heading">

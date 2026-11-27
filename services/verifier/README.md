@@ -18,9 +18,9 @@ request expires; later GETs return one fixed GONE body.
 
 Raw response/key and minimised result state are isolated, one-time and bounded
 to 15 minutes. Raw buffers are overwritten after parsing or expiry. Replay
-state contains only a digest for 24 hours. The store has no backup, archive,
-snapshot, export or filesystem surface. Evidence contains only the result
-digest and typed outcome.
+state contains only a digest for 24 hours. Evidence contains only the result
+digest and typed outcome. The verifier uses memory by default. Raw wallet responses
+stay in memory.
 
 Pseudonym generation, storage, resolution and presentation were not added. The
 same claim allowlist that admits the two active profiles rejects pseudonym, PID,
@@ -41,14 +41,25 @@ origin. The RP SDK uses the run-specific control bearer on that protected API.
 
 The Kotlin browser BFF keeps session ownership and request bindings in memory
 with the running presentation backend. Replacing the portal HTTP listener
-preserves those bindings. Restarting the backend ends outstanding online
-requests. The wallet posts its encrypted response directly to the verifier.
-The browser receives only the typed, minimized result.
+preserves those bindings. Set `BGOW_VERIFIER_PORTAL_STATE_DIR` to an
+isolated, disposable directory (mode `0700`) to resume browser-owned PID
+requests after backend restart. Keep it out of backups and remove it at run
+teardown. Resume with the same run ID and registered RP binding. Only the
+PID request and its temporary response key or undelivered minimized result
+are kept with the browser bindings. The files are owner-only and a run has
+one writer. If the verifier stops during validation, the request becomes
+terminal on restart. The wallet posts its encrypted response directly to
+the verifier, and the browser receives only the typed, minimized result.
+
+A loopback demo with an external verifier checks `GET /v1/presentations/ready`
+using the run ID and control bearer before it serves the portal.
 
 `./gradlew :svc-verifier:verifierTest` drives the protected SDK transport and
-the browser BFF over HTTP. It closes and replaces the HTTP listener, resumes
-the signed request with the original cookie and CSRF token, and verifies that
-concurrent polls deliver the result once. The wallet driver signs and encrypts
+the browser BFF over HTTP. It reconstructs the presentation backend and BFF
+from the run directory before wallet submission, before browser polling and
+after delivery. The signed request resumes with the original cookie and CSRF
+token. Concurrent polls deliver the result once, and later polls receive the
+same terminal disposition after restart. The wallet driver signs and encrypts
 a PID presentation. The suite also checks cancellation, a mismatched holder
 nonce, unknown status, registry suspension, expiration and replay.
 
@@ -61,8 +72,7 @@ a host-only Secure, HttpOnly, SameSite=Strict cookie. Use
 `POST /api/portal/requests` with a registered `useCaseId`, then
 `GET /api/portal/requests/{id}` and `POST /api/portal/requests/{id}/cancel`.
 API responses are private and uncached. Results retain the backend's one-time
-delivery contract. Neither session records nor results are written to disk by
-the browser API.
+delivery contract.
 
 Install the membership UI at the separate registered
 `membership.rp.bg-open-wallet.test` origin. Its signed request and encrypted

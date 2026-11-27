@@ -28,11 +28,14 @@ export async function preparePortalFixtures(names, { operator = false, signal } 
   return base;
 }
 
-export async function startPortalFixture(name, buildRoot = repositoryRoot) {
+export async function startPortalFixture(name, buildRoot = repositoryRoot, { interactive = false, mailboxUrl } = {}) {
   const [, component, mainClass, args] = components[name];
   const classpath = (await readFile(join(buildRoot, component, "build/portal-fixture-classpath.txt"), "utf8")).trim();
-  const child = spawn(java(), ["-XX:ActiveProcessorCount=2", "-cp", classpath, mainClass, ...args],
-    { cwd: join(repositoryRoot, component), stdio: ["pipe", "pipe", "inherit"] });
+  const child = spawn(java(), ["-XX:ActiveProcessorCount=2", "-cp", classpath, mainClass, ...args, ...(interactive ? ["--interactive"] : [])],
+    {
+      cwd: join(repositoryRoot, component), stdio: ["pipe", "pipe", "inherit"],
+      env: mailboxUrl ? { ...process.env, BGOW_SELFCARE_MAILBOX_URL: mailboxUrl } : process.env,
+    });
   const lines = createInterface({ input: child.stdout });
   const stopped = new Promise(resolve => child.once("close", resolve));
   const readLine = async prefix => {

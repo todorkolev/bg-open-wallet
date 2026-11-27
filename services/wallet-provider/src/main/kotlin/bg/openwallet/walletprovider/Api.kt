@@ -27,11 +27,12 @@ fun Application.walletProviderApi(
     lifecycle: WalletLifecycleService? = null,
     notificationWorker: LifecycleNotificationWorker? = null,
     trustedProxyCidrs: List<String> = emptyList(),
+    selfCareMailboxUrl: String = System.getenv("BGOW_SELFCARE_MAILBOX_URL") ?: "https://mailbox.bg-open-wallet.test/",
 ) {
     notificationWorker?.install(this)
     service.verifierStatusPublisher?.install(this)
     routing {
-        SelfCareBffServer(service.selfCare, trustedProxyCidrs).mount(this)
+        SelfCareBffServer(service.selfCare, trustedProxyCidrs, selfCareMailboxUrl).mount(this)
         get("/livez") {
             healthResponse {
                 call.rejectUnexpectedHealthRequest()

@@ -40,6 +40,9 @@ internal class FullSelfCare(
 
     private val enrollments = mutableMapOf<String, Enrollment>()
     private val enrollmentSourceAttempts = mutableMapOf<String, List<Instant>>()
+    private val rightsReceipts = listOf("wallet-provider", "pid-issuer", "egov-service")
+        .associateWith { mutableMapOf<String, Instant>() }
+    private val rightsSourceAttempts = mutableMapOf<String, List<Instant>>()
     private val logins = mutableMapOf<String, Login>()
     private val sessions = mutableMapOf<String, Session>()
     private val assertionVerifier = WebAuthnLifecycleAssertionVerifier(clock, SELFCARE_RP_ID, SELFCARE_ORIGIN)
@@ -56,6 +59,7 @@ internal class FullSelfCare(
                 """{"state":"CANCELLED"}"""
             }
             "auth/complete" -> finishLogin(request, source, authorization)
+            "rights" -> acceptRights(request.string("controller"), source)
             "units" -> units(requireSession(authorization, csrf))
             "migration/guidance" -> {
                 requireSession(authorization, csrf)
@@ -72,6 +76,24 @@ internal class FullSelfCare(
             "lifecycle/complete" -> finishAction(requireSession(authorization, csrf), request, source)
             else -> error("unknown self-care operation")
         }
+
+    private fun acceptRights(controller: String, source: String): String {
+        val receipts = rightsReceipts[controller] ?: throw SelfCareRejected("RIGHTS_CONTROLLER_REJECTED")
+        val now = clock.instant()
+        val windowStart = now.minus(Duration.ofMinutes(15))
+        rightsSourceAttempts.entries.removeIf { !it.value.last().isAfter(windowStart) }
+        val attempts = rightsSourceAttempts[source].orEmpty().filter { it.isAfter(windowStart) }
+        receipts.values.removeIf { !now.isBefore(it) }
+        if (attempts.size >= 20 || receipts.size >= 4096) throw SelfCareRejected("SOURCE_RATE_LIMITED")
+        val receipt = secureValues.sessionToken()
+        check(receipts.putIfAbsent(receipt, now.plus(Duration.ofHours(24))) == null)
+        rightsSourceAttempts[source] = attempts + now
+        return Json.objectOf(
+            "controller" to Json.quote(controller),
+            "receipt" to Json.quote(receipt),
+            "state" to Json.quote("intake"),
+        )
+    }
 
     private fun beginEnrollment(request: JsonValue.Object, source: String): String {
         val now = clock.instant()

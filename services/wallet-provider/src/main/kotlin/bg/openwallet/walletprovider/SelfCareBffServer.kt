@@ -18,6 +18,7 @@ import io.ktor.utils.io.core.readBytes
 import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.CancellationException
 import java.net.InetAddress
+import java.net.URI
 
 private const val SESSION_COOKIE = "__Host-bgow-selfcare"
 private const val AUTH_PATH = "/auth/selfcare"
@@ -29,8 +30,14 @@ private val EMPTY_REQUEST = JsonValue.Object(emptyMap())
 internal class SelfCareBffServer(
     private val selfCare: FullSelfCare?,
     trustedProxyCidrs: List<String>,
+    mailboxUrl: String,
 ) {
     private val proxy = PortalProxy(trustedProxyCidrs)
+    private val mailbox = URI.create(mailboxUrl).also {
+        require(it.scheme in setOf("http", "https") && it.host != null && it.userInfo == null) {
+            "BGOW_SELFCARE_MAILBOX_URL must be an absolute HTTP(S) URL without credentials"
+        }
+    }.toASCIIString()
 
     fun mount(route: Route) = with(route) {
         val operations = SELFCARE_REQUEST_FIELDS.keys - "units"
@@ -38,6 +45,8 @@ internal class SelfCareBffServer(
             val path = if (operation.startsWith("auth/")) "$AUTH_PATH/${operation.substringAfter('/')}" else "$API_PATH/$operation"
             post(path) { handle(call, path, operation) }
         }
+        get("$API_PATH/config") { handle(call, "$API_PATH/config", "config") }
+        post("$API_PATH/rights") { handle(call, "$API_PATH/rights", "rights") }
         get("$API_PATH/units") { handle(call, "$API_PATH/units", "units") }
         post("$API_PATH/migration/guidance") { handle(call, "$API_PATH/migration/guidance", "migration/guidance") }
         post("$AUTH_PATH/cancel") { handle(call, "$AUTH_PATH/cancel", "auth/cancel") }
@@ -52,7 +61,7 @@ internal class SelfCareBffServer(
         call.response.header("X-Content-Type-Options", "nosniff")
 
         val (body, status) = try {
-            val service = selfCare ?: throw SelfCareRejected("PROFILE_DISABLED")
+            val service = if (operation == "config") null else selfCare ?: throw SelfCareRejected("PROFILE_DISABLED")
             if (call.request.uri != path) throw SelfCareRejected("REQUEST_REJECTED")
             val client = proxy.client(InetAddress.ofLiteral(call.request.local.remoteAddress), call.request.headers::getAll)
             if (client.host.lowercase().removeSuffix(":443") != SELFCARE_RP_ID) throw SelfCareRejected("HOST_REJECTED")
@@ -63,7 +72,10 @@ internal class SelfCareBffServer(
             val authorization = call.browserSession()?.let { "Bearer $it" }
             val csrf = call.request.headers.getAll("X-CSRF-Token")?.singleOrNull()?.takeIf(SESSION_TOKEN::matches)
             val request = call.readOperation(operation)
-            val response = service.handle(operation, request, client.address, authorization, csrf)
+            val response = when (operation) {
+                "config" -> Json.objectOf("mailboxUrl" to Json.quote(mailbox))
+                else -> checkNotNull(service).handle(operation, request, client.address, authorization, csrf)
+            }
             when (operation) {
                 "auth/complete" -> call.loginResponse(response)
                 "logout" -> {
@@ -71,7 +83,7 @@ internal class SelfCareBffServer(
                     response
                 }
                 else -> response
-            } to HttpStatusCode.OK
+            } to if (operation == "rights") HttpStatusCode.Accepted else HttpStatusCode.OK
         } catch (failure: SelfCareRejected) {
             val status = when (failure.code) {
                 "PROFILE_DISABLED" -> HttpStatusCode.NotFound
@@ -93,7 +105,7 @@ internal class SelfCareBffServer(
 
     @Suppress("DEPRECATION")
     private suspend fun ApplicationCall.readOperation(operation: String): JsonValue.Object = try {
-        if (operation == "units") {
+        if (operation == "units" || operation == "config") {
             require(receiveChannel().readRemaining(1L).readBytes().isEmpty())
             EMPTY_REQUEST
         } else {
@@ -101,6 +113,7 @@ internal class SelfCareBffServer(
                 "migration/guidance" -> setOf("scope", "transferMode")
                 "auth/cancel" -> setOf("challenge")
                 "logout" -> emptySet()
+                "rights" -> setOf("controller")
                 else -> SELFCARE_REQUEST_FIELDS.getValue(operation)
             }
             requireJsonContentType()

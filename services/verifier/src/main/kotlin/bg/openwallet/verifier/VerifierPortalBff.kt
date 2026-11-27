@@ -28,11 +28,11 @@ private val PORTAL_INTENTS = mapOf(
 internal fun configuredPortalUseCases(): Set<String> =
     System.getenv("BGOW_VERIFIER_PORTAL_USE_CASES")?.split(',')?.toSet() ?: setOf(PID_USE_CASE_ID)
 
-/** The browser bindings live with their request authority across HTTP listener replacement. */
+/** The backend lock protects browser bindings and their matching verifier requests. */
 internal class PortalSessions {
     data class Session(
         val origin: String,
-        val source: String,
+        val source: String?,
         val csrf: String,
         val expiresAt: Instant,
         val requests: MutableMap<String, Instant> = mutableMapOf(),
@@ -41,9 +41,28 @@ internal class PortalSessions {
 
     val sessions = mutableMapOf<String, Session>()
 
-    @Synchronized
-    fun purgeExpired(now: Instant) {
-        sessions.values.removeIf { !now.isBefore(it.expiresAt) }
+    fun purgeExpired(now: Instant): Boolean = sessions.values.removeIf { !now.isBefore(it.expiresAt) }
+
+    fun snapshot() = sessions.mapValues { (_, session) ->
+        mapOf(
+            "origin" to session.origin, "csrf" to session.csrf,
+            "expiresAt" to session.expiresAt.toString(),
+            "requests" to session.requests.mapValues { it.value.toString() },
+            "assisted" to session.assisted.mapValues { it.value.toString() },
+        )
+    }
+
+    fun restore(saved: Map<String, Any?>, now: Instant) {
+        for (tokenDigest in saved.keys) {
+            val data = saved.obj(tokenDigest)
+            val expiry = data.instant("expiresAt")
+            if (!now.isBefore(expiry)) continue
+            require(Regex("[a-f0-9]{64}").matches(tokenDigest) && TOKEN.matches(data.text("csrf")))
+            val origin = data.text("origin")
+            require(origin == "https://$VERIFIER_HOST" || origin == "https://$MEMBERSHIP_HOST")
+            fun expiries(key: String) = data.obj(key).mapValues { Instant.parse(it.value as String) }.toMutableMap()
+            sessions[tokenDigest] = Session(origin, null, data.text("csrf"), expiry, expiries("requests"), expiries("assisted"))
+        }
     }
 }
 
@@ -76,6 +95,7 @@ internal class VerifierPortalBff(
             if ((exchange.requestMethod != "GET" || originHeaders != null) && originHeaders != listOf(origin)) {
                 reject(403, "ORIGIN_REJECTED")
             }
+            backend.requirePortalState()
             route(exchange, origin, client.address)
         } catch (failure: Rejected) {
             send(exchange, failure.status, mapOf("error" to failure.code))
@@ -123,7 +143,7 @@ internal class VerifierPortalBff(
         if (path == ASSISTED_START || path == ASSISTED_COMPLETE) return assisted(exchange, session, path)
         if (owned == null) return start(exchange, session)
         val id = owned.groupValues[1]
-        val expiresAt = synchronized(state) { session.requests[requestKey(id)] } ?: reject(404, "REQUEST_NOT_FOUND")
+        val expiresAt = synchronized(backend) { session.requests[requestKey(id)] } ?: reject(404, "REQUEST_NOT_FOUND")
         require(exchange.requestBody.read() == -1)
         if (!backend.clock.instant().isBefore(expiresAt)) {
             return send(exchange, 410, mapOf("requestId" to id, "state" to "EXPIRED"))
@@ -154,16 +174,19 @@ internal class VerifierPortalBff(
             require(input.keys == setOf("useCaseId"))
             if (input["useCaseId"] !in useCases) throw VerifierRefusal(RefusalCode.UNSUPPORTED_ROUTE)
             val reference = b64Url(entropy.bytes(32))
-            synchronized(state) {
+            synchronized(backend) {
                 session.assisted.values.removeIf { !now.isBefore(it) }
                 if (session.assisted.size >= 32) reject(429, "REQUEST_LIMIT_REACHED")
                 check(session.assisted.putIfAbsent(requestKey(reference), now.plusSeconds(REQUEST_TTL_SECONDS)) == null)
+                backend.persistPortalState()
             }
             return send(exchange, 201, mapOf("reference" to reference))
         }
         require(input.keys == setOf("reference"))
         val reference = (input["reference"] as? String)?.takeIf(TOKEN::matches) ?: reject(400, "REQUEST_REJECTED")
-        val expiry = synchronized(state) { session.assisted.remove(requestKey(reference)) }
+        val expiry = synchronized(backend) {
+            session.assisted.remove(requestKey(reference))?.also { backend.persistPortalState() }
+        }
         if (expiry == null || !now.isBefore(expiry)) reject(410, "ASSISTED_REFERENCE_GONE")
         send(exchange, 200, mapOf("result" to "TEST_ONLY_ALTERNATIVE_COMPLETED"))
     }
@@ -177,12 +200,15 @@ internal class VerifierPortalBff(
         if (intent.routeId == BROWSER_INTERMEDIARY_ROUTE && session.origin != "https://$MEMBERSHIP_HOST") {
             reject(403, "BROWSER_ORIGIN_MISMATCH")
         }
-        val request = synchronized(state) {
+        val request = synchronized(backend) {
             if (session.requests.size >= 32) reject(429, "REQUEST_LIMIT_REACHED")
             if (!backend.clock.instant().plusSeconds(REQUEST_TTL_SECONDS).isBefore(session.expiresAt)) {
                 reject(401, "SESSION_EXPIRING")
             }
-            backend.start(intent).also { session.requests[requestKey(it.requestId)] = it.expiresAt }
+            backend.start(intent).also {
+                session.requests[requestKey(it.requestId)] = it.expiresAt
+                backend.persistPortalState()
+            }
         }
         send(exchange, 201, mapOf(
             "requestId" to request.requestId, "channel" to request.channel,
@@ -190,13 +216,13 @@ internal class VerifierPortalBff(
         ))
     }
 
-    private fun session(exchange: HttpExchange, origin: String, source: String, create: Boolean = false): Pair<String, PortalSessions.Session> = synchronized(state) {
+    private fun session(exchange: HttpExchange, origin: String, source: String, create: Boolean = false): Pair<String, PortalSessions.Session> = synchronized(backend) {
         val token = exchange.requestHeaders["Cookie"].orEmpty().flatMap { it.split(';') }
             .map(String::trim).filter { it.startsWith("$PORTAL_COOKIE=") }
             .singleOrNull()?.substringAfter('=')?.takeIf(TOKEN::matches)
         val now = backend.clock.instant()
-        state.purgeExpired(now)
-        val existing = state.sessions[token]?.takeIf { it.origin == origin }
+        if (state.purgeExpired(now)) backend.persistPortalState()
+        val existing = token?.let { state.sessions[requestKey(it)] }?.takeIf { it.origin == origin }
         if (token != null && existing != null && (!create || now.plusSeconds(SESSION_RENEWAL_SECONDS).isBefore(existing.expiresAt))) {
             return token to existing
         }
@@ -204,7 +230,8 @@ internal class VerifierPortalBff(
         if (state.sessions.size >= 4096 || state.sessions.values.count { it.source == source } >= 64) reject(429, "SESSION_LIMIT_REACHED")
         val newToken = b64Url(entropy.bytes(32))
         val newSession = PortalSessions.Session(origin, source, b64Url(entropy.bytes(32)), now.plusSeconds(SESSION_SECONDS))
-        state.sessions[newToken] = newSession
+        check(state.sessions.putIfAbsent(requestKey(newToken), newSession) == null)
+        backend.persistPortalState()
         return newToken to newSession
     }
 

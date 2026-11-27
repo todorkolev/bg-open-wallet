@@ -61,8 +61,10 @@ private class TestContext(
     executionOverlay: String? = null,
     verifierWalletProvisioning: VerifierWalletProvisioning? = null,
     now: Instant = Instant.parse("2026-08-24T12:00:00Z"),
+    clockOverride: Clock? = null,
 ) {
-    val clock = MutableClock(now)
+    val testClock = MutableClock(now)
+    val clock = clockOverride ?: testClock
     private val lifecycleStore = InMemoryLifecycleStore(clock)
     val repository = InMemoryWalletRepository(lifecycleStore.takeIf { withLifecycle })
     val keyOperations = FakeKeyOperations()
@@ -1023,12 +1025,12 @@ private fun testExactExpiryBoundariesRefuse() {
     val challengeContext = TestContext()
     val start = challengeContext.service.startBootstrap(StartBootstrapCommand())
     val (activation) = challengeContext.activationCommand(start.attemptId, start, 1)
-    challengeContext.clock.advance(Duration.ofMinutes(5))
+    challengeContext.testClock.advance(Duration.ofMinutes(5))
     refused { challengeContext.service.activate(activation) }
 
     val session = TestContext().activate(keyCount = 1)
     val nonceTemplate = session.context.nonce()
-    session.context.clock.advance(Duration.ofDays(1))
+    session.context.testClock.advance(Duration.ofDays(1))
     val nonce = nonceTemplate.copy(
         receiptId = SecureValues().id128(),
         nonce = SecureValues().challenge256(),
@@ -1049,7 +1051,7 @@ private fun testExactExpiryBoundariesRefuse() {
 
     val nonceBoundary = TestContext().activate(keyCount = 1)
     val expiringNonce = nonceBoundary.context.nonce()
-    nonceBoundary.context.clock.advance(Duration.ofMinutes(5))
+    nonceBoundary.context.testClock.advance(Duration.ofMinutes(5))
     refused {
         nonceBoundary.context.service.issue(
             nonceBoundary.context.issueCommand(nonceBoundary, expiringNonce),
@@ -1236,7 +1238,7 @@ private fun testAuthenticatedPidIssuanceAndExactBindings() {
     check(first.wia.status.expiresAt == context.config.plannedTeardown.plus(Duration.ofDays(31)))
     check(first.ka.status.expiresAt.isAfter(firstNonce.maximumCredentialValidUntil))
     val signingCallsAfterCommit = context.keyOperations.signingInputs.size
-    context.clock.advance(Duration.ofMinutes(5))
+    context.testClock.advance(Duration.ofMinutes(5))
     val recovered = context.service.issue(firstCommand)
     check(recovered == first)
     check(context.keyOperations.signingInputs.size == signingCallsAfterCommit)
@@ -1358,7 +1360,7 @@ private fun testFreshAdapterEvidenceRequiredForTargetKeys() {
             check(response.status in 400..499)
             check("ka_compact_jwt" !in decodedAttestation(response).fields)
         }
-        context.clock.advance(Duration.ofSeconds(60))
+        context.testClock.advance(Duration.ofSeconds(60))
         check(send(correct).status == 400)
         check(context.keyOperations.signingInputs.size == signingCalls)
         check(context.repository.findNonce(nonce.receiptId)?.consumed == false)
@@ -1556,7 +1558,7 @@ private fun testStatusHorizonRefusals() {
         )
     }
     val maintenance = TestContext().activate(keyCount = 1)
-    maintenance.context.clock.advance(Duration.ofDays(3))
+    maintenance.context.testClock.advance(Duration.ofDays(3))
     refused {
         val nonce = maintenance.context.nonce()
         maintenance.context.service.issue(
@@ -1955,8 +1957,9 @@ private fun testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation() {
 private class SelfCareFixture(
     private val browserGrease: Boolean = false,
     now: Instant = Instant.parse("2026-08-24T12:00:00Z"),
+    clock: Clock? = null,
 ) : AutoCloseable {
-    val context = TestContext(withLifecycle = true, executionOverlay = "SYNTHETIC_FULL_V1", now = now)
+    val context = TestContext(withLifecycle = true, executionOverlay = "SYNTHETIC_FULL_V1", now = now, clockOverride = clock)
     val routes = RunningRoutes(context.service, context.lifecycle)
     val lifecycle = checkNotNull(context.lifecycle)
     val bootstrap = context.service.startBootstrap(StartBootstrapCommand())
@@ -2120,7 +2123,7 @@ private fun testFullSelfCareLifecycle() = SelfCareFixture().use { fixture ->
     val recovered = fixture.login(count = 4).json()
     check(token != recovered.string("sessionId"))
     check(fixture.units(recovered) == mapOf(fixture.bootstrap.unitHandle to "REVOKED"))
-    fixture.context.clock.advance(Duration.ofMinutes(15))
+    fixture.context.testClock.advance(Duration.ofMinutes(15))
     check(fixture.post("units", emptyMap(), csrf, token).json().string("error") == "SESSION_EXPIRED")
 }
 
@@ -2280,7 +2283,7 @@ private fun testVerifierWalletProvisioningAndStatus() {
 
         lifecycle.applyEvidenceBasedRiskHold(RiskHoldCommand("hold", first, "finding", "synthetic-assessor"))
         check(provision(firstBearer).json().string("code") == "W2W_VERIFIER_UNIT_SUSPENDED")
-        context.clock.advance(Duration.ofMinutes(5))
+        context.testClock.advance(Duration.ofMinutes(5))
         publisher.refreshNow()
         verifyStates(context.service.verifierStatus(), mapOf(first to "SUSPENDED", second to "ACTIVE"))
 
@@ -2296,10 +2299,10 @@ private fun testVerifierWalletProvisioningAndStatus() {
         )
         check(lifecycle.terminalize(TerminalCommand("revoke", proof, "binding")).state == UnitState.REVOKED)
         check(provision(firstBearer).json().string("code") == "W2W_VERIFIER_UNIT_REVOKED")
-        context.clock.advance(Duration.ofMinutes(5))
+        context.testClock.advance(Duration.ofMinutes(5))
         publisher.refreshNow()
         verifyStates(context.service.verifierStatus(), mapOf(first to "REVOKED", second to "ACTIVE"))
-        context.clock.advance(Duration.ofMinutes(15))
+        context.testClock.advance(Duration.ofMinutes(15))
         check(routes.get(path).json().string("code") == "W2W_VERIFIER_STATUS_STALE")
     }
 }
@@ -2439,7 +2442,7 @@ private fun testSelfCareBffFullWorkflow() = SelfCareFixture(browserGrease = true
         check(client.request(unitsPath, session = session).statusCode() == 401)
 
         session = login(count = 6)
-        fixture.context.clock.advance(Duration.ofMinutes(15))
+        fixture.context.testClock.advance(Duration.ofMinutes(15))
         check(client.request(unitsPath, session = session).json().string("error") == "SESSION_EXPIRED")
         check(client.request("/", origin = null).statusCode() == 404)
     }
@@ -2459,10 +2462,35 @@ private fun testSelfCareBffProxyAndProfile() {
     }
 }
 
+private fun testPublicSelfCareIntake() {
+    val full = TestContext(withLifecycle = true, executionOverlay = FULL_EXECUTION_OVERLAY)
+    val mailboxUrl = "http://127.0.0.1:49317/"
+    SelfCareBffClient(full.service, full.lifecycle, mailboxUrl = mailboxUrl).use { client ->
+        val rights = "/api/selfcare/rights"
+        val request = mapOf("controller" to "wallet-provider")
+        val accepted = client.request(rights, request)
+        check(accepted.statusCode() == 202 && accepted.headers().firstValue("Set-Cookie").isEmpty)
+        val receipt = accepted.json()
+        check(receipt.fields.keys == setOf("controller", "receipt", "state"))
+        check(receipt.string("controller") == "wallet-provider" && receipt.string("state") == "intake")
+        check(Regex("[A-Za-z0-9_-]{43}").matches(receipt.string("receipt")))
+        val spoofed = client.request(rights, request + ("state" to "completed"))
+        check(spoofed.statusCode() == 400 && spoofed.json().string("error") == "REQUEST_REJECTED")
+        val unknown = client.request(rights, mapOf("controller" to "unknown"))
+        check(unknown.statusCode() == 400 && unknown.json().string("error") == "RIGHTS_CONTROLLER_REJECTED")
+        check(client.request(rights, request, origin = null).statusCode() == 403)
+        check(client.request("/api/selfcare/config", origin = null).json().string("mailboxUrl") == mailboxUrl)
+    }
+    check(runCatching {
+        SelfCareBffServer(full.service.selfCare, emptyList(), "javascript:alert(1)")
+    }.exceptionOrNull() is IllegalArgumentException)
+}
+
 private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
     "selfcare-kotlin-bff-enrollment-session-activation-revocation-migration" to ::testSelfCareBffFullWorkflow,
     "selfcare-kotlin-bff-forwarded-header-and-profile-refusal" to ::testSelfCareBffProxyAndProfile,
     "selfcare-kotlin-bff-static-assets" to ::selfCareBffStaticAssets,
+    "selfcare-signed-out-rights-intake-and-mailbox-config" to ::testPublicSelfCareIntake,
     "selfcare-full-enroll-assert-revoke-notify-and-recover" to ::testFullSelfCareLifecycle,
     "selfcare-non-full-routes-absent" to ::testFullSelfCareProfileIsolation,
     "selfcare-full-two-independent-units-and-recovery" to ::testFullSimultaneousUnits,
@@ -2486,7 +2514,7 @@ private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
             }
             val locked = fixture.login()
             check(locked.status == failure.status && locked.body == failure.body)
-            fixture.context.clock.advance(Duration.ofMinutes(30))
+            fixture.context.testClock.advance(Duration.ofMinutes(30))
             check(fixture.login().status == 200)
         }
     },
@@ -2562,7 +2590,7 @@ private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
     "selfcare-enrollment-expired" to {
         SelfCareFixture().use { fixture ->
             val issued = fixture.begin().json()
-            fixture.context.clock.advance(Duration.ofMinutes(5))
+            fixture.context.testClock.advance(Duration.ofMinutes(5))
             val response = fixture.post("enrollment/complete", fixture.evidence(issued), issued.string("csrfToken"))
             check(response.status == 400 && response.json().string("error") == "ENROLLMENT_EXPIRED")
             check(fixture.context.repository.findRecoveryEnrollment(fixture.bootstrap.attemptId) == null)
@@ -2600,7 +2628,9 @@ private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
     }
 }
 
-private fun serveSelfCareFixture() = SelfCareFixture(now = Instant.now()).use { fixture ->
+private fun serveSelfCareFixture(interactive: Boolean) = SelfCareFixture(
+    now = Instant.now(), clock = Clock.systemUTC().takeIf { interactive },
+).use { fixture ->
     SelfCareBffClient(fixture.context.service, fixture.lifecycle).use { client ->
         println("PORTAL_FIXTURE ${client.port} ${fixture.bootstrap.accountHandle} " +
             "${fixture.bootstrap.attemptId} ${fixture.bootstrap.bindingSecret} ${fixture.bootstrap.unitHandle}")
@@ -2608,7 +2638,10 @@ private fun serveSelfCareFixture() = SelfCareFixture(now = Instant.now()).use { 
         for (command in generateSequence(::readlnOrNull)) {
             when (command) {
                 "activate" -> check(fixture.activate().status == 200)
-                "expire" -> fixture.context.clock.advance(Duration.ofMinutes(15))
+                "expire" -> {
+                    check(!interactive)
+                    fixture.context.testClock.advance(Duration.ofMinutes(15))
+                }
                 else -> error("Unexpected fixture command")
             }
             println("PORTAL_FIXTURE_OK $command")
@@ -2617,7 +2650,10 @@ private fun serveSelfCareFixture() = SelfCareFixture(now = Instant.now()).use { 
 }
 
 fun main(args: Array<String>) {
-    if (args.contentEquals(arrayOf("--serve-selfcare"))) return serveSelfCareFixture()
+    if (args.firstOrNull() == "--serve-selfcare") {
+        require(args.size == 1 || args.drop(1) == listOf("--interactive"))
+        return serveSelfCareFixture(interactive = args.size == 2)
+    }
 
     val tests = linkedMapOf<String, () -> Unit>(
         "activation-idempotency" to ::testActivationAndIdempotency,
