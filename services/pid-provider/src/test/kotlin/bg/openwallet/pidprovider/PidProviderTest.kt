@@ -29,6 +29,8 @@ import COSE.Message
 import COSE.OneKey
 import COSE.Sign1Message
 import com.upokecenter.cbor.CBORObject
+import com.sun.net.httpserver.HttpsConfigurator
+import com.sun.net.httpserver.HttpsServer
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.CRLReason
@@ -48,12 +50,15 @@ import io.r2dbc.spi.ConnectionFactories
 import io.r2dbc.postgresql.PostgresqlConnectionConfiguration
 import io.r2dbc.postgresql.PostgresqlConnectionFactory
 import java.math.BigInteger
+import java.net.InetSocketAddress
 import java.net.URI
+import java.net.http.HttpClient
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.charset.StandardCharsets
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.SecureRandom
@@ -70,7 +75,11 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.Base64
 import java.util.Date
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -390,6 +399,8 @@ private class Fixture(
     matchingFixture: CountryPairFixture? = null,
     beforeMatchingRead: (MatchingBinding) -> Unit = {},
     plannedTeardown: Instant? = null,
+    private val runtimeEnvironment: Map<String, String> = emptyMap(),
+    runtimeCleanup: ((KeyPair, Clock) -> WalletCleanupCounterpart)? = null,
 ) {
     val now: Instant = initialNow
     val clock = MutableClock(now)
@@ -463,8 +474,9 @@ private class Fixture(
         }
     }
 
-    val service = if (deployedComposition) {
-        PidProviderApplication().composePidIssuanceService(
+    private val deployedCleanup = runtimeCleanup?.invoke(cleanupKey, clock) ?: cleanupCounterpart
+
+    private fun configuredService() = PidProviderApplication().composePidIssuanceService(
             clock, runId, walletAuthority.public, receiptKey, poaGrantKey, poaTokenKey,
             MdocIssuer(certs.material, clock), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
                 sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), stateStore,
@@ -472,10 +484,13 @@ private class Fixture(
                 BaselineOracle.keyCertificationUri, canonicalStatusUri(BaselineOracle.wiaStatusTemplate, runId),
                 canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), attestationExpiry),
             teardownAt, CanonicalLineageConfiguration(null, ReissuanceKind.INITIAL, null, null),
-            cleanupKey.public, cleanupCounterpart, consentKey.public, unitInvalidationKey.public, poaReleaseDelay,
+            cleanupKey.public, deployedCleanup, consentKey.public, unitInvalidationKey.public, poaReleaseDelay,
             attestationSignerTrust = attestationTrust, attestationStatusResolver = statusResolver,
+            environment = runtimeEnvironment,
+            canonicalSource = canonicalSource.takeIf { deployedCleanup !== cleanupCounterpart || runtimeEnvironment.isNotEmpty() },
         )
-    } else {
+
+    val service = if (deployedComposition) configuredService() else {
         PidIssuanceService(
             runId, walletAuthority.public,
             issuanceSource,
@@ -569,6 +584,8 @@ private class Fixture(
         val proofs = listOf(activationProof(mdoc, payload), activationProof(sd, payload))
         return ActivationCommand(runId, flow.issuanceId, service.activationEndpoint(runId), idempotency, proofs)
     }
+
+    fun restartConfiguredService(): PidIssuanceService = configuredService()
 
     fun restartedService(releaseDelay: Duration = poaReleaseDelay): PidIssuanceService = PidIssuanceService(
         runId, walletAuthority.public,
@@ -1046,6 +1063,13 @@ private val PERSISTENCE_CONDITION_TABLE = listOf(
     PersistenceConditionCase("wia-exists", PersistenceOutcome.WIA_EXISTS) { persistence ->
         check(persistence.createWithWia(persistenceTransaction("wia-first", "shared-wia"), persistencePremises()) == PersistenceOutcome.APPLIED)
         persistence.createWithWia(persistenceTransaction("wia-second", "shared-wia"), persistencePremises())
+    },
+    PersistenceConditionCase("nonce-at-run-cutoff", PersistenceOutcome.RUN_EXPIRED) { persistence ->
+        val at = persistenceResult.activatedAt
+        val nonce = NonceState("sealed-run-nonce", persistenceResult.expiresAt)
+        val outcome = persistence.createNonce(nonce, RunAdmissionCutoff(Clock.fixed(at, ZoneOffset.UTC), at))
+        check(persistence.loadNonce(nonce.value) == null)
+        outcome
     },
     PersistenceConditionCase("nonce-exists", PersistenceOutcome.NONCE_EXISTS) { persistence ->
         val nonce = NonceState("duplicate-nonce", persistenceResult.expiresAt)
@@ -3380,6 +3404,13 @@ private fun testTeardownR2dbcReadback() {
         database.sql("SELECT count(*) AS count FROM $table").map { row, _ -> (row.get("count") as Number).toLong() }.one().block() ?: -1L
     }
     check(after.values.all { it == 0L }) { "identity-bearing rows survived teardown: $after" }
+    val noncePersistence = R2dbcPidPersistence(database,
+        TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
+    val sealed = RunAdmissionCutoff(fixture.clock, plannedTeardown)
+    val attemptedNonce = NonceState("post-teardown", plannedTeardown.plusSeconds(300))
+    check(noncePersistence.createNonce(attemptedNonce, sealed) == PersistenceOutcome.RUN_EXPIRED)
+    expectReason(FailureReason.EXPIRED) { fixture.service.nonce(fixture.runId) }
+    check(noncePersistence.loadNonce(attemptedNonce.value) == null)
     val sagaColumns = database.sql("SELECT canonical_request_digest,encrypted_saga FROM pid_issuance_saga")
         .map { _, _ -> 1 }.all().collectList().block().orEmpty()
     val receipts = database.sql("SELECT exact_compact_jws FROM pid_activation_receipt")
@@ -3489,6 +3520,128 @@ private fun testObligationMap() {
     println("PROOF obligation-map rows=${rows.size} executable=true")
 }
 
+private fun matchingConfiguredEntryPoint() {
+    fun environment(fixture: CountryPairFixture) = mapOf(
+        "BGOW_EXECUTION_OVERLAY" to MatchingOverlay.SYNTHETIC_FULL_V1.name,
+        "BGOW_PID_MATCHING_FIXTURE" to fixture.name,
+    )
+    val exact = Fixture(deployedComposition = true, runtimeEnvironment = environment(CountryPairFixture.TRANSLITERATION))
+    val issued = exact.begin()
+    exact.issuePair(issued)
+    check(exact.sourceLookups == 1 && exact.service.storeView(issued.issuanceId).state == PairState.ISSUED_PENDING_ACTIVATION)
+    val store = PidStateStore(MemoryPidPersistence())
+    val ambiguous = Fixture(store, deployedComposition = true, runtimeEnvironment = environment(CountryPairFixture.HOMONYMS))
+    expectReason(FailureReason.MATCHING_AMBIGUOUS) { ambiguous.begin() }
+    val blocked = store.allTransactions().single()
+    check(blocked.state == PairState.SOURCE_PENDING && blocked.accessToken == null && ambiguous.sourceLookups == 0)
+}
+
+private fun nonceAdmissionClosesAtTeardown() {
+    val start = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+    val teardown = start.plusSeconds(60)
+    val store = PidStateStore(MemoryPidPersistence())
+    val fixture = Fixture(store, initialNow = start, plannedTeardown = teardown)
+    val live = fixture.service.nonce(fixture.runId)
+    check(live.expiresAt == start.plusSeconds(300) && store.loadNonce(live.nonce) != null)
+    fixture.clock.advance(Duration.ofSeconds(60))
+    fixture.service.purgeAtTeardown()
+    expectReason(FailureReason.EXPIRED) { fixture.service.nonce(fixture.runId) }
+    expectReason(FailureReason.EXPIRED) { fixture.restartedService().nonce(fixture.runId) }
+    expectReason(FailureReason.EXPIRED) { fixture.begin() }
+    check(store.loadNonce(live.nonce) == null && store.allTransactions().isEmpty())
+}
+
+private fun configuredWalletCleanupOverHttps() {
+    val root = Files.createTempDirectory("pid-cleanup-https-")
+    val keyStorePath = root.resolve("https.p12")
+    val password = "fixture-only"
+    val process = ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
+        "-genkeypair", "-alias", "receiver", "-keyalg", "EC", "-groupname", "secp256r1",
+        "-dname", "CN=localhost", "-ext", "SAN=ip:127.0.0.1", "-validity", "2", "-storetype", "PKCS12",
+        "-keystore", keyStorePath.toString(), "-storepass", password).redirectErrorStream(true).start()
+    val output = process.inputStream.bufferedReader().readText()
+    check(process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0) { output }
+    val keys = KeyStore.getInstance("PKCS12").also { store ->
+        Files.newInputStream(keyStorePath).use { store.load(it, password.toCharArray()) }
+    }
+    val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).also {
+        it.init(keys, password.toCharArray())
+    }
+    val trustManagers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).also { it.init(keys) }
+    val tls = SSLContext.getInstance("TLS").also { it.init(keyManagers.keyManagers, trustManagers.trustManagers, null) }
+    val server = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.httpsConfigurator = HttpsConfigurator(tls)
+    val client = HttpClient.newBuilder().sslContext(tls).build()
+    val workload = ecKey()
+    val calls = AtomicInteger()
+    val accepted = AtomicReference<Pair<WalletCleanupCommand, String>?>()
+    val mediaType = "application/vnd.bg-open-wallet.wallet-cleanup-receipt.v1+jwt"
+    try {
+        val fixture = Fixture(deployedComposition = true, birthDate = LocalDate.now().minusYears(10).toString(),
+            runtimeCleanup = { receiptKey, clock ->
+                server.createContext("/internal/v1/wia-ka-cleanups") { exchange ->
+                    exchange.use {
+                        val headers = exchange.requestHeaders
+                        val body = exchange.requestBody.readAllBytes()
+                        check(exchange.requestMethod == "POST" && headers.getFirst("Content-Type") == "application/json")
+                        val expected = mapOf("X-BGOW-Workload-Credential" to "pid-cleanup-v1",
+                            "X-BGOW-Workload-Id" to "svc-pid", "X-BGOW-Lifecycle-Audience" to "https://wallet-provider.bg-open-wallet.test")
+                        expected.forEach { (header, value) -> check(headers.getFirst(header) == value) }
+                        val timestamp = headers.getFirst("X-BGOW-Lifecycle-Timestamp")
+                        check(timestamp == clock.instant().epochSecond.toString())
+                        val prefix = "BGOW_WP_LIFECYCLE_WORKLOAD_V1\npid-cleanup-v1\nsvc-pid\nhttps://wallet-provider.bg-open-wallet.test\nCOMMIT_WIA_KA_CLEANUP\n$timestamp\n"
+                        val verifier = Signature.getInstance("SHA256withECDSA")
+                        verifier.initVerify(workload.public)
+                        verifier.update(prefix.toByteArray(Charsets.US_ASCII))
+                        verifier.update(body)
+                        check(verifier.verify(B64D.decode(headers.getFirst("X-BGOW-Lifecycle-Signature"))))
+                        val payload = JSON.readTree(body)
+                        val command = WalletCleanupCommand(payload["command_sha256"].asString(),
+                            payload["run_id"].asString(), payload["issuance_id"].asString(),
+                            payload["wia_sha256"].asString(), payload["ka_sha256"].asString())
+                        val unsigned = JSON.createObjectNode().put("issuance_id", command.issuanceId)
+                            .put("ka_sha256", command.kaDigest).put("run_id", command.runId).put("wia_sha256", command.wiaDigest)
+                        check(sha256Hex(Jcs.encode(unsigned)) == command.commandDigest)
+                        val attempt = calls.incrementAndGet()
+                        if (attempt == 1) {
+                            accepted.set(command to SignedCleanupCounterpart(receiptKey, clock as MutableClock).command(command))
+                            exchange.sendResponseHeaders(503, -1)
+                        } else {
+                            val (committed, receipt) = checkNotNull(accepted.get())
+                            check(committed == command && attempt == 2)
+                            val bytes = receipt.toByteArray(Charsets.US_ASCII)
+                            exchange.responseHeaders.set("Content-Type", mediaType)
+                            exchange.sendResponseHeaders(200, bytes.size.toLong())
+                            exchange.responseBody.write(bytes)
+                        }
+                    }
+                }
+                configuredWalletCleanup(mapOf(
+                    "BGOW_PID_WALLET_CLEANUP_URL" to "https://127.0.0.1:${server.address.port}/internal/v1/wia-ka-cleanups",
+                    "BGOW_PID_WALLET_CLEANUP_PRIVATE_KEY_PKCS8" to Base64.getEncoder().encodeToString(workload.private.encoded),
+                ), clock, client)
+            })
+        server.start()
+        val epoch = activePoaEpoch(fixture)
+        val (command, _) = poaGrantRequest(fixture, epoch)
+        expectReason(FailureReason.AMBIGUOUS_FAILURE) { fixture.http.poaGrant(command) }
+        val pending = fixture.service.storeView(epoch.flow.issuanceId)
+        check(pending.poaFamilyState == PoaFamilyState.REVOKED_PENDING_CLEANUP && pending.poaCleanupReceiptDigest == null)
+        val restarted = fixture.restartConfiguredService()
+        val retry = command.copy(dpop = fixture.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken))
+        val response = HttpContractHarness(restarted).poaGrant(retry)
+        check(oracleUnpad(response, BaselineOracle.poaGrantResponseBytes).decodeToString().contains("PREDICATE_NOT_SATISFIED"))
+        val committed = restarted.storeView(epoch.flow.issuanceId)
+        check(committed.poaFamilyState == PoaFamilyState.REVOKED && committed.poaCleanupReceiptDigest != null && calls.get() == 2)
+        check(configuredWalletCleanup(emptyMap(), fixture.clock, client) === UnavailableWalletCleanupCounterpart)
+    } finally {
+        server.stop(0)
+        client.close()
+        Files.deleteIfExists(keyStorePath)
+        Files.delete(root)
+    }
+}
+
 private fun matchingAllowsIssuance() {
     val fixture = Fixture(matchingFixture = CountryPairFixture.TRANSLITERATION)
     val flow = fixture.begin()
@@ -3592,6 +3745,9 @@ private fun matchingSourceDoesNotBlockOtherPidRequests() {
 
 private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "matching-exact-continues-issuance" to ::matchingAllowsIssuance,
+    "matching-configured-entry-point" to ::matchingConfiguredEntryPoint,
+    "nonce-admission-closes-at-teardown" to ::nonceAdmissionClosesAtTeardown,
+    "configured-wallet-cleanup-over-https" to ::configuredWalletCleanupOverHttps,
     "matching-refusal-completeness" to ::matchingRefusalCompleteness,
     "matching-source-does-not-block-unrelated-pid-requests" to ::matchingSourceDoesNotBlockOtherPidRequests,
     "matching-no-match-blocks-issuance" to { matchingBlocksIssuance(CountryPairFixture.DATE_VARIATION, FailureReason.MATCHING_NO_MATCH) },

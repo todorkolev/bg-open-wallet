@@ -36,7 +36,10 @@ type Finding struct {
 	ObservedAt string `json:"observed_at"`
 }
 
+const operationalJournalAge = 30 * 24 * time.Hour
+
 type archiveRecord struct {
+	ObservedAt      string          `json:"observed_at,omitempty"`
 	Origin          string          `json:"origin"`
 	TreeSize        uint64          `json:"tree_size"`
 	RootHash        string          `json:"root_hash"`
@@ -82,6 +85,12 @@ func OpenArchive(root string) (*Archive, error) {
 			return nil, err
 		}
 	}
+	for _, directory := range []string{"journal", "."} {
+		if err := syncDirectory(filepath.Join(root, directory)); err != nil {
+			_ = lock.Close()
+			return nil, err
+		}
+	}
 	return &Archive{root: root, lock: lock}, nil
 }
 
@@ -112,22 +121,35 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 			return errors.New("origin changed across archive chain")
 		}
 		if err := VerifyConsistency(observation.Previous.Size, observation.Head.Size, observation.Previous.Root, observation.Head.Root, observation.ConsistencyPath); err != nil {
-			_ = a.writeFindingLocked(Finding{Class: "SPLIT_VIEW", Origin: observation.Head.Origin, TreeSize: observation.Head.Size, FirstRoot: hex.EncodeToString(observation.Previous.Root[:]), SecondRoot: hex.EncodeToString(observation.Head.Root[:]), ObservedAt: observedAt.UTC().Format("2006-01-02T15:04:05Z")})
-			return fmt.Errorf("%w: split view or inconsistent checkpoint: %v", errObservationConflict, err)
+			finding := Finding{Class: "SPLIT_VIEW", Origin: observation.Head.Origin, TreeSize: observation.Head.Size, FirstRoot: hex.EncodeToString(observation.Previous.Root[:]), SecondRoot: hex.EncodeToString(observation.Head.Root[:]), ObservedAt: observedAt.UTC().Format(time.RFC3339)}
+			return a.refuseConflictLocked(finding, fmt.Errorf("%w: split view or inconsistent checkpoint: %v", errObservationConflict, err))
 		}
 	}
 	path := a.historyPath(observation.Head.Origin, observation.Head.Size)
 	if existing, err := os.ReadFile(path); err == nil {
 		var record archiveRecord
-		if decodeExactJCS(existing, &record) != nil || record.RootHash != hex.EncodeToString(observation.Head.Root[:]) || record.ManifestDigest != observation.ManifestDigest || record.NoteDigest != observation.NoteDigest || record.Accepted != observation.Accepted {
-			_ = a.writeFindingLocked(Finding{Class: "SPLIT_VIEW", Origin: observation.Head.Origin, TreeSize: observation.Head.Size, FirstRoot: record.RootHash, SecondRoot: hex.EncodeToString(observation.Head.Root[:]), ObservedAt: observedAt.UTC().Format("2006-01-02T15:04:05Z")})
-			return fmt.Errorf("%w: same-size checkpoint fork detected", errObservationConflict)
+		if err := decodeExactJCS(existing, &record); err != nil {
+			return err
 		}
-		return nil
+		integrity, err := archiveIntegrityDigest(record)
+		if err != nil || integrity != record.IntegrityDigest {
+			return errors.New("archive record failed exact retry validation")
+		}
+		if record.RootHash != hex.EncodeToString(observation.Head.Root[:]) || record.ManifestDigest != observation.ManifestDigest || record.NoteDigest != observation.NoteDigest || record.Accepted != observation.Accepted {
+			finding := Finding{Class: "SPLIT_VIEW", Origin: observation.Head.Origin, TreeSize: observation.Head.Size, FirstRoot: record.RootHash, SecondRoot: hex.EncodeToString(observation.Head.Root[:]), ObservedAt: observedAt.UTC().Format(time.RFC3339)}
+			return a.refuseConflictLocked(finding, fmt.Errorf("%w: same-size checkpoint fork detected", errObservationConflict))
+		}
+		if err := syncDirectory(filepath.Join(a.root, "history")); err != nil {
+			return err
+		}
+		if err := syncDirectory(filepath.Dir(path)); err != nil {
+			return err
+		}
+		return a.recoverCheckpointJournalLocked(record, observedAt)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	record := archiveRecord{Origin: observation.Head.Origin, TreeSize: observation.Head.Size, RootHash: hex.EncodeToString(observation.Head.Root[:]), ManifestDigest: observation.ManifestDigest, NoteDigest: observation.NoteDigest, Accepted: observation.Accepted, ConsistencyPath: encodeHashPath(observation.ConsistencyPath)}
+	record := archiveRecord{ObservedAt: observedAt.UTC().Format(time.RFC3339), Origin: observation.Head.Origin, TreeSize: observation.Head.Size, RootHash: hex.EncodeToString(observation.Head.Root[:]), ManifestDigest: observation.ManifestDigest, NoteDigest: observation.NoteDigest, Accepted: observation.Accepted, ConsistencyPath: encodeHashPath(observation.ConsistencyPath)}
 	if observation.Previous != nil {
 		size := observation.Previous.Size
 		record.PreviousSize = &size
@@ -142,10 +164,17 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 	if err != nil {
 		return err
 	}
+	directory := filepath.Dir(path)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return err
+	}
+	if err := syncDirectory(filepath.Dir(directory)); err != nil {
+		return err
+	}
 	if err := writeImmutable(path, encoded); err != nil {
 		return err
 	}
-	return a.writeJournalLocked("operational", observedAt, "checkpoint archived")
+	return a.recoverCheckpointJournalLocked(record, observedAt)
 }
 
 func (a *Archive) Gossip(peer TreeHead, observedAt time.Time) error {
@@ -169,10 +198,7 @@ func (a *Archive) Gossip(peer TreeHead, observedAt time.Time) error {
 	peerRoot := hex.EncodeToString(peer.Root[:])
 	if record.RootHash != peerRoot {
 		finding := Finding{Class: "SPLIT_VIEW", Origin: peer.Origin, TreeSize: peer.Size, FirstRoot: record.RootHash, SecondRoot: peerRoot, ObservedAt: observedAt.UTC().Format("2006-01-02T15:04:05Z")}
-		if err := a.writeFindingLocked(finding); err != nil {
-			return err
-		}
-		return errors.New("gossip exposed split view")
+		return a.refuseConflictLocked(finding, fmt.Errorf("%w: gossip exposed split view", errObservationConflict))
 	}
 	return a.writeJournalLocked("operational", observedAt, "gossip view matched archive")
 }
@@ -309,7 +335,7 @@ func (a *Archive) PurgeJournals(now time.Time) error {
 	for _, policy := range []struct {
 		class string
 		age   time.Duration
-	}{{"operational", 30 * 24 * time.Hour}, {"security", 180 * 24 * time.Hour}} {
+	}{{"operational", operationalJournalAge}, {"security", 180 * 24 * time.Hour}} {
 		directory := filepath.Join(a.root, "journal", policy.class)
 		entries, err := os.ReadDir(directory)
 		if err != nil {
@@ -349,8 +375,84 @@ func (a *Archive) PurgeJournals(now time.Time) error {
 				}
 			}
 		}
+		if err := syncDirectory(directory); err != nil {
+			return err
+		}
 	}
-	return nil
+	return a.recoverCheckpointJournalsLocked(now)
+}
+
+func (a *Archive) recoverCheckpointJournalsLocked(now time.Time) error {
+	history := filepath.Join(a.root, "history")
+	origins, err := os.ReadDir(history)
+	if err != nil {
+		return err
+	}
+	for _, origin := range origins {
+		if !origin.IsDir() || releasewire.RequireDigest(origin.Name()) != nil {
+			return errors.New("archive contains unexpected origin entry")
+		}
+		directory := filepath.Join(history, origin.Name())
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			path := filepath.Join(directory, entry.Name())
+			if target, ok := stagingTarget(entry); ok && isHistoryRecordName(target) {
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+				continue
+			}
+			if !entry.Type().IsRegular() || !isHistoryRecordName(entry.Name()) {
+				return errors.New("archive contains unexpected filesystem entry")
+			}
+			encoded, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			var record archiveRecord
+			if err := decodeExactJCS(encoded, &record); err != nil {
+				return err
+			}
+			if record.ObservedAt == "" {
+				continue // Historical records predate the recoverable journal.
+			}
+			integrity, err := archiveIntegrityDigest(record)
+			if err != nil || integrity != record.IntegrityDigest || a.historyPath(record.Origin, record.TreeSize) != path {
+				return errors.New("archive record failed journal recovery validation")
+			}
+			if err := a.recoverCheckpointJournalLocked(record, now); err != nil {
+				return err
+			}
+		}
+		if err := syncDirectory(directory); err != nil {
+			return err
+		}
+	}
+	return syncDirectory(history)
+}
+
+func (a *Archive) recoverCheckpointJournalLocked(record archiveRecord, now time.Time) error {
+	if record.ObservedAt == "" {
+		return nil
+	}
+	at, err := parseTime(record.ObservedAt)
+	if err != nil {
+		return err
+	}
+	if !at.Add(operationalJournalAge).After(now) {
+		return nil
+	}
+	return a.writeJournalRecordLocked(journalRecord{Class: "operational", CreatedAt: record.ObservedAt, Detail: "checkpoint archived"}, record.IntegrityDigest)
+}
+
+func (a *Archive) refuseConflictLocked(finding Finding, conflict error) error {
+	if err := a.writeFindingLocked(finding); err != nil {
+		return errors.Join(conflict, fmt.Errorf("%w: security journal: %w", errArchiveUnavailable, err))
+	}
+	return conflict
 }
 
 func (a *Archive) historyPath(origin string, size uint64) string {
@@ -371,12 +473,19 @@ func (a *Archive) writeFindingLocked(finding Finding) error {
 }
 
 func (a *Archive) writeJournalLocked(class string, at time.Time, detail string) error {
-	record := journalRecord{Class: class, CreatedAt: at.UTC().Format("2006-01-02T15:04:05Z"), Detail: detail}
+	record := journalRecord{Class: class, CreatedAt: at.UTC().Format(time.RFC3339), Detail: detail}
+	return a.writeJournalRecordLocked(record, "")
+}
+
+func (a *Archive) writeJournalRecordLocked(record journalRecord, identity string) error {
 	encoded, err := releasewire.MarshalJCS(record)
 	if err != nil {
 		return err
 	}
-	return writeImmutable(filepath.Join(a.root, "journal", class, digest(encoded)+".json"), encoded)
+	if identity == "" {
+		identity = digest(encoded)
+	}
+	return writeImmutable(filepath.Join(a.root, "journal", record.Class, identity+".json"), encoded)
 }
 
 // Staging names use the target file name and a canonical Unix nanosecond suffix.
@@ -398,12 +507,9 @@ func isHistoryRecordName(name string) bool {
 }
 
 func writeImmutable(path string, value []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
 	if existing, err := os.ReadFile(path); err == nil {
 		if bytes.Equal(existing, value) {
-			return nil
+			return syncDirectory(filepath.Dir(path))
 		}
 		return errors.New("immutable archive object conflict")
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -434,7 +540,11 @@ func writeImmutable(path string, value []byte) error {
 		return err
 	}
 	cleanup = false
-	directory, err := os.Open(filepath.Dir(path))
+	return syncDirectory(filepath.Dir(path))
+}
+
+func syncDirectory(path string) error {
+	directory, err := os.Open(path)
 	if err != nil {
 		return err
 	}

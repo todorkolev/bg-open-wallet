@@ -88,10 +88,11 @@ class PidProviderApplication {
                 CanonicalPidProfile.statusUri(CanonicalPidProfile.kaStatusTemplate, runId, "list-1"), statusExpiry,
                 required("BGOW_PID_WIA_STATUS_INDEX").toInt(), required("BGOW_PID_KA_STATUS_INDEX").toInt()),
             plannedTeardown, lineage,
-            publicKey(required("BGOW_PID_WALLET_CLEANUP_AUTHORITY_PUBLIC_KEY_X509")), UnavailableWalletCleanupCounterpart,
+            publicKey(required("BGOW_PID_WALLET_CLEANUP_AUTHORITY_PUBLIC_KEY_X509")), configuredWalletCleanup(System.getenv(), clock),
             publicKey(required("BGOW_PID_POA_CONSENT_AUTHORITY_PUBLIC_KEY_X509")),
             publicKey(required("BGOW_PID_UNIT_INVALIDATION_AUTHORITY_PUBLIC_KEY_X509")),
             attestationSignerTrust = attestationTrust, attestationStatusResolver = attestationStatus,
+            environment = System.getenv(),
         )
     }
 
@@ -116,13 +117,16 @@ class PidProviderApplication {
         poaReleaseDelay: java.time.Duration = java.time.Duration.ofMillis(CanonicalPidProfile.poaReleaseMinimumMillis),
         attestationSignerTrust: AttestationSignerTrust? = null,
         attestationStatusResolver: AttestationStatusResolver = unavailableAttestationStatus,
+        environment: Map<String, String> = emptyMap(),
+        canonicalSource: CanonicalPidSource? = null,
     ): PidIssuanceService {
-        val source = CanonicalPidSource { issuanceId ->
+        val nationalSource = canonicalSource ?: CanonicalPidSource { issuanceId ->
             val now = clock.instant()
             CanonicalPidDecision(syntheticCanonicalRecord(issuanceId, now, now, plannedTeardown),
                 lineage.predecessorPairReference, lineage.reissuanceKind, lineage.lostUnitStatusCommitReference,
                 lineage.lostUnitInvalidationProof)
         }
+        val source = configuredPidSource(environment, runId, clock, nationalSource)
         return PidIssuanceService(runId, walletRoot, source, mdocIssuer, sdJwtIssuer, receiptKey, clock, store,
             attestationProfile, poaGrantKey = poaGrantKey, poaTokenKey = poaAccessTokenKey,
             walletCleanup = VerifiedWalletCleanup(cleanupAuthority, clock::instant, cleanupCounterpart),

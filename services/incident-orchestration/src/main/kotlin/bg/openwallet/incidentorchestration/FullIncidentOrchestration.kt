@@ -16,7 +16,7 @@ enum class ContainmentDecision { ISOLATE_SYNTHETIC_CONTROL, KEEP_MONITORING }
 enum class IncidentPhase { INTAKE, TRIAGE, PROPOSAL, APPROVAL, CONTAINMENT, DISPATCH }
 enum class IncidentProgressState { PENDING, FAILED, COMMITTED }
 enum class IncidentProgressReason {
-    UNKNOWN_CASE, INVALID_TRANSITION, MISSING_AUTHORITY, ROLE_DENIED, SAME_PERSON, SAME_KEY,
+    UNKNOWN_CASE, CAPACITY, INVALID_TRANSITION, MISSING_AUTHORITY, ROLE_DENIED, SAME_PERSON, SAME_KEY,
     APPROVAL_EXPIRED, REPLAY_CONFLICT, BACKEND_TIMEOUT, RETRYABLE_FAILURE, FINAL_FAILURE, DEADLINE_EXPIRED,
 }
 
@@ -169,15 +169,25 @@ class FullIncidentOrchestration(
     @Synchronized
     fun dispatch(commandId: UUID, caseId: UUID, recipient: Recipient): FullIncidentResult {
         val entries = case(caseId) ?: return refused(IncidentProgressReason.UNKNOWN_CASE)
-        val detection = entries.first()
+        val detection = entries.firstOrNull { it.kind == IncidentPhase.INTAKE.name }
         val contained = entries.lastOrNull {
             it.kind == IncidentPhase.CONTAINMENT.name && it.metadata["state"] == IncidentProgressState.COMMITTED.name
-        } ?: return refused(IncidentProgressReason.INVALID_TRANSITION)
-        val deadline = Instant.parse(detection.metadata.getValue("deadline"))
+        }
+        val deadline = detection?.metadata?.get("deadline")?.let(Instant::parse)
         return execute(
             caseId, commandId, IncidentPhase.DISPATCH, recipient.name,
             entries.firstOrNull { it.kind == IncidentPhase.DISPATCH.name && it.metadata["target"] == recipient.name },
+            requirePrerequisites = {
+                when {
+                    detection == null || deadline == null -> IncidentProgressReason.DEADLINE_EXPIRED
+                    contained == null -> IncidentProgressReason.INVALID_TRANSITION
+                    else -> null
+                }
+            },
         ) { hopId ->
+            checkNotNull(detection)
+            checkNotNull(contained)
+            checkNotNull(deadline)
             if (!clock().isBefore(deadline)) return@execute failed(caseId, IncidentPhase.DISPATCH, IncidentProgressReason.DEADLINE_EXPIRED)
             when (val handoff = notifications.dispatch(GovernedNotice(hopId, recipient, 1, detection.occurredAt, contained.occurredAt, deadline))) {
                 is GovernedHandoff.Pending -> IncidentProgress(caseId, IncidentPhase.DISPATCH, IncidentProgressState.PENDING)
@@ -203,6 +213,7 @@ class FullIncidentOrchestration(
         phase: IncidentPhase,
         target: String,
         priorIntent: JournalEntry?,
+        requirePrerequisites: () -> IncidentProgressReason? = { null },
         operation: (UUID) -> IncidentProgress,
     ): FullIncidentResult {
         val digest = binding(phase, caseId, commandId, target)
@@ -212,14 +223,17 @@ class FullIncidentOrchestration(
             return refused(IncidentProgressReason.REPLAY_CONFLICT)
         }
         val history = store.entries().filter { it.metadata["intent"] == id }
+        if (history.any { it.caseId != caseId.toString() || it.metadata["binding"] != digest }) return refused(IncidentProgressReason.REPLAY_CONFLICT)
         val previous = history.lastOrNull()?.let(::progress)
         if (previous != null && (previous.state == IncidentProgressState.COMMITTED ||
                 previous.reason in setOf(IncidentProgressReason.FINAL_FAILURE, IncidentProgressReason.DEADLINE_EXPIRED))) {
             return FullIncidentResult.Recorded(previous, replayed = true)
         }
+        requirePrerequisites()?.let { return refused(it) }
         val hopId = intent?.metadata?.get("hop")?.let(UUID::fromString) ?: UUID.randomUUID().also {
-            append(caseId, commandId, digest, phase, IncidentProgressState.PENDING,
+            val created = append(caseId, commandId, digest, phase, IncidentProgressState.PENDING,
                 mapOf("hop" to it.toString(), "target" to target))
+            if (created is FullIncidentResult.Refused) return created
         }
         val result = try {
             operation(hopId)
@@ -245,7 +259,10 @@ class FullIncidentOrchestration(
     )) {
         is CommandResult.Accepted -> FullIncidentResult.Recorded(progress(result.entry))
         is CommandResult.Replayed -> FullIncidentResult.Recorded(progress(result.entry), replayed = true)
-        is CommandResult.Refused -> refused(IncidentProgressReason.REPLAY_CONFLICT)
+        is CommandResult.Refused -> refused(
+            if (result.reason == IncidentRefusal.CAPACITY) IncidentProgressReason.CAPACITY
+            else IncidentProgressReason.REPLAY_CONFLICT,
+        )
     }
 
     private fun replay(entry: JournalEntry, binding: String, actor: String? = null, key: String? = null): FullIncidentResult =

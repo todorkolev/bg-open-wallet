@@ -250,6 +250,7 @@ class StatusListPublisher(
 
 class PrivateOperationSeal {
     @Volatile private var sealed = false
+    fun isOpen(): Boolean = !sealed
     fun requireOpen() { if (sealed) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED) }
     @Synchronized fun seal() { sealed = true }
 }

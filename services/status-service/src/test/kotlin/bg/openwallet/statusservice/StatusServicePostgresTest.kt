@@ -12,6 +12,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -27,6 +28,7 @@ fun main() {
         associationCascadeProof(repository)
         scheduledAssociationCascadeProof(repository)
         snapshotCasProof(database, factory)
+        concurrentFinalAndHeartbeatProof(database, factory)
         durableTeardownProof(database, factory)
         productionCompositionProbe(postgres)
     }
@@ -51,6 +53,54 @@ private fun snapshotCasProof(database: DatabaseClient, factory: io.r2dbc.spi.Con
     check(persistence.load().map(PairSnapshotHead::sequence) == listOf(0L, 1L))
     println("PASS POSTGRES_AC2_MONOTONIC_SNAPSHOT_CAS")
     println("PROOF AC#2-postgres attack=duplicate-sequence,wrong-prior red=cas-false recovery=byte-identical sequence=0,1")
+}
+
+private fun concurrentFinalAndHeartbeatProof(database: DatabaseClient, factory: io.r2dbc.spi.ConnectionFactory) {
+    val profile = "onboarding-synthetic-v1"
+    val run = "run-publication-race"
+    val at = Instant.parse("2026-08-01T00:00:00Z")
+    val tx = TransactionalOperator.create(R2dbcTransactionManager(factory))
+    val heartbeat = R2dbcSnapshotPersistence(profile, run, database, tx)
+    val final = R2dbcFinalPublicationPersistence(profile, run, database, tx)
+    val zero = "0".repeat(64)
+    fun snapshot(sequence: Long, prior: String, value: String) =
+        PairSnapshotHead(sequence, at, at.plusSeconds(100), prior, ExactBytes(ascii(value)))
+    fun lists(sequence: Long) = listOf(
+        PublishedStatusList(StatusListType.PID_MDOC, "https://status/race", sequence, at,
+            at.plusSeconds(100), ExactBytes(ascii("final list"))),
+    )
+
+    val ordinary = snapshot(0, zero, "ordinary zero")
+    val go = CountDownLatch(1)
+    Executors.newFixedThreadPool(2).use { workers ->
+        val heartbeatWon = workers.submit<Boolean> { go.await(); heartbeat.compareAndSwap(null, ordinary) }
+        val finalWon = workers.submit<Boolean> {
+            go.await()
+            try {
+                final.commit(lists(0), snapshot(0, zero, "final zero"))
+                true
+            } catch (failure: StatusRefusal) {
+                check(failure.code == RefusalCode.SNAPSHOT_CAS_CONFLICT)
+                false
+            }
+        }
+        go.countDown()
+        val ordinaryCommitted = heartbeatWon.get(10, TimeUnit.SECONDS)
+        check(ordinaryCommitted != finalWon.get(10, TimeUnit.SECONDS))
+        if (ordinaryCommitted) {
+            val latest = final.currentEpoch()
+            check(latest == FinalEpoch(1, sha256Hex(ordinary.compact.bytes())))
+            expectRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT) {
+                final.commit(lists(0), snapshot(0, zero, "stale final"))
+            }
+            final.commit(lists(latest.sequence), snapshot(latest.sequence, latest.previousDigest, "final one"))
+        }
+    }
+    val latest = final.currentEpoch()
+    check(!heartbeat.compareAndSwap(latest.previousDigest.takeIf { latest.sequence > 0 },
+        snapshot(latest.sequence, latest.previousDigest, "late ordinary")))
+    check(final.isSealed() && repositoryCount(database, run, "FINAL_STATUS_PUBLICATION") == 1L)
+    println("PASS POSTGRES_HEARTBEAT_FINALIZATION_SERIALIZATION")
 }
 
 private fun allocationProof(database: DatabaseClient, repository: R2dbcStatusRepository) {
@@ -211,7 +261,28 @@ private fun durableTeardownProof(database: DatabaseClient, factory: io.r2dbc.spi
         builder.build(teardown, horizon, epoch, listOf(stagedMdoc), listOf(unequalSd))
     }
     val service = TeardownService(start, teardown, lists, publisher, builder, persistence)
-    val tombstone = service.createFinal(teardown, uris, coverages)
+    val early = teardown.minusSeconds(60)
+    service.earlyOperationalShutdown(early)
+    fun restart() = R2dbcFinalPublicationPersistence(profileId, runId, database,
+        TransactionalOperator.create(R2dbcTransactionManager(factory)))
+    fun restoredFinalizer(repository: R2dbcFinalPublicationPersistence) = TeardownService(
+        start, teardown, lists, StatusListPublisher(profileId, runId, "https://status.bg-open-wallet.test", signers, authority),
+        builder, repository,
+    )
+    val afterEarlyRestart = restart()
+    expectRefusal(RefusalCode.TEARDOWN_SEALED) {
+        StatusServiceConfiguration().privateOperationSeal(afterEarlyRestart).requireOpen()
+    }
+    val resumed = restoredFinalizer(afterEarlyRestart)
+    check(resumed.earlyShutdownAt() == early)
+    expectRefusal(RefusalCode.TEARDOWN_SEALED) { resumed.requirePrivateOperationAllowed() }
+    expectRefusal(RefusalCode.TEARDOWN_SEALED) { resumed.earlyOperationalShutdown(early.plusSeconds(1)) }
+    val tombstone = resumed.createFinal(teardown, uris, coverages)
+    val afterFinalRestart = restoredFinalizer(restart())
+    expectRefusal(RefusalCode.TEARDOWN_SEALED) { afterFinalRestart.requirePrivateOperationAllowed() }
+    check(afterFinalRestart.replay() == tombstone)
+    check(afterFinalRestart.createFinal(teardown, emptyMap(), emptyMap()) == tombstone)
+    println("PASS POSTGRES_EARLY_SHUTDOWN_AND_FINAL_RESTART")
 
     val durableLists = database.sql(
         """SELECT list_uri,pid_status_epoch,exact_compact_jws FROM final_status_publication

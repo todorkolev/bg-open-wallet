@@ -95,7 +95,7 @@ func (r *RuntimeVerifier) verifyAndArchive(ctx context.Context, input VerifyInpu
 	origin := "bg-open-wallet.test/release-transparency/" + capsule.RunID
 	previous, err := r.Archive.VerificationPredecessor(origin, digest(input.ManifestBytes))
 	if err != nil {
-		return Verification{}, fmt.Errorf("%w: %v", errArchiveUnavailable, err)
+		return Verification{}, fmt.Errorf("%w: %w", errArchiveUnavailable, err)
 	}
 	input.Previous = previous
 	verified, err := Verify(input)
@@ -119,10 +119,10 @@ func (r *RuntimeVerifier) verifyAndArchive(ctx context.Context, input VerifyInpu
 	}
 	observation := Observation{Head: verified.Head, ManifestDigest: verified.ManifestDigest, NoteDigest: digest(note), Accepted: verified.Accepted, Previous: previousHead, ConsistencyPath: input.ConsistencyPath}
 	if err := r.Archive.Observe(observation, r.Now().UTC()); err != nil {
-		if errors.Is(err, errObservationConflict) {
+		if errors.Is(err, errObservationConflict) && !errors.Is(err, errArchiveUnavailable) {
 			return Verification{}, err
 		}
-		return Verification{}, fmt.Errorf("%w: %v", errArchiveUnavailable, err)
+		return Verification{}, fmt.Errorf("%w: %w", errArchiveUnavailable, err)
 	}
 	return verified, nil
 }

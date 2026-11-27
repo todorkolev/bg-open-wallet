@@ -12,3 +12,5 @@ JOURNAL-ROOT-EXCLUSIVITY	journal-root-contention-and-recovery	One writer owns th
 AC3	journal-entry-retention-and-lineage	Individual expiry preserves live case metadata and payload, restarts with original evidence hashes, and rejects corrupt boundaries.
 AC3	case-survives-expired-detection	Retained case state admits assessment and prevents repeated intake after detection expires.
 AC3	pending-deadlines-survive-journal-expiry	Pending clocks survive journal expiry and restart, and each due escalation is recorded once.
+FULL	full-incident-dispatch-after-intake-pruning	Committed dispatch replays after intake retention; new dispatch is refused at the original deadline.
+AC3	snapshot-capacity-preserves-previous-file	An over-capacity append is typed and preserves the readable snapshot.

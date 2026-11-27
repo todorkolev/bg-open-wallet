@@ -5,6 +5,7 @@ import bg.openwallet.services.providerregistry.RegistryAction
 import bg.openwallet.services.providerregistry.RegistryFixture
 import bg.openwallet.services.providerregistry.RegistryRefusal
 import java.net.URI
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -26,7 +27,7 @@ fun main() {
     val tests = listOf(
         ::retryAndAmbiguous, ::rejectionAndStaleEtag, ::reconcileDrift, ::unapprovedAndExpired,
         ::slowDeliveryDoesNotBlockOtherAttempts, ::slowReconciliationDoesNotBlockAndDiscardsStaleReply,
-        ::payloadExpiryDuringDelivery,
+        ::payloadExpiryDuringDelivery, ::restartReconcilesCommittedSubmission,
     )
     tests.forEach { it(); println("PASS TS2 ${it.name}") }
 }
@@ -268,5 +269,60 @@ private fun slowReconciliationDoesNotBlockAndDiscardsStaleReply() {
         } finally {
             releaseCurrent.countDown()
         }
+    }
+}
+
+
+private fun restartReconcilesCommittedSubmission() {
+    val root = Files.createTempDirectory("ts2-recovery-")
+    val state = root.resolve("notifications")
+    val registry = RegistryFixture()
+    val event = registry.approved(ProviderRole.PID_PROVIDER)
+    val id = event.projection.providerId
+    val version = event.projection.version
+    var committed: Ts2Receipt? = null
+    var submitCalls = 0
+    var reconcileCalls = 0
+    class LostSubmission : Error()
+    val receiver = object : SyntheticTs2Receiver {
+        override fun submit(endpoint: URI, value: Ts2Package, expectedEtag: String): Ts2Reply {
+            check(endpoint == SYNTHETIC_TS2_RECEIVER && expectedEtag == "\"initial\"")
+            check(value.providerId == id && value.version == version)
+            submitCalls++
+            committed = Ts2Receipt("r".repeat(22), id, version, value.digest, "\"accepted\"", false)
+            throw LostSubmission()
+        }
+
+        override fun current(endpoint: URI, providerId: String): Ts2Receipt? {
+            check(endpoint == SYNTHETIC_TS2_RECEIVER && providerId == id)
+            reconcileCalls++
+            return committed
+        }
+    }
+    fun open() = ProviderNotifications(registry.registry, receiver, registry.fixture.clock,
+        registry.fixture.teardown.plusSeconds(3600), stateFile = state)
+    try {
+        open().use { adapter ->
+            check(adapter.queue(event, "\"initial\"").state == DeliveryState.QUEUED)
+        }
+        open().use { adapter ->
+            check(runCatching { adapter.attempt(id, version) }.exceptionOrNull() is LostSubmission)
+        }
+        // The receiver committed, and the sender died before recording the receipt. The payload expires.
+        registry.fixture.clock.advance(86_401)
+        open().use { adapter ->
+            val recovered = adapter.attempt(id, version)
+            check(recovered.state == DeliveryState.ACCEPTED && recovered.attempts == 1 && recovered.receipt == committed)
+        }
+        val accepted = checkNotNull(committed)
+        committed = null
+        open().use { adapter ->
+            check(adapter.attempt(id, version).receipt == accepted)
+        }
+        check(submitCalls == 1 && reconcileCalls == 1)
+    } finally {
+        Files.deleteIfExists(root.resolve(".notifications.lock"))
+        Files.deleteIfExists(state)
+        Files.delete(root)
     }
 }

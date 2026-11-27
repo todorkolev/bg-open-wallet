@@ -125,6 +125,35 @@ private fun comparePostgresOutcomes(source: PGSimpleDataSource) {
     check(state.lookup(BINDING, listOf(previous), NOW.plusSeconds(900)) == null)
     state.associate(BINDING, active, STATUS, NOW.plusSeconds(900))
     check(runCatching { state.lookup(BINDING, listOf(active, previous), NOW) }.isFailure)
+
+    fun count(table: String): Int = source.connection.use { connection ->
+        connection.createStatement().use { statement ->
+            statement.executeQuery("SELECT count(*) FROM $table").use { rows -> check(rows.next()); rows.getInt(1) }
+        }
+    }
+    val challengeTable = "bgow_abca_challenge"
+    val statusTable = "bgow_abca_client_status"
+    val now = maxOf(Instant.now(), NOW.plusSeconds(3600))
+    val live = state.challenge(BINDING, holder, now)
+    val foreign = BINDING.copy(clientId = "foreign-wallet")
+    val foreignNonce = state.challenge(foreign, holder, now)
+    state.associate(BINDING, "live", STATUS, now.plusSeconds(900))
+    state.associate(foreign, "foreign", STATUS, now.plusSeconds(900))
+    check(state.pruneExpired(now, limit = 1) == 2)
+    check(count(challengeTable) == 2 && count(statusTable) == 3)
+    state.maintain(BINDING, now, now.plusSeconds(60))
+    check(count(challengeTable) == 2 && count(statusTable) == 2)
+    state.maintain(BINDING, now, now)
+    check(count(challengeTable) == 1 && count(statusTable) == 1)
+    check(!state.consume(BINDING, live, holder, now))
+    check(state.consume(foreign, foreignNonce, holder, now))
+    check(state.lookup(BINDING, listOf("live"), now) == null)
+    check(state.lookup(foreign, listOf("foreign"), now) == STATUS)
+    val closed = Instant.now().minusSeconds(1)
+    check(runCatching { state.challenge(BINDING, holder, now, closed) }.isFailure)
+    check(runCatching { state.associate(BINDING, "late", STATUS, now.plusSeconds(60), closed) }.isFailure)
+    println("PASS postgres-abca-bounded-expiry-and-teardown")
+
 }
 
 private fun proofs() {

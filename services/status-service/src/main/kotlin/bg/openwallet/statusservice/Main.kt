@@ -9,6 +9,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.DependsOn
 import org.springframework.core.env.Environment
 import org.springframework.r2dbc.connection.R2dbcTransactionManager
 import org.springframework.r2dbc.core.DatabaseClient
@@ -55,14 +56,17 @@ class StatusServiceConfiguration {
         return PidStatusListReader(url?.let { DatabaseClient.create(ConnectionFactories.get(it)) } ?: databaseClient)
     }
 
-    @Bean fun privateOperationSeal(): PrivateOperationSeal = PrivateOperationSeal()
+    @Bean fun privateOperationSeal(persistence: R2dbcFinalPublicationPersistence): PrivateOperationSeal =
+        PrivateOperationSeal().also { if (persistence.isSealed()) it.seal() }
     @Bean fun statusStateStore(repository: R2dbcStatusRepository, seal: PrivateOperationSeal): StatusStateStore =
         StatusStateStore(repository, seal)
 
     @ConditionalOnMissingBean(StatusRuntimeInputs::class)
     @Bean fun statusRuntimeInputs(): StatusRuntimeInputs = ProductionStatusRuntime.load()
 
-    @Bean fun snapshotChain(inputs: StatusRuntimeInputs): PairSnapshotChain = PairSnapshotChain(
+    @Bean
+    @DependsOn("migrations")
+    fun snapshotChain(inputs: StatusRuntimeInputs): PairSnapshotChain = PairSnapshotChain(
         inputs.profileId, inputs.runId, inputs.snapshotPersistence, inputs.clock,
     )
     @Bean fun statusHttpHandler(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHttpHandler =
@@ -76,8 +80,8 @@ class StatusServiceConfiguration {
         require(environment.getProperty("server.ssl.enabled-protocols") == "TLSv1.3") { "status publication requires TLS 1.3 only" }
     }
 
-    @Bean fun heartbeat(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHeartbeat =
-        StatusHeartbeat(chain, inputs.heartbeatPublisher, inputs.clock)
+    @Bean fun heartbeat(chain: PairSnapshotChain, inputs: StatusRuntimeInputs, seal: PrivateOperationSeal): StatusHeartbeat =
+        StatusHeartbeat(chain, inputs.heartbeatPublisher, inputs.clock, seal)
     @Bean fun lifecycleCascade(
         repository: R2dbcStatusRepository,
         inputs: StatusRuntimeInputs,
@@ -85,7 +89,9 @@ class StatusServiceConfiguration {
     ): LifecycleCascadeService = LifecycleCascadeService(repository, inputs.upstreamStatusReader, seal)
     @Bean fun lifecycleCascadeScheduler(service: LifecycleCascadeService, inputs: StatusRuntimeInputs): LifecycleCascadeScheduler =
         LifecycleCascadeScheduler(service, inputs.clock)
-    @Bean fun finalPublicationPersistence(
+    @Bean
+    @DependsOn("migrations")
+    fun finalPublicationPersistence(
         databaseClient: DatabaseClient,
         transactions: TransactionalOperator,
         inputs: StatusRuntimeInputs,
@@ -106,9 +112,10 @@ class StatusHeartbeat(
     private val chain: PairSnapshotChain,
     private val publisher: PairSnapshotHeartbeatPublisher,
     private val clock: Clock,
+    private val seal: PrivateOperationSeal = PrivateOperationSeal(),
 ) {
     @Scheduled(fixedDelay = 250)
-    fun observeDue() { if (chain.heartbeatDue()) publisher.publish(clock.instant()) }
+    fun observeDue() { if (seal.isOpen() && chain.heartbeatDue()) publisher.publish(clock.instant()) }
 }
 
 class LifecycleCascadeScheduler(

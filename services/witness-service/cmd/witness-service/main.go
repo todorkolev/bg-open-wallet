@@ -34,26 +34,37 @@ func run() error {
 		return err
 	}
 	defer archive.Close()
+	if err := archive.PurgeJournals(time.Now()); err != nil {
+		return err
+	}
 	runtime := witness.NewRuntimeVerifier(archive, time.Now, pins)
 	server := &http.Server{Addr: address, Handler: witness.NewRuntimeHandler(runtime), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second}
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	result := make(chan error, 1)
 	go func() { result <- server.ListenAndServe() }()
-	select {
-	case err := <-result:
-		return err
-	case <-stop.Done():
-		cancel()
-		ctx, release := context.WithTimeout(context.Background(), 25*time.Second)
-		defer release()
-		if err := server.Shutdown(ctx); err != nil {
-			_ = server.Close()
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case now := <-ticker.C:
+			if err := archive.PurgeJournals(now); err != nil {
+				log.Printf("witness journal maintenance: %v", err)
+			}
+		case err := <-result:
 			return err
+		case <-stop.Done():
+			cancel()
+			ctx, release := context.WithTimeout(context.Background(), 25*time.Second)
+			defer release()
+			if err := server.Shutdown(ctx); err != nil {
+				_ = server.Close()
+				return err
+			}
+			if err := <-result; !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
 		}
-		if err := <-result; !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
 	}
 }

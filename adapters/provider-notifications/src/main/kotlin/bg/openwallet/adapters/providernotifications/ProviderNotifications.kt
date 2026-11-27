@@ -6,7 +6,9 @@ import bg.openwallet.services.providerregistry.ProviderRegistry
 import bg.openwallet.services.providerregistry.RegistryAction
 import bg.openwallet.services.providerregistry.RegistryRefusal
 import org.erdtman.jcs.JsonCanonicalizer
+import java.io.IOException
 import java.net.URI
+import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.util.Base64
@@ -61,6 +63,7 @@ data class Delivery(
     val version: Long, val digest: String, val state: DeliveryState, val attempts: Int, val receipt: Ts2Receipt?,
 )
 
+/** Supply [stateFile] for a durable queue that reconciles incomplete submissions when opened. */
 class ProviderNotifications(
     private val registry: ProviderRegistry,
     private val receiver: SyntheticTs2Receiver,
@@ -68,16 +71,34 @@ class ProviderNotifications(
     private val teardown: Instant,
     private val maxAttempts: Int = 3,
     private val maxEntries: Int = 4096,
-) {
-    private data class Row(
-        val providerId: String, val action: RegistryAction, val metadataExpiry: Instant, val payloadExpiry: Instant,
-        var event: ProviderEvent?,
-        val etag: String, var payload: Ts2Package?, var delivery: Delivery, var inFlight: Boolean = false,
-    )
-    private val entries = mutableMapOf<Pair<String, Long>, Row>()
+    stateFile: Path? = null,
+) : AutoCloseable {
+    private val entries = mutableMapOf<Pair<String, Long>, NotificationRow>()
     private val etagPattern = Regex("\"[A-Za-z0-9_-]{1,96}\"")
+    private val state: NotificationStateFile?
+    private var unavailable = false
 
-    init { require(maxAttempts in 1..5 && maxEntries > 0) }
+    init {
+        require(maxAttempts in 1..5 && maxEntries > 0)
+        state = stateFile?.let(::NotificationStateFile)
+        try {
+            state?.load(maxEntries)?.forEach { row ->
+                check(entries.put(row.providerId to row.delivery.version, row) == null) { "duplicate notification row" }
+            }
+            purge()
+            entries.filterValues { it.delivery.state in setOf(DeliveryState.SUBMITTED, DeliveryState.AMBIGUOUS) }
+                .keys.toList().forEach { (providerId, version) -> reconcile(providerId, version) }
+        } catch (failure: Throwable) {
+            state?.close()
+            throw failure
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        unavailable = true
+        state?.close()
+    }
 
     @Synchronized
     fun queue(event: ProviderEvent, expectedEtag: String): Delivery {
@@ -97,8 +118,9 @@ class ProviderNotifications(
         if (now >= payloadExpiresAt) fail(NotificationReason.EXPIRED)
         if (entries.size >= maxEntries) fail(NotificationReason.CAPACITY)
         val queued = Delivery(payload.version, payload.digest, DeliveryState.QUEUED, 0, null)
-        entries[key] = Row(projection.providerId, event.action, minOf(now.plusSeconds(2_592_000), teardown),
-            payloadExpiresAt, event, expectedEtag, payload, queued)
+        entries[key] = NotificationRow(projection.providerId, event.action, minOf(now.plusSeconds(2_592_000), teardown),
+            payloadExpiresAt, expectedEtag, payload, queued, event)
+        persist()
         return queued
     }
 
@@ -110,15 +132,20 @@ class ProviderNotifications(
                 return row.delivery
             }
             val payload = row.payload ?: fail(NotificationReason.EXPIRED)
-            try {
-                registry.requireDispatchAuthority(checkNotNull(row.event))
+            val authorised = try {
+                (row.event ?: restoredAuthority(row, payload))?.let(registry::requireDispatchAuthority) != null
             } catch (_: RegistryRefusal) {
+                false
+            }
+            if (!authorised) {
                 row.clearPayload()
                 row.delivery = row.delivery.copy(state = DeliveryState.SUPERSEDED)
+                persist()
                 return row.delivery
             }
             val submitted = row.delivery.copy(state = DeliveryState.SUBMITTED, attempts = row.delivery.attempts + 1)
             row.delivery = submitted
+            persist()
             row.inFlight = true
             Triple(row, payload, submitted)
         }
@@ -126,7 +153,7 @@ class ProviderNotifications(
         try {
             val result = try {
                 receiver.submit(SYNTHETIC_TS2_RECEIVER, payload, row.etag)
-            } catch (_: java.io.IOException) {
+            } catch (_: IOException) {
                 Ts2Reply.Timeout
             }
             return synchronized(this) {
@@ -146,6 +173,7 @@ class ProviderNotifications(
                     } else submitted
                 }
                 if (row.delivery.state != DeliveryState.SUBMITTED) row.clearPayload()
+                persist()
                 row.delivery
             }
         } finally {
@@ -165,7 +193,7 @@ class ProviderNotifications(
 
         val observed = try {
             receiver.current(SYNTHETIC_TS2_RECEIVER, providerId)
-        } catch (_: java.io.IOException) {
+        } catch (_: IOException) {
             null
         }
 
@@ -178,6 +206,7 @@ class ProviderNotifications(
             val state = when {
                 observed.providerId != providerId -> DeliveryState.DRIFT
                 observed.version > version -> DeliveryState.SUPERSEDED
+                observed.version < version && snapshot.receipt == null -> return@synchronized snapshot
                 !matches(row, observed) || snapshot.receipt?.id?.let { it != observed.id } == true -> DeliveryState.DRIFT
                 observed.published && row.action == RegistryAction.WITHDRAW -> DeliveryState.WITHDRAWN
                 observed.published -> DeliveryState.SIMULATED_PUBLISHED
@@ -189,36 +218,71 @@ class ProviderNotifications(
                 DeliveryState.ACCEPTED, DeliveryState.SIMULATED_PUBLISHED, DeliveryState.WITHDRAWN -> observed
                 else -> snapshot.receipt
             })
+            persist()
             row.delivery
         }
     }
 
     @Synchronized
     fun purge() {
+        check(!unavailable) { "notification store unavailable" }
         val now = clock.instant()
-        entries.entries.removeIf { now >= it.value.metadataExpiry }
-        entries.values.filter { now >= it.payloadExpiry }.forEach { row ->
-            row.clearPayload()
-            if (!row.inFlight) {
-                row.delivery = when (row.delivery.state) {
-                    DeliveryState.QUEUED -> row.delivery.copy(state = DeliveryState.REJECTED)
-                    DeliveryState.SUBMITTED -> row.delivery.copy(state = DeliveryState.AMBIGUOUS)
-                    else -> row.delivery
-                }
+        var changed = entries.entries.removeIf { now >= it.value.metadataExpiry }
+        entries.values.forEach { row ->
+            if (now >= row.payloadExpiry && row.payload != null) {
+                row.clearPayload()
+                changed = true
             }
+            if (row.inFlight) return@forEach
+            val next = when {
+                row.delivery.state == DeliveryState.QUEUED && row.payload == null -> DeliveryState.REJECTED
+                row.delivery.state == DeliveryState.SUBMITTED &&
+                    (row.payload == null || row.delivery.attempts >= maxAttempts) -> DeliveryState.AMBIGUOUS
+                else -> row.delivery.state
+            }
+            if (next != row.delivery.state) {
+                row.clearPayload()
+                row.delivery = row.delivery.copy(state = next)
+                changed = true
+            }
+        }
+        if (changed) persist()
+    }
+
+    private fun persist() {
+        try {
+            state?.save(entries.values)
+        } catch (failure: Exception) {
+            unavailable = true
+            throw failure
         }
     }
 
-    private fun Row.clearPayload() {
+    private fun NotificationRow.clearPayload() {
         event = null
         payload = null
     }
 
-    private fun matches(row: Row, receipt: Ts2Receipt): Boolean =
+    private fun restoredAuthority(row: NotificationRow, payload: Ts2Package): ProviderEvent? {
+        // Registry authorization still requires its own exact current event after a restart.
+        var offset = 0
+        while (true) {
+            val events = registry.lifecycleEvents(offset, 100)
+            events.firstOrNull { event ->
+                event.projection.providerId == row.providerId && event.projection.version == row.delivery.version &&
+                    event.action == row.action && event.projection.role.ts2Category == payload.category &&
+                    packageFor(event, payload.category).digest == row.delivery.digest
+            }?.let { return it }
+            if (events.size < 100) return null
+            offset += events.size
+        }
+    }
+
+    private fun matches(row: NotificationRow, receipt: Ts2Receipt): Boolean =
         receipt.providerId == row.providerId && receipt.version == row.delivery.version &&
             receipt.digest == row.delivery.digest && receipt.id.matches(Regex("[A-Za-z0-9_-]{22}")) && etagPattern.matches(receipt.etag)
 
-    private fun requireEntry(providerId: String, version: Long): Row =
+    private fun requireEntry(providerId: String, version: Long): NotificationRow =
         entries[providerId to version] ?: fail(NotificationReason.EXPIRED)
 
     private fun packageFor(event: ProviderEvent, category: String): Ts2Package {

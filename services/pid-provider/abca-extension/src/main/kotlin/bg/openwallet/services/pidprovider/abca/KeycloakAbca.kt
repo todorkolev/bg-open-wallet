@@ -26,6 +26,8 @@ import org.keycloak.protocol.oidc.mappers.TokenIntrospectionTokenMapper
 import org.keycloak.provider.ProviderConfigProperty
 import org.keycloak.representations.AccessToken
 import org.keycloak.representations.AccessTokenResponse
+import org.keycloak.timer.ScheduledTask
+import org.keycloak.timer.TimerProvider
 import java.time.Instant
 
 private const val AUTHENTICATOR = "bgow-attest-jwt-client-auth"
@@ -47,7 +49,14 @@ class AbcaAuthenticatorFactory : ClientAuthenticatorFactory {
         if (loginProtocol == "openid-connect") setOf("attest_jwt_client_auth") else emptySet()
 
     override fun init(config: Config.Scope) = Unit
-    override fun postInit(factory: KeycloakSessionFactory) = Unit
+    override fun postInit(factory: KeycloakSessionFactory) {
+        factory.create().use { session ->
+            session.getProvider(TimerProvider::class.java).scheduleTask(ScheduledTask { taskSession ->
+                val runtime = taskSession.getProvider(AbcaRuntime::class.java) ?: return@ScheduledTask
+                runtime.state.maintain(runtime.binding, currentTime(), runtime.plannedTeardown)
+            }, 60_000, "bgow-abca-state-retention")
+        }
+    }
     override fun close() = Unit
     override fun create() = AbcaAuthenticator
     override fun create(session: KeycloakSession) = AbcaAuthenticator
@@ -69,7 +78,7 @@ object AbcaAuthenticator : ClientAuthenticator {
             val result = verifyAbcaProof(attestation, proof, runtime.binding, runtime.audience, now,
                 runtime::admitsIssuer, runtime::admitsStatus)
             if (result.challenge == null || !runtime.state.consume(runtime.binding, result.challenge, result.holderSpkiSha256, now)) {
-                val nonce = runtime.state.challenge(runtime.binding, result.holderSpkiSha256, now)
+                val nonce = runtime.state.challenge(runtime.binding, result.holderSpkiSha256, now, runtime.plannedTeardown)
                 val response = ClientAuthUtil.errorResponse(400, "use_attestation_challenge", "A fresh attestation challenge is required")
                 return context.failure(AuthenticationFlowError.INVALID_CLIENT_CREDENTIALS,
                     Response.fromResponse(response).header("OAuth-Client-Attestation-Challenge", nonce)
@@ -111,7 +120,7 @@ class AbcaStatusMapper : AbstractOIDCProtocolMapper(), OIDCAccessTokenResponseMa
         check(issued.issuedFor == runtime.binding.clientId)
         val until = associationExpiry(Instant.ofEpochSecond(checkNotNull(issued.exp)), status, now)
         val reference = associationReferences(runtime.mac, runtime.binding, token, lookup = false).single()
-        runtime.state.associate(runtime.binding, reference, status, until)
+        runtime.state.associate(runtime.binding, reference, status, until, runtime.plannedTeardown)
         return response
     }
 
@@ -137,6 +146,7 @@ class AbcaStatusMapper : AbstractOIDCProtocolMapper(), OIDCAccessTokenResponseMa
 private fun KeycloakSession.boundAbca(clientId: String): AbcaRuntime {
     val runtime = checkNotNull(getProvider(AbcaRuntime::class.java)) { "ABCA_RUNTIME_UNAVAILABLE" }
     check(runtime.binding.realmId == context.realm.id && runtime.binding.clientId == clientId)
+    check(currentTime().isBefore(runtime.plannedTeardown)) { "ABCA run is sealed" }
     return runtime
 }
 

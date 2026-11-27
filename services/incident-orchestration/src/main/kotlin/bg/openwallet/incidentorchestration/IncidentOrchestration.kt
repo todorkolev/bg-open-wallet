@@ -25,6 +25,7 @@ internal const val JOURNAL_LOCK_FILE = ".incident-journal.lock"
 private const val LEGACY_STORE_MAGIC = "BGOW_INCIDENT_STATE_V1"
 private const val SEGMENTED_STORE_MAGIC = "BGOW_INCIDENT_STATE_V2"
 private const val STORE_MAGIC = "BGOW_INCIDENT_STATE_V3"
+private const val MAX_SNAPSHOT_COUNT = 100_000
 private const val ESCALATION_PREFIX = "escalation:"
 private val HASH_PATTERN = Regex("[0-9a-f]{64}")
 private const val ZERO_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -42,6 +43,7 @@ enum class SyntheticDecisionValue {
 }
 enum class IncidentRefusal {
     UNKNOWN_CASE,
+    CAPACITY,
     DUPLICATE_COMMAND_CONFLICT,
     MISSING_NAMED_AUTHORITY,
     FOUR_EYES_ROLE_COLLISION,
@@ -295,7 +297,9 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
         appended.forEach { applyDeadlineEvent(nextDeadlines, it.entry) }
         val nextPayloads = payloads.toMutableMap()
         payload?.let { nextPayloads[it.caseId] = it }
-        persist(journal + appended, nextPayloads.values.toList(), nextDeadlines.values)
+        if (!persist(journal + appended, nextPayloads.values.toList(), nextDeadlines.values)) {
+            return CommandResult.Refused(IncidentRefusal.CAPACITY)
+        }
         journal += appended
         payloads.putAll(nextPayloads)
         pendingDeadlines.clear()
@@ -359,7 +363,9 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
             }
         }
         if (!metadataExpired && nextPayloads.size == payloads.size) return
-        persist(nextJournal, nextPayloads.values.toList(), pendingDeadlines.values)
+        check(persist(nextJournal, nextPayloads.values.toList(), pendingDeadlines.values)) {
+            "incident purge increased snapshot capacity"
+        }
         payloads.clear()
         payloads.putAll(nextPayloads)
         journal.clear()
@@ -405,7 +411,10 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
         entries: List<JournalSegment>,
         records: List<PayloadRecord>,
         deadlines: Collection<PendingDeadline>,
-    ) {
+    ): Boolean {
+        if (entries.size > MAX_SNAPSHOT_COUNT || records.size > MAX_SNAPSHOT_COUNT || deadlines.size > MAX_SNAPSHOT_COUNT) {
+            return false
+        }
         val temporary = Files.createTempFile(parent, temporaryPrefix, ".new")
         try {
             DataOutputStream(BufferedOutputStream(Files.newOutputStream(temporary))).use { output ->
@@ -452,6 +461,7 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
         } finally {
             Files.deleteIfExists(temporary)
         }
+        return true
     }
 
     private fun load() {
@@ -797,4 +807,4 @@ private fun DataInputStream.readString(): String {
     return readNBytes(length).also { require(it.size == length) }.toString(Charsets.UTF_8)
 }
 
-private fun DataInputStream.readBoundedCount(): Int = readInt().also { require(it in 0..100_000) }
+private fun DataInputStream.readBoundedCount(): Int = readInt().also { require(it in 0..MAX_SNAPSHOT_COUNT) }

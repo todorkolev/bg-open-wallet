@@ -107,6 +107,7 @@ class PidIssuanceService(
 ) {
     private val teardownAt = plannedTeardown
         ?: attestationProfile.statusExpiresAt.minusSeconds(ATTESTATION_STATUS_RETENTION_SECONDS)
+    private val admissionCutoff = RunAdmissionCutoff(clock, teardownAt)
     private val certificateVerifier = PidCertificateVerifier(
         attestationSignerTrust, attestationStatusResolver, poaTokenKey.public, clock, attestationProfile, store::replaySeen,
     )
@@ -127,6 +128,7 @@ class PidIssuanceService(
 
     @Synchronized fun par(command: ParCommand): ParResult {
         requireRun(command.runId)
+        requireAdmissionOpen()
         if (command.endpoint != oauthEndpoint(command.runId, "par")) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         if (command.scopes != listOf(CanonicalPidProfile.mdoc.scope, CanonicalPidProfile.sdJwt.scope, CanonicalPidProfile.proofOfAgeScope)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (command.clientId != CanonicalPidProfile.clientId || command.codeChallengeMethod != "S256" ||
@@ -143,13 +145,15 @@ class PidIssuanceService(
             digest, wia.key.thumbprint(), command.dpopJkt, command.poaDpopJkt, command.clientId, command.redirectUri, command.stateValue,
             command.codeChallenge, requestUri, null, null, PairState.PROOFING_PENDING,
             poaParProofDigest = poaProof.digest)
-        store.createWithWia(transaction, commitPremises(listOf(popReservation, poaProof.reservation), listOf(wia.validUntil)))
+        store.createWithWia(transaction, commitPremises(listOf(popReservation, poaProof.reservation), listOf(wia.validUntil))
+            .copy(admissionCutoff = admissionCutoff))
         metrics = metrics.copy(par = metrics.par + 1)
         return ParResult(command.issuanceId, requestUri)
     }
 
     @Synchronized fun authorize(runId: String, requestUri: String, clientId: String, consentDecision: String): Transaction {
         requireRun(runId)
+        requireAdmissionOpen()
         val transaction = store.findByRequestUri(requestUri) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (transaction.state != PairState.PROOFING_PENDING) throw ProtocolFailure(FailureReason.CONFLICT)
         if (transaction.requestUri != requestUri || transaction.clientId != clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -197,6 +201,7 @@ class PidIssuanceService(
 
     private fun admitToken(command: TokenCommand): TokenAdmission {
         requireRun(command.runId)
+        requireAdmissionOpen()
         if (command.endpoint != oauthEndpoint(command.runId, "token")) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         val transaction = store.findByCode(command.code) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (transaction.state != PairState.SOURCE_PENDING) throw ProtocolFailure(FailureReason.CONFLICT)
@@ -220,6 +225,7 @@ class PidIssuanceService(
         sourceDecision: CanonicalPidDecision,
         matchingValidUntil: Instant? = null,
     ): TokenResult {
+        requireAdmissionOpen()
         val transaction = admission.transaction
         validateRecord(sourceDecision.record)
         val ageOver18 = deriveAgeOver18(sourceDecision.record, admission.admittedAt)
@@ -268,21 +274,23 @@ class PidIssuanceService(
         transaction.authorizationCode = null
         store.save(transaction, listOfNotNull(predecessorGuard),
             commitPremises(admission.replayReservations,
-                listOfNotNull(admission.wiaValidUntil, sourceDecision.record.validUntil, lostUnitEvidence?.validUntil, matchingValidUntil)))
+                listOfNotNull(admission.wiaValidUntil, sourceDecision.record.validUntil, lostUnitEvidence?.validUntil, matchingValidUntil, teardownAt)))
         metrics = metrics.copy(token = metrics.token + 1)
         return TokenResult(token, expiry, refreshToken)
     }
 
     @Synchronized fun nonce(runId: String): NonceResult {
         requireRun(runId)
+        requireAdmissionOpen()
         val nonce = randomB64(32)
         val expiry = clock.instant().plusSeconds(300)
-        store.createNonce(NonceState(nonce, expiry))
+        store.createNonce(NonceState(nonce, expiry), admissionCutoff)
         metrics = metrics.copy(nonce = metrics.nonce + 1)
         return NonceResult(nonce, expiry)
     }
 
     @Synchronized fun credential(command: CredentialCommand): IssuedCredential {
+        requireAdmissionOpen()
         val transaction = store.findByAccessToken(command.accessToken) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (transaction.state != PairState.READY_TO_ISSUE) throw ProtocolFailure(FailureReason.PENDING)
         val dpopReservation = authenticateCredentialCaller(transaction, command.endpoint, "POST", command.accessToken, command.dpop)
@@ -627,7 +635,7 @@ class PidIssuanceService(
             }
             val committed = try {
                 store.commitCredential(next, proof.nonce, artifactDigests,
-                    commitPremises(listOf(dpopReservation), listOfNotNull(next.accessTokenExpiresAt, wia.validUntil, proof.validUntil)),
+                    commitPremises(listOf(dpopReservation), listOfNotNull(next.accessTokenExpiresAt, wia.validUntil, proof.validUntil, teardownAt)),
                     allocation)
             } catch (failure: ProtocolFailure) {
                 when (failure.reason) {
@@ -881,6 +889,10 @@ class PidIssuanceService(
             record.retrievedAt.isAfter(clock.instant()) || record.validFrom.isAfter(clock.instant()) ||
             !clock.instant().isBefore(record.validUntil)) throw ProtocolFailure(FailureReason.WRONG_BODY)
     }
+    private fun requireAdmissionOpen() {
+        if (admissionCutoff.isClosed()) throw ProtocolFailure(FailureReason.EXPIRED)
+    }
+
     private fun requireRun(runId: String) {
         if (runId != activeRunId) throw ProtocolFailure(FailureReason.WRONG_RUN)
         if (runId.length != 22 || try { B64D.decode(runId).size != 16 } catch (_: IllegalArgumentException) { true }) throw ProtocolFailure(FailureReason.WRONG_RUN)

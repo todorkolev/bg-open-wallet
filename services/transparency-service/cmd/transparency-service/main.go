@@ -34,6 +34,9 @@ func run() error {
 		return err
 	}
 	defer publisher.Close()
+	if _, err := publisher.Recover(); err != nil {
+		return err
+	}
 	server := &http.Server{Addr: address, Handler: transparency.NewRuntimeHandler(publisher), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second}
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

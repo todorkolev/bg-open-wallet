@@ -134,4 +134,25 @@ internal fun fullIncidentPartialDispatchReplayAndDeadline() = FullFixture().use 
     }.isFailure)
 }
 
+internal fun fullIncidentDispatchAfterIntakePruning() = FullFixture().use { f ->
+    val startedAt = f.now
+    val (case, proposal) = f.prepare()
+    f.recorded(f.approve(case, proposal), IncidentPhase.APPROVAL, IncidentProgressState.COMMITTED)
+    f.now = startedAt.plusSeconds(60)
+    f.recorded(f.service.contain(UUID.randomUUID(), case), IncidentPhase.CONTAINMENT, IncidentProgressState.COMMITTED)
+    val command = UUID.randomUUID()
+    val committed = f.service.dispatch(command, case, Recipient.COMMISSION) as FullIncidentResult.Recorded
+    check(committed.progress.state == IncidentProgressState.COMMITTED)
+    f.now = startedAt.plusSeconds(30L * 86_400)
+    f.service.purgeExpiredData()
+    check(f.service.audit().none { it.phase == IncidentPhase.INTAKE })
+    f.service.close()
+    f.service = f.newService()
+    check(f.service.dispatch(command, case, Recipient.COMMISSION) == committed.copy(replayed = true))
+    check(f.service.dispatch(command, case, Recipient.NATIONAL_SPOC) == FullIncidentResult.Refused(IncidentProgressReason.REPLAY_CONFLICT))
+    check(f.service.dispatch(UUID.randomUUID(), case, Recipient.NATIONAL_SPOC) ==
+        FullIncidentResult.Refused(IncidentProgressReason.DEADLINE_EXPIRED))
+    check(f.dispatchHops.size == 1)
+}
+
 private fun List<UUID>.singleDistinct() = distinct().single()

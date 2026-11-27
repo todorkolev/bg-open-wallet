@@ -112,7 +112,9 @@ func TestAcceptanceCriterion2DurableQuorumCASAndCrashRecovery(t *testing.T) {
 			}
 			expectedLength := 1
 			expectedDigest := priorDigest
-			if crashPoint == "current-after-rename" || crashPoint == "current-after-directory-sync" {
+			if crashPoint != "manifest-after-write" && crashPoint != "manifest-after-file-sync" &&
+				crashPoint != "manifest-after-close" && crashPoint != "bundle-after-write" &&
+				crashPoint != "bundle-after-file-sync" && crashPoint != "bundle-after-close" {
 				expectedLength = 2
 				expectedDigest = newDigest
 			}

@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets.US_ASCII
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.sql.Connection
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset.UTC
@@ -37,6 +38,8 @@ interface AbcaRuntime : Provider {
     val audience: String
     val state: PostgresAbcaState
     val mac: AbcaMac
+    val plannedTeardown: Instant
+        get() = Instant.parse(requireNotNull(System.getenv("BGOW_PLANNED_TEARDOWN")) { "ABCA teardown is required" })
     fun admitsIssuer(chain: List<X509Certificate>, now: Instant): Boolean
     fun admitsStatus(status: AbcaStatus, now: Instant): Boolean
 }
@@ -58,16 +61,16 @@ fun interface AbcaMac {
 class PostgresAbcaState(private val database: DataSource) {
     private val random = SecureRandom()
 
-    fun challenge(binding: AbcaBinding, holderSpkiSha256: String, now: Instant): String {
+    fun challenge(binding: AbcaBinding, holderSpkiSha256: String, now: Instant, teardown: Instant? = null): String {
         val value = encode(ByteArray(32).also(random::nextBytes))
-        database.connection.use { connection ->
+        write(binding, teardown) { connection ->
             connection.prepareStatement(
                 "INSERT INTO bgow_abca_challenge (realm_id, client_id, digest, expires_at) VALUES (?, ?, ?, ?)",
             ).use {
                 it.setString(1, binding.realmId)
                 it.setString(2, binding.clientId)
                 it.setString(3, challengeDigest(value, holderSpkiSha256))
-                it.setObject(4, now.plusSeconds(300).atOffset(UTC))
+                it.setObject(4, minOf(now.plusSeconds(300), teardown ?: Instant.MAX).atOffset(UTC))
                 check(it.executeUpdate() == 1)
             }
         }
@@ -95,8 +98,8 @@ class PostgresAbcaState(private val database: DataSource) {
         return digest("BGOW_ABCA_CHALLENGE_V1.$holderSpkiSha256.$value")
     }
 
-    fun associate(binding: AbcaBinding, reference: String, status: AbcaStatus, until: Instant) {
-        database.connection.use { connection ->
+    fun associate(binding: AbcaBinding, reference: String, status: AbcaStatus, until: Instant, teardown: Instant? = null) {
+        write(binding, teardown) { connection ->
             connection.prepareStatement(
                 """INSERT INTO bgow_abca_client_status
                    (realm_id, client_id, reference, status_uri, status_index, status_expires_at, expires_at)
@@ -108,10 +111,76 @@ class PostgresAbcaState(private val database: DataSource) {
                 it.setString(4, status.uri)
                 it.setLong(5, status.index)
                 it.setObject(6, status.expiresAt.atOffset(UTC))
-                it.setObject(7, until.atOffset(UTC))
+                it.setObject(7, minOf(until, teardown ?: Instant.MAX).atOffset(UTC))
                 check(it.executeUpdate() == 1)
             }
         }
+    }
+
+    fun maintain(binding: AbcaBinding, now: Instant, teardown: Instant) {
+        if (now.isBefore(teardown)) pruneExpired(now) else clear(binding)
+    }
+
+    internal fun pruneExpired(now: Instant, limit: Int = 1024): Int {
+        require(limit in 1..1024)
+        return database.connection.use { connection ->
+            stateTables.sumOf { table ->
+                connection.prepareStatement(
+                    """DELETE FROM $table WHERE ctid IN (
+                       SELECT ctid FROM $table WHERE expires_at <= ? ORDER BY expires_at LIMIT ? FOR UPDATE SKIP LOCKED
+                    )""",
+                ).use {
+                    it.setObject(1, now.atOffset(UTC))
+                    it.setInt(2, limit)
+                    it.executeUpdate()
+                }
+            }
+        }
+    }
+
+    private fun clear(binding: AbcaBinding) = locked(binding) { connection ->
+        stateTables.forEach { table ->
+            connection.prepareStatement("DELETE FROM $table WHERE realm_id = ? AND client_id = ?").use {
+                it.setString(1, binding.realmId)
+                it.setString(2, binding.clientId)
+                it.executeUpdate()
+            }
+        }
+    }
+
+    private fun write(binding: AbcaBinding, teardown: Instant?, operation: (Connection) -> Unit) {
+        if (teardown == null) {
+            database.connection.use(operation)
+            return
+        }
+        locked(binding) { connection ->
+            connection.prepareStatement("SELECT clock_timestamp() < ?").use { checkOpen ->
+                checkOpen.setObject(1, teardown.atOffset(UTC))
+                checkOpen.executeQuery().use { check(it.next() && it.getBoolean(1)) { "ABCA run is sealed" } }
+            }
+            operation(connection)
+        }
+    }
+
+    private fun locked(binding: AbcaBinding, operation: (Connection) -> Unit) {
+        database.connection.use { connection ->
+            connection.autoCommit = false
+            try {
+                connection.prepareStatement("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))").use {
+                    it.setString(1, "bgow-abca:${binding.realmId}:${binding.clientId}")
+                    it.executeQuery().close()
+                }
+                operation(connection)
+                connection.commit()
+            } catch (failure: Exception) {
+                connection.rollback()
+                throw failure
+            }
+        }
+    }
+
+    private companion object {
+        val stateTables = listOf("bgow_abca_challenge", "bgow_abca_client_status")
     }
 
     fun lookup(binding: AbcaBinding, references: List<String>, now: Instant): AbcaStatus? =

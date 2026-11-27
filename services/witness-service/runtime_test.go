@@ -104,8 +104,8 @@ func TestArchiveRecoveryDiscardsInterruptedHistoryWrite(t *testing.T) {
 }
 
 func TestProductionRuntimeWiresVerifyAndDurableArchive(t *testing.T) {
-	fixture := newVerificationFixture(t, fixtureOptions{sequence: 1, witnessOffset: 2 * time.Minute, durableOffset: 3 * time.Minute})
-	genesis := fixture.predecessorInputs[0]
+	fixture := newVerificationFixture(t, fixtureOptions{sequence: 2, witnessOffset: 2 * time.Minute, durableOffset: 3 * time.Minute})
+	genesis, pending := fixture.predecessorInputs[0], fixture.predecessorInputs[1]
 	successor := fixture.input
 	var capsule trustCapsule
 	if err := json.Unmarshal(genesis.CapsuleBytes, &capsule); err != nil {
@@ -117,7 +117,10 @@ func TestProductionRuntimeWiresVerifyAndDurableArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = archive.Close() })
-	runtime := NewRuntimeVerifier(archive, func() time.Time { return successor.DurableAt }, testTrustPins(t, genesis))
+	var durableAt atomic.Value
+	durableAt.Store(genesis.DurableAt)
+	now := func() time.Time { return durableAt.Load().(time.Time) }
+	runtime := NewRuntimeVerifier(archive, now, testTrustPins(t, genesis))
 	var witnessCalls atomic.Int32
 	var loseWitnessResponse atomic.Bool
 	witnessHandler := NewRuntimeHandler(runtime)
@@ -134,17 +137,17 @@ func TestProductionRuntimeWiresVerifyAndDurableArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var durableAt atomic.Value
-	durableAt.Store(genesis.DurableAt)
 	publisherRoot := t.TempDir()
-	publisher, err := transparency.OpenPublisher(publisherRoot, client, func() time.Time { return durableAt.Load().(time.Time) })
+	publisher, err := transparency.OpenPublisher(publisherRoot, client, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = publisher.Close() })
-	handler := transparency.NewRuntimeHandler(publisher)
+	var activePublisher atomic.Pointer[transparency.Publisher]
+	activePublisher.Store(publisher)
 	var losePublisherResponse atomic.Bool
 	publisherServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler := transparency.NewRuntimeHandler(activePublisher.Load())
 		if losePublisherResponse.Swap(false) {
 			dropCommittedResponse(w, r, handler)
 			return
@@ -153,7 +156,7 @@ func TestProductionRuntimeWiresVerifyAndDurableArchive(t *testing.T) {
 	}))
 	t.Cleanup(publisherServer.Close)
 
-	genesisWire, successorWire := publicationWire(genesis), publicationWire(successor)
+	genesisWire, pendingWire, successorWire := publicationWire(genesis), publicationWire(pending), publicationWire(successor)
 	post := func(t *testing.T, wire transparency.PublishHTTPRequest, wantStatus int) []byte {
 		t.Helper()
 		status, body, err := postWire(t, publisherServer.Client(), publisherServer.URL+"/release", wire)
@@ -176,7 +179,7 @@ func TestProductionRuntimeWiresVerifyAndDurableArchive(t *testing.T) {
 	}
 	envelope.WitnessBindings = nil
 	rejected.BundleBase64URL = base64.RawURLEncoding.EncodeToString(mustJCS(t, envelope))
-	genesisDigest, successorDigest := digest(genesis.ManifestBytes), digest(successor.ManifestBytes)
+	genesisDigest, pendingDigest, successorDigest := digest(genesis.ManifestBytes), digest(pending.ManifestBytes), digest(successor.ManifestBytes)
 
 	t.Run("rejected bundle leaves the digest paths free for a verified correction", func(t *testing.T) {
 		post(t, rejected, http.StatusBadRequest)
@@ -195,10 +198,10 @@ func TestProductionRuntimeWiresVerifyAndDurableArchive(t *testing.T) {
 	})
 
 	t.Run("a lost witness response leaves a retryable publisher", func(t *testing.T) {
-		durableAt.Store(successor.DurableAt)
+		durableAt.Store(pending.DurableAt)
 		loseWitnessResponse.Store(true)
-		post(t, successorWire, http.StatusBadGateway)
-		if _, err := publisher.Bundle(successorDigest); !errors.Is(err, os.ErrNotExist) {
+		post(t, pendingWire, http.StatusBadGateway)
+		if _, err := publisher.Bundle(pendingDigest); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("unconfirmed bundle occupied its path: %v", err)
 		}
 		heads, err := archive.Recover("bg-open-wallet.test/release-transparency/" + capsule.RunID)
@@ -207,16 +210,33 @@ func TestProductionRuntimeWiresVerifyAndDurableArchive(t *testing.T) {
 		}
 	})
 
-	t.Run("a lost publisher response returns the committed head on exact retry", func(t *testing.T) {
+	t.Run("restart reconciles the lost witness reply beyond the deadline before its successor", func(t *testing.T) {
+		if err := publisher.Close(); err != nil {
+			t.Fatal(err)
+		}
+		durableAt.Store(pending.DurableAt.Add(16 * time.Minute))
+		publisher, err = transparency.OpenPublisher(publisherRoot, client, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		activePublisher.Store(publisher)
+
+		before := witnessCalls.Load()
 		losePublisherResponse.Store(true)
 		status, _, err := postWire(t, publisherServer.Client(), publisherServer.URL+"/release", successorWire)
 		if err == nil || status != 0 {
-			t.Fatalf("expected a dropped publication response: status=%d err=%v", status, err)
+			t.Fatalf("expected the successor publication reply to be lost: status=%d err=%v", status, err)
 		}
-		calls := witnessCalls.Load()
+		if witnessCalls.Load() != before+2 {
+			t.Fatal("publisher did not reconcile its prepared release before verifying the successor")
+		}
+		if got, err := publisher.Bundle(pendingDigest); err != nil || !bytes.Equal(got, pending.BundleBytes) {
+			t.Fatalf("recovery did not commit the exact prepared bundle: %v", err)
+		}
+
 		requireHead(t, post(t, successorWire, http.StatusOK), successorDigest)
-		requireHead(t, post(t, genesisWire, http.StatusOK), genesisDigest)
-		if witnessCalls.Load() != calls {
+		requireHead(t, post(t, pendingWire, http.StatusOK), pendingDigest)
+		if witnessCalls.Load() != before+2 {
 			t.Fatal("committed retry contacted the witness")
 		}
 	})
@@ -230,7 +250,7 @@ func TestProductionRuntimeWiresVerifyAndDurableArchive(t *testing.T) {
 		differentPin.ExpectedBootstrapSPKI = strings.Repeat("f", 64)
 		post(t, differentPin, http.StatusBadRequest)
 		chain, err := publisher.Recover()
-		if err != nil || len(chain) != 2 || chain[0].ManifestDigest != genesisDigest || chain[1].ManifestDigest != successorDigest {
+		if err != nil || len(chain) != 3 || chain[0].ManifestDigest != genesisDigest || chain[1].ManifestDigest != pendingDigest || chain[2].ManifestDigest != successorDigest {
 			t.Fatalf("conflict changed committed chain: chain=%v err=%v", chain, err)
 		}
 		if got, err := publisher.Bundle(genesisDigest); err != nil || !bytes.Equal(got, genesis.BundleBytes) {
@@ -404,5 +424,79 @@ func TestWritableRootsExcludeOtherProcesses(t *testing.T) {
 			}
 			_ = reopened.Close()
 		})
+	}
+}
+
+func TestArchiveRecoversCheckpointJournalAndRefusesUnjournaledFork(t *testing.T) {
+	root := t.TempDir()
+	archive, err := OpenArchive(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = archive.Close() })
+
+	fixture := newVerificationFixture(t, fixtureOptions{witnessOffset: time.Minute, durableOffset: 2 * time.Minute})
+	at := fixture.input.DurableAt
+	runtime := NewRuntimeVerifier(archive, func() time.Time { return at }, testTrustPins(t, fixture.input))
+	operational := filepath.Join(root, "journal", "operational")
+	if err := os.Remove(operational); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(operational, []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.VerifyAndArchive(fixture.input); !errors.Is(err, errArchiveUnavailable) {
+		t.Fatalf("expected journal write failure after checkpoint commit, got %v", err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(operational); err != nil {
+		t.Fatal(err)
+	}
+	archive, err = OpenArchive(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryTime := at.Add(time.Hour)
+	runtime = NewRuntimeVerifier(archive, func() time.Time { return retryTime }, testTrustPins(t, fixture.input))
+	maintenance := make(chan error, 1)
+	go func() { maintenance <- archive.PurgeJournals(retryTime) }()
+	verified, err := runtime.VerifyAndArchive(fixture.input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-maintenance; err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(operational)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected one recovered operational entry, got %v, %v", entries, err)
+	}
+	value, err := os.ReadFile(filepath.Join(operational, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var journal journalRecord
+	if err := decodeExactJCS(value, &journal); err != nil || journal.CreatedAt != at.Format(time.RFC3339) {
+		t.Fatalf("journal failed to retain checkpoint observation time: %+v %v", journal, err)
+	}
+
+	security := filepath.Join(root, "journal", "security")
+	if err := os.Remove(security); err != nil {
+		t.Fatal(err)
+	}
+	fork := verified.Head
+	fork.Root[0] ^= 1
+	err = archive.Observe(Observation{
+		Head: fork, ManifestDigest: verified.ManifestDigest,
+		NoteDigest: digest([]byte("fork")), Accepted: verified.Accepted,
+	}, retryTime)
+	if !errors.Is(err, errObservationConflict) || !errors.Is(err, errArchiveUnavailable) {
+		t.Fatalf("fork should be refused with security journal error: %v", err)
+	}
+	heads, err := archive.Recover(verified.Head.Origin)
+	if err != nil || len(heads) != 1 || heads[0] != verified.Head {
+		t.Fatalf("refused fork changed archived history: %v %v", heads, err)
 	}
 }

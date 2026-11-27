@@ -1,5 +1,7 @@
 package bg.openwallet.incidentorchestration
 
+import java.io.BufferedOutputStream
+import java.io.DataOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -349,9 +351,46 @@ private fun journalRootContentionAndRecovery() = fixture().use { f ->
     }
 }
 
+private fun snapshotCapacityPreservesPreviousFile() = fixture().use { f ->
+    f.service.close()
+    // A valid full snapshot of compacted ranges avoids enqueuing 100,000 separate file rewrites.
+    DataOutputStream(BufferedOutputStream(Files.newOutputStream(f.statePath))).use { output ->
+        fun text(value: String) {
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            output.writeInt(bytes.size)
+            output.write(bytes)
+        }
+        text("BGOW_INCIDENT_STATE_V3")
+        output.writeInt(100_000)
+        val zero = "0".repeat(64)
+        val hash = "a".repeat(64)
+        repeat(100_000) { i ->
+            output.writeByte(1)
+            output.writeLong(i.toLong())
+            output.writeLong(i.toLong())
+            text(if (i == 0) zero else hash)
+            text(hash)
+        }
+        output.writeInt(0)
+        output.writeInt(0)
+    }
+    val previous = Files.readAllBytes(f.statePath)
+    repeat(2) {
+        IncidentStateStore(f.statePath).use { store ->
+            check(store.verifyLineage())
+            check(store.append("cap-case", "new-command", "INTAKE", f.clock.now, emptyMap()) ==
+                CommandResult.Refused(IncidentRefusal.CAPACITY))
+            check(store.verifyLineage() && store.entries().isEmpty())
+        }
+        check(Files.readAllBytes(f.statePath).contentEquals(previous))
+    }
+}
+
 private val tests = linkedMapOf<String, () -> Unit>(
     "full-incident-four-eyes-authority-and-safe-audit" to ::fullIncidentFourEyesAndAuthority,
     "full-incident-partial-dispatch-replay-and-deadline" to ::fullIncidentPartialDispatchReplayAndDeadline,
+    "full-incident-dispatch-after-intake-pruning" to ::fullIncidentDispatchAfterIntakePruning,
+    "snapshot-capacity-preserves-previous-file" to ::snapshotCapacityPreservesPreviousFile,
     "journal-root-contention-and-recovery" to ::journalRootContentionAndRecovery,
     "journal-entry-retention-and-lineage" to ::journalPrunesIndividualEntriesAndPreservesLineage,
     "case-survives-expired-detection" to ::caseSurvivesExpiredDetection,

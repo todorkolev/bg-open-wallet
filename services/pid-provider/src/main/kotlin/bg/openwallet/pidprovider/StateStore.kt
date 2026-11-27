@@ -29,6 +29,7 @@ internal enum class PersistenceOutcome {
     REPLAY_EXISTS,
     PREMISE_EXPIRED,
     CHALLENGE_EXPIRED,
+    RUN_EXPIRED,
     PREMISE_CHANGED,
     RECEIPT_EXISTS,
     STATUS_OUTBOX_EXISTS,
@@ -43,7 +44,12 @@ internal data class CommitPremises(
     val validUntil: Instant? = null,
     val expiryOutcome: PersistenceOutcome = PersistenceOutcome.PREMISE_EXPIRED,
     val replayReservations: List<ReplayReservation> = emptyList(),
+    val admissionCutoff: RunAdmissionCutoff? = null,
 )
+
+internal class RunAdmissionCutoff(private val clock: Clock, private val teardown: Instant) {
+    fun isClosed(): Boolean = !clock.instant().isBefore(teardown)
+}
 
 internal data class InvalidNoncePremise(
     val nonce: String,
@@ -56,6 +62,8 @@ internal data class NegativePremiseReservation(val namespace: String, val value:
 
 /** Shared lock identities make absence a held premise across every route that can end it. */
 internal object NegativePremiseReservations {
+    // PID identity tables and the purge are scoped to one deployment database.
+    val admission = listOf(NegativePremiseReservation("run", "admission"))
     private fun artifact(value: String) = NegativePremiseReservation("issuance-artifact", value)
     private fun nonceReservation(value: String) = NegativePremiseReservation("issuer-nonce", value)
 
@@ -87,7 +95,7 @@ internal interface PidPersistence {
         premises: CommitPremises? = null,
         invalidNoncePremise: InvalidNoncePremise? = null,
     ): PersistenceOutcome
-    fun createNonce(nonce: NonceState): PersistenceOutcome
+    fun createNonce(nonce: NonceState, cutoff: RunAdmissionCutoff? = null): PersistenceOutcome
     fun loadNonce(value: String): NonceState?
     fun artifactUsed(digest: String): Boolean
     fun replaySeen(reservation: ReplayReservation): Boolean
@@ -149,6 +157,8 @@ class PidStateStore internal constructor(private val persistence: PidPersistence
         invalidNoncePremise: InvalidNoncePremise? = null,
     ) = requireApplied(persistence.save(transaction, guards, premises, invalidNoncePremise))
     fun createNonce(nonce: NonceState) = requireApplied(persistence.createNonce(nonce))
+    internal fun createNonce(nonce: NonceState, cutoff: RunAdmissionCutoff) =
+        requireApplied(persistence.createNonce(nonce, cutoff))
     fun loadNonce(value: String): NonceState? = persistence.loadNonce(value)
     fun receipt(idempotencyKey: String): StoredReceipt? = persistence.receipt(idempotencyKey)
     fun replaySeen(reservation: ReplayReservation): Boolean = persistence.replaySeen(reservation)
@@ -198,7 +208,7 @@ class PidStateStore internal constructor(private val persistence: PidPersistence
         PersistenceOutcome.ARTIFACT_EXISTS -> FailureReason.KEY_REUSE
         PersistenceOutcome.REPLAY_EXISTS -> FailureReason.REPLAY
         PersistenceOutcome.PREMISE_EXPIRED -> FailureReason.WRONG_TIME
-        PersistenceOutcome.CHALLENGE_EXPIRED -> FailureReason.EXPIRED
+        PersistenceOutcome.CHALLENGE_EXPIRED, PersistenceOutcome.RUN_EXPIRED -> FailureReason.EXPIRED
         PersistenceOutcome.PREMISE_CHANGED -> FailureReason.CONFLICT
         PersistenceOutcome.ISSUANCE_EXISTS, PersistenceOutcome.ISSUANCE_MISSING,
         PersistenceOutcome.NONCE_EXISTS, PersistenceOutcome.RECEIPT_EXISTS,
@@ -233,6 +243,7 @@ internal class MemoryPidPersistence : PidPersistence {
     }
 
     @Synchronized override fun createWithWia(transaction: Transaction, premises: CommitPremises): PersistenceOutcome {
+        if (premises.admissionCutoff?.isClosed() == true) return PersistenceOutcome.RUN_EXPIRED
         if (transactions.containsKey(transaction.issuanceId)) return PersistenceOutcome.ISSUANCE_EXISTS
         if (wias.containsKey(transaction.wiaDigest)) return PersistenceOutcome.WIA_EXISTS
         checkPremises(premises)?.let { return it }
@@ -321,7 +332,8 @@ internal class MemoryPidPersistence : PidPersistence {
         return PersistenceOutcome.APPLIED
     }
 
-    @Synchronized override fun createNonce(nonce: NonceState): PersistenceOutcome {
+    @Synchronized override fun createNonce(nonce: NonceState, cutoff: RunAdmissionCutoff?): PersistenceOutcome {
+        if (cutoff?.isClosed() == true) return PersistenceOutcome.RUN_EXPIRED
         if (nonces.containsKey(nonce.value)) return PersistenceOutcome.NONCE_EXISTS
         nonces[nonce.value] = nonce.copy()
         return PersistenceOutcome.APPLIED
@@ -481,7 +493,8 @@ internal class R2dbcPidPersistence(
     }
 
     override fun createWithWia(transaction: Transaction, premises: CommitPremises): PersistenceOutcome = identifiedTransaction {
-        insertSaga(transaction).requireOne(PersistenceOutcome.ISSUANCE_EXISTS).then(
+        lockAdmission(premises.admissionCutoff)
+            .then(insertSaga(transaction).requireOne(PersistenceOutcome.ISSUANCE_EXISTS)).then(
             database.sql("INSERT INTO pid_wia_admission(wia_digest,issuance_id,admitted_at) VALUES(:digest,:id,:at) ON CONFLICT (wia_digest) DO NOTHING")
                 .bind("digest", transaction.wiaDigest).bind("id", transaction.issuanceId).bind("at", clock.instant())
                 .fetch().rowsUpdated().requireOne(PersistenceOutcome.WIA_EXISTS),
@@ -608,9 +621,11 @@ internal class R2dbcPidPersistence(
         return outcome
     }
 
-    override fun createNonce(nonce: NonceState): PersistenceOutcome {
+    override fun createNonce(nonce: NonceState, cutoff: RunAdmissionCutoff?): PersistenceOutcome {
         return identifiedTransaction {
-            reserve(NegativePremiseReservations.nonceCreation(nonce.value)).then(
+            reserve(NegativePremiseReservations.admission)
+                .then(reserve(NegativePremiseReservations.nonceCreation(nonce.value)))
+                .then(checkAdmissionCutoff(cutoff)).then(
                 database.sql("INSERT INTO pid_issuer_nonce(nonce,expires_at,used) VALUES(:nonce,:expiry,false) ON CONFLICT (nonce) DO NOTHING")
                     .bind("nonce", nonce.value).bind("expiry", nonce.expiresAt).fetch().rowsUpdated()
                     .requireOne(PersistenceOutcome.NONCE_EXISTS),
@@ -804,8 +819,10 @@ internal class R2dbcPidPersistence(
     }
 
     override fun purgeIdentityMaterial(): Int = transactions.execute {
-        database.sql("SELECT count(*) AS count FROM pid_issuance_saga")
-            .map { row, _ -> (row.get("count") as Number).toInt() }.one()
+        reserve(NegativePremiseReservations.admission).then(
+            database.sql("SELECT count(*) AS count FROM pid_issuance_saga")
+                .map { row, _ -> (row.get("count") as Number).toInt() }.one(),
+        )
             .flatMap { purged ->
                 database.sql("DELETE FROM pid_activation_receipt").fetch().rowsUpdated()
                     .then(database.sql("DELETE FROM pid_pair_status_outbox").fetch().rowsUpdated())
@@ -935,6 +952,14 @@ internal class R2dbcPidPersistence(
                 else Mono.error<Void>(IdentifiedConstraint(PersistenceOutcome.PREMISE_CHANGED))
             }.switchIfEmpty(Mono.empty<Void>()))
         return chain
+    }
+
+    private fun lockAdmission(cutoff: RunAdmissionCutoff?): Mono<Void> =
+        reserve(NegativePremiseReservations.admission).then(checkAdmissionCutoff(cutoff))
+
+    private fun checkAdmissionCutoff(cutoff: RunAdmissionCutoff?): Mono<Void> = Mono.defer {
+        if (cutoff?.isClosed() == true) Mono.error(IdentifiedConstraint(PersistenceOutcome.RUN_EXPIRED))
+        else Mono.empty()
     }
 
     private fun reserve(reservations: List<NegativePremiseReservation>): Mono<Void> =

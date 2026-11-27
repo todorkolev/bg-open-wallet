@@ -12,6 +12,9 @@ mapper. The issuer deployment supplies the `bgow-abca-runtime` provider, applies
 `db/abca/V1__abca.sql` to its isolated PostgreSQL database, and injects verified
 issuer and status snapshots and the typed broker MAC client. A missing runtime
 or failed proof, status check, database or MAC operation refuses the request.
+Set `BGOW_PLANNED_TEARDOWN` to the run cutoff, or supply it through the runtime
+provider. Keycloak's timer prunes expired challenges and status associations in
+batches and clears remaining material for the bound client at teardown.
 
 The existing PID WebFlux routes use the CTR-002 PoP with `jti` and no server
 challenge. The separate ABCA challenge exchange requires a compatible issuer

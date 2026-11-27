@@ -172,12 +172,39 @@ class R2dbcStatusRepository(
     }
 }
 
+/** Serializes publication decisions even when a run has no snapshots yet. */
+internal class RunPublicationHead(
+    private val profileId: String,
+    private val runId: String,
+    private val database: DatabaseClient,
+) {
+    fun query(sql: String): DatabaseClient.GenericExecuteSpec =
+        database.sql(sql).bind("profile", profileId).bind("run", runId)
+
+    fun lock(): Mono<String> = query(
+        """INSERT INTO status_run_publication(profile_id,run_id) VALUES(:profile,:run)
+           ON CONFLICT (profile_id,run_id) DO NOTHING""",
+    ).fetch().rowsUpdated().then(query(
+        """SELECT run_id FROM status_run_publication
+           WHERE profile_id=:profile AND run_id=:run FOR UPDATE""",
+    ).map { row, _ -> row.get("run_id", String::class.java)!! }.one())
+
+    fun nextEpoch(): Mono<FinalEpoch> = query(
+        """SELECT sequence,compact_jws_sha256 FROM pair_snapshot_head
+           WHERE profile_id=:profile AND run_id=:run ORDER BY sequence DESC LIMIT 1""",
+    ).map { row, _ ->
+        FinalEpoch(row.get("sequence", Long::class.javaObjectType)!! + 1, row.get("compact_jws_sha256", String::class.java)!!)
+    }.one().defaultIfEmpty(FinalEpoch(0, "0".repeat(64)))
+}
+
 class R2dbcSnapshotPersistence(
     private val profileId: String,
     private val runId: String,
     private val database: DatabaseClient,
     private val transactions: TransactionalOperator,
 ) : SnapshotPersistence {
+    private val head = RunPublicationHead(profileId, runId, database)
+
     override fun load(): List<PairSnapshotHead> = database.sql(
         """SELECT sequence,previous_digest,exact_compact_jws,issued_at,expires_at FROM pair_snapshot_head
            WHERE profile_id=:profile AND run_id=:run ORDER BY sequence""",
@@ -196,19 +223,18 @@ class R2dbcSnapshotPersistence(
         if (next.previousDigest != expected) return false
         return try {
             transactions.execute { _ ->
-                database.sql(
-                    """INSERT INTO pair_snapshot_head(profile_id,run_id,sequence,previous_digest,compact_jws_sha256,exact_compact_jws,issued_at,expires_at)
-                       SELECT :profile,:run,:sequence,:prior,:digest,:compact,:issued,:expires
-                       WHERE (:sequence=0 AND NOT EXISTS (
-                           SELECT 1 FROM pair_snapshot_head WHERE profile_id=:profile AND run_id=:run
-                       )) OR (:sequence>0 AND EXISTS (
-                           SELECT 1 FROM pair_snapshot_head WHERE profile_id=:profile AND run_id=:run AND sequence=:sequence-1
-                             AND compact_jws_sha256=:prior
-                       ))""",
-                ).bind("profile", profileId).bind("run", runId).bind("sequence", next.sequence).bind("prior", expected)
-                    .bind("digest", sha256Hex(next.compact.bytes())).bind("compact", next.compact.bytes())
-                    .bind("issued", next.issuedAt).bind("expires", next.expiresAt)
-                    .fetch().rowsUpdated()
+                head.lock().then(head.nextEpoch()).flatMap { epoch ->
+                    if (epoch != FinalEpoch(next.sequence, expected)) return@flatMap Mono.just(0L)
+                    head.query(
+                        """INSERT INTO pair_snapshot_head(profile_id,run_id,sequence,previous_digest,compact_jws_sha256,exact_compact_jws,issued_at,expires_at)
+                           SELECT :profile,:run,:sequence,:prior,:digest,:compact,:issued,:expires
+                           WHERE NOT EXISTS (SELECT 1 FROM final_pid_snapshot WHERE profile_id=:profile AND run_id=:run)
+                             AND NOT EXISTS (SELECT 1 FROM status_run_publication WHERE profile_id=:profile AND run_id=:run
+                                             AND early_shutdown_at IS NOT NULL)""",
+                    ).bind("sequence", next.sequence).bind("prior", expected)
+                        .bind("digest", sha256Hex(next.compact.bytes())).bind("compact", next.compact.bytes())
+                        .bind("issued", next.issuedAt).bind("expires", next.expiresAt).fetch().rowsUpdated()
+                }
             }.singleOrEmpty().block() == 1L
         } catch (_: Exception) {
             false

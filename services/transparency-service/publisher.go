@@ -164,6 +164,50 @@ func (p *Publisher) PublishContext(ctx context.Context, request PublishRequest) 
 	if err := ctx.Err(); err != nil {
 		return Head{}, err
 	}
+	if err := p.recoverPendingLocked(ctx); err != nil {
+		return Head{}, err
+	}
+	return p.beginOrFinishLocked(ctx, request, time.Time{})
+}
+
+type pendingPublication struct {
+	Request   PublishRequest
+	DurableAt time.Time
+}
+
+func (p *Publisher) pendingPath() string { return filepath.Join(p.root, "pending.json") }
+
+func (p *Publisher) recoverPendingLocked(ctx context.Context) error {
+	encoded, err := os.ReadFile(p.pendingPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var pending pendingPublication
+	if err := json.Unmarshal(encoded, &pending); err != nil {
+		return err
+	}
+	if pending.DurableAt.IsZero() {
+		return errors.New("pending publication has no durable timestamp")
+	}
+	// The pending record must be durable even if a previous directory sync failed.
+	if err := syncDirectory(p.root); err != nil {
+		return err
+	}
+	_, err = p.beginOrFinishLocked(ctx, pending.Request, pending.DurableAt)
+	return err
+}
+
+func (p *Publisher) clearPendingLocked() error {
+	if err := os.Remove(p.pendingPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncDirectory(p.root)
+}
+
+func (p *Publisher) beginOrFinishLocked(ctx context.Context, request PublishRequest, durableAt time.Time) (Head, error) {
 	if len(request.Manifest) == 0 || len(request.Manifest) > MaximumManifestBytes || len(request.Bundle) == 0 || len(request.Bundle) > MaximumBundleBytes {
 		return Head{}, ErrReleaseRejected
 	}
@@ -212,6 +256,11 @@ func (p *Publisher) PublishContext(ctx context.Context, request PublishRequest) 
 		if err := syncDirectory(p.root); err != nil {
 			return Head{}, err
 		}
+		if !durableAt.IsZero() {
+			if err := p.clearPendingLocked(); err != nil {
+				return Head{}, err
+			}
+		}
 		return committed, nil
 	}
 	// Older publishers could leave unverified bytes at the digest path. Only a
@@ -230,16 +279,30 @@ func (p *Publisher) PublishContext(ctx context.Context, request PublishRequest) 
 	if err := ctx.Err(); err != nil {
 		return Head{}, err
 	}
-	durableAt := p.now().UTC()
+	if durableAt.IsZero() {
+		durableAt = p.now().UTC()
+		pending := pendingPublication{Request: request, DurableAt: durableAt}
+		pending.Request.CrashAt = CrashNone
+		encoded, err := json.Marshal(pending)
+		if err != nil {
+			return Head{}, err
+		}
+		if err := writeAtomicAt(p.pendingPath(), encoded, CrashNone, "pending"); err != nil {
+			return Head{}, err
+		}
+	}
 	verification, err := p.verifier.Verify(ctx, request.Manifest, request.Bundle, request.Capsule, request.ExpectedBootstrapSPKI, request.ProjectionHistory, request.ConsistencyPath, durableAt)
 	if err != nil {
+		if errors.Is(err, ErrReleaseRejected) || errors.Is(err, ErrCASConflict) {
+			err = errors.Join(err, p.clearPendingLocked())
+		}
 		return Head{}, fmt.Errorf("transparency quorum verification: %w", err)
 	}
 	if verification.ManifestDigest != manifestDigest || releasewire.RequireDigest(verification.PreviousDigest) != nil {
 		return Head{}, fmt.Errorf("%w: verifier returned a different manifest identity", ErrWitnessUnavailable)
 	}
 	if (!exists && (verification.PreviousDigest != zeroDigest || verification.Sequence != 0)) || (exists && (verification.PreviousDigest != current.ManifestDigest || verification.Sequence != current.Sequence+1)) {
-		return Head{}, ErrCASConflict
+		return Head{}, errors.Join(ErrCASConflict, p.clearPendingLocked())
 	}
 	if err := ctx.Err(); err != nil {
 		return Head{}, err
@@ -268,7 +331,7 @@ func (p *Publisher) PublishContext(ctx context.Context, request PublishRequest) 
 	if err := writeAtomicAt(filepath.Join(p.root, "current.json"), headBytes, request.CrashAt, "current"); err != nil {
 		return Head{}, err
 	}
-	return head, nil
+	return head, p.clearPendingLocked()
 }
 
 // An immutable head file can precede the current pointer after a crash.
@@ -321,6 +384,12 @@ func (p *Publisher) predecessor(head Head) (Head, error) {
 func (p *Publisher) Recover() ([]Head, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.lock == nil {
+		return nil, os.ErrClosed
+	}
+	if err := p.recoverPendingLocked(context.Background()); err != nil {
+		return nil, err
+	}
 	current, exists, err := p.readCurrentLocked()
 	if err != nil || !exists {
 		return nil, err
