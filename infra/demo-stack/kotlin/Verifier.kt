@@ -11,6 +11,7 @@ import bg.openwallet.verifier.SignedRpRegistryProjection
 import bg.openwallet.verifier.SystemEntropy
 import bg.openwallet.verifier.ValidatedPidPresentation
 import bg.openwallet.verifier.VerifierHttpServer
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -55,7 +56,11 @@ internal fun verifier() {
     val builder = OnlineRequestBuilder(clock, SystemEntropy(), credentials, hash(issuerKey.public.encoded).copyOf(20))
     val backend = PresentationBackend(run, clock, builder, registry,
         ValidatedPidPresentation(clock, issuerRoot.encoded, PidStatusProjection { _, _, _ -> LocalStatus.UNKNOWN }))
-    val service = VerifierHttpServer(InetSocketAddress("127.0.0.1", 0), backend, env("BGOW_VERIFIER_BACKEND_TOKEN"))
+    val edge = InetAddress.ofLiteral(env("BGOW_VERIFIER_EDGE_ADDRESS"))
+    val service = VerifierHttpServer(
+        InetSocketAddress("127.0.0.1", 0), backend, env("BGOW_VERIFIER_BACKEND_TOKEN"),
+        trustedProxyCidrs = listOf("127.0.0.1/32"),
+    )
     service.start()
     val health = server(8082).apply { health(); start() }
     val ingress = ServerSocket(8080)
@@ -64,9 +69,13 @@ internal fun verifier() {
         health.stop(0)
         service.close()
     })
-    // Preserve the service's loopback contract while accepting traffic from the private edge.
+    // Only the edge may forward client identity through the loopback bridge.
     while (!ingress.isClosed) {
         val inbound = ingress.accept()
+        if (inbound.inetAddress != edge) {
+            inbound.close()
+            continue
+        }
         Thread.startVirtualThread {
             inbound.use { client ->
                 runCatching {

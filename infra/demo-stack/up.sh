@@ -13,6 +13,7 @@ if [[ ! -x "${JAVA_HOME:-/usr}/bin/javac" ]] || ! "${JAVA_HOME:-/usr}/bin/javac"
   printf '%s\n' 'This stack requires a JDK 25. Set JAVA_HOME to the JDK installation.' >&2
   exit 1
 fi
+export PATH="${JAVA_HOME:-/usr}/bin:$PATH"
 if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) < 24 ? 1 : 0)'; then
   printf '%s\n' 'This stack requires Node.js 24 or newer.' >&2
   exit 1
@@ -39,6 +40,11 @@ BGOW_DEMO_HTTPS_PORT=${BGOW_DEMO_HTTPS_PORT:-443}
 ENV
 
 ./generate-certs.sh
+# Only the run CA is trusted for the Operator BFF's two HTTPS peers.
+"${JAVA_HOME:-/usr}/bin/keytool" -importcert -noprompt -alias demo-edge \
+  -file .runtime/tls/root-ca.pem -keystore .runtime/tls/operator-truststore.p12 \
+  -storetype PKCS12 -storepass changeit
+chmod 0644 .runtime/tls/operator-truststore.p12
 for key in rp-root release-manifest-signer membership-credential-signer device-root trust-projection trusted-time; do
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 |
     openssl pkcs8 -topk8 -nocrypt -outform DER -out ".runtime/material/$key.key"
@@ -79,13 +85,8 @@ cp entrypoint-jvm.sh pid-entrypoint.sh .runtime/jvm/
 local_cp=$(sed "s|/demo/|$stack/.runtime/jvm/|g" .runtime/jvm/classpath.txt)
 "${JAVA_HOME:-/usr}/bin/java" -cp "$local_cp" bg.openwallet.demostack.MainKt pid-material > .runtime/pid.env
 
-mkdir -p .runtime/web/{apps,packages/testkit,packages/rp-sdk}
-for portal in verifier operator-portal selfcare-portal; do
-  mkdir -p ".runtime/web/apps/$portal"
-  cp -R "$repo/apps/$portal/src" ".runtime/web/apps/$portal/"
-done
-cp "$repo/package.json" operator-reads.mjs .runtime/web/
-cp -R "$repo/packages/rp-sdk/src" .runtime/web/packages/rp-sdk/
+mkdir -p .runtime/web/packages/testkit
+cp operator-reads.mjs .runtime/web/
 cp -R "$repo/packages/testkit/demo" .runtime/web/packages/testkit/
 mkdir -p .runtime/web/packages/testkit/onboarding/oracle/evaluator
 cp "$repo/packages/testkit/onboarding/oracle/evaluator/jcs.mjs" .runtime/web/packages/testkit/onboarding/oracle/evaluator/

@@ -11,6 +11,8 @@ realm.components["org.keycloak.keys.KeyProvider"] = [{
 }];
 
 for (const client of realm.clients) {
+  const module = client.clientId.slice("app-operator-".length);
+  client.redirectUris = [new URL(`/auth/${module}/callback`, client.webOrigins[0]).href];
   client.protocolMappers.push({
     name: "demo operator access-token profile",
     protocol: "openid-connect",

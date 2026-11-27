@@ -17,8 +17,10 @@ Bring-up compiles the repository's Kotlin services in a temporary source tree
 and builds the Docker images from staged outputs. It generates a new CA and
 synthetic signing material on each fresh run. The Compose project binds only
 Nginx on `127.0.0.1:443`. It keeps workload ports on an internal Docker
-network and forwards the canonical TLS authorities by SNI and Host. Membership
-and Trust also use verified TLS 1.3 between Nginx and their own listeners.
+network and binds each canonical TLS authority to its SNI and Host. The private
+workload network uses `172.30.44.0/24`, with Nginx at `172.30.44.2` so the
+portal BFFs can trust only the edge when resolving forwarded client details.
+Membership and Trust also use verified TLS 1.3 between Nginx and their own listeners.
 PostgreSQL 18 gives Wallet Provider, ABCA, PID and Keycloak separate databases.
 Flyway applies the repository SQL before dependent services start. Go
 transparency and witness run on the private network.
@@ -28,6 +30,30 @@ browser. It verifies TLS 1.3, hostname binding, edge headers, TLS 1.2 rejection,
 and rejection with default trust and a foreign CA. It queries Flyway history and
 the tables inside PostgreSQL and exercises the Go HTTP handlers from another
 container on the private network.
+
+## Portal routing
+
+Nginx serves the repository's bilingual HTML, CSS and JavaScript from three
+read-only mounts and sends HSTS, CSP, `nosniff`, `no-referrer` and
+`X-Frame-Options: DENY`. Each portal's browser API and health paths go to a
+non-root Java 25 container with a read-only filesystem, all capabilities
+dropped, and privilege escalation disabled. The Node.js image runs the
+synthetic Mailbox Viewer, TS12 PSP and Operator read-model fixtures.
+
+| Portal | Static page | Browser routes |
+| --- | --- | --- |
+| Verifier | `/` | `/auth/portal/*`, `/api/portal/*` on `svc-verifier` |
+| Self-Care | `/` | `/auth/selfcare/*`, `/api/selfcare/*` on `svc-wp` |
+| Operator | `/modules/<module>` | `/auth/<module>/*`, `/api/modules/<module>/*` on each module's BFF |
+
+All portal hosts expose `/health`. The Self-Care demo path
+`/api/full/auth/start` forwards to the same BFF challenge as
+`/auth/selfcare/start`. The Operator realm registers a separate client and
+exact `/auth/<module>/callback` for each host. The incident-review host uses
+`incident` as its module ID. Each BFF validates its own origin and audience
+and issues a host-only session cookie. The smoke verifies the deployed images
+and mount options, compares served assets with the repository, and exercises
+the public BFF routes over TLS.
 
 ## Browser or emulator
 

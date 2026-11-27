@@ -45,5 +45,8 @@ internal fun wallet() {
     )
     val service = WalletProviderService(repository, WebAuthnVerifier(clock), DeviceEvidenceVerifier(p256().public),
         keys, config, clock, lifecycle = lifecycle)
-    embeddedServer(CIO, port = 8080, host = "0.0.0.0") { walletProviderApi(service, lifecycle) }.start(wait = true)
+    val edgeProxy = env("BGOW_SELFCARE_TRUSTED_PROXY_CIDRS")
+    embeddedServer(CIO, port = 8080, host = "0.0.0.0") {
+        walletProviderApi(service, lifecycle, trustedProxyCidrs = listOf(edgeProxy))
+    }.start(wait = true)
 }

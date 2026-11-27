@@ -48,6 +48,9 @@ if [[ -x /opt/gradle/bin/gradle ]]; then
   gradle_default=/opt/gradle/bin/gradle
 fi
 gradle=${BGOW_ANDROID_GRADLE:-$gradle_default}
+if [[ -n ${BGOW_ANDROID_GRADLE_USER_HOME:-} ]]; then
+  export GRADLE_USER_HOME="$BGOW_ANDROID_GRADLE_USER_HOME"
+fi
 version=$("$gradle" --no-daemon --version) || fail "Unable to start Gradle at $gradle."
 if ! awk '$1 == "Gradle" && $2 == "9.5.0" { found = 1 } END { exit !found }' <<< "$version"; then
   fail "Gradle 9.5.0 is required at $gradle."
@@ -55,25 +58,34 @@ fi
 
 wallet="$root/apps/android-wallet/app"
 verifier="$root/apps/verifier/android"
-wallet_apk="$wallet/build/outputs/apk/debug/app-debug.apk"
-verifier_apk="$verifier/build/outputs/apk/debug/verifier-android-debug.apk"
 
 build_args=(--no-daemon --console=plain)
-if [[ -d /dependencies/maven ]]; then
+if [[ ${BGOW_ANDROID_OFFLINE:-0} == 1 || -d /dependencies/maven ]]; then
   build_args+=(--offline)
 fi
-"$gradle" "${build_args[@]}" --project-dir "$wallet" :assembleDebug
+"$gradle" "${build_args[@]}" --project-dir "$wallet" \
+  :assembleSyntheticDebug :assembleProductionRelease :verifyProductionBinaryBoundary
 "$gradle" "${build_args[@]}" --project-dir "$verifier" :assembleDebug
 
-[[ -s "$wallet_apk" ]] || fail "Wallet APK missing at $wallet_apk."
-[[ -s "$verifier_apk" ]] || fail "Verifier APK missing at $verifier_apk."
+find_apk() {
+  local directory=$1
+  local candidates=("$directory"/*.apk)
+  [[ ${#candidates[@]} -eq 1 && -f "${candidates[0]}" && -s "${candidates[0]}" ]] ||
+    fail "Expected one non-empty APK in $directory."
+  printf '%s\n' "${candidates[0]}"
+}
+
+shopt -s nullglob
+synthetic_apk=$(find_apk "$wallet/build/outputs/apk/synthetic/debug")
+production_apk=$(find_apk "$wallet/build/outputs/apk/production/release")
+verifier_apk=$(find_apk "$verifier/build/outputs/apk/debug")
 printf '\nSHA-256  APK\n'
-sha256sum -- "$wallet_apk" "$verifier_apk"
+sha256sum -- "$synthetic_apk" "$production_apk" "$verifier_apk"
 
 if "$install"; then
   adb="$ANDROID_HOME/platform-tools/adb"
   [[ -x "$adb" ]] || fail "Install SDK platform-tools to use --install."
   [[ "$("$adb" get-state)" == device ]] || fail "Connect an adb device or set ANDROID_SERIAL to select one."
-  "$adb" install -r "$wallet_apk"
+  "$adb" install -r "$synthetic_apk"
   "$adb" install -r "$verifier_apk"
 fi

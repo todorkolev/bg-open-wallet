@@ -15,7 +15,7 @@ gradle.projectsEvaluated {
     def ids = [
         'svc-verifier', 'svc-val', 'adp-sca', 'ops-keys', 'ops-evidence',
         'svc-catalog', 'svc-attest', 'svc-status', 'svc-trust', 'svc-wp', 'svc-pid',
-        'device-signing-e2e', 'app-and'
+        'device-signing-e2e', 'app-and', 'app-operator'
     ]
     def projects = ids.collect { root.project(":$it") }
     def gradleLib = new File(gradle.gradleHomeDir, 'lib')

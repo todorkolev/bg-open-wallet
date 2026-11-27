@@ -20,6 +20,9 @@ x-web: &web
   build:
     context: .runtime/web
     dockerfile: ../../Dockerfile.web
+  healthcheck: &web-health
+    <<: *probe
+    test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/']
 
 x-jvm: &jvm
   <<: *hardened
@@ -45,16 +48,16 @@ x-go: &go
     test: [CMD-SHELL, 'nc -z 127.0.0.1 8080']
 
 x-operator: &operator
-  <<: *web
-  command: [node, apps/operator-portal/src/server.ts]
+  <<: *jvm
+  command: [operator]
   environment: &operator-env
     OPERATOR_ISSUER: https://identity.bg-open-wallet.test/realms/bgow-synthetic-full-workforce
     OPERATOR_BACKEND_ORIGIN: https://operator-backend.bg-open-wallet.test:8444
-    NODE_EXTRA_CA_CERTS: /run/tls/root-ca.pem
-  volumes: [./.runtime/tls/root-ca.pem:/run/tls/root-ca.pem:ro]
+    OPERATOR_TRUSTED_PROXY_CIDRS: &edge-cidr 172.30.44.2/32
+  volumes: [./.runtime/tls/operator-truststore.p12:/run/tls/operator-truststore.p12:ro]
   healthcheck:
-    <<: *probe
-    test: [CMD-SHELL, 'wget -q -O /dev/null --header="Host: $$OPERATOR_HOST.operator.bg-open-wallet.test" http://127.0.0.1:8080/health']
+    <<: *jvm-health
+    test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/healthz']
 
 services:
   postgres:
@@ -130,6 +133,7 @@ services:
     environment:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
       BGOW_VERIFIER_BACKEND_TOKEN: ${BGOW_VERIFIER_BACKEND_TOKEN:-}
+      BGOW_VERIFIER_EDGE_ADDRESS: &edge-address 172.30.44.2
 
   svc-catalogue:
     <<: *jvm
@@ -183,6 +187,7 @@ services:
     environment:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
       BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
+      BGOW_SELFCARE_TRUSTED_PROXY_CIDRS: *edge-cidr
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
@@ -219,53 +224,29 @@ services:
       BGOW_WITNESS_ARCHIVE_ROOT: /state
       BGOW_WITNESS_LISTEN: :8080
 
-  verifier-portal:
-    <<: *web
-    command: [node, apps/verifier/src/server.ts]
-    environment:
-      BGOW_VERIFIER_LISTEN_HOST: 0.0.0.0
-      BGOW_VERIFIER_BACKEND_URL: https://verifier-backend.bg-open-wallet.test:8444
-      BGOW_VERIFIER_BACKEND_TOKEN: ${BGOW_VERIFIER_BACKEND_TOKEN:-}
-      BGOW_VERIFIER_RUN_ID: ${BGOW_RUN_ID:-}
-      BGOW_VERIFIER_SESSION_DIR: /tmp/verifier
-      NODE_EXTRA_CA_CERTS: /run/tls/root-ca.pem
-    volumes: [./.runtime/tls/root-ca.pem:/run/tls/root-ca.pem:ro]
-    healthcheck: &web-health
-      <<: *probe
-      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/']
-
-  selfcare-portal:
-    <<: *web
-    command: [node, apps/selfcare-portal/src/server.ts]
-    environment:
-      BGOW_EXECUTION_OVERLAY: SYNTHETIC_FULL_V1
-      BGOW_SELFCARE_WALLET_PROVIDER_URL: http://svc-wp:8080
-    healthcheck: *web-health
-
   operator-portal:
     <<: *operator
-    environment: {<<: *operator-env, OPERATOR_MODULE: audit, OPERATOR_HOST: audit}
+    environment: {<<: *operator-env, OPERATOR_MODULE: audit}
 
   operator-rp-registrar:
     <<: *operator
-    environment: {<<: *operator-env, OPERATOR_MODULE: rp-registrar, OPERATOR_HOST: rp-registrar}
+    environment: {<<: *operator-env, OPERATOR_MODULE: rp-registrar}
 
   operator-provider-registrar:
     <<: *operator
-    environment: {<<: *operator-env, OPERATOR_MODULE: provider-registrar, OPERATOR_HOST: provider-registrar}
+    environment: {<<: *operator-env, OPERATOR_MODULE: provider-registrar}
 
   operator-incident:
     <<: *operator
-    environment: {<<: *operator-env, OPERATOR_MODULE: incident, OPERATOR_HOST: incident-review}
+    environment: {<<: *operator-env, OPERATOR_MODULE: incident}
 
   operator-approval:
     <<: *operator
-    environment: {<<: *operator-env, OPERATOR_MODULE: approval, OPERATOR_HOST: approval}
+    environment: {<<: *operator-env, OPERATOR_MODULE: approval}
 
   operator-reads:
     <<: *web
     command: [node, operator-reads.mjs]
-    healthcheck: *web-health
 
   mailbox-viewer:
     <<: *web
@@ -292,12 +273,17 @@ services:
     ports: ['${BGOW_DEMO_BIND_IP:-127.0.0.1}:${BGOW_DEMO_HTTPS_PORT:-443}:443']
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx-portal.conf:/etc/nginx/portal.conf:ro
+      - ../../apps/operator-portal/static:/srv/bgow/operator:ro
+      - ../../apps/verifier/static:/srv/bgow/verifier:ro
+      - ../../apps/selfcare-portal/static:/srv/bgow/selfcare:ro
       - ./.runtime/tls/edge.pem:/run/tls/edge.pem:ro
       - ./.runtime/tls/edge.key:/run/tls/edge.key:ro
       - ./.runtime/tls/root-ca.pem:/run/tls/root-ca.pem:ro
     networks:
       ingress: {}
       workloads:
+        ipv4_address: *edge-address
         aliases:
           - identity.bg-open-wallet.test
           - verifier-backend.bg-open-wallet.test
@@ -308,7 +294,11 @@ services:
 
 networks:
   ingress: {}
-  workloads: {internal: true}
+  workloads:
+    internal: true
+    ipam:
+      # Keep automatic addresses separate from the edge's trusted address.
+      config: [{subnet: 172.30.44.0/24, ip_range: 172.30.44.128/25}]
 
 volumes:
   postgres-data: {}
