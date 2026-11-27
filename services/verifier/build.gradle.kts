@@ -7,6 +7,15 @@ val gradleLib = requireNotNull(gradle.gradleHomeDir).resolve("lib")
 val compilerClasspath = files(fileTree(gradleLib) { include("*.jar") })
 val kotlinRuntime = files(gradleLib.resolve("kotlin-stdlib-$kotlinVersion.jar"))
 val componentRoot = projectDir
+val validator = evaluationDependsOn(":svc-val")
+val validatorDependencies = files(
+    validator.layout.buildDirectory.dir("classes/main"),
+    validator.configurations.named("componentRuntime"),
+    project(":ops-keys").layout.buildDirectory.dir("classes/main"),
+    project(":ops-evidence").layout.buildDirectory.dir("classes/main"),
+    kotlinRuntime,
+)
+val validatorCompile = validator.tasks.named("compileKotlin")
 val mainClasses = layout.buildDirectory.dir("classes/main")
 val testClasses = layout.buildDirectory.dir("classes/test")
 val mainSources = fileTree(componentRoot.resolve("src/main/kotlin")) { include("**/*.kt") }
@@ -14,15 +23,16 @@ val testSources = fileTree(componentRoot.resolve("src/test/kotlin")) { include("
 
 val compileKotlin by tasks.registering(JavaExec::class) {
     group = "build"
-    description = "Compiles SVC-VERIFIER using only the pinned build-image Kotlin runtime"
+    description = "Compiles SVC-VERIFIER and its SVC-VAL adapter"
+    dependsOn(validatorCompile)
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(mainSources)
+    inputs.files(mainSources, validatorDependencies)
     outputs.dir(mainClasses)
     doFirst {
         args(
-            "-Werror", "-no-stdlib", "-no-reflect", "-classpath", kotlinRuntime.asPath,
+            "-Werror", "-no-stdlib", "-no-reflect", "-classpath", validatorDependencies.asPath,
             "-d", mainClasses.get().asFile.absolutePath, "-jvm-target", "25",
             *mainSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
         )
@@ -36,11 +46,11 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources)
+    inputs.files(testSources, mainClasses, validatorDependencies)
     outputs.dir(testClasses)
     doFirst {
         args(
-            "-Werror", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, kotlinRuntime).asPath,
+            "-Werror", "-no-stdlib", "-no-reflect", "-classpath", files(mainClasses, validatorDependencies).asPath,
             "-d", testClasses.get().asFile.absolutePath,
             "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}", "-jvm-target", "25",
             *testSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
@@ -53,7 +63,7 @@ val verifierTest by tasks.registering(JavaExec::class) {
     description = "Runs SVC-VERIFIER request, retention, validation and absence proofs"
     dependsOn(compileTestKotlin)
     mainClass.set("bg.openwallet.verifier.VerifierTestKt")
-    classpath = files(testClasses, mainClasses, kotlinRuntime)
+    classpath = files(testClasses, mainClasses, validatorDependencies)
     workingDir(rootProject.projectDir)
     providers.gradleProperty("verifierTestName").orNull?.let { args("--test", it) }
 }

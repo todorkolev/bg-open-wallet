@@ -53,18 +53,28 @@ internal object CanonicalJson {
 }
 
 internal object StrictJson {
+    fun value(bytes: ByteArray): Any? {
+        val parser = Parser(StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString())
+        return parser.value().also { parser.requireEnd() }
+    }
+
     fun objectValue(bytes: ByteArray): Map<String, Any?> {
-        val parser = Parser(bytes.toString(StandardCharsets.UTF_8))
-        val value = parser.value() as? Map<*, *> ?: error("JSON value must be an object")
-        parser.requireEnd()
+        val value = value(bytes) as? Map<*, *> ?: error("JSON value must be an object")
         @Suppress("UNCHECKED_CAST")
         return value as Map<String, Any?>
     }
 
     private class Parser(private val source: String) {
         private var index = 0
+        private var depth = 0
 
         fun value(): Any? {
+            require(depth < 32) { "JSON nesting limit exceeded" }
+            depth += 1
+            return try { readValue() } finally { depth -= 1 }
+        }
+
+        private fun readValue(): Any? {
             skipWhitespace()
             return when (source.getOrNull(index)) {
                 '{' -> objectValue()

@@ -1,9 +1,9 @@
-export const VERIFIER_OUTCOMES = [
+export const VERIFIER_OUTCOMES = Object.freeze([
   "VALID",
   "INVALID",
   "INDETERMINATE",
   "UNSUPPORTED",
-] as const;
+] as const);
 
 export type VerifierOutcome = (typeof VERIFIER_OUTCOMES)[number];
 
@@ -98,12 +98,15 @@ function requireGuardProfile(profile: SessionGuardProfile): void {
   }
 }
 
-function requireExactStartRequest(request: StartRequest): void {
+export function requireExactStartRequest(request: StartRequest): void {
+  if (typeof request !== "object" || request === null || Array.isArray(request)) throw new Error("REQUEST_SHAPE_REJECTED");
   const keys = Object.keys(request).sort();
-  if (keys.length !== 2 || keys[0] !== "channel" || keys[1] !== "requestedClaims") {
+  if (keys.length !== 2 || keys[0] !== "channel" || keys[1] !== "requestedClaims" ||
+      typeof request.channel !== "string" || !Array.isArray(request.requestedClaims) ||
+      request.requestedClaims.some((claim) => typeof claim !== "string")) {
     throw new Error("REQUEST_SHAPE_REJECTED");
   }
-  const allowed = ROUTES[request.channel];
+  const allowed = Object.hasOwn(ROUTES, request.channel) ? ROUTES[request.channel] : undefined;
   if (allowed === undefined) throw new Error("UNSUPPORTED_ROUTE_BEFORE_REQUEST");
   const claims = new Set(request.requestedClaims);
   if (claims.size !== request.requestedClaims.length) throw new Error("CLAIM_ALLOWLIST_REJECTED");
@@ -183,3 +186,5 @@ export class RpVerifierClient {
     return Object.freeze(result);
   }
 }
+
+export * from "./portal.ts";

@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
   ACTIVE_CHANNELS,
   ReferenceVerifierApplication,
   RESULT_STATES,
-  type StoredStateSnapshot,
-  type VerifierEntropy,
 } from "../src/application.ts";
 import { AXE_CORE_PIN, assertExactAxePin, verifyRootAxePin } from "../src/axe-pin.ts";
 import { REGISTERED_USE_CASES, REGISTERED_USE_CASE_IDS } from "../src/profile.ts";
-import { renderAssisted, renderHome, renderTypedResult } from "../src/render.ts";
+import { CLIENT_SCRIPT, renderAssisted, renderFailure, renderHome, renderTypedResult, renderWaiting } from "../src/render.ts";
+import { FilePortalRequests } from "../src/session-store.ts";
+import { AGE, ENGAGEMENT, fixture, LOGIN, REQUEST_ID, RUN_ID } from "./portal-fixture.ts";
 
 const EXPECTED_USE_CASE_IDS = ["RP-SYN-EGOV-LOGIN", "RP-SYN-AGE-CHECK"] as const;
 const EXPECTED_CHANNELS = ["ONLINE_OPENID4VP", "PROXIMITY_ISO_18013_5"] as const;
@@ -55,42 +56,6 @@ const DISABLED_CHANNELS = Object.freeze([
   "PAYMENT_SCA", "CROSS_DEVICE", "REMOTE_MDOC", "NFC", "WIFI_AWARE", "BLE_L2CAP",
   "REVERSE_RETRIEVAL", "SERVER_RETRIEVAL", "UNREVIEWED_CHANNEL",
 ]);
-const EXPECTED_STORED_STATE_FIELDS = Object.freeze({
-  activeRequests: ["expiresAt", "policyDigest", "requestId", "useCaseId"],
-  assistedReferences: ["expiresAt", "reference", "runScope", "useCaseId"],
-  replayDigests: ["digest", "expiresAt"],
-});
-
-class CountingEntropy implements VerifierEntropy {
-  calls = 0;
-  opaque(): string {
-    this.calls += 1;
-    return `opaque-${this.calls.toString().padStart(16, "0")}`;
-  }
-}
-
-function fixture() {
-  let now = Date.parse("2026-08-24T12:00:00Z");
-  const entropy = new CountingEntropy();
-  const application = new ReferenceVerifierApplication(entropy, () => now);
-  return { application, entropy, advance(milliseconds: number) { now += milliseconds; } };
-}
-
-function inventory(snapshot: StoredStateSnapshot) {
-  return Object.fromEntries(Object.entries(snapshot).map(([store, rows]) => [
-    store,
-    [...new Set((rows as readonly Record<string, unknown>[]).flatMap((row) => Object.keys(row)))].sort(),
-  ]));
-}
-
-function startAge(application: ReferenceVerifierApplication) {
-  return application.start({
-    useCaseId: "RP-SYN-AGE-CHECK",
-    channel: "PROXIMITY_ISO_18013_5",
-    requestedClaims: ["age_over_18"],
-  });
-}
-
 test("AC1 renders exact registered purposes disclosures and typed states accessibly", () => {
   assert.deepEqual(REGISTERED_USE_CASE_IDS, EXPECTED_USE_CASE_IDS);
   assert.deepEqual(ACTIVE_CHANNELS, EXPECTED_CHANNELS);
@@ -115,65 +80,69 @@ test("AC1 renders exact registered purposes disclosures and typed states accessi
     }
   }
   for (const state of EXPECTED_RESULT_STATES) {
-    assert.ok(renderTypedResult(state, "bg").includes(`Типизиран резултат: ${state}`));
-    assert.ok(renderTypedResult(state, "en").includes(`Typed result: ${state}`));
+    assert.ok(renderTypedResult({ requestId: REQUEST_ID, outcome: state, findingCodes: [] }, LOGIN.useCaseId, "bg").includes(`Типизиран резултат: ${state}`));
+    assert.ok(renderTypedResult({ requestId: REQUEST_ID, outcome: state, findingCodes: [] }, LOGIN.useCaseId, "en").includes(`Typed result: ${state}`));
   }
 });
 
-test("AC1 stored-state inventory is an exact allowlist with no raw response result or stable subject identifier", () => {
+test("persisted portal sessions retain only run-scoped correlation and survive a portal restart", async (t) => {
   const subject = fixture();
-  const active = startAge(subject.application);
-  subject.application.issueAssistedReference("RP-SYN-EGOV-LOGIN", "run-unit0001");
-  subject.application.acceptMinimizedResult({
-    requestId: active.requestId,
-    state: "VALID",
-    findingCodes: [],
-    claims: { age_over_18: true },
-  });
-  const stillActive = startAge(subject.application);
-  const snapshot = subject.application.storedStateSnapshot();
-  assert.deepEqual(Object.keys(snapshot).sort(), Object.keys(EXPECTED_STORED_STATE_FIELDS).sort());
-  assert.deepEqual(inventory(snapshot), EXPECTED_STORED_STATE_FIELDS);
-  const serialized = JSON.stringify(snapshot).toLowerCase();
-  for (const forbidden of [
-    "rawresponse", "raw_response", "resultstate", "result_state", "claims", "birth_date", "exact_age",
-    "subject_id", "wallet_id", "credential_id", "account_id", "device_id", "cross_session",
-  ]) assert.equal(serialized.includes(forbidden), false, `stored state contains ${forbidden}`);
-  const second = startAge(subject.application);
-  assert.notEqual(active.requestId, second.requestId);
-  assert.notEqual(stillActive.requestId, second.requestId);
+  t.after(subject.close);
+  const completed = await subject.application.start(AGE);
+  subject.respond({ requestId: REQUEST_ID, state: "VALID", findingCodes: [], claims: { age_over_18: true } });
+  await subject.application.takeResult(completed.reference);
+  const active = await subject.application.start(AGE);
+  const directory = join(subject.directory, RUN_ID);
+  const files = await readdir(directory);
+  assert.equal(files.length, 1);
+  assert.notEqual(files[0], active.reference);
+  const stored = JSON.parse(await readFile(join(directory, files[0]), "utf8"));
+  assert.deepEqual(Object.keys(stored).sort(), ["expiresAt", "requestId", "useCaseId"]);
+  assert.notEqual(active.reference, REQUEST_ID);
+  assert.notEqual(active.reference, completed.reference);
+  const restarted = new ReferenceVerifierApplication({ backend: subject.backend, requestStore: new FilePortalRequests(subject.directory, RUN_ID) });
+  assert.deepEqual(await restarted.waiting(active.reference, AGE.useCaseId), active);
+  const otherRun = new ReferenceVerifierApplication({ backend: subject.backend, requestStore: new FilePortalRequests(subject.directory, "B".repeat(21) + "Q") });
+  await assert.rejects(otherRun.waiting(active.reference, AGE.useCaseId), /REQUEST_NOT_FOUND/);
 });
 
-test("AC1 result privacy allowlist and non-success claim guards reject", () => {
+test("SDK rejects overdisclosure, a false age predicate and claims on non-success", async (t) => {
   const subject = fixture();
-  const rawDisclosure = startAge(subject.application);
-  assert.throws(() => subject.application.acceptMinimizedResult({
-    requestId: rawDisclosure.requestId,
-    state: "VALID",
-    findingCodes: [],
-    claims: { age_over_18: true, birth_date: "2000-01-01" },
-  }), /RESULT_PRIVACY_ALLOWLIST_REJECTED/);
-  const falsePredicate = startAge(subject.application);
-  assert.throws(() => subject.application.acceptMinimizedResult({
-    requestId: falsePredicate.requestId,
-    state: "VALID",
-    findingCodes: [],
-    claims: { age_over_18: false },
-  }), /AGE_RESULT_NOT_TRUE_REJECTED/);
-  const warning = startAge(subject.application);
-  assert.throws(() => subject.application.acceptMinimizedResult({
-    requestId: warning.requestId,
-    state: "INDETERMINATE",
-    findingCodes: ["STALE"],
-    claims: { age_over_18: true },
-  }), /NON_SUCCESS_CLAIMS_REJECTED/);
+  t.after(subject.close);
+  const started = await subject.application.start(AGE);
+  subject.respond({ requestId: REQUEST_ID, state: "VALID", findingCodes: [], claims: { age_over_18: true, birth_date: "2000-01-01" } });
+  await assert.rejects(subject.application.takeResult(started.reference), /RESULT_PRIVACY_ALLOWLIST_REJECTED/);
+  subject.respond({ requestId: REQUEST_ID, state: "VALID", findingCodes: [], claims: { age_over_18: false } });
+  await assert.rejects(subject.application.takeResult(started.reference), /BACKEND_PAYLOAD_REJECTED/);
+  subject.respond({ requestId: REQUEST_ID, state: "INDETERMINATE", findingCodes: ["STALE"], claims: { age_over_18: true } });
+  await assert.rejects(subject.application.takeResult(started.reference), /NON_SUCCESS_CLAIMS_REJECTED/);
+});
+
+test("waiting, error, expired and refused copy is localized with accessible headings and timers", () => {
+  for (const [locale, waiting, error, expired, refused] of [
+    ["bg", "Изчакваме портфейла", "Проверката не е достъпна", "Срокът на заявката изтече", "Заявката е отказана"],
+    ["en", "Waiting for the wallet", "Verification is unavailable", "The request has expired", "The request was refused"],
+  ] as const) {
+    const waitingHtml = renderWaiting({ reference: REQUEST_ID, expiresAt: 300_000, engagement: ENGAGEMENT }, locale);
+    assert.ok(waitingHtml.includes(waiting));
+    assert.match(waitingHtml, /href="openid4vp:\/\/\?/);
+    assert.match(waitingHtml, /id="qr-payload"/);
+    assert.match(waitingHtml, /role="timer" aria-live="off">05:00/);
+    for (const [code, status, heading] of [["BACKEND_UNAVAILABLE", 503, error], ["REQUEST_EXPIRED", 410, expired],
+      ["RP_REVOKED", 403, refused], ["RESPONSE_REPLAY", 409, refused]] as const) {
+      const html = renderFailure(code, status, locale);
+      assert.ok(html.includes(heading) && html.includes(code));
+      assert.match(html, /aria-labelledby="failure-heading"/);
+    }
+  }
+  assert.doesNotMatch(CLIENT_SCRIPT, /SYNTHETIC_TEST_VALUE|\bVALID\b/);
 });
 
 test("AC3 assisted route is one-time decline-originated and equivalent for both literal fixtures", () => {
-  const subject = fixture();
+  const application = new ReferenceVerifierApplication();
   for (const useCaseId of EXPECTED_USE_CASE_IDS) {
-    const reference = subject.application.issueAssistedReference(useCaseId, "run-assisted01");
-    const useCase = subject.application.assistedUseCase(reference.reference);
+    const reference = application.issueAssistedReference(useCaseId, "run-assisted01");
+    const useCase = application.assistedUseCase(reference.reference);
     assert.equal(useCase.useCaseId, useCaseId);
     for (const locale of ["bg", "en"] as const) {
       const expected = EXPECTED_PRESENTATION_TEXT[useCaseId][locale];
@@ -186,27 +155,26 @@ test("AC3 assisted route is one-time decline-originated and equivalent for both 
       assert.match(home, /id="decline"/);
       assert.match(assisted, /synthetic-assisted-web-v1/);
     }
-    assert.equal(subject.application.completeAssisted(reference.reference), "TEST_ONLY_ALTERNATIVE_COMPLETED");
-    assert.throws(() => subject.application.completeAssisted(reference.reference), /ASSISTED_REFERENCE_GONE/);
+    assert.equal(application.completeAssisted(reference.reference), "TEST_ONLY_ALTERNATIVE_COMPLETED");
+    assert.throws(() => application.completeAssisted(reference.reference), /ASSISTED_REFERENCE_GONE/);
   }
-  const serialized = JSON.stringify(subject.application.storedStateSnapshot()).toLowerCase();
+  const serialized = JSON.stringify(application.storedAssistedReferences()).toLowerCase();
   for (const forbidden of ["wallet", "credential", "identity", "subject"]) assert.equal(serialized.includes(forbidden), false);
 });
 
-test("AC4 disabled channels reject before entropy request or state", () => {
+test("AC4 disabled channels reject before backend request or state", async (t) => {
   const subject = fixture();
+  t.after(subject.close);
   assert.deepEqual(ACTIVE_CHANNELS, EXPECTED_CHANNELS);
   for (const channel of DISABLED_CHANNELS) {
-    assert.throws(() => subject.application.start({
+    await assert.rejects(subject.application.start({
       useCaseId: "RP-SYN-EGOV-LOGIN",
       channel,
       requestedClaims: [...EXPECTED_CLAIMS["RP-SYN-EGOV-LOGIN"]],
     }), /UNSUPPORTED_CHANNEL_BEFORE_REQUEST_OR_STATE/);
   }
-  assert.equal(subject.entropy.calls, 0);
-  assert.deepEqual(subject.application.storedStateSnapshot(), {
-    activeRequests: [], assistedReferences: [], replayDigests: [],
-  });
+  assert.equal(subject.calls(), 0);
+  assert.deepEqual(await readdir(join(subject.directory, RUN_ID)), []);
 });
 
 test("AC4 root axe declaration is exact and floating runtime or altered integrity rejects", async () => {
@@ -236,31 +204,23 @@ test("AC4 root axe declaration is exact and floating runtime or altered integrit
   assert.throws(() => assertExactAxePin(manifest, altered), /AXE_LOCK_ENTRY_REJECTED/);
 });
 
-test("AC4 expiry cancellation malformed and replay state transitions fail closed", () => {
-  const expired = fixture();
-  const expiredRequest = startAge(expired.application);
-  expired.advance(300_000);
-  assert.throws(() => expired.application.acceptMinimizedResult({
-    requestId: expiredRequest.requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true },
-  }), /REQUEST_EXPIRED/);
-  assert.deepEqual(expired.application.storedStateSnapshot().activeRequests, []);
+test("AC4 expiry, cancellation, malformed input and one-time portal delivery fail closed", async (t) => {
+  let now = Date.now();
+  const subject = fixture(() => now);
+  t.after(subject.close);
+  const expiring = await subject.application.start(AGE);
+  now += 300_000;
+  await assert.rejects(subject.application.takeResult(expiring.reference), /REQUEST_EXPIRED/);
 
-  const cancelled = fixture();
-  const cancelledRequest = startAge(cancelled.application);
-  cancelled.application.cancel(cancelledRequest.requestId);
-  assert.throws(() => cancelled.application.acceptMinimizedResult({
-    requestId: cancelledRequest.requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true },
-  }), /REQUEST_NOT_FOUND_OR_REPLAYED/);
+  const cancellable = await subject.application.start(AGE);
+  await subject.application.cancel(cancellable.reference);
+  await assert.rejects(subject.application.takeResult(cancellable.reference), /REQUEST_NOT_FOUND/);
 
-  const malformed = fixture();
-  assert.throws(() => malformed.application.start({
-    useCaseId: "RP-SYN-AGE-CHECK", channel: "PROXIMITY_ISO_18013_5", requestedClaims: ["age_over_18"], extra: true,
-  } as never), /REQUEST_SHAPE_REJECTED/);
-  assert.equal(malformed.entropy.calls, 0);
+  await assert.rejects(subject.application.start({ ...AGE, extra: true }), /REQUEST_SHAPE_REJECTED/);
+  assert.equal(subject.calls(), 2);
 
-  const replay = fixture();
-  const request = startAge(replay.application);
-  const result = { requestId: request.requestId, state: "VALID" as const, findingCodes: [], claims: { age_over_18: true } };
-  replay.application.acceptMinimizedResult(result);
-  assert.throws(() => replay.application.acceptMinimizedResult(result), /REQUEST_NOT_FOUND_OR_REPLAYED/);
+  const active = await subject.application.start(AGE);
+  subject.respond({ requestId: REQUEST_ID, state: "VALID", findingCodes: [], claims: { age_over_18: true } });
+  await subject.application.takeResult(active.reference);
+  await assert.rejects(subject.application.takeResult(active.reference), /REQUEST_NOT_FOUND/);
 });

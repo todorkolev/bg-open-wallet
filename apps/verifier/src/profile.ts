@@ -75,7 +75,7 @@ export const REGISTERED_USE_CASES: Readonly<Record<string, RegisteredUseCase>> =
 export const REGISTERED_USE_CASE_IDS = Object.freeze(Object.keys(REGISTERED_USE_CASES));
 
 export function registeredUseCase(useCaseId: string): RegisteredUseCase {
-  const value = REGISTERED_USE_CASES[useCaseId];
+  const value = Object.hasOwn(REGISTERED_USE_CASES, useCaseId) ? REGISTERED_USE_CASES[useCaseId] : undefined;
   if (value === undefined) throw new Error("UNREGISTERED_USE_CASE_REJECTED");
   return value;
 }

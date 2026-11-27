@@ -54,6 +54,7 @@ enum class RefusalCode {
     RAW_RESPONSE_ALREADY_CONSUMED,
     RESULT_EXPIRED,
     RESULT_ALREADY_DELIVERED,
+    RP_REVOKED,
 }
 
 class VerifierRefusal(val code: RefusalCode) : IllegalStateException(code.name)
@@ -107,6 +108,7 @@ data class RequestArtifact(
     val nonce: String,
     val jar: ByteArray,
     val responseKeyId: String,
+    val state: String,
     val responseKeyPair: KeyPair,
     val createdAt: Instant,
     val expiresAt: Instant,
@@ -119,6 +121,7 @@ data class MinimizedResult(
     val resultDigest: String,
     val createdAt: Instant,
     val expiresAt: Instant,
+    val claims: Map<String, String> = emptyMap(),
 )
 
 data class EvidenceRecord(val resultDigest: String, val outcome: ValidationOutcome)

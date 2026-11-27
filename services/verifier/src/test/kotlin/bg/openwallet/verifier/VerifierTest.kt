@@ -38,6 +38,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "ac3-distinct-outcome-completeness" to ::distinctOutcomeCompleteness,
     "ac4-ac5-route-and-pseudonym-absence" to ::routeAndPseudonymAbsence,
     "obligation-map-completeness" to ::obligationMapCompleteness,
+    "portal-loopback-smoke" to ::portalLoopbackSmoke,
 )
 
 fun main(args: Array<String>) {
@@ -55,7 +56,7 @@ fun main(args: Array<String>) {
     println("PROOF svc-verifier tests=${selected.size} request_ttl=300 raw_ttl=900 result_ttl=900 replay_ttl=86400")
 }
 
-private class MutableClock(var now: Instant) : Clock() {
+internal class MutableClock(@Volatile var now: Instant) : Clock() {
     override fun getZone(): ZoneId = ZoneOffset.UTC
     override fun withZone(zone: ZoneId): Clock = if (zone == ZoneOffset.UTC) this else Clock.fixed(now, zone)
     override fun instant(): Instant = now
@@ -91,7 +92,7 @@ private data class Harness(
     val destroyed: MutableList<Pair<Boolean, Boolean>>,
 )
 
-private fun harness(): Harness {
+internal fun verifierCredentials(): OnlineRequestCredentials {
     val leaf = canonicalBase64Decode(LEAF_DER)
     val root = canonicalBase64Decode(ROOT_DER)
     val leafCertificate = CertificateFactory.getInstance("X.509")
@@ -107,6 +108,10 @@ private fun harness(): Harness {
         sha256Hex(leaf),
         sha256Hex(leafCertificate.publicKey.encoded),
     )
+    return OnlineRequestCredentials(leaf, listOf(leaf), root, signer, projection)
+}
+
+private fun harness(): Harness {
     val clock = MutableClock(Instant.parse("2026-08-22T22:40:00Z"))
     val entropy = CountingEntropy()
     val destroyed = mutableListOf<Pair<Boolean, Boolean>>()
@@ -115,7 +120,7 @@ private fun harness(): Harness {
     val builder = OnlineRequestBuilder(
         clock,
         entropy,
-        OnlineRequestCredentials(leaf, listOf(leaf), root, signer, projection),
+        verifierCredentials(),
         ByteArray(20) { (it + 1).toByte() },
     )
     return Harness(clock, entropy, store, VerifierFacade(builder, store), destructionObserver, destroyed)
@@ -357,7 +362,10 @@ private fun oneTimeRetentionReplay() {
     val publicMethods = EphemeralVerifierStore::class.java.declaredMethods
         .filter { java.lang.reflect.Modifier.isPublic(it.modifiers) }
         .map { it.name }.toSet()
-    check(publicMethods == setOf("createSession", "fetch", "receiveRaw", "processRaw", "deliver", "diagnostics", "purgeExpired")) {
+    check(publicMethods == setOf(
+        "createSession", "fetch", "receiveRaw", "processRaw", "deliver", "diagnostics", "purgeExpired",
+        "cancel\$main", "processVerifiedRaw\$main", "hasResult\$main",
+    )) {
         "ephemeral store surface drifted: $publicMethods"
     }
     check(publicMethods.none { Regex("backup|archive|snapshot|export", RegexOption.IGNORE_CASE).containsMatchIn(it) })
@@ -488,7 +496,7 @@ private fun expectAnyFailure(action: () -> Unit) {
     }
 }
 
-private fun encryptResponse(jar: ByteArray, plaintext: ByteArray, recipientOverride: PublicKey? = null): ByteArray {
+internal fun encryptResponse(jar: ByteArray, plaintext: ByteArray, recipientOverride: PublicKey? = null): ByteArray {
     val compactRequest = jar.toString(StandardCharsets.US_ASCII).split('.')
     check(compactRequest.size == 3)
     val requestPayload = canonicalBase64UrlDecode(compactRequest[1]).toString(StandardCharsets.UTF_8)

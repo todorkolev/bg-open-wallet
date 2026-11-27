@@ -18,6 +18,12 @@ class EphemeralVerifierStore(
         val expiresAt: Instant,
         var consumed: Boolean = false,
     )
+    internal fun cancel(requestId: String) = synchronized(this) {
+        terminalize(requestId)
+        results.remove(requestId)
+        Unit
+    }
+
     private data class ResultSlot(val result: MinimizedResult)
 
     private val sessions = linkedMapOf<String, RequestArtifact>()
@@ -70,12 +76,16 @@ class EphemeralVerifierStore(
         )
     }
 
-    @Synchronized
     fun processRaw(
         requestId: String,
         findingCodes: Set<String>,
         parser: (ByteArray) -> ValidationObservation,
-    ): MinimizedResult {
+    ): MinimizedResult = processVerifiedRaw(requestId) { plaintext ->
+        VerifiedPresentation(parser(plaintext), findingCodes)
+    }
+
+    @Synchronized
+    internal fun processVerifiedRaw(requestId: String, parser: (ByteArray) -> VerifiedPresentation): MinimizedResult {
         val slot = rawResponses[requestId] ?: throw VerifierRefusal(RefusalCode.RAW_RESPONSE_ALREADY_CONSUMED)
         if (slot.consumed) throw VerifierRefusal(RefusalCode.RAW_RESPONSE_ALREADY_CONSUMED)
         val now = clock.instant()
@@ -88,7 +98,7 @@ class EphemeralVerifierStore(
         val encryptedWorkingCopy = slot.raw.copyOf()
         val keyWorkingCopy = slot.key.copyOf()
         var plaintextWorkingCopy: ByteArray? = null
-        val observation = try {
+        val verified = try {
             ResponseEncryption.decrypt(encryptedWorkingCopy, slot.responseKeyId, slot.requestNonce, keyWorkingCopy).let { plaintext ->
                 plaintextWorkingCopy = plaintext
                 parser(plaintext)
@@ -100,7 +110,8 @@ class EphemeralVerifierStore(
             destroy(slot)
             rawResponses.remove(requestId)
         }
-        val outcome = mapValidation(observation)
+        val outcome = mapValidation(verified.observation)
+        val findingCodes = verified.findingCodes
         val resultDigest = sha256Hex(
             CanonicalJson.bytes(
                 mapOf(
@@ -118,6 +129,7 @@ class EphemeralVerifierStore(
             resultDigest,
             now,
             now.plusSeconds(RESULT_TTL_SECONDS),
+            if (outcome == ValidationOutcome.VALID) java.util.Map.copyOf(verified.claims) else emptyMap(),
         )
         results[requestId] = ResultSlot(result)
         evidence += EvidenceRecord(resultDigest, outcome)
@@ -134,6 +146,9 @@ class EphemeralVerifierStore(
         results.remove(requestId)
         return slot.result.copy(findingCodes = slot.result.findingCodes.toSet())
     }
+
+    @Synchronized
+    internal fun hasResult(requestId: String): Boolean = results.containsKey(requestId)
 
     @Synchronized
     fun diagnostics(): StoreDiagnostics = StoreDiagnostics(

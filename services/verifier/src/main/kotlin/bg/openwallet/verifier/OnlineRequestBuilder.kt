@@ -17,6 +17,8 @@ class OnlineRequestBuilder(
     private val credentials: OnlineRequestCredentials,
     private val pidAuthorityKeyIdentifier: ByteArray,
 ) {
+    internal val projection: ProjectionBinding get() = credentials.projection
+
     init {
         require(pidAuthorityKeyIdentifier.isNotEmpty()) { "PID authority key identifier is required" }
         validateCredentials(clock.instant())
@@ -111,6 +113,7 @@ class OnlineRequestBuilder(
             nonce,
             jar,
             responseKid,
+            state,
             responseKey,
             now,
             Instant.ofEpochSecond(expiresAt),
