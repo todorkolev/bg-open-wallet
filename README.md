@@ -1,9 +1,9 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/hero-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="media/diagrams/hero-light.svg">
-  <img src="media/diagrams/hero-light.svg" width="100%" alt="BG Open Wallet — отворен български EUDI портфейл">
+  <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/hero-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="media/diagrams/hero-light.png">
+  <img src="media/diagrams/hero-light.png" width="100%" alt="BG Open Wallet — отворен български EUDI портфейл">
 </picture>
 
 <br/>
@@ -42,9 +42,9 @@ Runtime топологията на `SYNTHETIC_FULL_V1`, както я подн�
 material.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/topology-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="media/diagrams/topology-light.svg">
-  <img src="media/diagrams/topology-light.svg" width="100%" alt="Runtime и security топология: клиенти, Nginx edge с TLS 1.3, Kotlin BFF и домейн услуги, изолиран Longfellow worker, PostgreSQL 18, Keycloak 26.6.2 и Go transparency">
+  <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/topology-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="media/diagrams/topology-light.png">
+  <img src="media/diagrams/topology-light.png" width="100%" alt="Runtime и security топология: клиенти, Nginx edge с TLS 1.3, Kotlin BFF и домейн услуги, изолиран Longfellow worker, PostgreSQL 18, Keycloak 26.6.2 и Go transparency">
 </picture>
 
 <details>
@@ -52,9 +52,9 @@ material.
 <br/>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/architecture-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="media/diagrams/architecture-light.svg">
-  <img src="media/diagrams/architecture-light.svg" width="100%" alt="Пълна EUDI target architecture: holder, wallet и self-care, издаване, проверка, доверие и assurance, production control plane и външни системи">
+  <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/architecture-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="media/diagrams/architecture-light.png">
+  <img src="media/diagrams/architecture-light.png" width="100%" alt="Пълна EUDI target architecture: holder, wallet и self-care, издаване, проверка, доверие и assurance, production control plane и външни системи">
 </picture>
 
 Диаграмата е ориентационен full-target view. Каноничните component/contract
