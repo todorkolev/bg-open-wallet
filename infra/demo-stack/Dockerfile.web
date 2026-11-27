@@ -1,0 +1,4 @@
+FROM node:24.18.0-alpine
+WORKDIR /demo
+COPY --chown=1000:1000 . .
+USER node:node

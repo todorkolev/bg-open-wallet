@@ -1,0 +1,101 @@
+// The demo can build outside the sealed build image, using the same version catalogue.
+settingsEvaluated { settings ->
+    if (!new File('/dependencies/maven').isDirectory()) {
+        settings.dependencyResolutionManagement.repositories.each { repo ->
+            if (repo.name == 'bgowProvisionedDependencies') {
+                repo.url = uri('https://repo.maven.apache.org/maven2')
+            }
+        }
+    }
+}
+
+gradle.projectsEvaluated {
+    def root = rootProject
+    if (root.name != 'bg-open-wallet') return
+    def ids = [
+        'svc-verifier', 'svc-val', 'adp-sca', 'ops-keys', 'ops-evidence',
+        'svc-catalog', 'svc-attest', 'svc-status', 'svc-trust', 'svc-wp', 'svc-pid',
+        'device-signing-e2e', 'app-and'
+    ]
+    def projects = ids.collect { root.project(":$it") }
+    def gradleLib = new File(gradle.gradleHomeDir, 'lib')
+    def runtime = root.files(new File(gradleLib, 'kotlin-stdlib-2.3.20.jar'))
+    def friends = []
+    projects.each { component ->
+        def output = component.layout.buildDirectory.dir('classes/main')
+        friends.add(output.get().asFile)
+        runtime.from(output)
+        def dependencies = component.configurations.findByName('componentRuntime')
+        if (dependencies != null) runtime.from(dependencies)
+        def resources = component.tasks.findByName('processResources')
+        if (resources != null && component.name != 'svc-status') runtime.from(resources.outputs.files)
+    }
+    def stack = root.file(System.getenv('BGOW_DEMO_STACK_DIR') ?: 'infra/demo-stack')
+    def output = new File(stack, '.runtime/jvm')
+    def launcher = new File(output, 'launcher')
+    def sources = root.fileTree(new File(stack, 'kotlin')) { include '**/*.kt' }
+    def compileLauncher = root.tasks.register('compileDemoStackLauncher', JavaExec) {
+        onlyIf { !sources.empty }
+        mainClass.set('org.jetbrains.kotlin.cli.jvm.K2JVMCompiler')
+        classpath = root.fileTree(gradleLib) { include '*.jar' }
+        dependsOn(projects.collect { it.tasks.named('compileKotlin') })
+        dependsOn(projects.collect { it.tasks.findByName('processResources') }.findAll { it != null })
+        doFirst {
+            args '-jvm-target', '25', '-no-stdlib', '-no-reflect', '-java-parameters',
+                "-Xfriend-paths=${friends.join(',')}", '-classpath', runtime.asPath,
+                '-d', launcher.absolutePath
+            args sources.files.sort()
+        }
+    }
+    def kcProvider = root.file('infra/iam/keycloak-ops-keys-provider')
+    def kcPackage = 'bg/openwallet/infra/iam/keycloakopskeys'
+    def kcOutput = new File(output.parentFile, 'keycloak')
+    def kcStdlib = new File(gradleLib, 'kotlin-stdlib-2.3.20.jar')
+    def kcCompile = root.tasks.register('compileDemoKeycloak', JavaExec) {
+        mainClass.set('org.jetbrains.kotlin.cli.jvm.K2JVMCompiler')
+        classpath = root.fileTree(gradleLib) { include '*.jar' }
+        doFirst {
+            def libraries = root.fileTree(System.getenv('BGOW_DEMO_KEYCLOAK_LIBS')) { include '*.jar' }
+            args '-jvm-target', '21', '-no-stdlib', '-no-reflect', '-classpath', root.files(kcStdlib, libraries).asPath,
+                '-d', new File(kcOutput, 'classes').absolutePath,
+                new File(kcProvider, "src/main/kotlin/$kcPackage/ModuleAuthenticator.kt"),
+                new File(kcProvider, "src/main/kotlin/$kcPackage/WorkforceClaimsMapper.kt"),
+                new File(stack, 'keycloak/WorkforceRealm.kt'),
+                new File(stack, 'keycloak/PortalTokenProfile.kt')
+        }
+    }
+    def kcJar = root.tasks.register('demoWorkforceJar', Jar) {
+        dependsOn(kcCompile)
+        archiveFileName.set('demo-workforce-auth.jar')
+        destinationDirectory.set(new File(kcOutput, 'providers'))
+        from(new File(kcOutput, 'classes'))
+        from(new File(kcProvider, 'src/main/resources')) {
+            include 'META-INF/services/org.keycloak.authentication.AuthenticatorFactory'
+        }
+        from(new File(stack, 'keycloak')) { include 'META-INF/services/org.keycloak.protocol.ProtocolMapper' }
+    }
+    root.tasks.register('stageDemoKeycloak', Copy) {
+        dependsOn(kcJar)
+        from(kcStdlib)
+        into new File(kcOutput, 'providers')
+        doLast { root.delete(new File(kcOutput, 'classes')) }
+    }
+    root.tasks.register('stageDemoStack') {
+        dependsOn(compileLauncher)
+        dependsOn(projects.collect { it.tasks.named('compileKotlin') })
+        dependsOn(projects.collect { it.tasks.findByName('processResources') }.findAll { it != null })
+        doLast {
+            output.mkdirs()
+            def entries = new File(output, 'classpath')
+            root.sync {
+                into entries
+                runtime.files.findAll { it.exists() }.eachWithIndex { entry, index ->
+                    if (entry.isDirectory()) from(entry) { into "classes-$index" }
+                    else from(entry) { into 'lib' }
+                }
+            }
+            def classpath = entries.listFiles().findAll { it.name != 'lib' }.collect { "/demo/classpath/${it.name}" }.sort()
+            new File(output, 'classpath.txt').text = (['/demo/launcher'] + classpath + ['/demo/classpath/lib/*']).join(':') + '\n'
+        }
+    }
+}

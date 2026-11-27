@@ -1,0 +1,482 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { request } from "node:https";
+import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import { MODULES, moduleConfig } from "../../apps/operator-portal/src/profile.ts";
+import { REGISTERED_USE_CASES } from "../../apps/verifier/src/profile.ts";
+import { READ_ACTION, SINK, TEMPLATE } from "../../packages/testkit/demo/mailbox.mjs";
+import { fixtureRequest, PROFILE, TRANSACTIONS } from "../../packages/testkit/demo/payment.mjs";
+import { canonicalize } from "../../packages/testkit/onboarding/oracle/evaluator/jcs.mjs";
+
+const directory = fileURLToPath(new URL(".", import.meta.url));
+const runtime = (file) => readFileSync(new URL(`.runtime/${file}`, import.meta.url));
+const settings = Object.fromEntries(runtime("compose.env").toString().trimEnd().split("\n").map((line) => {
+  const equals = line.indexOf("=");
+  return [line.slice(0, equals), line.slice(equals + 1)];
+}));
+const runId = settings.BGOW_RUN_ID;
+const address = settings.BGOW_DEMO_BIND_IP === "0.0.0.0" ? "127.0.0.1" : settings.BGOW_DEMO_BIND_IP;
+const port = Number(settings.BGOW_DEMO_HTTPS_PORT);
+const ca = runtime("tls/root-ca.pem");
+const domain = "bg-open-wallet.test";
+const host = (label) => `${label}.${domain}`;
+const url = (label, path = "/") => new URL(`https://${host(label)}${path}`);
+const identity = url("identity");
+const issuer = `${identity.origin}/realms/bgow-synthetic-full-workforce`;
+const tls13 = { minVersion: "TLSv1.3", maxVersion: "TLSv1.3" };
+const sha256 = (value) => createHash("sha256").update(value).digest();
+const opaque = (length) => randomBytes(length).toString("base64url");
+const b64 = (value) => Buffer.from(value, "base64url");
+const pin = (label) => createPublicKey({ key: runtime(`material/${label}.pub`), format: "der", type: "spki" });
+
+function exchange(target, { method = "GET", body, headers = {}, tls = {} } = {}) {
+  assert.equal(target.protocol, "https:");
+  assert.ok(target.hostname.endsWith(`.${domain}`));
+  return new Promise((resolve, reject) => {
+    const outgoing = request({
+      hostname: address, port, method, path: target.pathname + target.search, servername: target.hostname,
+      ca, rejectUnauthorized: true, agent: false, ...tls13, ...tls,
+      headers: { Host: target.host, ...headers, ...(body === undefined ? {} : { "content-length": Buffer.byteLength(body) }) },
+    }, (incoming) => {
+      const chunks = [];
+      const protocol = incoming.socket.getProtocol();
+      const authorized = incoming.socket.authorized;
+      incoming.on("data", (chunk) => chunks.push(chunk));
+      incoming.on("error", reject);
+      incoming.on("end", () => {
+        const bytes = Buffer.concat(chunks);
+        resolve({ status: incoming.statusCode, headers: incoming.headers, text: bytes.toString(), bytes, protocol, authorized });
+      });
+    });
+    outgoing.on("error", reject);
+    outgoing.setTimeout(10_000, () => outgoing.destroy(new Error("TLS edge request timed out")));
+    outgoing.end(body);
+  });
+}
+
+async function call(target, options) {
+  const response = await exchange(target, options);
+  assert.equal(response.protocol, "TLSv1.3");
+  assert.equal(response.authorized, true);
+  assert.equal(response.headers["strict-transport-security"], "max-age=31536000");
+  assert.equal(response.headers["x-content-type-options"], "nosniff");
+  assert.equal(response.headers["referrer-policy"], "no-referrer");
+  return response;
+}
+function status(response, expected) {
+  assert.equal(response.status, expected,
+    `HTTP ${response.status}, expected ${expected}${response.headers["content-type"]?.startsWith("application/json") ? ` (${response.text.slice(0, 140)})` : ""}`);
+  return response;
+}
+function json(response, expected = 200) {
+  return JSON.parse(status(response, expected).text);
+}
+function post(target, body, headers = {}) {
+  return call(target, { method: "POST", body: canonicalize(body), headers: { "content-type": "application/json", ...headers } });
+}
+function form(target, body, headers = {}) {
+  return call(target, { method: "POST", body: new URLSearchParams(body).toString(),
+    headers: { "content-type": "application/x-www-form-urlencoded", ...headers } });
+}
+function field(html, name) {
+  const value = new RegExp(`name="${name}" value="([^"]+)"`).exec(html)?.[1];
+  assert.ok(value, `Missing form field ${name}`);
+  return value;
+}
+function secureCookie(response, name) {
+  const value = response.headers["set-cookie"]?.find((entry) => entry.startsWith(name + "="));
+  assert.ok(value, `Missing cookie ${name}`);
+  assert.match(value, /; secure(?:;|$)/i);
+  assert.match(value, /; httponly(?:;|$)/i);
+  return value.split(";", 1)[0];
+}
+function compactJws(compact, key) {
+  const parts = compact.trim().split(".");
+  assert.equal(parts.length, 3);
+  const header = JSON.parse(b64(parts[0]));
+  assert.equal(header.alg, "ES256");
+  assert.ok(verify("sha256", Buffer.from(parts.slice(0, 2).join(".")), { key, dsaEncoding: "ieee-p1363" }, b64(parts[2])));
+  return { header, payload: JSON.parse(b64(parts[1])) };
+}
+function fixtureJws(header, payload, key) {
+  const input = [canonicalize({ alg: "ES256", ...header }), canonicalize(payload)]
+    .map((value) => Buffer.from(value).toString("base64url")).join(".");
+  const raw = sign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" });
+  const order = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551n;
+  const s = BigInt(`0x${raw.subarray(32).toString("hex")}`);
+  if (s > order / 2n) Buffer.from((order - s).toString(16).padStart(64, "0"), "hex").copy(raw, 32);
+  return `${input}.${raw.toString("base64url")}`;
+}
+function compose(...args) {
+  return execFileSync("docker", ["compose", "-f", "docker-compose.yml", "--env-file", ".runtime/compose.env", ...args],
+    { cwd: directory, timeout: 20_000, encoding: "utf8" }).trim();
+}
+
+let total = 0;
+let passed = 0;
+async function check(label, exercise) {
+  total++;
+  try {
+    await exercise();
+    passed++;
+    console.log(`PASS ${label}`);
+  } catch (error) {
+    console.error(`FAIL ${label} — ${error.message.replace(/\s+/g, " ").trim()}`);
+  }
+}
+
+await check("Nginx TLS 1.3, edge headers and SNI/Host binding", async () => {
+  status(await call(url("verifier")), 200);
+  status(await call(url("verifier"), { headers: { Host: host("selfcare") } }), 421);
+  status(await call(url("incident.operator")), 308);
+  status(await call(url("unrouted")), 404);
+  await assert.rejects(exchange(url("verifier"), { tls: { minVersion: "TLSv1.2", maxVersion: "TLSv1.2" } }),
+    { code: /^(?:ERR_SSL_.*PROTOCOL_VERSION|EPROTO)$/ });
+});
+await check("TLS rejects default trust and an unrelated CA", async () => {
+  const error = { code: /^(?:UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|SELF_SIGNED_CERT_IN_CHAIN)$/ };
+  await assert.rejects(exchange(url("verifier"), { tls: { ca: undefined } }), error);
+  await assert.rejects(exchange(url("verifier"), { tls: { ca: runtime("material/device-root.pem") } }), error);
+});
+
+await check("PostgreSQL 18 and exact Wallet Provider V1–V4 and ABCA V1 Flyway migrations", () => {
+  const query = (database, sql) => compose("exec", "-T", "postgres", "psql", "-U", "demo_admin", "-d", database, "-At",
+    "-v", "ON_ERROR_STOP=1", "-c", sql);
+  assert.match(query("wallet", "SHOW server_version;"), /^18\./);
+  const history = "SELECT version || ':' || script FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank;";
+  assert.equal(query("wallet", history), [
+    "1:V1__wallet_provider.sql", "2:V2__selfcare_recovery_enrollment.sql",
+    "3:V3__multi_unit_entitlement.sql", "4:V4__verifier_wallet_provisioning.sql",
+  ].join("\n"));
+  assert.equal(query("abca", history), "1:V1__abca.sql");
+  assert.equal(query("wallet", `SELECT count(*) FROM information_schema.tables WHERE table_schema='public'
+    AND table_name IN ('wp_bootstrap','wp_unit','wp_issuer_nonce','wp_status_index','wp_issuance_process',
+    'wp_issuance_leg','wp_target_key','wp_cleanup','wp_lifecycle_state','wp_lifecycle_outbox',
+    'wp_recovery_enrollment','wp_w2w_fixture','wp_w2w_reader_key','wp_w2w_provision_attempt');`), "14");
+  assert.equal(query("wallet", `SELECT count(*) FROM information_schema.columns WHERE table_schema='public'
+    AND table_name='wp_bootstrap' AND column_name='additional_unit';`), "1");
+  assert.equal(query("abca", `SELECT count(*) FROM information_schema.tables WHERE table_schema='public'
+    AND table_name IN ('bgow_abca_challenge','bgow_abca_client_status');`), "2");
+});
+
+await check("Keycloak 26.6.2 publishes live workforce discovery and ES256 JWKS", async () => {
+  assert.match(compose("exec", "-T", "keycloak", "/opt/keycloak/bin/kc.sh", "--version"), /Keycloak 26\.6\.2\b/);
+  const discovery = json(await call(new URL(issuer + "/.well-known/openid-configuration")));
+  assert.equal(discovery.issuer, issuer);
+  assert.equal(discovery.authorization_endpoint, issuer + "/protocol/openid-connect/auth");
+  assert.equal(discovery.jwks_uri, issuer + "/protocol/openid-connect/certs");
+  const jwks = json(await call(new URL(discovery.jwks_uri)));
+  const es256 = jwks.keys.find((key) => key.alg === "ES256" && key.use === "sig" && key.crv === "P-256");
+  assert.ok(es256?.kid);
+  assert.equal(createPublicKey({ key: es256, format: "jwk" }).asymmetricKeyType, "ec");
+});
+
+const { useCaseId, channel, requestedClaims } = REGISTERED_USE_CASES["RP-SYN-EGOV-LOGIN"];
+const intent = { useCaseId, channel, requestedClaims };
+await check("Verifier Portal creates a live Kotlin ES256 OpenID4VP request", async () => {
+  const waiting = json(await post(url("verifier", "/api/presentations"), intent), 201);
+  assert.match(waiting.reference, /^[A-Za-z0-9_-]{43}$/);
+  assert.ok(waiting.expiresAt > Date.now());
+  const requestUri = new URL(new URL(waiting.engagement).searchParams.get("request_uri"));
+  assert.equal(requestUri.origin, url("egov-login.rp").origin);
+  const requestObject = status(await call(requestUri), 200);
+  const embeddedCert = JSON.parse(b64(requestObject.text.split(".")[0])).x5c[0];
+  const leaf = new X509Certificate(Buffer.from(embeddedCert, "base64"));
+  assert.ok(leaf.verify(pin("rp-root")), "Verifier access leaf is bound to the independently generated run RP root");
+  const { header, payload } = compactJws(requestObject.text, leaf.publicKey);
+  assert.equal(header.typ, "oauth-authz-req+jwt");
+  assert.equal(payload.response_uri, requestUri.href.replace("/request/", "/response/"));
+  assert.equal(payload.client_id, `x509_hash:${sha256(leaf.raw).toString("base64url")}`);
+  status(await post(url("verifier", "/api/presentation-results"), { reference: waiting.reference }), 202);
+  assert.equal(json(await post(url("verifier", "/api/presentation-cancellations"), { reference: waiting.reference })).state, "CANCELLED");
+});
+
+await check("Verifier refuses client verdicts and keeps the protected control API private", async () => {
+  const forged = await post(url("verifier", "/api/presentations"), { ...intent, verdict: "VALID" });
+  assert.equal(json(forged, 400).error, "REQUEST_SHAPE_REJECTED");
+  const result = await post(url("verifier", "/api/presentation-results"), { reference: opaque(32), verdict: "VALID" });
+  assert.equal(json(result, 400).error, "MALFORMED_INPUT_REJECTED");
+  status(await post(url("egov-login.rp", "/v1/presentations"), { channel, requestedClaims }), 404);
+  status(await call(url("verifier-backend", "/v1/presentations")), 404);
+});
+
+await check("Kotlin Catalogue serves a signed release-bound snapshot with matching digests", async () => {
+  status(await call(url("catalogue", "/health")), 200);
+  const snapshot = json(await call(url("catalogue", "/snapshots/current")));
+  const { payload } = compactJws(snapshot.release_manifest, pin("release-manifest-signer"));
+  assert.equal(payload.run_id, runId);
+  assert.equal(payload.execution_overlay, "SYNTHETIC_FULL_V1");
+  const digest = sha256(b64(snapshot.profile_index)).toString("hex");
+  assert.equal(payload.active_local_profile_manifest_digest, digest);
+  const index = JSON.parse(b64(snapshot.profile_index));
+  for (const name of ["definition", "state", "deployment"]) {
+    assert.equal(index[`${name}_sha256`], sha256(b64(snapshot[name])).toString("hex"));
+  }
+  assert.deepEqual(json(await call(url("catalogue", `/snapshots/${digest}`))), snapshot);
+});
+
+await check("Kotlin Attestation issues a verified Membership SD-JWT and signed status list", async () => {
+  assert.equal(json(await call(url("attest", "/health"))).status, "UP");
+  const route = "/.well-known/openid-credential-issuer";
+  const metadata = json(await call(url("attest", route)));
+  assert.equal(metadata.credential_issuer, url("membership.issuer").origin);
+  assert.deepEqual(json(await call(url("membership.issuer", route))), metadata);
+  const offer = json(await post(url("membership.issuer", "/credential-offer"), { mode: "IMMEDIATE" }));
+  assert.equal(offer.credential_issuer, metadata.credential_issuer);
+  assert.match(offer.grants.authorization_code.issuer_state, /^[A-Za-z0-9_-]{22}$/);
+  const { c_nonce: nonce } = json(await call(url("membership.issuer", "/nonce"), { method: "POST" }));
+  assert.equal(b64(nonce).length, 32);
+
+  const release = json(await call(url("catalogue", "/snapshots/current")));
+  const membership = JSON.parse(b64(release.definition)).membership;
+  const dpop = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const holder = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const walletJwk = dpop.publicKey.export({ format: "jwk" });
+  const holderJwk = holder.publicKey.export({ format: "jwk" });
+  const runtimeKey = (label) => createPrivateKey({ key: runtime(`material/${label}.key`), format: "der", type: "pkcs8" });
+  const attester = runtimeKey("membership-attester");
+  const x5c = [runtime("material/membership-attester.cer").toString("base64")];
+  const authority = runtimeKey("membership-authorisation-signer");
+  const iat = Math.floor(Date.now() / 1000);
+  const exp = iat + 600;
+  const reference = (kind) => ({
+    exp, status: { status_list: { idx: 55, uri: `https://${host("status")}/${kind}/v1/${runId}/demo` } },
+  });
+  const wia = fixtureJws({ typ: "oauth-client-attestation+jwt", x5c },
+    { cnf: { jwk: walletJwk }, exp, client_status: reference("wia") }, attester);
+  const ka = fixtureJws({ typ: "key-attestation+jwt", x5c }, {
+    attested_keys: [holderJwk], certification: `https://${host("certification")}/key-storage/v1`,
+    iat, exp, nonce, key_storage: ["iso_18045_high"], user_authentication: ["iso_18045_high"], key_storage_status: reference("ka"),
+  }, attester);
+  const proof = fixtureJws({ typ: "openid4vci-proof+jwt", jwk: holderJwk, key_attestation: ka },
+    { aud: metadata.credential_issuer, iat, nonce }, holder.privateKey);
+  const token = fixtureJws({
+    typ: "at+jwt", kid: `membership-authorisation-signer.${sha256(runtime("material/membership-authorisation-signer.pub")).toString("base64url")}`,
+  }, {
+    iss: offer.grants.authorization_code.authorization_server, aud: metadata.credential_issuer, scope: membership.profile_id,
+    run_id: runId, issuer_state: offer.grants.authorization_code.issuer_state, iat, exp, jti: opaque(16),
+    mode: "IMMEDIATE", trigger: "NONE", wia_sha256: sha256(wia).toString("hex"), ka_sha256: [sha256(ka).toString("hex")],
+    snapshot_reference: sha256(b64(release.profile_index)).toString("hex"),
+    cnf: { jkt: sha256(canonicalize(walletJwk)).toString("base64url") },
+  }, authority);
+  const dpopJwt = fixtureJws({ typ: "dpop+jwt", jwk: walletJwk }, {
+    htu: metadata.credential_endpoint, htm: "POST", jti: opaque(16), iat, ath: sha256(token).toString("base64url"),
+  }, dpop.privateKey);
+  const issued = json(await post(new URL(metadata.credential_endpoint), {
+    credential_configuration_id: membership.profile_id, proofs: { jwt: [proof] },
+  }, { authorization: `DPoP ${token}`, DPoP: dpopJwt, "OAuth-Client-Attestation": wia }));
+  assert.equal(issued.credentials.length, 1);
+  const [compact, disclosure, end] = issued.credentials[0].credential.split("~");
+  assert.equal(end, "");
+  const { payload } = compactJws(compact, pin("membership-credential-signer"));
+  assert.equal(payload.vct, membership.vct);
+  assert.equal(payload.iss, metadata.credential_issuer);
+  assert.deepEqual(payload.cnf.jwk, holderJwk);
+  assert.deepEqual(payload._sd, [sha256(disclosure).toString("base64url")]);
+  assert.deepEqual(JSON.parse(b64(disclosure)).slice(1), ["member", true]);
+  const statusUri = payload.status.status_list.uri;
+  const signedStatus = status(await call(new URL(statusUri)), 200);
+  const published = compactJws(signedStatus.text, pin("membership-status-signer"));
+  assert.equal(published.payload.sub, statusUri);
+});
+
+await check("Kotlin Trust serves healthy, independently verified projection and time-anchor JWS", async () => {
+  assert.equal(json(await call(url("trust", "/health"))).status, "UP");
+  for (const [path, key] of [["projection", "trust-projection"], ["trusted-time", "trusted-time"]]) {
+    const response = status(await call(url("trust", `/${path}/${runId}/current.jws`)), 200);
+    const { payload } = compactJws(response.text, pin(key));
+    assert.equal(payload.run_id, runId);
+    assert.equal(response.headers.etag, `"${sha256(response.bytes).toString("hex")}"`);
+  }
+});
+
+await check("CTR-044 Device Signing serves a 256-bit challenge and a CA-signed CRL", async () => {
+  assert.equal(json(await call(url("trust", "/device-signing-health"))).status, "UP");
+  const path = `/device-signing/${runId}`;
+  const challenge = json(await post(url("trust", path + "/challenge"), {
+    run_id: runId, profile_id: "synthetic-device-signing-v1", request_id: opaque(16), csr_sha256: "f".repeat(64),
+  }));
+  assert.equal(b64(challenge.challenge).length, 32);
+  const crl = status(await call(url("trust", path + "/crl.crl")), 200);
+  assert.equal(crl.headers["content-type"], "application/pkix-crl");
+  const result = spawnSync("openssl", ["crl", "-inform", "DER", "-noout", "-verify",
+    "-CAfile", ".runtime/material/device-root.pem"], { cwd: directory, input: crl.bytes, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /verify OK/);
+});
+
+await check("Real Kotlin PID Provider serves issuer metadata through Nginx", async () => {
+  assert.equal(json(await call(url("pid", "/health"))).status, "UP");
+  const metadata = json(await call(url("pid", "/.well-known/openid-credential-issuer")));
+  assert.equal(Object.keys(metadata.credential_configurations_supported).length, 2);
+  const keys = json(await call(url("pid", `/oauth/${runId}/jwks.json`)));
+  assert.equal(keys.keys[0].alg, "ES256");
+});
+
+await check("Go transparency and witness handlers answer on the private Docker network", () => {
+  const result = compose("exec", "-T", "verifier-portal", "node", "-e", `
+    (async () => {
+      for (const url of ['http://transparency:8080/release', 'http://witness:8080/verify-and-archive']) {
+        const response = await fetch(url);
+        if (response.status !== 400 || (await response.text()).trim() !== 'request rejected') process.exit(1);
+      }
+      console.log('2/2');
+    })().catch(() => process.exit(1));`);
+  assert.equal(result, "2/2");
+});
+
+function formAction(page, id) {
+  const tag = page.text.match(new RegExp(`<form\\b[^>]*\\bid="${id}"[^>]*>`))?.[0];
+  assert.ok(tag, `Keycloak form ${id} missing`);
+  const action = /\baction="([^"]+)"/.exec(tag)?.[1];
+  assert.ok(action, `Keycloak form ${id} action missing`);
+  const target = new URL(action.replaceAll("&amp;", "&"), identity);
+  assert.equal(target.origin, identity.origin);
+  return target;
+}
+
+async function signIn(module, name) {
+  const config = moduleConfig(module);
+  const target = new URL(config.origin);
+  const cookieJar = new Map();
+  function keycloakCookies(response) {
+    for (const header of response.headers["set-cookie"] ?? []) {
+      const token = header.split(";", 1)[0];
+      cookieJar.set(token.slice(0, token.indexOf("=")), token);
+    }
+  }
+  const cookieHeaders = () => ({ cookie: [...cookieJar.values()].join("; "), origin: identity.origin });
+  const account = JSON.parse(runtime("workforce-credentials.json")).find(({ username }) => username === name);
+  assert.ok(account);
+
+  const begin = status(await call(new URL(config.path + "/login?lang=en", target)), 303);
+  const loginCookie = secureCookie(begin, config.cookie + "-login");
+  const authorization = new URL(begin.headers.location);
+  assert.equal(authorization.origin, identity.origin);
+  assert.equal(authorization.searchParams.get("client_id"), config.audience);
+  assert.equal(authorization.searchParams.get("code_challenge_method"), "S256");
+  const loginPage = status(await call(authorization), 200);
+  keycloakCookies(loginPage);
+  const webAuthn = status(await form(formAction(loginPage, "kc-form-login"),
+    { username: account.username, password: account.password, credentialId: "" }, cookieHeaders()), 200);
+  keycloakCookies(webAuthn);
+  const challenge = /challenge\s*:\s*"([A-Za-z0-9_-]+)"/.exec(webAuthn.text)?.[1];
+  assert.ok(challenge, "Keycloak WebAuthn challenge missing");
+  assert.match(webAuthn.text, /userVerification\s*:\s*"required"/);
+  const clientData = Buffer.from(JSON.stringify({ type: "webauthn.get", origin: identity.origin, challenge, crossOrigin: false }));
+  const counter = Buffer.alloc(4);
+  counter.writeUInt32BE(Date.now() >>> 0);
+  const authenticatorData = Buffer.concat([sha256(identity.hostname), Buffer.of(0x05), counter]);
+  const assertion = sign("sha256", Buffer.concat([authenticatorData, sha256(clientData)]), account.privateKey);
+  const grant = status(await form(formAction(webAuthn, "webauth"), {
+    clientDataJSON: clientData.toString("base64url"), authenticatorData: authenticatorData.toString("base64url"),
+    signature: assertion.toString("base64url"), credentialId: account.credentialId, userHandle: "", error: "",
+  }, cookieHeaders()), 302);
+  const callback = new URL(grant.headers.location);
+  assert.equal(callback.origin, config.origin);
+  assert.equal(callback.pathname, config.path + "/callback");
+  assert.ok(callback.searchParams.get("code"), "Keycloak did not grant an authorization code");
+
+  const session = status(await call(callback, { headers: { cookie: loginCookie, accept: "application/json" } }), 303);
+  const cookie = secureCookie(session, config.cookie);
+  const page = status(await call(new URL(session.headers.location, config.origin), { headers: { cookie } }), 200);
+  assert.match(page.text, /name="csrf"/);
+  return { config, cookie, page };
+}
+
+for (const [module, account] of Object.entries({
+  audit: "auditor", "rp-registrar": "registrar", "provider-registrar": "registrar", incident: "maker", approval: "key-custodian",
+})) {
+  await check(`Operator ${module} has an isolated TLS host and a live Keycloak WebAuthn session`, async () => {
+    const config = moduleConfig(module);
+    assert.ok(Object.hasOwn(MODULES, module));
+    status(await call(new URL(config.path, config.origin)), 200);
+    const { cookie } = await signIn(module, account);
+    const foreign = moduleConfig(module === "audit" ? "incident" : "audit");
+    assert.equal(json(await call(new URL(foreign.path, foreign.origin), { headers: { cookie, accept: "application/json" } }), 403).error,
+      "MODULE_BINDING_REJECTED");
+  });
+}
+await check("Authenticated AUDITOR write is refused by the real Operator Portal", async () => {
+  const { config, cookie, page } = await signIn("audit", "auditor");
+  const refusal = await form(new URL(config.path + "/actions", config.origin),
+    { csrf: field(page.text, "csrf"), action: "REQUEST_RELEASE" },
+    { cookie, origin: config.origin, accept: "application/json" });
+  assert.equal(json(refusal, 403).error, "AUDITOR_WRITE_DENIED");
+});
+
+await check("Self-care serves FULL pages and calls the real Wallet Provider authority", async () => {
+  for (const path of ["/", "/enroll", "/status", "/multi-unit", "/migration", "/rights", "/full.js"]) {
+    status(await call(url("selfcare", path)), 200);
+  }
+  const target = url("selfcare", "/api/full/auth/start");
+  const response = json(await post(target, { accountReference: opaque(16) }, { origin: target.origin }));
+  assert.match(response.challenge, /^[A-Za-z0-9_-]{43}$/);
+  assert.ok(response.expiresAt > Date.now());
+});
+
+async function browser(label) {
+  const page = status(await call(url(label, "/?lang=en")), 200);
+  const cookie = secureCookie(page, "__Host-bgow-demo-form");
+  const csrf = field(page.text, "csrf");
+  return (path, values) => form(url(label, path + "?lang=en"), { csrf, ...values }, { cookie, origin: url(label).origin });
+}
+
+await check("Mailbox delivers a CTR-015 notice with a 256-bit read challenge and refuses replay", async () => {
+  const key = settings.BGOW_MAILBOX_INGRESS_KEY;
+  const machine = (path, value) => post(url("mailbox", path), value, { authorization: `Bearer ${key}` });
+  const binding = { run_id: runId, destination: opaque(16), read_action: READ_ACTION };
+  const time = new Date().toISOString();
+  const notice = { contract_id: "CTR-015", profile: SINK, run_id: runId, destination: binding.destination,
+    template_id: TEMPLATE, committed_at: time, queued_at: time };
+  assert.deepEqual(json(await machine("/api/notice", notice), 202), { state: "QUEUED", attempts: 0 });
+  let receipt;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    receipt = json(await machine("/api/receipt", binding));
+    if (receipt.state === "DELIVERED") break;
+    await delay(100);
+  }
+  assert.deepEqual(receipt, { state: "DELIVERED", attempts: 1 });
+  const { challenge, expires_at } = json(await machine("/api/challenge", binding), 201);
+  assert.equal(b64(challenge).length, 32);
+  assert.ok(Date.parse(expires_at) > Date.now());
+  const read = await browser("mailbox");
+  assert.match(status(await read("/read", { ...binding, challenge }), 200).text, /id="notice-body"/);
+  assert.doesNotMatch(status(await read("/read", { ...binding, challenge }), 403).text, /id="notice-body"/);
+  status(await machine("/api/challenge", binding), 409);
+});
+
+function outcomes(html, wallet, psp, payment) {
+  for (const [scope, value] of Object.entries({ wallet, psp, payment })) {
+    assert.ok(html.includes(`id="${scope}-outcome" lang="en">${value}</dd>`), `Unexpected ${scope} outcome`);
+  }
+}
+for (const [type, transaction] of Object.entries(TRANSACTIONS)) {
+  await check(`TS12 PSP ${type} keeps wallet, PSP and settlement states independent`, async () => {
+    const submit = await browser("payment.rp");
+    const start = status(await submit("/start", { profile: PROFILE, transaction_type: type }), 201);
+    const id = field(start.text, "id");
+    const binding = field(start.text, "binding");
+    const payload = canonicalize({
+      type: transaction.type, payload: fixtureRequest(type, id).payload,
+      credential_ids: ["synthetic-sca-attestation"], transaction_data_hashes_alg: ["sha-256"],
+    });
+    assert.equal(binding, sha256(Buffer.from(payload).toString("base64url")).toString("hex"));
+    outcomes(start.text, "PENDING", "PENDING", "NOT_STARTED");
+    const act = (stage, outcome) => submit("/outcome", { id, binding, stage, outcome });
+    status(await act("psp", "ACK"), 409);
+    status(await act("payment", "SETTLED"), 409);
+    outcomes(status(await act("wallet", "VALID"), 200).text, "VALID", "PENDING", "NOT_STARTED");
+    status(await act("payment", "SETTLED"), 409);
+    outcomes(status(await act("psp", "ACK"), 200).text, "VALID", "ACK", "NOT_STARTED");
+    const settlement = await act("payment", "SETTLED");
+    if (type === "PAYMENT") outcomes(status(settlement, 200).text, "VALID", "ACK", "SETTLED");
+    else status(settlement, 409);
+  });
+}
+
+console.log(`\nLive Docker smoke: ${passed}/${total} passed, ${total - passed} failed.`);
+process.exitCode = passed === total ? 0 : 1;

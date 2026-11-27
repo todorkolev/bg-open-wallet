@@ -1,0 +1,73 @@
+# BG Open Wallet Docker demo
+
+**SYNTHETIC TEST / NOT CERTIFIED**
+
+Run from the repository root with Docker Engine and Compose v2.24 or later,
+a JDK 25, Node.js 24, Python 3, Bash, GNU tar and OpenSSL 3. Set `JAVA_HOME`
+to the JDK. The first run pulls the base images and reuses the Gradle dependency
+cache. Gradle uses the repository's provisioned Maven mirror when available.
+
+```sh
+./infra/demo-stack/up.sh
+node infra/demo-stack/smoke-live-docker.mjs
+./infra/demo-stack/down.sh
+```
+
+Bring-up compiles the repository's Kotlin services in a temporary source tree
+and builds the Docker images from staged outputs. It generates a new CA and
+synthetic signing material on each fresh run. The Compose project binds only
+Nginx on `127.0.0.1:443`. It keeps workload ports on an internal Docker
+network and forwards the canonical TLS authorities by SNI and Host. Membership
+and Trust also use verified TLS 1.3 between Nginx and their own listeners.
+PostgreSQL 18 gives Wallet Provider, ABCA, PID and Keycloak separate databases.
+Flyway applies the repository SQL before dependent services start. Go
+transparency and witness run on the private network.
+
+The smoke uses the run CA directly, so it needs no host DNS, OS trust changes or
+browser. It verifies TLS 1.3, hostname binding, edge headers, TLS 1.2 rejection,
+and rejection with default trust and a foreign CA. It queries Flyway history and
+the tables inside PostgreSQL and exercises the Go HTTP handlers from another
+container on the private network.
+
+## Browser or emulator
+
+Resolve the following names to the machine running Docker. On the same machine,
+add this entry to the local hosts file.
+
+```text
+127.0.0.1 verifier.bg-open-wallet.test selfcare.bg-open-wallet.test mailbox.bg-open-wallet.test payment.rp.bg-open-wallet.test
+127.0.0.1 identity.bg-open-wallet.test catalogue.bg-open-wallet.test attest.bg-open-wallet.test membership.issuer.bg-open-wallet.test
+127.0.0.1 trust.bg-open-wallet.test status.bg-open-wallet.test pid.bg-open-wallet.test egov-login.rp.bg-open-wallet.test
+127.0.0.1 audit.operator.bg-open-wallet.test rp-registrar.operator.bg-open-wallet.test provider-registrar.operator.bg-open-wallet.test
+127.0.0.1 incident.operator.bg-open-wallet.test incident-review.operator.bg-open-wallet.test approval.operator.bg-open-wallet.test
+```
+
+Import `infra/demo-stack/.runtime/tls/root-ca.pem` into a dedicated browser or
+emulator test trust store. On an emulator, resolve the names to the reachable
+host address, such as `10.0.2.2` with the standard Android emulator. Use
+`BGOW_DEMO_BIND_IP` if the edge must listen on a different host address.
+`BGOW_DEMO_HTTPS_PORT` changes the port the host smoke connects to. Browser
+flows use port 443 because the repository's canonical OIDC callbacks and
+wallet URIs omit a port.
+
+`down.sh` removes the project's containers, networks, database volumes and
+`.runtime/` secrets. Docker retains the built images as a local cache. Remove
+the run CA from the test trust store after use.
+
+## Synthetic dependencies
+
+The FULL workforce realm imports all five roles and module clients. It uses
+Keycloak's local ES256 key and builds the repository's MFA gate and claims mapper
+for the actual Keycloak 26.6.2 image. A demo mapper supplies the portal's access-token
+subject and encodes Keycloak's contextual replay ID. The smoke uses ephemeral synthetic WebAuthn
+authenticators, completes real authorization-code exchanges and checks rejection
+of foreign module cookies and an authenticated AUDITOR write. Operator read
+models are empty synthetic projections with writes refused.
+
+The Verifier proves the e-government OpenID4VP signed request path. Membership
+proves issuance against local synthetic authorization and wallet attestation
+keys and publishes its signed status list. Wallet Provider uses the real
+JDBC-backed Self-care HTTP API with synthetic local signers. Trust and CTR-044
+use run-scoped local keys. This topology provides demo evidence for the checked
+paths. Production workloads require independently governed trust material,
+workload identity, and the configured OPS-KEYS broker.

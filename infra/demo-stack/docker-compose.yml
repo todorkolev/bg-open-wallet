@@ -1,0 +1,314 @@
+name: bgow-demo-stack
+
+x-service: &hardened
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+  networks: [workloads]
+
+x-probe: &probe
+  interval: 3s
+  timeout: 5s
+  start_period: 20s
+  retries: 20
+
+x-web: &web
+  <<: *hardened
+  image: bgow-demo-stack-web
+  build:
+    context: .runtime/web
+    dockerfile: ../../Dockerfile.web
+
+x-jvm: &jvm
+  <<: *hardened
+  image: bgow-demo-stack-jvm
+  build:
+    context: .runtime/jvm
+    dockerfile: ../../Dockerfile.jvm
+  environment:
+    BGOW_RUN_ID: ${BGOW_RUN_ID:-}
+  healthcheck: &jvm-health
+    <<: *probe
+    test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/health']
+
+x-go: &go
+  <<: *hardened
+  image: bgow-demo-stack-go
+  build:
+    context: .runtime/go
+    dockerfile: ../../Dockerfile.go
+  tmpfs: [/tmp, '/state:uid=1000,gid=1000,mode=0700']
+  healthcheck:
+    <<: *probe
+    test: [CMD-SHELL, 'nc -z 127.0.0.1 8080']
+
+x-operator: &operator
+  <<: *web
+  command: [node, apps/operator-portal/src/server.ts]
+  environment: &operator-env
+    OPERATOR_ISSUER: https://identity.bg-open-wallet.test/realms/bgow-synthetic-full-workforce
+    OPERATOR_BACKEND_ORIGIN: https://operator-backend.bg-open-wallet.test:8444
+    NODE_EXTRA_CA_CERTS: /run/tls/root-ca.pem
+  volumes: [./.runtime/tls/root-ca.pem:/run/tls/root-ca.pem:ro]
+  healthcheck:
+    <<: *probe
+    test: [CMD-SHELL, 'wget -q -O /dev/null --header="Host: $$OPERATOR_HOST.operator.bg-open-wallet.test" http://127.0.0.1:8080/health']
+
+services:
+  postgres:
+    <<: *hardened
+    image: postgres:18-alpine
+    user: '70:70'
+    read_only: false
+    environment:
+      POSTGRES_USER: demo_admin
+      POSTGRES_DB: demo_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:-}
+      BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-demo-databases.sh:ro
+    healthcheck:
+      <<: *probe
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+
+  migrate:
+    <<: *jvm
+    command: [migrate]
+    environment:
+      BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
+    volumes:
+      - ../../services/wallet-provider/src/main/resources/db/migration:/migrations/wallet:ro
+      - ../../services/pid-provider/abca-extension/src/main/resources/db/abca:/migrations/abca:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck: {disable: true}
+
+  keycloak-import:
+    <<: &keycloak
+      <<: *hardened
+      image: bgow-demo-stack-keycloak:26.6.2
+      build:
+        context: .runtime/keycloak
+        dockerfile: ../../Dockerfile.keycloak
+      environment:
+        KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+        KC_DB_USERNAME: keycloak
+        KC_DB_PASSWORD: ${KC_DB_PASSWORD:-}
+        KC_HOSTNAME: https://identity.bg-open-wallet.test
+        KC_HTTP_ENABLED: 'true'
+        KC_PROXY_HEADERS: xforwarded
+        KC_CACHE: local
+        JAVA_OPTS_APPEND: '-XX:ActiveProcessorCount=2 -Xmx512m -Dquarkus.transaction-manager.object-store.directory=/tmp/transaction-logs'
+    command: [import, --optimized, --file, /opt/keycloak/data/import/workforce-realm.json, --override, 'false']
+    volumes: [./.runtime/workforce-realm.json:/opt/keycloak/data/import/workforce-realm.json:ro]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  keycloak:
+    <<: *keycloak
+    command: [start, --optimized]
+    depends_on:
+      keycloak-import: {condition: service_completed_successfully}
+    healthcheck:
+      <<: *probe
+      start_period: 45s
+      test: [CMD, bash, -ec, 'exec 3<>/dev/tcp/127.0.0.1/9000; printf "GET /health/ready HTTP/1.0\r\n\r\n" >&3; read -r line <&3; [[ "$$line" == *" 200 "* ]]']
+
+  svc-verifier:
+    <<: *jvm
+    command: [verifier]
+    volumes:
+      - ./.runtime/material/rp-root.key:/run/material/rp-root.key:ro
+      - ./.runtime/material/rp-root.pub:/run/material/rp-root.pub:ro
+    healthcheck:
+      <<: *jvm-health
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8082/health']
+    environment:
+      BGOW_RUN_ID: ${BGOW_RUN_ID:-}
+      BGOW_VERIFIER_BACKEND_TOKEN: ${BGOW_VERIFIER_BACKEND_TOKEN:-}
+
+  svc-catalogue:
+    <<: *jvm
+    command: [catalogue]
+    volumes:
+      - ./.runtime/material/release-manifest-signer.key:/run/material/release-manifest-signer.key:ro
+      - ./.runtime/material/release-manifest-signer.pub:/run/material/release-manifest-signer.pub:ro
+      - ./.runtime/material/membership-credential-signer.pub:/run/material/membership-credential-signer.pub:ro
+
+  svc-attest:
+    <<: *jvm
+    command: [attest]
+    volumes:
+      - ./.runtime/tls/workload.p12:/run/tls/workload.p12:ro
+      - ./.runtime/material/release-manifest-signer.pub:/run/material/release-manifest-signer.pub:ro
+      - ./.runtime/material/membership-credential-signer.key:/run/material/membership-credential-signer.key:ro
+      - ./.runtime/material/membership-authorisation-signer.pub:/run/material/membership-authorisation-signer.pub:ro
+      - ./.runtime/material/membership-attestation-ca.pub:/run/material/membership-attestation-ca.pub:ro
+      - ./.runtime/material/membership-status-signer.key:/run/material/membership-status-signer.key:ro
+      - ./.runtime/material/membership-status-signer.pub:/run/material/membership-status-signer.pub:ro
+      - ./.runtime/material/membership-credential-signer.pub:/run/material/membership-credential-signer.pub:ro
+    depends_on:
+      svc-catalogue: {condition: service_healthy}
+    healthcheck:
+      <<: *jvm-health
+      test: [CMD-SHELL, 'nc -z 127.0.0.1 8443']
+
+  svc-trust:
+    <<: *jvm
+    command: [trust]
+    volumes:
+      - ./.runtime/tls/workload.p12:/run/tls/workload.p12:ro
+      - ./.runtime/material/trust-projection.key:/run/material/trust-projection.key:ro
+      - ./.runtime/material/trust-projection.pub:/run/material/trust-projection.pub:ro
+      - ./.runtime/material/trusted-time.key:/run/material/trusted-time.key:ro
+      - ./.runtime/material/trusted-time.pub:/run/material/trusted-time.pub:ro
+    healthcheck:
+      <<: *jvm-health
+      test: [CMD-SHELL, 'nc -z 127.0.0.1 8443']
+
+  svc-device-signing:
+    <<: *jvm
+    command: [device-signing]
+    volumes:
+      - ./.runtime/material/device-root.key:/run/material/device-root.key:ro
+      - ./.runtime/material/device-root.pub:/run/material/device-root.pub:ro
+
+  svc-wp:
+    <<: *jvm
+    command: [wallet]
+    environment:
+      BGOW_RUN_ID: ${BGOW_RUN_ID:-}
+      BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      <<: *jvm-health
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/readyz']
+
+  svc-pid:
+    <<: *jvm
+    entrypoint: [/bin/sh, /demo/pid-entrypoint.sh]
+    env_file:
+      - path: .runtime/pid.env
+        required: false
+    environment:
+      BGOW_RUN_ID: ${BGOW_RUN_ID:-}
+      BGOW_PID_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck: *jvm-health
+
+  transparency:
+    <<: *go
+    command: [/usr/local/bin/transparency]
+    environment:
+      BGOW_TRANSPARENCY_ROOT: /state
+      BGOW_TRANSPARENCY_LISTEN: :8080
+      BGOW_WITNESS_ENDPOINT: http://witness:8080
+    depends_on:
+      witness: {condition: service_healthy}
+
+  witness:
+    <<: *go
+    command: [/usr/local/bin/witness]
+    environment:
+      BGOW_WITNESS_ARCHIVE_ROOT: /state
+      BGOW_WITNESS_LISTEN: :8080
+
+  verifier-portal:
+    <<: *web
+    command: [node, apps/verifier/src/server.ts]
+    environment:
+      BGOW_VERIFIER_LISTEN_HOST: 0.0.0.0
+      BGOW_VERIFIER_BACKEND_URL: https://verifier-backend.bg-open-wallet.test:8444
+      BGOW_VERIFIER_BACKEND_TOKEN: ${BGOW_VERIFIER_BACKEND_TOKEN:-}
+      BGOW_VERIFIER_RUN_ID: ${BGOW_RUN_ID:-}
+      BGOW_VERIFIER_SESSION_DIR: /tmp/verifier
+      NODE_EXTRA_CA_CERTS: /run/tls/root-ca.pem
+    volumes: [./.runtime/tls/root-ca.pem:/run/tls/root-ca.pem:ro]
+    healthcheck: &web-health
+      <<: *probe
+      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/']
+
+  selfcare-portal:
+    <<: *web
+    command: [node, apps/selfcare-portal/src/server.ts]
+    environment:
+      BGOW_EXECUTION_OVERLAY: SYNTHETIC_FULL_V1
+      BGOW_SELFCARE_WALLET_PROVIDER_URL: http://svc-wp:8080
+    healthcheck: *web-health
+
+  operator-portal:
+    <<: *operator
+    environment: {<<: *operator-env, OPERATOR_MODULE: audit, OPERATOR_HOST: audit}
+
+  operator-rp-registrar:
+    <<: *operator
+    environment: {<<: *operator-env, OPERATOR_MODULE: rp-registrar, OPERATOR_HOST: rp-registrar}
+
+  operator-provider-registrar:
+    <<: *operator
+    environment: {<<: *operator-env, OPERATOR_MODULE: provider-registrar, OPERATOR_HOST: provider-registrar}
+
+  operator-incident:
+    <<: *operator
+    environment: {<<: *operator-env, OPERATOR_MODULE: incident, OPERATOR_HOST: incident-review}
+
+  operator-approval:
+    <<: *operator
+    environment: {<<: *operator-env, OPERATOR_MODULE: approval, OPERATOR_HOST: approval}
+
+  operator-reads:
+    <<: *web
+    command: [node, operator-reads.mjs]
+    healthcheck: *web-health
+
+  mailbox-viewer:
+    <<: *web
+    command: [node, packages/testkit/demo/server.mjs, mailbox]
+    environment:
+      BGOW_DEMO_BIND: 0.0.0.0
+      BGOW_MAILBOX_INGRESS_KEY: ${BGOW_MAILBOX_INGRESS_KEY:-}
+    healthcheck:
+      <<: *web-health
+      test: [CMD-SHELL, 'wget -q -O /dev/null --header="Host: mailbox.bg-open-wallet.test" http://127.0.0.1:8080/']
+
+  psp-demo:
+    <<: *web
+    command: [node, packages/testkit/demo/server.mjs, payment]
+    environment: {BGOW_DEMO_BIND: 0.0.0.0}
+    healthcheck:
+      <<: *web-health
+      test: [CMD-SHELL, 'wget -q -O /dev/null --header="Host: payment.rp.bg-open-wallet.test" http://127.0.0.1:8080/']
+
+  edge-nginx:
+    <<: *hardened
+    image: nginxinc/nginx-unprivileged:alpine
+    entrypoint: [nginx, -g, 'daemon off;']
+    ports: ['${BGOW_DEMO_BIND_IP:-127.0.0.1}:${BGOW_DEMO_HTTPS_PORT:-443}:443']
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./.runtime/tls/edge.pem:/run/tls/edge.pem:ro
+      - ./.runtime/tls/edge.key:/run/tls/edge.key:ro
+      - ./.runtime/tls/root-ca.pem:/run/tls/root-ca.pem:ro
+    networks:
+      ingress: {}
+      workloads:
+        aliases:
+          - identity.bg-open-wallet.test
+          - verifier-backend.bg-open-wallet.test
+          - operator-backend.bg-open-wallet.test
+    healthcheck:
+      <<: *probe
+      test: [CMD-SHELL, 'nc -z 127.0.0.1 443 && nc -z 127.0.0.1 8444']
+
+networks:
+  ingress: {}
+  workloads: {internal: true}
+
+volumes:
+  postgres-data: {}
