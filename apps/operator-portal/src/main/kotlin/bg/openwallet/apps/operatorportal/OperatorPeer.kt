@@ -11,6 +11,8 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Flow
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLParameters
 
 private const val MAX_PEER_RESPONSE = 512_000
 private val peerTimeout = Duration.ofSeconds(5)
@@ -41,12 +43,11 @@ internal class OperatorRequests {
 }
 
 internal class OperatorPeer(
-    private val client: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(peerTimeout).followRedirects(HttpClient.Redirect.NEVER).build(),
+    tls: SSLContext = SSLContext.getDefault(),
 ) {
-    init {
-        require(client.followRedirects() == HttpClient.Redirect.NEVER)
-    }
+    private val client = HttpClient.newBuilder()
+        .sslContext(tls).sslParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.3") })
+        .connectTimeout(peerTimeout).followRedirects(HttpClient.Redirect.NEVER).build()
 
     fun request(
         uri: URI,

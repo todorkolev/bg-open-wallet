@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
-private class PostgresClock(private var value: Instant = Instant.parse("2026-08-24T12:00:00Z")) : Clock() {
+private class PostgresClock(@Volatile private var value: Instant = Instant.parse("2026-08-24T12:00:00Z")) : Clock() {
     override fun instant(): Instant = value
     override fun getZone(): ZoneId = ZoneOffset.UTC
     override fun withZone(zone: ZoneId): Clock = this
@@ -51,6 +51,7 @@ fun walletProviderPostgresTest(args: Array<String>) {
     EmbeddedPostgres.withStarted(scratch) { database ->
         migrate(database)
         testRightsIntakeSurvivesServiceRestart(database)
+        testIdleRightsIntakeSweep(database)
         testFullRecoveryEnrollmentPersistsAndSeparatesKeys(database)
         reset(database)
         testFullUnitQuotaTransactions(database)
@@ -60,6 +61,41 @@ fun walletProviderPostgresTest(args: Array<String>) {
         testCrossProcessFormatClaim(database, scratch.resolve("children"))
         reset(database)
         testLifecycleSnapshotBudgetAndLegacyRecovery(database)
+    }
+}
+
+private fun testIdleRightsIntakeSweep(database: EmbeddedPostgres) {
+    fun connection() = DriverManager.getConnection(database.jdbcUrl, database.user, database.password)
+    val clock = PostgresClock()
+    val inbox = RightsIntakeQueues(clock, ::connection, Duration.ofMillis(50))
+    val controllers = listOf("wallet-provider", "pid-issuer", "egov-service")
+    val entropy = SecureValues()
+    fun populate(at: Instant) = controllers.forEach { inbox.enqueue(it, entropy.sessionToken(), at) }
+    fun expiredCount(): Int = connection().use { connection ->
+        connection.prepareStatement("SELECT count(*) FROM wp_rights_intake_inbox WHERE expires_at <= ?").use {
+            it.setObject(1, clock.instant().atOffset(java.time.ZoneOffset.UTC))
+            it.executeQuery().use { rows -> check(rows.next()); rows.getInt(1) }
+        }
+    }
+    fun awaitSweep() {
+        val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
+        while (expiredCount() != 0 && System.nanoTime() < deadline) Thread.sleep(20)
+        check(expiredCount() == 0)
+    }
+
+    populate(clock.instant().minus(Duration.ofHours(25)))
+    check(expiredCount() == 3)
+    val engine = io.ktor.server.engine.embeddedServer(io.ktor.server.cio.CIO, port = 0, host = "127.0.0.1") {
+        inbox.install(this)
+    }.start()
+    try {
+        awaitSweep()
+        populate(clock.instant())
+        clock.advance(Duration.ofHours(24))
+        awaitSweep()
+        println("PASS postgres-rights-intake-startup-and-periodic-sweep-all-controllers")
+    } finally {
+        engine.stop(0, 500)
     }
 }
 

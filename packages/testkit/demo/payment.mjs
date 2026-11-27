@@ -42,7 +42,7 @@ export const TRANSACTIONS = Object.freeze({
     schemaSha256: "7e27182efc4a479d7051884aade820dc6a4f1957728ef87f9e101b1d925a5034",
     payload: {
       reference_number: "SYNTHETIC-MANDATE-001", creditor_id: "SYNTHETIC-CREDITOR-001",
-      purpose: "Authorize a synthetic recurring debit mandate",
+      purpose: "Authorize a sample recurring debit mandate",
       payment_payload: PAYMENT,
     },
   },
@@ -144,7 +144,7 @@ export function createPaymentDemo({ now = Date.now } = {}) {
 
 const COPY = {
   bg: {
-    title: "Потвърждение на платежна операция", empty: "Изберете вид операция.",
+    title: "Потвърждение на платежна операция", empty: "Изберете вид операция.", typeLabel: "Вид операция",
     populated: "",
     error: "Заявката не може да бъде обработена.", expired: "Срокът на операцията изтече. Започнете нова.",
     refused: "Тази операция е отказана.", start: "Започни операция",
@@ -172,7 +172,7 @@ const COPY = {
       OUTAGE: "Доставчикът е недостъпен", SETTLED: "Плащането е окончателно изпълнено", DECLINED: "Плащането е отказано" },
   },
   en: {
-    title: "Payment authorization", empty: "Choose the operation type.",
+    title: "Payment authorization", empty: "Choose the operation type.", typeLabel: "Operation type",
     populated: "",
     error: "The request could not be processed.", expired: "This operation has expired. Start a new one.",
     refused: "The operation was refused.", start: "Start operation",
@@ -190,7 +190,7 @@ const COPY = {
     },
     scopes: {
       LOGIN_RISK_TRANSACTION: "Sign in to the demo account", ACCOUNT_ACCESS: "Read the demo account balance only",
-      E_MANDATE: "Authorize a synthetic recurring debit mandate",
+      E_MANDATE: "Authorize a sample recurring debit mandate",
     },
     actions: { VALID: "Confirm in the wallet", REFUSED: "Refuse in the wallet", CANCELLED: "Cancel request",
       ACK: "Record provider acknowledgement", OUTAGE: "Record provider outage", SETTLED: "Mark as settled", DECLINED: "Mark as declined" },
@@ -259,7 +259,7 @@ function render(lang, state, csrf, transaction) {
     const copy = COPY[lang];
     const start = csrf ? `<form method="post" action="/start?lang=${lang}">
 ${hidden("csrf", csrf)}${hidden("profile", PROFILE)}
-<label for="transaction-type">${copy.empty}</label>
+<label for="transaction-type">${copy.typeLabel}</label>
 <select id="transaction-type" name="transaction_type" required>
 ${Object.entries(copy.types).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}
 </select> <button>${copy.start}</button></form>` : `<a class="recovery" href="/?lang=${lang}">${copy.home}</a>`;
@@ -273,7 +273,7 @@ ${Object.entries(copy.types).map(([value, label]) => `<option value="${value}">$
 }
 
 export function createPaymentHandler({ origin = PAYMENT_ORIGIN, now = Date.now, demo = createPaymentDemo({ now }) } = {}) {
-  const browser = browserForms(origin, now);
+  const browser = browserForms(origin, now, "__Host-bgow-payment-session");
   const viewHeaders = [viewCsp()];
   const sendView = (response, status, ...args) => send(response, status, render(...args), "text/html", viewHeaders);
   return async (request, response) => {

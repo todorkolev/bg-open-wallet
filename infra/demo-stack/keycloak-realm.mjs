@@ -22,9 +22,10 @@ for (const client of realm.clients) {
 }
 
 const credentials = [];
+const approvalPins = {};
 const users = [
   ["auditor", "AUDITOR"], ["maker", "MAKER"], ["checker", "CHECKER"],
-  ["key-custodian", "KEY_CUSTODIAN"], ["registrar", "REGISTRAR", "MAKER"],
+  ["key-custodian", "KEY_CUSTODIAN"], ["registrar", "REGISTRAR", "MAKER"], ["registrar-checker", "REGISTRAR", "CHECKER"],
 ];
 realm.users = users.map(([username, role, side]) => {
   const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -37,9 +38,12 @@ realm.users = users.map(([username, role, side]) => {
   ]);
   const password = randomBytes(32).toString("base64url");
   const id = randomUUID();
+  const approval = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  approvalPins[id] = approval.publicKey.export({ format: "der", type: "spki" }).toString("base64url");
   credentials.push({
     username, password, id, credentialId: credentialId.toString("base64url"),
     privateKey: privateKey.export({ format: "pem", type: "pkcs8" }),
+    approvalPrivateKey: approval.privateKey.export({ format: "pem", type: "pkcs8" }),
   });
   return {
     id, username, firstName: "Synthetic", lastName: username, email: `${username}@bg-open-wallet.test`,
@@ -59,5 +63,6 @@ realm.users = users.map(([username, role, side]) => {
   };
 });
 writeFileSync(new URL(".runtime/workforce-credentials.json", import.meta.url), JSON.stringify(credentials), { mode: 0o600 });
+writeFileSync(new URL(".runtime/material/operator-approval-keys.json", import.meta.url), JSON.stringify(approvalPins), { mode: 0o644 });
 writeFileSync(realmPath, JSON.stringify(realm));
 chmodSync(realmPath, 0o644); // The containing .runtime directory is private on the host.

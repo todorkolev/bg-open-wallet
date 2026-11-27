@@ -233,7 +233,7 @@ ${hidden("csrf", csrf)}${hidden("read_action", READ_ACTION)}
 }
 
 export function createMailboxHandler({ origin = MAILBOX_ORIGIN, key, now = Date.now, mailbox = createMailbox({ now }) } = {}) {
-  const browser = browserForms(origin, now);
+  const browser = browserForms(origin, now, "__Host-bgow-mailbox-session");
   return async (request, response) => {
     let lang = "bg";
     let api = false;

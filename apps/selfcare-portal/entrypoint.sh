@@ -23,12 +23,24 @@ if [ "${upstream%%:*}" = https ]; then
     esac
     [ -r "$ca_file" ]
     cat > "$tls_config" <<TLS
+proxy_ssl_protocols TLSv1.3;
 proxy_ssl_verify on;
 proxy_ssl_server_name on;
 proxy_ssl_trusted_certificate $ca_file;
 TLS
 else
     : > "$tls_config"
+fi
+ingress_config=/tmp/selfcare-ingress.conf
+: > "$ingress_config"
+if [ -n "${BGOW_SELFCARE_TRUSTED_INGRESS_CIDR:-}" ]; then
+    case "$BGOW_SELFCARE_TRUSTED_INGRESS_CIDR" in
+        *[!0-9a-fA-F:./]*) exit 1 ;;
+    esac
+    printf '%s\n' "$BGOW_SELFCARE_TRUSTED_INGRESS_CIDR" | grep -Eq '^[0-9a-fA-F:.]+/[0-9]{1,3}$'
+    # Nginx validates the address and prefix before it starts serving requests.
+    printf 'set_real_ip_from %s;\nreal_ip_header X-Forwarded-For;\n' \
+        "$BGOW_SELFCARE_TRUSTED_INGRESS_CIDR" > "$ingress_config"
 fi
 sed "s|http://svc-wp:8080|$upstream|" /etc/nginx/selfcare.conf > /tmp/selfcare.conf
 exec nginx -g 'daemon off;'

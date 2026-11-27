@@ -1,5 +1,6 @@
 package bg.openwallet.demostack
 
+import bg.openwallet.pidprovider.CanonicalPidProfile
 import bg.openwallet.walletprovider.DeviceEvidenceVerifier
 import bg.openwallet.walletprovider.IssuanceKind
 import bg.openwallet.walletprovider.JdbcLifecycleStore
@@ -15,6 +16,9 @@ import bg.openwallet.walletprovider.walletProviderApi
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import java.security.SecureRandom
+import java.nio.file.Files
+import java.time.Instant
+import java.util.Base64
 
 internal fun wallet() {
     val url = "jdbc:postgresql://postgres:5432/wallet"
@@ -23,28 +27,30 @@ internal fun wallet() {
     val repository = JdbcWalletRepository(url, "wallet_runtime", password, lifecycleStore = lifecycleStore, fullSelfCareEnabled = true)
     fun secret() = ByteArray(32).also(SecureRandom()::nextBytes)
     val lifecycle = WalletLifecycleService(clock, lifecycleStore, LifecycleReceiptAuthenticator(secret()))
-    val anchor = p256()
-    val root = certificate("Demo wallet attestation CA", "Demo wallet attestation CA", anchor, anchor, 30, true)
-    val signers = mapOf("wp-wia-signer" to p256(), "wp-ka-signer" to p256())
-    fun binding(label: String, serial: Long) = SignerBinding(label,
-        listOf(b64Std(certificate(label, "Demo wallet attestation CA", signers.getValue(label), anchor, serial, false).encoded)),
-        b64Std(root.encoded))
-    val wia = binding("wp-wia-signer", 31)
-    val ka = binding("wp-ka-signer", 32)
+    val plannedTeardown = Instant.parse(env("BGOW_PLANNED_TEARDOWN"))
+    val signers = listOf(wiaSigner, kaSigner, cleanupSigner).associateWith(::keyPair)
+    val rootDer = b64Std(Files.readAllBytes(material.resolve("demo-wallet-root.der")))
+    fun binding(label: String) = SignerBinding(label,
+        listOf(b64Std(Files.readAllBytes(material.resolve("$label.der")))), rootDer)
+    val profile = CanonicalPidProfile
     val keys = object : KeyOperations {
         override fun signEs256(logicalKeyId: String, signingInput: ByteArray) = sign(signers.getValue(logicalKeyId), signingInput)
         override fun ready() = true
     }
     val config = WalletProviderConfig(
-        "onboarding-synthetic-v1", "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1", run, teardown, teardown,
-        "https://status.bg-open-wallet.test/wia/v1/$run/active", "https://status.bg-open-wallet.test/ka/v1/$run/active",
-        "https://certification.bg-open-wallet.test/key-storage/v1", "https://certification.bg-open-wallet.test/wallet-solution/v1",
-        "1.0.0", "https://wallet.bg-open-wallet.test/info", wia, ka, wia,
+        profile.profileId, profile.clientId, run, plannedTeardown,
+        plannedTeardown.plusSeconds(31 * 86_400L),
+        profile.statusUri(profile.wiaStatusTemplate, run, "list-1"),
+        profile.statusUri(profile.kaStatusTemplate, run, "list-1"),
+        profile.keyCertificationUri, profile.walletCertificationUri,
+        "1.0.0", profile.walletLink, binding(wiaSigner), binding(kaSigner), binding(cleanupSigner),
         mapOf(IssuanceKind.PID_MDOC to "https://pid.bg-open-wallet.test", IssuanceKind.PID_SD_JWT_VC to "https://pid.bg-open-wallet.test",
-            IssuanceKind.PROOF_OF_AGE to "https://attest.bg-open-wallet.test"), secret(), "SYNTHETIC_FULL_V1",
+            IssuanceKind.PROOF_OF_AGE to "https://attest.bg-open-wallet.test"),
+        Base64.getUrlDecoder().decode(env("BGOW_DEMO_ISSUER_CALLBACK_SECRET")), "SYNTHETIC_FULL_V1",
     )
-    val service = WalletProviderService(repository, WebAuthnVerifier(clock), DeviceEvidenceVerifier(p256().public),
+    val service = WalletProviderService(repository, WebAuthnVerifier(clock), DeviceEvidenceVerifier(publicKey("demo-device-evidence")),
         keys, config, clock, lifecycle = lifecycle)
+    startWalletStatus(url, password, config)
     val edgeProxy = env("BGOW_SELFCARE_TRUSTED_PROXY_CIDRS")
     embeddedServer(CIO, port = 8080, host = "0.0.0.0") {
         walletProviderApi(service, lifecycle, trustedProxyCidrs = listOf(edgeProxy))

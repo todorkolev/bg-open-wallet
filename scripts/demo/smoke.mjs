@@ -300,10 +300,10 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
     assert.equal(json(await call(origin, "/api/selfcare/config"), 200).mailboxUrl, origins.mailbox);
   });
 
-  const browser = async (origin) => {
+  const browser = async (origin, app) => {
     const response = await call(origin, "/?lang=en");
     status(response, 200);
-    const auth = cookie(response, "__Host-bgow-demo-form");
+    const auth = cookie(response, `__Host-bgow-${app}-session`);
     const csrf = field(response.text, "csrf");
     return (path, value) => postForm(origin, path + "?lang=en", { csrf, ...value }, { cookie: auth });
   };
@@ -330,7 +330,7 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
     assert.equal(bytes.toString("base64url"), challenge);
     assert.ok(Date.parse(expiresAt) > Date.now());
     assert.equal(issued.headers.location, undefined);
-    const read = await browser(origins.mailbox);
+    const read = await browser(origins.mailbox, "mailbox");
     const access = { ...binding, challenge };
     const notice = await read("/read", access);
     page(notice, "en", "This device's access to the wallet has been permanently revoked.");
@@ -361,7 +361,7 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
 
   for (const type of Object.keys(TRANSACTIONS)) {
     await run("PSP", `${type}: bound payload and independent wallet, PSP, payment states`, async () => {
-      const action = await transaction(await browser(origins.payment), type);
+      const action = await transaction(await browser(origins.payment, "payment"), type);
       status(await action("psp", "ACK"), 409);
       status(await action("payment", "SETTLED"), 409);
       const wallet = await action("wallet", "VALID");
@@ -380,7 +380,7 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
     });
   }
   await run("PSP", "Wallet cancellation, PSP outage and payment decline stay distinct", async () => {
-    const post = await browser(origins.payment);
+    const post = await browser(origins.payment, "payment");
     const cancelled = await transaction(post, "PAYMENT");
     const cancellation = await cancelled("wallet", "CANCELLED");
     status(cancellation, 200);

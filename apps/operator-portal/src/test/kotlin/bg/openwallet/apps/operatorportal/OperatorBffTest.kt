@@ -3,6 +3,7 @@ package bg.openwallet.apps.operatorportal
 import bg.openwallet.apps.operatorportal.OperatorModule.*
 import bg.openwallet.apps.operatorportal.OperatorRole.*
 import com.sun.net.httpserver.Headers
+import com.sun.net.httpserver.HttpsParameters
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsServer
 import java.net.InetAddress
@@ -35,6 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLParameters
 import javax.net.ssl.TrustManagerFactory
 
 private const val NOW = 1_800_000_000L
@@ -69,7 +71,7 @@ private class Fixture : AutoCloseable {
     )
     val tls = testTls
     val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).sslContext(tls).build()
-    private val peer = OperatorPeer(client)
+    private val peer = OperatorPeer(tls)
     private val workers = Executors.newVirtualThreadPerTaskExecutor()
     private val remote = HttpsServer.create(bind, 10)
     private val tokenExchanges = ConcurrentHashMap<String, TokenExchange>()
@@ -628,6 +630,47 @@ private fun tokenAndTransactionExpiry() = Fixture().use { fixture ->
     }
 }
 
+private fun pendingLoginLimit() = Fixture().use { fixture ->
+    fixture.app(AUDIT).use { app ->
+        val route = app.config.auth + "/login"
+        val firstSource = mapOf("X-Forwarded-For" to "192.0.2.10")
+        repeat(20) { app.call(route, headers = firstSource).expect(303) }
+        app.call(route, headers = firstSource).expect(429, "SOURCE_RATE_LIMITED")
+        app.call(route, headers = mapOf("X-Forwarded-For" to "192.0.2.11")).expect(303)
+        fixture.clock.advance(121)
+        app.call(route, headers = firstSource).expect(303)
+    }
+}
+
+private fun rejectsTls12OnlyPeer() {
+    val server = HttpsServer.create(bind, 4)
+    server.httpsConfigurator = object : HttpsConfigurator(testTls) {
+        override fun configure(parameters: HttpsParameters) {
+            parameters.setSSLParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.2") })
+        }
+    }
+    server.createContext("/") { exchange ->
+        exchange.use {
+            it.responseHeaders.set("Content-Type", "application/json")
+            it.sendResponseHeaders(200, 2)
+            it.responseBody.write("{}".toByteArray(UTF_8))
+        }
+    }
+    server.start()
+    try {
+        val target = URI("https://127.0.0.1:${server.address.port}/")
+        HttpClient.newBuilder().sslContext(testTls)
+            .sslParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.2") }).build().use { control ->
+                val response = control.send(HttpRequest.newBuilder(target).GET().build(), HttpResponse.BodyHandlers.ofString())
+                check(response.statusCode() == 200 && response.sslSession().orElseThrow().protocol == "TLSv1.2")
+            }
+        val failure = runCatching { OperatorPeer(testTls).request(target) }.exceptionOrNull()
+        check(failure is java.util.concurrent.ExecutionException && failure.cause is javax.net.ssl.SSLHandshakeException)
+    } finally {
+        server.stop(0)
+    }
+}
+
 private fun trustedProxy() = Fixture().use { fixture ->
     val forwarded = mapOf("X-Forwarded-Host" to OperatorConfig(AUDIT).authority,
         "X-Forwarded-Proto" to "https", "X-Forwarded-For" to "127.0.0.1", "Host" to "foreign.test")
@@ -709,6 +752,8 @@ fun main() {
         "provider projections and strict authority receipts" to ::scopedProjectionAndReceipts,
         "MFA TTL, logout and pending login purge" to ::expiryAndLogout,
         "token and login transaction expiry" to ::tokenAndTransactionExpiry,
+        "per-source pending login cap" to ::pendingLoginLimit,
+        "Operator HTTPS peer requires TLS 1.3" to ::rejectsTls12OnlyPeer,
         "trusted proxy, direct TLS and spoofing refusal" to ::trustedProxy,
         "read-only bilingual static assets" to ::staticAssets,
         "strict JSON parsing" to ::jsonFailureCases,

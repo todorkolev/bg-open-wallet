@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsExchange
 import com.sun.net.httpserver.HttpsServer
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets.US_ASCII
@@ -20,6 +21,7 @@ import javax.net.ssl.SSLContext
 internal const val OPERATOR_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; " +
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 private const val MAX_AUTH_RECORDS = 1_000
+private const val MAX_PENDING_LOGINS_PER_SOURCE = 20
 private const val LOGIN_TTL = 120L
 private const val FORM_MEDIA = "application/x-www-form-urlencoded"
 
@@ -37,7 +39,7 @@ internal class OperatorBffServer(
         val requests = OperatorRequests()
     }
 
-    private data class Transaction(val login: OperatorLogin, val expiry: Long, val priorSession: String?)
+    private data class Transaction(val login: OperatorLogin, val expiry: Long, val priorSession: String?, val source: InetAddress)
     private data class Asset(val media: String, val content: ByteArray)
     private val edge = OperatorEdge(trustedProxyCidrs)
     private val assets = staticRoot?.let { directory ->
@@ -144,7 +146,7 @@ internal class OperatorBffServer(
         ) authenticated(request) { throw OperatorRefusal("AUDITOR_WRITE_DENIED") }
 
         when {
-            path == "${config.auth}/login" && method == "GET" -> login(request, response)
+            path == "${config.auth}/login" && method == "GET" -> login(request, response, ingress.clientAddress)
             path == "${config.auth}/callback" && method == "GET" -> callback(request, response)
             logout -> authenticated(request) { session ->
                 val fields = checkedMutation(request, session)
@@ -182,7 +184,7 @@ internal class OperatorBffServer(
         }
     }
 
-    private fun login(request: Request, response: Response) {
+    private fun login(request: Request, response: Response, source: InetAddress) {
         val locale = if (request.query()["lang"] == listOf("en")) "en" else "bg"
         val login = OperatorLogin(randomCredential(), randomCredential(), randomCredential(), locale)
         synchronized(state) {
@@ -190,8 +192,11 @@ internal class OperatorBffServer(
             sweep(now)
             request.transactionKey?.let(transactions::remove)
             if (closed || transactions.size >= MAX_AUTH_RECORDS) throw OperatorRefusal("IAM_UNAVAILABLE", 503)
+            if (transactions.values.count { it.source == source } >= MAX_PENDING_LOGINS_PER_SOURCE) {
+                throw OperatorRefusal("SOURCE_RATE_LIMITED", 429)
+            }
             val prior = request.sessionKey?.takeIf(sessions::containsKey)
-            transactions[login.state] = Transaction(login, now + LOGIN_TTL, prior)
+            transactions[login.state] = Transaction(login, now + LOGIN_TTL, prior, source)
         }
         response.cookie(config.transactionCookie, login.state, LOGIN_TTL, "Lax")
         val location = oidc.authorization(login)

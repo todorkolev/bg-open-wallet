@@ -12,6 +12,13 @@ settingsEvaluated { settings ->
 gradle.projectsEvaluated {
     def root = rootProject
     if (root.name != 'bg-open-wallet') return
+    // PostgreSQL's Unix socket path is limited to 107 bytes even when its client uses TCP.
+    if (System.getenv('TMPDIR')) {
+        root.project(':svc-wp').tasks.named('walletProviderPostgresTest', JavaExec).configure {
+            systemProperty 'bgow.wallet-provider.postgres-scratch',
+                new File(System.getenv('TMPDIR'), "wallet-provider-pg-" + Integer.toUnsignedString(root.projectDir.hashCode())).absolutePath
+        }
+    }
     def ids = [
         'svc-verifier', 'svc-val', 'adp-sca', 'ops-keys', 'ops-evidence',
         'svc-catalog', 'svc-attest', 'svc-status', 'svc-trust', 'svc-wp', 'svc-pid',

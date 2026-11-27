@@ -53,7 +53,7 @@ x-operator: &operator
   environment: &operator-env
     OPERATOR_ISSUER: https://identity.bg-open-wallet.test/realms/bgow-synthetic-full-workforce
     OPERATOR_BACKEND_ORIGIN: https://operator-backend.bg-open-wallet.test:8444
-    OPERATOR_BACKEND_WRITES: "false"
+    OPERATOR_BACKEND_WRITES: "true"
     OPERATOR_TRUSTED_PROXY_CIDRS: &edge-cidr 172.30.44.2/32
   volumes: [./.runtime/tls/operator-truststore.p12:/run/tls/operator-truststore.p12:ro]
   healthcheck:
@@ -70,16 +70,30 @@ services:
       POSTGRES_USER: demo_admin
       POSTGRES_DB: demo_admin
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
-      KC_DB_PASSWORD: ${KC_DB_PASSWORD:-}
-      BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
-      BGOW_PID_DATABASE_PASSWORD: ${BGOW_PID_DATABASE_PASSWORD:-}
-      BGOW_DEMO_MIGRATION_PASSWORD: ${BGOW_DEMO_MIGRATION_PASSWORD:-}
     volumes:
       - postgres-data:/var/lib/postgresql
-      - ./postgres-init.sh:/docker-entrypoint-initdb.d/10-demo-databases.sh:ro
     healthcheck:
       <<: *probe
       test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+
+  postgres-bootstrap:
+    <<: *hardened
+    image: postgres:18-alpine
+    user: '70:70'
+    entrypoint: [/bin/sh, /postgres-bootstrap.sh]
+    environment:
+      POSTGRES_USER: demo_admin
+      POSTGRES_DB: demo_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:-}
+      BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
+      BGOW_PID_DATABASE_PASSWORD: ${BGOW_PID_DATABASE_PASSWORD:-}
+      BGOW_PID_STATUS_DATABASE_PASSWORD: ${BGOW_PID_STATUS_DATABASE_PASSWORD:-}
+      BGOW_DEMO_MIGRATION_PASSWORD: ${BGOW_DEMO_MIGRATION_PASSWORD:-}
+    volumes:
+      - ./postgres-init.sh:/postgres-bootstrap.sh:ro
+    depends_on:
+      postgres: {condition: service_healthy}
 
   migrate:
     <<: *jvm
@@ -90,7 +104,7 @@ services:
       - ../../services/wallet-provider/src/main/resources/db/migration:/migrations/wallet:ro
       - ../../services/pid-provider/abca-extension/src/main/resources/db/abca:/migrations/abca:ro
     depends_on:
-      postgres: {condition: service_healthy}
+      postgres-bootstrap: {condition: service_completed_successfully}
     healthcheck: {disable: true}
 
   keycloak-import:
@@ -112,7 +126,7 @@ services:
     command: [import, --optimized, --file, /opt/keycloak/data/import/workforce-realm.json, --override, 'false']
     volumes: [./.runtime/workforce-realm.json:/opt/keycloak/data/import/workforce-realm.json:ro]
     depends_on:
-      postgres: {condition: service_healthy}
+      postgres-bootstrap: {condition: service_completed_successfully}
 
   keycloak:
     <<: *keycloak
@@ -131,6 +145,8 @@ services:
       - ./.runtime/material/rp-access.p12:/run/material/rp-access.p12:ro
       - ./.runtime/material/pid-iaca.der:/run/material/pid-iaca.der:ro
       - ./.runtime/material/pid-sd-jwt.pub:/run/material/pid-sd-jwt.pub:ro
+      - ./.runtime/wallet-material/demo-pid-status.pub:/run/material/demo-pid-status.pub:ro
+      - ./.runtime/pid-status:/run/pid-status:ro
       - &verifier-state
         type: volume
         source: verifier-state
@@ -138,6 +154,7 @@ services:
         volume: {nocopy: true}
     depends_on:
       verifier-state-expiry: {condition: service_started}
+      pid-status: {condition: service_healthy}
     healthcheck:
       <<: *jvm-health
       test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8082/health']
@@ -209,10 +226,33 @@ services:
   svc-wp:
     <<: *jvm
     command: [wallet]
+    env_file:
+      - path: .runtime/wallet.env
+        required: false
     environment:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
       BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
       BGOW_SELFCARE_TRUSTED_PROXY_CIDRS: *edge-cidr
+      BGOW_DEMO_ISSUER_CALLBACK_SECRET: ${BGOW_DEMO_ISSUER_CALLBACK_SECRET:-}
+    volumes:
+      - ./.runtime/wallet-status:/run/wallet-status
+      - ./.runtime/wallet-material/demo-wallet-root.der:/run/material/demo-wallet-root.der:ro
+      - ./.runtime/wallet-material/demo-device-evidence.pub:/run/material/demo-device-evidence.pub:ro
+      - ./.runtime/wallet-material/wp-wia-signer.key:/run/material/wp-wia-signer.key:ro
+      - ./.runtime/wallet-material/wp-wia-signer.pub:/run/material/wp-wia-signer.pub:ro
+      - ./.runtime/wallet-material/wp-wia-signer.der:/run/material/wp-wia-signer.der:ro
+      - ./.runtime/wallet-material/wp-ka-signer.key:/run/material/wp-ka-signer.key:ro
+      - ./.runtime/wallet-material/wp-ka-signer.pub:/run/material/wp-ka-signer.pub:ro
+      - ./.runtime/wallet-material/wp-ka-signer.der:/run/material/wp-ka-signer.der:ro
+      - ./.runtime/wallet-material/wp-cleanup-signer.key:/run/material/wp-cleanup-signer.key:ro
+      - ./.runtime/wallet-material/wp-cleanup-signer.pub:/run/material/wp-cleanup-signer.pub:ro
+      - ./.runtime/wallet-material/wp-cleanup-signer.der:/run/material/wp-cleanup-signer.der:ro
+      - ./.runtime/wallet-material/wia-status-signer.key:/run/material/wia-status-signer.key:ro
+      - ./.runtime/wallet-material/wia-status-signer.pub:/run/material/wia-status-signer.pub:ro
+      - ./.runtime/wallet-material/wia-status-signer.der:/run/material/wia-status-signer.der:ro
+      - ./.runtime/wallet-material/ka-status-signer.key:/run/material/ka-status-signer.key:ro
+      - ./.runtime/wallet-material/ka-status-signer.pub:/run/material/ka-status-signer.pub:ro
+      - ./.runtime/wallet-material/ka-status-signer.der:/run/material/ka-status-signer.der:ro
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
@@ -227,10 +267,32 @@ services:
         required: false
     environment:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
       BGOW_PID_DATABASE_PASSWORD: ${BGOW_PID_DATABASE_PASSWORD:-}
+    volumes:
+      - ./.runtime/wallet-status:/run/wallet-status:ro
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: *jvm-health
+
+  pid-status:
+    <<: *jvm
+    command: [pid-status]
+    env_file:
+      - path: .runtime/wallet.env
+        required: false
+    environment:
+      BGOW_RUN_ID: ${BGOW_RUN_ID:-}
+      BGOW_PID_STATUS_DATABASE_PASSWORD: ${BGOW_PID_STATUS_DATABASE_PASSWORD:-}
+    volumes:
+      - ./.runtime/wallet-material/demo-pid-status.key:/run/material/demo-pid-status.key:ro
+      - ./.runtime/wallet-material/demo-pid-status.pub:/run/material/demo-pid-status.pub:ro
+      - ./.runtime/pid-status:/run/pid-status
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      <<: *probe
+      test: [CMD-SHELL, 'test -s /run/pid-status/current.jws && test "$$(( $$(date +%s) - $$(stat -c %Y /run/pid-status/current.jws) ))" -lt 10']
 
   transparency:
     <<: *go
@@ -253,28 +315,66 @@ services:
     <<: *operator
     environment: {<<: *operator-env, OPERATOR_MODULE: audit}
 
-  operator-rp-registrar:
+  operator-rp-registrar-portal:
     <<: *operator
     environment: {<<: *operator-env, OPERATOR_MODULE: rp-registrar}
 
-  operator-provider-registrar:
+  operator-provider-registrar-portal:
     <<: *operator
     environment: {<<: *operator-env, OPERATOR_MODULE: provider-registrar}
 
-  operator-incident:
+  operator-incident-portal:
     <<: *operator
     environment: {<<: *operator-env, OPERATOR_MODULE: incident}
 
-  operator-approval:
+  operator-approval-portal:
     <<: *operator
     environment: {<<: *operator-env, OPERATOR_MODULE: approval}
 
   operator-reads:
-    <<: *jvm
-    command: [operator-reads]
-    healthcheck:
-      <<: *jvm-health
-      test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8080/']
+    <<: &operator-authority
+      <<: *jvm
+      command: [operator-reads]
+      environment: &authority-env
+        BGOW_RUN_ID: ${BGOW_RUN_ID:-}
+        OPERATOR_ISSUER: https://identity.bg-open-wallet.test/realms/bgow-synthetic-full-workforce
+    environment: {<<: *authority-env, OPERATOR_MODULE: audit}
+    volumes:
+      - ./.runtime/tls/operator-truststore.p12:/run/tls/operator-truststore.p12:ro
+      - ./.runtime/material/operator-approval-keys.json:/run/material/operator-approval-keys.json:ro
+      - ./.runtime/operator-state:/run/operator-state:ro
+
+  operator-rp-registrar:
+    <<: *operator-authority
+    environment: {<<: *authority-env, OPERATOR_MODULE: rp-registrar}
+    volumes:
+      - ./.runtime/tls/operator-truststore.p12:/run/tls/operator-truststore.p12:ro
+      - ./.runtime/material/operator-approval-keys.json:/run/material/operator-approval-keys.json:ro
+      - ./.runtime/operator-state/rp-registrar:/run/operator-state
+
+  operator-provider-registrar:
+    <<: *operator-authority
+    environment: {<<: *authority-env, OPERATOR_MODULE: provider-registrar}
+    volumes:
+      - ./.runtime/tls/operator-truststore.p12:/run/tls/operator-truststore.p12:ro
+      - ./.runtime/material/operator-approval-keys.json:/run/material/operator-approval-keys.json:ro
+      - ./.runtime/operator-state/provider-registrar:/run/operator-state
+
+  operator-incident:
+    <<: *operator-authority
+    environment: {<<: *authority-env, OPERATOR_MODULE: incident}
+    volumes:
+      - ./.runtime/tls/operator-truststore.p12:/run/tls/operator-truststore.p12:ro
+      - ./.runtime/material/operator-approval-keys.json:/run/material/operator-approval-keys.json:ro
+      - ./.runtime/operator-state/incident:/run/operator-state
+
+  operator-approval:
+    <<: *operator-authority
+    environment: {<<: *authority-env, OPERATOR_MODULE: approval}
+    volumes:
+      - ./.runtime/tls/operator-truststore.p12:/run/tls/operator-truststore.p12:ro
+      - ./.runtime/material/operator-approval-keys.json:/run/material/operator-approval-keys.json:ro
+      - ./.runtime/operator-state/approval:/run/operator-state
 
   mailbox-viewer:
     <<: *web

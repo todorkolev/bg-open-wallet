@@ -1,10 +1,8 @@
 package bg.openwallet.demostack
 
-import bg.openwallet.validationservice.LocalStatus
 import bg.openwallet.validationservice.PidSdJwtIssuerTrust
 import bg.openwallet.validationservice.ValidationService
 import bg.openwallet.verifier.OnlineRequestBuilder
-import bg.openwallet.verifier.PidStatusProjection
 import bg.openwallet.verifier.PresentationBackend
 import bg.openwallet.verifier.SignedRpRegistryProjection
 import bg.openwallet.verifier.SystemEntropy
@@ -55,7 +53,7 @@ internal fun verifier() {
     val issuerSigner = Files.readAllBytes(Path.of("/run/material/pid-sd-jwt.pub"))
     val validation = ValidationService(PidSdJwtIssuerTrust("https://pid.bg-open-wallet.test", listOf(issuerSigner)))
     val backend = PresentationBackend(run, clock, builder, registry,
-        ValidatedPidPresentation(clock, issuerRoot.encoded, PidStatusProjection { _, _, _ -> LocalStatus.UNKNOWN }, validation))
+        ValidatedPidPresentation(clock, issuerRoot.encoded, LocalPidStatusProjection(run, publicKey("demo-pid-status")), validation))
     val edge = InetAddress.ofLiteral(env("BGOW_VERIFIER_EDGE_ADDRESS"))
     val service = VerifierHttpServer(
         InetSocketAddress("127.0.0.1", 0), backend, env("BGOW_VERIFIER_BACKEND_TOKEN"),

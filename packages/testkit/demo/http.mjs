@@ -38,7 +38,6 @@ const CSP = [
   "default-src 'none'", "base-uri 'none'", "frame-ancestors 'none'",
   "form-action 'self'", `style-src 'sha256-${createHash("sha256").update(STYLE).digest("base64")}'`,
 ];
-const COOKIE = "__Host-bgow-demo-form";
 const SESSION_TTL = 15 * 60_000;
 
 export class HttpError extends Error {
@@ -135,7 +134,7 @@ export function machineAuthorized(request, key) {
       || !equal(request.headers.authorization, `Bearer ${key}`)) throw new HttpError(403);
 }
 
-export function browserForms(origin, now) {
+export function browserForms(origin, now, cookieName) {
   const config = new URL(origin);
   if (config.origin !== origin) throw new TypeError("Configure an exact demo origin.");
   const { host } = config;
@@ -143,7 +142,7 @@ export function browserForms(origin, now) {
   const sign = (value) => createHmac("sha256", key).update(value).digest("base64url");
 
   function session(request) {
-    const token = request.headers.cookie?.split("; ").find((part) => part.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+    const token = request.headers.cookie?.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
     const match = /^([A-Za-z0-9_-]{43})\.(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(token ?? "");
     if (!match) return;
     const [, id, expires, signature] = match;
@@ -157,7 +156,7 @@ export function browserForms(origin, now) {
       if (existing) return existing;
       const value = `${opaque(32)}.${now() + SESSION_TTL}`;
       const token = `${value}.${sign(value)}`;
-      response.setHeader("Set-Cookie", `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict`);
+      response.setHeader("Set-Cookie", `${cookieName}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict`);
       return token;
     },
     checkOrigin(request) {

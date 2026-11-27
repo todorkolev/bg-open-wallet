@@ -2802,9 +2802,9 @@ private fun testCanonicalRoundTrip() {
         B64.encodeToString(oracleDigest(BaselineOracle.sdAlgorithm, it.toByteArray(StandardCharsets.US_ASCII)))
     }.toSet()
     val issuedDisclosureDigests = sdPayload["_sd"].let { values ->
-        (0 until values.size()).map { index -> values[index].asString() }.toSet()
+        (0 until values.size()).map { index -> values[index].asString() }
     }
-    check(issuedDisclosureDigests == expectedDisclosureDigests)
+    check(issuedDisclosureDigests == expectedDisclosureDigests.sorted())
     val expectedClearTopLevel = BaselineOracle.clearClaims.map { it.substringBefore('.') }.toSet()
     check(sdPayload.propertyNames().toSet() == expectedClearTopLevel + setOf("_sd", "_sd_alg"))
     check(if ("cnf.jwk" in BaselineOracle.clearClaims) sdPayload.path("cnf").propertyNames().toSet() == setOf("jwk") else !sdPayload.has("cnf"))

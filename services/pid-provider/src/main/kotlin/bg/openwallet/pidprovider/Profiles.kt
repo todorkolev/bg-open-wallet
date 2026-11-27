@@ -266,7 +266,7 @@ class SdJwtIssuer(private val material: SdJwtSignerMaterial, private val random:
 
     fun issue(record: CanonicalPidRecord, targetKey: PublicJwk, status: StatusReference, now: Instant): CredentialBytes {
         val disclosures = JSON.createArrayNode()
-        val digests = JSON.createArrayNode()
+        val digests = mutableListOf<String>()
         record.claims.entries.sortedBy { it.key }.forEach { (canonical, value) ->
             val descriptor = CanonicalPidProfile.claimMapping.getValue(canonical).second
             val wire = descriptor.substringBefore(':')
@@ -289,7 +289,8 @@ class SdJwtIssuer(private val material: SdJwtSignerMaterial, private val random:
                 JSON.createObjectNode().put("idx", status.idx).put("uri", status.uri)))
             else -> throw ProtocolFailure(FailureReason.WRONG_BODY)
         } }
-        payload.put("_sd_alg", CanonicalPidProfile.sdAlgorithm).set("_sd", digests)
+        val orderedDigests = JSON.createArrayNode().also { array -> digests.sorted().forEach(array::add) }
+        payload.put("_sd_alg", CanonicalPidProfile.sdAlgorithm).set("_sd", orderedDigests)
         if (CanonicalPidProfile.prohibitedSdJwtClaims.any(payload::has)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val x5c = when (CanonicalPidProfile.sdJwtIssuerX5cRule) {
             "REQUIRED_LEAF_TO_ROOT_WITH_TRUST_ROOT_OMITTED" -> JSON.createArrayNode().also { chain ->

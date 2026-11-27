@@ -5,9 +5,12 @@ import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.X509v2CRLBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.util.Date
+import java.nio.file.Files
+import java.nio.file.Path
 
 // Emit the actual PID main's synthetic settings to the protected Compose env file.
-internal fun pidMaterial() {
+internal fun pidMaterial(walletMaterial: Path) {
+    fun encoded(file: String) = b64Std(Files.readAllBytes(walletMaterial.resolve(file)))
     fun setting(name: String, value: String) = println("BGOW_PID_$name=$value")
     fun keySettings(name: String) = p256().also { key ->
         setting("${name}_PUBLIC_KEY_X509", b64Std(key.public.encoded))
@@ -27,9 +30,17 @@ internal fun pidMaterial() {
     keySettings("RECEIPT")
     keySettings("POA_GRANT")
     keySettings("POA_ACCESS_TOKEN")
-    setting("WALLET_ROOT_PUBLIC_KEY_X509", b64Std(p256().public.encoded))
-    setting("WALLET_CLEANUP_AUTHORITY_PUBLIC_KEY_X509", b64Std(p256().public.encoded))
-    setting("POA_CONSENT_AUTHORITY_PUBLIC_KEY_X509", b64Std(p256().public.encoded))
+    setting("WALLET_ROOT_PUBLIC_KEY_X509", encoded("demo-wallet-root.pub"))
+    setting("WALLET_ROOT_CERTIFICATE_DER", encoded("demo-wallet-root.der"))
+    setting("WALLET_CLEANUP_AUTHORITY_PUBLIC_KEY_X509", encoded("$cleanupSigner.pub"))
+    setting("POA_CONSENT_AUTHORITY_PUBLIC_KEY_X509", encoded("demo-pid-consent.pub"))
+    setting("WIA_SIGNER_SPKIS", encoded("$wiaSigner.pub"))
+    setting("KA_SIGNER_SPKIS", encoded("$kaSigner.pub"))
+    setting("STATUS_ROOT_CERTIFICATE_DER", encoded("demo-wallet-status-root.der"))
+    setting("WIA_STATUS_SIGNER_SPKIS", encoded("${walletStatusSigners[0]}.pub"))
+    setting("KA_STATUS_SIGNER_SPKIS", encoded("${walletStatusSigners[1]}.pub"))
+    setting("WIA_STATUS_PROJECTION_FILE", "/run/wallet-status/wia.jwt")
+    setting("KA_STATUS_PROJECTION_FILE", "/run/wallet-status/ka.jwt")
     setting("UNIT_INVALIDATION_AUTHORITY_PUBLIC_KEY_X509", b64Std(p256().public.encoded))
     setting("DOCUMENT_SIGNER_KEY_VERSION", kid("pid-mdoc-document-signer", document.public))
     setting("DOCUMENT_SIGNER_ACTIVATED_AT", now.toString())

@@ -129,7 +129,7 @@ internal fun awaitShutdown(close: () -> Unit) {
 }
 
 fun main(args: Array<String>) {
-    when (args.single()) {
+    when (args.first()) {
         "migrate" -> migrate()
         "verifier" -> verifier()
         "verifier-state-expiry" -> watchPortalStateExpiry(Path.of(env("BGOW_VERIFIER_PORTAL_STATE_DIR")), run)
@@ -137,7 +137,10 @@ fun main(args: Array<String>) {
         "attest" -> attest()
         "trust" -> trust()
         "device-signing" -> deviceSigning()
-        "pid-material" -> pidMaterial()
+        "wallet-material" -> walletMaterial(Path.of(args[1]))
+        "pid-material" -> pidMaterial(Path.of(args[1]))
+        "pid-status" -> pidStatus()
+        "pid-revoke" -> revokePid(args[1])
         "wallet" -> wallet()
         "operator-reads" -> operatorReads()
         else -> error("Unknown demo workload")
@@ -162,7 +165,23 @@ private fun migrate() {
                 statement.executeUpdate("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO $runtimeRole")
                 statement.executeUpdate("REVOKE ALL ON TABLE public.flyway_schema_history FROM $runtimeRole")
                 // The PID application validates the migration history at startup.
-                if (database == "pid") statement.executeUpdate("GRANT SELECT ON TABLE public.flyway_schema_history TO $runtimeRole")
+                if (database == "pid") {
+                    statement.executeUpdate("GRANT SELECT ON TABLE public.flyway_schema_history TO $runtimeRole")
+                    // A reserved or issued slot is not valid for presentation until pair activation.
+                    // Only anonymous slots cross the status publication boundary.
+                    statement.executeUpdate("""
+                        CREATE OR REPLACE VIEW public.demo_pid_status_projection AS
+                        SELECT slots.list_id, slots.status_index, slots.status_value
+                        FROM public.pid_status_publication_slot slots
+                        WHERE slots.status_value <> 0 OR EXISTS (
+                            SELECT FROM public.pid_status_index_allocation allocation
+                            JOIN public.pid_activation_receipt receipt USING (issuance_id)
+                            WHERE allocation.list_id = slots.list_id AND allocation.status_index = slots.status_index
+                              AND allocation.credential_committed
+                        )
+                    """.trimIndent())
+                    statement.executeUpdate("GRANT SELECT ON public.demo_pid_status_projection TO pid_status_reader")
+                }
             }
             connection.commit()
         }

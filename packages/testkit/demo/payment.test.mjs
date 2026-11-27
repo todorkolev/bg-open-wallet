@@ -37,6 +37,22 @@ test("payment demo's four schema digests and type names match the local TS12 and
   }
 });
 
+test("visiting Mailbox on the same host preserves the Payment session", async (t) => {
+  const payment = await subject(t, "payment");
+  const mailbox = await subject(t, "mailbox");
+  const jar = new Map();
+  const store = (cookie) => jar.set(cookie.split("=")[0], cookie);
+  const cookies = () => [...jar.values()].join("; ");
+  const buyer = await payment.browser();
+  store(buyer.cookie);
+  const visit = await fetch(mailbox.origin + "/", { headers: { cookie: cookies() } });
+  assert.equal(visit.status, 200);
+  store(visit.headers.get("set-cookie").split(";")[0]);
+  assert.equal(jar.size, 2);
+  const response = await buyer.post("/start", { profile: PROFILE, transaction_type: "PAYMENT" }, { cookie: cookies() });
+  assert.equal(response.status, 201);
+});
+
 for (const [type, metadata] of Object.entries(TRANSACTIONS)) {
   test(`${type} starts with the exact authorized payload and consistent binding`, async (t) => {
     const app = await subject(t, "payment");

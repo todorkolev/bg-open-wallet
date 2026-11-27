@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")"
+source ./lock.sh
 stack=$PWD
 repo=$(git rev-parse --show-toplevel)
 umask 077
@@ -20,8 +21,6 @@ for utility in docker openssl python3 flock; do
 done
 mkdir -p .runtime
 chmod 0700 .runtime
-exec 9>.runtime/starting.lock
-flock -n 9 || { printf '%s\n' 'Startup is already in progress.' >&2; exit 1; }
 if [[ -e .runtime/started ]]; then
   printf '%s\n' 'A run already exists. Execute down.sh before starting a fresh run.' >&2
   exit 1
@@ -33,7 +32,7 @@ if [[ ! -e .runtime/prepared ]]; then
     printf '%s\n' 'An existing stack owns these credentials. Execute down.sh to remove it.' >&2
     exit 1
   fi
-  rm -rf -- .runtime/tls .runtime/material .runtime/pid.env .runtime/pid.env.new
+  rm -rf -- .runtime/tls .runtime/{wallet-material,wallet-status,pid-status} .runtime/material .runtime/pid.env .runtime/pid.env.new
   mkdir -p .runtime/material
   BGOW_RUN_ID=$(random_token 16)
 
@@ -44,6 +43,8 @@ KC_DB_PASSWORD=$(random_token 32)
 BGOW_WP_DATABASE_PASSWORD=$(random_token 32)
 BGOW_PID_DATABASE_PASSWORD=$(random_token 32)
 BGOW_DEMO_MIGRATION_PASSWORD=$(random_token 32)
+BGOW_PID_STATUS_DATABASE_PASSWORD=$(random_token 32)
+BGOW_DEMO_ISSUER_CALLBACK_SECRET=$(random_token 32)
 BGOW_VERIFIER_BACKEND_TOKEN=$(random_token 32)
 BGOW_MAILBOX_INGRESS_KEY=$(random_token 32)
 BGOW_DEMO_BIND_IP=${BGOW_DEMO_BIND_IP:-127.0.0.1}
@@ -117,14 +118,22 @@ export BGOW_DEMO_KEYCLOAK_LIBS=$build/keycloak-libs
 (cd "$build" && ./gradlew --no-daemon -I "$stack/build.init.gradle" stageDemoStack stageDemoKeycloak)
 cp entrypoint-jvm.sh pid-entrypoint.sh .runtime/jvm/
 local_cp=$(sed "s|/demo/|$stack/.runtime/jvm/|g" .runtime/jvm/classpath.txt)
+mkdir -p .runtime/{wallet-status,pid-status} .runtime/operator-state/{rp-registrar,provider-registrar,incident,approval}
+if [[ ! -d .runtime/wallet-material ]]; then
+  wallet_material=$(mktemp -d .runtime/wallet-material.XXXXXX)
+  "${JAVA_HOME:-/usr}/bin/java" -cp "$local_cp" bg.openwallet.demostack.MainKt wallet-material "$wallet_material"
+  mv -- "$wallet_material" .runtime/wallet-material
+fi
 if [[ ! -s .runtime/pid.env ]]; then
   BGOW_PID_DATABASE_PASSWORD=$(sed -n 's/^BGOW_PID_DATABASE_PASSWORD=//p' .runtime/compose.env)
   BGOW_PID_DATABASE_PASSWORD=$BGOW_PID_DATABASE_PASSWORD "${JAVA_HOME:-/usr}/bin/java" \
-    -cp "$local_cp" bg.openwallet.demostack.MainKt pid-material > .runtime/pid.env.new
+    -cp "$local_cp" bg.openwallet.demostack.MainKt pid-material .runtime/wallet-material > .runtime/pid.env.new
   mv -- .runtime/pid.env.new .runtime/pid.env
 fi
 sed -n 's/^BGOW_PID_IACA_CERTIFICATE_DER=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-iaca.der
 sed -n 's/^BGOW_PID_SD_JWT_PUBLIC_KEY_X509=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-sd-jwt.pub
+sed -n '/^BGOW_PLANNED_TEARDOWN=/p' .runtime/pid.env > .runtime/wallet.env
+test -s .runtime/wallet.env
 test -s .runtime/material/pid-iaca.der
 test -s .runtime/material/pid-sd-jwt.pub
 chmod 0644 .runtime/material/pid-iaca.der .runtime/material/pid-sd-jwt.pub

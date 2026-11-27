@@ -31,6 +31,7 @@ services:
     <<: *portal
     environment:
       <<: *operator-env
+      OPERATOR_BACKEND_WRITES: "false"
       OPERATOR_MODULE: audit
       OPERATOR_BACKEND_ORIGIN: "${OPERATOR_AUDIT_BACKEND:-}"
     labels:
@@ -40,6 +41,7 @@ services:
     <<: *portal
     environment:
       <<: *operator-env
+      OPERATOR_BACKEND_WRITES: "true"
       OPERATOR_MODULE: rp-registrar
       OPERATOR_BACKEND_ORIGIN: "${OPERATOR_RP_BACKEND:-}"
     labels:
@@ -49,6 +51,7 @@ services:
     <<: *portal
     environment:
       <<: *operator-env
+      OPERATOR_BACKEND_WRITES: "true"
       OPERATOR_MODULE: provider-registrar
       OPERATOR_BACKEND_ORIGIN: "${OPERATOR_PROVIDER_BACKEND:-}"
     labels:
@@ -58,6 +61,7 @@ services:
     <<: *portal
     environment:
       <<: *operator-env
+      OPERATOR_BACKEND_WRITES: "true"
       OPERATOR_MODULE: incident
       OPERATOR_BACKEND_ORIGIN: "${OPERATOR_INCIDENT_BACKEND:-}"
     labels:
@@ -67,6 +71,7 @@ services:
     <<: *portal
     environment:
       <<: *operator-env
+      OPERATOR_BACKEND_WRITES: "true"
       OPERATOR_MODULE: approval
       OPERATOR_BACKEND_ORIGIN: "${OPERATOR_APPROVAL_BACKEND:-}"
     labels:

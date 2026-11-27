@@ -1,11 +1,15 @@
 package bg.openwallet.walletprovider
 
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationStopping
 import java.sql.Connection
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 private const val RIGHTS_INBOX_LIMIT = 4096
 
@@ -21,6 +25,7 @@ data class RightsIntake(
 class RightsIntakeQueues internal constructor(
     private val clock: Clock,
     openConnection: (() -> Connection)? = null,
+    private val sweepInterval: Duration = Duration.ofMinutes(1),
 ) {
     private val queues = listOf("wallet-provider", "pid-issuer", "egov-service")
         .associateWith { linkedMapOf<String, RightsIntake>() }
@@ -46,6 +51,18 @@ class RightsIntakeQueues internal constructor(
         require(accepts(controller))
         val now = clock.instant()
         return jdbc?.pending(controller, now) ?: current(controller, now).values.toList()
+    }
+
+    internal fun install(application: Application) {
+        val inbox = jdbc ?: return
+        val executor = Executors.newSingleThreadScheduledExecutor { operation ->
+            Thread(operation, "wallet-provider-rights-expiry").apply { isDaemon = true }
+        }
+        executor.scheduleWithFixedDelay({
+            // Keep running after a transient database interruption. Never log receipt data.
+            runCatching { inbox.sweep(queues.keys, clock.instant()) }
+        }, 0, sweepInterval.toMillis(), TimeUnit.MILLISECONDS)
+        application.monitor.subscribe(ApplicationStopping) { executor.shutdownNow() }
     }
 
     private fun current(controller: String, now: Instant) = queues.getValue(controller).apply {
@@ -89,6 +106,23 @@ private class JdbcRightsIntakeInbox(private val openConnection: () -> Connection
         }
     }
 
+    fun sweep(controllers: Set<String>, now: Instant) {
+        openConnection().use { connection ->
+            // Match the leading column of the (controller, expires_at) index for each inbox.
+            for (controller in controllers) deleteExpired(connection, controller, now)
+        }
+    }
+
+    private fun deleteExpired(connection: Connection, controller: String, now: Instant) {
+        connection.prepareStatement(
+            "DELETE FROM wp_rights_intake_inbox WHERE controller = ? AND expires_at <= ?",
+        ).use { statement ->
+            statement.setString(1, controller)
+            statement.setObject(2, now.atOffset(ZoneOffset.UTC))
+            statement.executeUpdate()
+        }
+    }
+
     private fun <T> withCurrentInbox(controller: String, now: Instant, operation: (Connection) -> T): T =
         openConnection().use { connection ->
             connection.autoCommit = false
@@ -99,13 +133,7 @@ private class JdbcRightsIntakeInbox(private val openConnection: () -> Connection
                 statement.setString(1, controller)
                 statement.execute()
             }
-            connection.prepareStatement(
-                "DELETE FROM wp_rights_intake_inbox WHERE controller = ? AND expires_at <= ?",
-            ).use { statement ->
-                statement.setString(1, controller)
-                statement.setObject(2, now.atOffset(ZoneOffset.UTC))
-                statement.executeUpdate()
-            }
+            deleteExpired(connection, controller, now)
             val result = operation(connection)
             connection.commit()
             result

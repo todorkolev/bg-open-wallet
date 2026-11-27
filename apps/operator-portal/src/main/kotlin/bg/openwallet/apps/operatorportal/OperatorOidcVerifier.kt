@@ -26,6 +26,8 @@ internal data class OperatorIdentity(
     val token: String,
 )
 
+internal data class OperatorActor(val subject: String, val identity: OperatorIdentity)
+
 internal data class VerifiedOperatorLogin(val identity: OperatorIdentity, val replayId: String)
 
 internal class OperatorOidcVerifier(
@@ -56,18 +58,34 @@ internal class OperatorOidcVerifier(
             "grant_type" to "authorization_code", "code" to code, "client_id" to config.audience,
             "code_verifier" to login.verifier, "redirect_uri" to callback,
         )))
-        val keys = request("certs")["keys"] as? List<*> ?: throw OperatorRefusal("IAM_UNAVAILABLE", 503)
+        val keys = verificationKeys()
         val now = clock.instant().epochSecond
         val id = verify(tokens["id_token"], keys, "ID", now)
         val access = verify(tokens["access_token"], keys, "Bearer", now)
         requireAudience(id)
-        requireAudience(access)
 
         val replayId = access["jti"] as? String
         if (id["nonce"] != login.nonce || id["sub"] != access["sub"] || replayId == null ||
             !Regex("[A-Za-z0-9_-]{16,128}").matches(replayId)
         ) throw OperatorRefusal("TOKEN_REFUSED", 401)
 
+        return VerifiedOperatorLogin(accessIdentity(access, tokens["access_token"] as String, now), replayId)
+    }
+
+    fun bearer(authorization: String?): OperatorActor {
+        val token = authorization?.removePrefix("Bearer ")?.takeIf {
+            authorization.startsWith("Bearer ") && it.length <= 24_000 && it.count { char -> char == '.' } == 2
+        } ?: throw OperatorRefusal("TOKEN_REFUSED", 401)
+        val now = clock.instant().epochSecond
+        val claims = verify(token, verificationKeys(), "Bearer", now, es256Only = true)
+        return OperatorActor(claims["sub"] as String, accessIdentity(claims, token, now))
+    }
+
+    private fun verificationKeys(): List<*> =
+        request("certs")["keys"] as? List<*> ?: throw OperatorRefusal("IAM_UNAVAILABLE", 503)
+
+    private fun accessIdentity(access: JsonObject, token: String, now: Long): OperatorIdentity {
+        requireAudience(access)
         val scopes = (access["scope"] as? String).orEmpty().split(' ')
         if (config.scope !in scopes || scopes.any { it.startsWith("operator:") && it != config.scope } ||
             access["operator_permission"] != config.module.permission
@@ -89,9 +107,7 @@ internal class OperatorOidcVerifier(
             mfaExpiry -> "MFA_EXPIRED"
             else -> "MFA_STALE"
         }
-        return VerifiedOperatorLogin(
-            OperatorIdentity(config.module, roles, expiresAt, reason, tokens["access_token"] as String), replayId,
-        )
+        return OperatorIdentity(config.module, roles, expiresAt, reason, token)
     }
 
     private fun request(path: String, body: String? = null): JsonObject {
@@ -135,14 +151,16 @@ internal class OperatorOidcVerifier(
         return expiry
     }
 
-    private fun verify(token: Any?, keys: List<*>, kind: String, now: Long): JsonObject = try {
+    private fun verify(
+        token: Any?, keys: List<*>, kind: String, now: Long, es256Only: Boolean = false,
+    ): JsonObject = try {
         require(token is String && token.length <= 24_000)
         val parts = token.split('.')
         require(parts.size == 3)
         val header = parseJson(decodeBase64Url(parts[0]))
         val algorithm = header["alg"]
         val kid = header["kid"]
-        require(algorithm == "RS256" || algorithm == "ES256")
+        require(algorithm == "ES256" || !es256Only && algorithm == "RS256")
         require(kid is String && kid.isNotBlank() && "crit" !in header && "b64" !in header)
         val ec = algorithm == "ES256"
         val jwk = keys.map(::jsonObject).single { key ->

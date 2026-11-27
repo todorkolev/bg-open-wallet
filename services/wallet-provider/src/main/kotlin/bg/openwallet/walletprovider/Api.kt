@@ -30,6 +30,7 @@ fun Application.walletProviderApi(
     selfCareMailboxUrl: String = System.getenv("BGOW_SELFCARE_MAILBOX_URL") ?: "https://mailbox.bg-open-wallet.test/",
 ) {
     notificationWorker?.install(this)
+    service.rightsIntakeQueues?.install(this)
     service.verifierStatusPublisher?.install(this)
     routing {
         SelfCareBffServer(service.selfCare, trustedProxyCidrs, selfCareMailboxUrl).mount(this)

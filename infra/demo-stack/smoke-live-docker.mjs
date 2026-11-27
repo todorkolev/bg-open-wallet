@@ -8,6 +8,8 @@ import { readFileSync } from "node:fs";
 import { request as requestHttp } from "node:http";
 import { request } from "node:https";
 import { fileURLToPath } from "node:url";
+import { inflateSync } from "node:zlib";
+import { issueLivePid } from "./wallet-pid-smoke.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import { READ_ACTION, SINK, TEMPLATE } from "../../packages/testkit/demo/mailbox.mjs";
 import { fixtureRequest, PROFILE, TRANSACTIONS } from "../../packages/testkit/demo/payment.mjs";
@@ -28,10 +30,10 @@ const host = (label) => `${label}.${domain}`;
 const url = (label, path = "/") => new URL(`https://${host(label)}${path}`);
 const operators = {
   audit: { service: "operator-portal", account: "auditor", roles: ["AUDITOR"] },
-  "rp-registrar": { service: "operator-rp-registrar", account: "registrar", roles: ["MAKER", "REGISTRAR"] },
-  "provider-registrar": { service: "operator-provider-registrar", account: "registrar", roles: ["MAKER", "REGISTRAR"] },
-  incident: { service: "operator-incident", account: "maker", roles: ["MAKER"], hostLabel: "incident-review" },
-  approval: { service: "operator-approval", account: "key-custodian", roles: ["KEY_CUSTODIAN"] },
+  "rp-registrar": { service: "operator-rp-registrar-portal", account: "registrar", roles: ["MAKER", "REGISTRAR"] },
+  "provider-registrar": { service: "operator-provider-registrar-portal", account: "registrar", roles: ["MAKER", "REGISTRAR"] },
+  incident: { service: "operator-incident-portal", account: "maker", roles: ["MAKER"], hostLabel: "incident-review" },
+  approval: { service: "operator-approval-portal", account: "key-custodian", roles: ["KEY_CUSTODIAN"] },
 };
 const identity = url("identity");
 const issuer = `${identity.origin}/realms/bgow-synthetic-full-workforce`;
@@ -148,34 +150,36 @@ function encryptWalletResponse(request, body) {
   return [protectedHeader, "", ...[iv, ciphertext, cipher.getAuthTag()].map((bytes) => bytes.toString("base64url"))].join(".");
 }
 
-function fixturePid(request) {
-  const fields = Object.fromEntries(runtime("pid.env").toString().trim().split("\n")
-    .filter((line) => line.startsWith("BGOW_PID_SD_JWT_"))
-    .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
-  const signer = createPrivateKey({
-    key: Buffer.from(fields.BGOW_PID_SD_JWT_PRIVATE_KEY_PKCS8, "base64"), format: "der", type: "pkcs8",
-  });
-  const holder = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  const disclosures = [["family_name", "Example"], ["given_name", "Person"], ["personal_administrative_number", "SYN-0001"]]
-    .map(([name, value]) => Buffer.from(canonicalize([opaque(16), name, value])).toString("base64url"));
-  const iat = Math.floor(Date.now() / 1000);
-  const jwt = fixtureJws({
-    kid: fields.BGOW_PID_SD_JWT_SIGNER_KEY_VERSION, typ: "dc+sd-jwt", x5c: [fields.BGOW_PID_SD_JWT_CERTIFICATE_CHAIN_DER],
-  }, {
-    _sd: disclosures.map((disclosure) => sha256(disclosure).toString("base64url")).sort(),
-    _sd_alg: "sha-256", cnf: { jwk: holder.publicKey.export({ format: "jwk" }) },
-    exp: iat + 120, iat, nbf: iat, iss: url("pid").origin, vct: "urn:eudi:pid:1",
-    status: { status_list: { idx: 7, uri: url("pid", "/status/demo").href } },
-  }, signer);
-  const presentation = [jwt, ...disclosures, ""].join("~");
-  return presentation + fixtureJws({ typ: "kb+jwt" }, {
-    aud: request.client_id, iat, nonce: request.nonce, sd_hash: sha256(presentation).toString("base64url"),
-  }, holder.privateKey);
-}
-
 function compose(...args) {
   return execFileSync("docker", ["compose", "-f", "runtime.demo.yml", "--env-file", ".runtime/compose.env", ...args],
     { cwd: directory, timeout: 20_000, encoding: "utf8" }).trim();
+}
+
+function composeInput(input, ...args) {
+  return execFileSync("docker", ["compose", "-f", "runtime.demo.yml", "--env-file", ".runtime/compose.env", ...args],
+    { cwd: directory, input, timeout: 20_000, encoding: "utf8" }).trim();
+}
+
+function internalRequest(service, path, body, headers = {}, method = body === undefined ? "GET" : "POST") {
+  const result = JSON.parse(composeInput(JSON.stringify({ service, path, method, headers, body: body?.toString("base64") }),
+    "exec", "-T", "mailbox-viewer", "node", "--input-type=module", "-e", `
+      import { readFileSync } from "node:fs";
+      import { request } from "node:http";
+      const { service, path, method, headers, body } = JSON.parse(readFileSync(0, "utf8"));
+      const bytes = body === undefined ? undefined : Buffer.from(body, "base64");
+      if (bytes) headers["content-length"] = bytes.length;
+      const outgoing = request({ hostname: service, port: 8080, path, method, headers }, async (incoming) => {
+        const chunks = [];
+        for await (const chunk of incoming) chunks.push(chunk);
+        console.log(JSON.stringify({ status: incoming.statusCode, headers: incoming.headers,
+          body: Buffer.concat(chunks).toString("base64") }));
+      });
+      outgoing.removeHeader("connection");
+      outgoing.setTimeout(5_000, () => outgoing.destroy(new Error("Internal HTTP request timed out")));
+      outgoing.end(bytes);
+    `));
+  const bytes = Buffer.from(result.body, "base64");
+  return { ...result, bytes, text: bytes.toString() };
 }
 
 async function staticPortal(label, app, page = "/") {
@@ -298,14 +302,21 @@ await check("PostgreSQL 18 isolates Wallet Provider and PID runtime database pri
   const passwords = [settings.BGOW_WP_DATABASE_PASSWORD, settings.BGOW_PID_DATABASE_PASSWORD, settings.BGOW_DEMO_MIGRATION_PASSWORD];
   assert.ok(passwords.every((password) => /^[A-Za-z0-9_-]{43}$/.test(password)));
   assert.equal(new Set(passwords).size, passwords.length);
-  const asRuntime = (role, database, sql) => compose("exec", "-T", "postgres", "sh", "-ec", `
-    case "$1" in
-      wallet_runtime) export PGPASSWORD="$BGOW_WP_DATABASE_PASSWORD" ;;
-      pid_runtime) export PGPASSWORD="$BGOW_PID_DATABASE_PASSWORD" ;;
-      *) exit 2 ;;
-    esac
-    exec psql -X -w -h 127.0.0.1 -U "$1" -d "$2" -At -v ON_ERROR_STOP=1 -c "$3"
-  `, "psql-runtime", role, database, sql);
+  const asRuntime = (role, database, sql) => {
+    const passwords = { wallet_runtime: settings.BGOW_WP_DATABASE_PASSWORD, pid_runtime: settings.BGOW_PID_DATABASE_PASSWORD,
+      pid_status_reader: settings.BGOW_PID_STATUS_DATABASE_PASSWORD };
+    return composeInput(passwords[role] + "\n", "exec", "-T", "postgres", "sh", "-ec", `
+      IFS= read -r PGPASSWORD
+      export PGPASSWORD
+      exec psql -X -w -h 127.0.0.1 -U "$1" -d "$2" -At -v ON_ERROR_STOP=1 -c "$3"
+    `, "psql-runtime", role, database, sql);
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    compose("run", "--rm", "--no-deps", "postgres-bootstrap");
+  }
+  assert.match(asRuntime("pid_status_reader", "pid", "SELECT count(*) FROM public.demo_pid_status_projection"), /^\d+$/);
+  assert.throws(() => asRuntime("pid_status_reader", "pid", "SELECT count(*) FROM public.pid_issuance_saga"),
+    (error) => /permission denied/.test(error.stderr));
   for (const [role, database, table] of [
     ["wallet_runtime", "wallet", "wp_unit"],
     ["pid_runtime", "pid", "pid_issuance_saga"],
@@ -357,7 +368,60 @@ async function verifierSession(label = "verifier") {
   return { cookie, origin, "X-CSRF-Token": csrfToken };
 }
 
+let issuedPid;
+async function waitForFile(read, ready) {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      const value = read();
+      if (ready(value)) return value;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    await delay(125);
+  }
+  throw new Error("The requested signed projection was not published");
+}
+
+await check("Wallet Provider activates a real unit and PID signs and activates both credential formats", async () => {
+  const waitForWalletStatus = async ({ wia_compact_jwt, ka_compact_jwt }) => {
+    for (const [kind, compact, field] of [
+      ["wia", wia_compact_jwt, "client_status"], ["ka", ka_compact_jwt, "key_storage_status"],
+    ]) {
+      const { idx, uri } = JSON.parse(b64(compact.split(".")[1]))[field].status.status_list;
+      const signer = createPublicKey({ key: runtime(`wallet-material/${kind}-status-signer.pub`), format: "der", type: "spki" });
+      await waitForFile(() => compactJws(runtime(`wallet-status/${kind}.jwt`).toString(), signer).payload, (payload) => {
+        assert.equal(payload.sub, uri);
+        assert.equal(payload.run_id, runId);
+        const packed = inflateSync(b64(payload.status_list.lst));
+        return payload.exp > Date.now() / 1_000 && ((packed[idx >> 3] >> (idx % 8)) & 1) === 0;
+      });
+    }
+  };
+  issuedPid = await issueLivePid({ runId, runtime, settings, url, call, form, post, json, status,
+    internalRequest, compose, fixtureJws, sha256, waitForWalletStatus });
+});
+
+function presentIssuedPid(request) {
+  const required = new Set(["family_name", "given_name", "personal_administrative_number"]);
+  const disclosures = issuedPid.disclosures.filter((entry) => required.has(JSON.parse(b64(entry))[1]));
+  assert.equal(disclosures.length, required.size);
+  const presentation = [issuedPid.jwt, ...disclosures, ""].join("~");
+  return presentation + fixtureJws({ typ: "kb+jwt" }, {
+    aud: request.client_id, iat: Math.floor(Date.now() / 1_000), nonce: request.nonce,
+    sd_hash: sha256(presentation).toString("base64url"),
+  }, issuedPid.holder);
+}
+
+async function waitForPidStatus(expected) {
+  const key = createPublicKey({ key: runtime("wallet-material/demo-pid-status.pub"), format: "der", type: "spki" });
+  await waitForFile(() => compactJws(runtime("pid-status/current.jws").toString(), key).payload,
+    (payload) => payload.run_id === runId && payload.exp > Date.now() / 1_000 &&
+      payload.lists[issuedPid.list.uri]?.[issuedPid.list.idx] === expected);
+}
+
 await check("Verifier resumes a signed PID handoff across a JVM restart and delivers the result once", async () => {
+  assert.ok(issuedPid, "A live PID credential is required");
+  await waitForPidStatus(0);
   await staticPortal("verifier", "verifier");
   const readiness = json(await call(url("verifier", "/api/portal/capabilities")));
   assert.deepEqual(readiness, { useCases: [intent.useCaseId], assisted: true });
@@ -380,7 +444,7 @@ await check("Verifier resumes a signed PID handoff across a JVM restart and deli
   assert.equal(json(await call(url("verifier", ownedPath), { headers })).state, "PENDING");
   assert.equal(json(await call(url("verifier", ownedPath), { headers: await verifierSession() }), 404).error, "REQUEST_NOT_FOUND");
   const response = encryptWalletResponse(payload, {
-    state: payload.state, vp_token: { pid: [fixturePid(payload)] },
+    state: payload.state, vp_token: { pid: [presentIssuedPid(payload)] },
   });
   const verifier = compose("ps", "-q", "svc-verifier");
   const startedAt = () => execFileSync("docker", ["inspect", "--format", "{{.State.StartedAt}}", verifier],
@@ -398,13 +462,29 @@ await check("Verifier resumes a signed PID handoff across a JVM restart and deli
   assert.equal(json(await call(url("verifier", ownedPath), { headers })).state, "PENDING");
   status(await form(new URL(payload.response_uri), { response }), 200);
   const result = json(await call(url("verifier", ownedPath), { headers }));
-  assert.equal(result.state, "INDETERMINATE");
-  assert.deepEqual(result.claims, {});
-  assert.ok(result.findingCodes.includes("STATUS_UNKNOWN"), `Unexpected PID findings: ${result.findingCodes.join(", ")}`);
+  assert.equal(result.state, "VALID", JSON.stringify(result.findingCodes));
+  assert.deepEqual(Object.keys(result.claims).sort(), ["family_name", "given_name", "personal_administrative_number"]);
   assert.equal(json(await call(url("verifier", ownedPath), { headers }), 409).error, "RESULT_ALREADY_DELIVERED");
 
   const cancelled = json(await post(url("verifier", requestsPath), intent, headers), 201);
   status(await call(url("verifier", `${requestsPath}/${cancelled.requestId}/cancel`), { method: "POST", headers }), 204);
+});
+
+await check("Verifier rejects the same PID after the authoritative pair is revoked", async () => {
+  assert.ok(issuedPid, "A live PID credential is required");
+  compose("exec", "-T", "svc-pid", "/demo/entrypoint-jvm.sh", "pid-revoke", issuedPid.issuanceId);
+  await waitForPidStatus(1);
+  const headers = await verifierSession();
+  const waiting = json(await post(url("verifier", requestsPath), intent, headers), 201);
+  const requestUri = new URL(new URL(waiting.engagement).searchParams.get("request_uri"));
+  const request = status(await call(requestUri), 200);
+  const payload = JSON.parse(b64(request.text.split(".")[1]));
+  const response = encryptWalletResponse(payload, { state: payload.state, vp_token: { pid: [presentIssuedPid(payload)] } });
+  status(await form(new URL(payload.response_uri), { response }), 200);
+  const result = json(await call(url("verifier", `${requestsPath}/${waiting.requestId}`), { headers }));
+  assert.equal(result.state, "INVALID");
+  assert.deepEqual(result.claims, {});
+  assert.ok(result.findingCodes.includes("STATUS_INVALID"), JSON.stringify(result.findingCodes));
 });
 
 await check("Verifier isolates the membership host and offers a session-bound one-time alternative", async () => {
@@ -576,7 +656,7 @@ function formAction(page, id) {
 const operatorUrl = (module, path) => url(`${operators[module].hostLabel ?? module}.operator`, path);
 const operatorApi = (module) => `/api/modules/${module}`;
 
-async function signIn(module) {
+async function signIn(module, accountName = operators[module].account, raw = false) {
   const target = operatorUrl(module);
   const auth = `/auth/${module}`;
   const callbackPath = auth + "/callback";
@@ -589,7 +669,7 @@ async function signIn(module) {
     }
   }
   const cookieHeaders = () => ({ cookie: [...cookieJar.values()].join("; "), origin: identity.origin });
-  const account = JSON.parse(runtime("workforce-credentials.json")).find(({ username }) => username === operators[module].account);
+  const account = JSON.parse(runtime("workforce-credentials.json")).find(({ username }) => username === accountName);
   assert.ok(account);
 
   const begin = status(await call(new URL(auth + "/login?lang=en", target)), 303);
@@ -600,6 +680,8 @@ async function signIn(module) {
   assert.equal(authorization.searchParams.get("redirect_uri"), new URL(callbackPath, target).href);
   assert.equal(authorization.searchParams.get("scope"), `openid operator:${module}`);
   assert.equal(authorization.searchParams.get("code_challenge_method"), "S256");
+  const verifier = opaque(32);
+  if (raw) authorization.searchParams.set("code_challenge", sha256(verifier).toString("base64url"));
   const loginPage = status(await call(authorization), 200);
   keycloakCookies(loginPage);
   const webAuthn = status(await form(formAction(loginPage, "kc-form-login"),
@@ -622,28 +704,37 @@ async function signIn(module) {
   assert.equal(callback.pathname, callbackPath);
   assert.ok(callback.searchParams.get("code"), "Keycloak did not grant an authorization code");
 
+  if (raw) {
+    const token = json(await form(new URL(`${issuer}/protocol/openid-connect/token`), {
+      grant_type: "authorization_code", client_id: `app-operator-${module}`, code: callback.searchParams.get("code"),
+      code_verifier: verifier, redirect_uri: new URL(callbackPath, target).href,
+    }));
+    return token.access_token;
+  }
   const session = status(await call(callback, { headers: { cookie: loginCookie } }), 303);
   const cookie = secureCookie(session, cookieName);
   assert.equal(session.headers.location, `/modules/${module}?lang=en`);
   const view = json(await call(operatorUrl(module, operatorApi(module) + "/session"), { headers: { cookie } }));
-  assert.deepEqual(view.roles.sort(), operators[module].roles);
-  assert.deepEqual(view.commands, []);
+  if (accountName === operators[module].account) assert.deepEqual(view.roles.sort(), operators[module].roles);
+  const writable = view.roles.some((role) => role === "MAKER" || role === "CHECKER");
+  assert.equal(view.commands.length > 0, writable);
   assert.match(view.csrf, /^[A-Za-z0-9_-]{43}$/);
-  return { cookie, csrf: view.csrf };
+  return { cookie, csrf: view.csrf, account };
 }
 
-await check("Kotlin Operator reads require Authorization and permit only known GET routes", () => {
-  const peer = "http://127.0.0.1:8080";
-  const wget = (...args) => compose("exec", "-T", "operator-reads", "wget", ...args);
-  assert.equal(wget("-qO-", peer + "/").trim(), "{}");
-  assert.equal(wget("-qO-", "--header=Authorization: smoke", peer + "/v1/operator/audit").trim(), '{"events":[]}');
-  for (const [path, options] of [
-    ["/v1/operator/audit", []],
-    ["/v1/operator/unknown", ["--header=Authorization: smoke"]],
-    ["/", ["--post-data=ignored"]],
-  ]) {
-    assert.throws(() => wget("-SO", "/dev/null", ...options, peer + path), error => /403 Forbidden/.test(error.stderr));
-  }
+await check("Operator projections verify ES256 signatures and the requested module audience", async () => {
+  const peer = "operator-reads";
+  const route = "/v1/operator/audit";
+  assert.equal(json(internalRequest(peer, "/health")).status, "UP");
+  status(internalRequest(peer, route), 401);
+  const unsigned = [Buffer.from('{"alg":"none"}').toString("base64url"),
+    Buffer.from(JSON.stringify({ iss: issuer, aud: "app-operator-audit" })).toString("base64url"), ""].join(".");
+  status(internalRequest(peer, route, undefined, { Authorization: `Bearer ${unsigned}` }), 401);
+  const foreign = await signIn("incident", "maker", true);
+  status(internalRequest(peer, route, undefined, { Authorization: `Bearer ${foreign}` }), 403);
+  const audit = await signIn("audit", "auditor", true);
+  assert.ok(Array.isArray(json(internalRequest(peer, route, undefined, { Authorization: `Bearer ${audit}` })).events));
+  status(internalRequest(peer, route + "/unknown", undefined, { Authorization: `Bearer ${audit}` }), 404);
 });
 
 const operatorTables = {
@@ -677,6 +768,56 @@ await check("Authenticated AUDITOR write is refused by the real Operator Portal"
   const target = operatorUrl("audit", operatorApi("audit") + "/changes");
   const refusal = await form(target, { csrf, action: "REQUEST_RELEASE" }, { cookie, origin: target.origin });
   assert.equal(json(refusal, 403).error, "AUDITOR_WRITE_DENIED");
+});
+
+await check("FULL RP registrar requires a separate checker and reads back the committed registration", async () => {
+  const module = "rp-registrar";
+  const maker = await signIn(module, "registrar");
+  const checker = await signIn(module, "registrar-checker");
+  assert.notEqual(maker.account.id, checker.account.id);
+  const changeUrl = operatorUrl(module, operatorApi(module) + "/changes");
+  const current = async (session) => json(await call(operatorUrl(module, operatorApi(module) + "/view"), {
+    headers: { cookie: session.cookie },
+  })).tables;
+  const command = async (session, fields, changeDigest, signingKey = session.account.approvalPrivateKey) => {
+    const key = createPrivateKey(signingKey);
+    const publicKey = createPublicKey(key).export({ format: "der", type: "spki" });
+    const digest = sha256(canonicalize(fields)).toString("hex");
+    const iat = Math.floor(Date.now() / 1_000);
+    const approval = fixtureJws({
+      typ: "application/vnd.bg-open-wallet.demo-operator-approval.v1+jws",
+      kid: `operator-approval.${sha256(publicKey).toString("base64url")}`,
+    }, {
+      run_id: runId, sub: session.account.id, aud: `app-operator-${module}`, iat, exp: iat + 120,
+      jti: opaque(16), command: digest, change: changeDigest ?? digest,
+    }, key);
+    return form(changeUrl, { ...fields, approval, csrf: session.csrf }, {
+      cookie: session.cookie, origin: operatorUrl(module).origin,
+    });
+  };
+  const rp = "RP-LIVE-SMOKE-" + opaque(8);
+  const request = { action: "REGISTER_RP", reference: rp, version: 0 };
+  const proposal = json(await command(maker, request), 202);
+  assert.equal(proposal.state, "PENDING");
+  assert.ok(!(await current(maker))[0].rows.some(({ reference }) => reference === rp));
+  const pending = (await current(checker))[1].rows.find(({ reference }) => reference === proposal.reference);
+  assert.equal(pending.state, "PENDING");
+  const decision = { action: "APPROVE_CHANGE", reference: pending.reference, version: pending.version };
+  assert.equal(json(await command(maker, decision, pending.changeDigest), 403).error, "ACTION_REFUSED");
+  assert.equal(json(await command(checker, decision, pending.changeDigest, maker.account.approvalPrivateKey), 409).reason,
+    "INVALID_APPROVAL");
+  const approved = json(await command(checker, decision, pending.changeDigest));
+  assert.equal(approved.state, "COMMITTED");
+  const [registered, changes] = await current(maker);
+  assert.deepEqual(registered.rows.find(({ reference }) => reference === rp), {
+    reference: rp, version: 1, status: "REGISTERED", admission: "ADMITTED",
+  });
+  assert.equal(changes.rows.find(({ reference }) => reference === pending.reference).state, "COMMITTED");
+  const audit = operatorSessions.get("audit");
+  const tables = json(await call(operatorUrl("audit", operatorApi("audit") + "/view?outcome=COMMITTED"), {
+    headers: { cookie: audit.cookie },
+  })).tables;
+  assert.ok(tables[0].rows.some(({ hopId }) => hopId === approved.auditReference));
 });
 
 await check("Self-Care serves static assets and enforces Wallet Provider BFF origin and sessions", async () => {
@@ -786,9 +927,73 @@ await check("Standalone Self-Care verifies and trusts its configured HTTPS upstr
   }
 });
 
+await check("Standalone Self-Care rejects a trusted TLS 1.2-only peer and resolves only trusted ingress", async () => {
+  const docker = (args) => execFileSync("docker", args, { cwd: directory, timeout: 20_000, encoding: "utf8" }).trim();
+  const edge = compose("ps", "-q", "edge-nginx");
+  const networks = JSON.parse(docker(["inspect", "-f", "{{json .NetworkSettings.Networks}}", edge]));
+  const ingress = Object.keys(networks).find((name) => name.endsWith("_ingress"));
+  const peer = "bgow-selfcare-peer-" + opaque(8);
+  const proxy = "bgow-selfcare-proxy-" + opaque(8);
+  const image = docker(["build", "-q", "--pull=false", "-f", "../../apps/selfcare-portal/Dockerfile", "../.."]);
+  const peerHost = host("selfcare-test-peer");
+  try {
+    docker(["run", "-d", "--rm", "--name", peer, "--network", ingress, "--network-alias", peerHost,
+      "--mount", `type=bind,src=${directory}.runtime/tls/edge.key,dst=/run/tls/edge.key,readonly`,
+      "--mount", `type=bind,src=${directory}.runtime/tls/edge.pem,dst=/run/tls/edge.pem,readonly`,
+      "--entrypoint", "node", "bgow-demo-stack-web", "--input-type=module", "-e", `
+        import { readFileSync } from "node:fs";
+        import { createServer } from "node:https";
+        const key = readFileSync("/run/tls/edge.key");
+        const cert = readFileSync("/run/tls/edge.pem");
+        for (const [port, version] of [[8442, "TLSv1.2"], [8443, "TLSv1.3"]]) {
+          createServer({ key, cert, minVersion: version, maxVersion: version }, (req, res) => {
+            res.end(JSON.stringify({ version: req.socket.getProtocol(), client: req.headers["x-forwarded-for"] }));
+          }).listen(port);
+        }
+      `]);
+    const peerProbe = (port, version) => JSON.parse(compose("exec", "-T", "edge-nginx", "curl", "-fsS",
+      "--retry", "4", "--retry-connrefused", "--cacert", "/run/tls/root-ca.pem", `--tlsv${version}`,
+      "--tls-max", version, `https://${peerHost}:${port}/`));
+    assert.equal(peerProbe(8442, "1.2").version, "TLSv1.2");
+    assert.equal(peerProbe(8443, "1.3").version, "TLSv1.3");
+
+    for (const [port, expected] of [[8442, 502], [8443, 200]]) {
+      docker(["run", "-d", "--rm", "--name", proxy, "--network", ingress, "--read-only",
+        "--tmpfs", "/tmp:uid=101,gid=101,mode=0700", "--cap-drop", "ALL",
+        "--mount", `type=bind,src=${directory}.runtime/tls/root-ca.pem,dst=/run/test-ca.pem,readonly`,
+        "-e", "BGOW_SELFCARE_UPSTREAM_CA_FILE=/run/test-ca.pem",
+        "-e", `BGOW_SELFCARE_WALLET_PROVIDER_URL=https://${peerHost}:${port}`,
+        "-e", `BGOW_SELFCARE_TRUSTED_INGRESS_CIDR=${networks[ingress].IPAddress}/32`, image]);
+      const viaProxy = (service, request) => compose("exec", "-T", service, ...request,
+        "--header", `Host: ${host("selfcare")}`, "--header", "X-Forwarded-For: 203.0.113.6, 192.0.2.7",
+        `http://${proxy}:8080/api/selfcare/config`);
+      const output = viaProxy("edge-nginx", ["curl", "-sS", "--retry", "4", "--retry-connrefused", "-w", "\n%{http_code}"]);
+      const [body, code] = output.split(/\n(?=\d{3}$)/);
+      assert.equal(Number(code), expected);
+      if (expected === 200) {
+        assert.deepEqual(JSON.parse(body), { version: "TLSv1.3", client: "192.0.2.7" });
+        const peerAddress = JSON.parse(docker(["inspect", "-f", "{{json .NetworkSettings.Networks}}", peer]))[ingress].IPAddress;
+        const untrusted = docker(["exec", peer, "node", "-e", `
+          require("node:http").get("http://${proxy}:8080/api/selfcare/config", {
+            headers: { host: "${host("selfcare")}", "x-forwarded-for": "192.0.2.7" },
+          }, async response => {
+            const chunks = [];
+            for await (const chunk of response) chunks.push(chunk);
+            console.log(Buffer.concat(chunks).toString());
+          });
+        `]);
+        assert.equal(JSON.parse(untrusted).client, peerAddress);
+      }
+      docker(["rm", "-f", proxy]);
+    }
+  } finally {
+    spawnSync("docker", ["rm", "-f", proxy, peer], { stdio: "ignore", timeout: 10_000 });
+  }
+});
+
 async function browser(label) {
   const page = status(await call(url(label, "/?lang=en")), 200);
-  const cookie = secureCookie(page, "__Host-bgow-demo-form");
+  const cookie = secureCookie(page, `__Host-bgow-${label === "mailbox" ? "mailbox" : "payment"}-session`);
   const csrf = field(page.text, "csrf");
   return (path, values) => form(url(label, path + "?lang=en"), { csrf, ...values }, { cookie, origin: url(label).origin });
 }
