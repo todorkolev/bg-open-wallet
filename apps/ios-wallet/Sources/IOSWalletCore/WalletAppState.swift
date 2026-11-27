@@ -23,6 +23,11 @@ public struct WalletDocument: Identifiable, Equatable, Codable, Sendable {
     public let count: Int
 
     public func isValid(at now: Date) -> Bool { issuedAt <= now && now < expires }
+
+    public var issuerLocalizationKey: String? {
+        guard kind == .membership, let issuer = FullIssuer(rawValue: issuer), issuer != .crossBorder else { return nil }
+        return issuer.localizationKey
+    }
 }
 
 public enum ActivityKind: String, Codable, Sendable {
@@ -247,8 +252,9 @@ public final class WalletViewModel {
         }
     }
 
-    public func finishMembership() async {
-        guard let progress = state.membershipProgress, progress.pending else { return }
+    public func finishMembership(reference: String? = nil) async {
+        guard let progress = state.membershipProgress, progress.pending,
+              reference == nil || reference == progress.reference else { return }
         let epoch = revision
         if let result = await perform(.membership, { try await $0.finishMembership(reference: progress.reference) }),
            epoch == revision {

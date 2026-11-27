@@ -120,6 +120,35 @@ private func localized(_ language: String, table: String = "Localizable") throws
     #expect(DisclosureValue.boolean(false).displayValue(locale: .en) == "No")
 }
 
+@Test func documentDetailLocalizesMembershipIssuersAndKeepsOtherIssuerText() throws {
+    let en = try localized("en")
+    let bg = try localized("bg")
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    func document(_ kind: CredentialKind, _ issuer: String) -> WalletDocument {
+        WalletDocument(id: "document", kind: kind, issuer: issuer, issuedAt: date, expires: date,
+                       formats: [], receipt: nil, count: 1)
+    }
+    let a = try #require(document(.membership, FullIssuer.membershipA.rawValue).issuerLocalizationKey)
+    let b = try #require(document(.membership, FullIssuer.membershipB.rawValue).issuerLocalizationKey)
+    #expect(en[a] == "Test Membership Issuer A" && bg[a] == "Тестов издател на членство А")
+    #expect(en[b] == "Test Membership Issuer B" && bg[b] == "Тестов издател на членство Б")
+    #expect(document(.membership, "External Membership Issuer").issuerLocalizationKey == nil)
+    #expect(document(.pid, FullIssuer.membershipA.rawValue).issuerLocalizationKey == nil)
+    #expect(document(.age, "Supplied Age Issuer").issuerLocalizationKey == nil)
+
+    let detail = try String(contentsOf: appRoot.appendingPathComponent("DocumentDetailView.swift"), encoding: .utf8)
+    #expect(detail.contains("item.issuerLocalizationKey.map { walletText($0, language, fallback: item.issuer) }"))
+    #expect(detail.contains("WalletField(key: \"field.issuer\", value: issuer ?? item.issuer)"))
+}
+
+@Test func issuerPickerShowsAndFinishesTheIssuerBoundToPendingProgress() throws {
+    let picker = try String(contentsOf: appRoot.appendingPathComponent("IssuerPickerView.swift"), encoding: .utf8)
+    #expect(picker.contains("let displayedSelection = pending?.issuer ?? selected"))
+    #expect(picker.contains(".disabled(pending != nil || model.state.isRunning(.membership))"))
+    #expect(picker.contains("WalletField(key: \"field.issuer\", value: walletText(progress.issuer.localizationKey, language))"))
+    #expect(picker.contains("model.finishMembership(reference: progress.reference)"))
+}
+
 @Test func appTargetRegistersEverySwiftSourceOnceAndExcludesCertificationAndPseudonymControls() throws {
     let project = try String(contentsOf: packageRoot.appendingPathComponent("BGOpenWallet.xcodeproj/project.pbxproj"), encoding: .utf8)
     let files = try appSources()

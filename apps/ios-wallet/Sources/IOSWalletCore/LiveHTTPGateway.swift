@@ -130,19 +130,30 @@ public struct LiveMembershipProofs: Sendable {
     public let dpop: String
     public let attestation: String
     public let credentialProofs: [String]
+    public let accessTokenExpiresAt: Date
+    /// Durable handle for the original access token and its DPoP key.
+    public let deferredAuthorizationReference: String?
 
-    public init(accessToken: String, dpop: String, attestation: String, credentialProofs: [String]) {
+    /// `tokenReceivedAt` is the receipt time of the token response that supplied `expiresIn`.
+    public init(accessToken: String, dpop: String, attestation: String, credentialProofs: [String],
+                expiresIn: Int, tokenReceivedAt: Date, deferredAuthorizationReference: String? = nil) {
         self.accessToken = accessToken
         self.dpop = dpop
         self.attestation = attestation
         self.credentialProofs = credentialProofs
+        accessTokenExpiresAt = tokenReceivedAt.addingTimeInterval(TimeInterval(max(0, expiresIn)))
+        self.deferredAuthorizationReference = deferredAuthorizationReference
     }
 }
 
 public protocol LiveMembershipAuthorizer: Sendable {
     func authorize(offer: Data, nonce: String, mode: MembershipMode) async throws -> LiveMembershipProofs
-    func authorizeDeferred(reference: String) async throws -> (accessToken: String, dpop: String)
-    /// A retry with the same transaction ID must return success if installation already committed.
+    /// Resolve the durable authorization reference to the original access token and a fresh DPoP proof.
+    func authorizeDeferred(reference: String, authorizationReference: String) async throws -> (accessToken: String, dpop: String)
+    func credentialSigningKey(issuer: FullIssuer, keyID: String) async throws -> WalletECPublicKey
+    /// Read the durable receipt written atomically with the installed credentials.
+    func hasInstalled(transactionID: String) async throws -> Bool
+    /// Atomically commit the credentials and transaction receipt. Repeating a committed transaction succeeds.
     func install(transactionID: String, credentials: [String], catalogue: AdmittedCatalogueSnapshot) async throws
 }
 
@@ -160,28 +171,63 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
     private let catalogue: CatalogueAdmission?
     private let authorizer: (any LivePresentationAuthorizer)?
     private let membership: (any LiveMembershipAuthorizer)?
+    private let storage: any DemoWalletStorage
     private let clock: @Sendable () -> Date
-    private enum DeferredMembership {
-        case awaiting(interval: Int, nextPollAt: Date)
-        case received([String], AdmittedCatalogueSnapshot)
-        case installed(Int)
+
+    private struct MembershipPoll: Codable {
+        let authorizationReference: String
+        let expiresAt: Date
+        var interval: Int
+        var nextPollAt: Date
     }
 
-    private var deferred: [String: DeferredMembership] = [:]
-    private var pendingMembershipReference: String?
-    private var startingMembership = false
-    private var finishing: Set<String> = []
+    private struct PendingMembership: Codable {
+        enum Phase: Codable {
+            case awaiting(MembershipPoll)
+            case received([String])
+        }
+
+        let reference: String
+        let issuer: FullIssuer
+        var phase: Phase
+
+        var poll: MembershipPoll? {
+            if case let .awaiting(poll) = phase { return poll }
+            return nil
+        }
+
+        var progress: MembershipProgress {
+            MembershipProgress(reference: reference, issuer: issuer, pending: true, count: 0,
+                               nextPollAt: poll?.nextPollAt, authorizationExpiresAt: poll?.expiresAt)
+        }
+    }
+
+    private struct MembershipState: Codable {
+        struct Receipt: Codable {
+            let issuer: FullIssuer
+            let count: Int
+        }
+
+        var pending: PendingMembership?
+        var installed: [String: Receipt] = [:]
+    }
+
+    private var storedMembership: MembershipState?
+    private var membershipStageNeedsSave = false
+    private var membershipBusy = false
     private var active: (reference: String, consent: WalletConsent)?
     private var revision = 0
     private var disclosureRevision = 0
 
     public init(transport: any WalletHTTPTransport, catalogue: CatalogueAdmission? = nil,
                 authorizer: (any LivePresentationAuthorizer)? = nil, membership: (any LiveMembershipAuthorizer)? = nil,
+                storage: any DemoWalletStorage = EphemeralDemoWalletStorage(),
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.transport = transport
         self.catalogue = catalogue
         self.authorizer = authorizer
         self.membership = membership
+        self.storage = storage
         self.clock = clock
     }
 
@@ -216,20 +262,28 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
     public func startMembership(issuer: FullIssuer, mode: MembershipMode) async throws -> MembershipProgress {
         guard issuer.country == "BG" else { throw WalletIssue.crossBorderBlocked }
         guard let membership else { throw LiveWalletError.authorizationRequired }
-        guard !startingMembership, pendingMembershipReference == nil else { throw WalletIssue.invalidTransition }
-        startingMembership = true
-        defer { startingMembership = false }
+        guard !membershipBusy else { throw WalletIssue.invalidTransition }
+        membershipBusy = true
+        defer { membershipBusy = false }
+        _ = try retireExpiredMembership()
+        guard try membershipState().pending == nil else { throw WalletIssue.invalidTransition }
+
         let epoch = revision
         let snapshot = try await refreshCatalogue()
         guard issuer == .membershipA, snapshot.membershipIssuer == "https://" + issuer.authority,
               snapshot.membershipModes.contains(mode.rawValue) else { throw WalletIssue.invalidIssuanceMode }
         var offer = try await request(.membership, path: "/credential-offer", body: CanonicalJSON.encode(["mode": mode.rawValue]))
         defer { offer.eraseWalletBytes() }
-        let nonce = try await request(.membership, path: "/nonce", body: Data())
-        let options = try parseResponse(nonce)
-        let proofs = try await membership.authorize(offer: offer, nonce: CanonicalJSON.string(options, "c_nonce"), mode: mode)
-        guard (1...2).contains(proofs.credentialProofs.count), epoch == revision
+        let nonce = try parseResponse(await request(.membership, path: "/nonce", body: Data()))
+        let proofs = try await membership.authorize(offer: offer, nonce: CanonicalJSON.string(nonce, "c_nonce"), mode: mode)
+        try requireMembershipSession(epoch)
+        guard (1...2).contains(proofs.credentialProofs.count), clock() < proofs.accessTokenExpiresAt,
+              proofs.accessTokenExpiresAt.timeIntervalSinceReferenceDate.isFinite
         else { throw LiveWalletError.authorizationRequired }
+        if mode == .deferred {
+            guard let authorization = proofs.deferredAuthorizationReference,
+                  fullyMatches(authorization, "[A-Za-z0-9_-]{1,128}") else { throw LiveWalletError.authorizationRequired }
+        }
         var headers = try Self.membershipHeaders(accessToken: proofs.accessToken, dpop: proofs.dpop)
         try WalletEncoding.requireVisibleASCII(proofs.attestation, bytes: 1...32_768, field: "wallet attestation")
         headers["OAuth-Client-Attestation"] = proofs.attestation
@@ -239,93 +293,198 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
             headers: headers, statuses: [200, 202])
         let fields = try parseResponse(response.body)
         if response.status == 202 {
-            let id = try CanonicalJSON.string(fields, "transaction_id")
-            guard mode == .deferred, fullyMatches(id, "[A-Za-z0-9_-]{1,128}"), deferred[id] == nil
+            let reference = try CanonicalJSON.string(fields, "transaction_id")
+            guard mode == .deferred, let authorization = proofs.deferredAuthorizationReference,
+                  fullyMatches(reference, "[A-Za-z0-9_-]{1,128}"), try membershipState().installed[reference] == nil
             else { throw LiveWalletError.unexpectedResponse }
+            let now = clock()
+            guard now < proofs.accessTokenExpiresAt else { throw WalletIssue.requestExpired }
             let interval = try Self.pollInterval(fields)
-            let nextPollAt = clock().addingTimeInterval(TimeInterval(interval))
-            deferred[id] = .awaiting(interval: interval, nextPollAt: nextPollAt)
-            pendingMembershipReference = id
-            return MembershipProgress(reference: id, pending: true, count: 0, nextPollAt: nextPollAt)
+            let poll = MembershipPoll(authorizationReference: authorization, expiresAt: proofs.accessTokenExpiresAt,
+                                      interval: interval, nextPollAt: min(now.addingTimeInterval(TimeInterval(interval)),
+                                                                          proofs.accessTokenExpiresAt))
+            let pending = PendingMembership(reference: reference, issuer: issuer, phase: .awaiting(poll))
+            try setPendingMembership(pending)
+            try requireMembershipSession(epoch)
+            return pending.progress
         }
-        guard epoch == revision else { throw WalletIssue.requestExpired }
         let credentials = try parseCredentials(fields)
-        let id = try walletReference()
-        try await membership.install(transactionID: id, credentials: credentials, catalogue: snapshot)
-        return MembershipProgress(reference: id, pending: false, count: credentials.count)
+        let pending = PendingMembership(reference: try walletReference(), issuer: issuer, phase: .received(credentials))
+        try stageReceivedMembership(pending)
+        return try await installMembership(pending, credentials: credentials, admission: snapshot, authorizer: membership, epoch: epoch)
     }
 
     public func pendingMembership() async -> MembershipProgress? {
-        guard let reference = pendingMembershipReference, let item = deferred[reference] else { return nil }
-        switch item {
-        case let .awaiting(_, nextPollAt):
-            return MembershipProgress(reference: reference, pending: true, count: 0, nextPollAt: nextPollAt)
-        case .received:
-            return MembershipProgress(reference: reference, pending: true, count: 0)
-        case .installed:
-            return nil
-        }
+        if !membershipBusy { _ = try? retireExpiredMembership() }
+        guard let pending = try? membershipState().pending,
+              pending.poll.map({ clock() < $0.expiresAt }) != false else { return nil }
+        return pending.progress
     }
 
     public func finishMembership(reference: String) async throws -> MembershipProgress {
         guard let membership else { throw LiveWalletError.authorizationRequired }
-        guard let item = deferred[reference] else { throw WalletIssue.requestExpired }
-        if case let .installed(count) = item {
-            return MembershipProgress(reference: reference, pending: false, count: count)
-        }
-        guard finishing.insert(reference).inserted else { throw WalletIssue.invalidTransition }
-        defer { finishing.remove(reference) }
+        guard !membershipBusy else { throw WalletIssue.invalidTransition }
+        membershipBusy = true
+        defer { membershipBusy = false }
 
-        let epoch = revision
-        let credentials: [String]
-        let snapshot: AdmittedCatalogueSnapshot
-        switch item {
-        case let .awaiting(interval, nextPollAt):
-            if clock() < nextPollAt {
-                return MembershipProgress(reference: reference, pending: true, count: 0, nextPollAt: nextPollAt)
-            }
-            snapshot = try await refreshCatalogue()
-            let approved = try await membership.authorizeDeferred(reference: reference)
-            let headers = try Self.membershipHeaders(accessToken: approved.accessToken, dpop: approved.dpop)
-            guard epoch == revision else { throw WalletIssue.requestExpired }
-            let subsequentPollAt = clock().addingTimeInterval(TimeInterval(interval))
-            deferred[reference] = .awaiting(interval: interval, nextPollAt: subsequentPollAt)
-            let response = try await exchange(.membership, path: "/deferred_credential",
-                                              body: CanonicalJSON.encode(["transaction_id": reference]),
-                                              headers: headers, statuses: [200, 202, 400])
-            let fields = try parseResponse(response.body)
-            if response.status != 200 {
-                if response.status == 400, fields["error"] as? String == "invalid_transaction_id" {
-                    deferred[reference] = nil
-                    pendingMembershipReference = nil
-                    throw WalletIssue.requestExpired
-                }
-                let delay: Int
-                if response.status == 202 {
-                    guard fields["transaction_id"] as? String == reference, fields["error"] == nil
-                    else { throw LiveWalletError.unexpectedResponse }
-                    delay = try Self.pollInterval(fields)
-                } else {
-                    guard fields["error"] as? String == "issuance_pending" else { throw LiveWalletError.unexpectedResponse }
-                    delay = if fields["interval"] != nil { try Self.pollInterval(fields) } else { interval }
-                }
-                let retryAt = clock().addingTimeInterval(TimeInterval(delay))
-                deferred[reference] = .awaiting(interval: delay, nextPollAt: retryAt)
-                return MembershipProgress(reference: reference, pending: true, count: 0, nextPollAt: retryAt)
-            }
-            credentials = try parseCredentials(fields)
-            deferred[reference] = .received(credentials, snapshot)
-        case let .received(staged, admitted):
-            credentials = staged
-            snapshot = admitted
-        case .installed:
-            throw WalletIssue.invalidTransition
+        _ = try retireExpiredMembership()
+        let state = try membershipState()
+        if let receipt = state.installed[reference] {
+            return MembershipProgress(reference: reference, issuer: receipt.issuer, pending: false, count: receipt.count)
         }
+        guard let pending = state.pending, pending.reference == reference else { throw WalletIssue.requestExpired }
+        let epoch = revision
+        switch pending.phase {
+        case let .awaiting(poll):
+            do {
+                return try await pollMembership(pending, poll: poll, authorizer: membership, epoch: epoch)
+            } catch {
+                if try retireExpiredMembership() { throw WalletIssue.requestExpired }
+                throw error
+            }
+        case let .received(credentials):
+            try persistStagedMembership()
+            // A relaunch can land between the installer's atomic commit and removal of the staging entry.
+            if try await membership.hasInstalled(transactionID: reference) {
+                return try completeMembership(pending, count: credentials.count)
+            }
+            try requireMembershipSession(epoch)
+            let snapshot = try await refreshCatalogue()
+            return try await installMembership(pending, credentials: credentials,
+                                               admission: snapshot, authorizer: membership, epoch: epoch)
+        }
+    }
+
+    private func pollMembership(_ pending: PendingMembership, poll: MembershipPoll,
+                                authorizer: any LiveMembershipAuthorizer, epoch: Int) async throws -> MembershipProgress {
+        if clock() < poll.nextPollAt { return pending.progress }
+
+        let snapshot = try await refreshCatalogue()
+        try requireMembershipSession(epoch)
+        guard clock() < poll.expiresAt else { throw WalletIssue.requestExpired }
+        let reference = pending.reference
+        let approved = try await authorizer.authorizeDeferred(reference: reference,
+                                                               authorizationReference: poll.authorizationReference)
+        try requireMembershipSession(epoch)
+        let now = clock()
+        guard now < poll.expiresAt else { throw WalletIssue.requestExpired }
+        let headers = try Self.membershipHeaders(accessToken: approved.accessToken, dpop: approved.dpop)
+        var nextPoll = poll
+        nextPoll.nextPollAt = min(now.addingTimeInterval(TimeInterval(poll.interval)), poll.expiresAt)
+        var next = pending
+        next.phase = .awaiting(nextPoll)
+        try setPendingMembership(next)
+        let response = try await exchange(.membership, path: "/deferred_credential",
+                                          body: CanonicalJSON.encode(["transaction_id": reference]),
+                                          headers: headers, statuses: [200, 202, 400, 401])
+        let fields = try parseResponse(response.body)
+        if response.status == 200 {
+            let credentials = try parseCredentials(fields)
+            next.phase = .received(credentials)
+            try stageReceivedMembership(next)
+            return try await installMembership(next, credentials: credentials,
+                                               admission: snapshot, authorizer: authorizer, epoch: epoch)
+        }
+
+        let error = fields["error"] as? String
+        if response.status == 400, error == "invalid_transaction_id" {
+            try setPendingMembership(nil)
+            throw WalletIssue.requestExpired
+        }
+        guard clock() < poll.expiresAt else { throw WalletIssue.requestExpired }
+        if response.status == 401, error == "invalid_token" { throw LiveWalletError.authorizationRequired }
+        if response.status == 202 {
+            guard fields["transaction_id"] as? String == reference, fields["error"] == nil
+            else { throw LiveWalletError.unexpectedResponse }
+            nextPoll.interval = try Self.pollInterval(fields)
+        } else {
+            guard response.status == 400, error == "issuance_pending" else { throw LiveWalletError.unexpectedResponse }
+            if fields["interval"] != nil { nextPoll.interval = try Self.pollInterval(fields) }
+        }
+        nextPoll.nextPollAt = min(clock().addingTimeInterval(TimeInterval(nextPoll.interval)), poll.expiresAt)
+        next.phase = .awaiting(nextPoll)
+        try setPendingMembership(next)
+        try requireMembershipSession(epoch)
+        return next.progress
+    }
+
+    private func installMembership(_ pending: PendingMembership, credentials: [String], admission: AdmittedCatalogueSnapshot,
+                                   authorizer: any LiveMembershipAuthorizer, epoch: Int) async throws -> MembershipProgress {
+        try requireMembershipSession(epoch)
+        let issuer = "https://" + pending.issuer.authority
+        guard let catalogue, admission.membershipIssuer == issuer, let keyID = admission.membershipKeyID
+        else { throw LiveWalletError.trustRequired }
+        let key = try await authorizer.credentialSigningKey(issuer: pending.issuer, keyID: keyID)
+        let current = try await catalogue.current()
+        try requireMembershipSession(epoch)
+        let fingerprint = try WalletEncoding.base64URL(WalletCrypto.sha256(key.spkiDER))
+        guard current.membershipIssuer == issuer, current.membershipKeyID == keyID,
+              keyID == "membership-credential-signer." + fingerprint else { throw LiveWalletError.trustRequired }
+        for credential in credentials {
+            let jwt = credential.prefix { $0 != "~" }
+            let claims = try WalletFixtureJWS.verify(Data(jwt.utf8), type: "dc+sd-jwt", key: key, kid: keyID)
+            guard claims["iss"] as? String == issuer else { throw WalletIssue.invalidSignature }
+        }
+        try await authorizer.install(transactionID: pending.reference, credentials: credentials, catalogue: current)
+        return try completeMembership(pending, count: credentials.count)
+    }
+
+    private func requireMembershipSession(_ epoch: Int) throws {
         guard epoch == revision else { throw WalletIssue.requestExpired }
-        try await membership.install(transactionID: reference, credentials: credentials, catalogue: snapshot)
-        deferred[reference] = .installed(credentials.count)
-        pendingMembershipReference = nil
-        return MembershipProgress(reference: reference, pending: false, count: credentials.count)
+        try Task.checkCancellation()
+    }
+
+    private func membershipState() throws -> MembershipState {
+        if let storedMembership { return storedMembership }
+        let state: MembershipState
+        if let data = try storage.load(.liveMembership) {
+            do { state = try JSONDecoder().decode(MembershipState.self, from: data) }
+            catch { throw DemoWalletStorageError.corruptPartition }
+        } else {
+            state = MembershipState()
+        }
+        storedMembership = state
+        return state
+    }
+
+    private func saveMembership(_ state: MembershipState) throws {
+        try storage.save(JSONEncoder().encode(state), partition: .liveMembership)
+        storedMembership = state
+    }
+
+    private func setPendingMembership(_ pending: PendingMembership?) throws {
+        var state = try membershipState()
+        state.pending = pending
+        try saveMembership(state)
+    }
+
+    private func retireExpiredMembership() throws -> Bool {
+        guard let poll = try membershipState().pending?.poll, clock() >= poll.expiresAt else { return false }
+        try setPendingMembership(nil)
+        return true
+    }
+
+    private func stageReceivedMembership(_ pending: PendingMembership) throws {
+        var state = try membershipState()
+        state.pending = pending
+        // Keep the response available in this process if the write fails. Installation waits for persistence.
+        storedMembership = state
+        membershipStageNeedsSave = true
+        try persistStagedMembership()
+    }
+
+    private func persistStagedMembership() throws {
+        guard membershipStageNeedsSave else { return }
+        try saveMembership(membershipState())
+        membershipStageNeedsSave = false
+    }
+
+    private func completeMembership(_ pending: PendingMembership, count: Int) throws -> MembershipProgress {
+        var state = try membershipState()
+        state.installed[pending.reference] = .init(issuer: pending.issuer, count: count)
+        state.pending = nil
+        try saveMembership(state)
+        return MembershipProgress(reference: pending.reference, issuer: pending.issuer, pending: false, count: count)
     }
 
     private static func pollInterval(_ fields: [String: Any]) throws -> Int {

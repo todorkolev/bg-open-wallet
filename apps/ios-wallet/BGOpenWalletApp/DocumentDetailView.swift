@@ -19,7 +19,8 @@ struct DocumentDetailView: View {
                         WalletStatus(key: valid ? "credential.valid" : "credential.expired",
                                      icon: valid ? "checkmark.circle" : "clock")
                     }
-                    WalletField(key: "field.issuer", value: item.issuer)
+                    let issuer = item.issuerLocalizationKey.map { walletText($0, language, fallback: item.issuer) }
+                    WalletField(key: "field.issuer", value: issuer ?? item.issuer)
                     WalletField(key: "field.issued", value: item.issuedAt.formatted(date: .abbreviated, time: .shortened))
                     WalletField(key: "field.expires", value: item.expires.formatted(date: .abbreviated, time: .shortened))
                     if item.kind == .pid {

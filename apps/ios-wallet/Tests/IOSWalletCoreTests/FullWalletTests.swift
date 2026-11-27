@@ -516,6 +516,7 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
         let status: Int
         let body: Data
         var failure: URLError.Code? = nil
+        var beforeResponse: (@Sendable () -> Void)? = nil
     }
 
     private var steps: [Step]
@@ -533,6 +534,7 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "DPoP synthetic-access")
             #expect(request.value(forHTTPHeaderField: "DPoP") == "synthetic-dpop")
         }
+        step.beforeResponse?()
         if let failure = step.failure { throw URLError(failure) }
         let type = step.path.hasPrefix("/oid4vp/request/") ? "application/oauth-authz-req+jwt" : "application/json; charset=utf-8"
         return WalletHTTPResponse(status: step.status, contentType: type, body: step.body)
@@ -542,32 +544,58 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
 }
 
 private actor ScriptedMembership: LiveMembershipAuthorizer {
-    private(set) var installed: [String] = []
+    enum InstallationFailure { case none, beforeCommit, afterCommit }
+
+    let keys: [String: WalletECPublicKey]
+    let expiresIn: Int
+    let failure: InstallationFailure
+    let storage: MemoryWalletStorage
     private(set) var installationAttempts = 0
-    private var committed: Set<String> = []
+
+    init(keys: [String: WalletECPublicKey], expiresIn: Int = 120, failure: InstallationFailure = .none,
+         storage: MemoryWalletStorage = MemoryWalletStorage()) {
+        self.keys = keys
+        self.expiresIn = expiresIn
+        self.failure = failure
+        self.storage = storage
+    }
 
     func authorize(offer: Data, nonce: String, mode: MembershipMode) throws -> LiveMembershipProofs {
-        #expect(mode == .deferred)
         #expect(nonce == "synthetic-nonce")
         #expect(offer == Data("{\"issuer\":\"synthetic\"}".utf8))
         return LiveMembershipProofs(accessToken: "synthetic-access", dpop: "synthetic-dpop",
-                                    attestation: "synthetic-wia", credentialProofs: ["synthetic-proof"])
+                                    attestation: "synthetic-wia", credentialProofs: ["synthetic-proof"],
+                                    expiresIn: expiresIn, tokenReceivedAt: now,
+                                    deferredAuthorizationReference: mode == .deferred ? "authorization-reference" : nil)
     }
 
-    func authorizeDeferred(reference: String) throws -> (accessToken: String, dpop: String) {
+    func authorizeDeferred(reference: String, authorizationReference: String) throws -> (accessToken: String, dpop: String) {
         #expect(reference == "transaction-reference")
+        #expect(authorizationReference == "authorization-reference")
         return ("synthetic-access", "synthetic-dpop")
     }
 
+    func credentialSigningKey(issuer: FullIssuer, keyID: String) throws -> WalletECPublicKey {
+        #expect(issuer == .membershipA)
+        return try #require(keys[keyID])
+    }
+
+    func hasInstalled(transactionID: String) throws -> Bool { try installed()[transactionID] != nil }
+
+    func installed() throws -> [String: [String]] {
+        guard let data = try storage.load(.vault) else { return [:] }
+        return try JSONDecoder().decode([String: [String]].self, from: data)
+    }
+
     func install(transactionID: String, credentials: [String], catalogue: AdmittedCatalogueSnapshot) throws {
-        #expect(transactionID == "transaction-reference")
         #expect(catalogue.membershipIssuer == DemoMembershipIssuer.origin)
         installationAttempts += 1
-        if committed.insert(transactionID).inserted {
-            installed += credentials
-            // Simulate a lost local acknowledgement after the atomic installer committed.
-            throw WalletIssue.storage
-        }
+        var next = try installed()
+        guard next[transactionID] == nil else { return }
+        if installationAttempts == 1, failure == .beforeCommit { throw WalletIssue.storage }
+        next[transactionID] = credentials
+        try storage.save(JSONEncoder().encode(next), partition: .vault)
+        if installationAttempts == 1, failure == .afterCommit { throw WalletIssue.storage }
     }
 }
 
@@ -590,24 +618,43 @@ private actor ScriptedPresentation: LivePresentationAuthorizer {
     func cancel(id: String) { cancelled.append(id) }
 }
 
-@Test @MainActor func liveMembershipSurvivesNavigationAndHonorsPollingIntervalsAndRetries() async throws {
-    let key = try WalletECDSA.generate()
-    let issuer = try DemoMembershipIssuer()
-    let source = try DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID)
+private func liveCatalogueStep(_ source: CatalogueSnapshotInput) throws -> ScriptedLiveTransport.Step {
     var fields = source.documents.filter { !$0.key.hasPrefix("proof_") }.mapValues(WalletEncoding.base64URL).mapValues { $0 as Any }
     fields["proof_profile"] = Dictionary(uniqueKeysWithValues: source.documents.filter { $0.key.hasPrefix("proof_") }
         .map { (String($0.key.dropFirst("proof_".count)), WalletEncoding.base64URL($0.value)) })
     fields["release_manifest"] = source.releaseManifest
     fields["profile_index"] = WalletEncoding.base64URL(source.profileIndex)
-    let release = try CanonicalJSON.encode(fields)
-    let catalogueStep = ScriptedLiveTransport.Step(service: .catalogue, path: "/snapshots/current",
-                                                     method: "GET", status: 200, body: release)
+    return .init(service: .catalogue, path: "/snapshots/current", method: "GET", status: 200,
+                 body: try CanonicalJSON.encode(fields))
+}
+
+private func liveCredential(key: WalletECDSAKey, keyID: String, issuer: String = DemoMembershipIssuer.origin) throws -> String {
+    let jwt = try WalletFixtureJWS.sign(type: "dc+sd-jwt", claims: ["iss": issuer], key: key, kid: keyID)
+    return String(decoding: jwt, as: UTF8.self) + "~"
+}
+
+private func liveDeferredStart(_ catalogueStep: ScriptedLiveTransport.Step, reference: String = "transaction-reference",
+                               interval: Int = 5) -> [ScriptedLiveTransport.Step] {
+    [catalogueStep,
+     .init(service: .membership, path: "/credential-offer", method: "POST", status: 200, body: Data("{\"issuer\":\"synthetic\"}".utf8)),
+     .init(service: .membership, path: "/nonce", method: "POST", status: 200, body: Data("{\"c_nonce\":\"synthetic-nonce\"}".utf8)),
+     .init(service: .membership, path: "/credential", method: "POST", status: 202,
+           body: Data("{\"transaction_id\":\"\(reference)\",\"interval\":\(interval)}".utf8))]
+}
+
+private func livePoll(status: Int, body: String, beforeResponse: (@Sendable () -> Void)? = nil) -> ScriptedLiveTransport.Step {
+    .init(service: .membership, path: "/deferred_credential", method: "POST", status: status,
+          body: Data(body.utf8), beforeResponse: beforeResponse)
+}
+
+@Test @MainActor func liveMembershipSurvivesNavigationAndHonorsPollingIntervalsAndRetries() async throws {
+    let key = try WalletECDSA.generate()
+    let issuer = try DemoMembershipIssuer()
+    let catalogueStep = try liveCatalogueStep(DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID))
+    let credential = try liveCredential(key: issuer.key, keyID: issuer.keyID)
     let transport = ScriptedLiveTransport([
-        catalogueStep, catalogueStep,
-        .init(service: .membership, path: "/credential-offer", method: "POST", status: 200, body: Data("{\"issuer\":\"synthetic\"}".utf8)),
-        .init(service: .membership, path: "/nonce", method: "POST", status: 200, body: Data("{\"c_nonce\":\"synthetic-nonce\"}".utf8)),
-        .init(service: .membership, path: "/credential", method: "POST", status: 202,
-              body: Data("{\"transaction_id\":\"transaction-reference\",\"interval\":5}".utf8)),
+        catalogueStep,
+    ] + liveDeferredStart(catalogueStep) + [
         .init(service: .verifier, path: "/oid4vp/request/disclosure-request-reference", method: "GET", status: 200,
               body: Data("verified-request".utf8)),
         .init(service: .verifier, path: "/oid4vp/request/disclosure-request-reference", method: "GET", status: 200,
@@ -622,10 +669,10 @@ private actor ScriptedPresentation: LivePresentationAuthorizer {
         .init(service: .membership, path: "/deferred_credential", method: "POST", status: 0,
               body: Data(), failure: .networkConnectionLost),
         catalogueStep,
-        .init(service: .membership, path: "/deferred_credential", method: "POST", status: 200,
-              body: Data("{\"credentials\":[{\"credential\":\"synthetic-transfer\"}]}".utf8)),
+        livePoll(status: 200, body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}"),
+        catalogueStep,
     ])
-    let authorizer = ScriptedMembership()
+    let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey], failure: .beforeCommit)
     let presenter = ScriptedPresentation()
     let clock = AuditClock()
     let gateway = LiveSyntheticHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
@@ -640,6 +687,7 @@ private actor ScriptedPresentation: LivePresentationAuthorizer {
     await model.startMembership(issuer: .membershipA, mode: .deferred)
     let transaction = try #require(model.state.membershipProgress)
     #expect(transaction.pending)
+    #expect(transaction.issuer == .membershipA)
     #expect(transaction.nextPollAt == now.addingTimeInterval(5))
     await model.finishMembership()
     #expect(model.state.membershipProgress == transaction)
@@ -681,9 +729,233 @@ private actor ScriptedPresentation: LivePresentationAuthorizer {
     #expect(model.state.membershipProgress?.count == 1)
     #expect(model.state.membershipProgress?.pending == false)
     #expect(await gateway.pendingMembership() == nil)
-    #expect(await authorizer.installed == ["synthetic-transfer"])
+    #expect(try await authorizer.installed() == [transaction.reference: [credential]])
     #expect(await transport.isEmpty)
     #expect(try await gateway.finishMembership(reference: transaction.reference).count == 1)
     #expect(await authorizer.installationAttempts == 2)
-    #expect(await authorizer.installed == ["synthetic-transfer"])
+    #expect(try await authorizer.installed() == [transaction.reference: [credential]])
+}
+
+@Test(arguments: [false, true])
+func liveDeferredAuthorizationExpiresAndAllowsFreshIssuance(inFlightAtExpiry: Bool) async throws {
+    let key = try WalletECDSA.generate()
+    let issuer = try DemoMembershipIssuer()
+    let snapshot = try liveCatalogueStep(DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID))
+    let clock = AuditClock()
+    let storage = MemoryWalletStorage()
+    let keys = [issuer.keyID: issuer.key.publicKey]
+    let authorizer = ScriptedMembership(keys: keys, expiresIn: 12)
+    let expired = "{\"error\":\"invalid_token\"}"
+    var steps = liveDeferredStart(snapshot) + [snapshot, livePoll(status: 401, body: expired)]
+    if inFlightAtExpiry {
+        steps += [snapshot, livePoll(status: 401, body: expired) { clock.set(now.addingTimeInterval(12)) }]
+    }
+    let transport = ScriptedLiveTransport(steps)
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+                                          membership: authorizer, storage: storage, clock: clock.read)
+    let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
+    #expect(pending.authorizationExpiresAt == now.addingTimeInterval(12))
+    clock.set(now.addingTimeInterval(5))
+    await #expect(throws: LiveWalletError.authorizationRequired) { try await gateway.finishMembership(reference: pending.reference) }
+    #expect(await gateway.pendingMembership()?.nextPollAt == now.addingTimeInterval(10))
+    if inFlightAtExpiry {
+        clock.set(now.addingTimeInterval(10))
+        await #expect(throws: WalletIssue.requestExpired) { try await gateway.finishMembership(reference: pending.reference) }
+        #expect(await gateway.pendingMembership() == nil)
+    } else {
+        clock.set(now.addingTimeInterval(12))
+    }
+    #expect(await transport.isEmpty)
+
+    let freshTransport = ScriptedLiveTransport(liveDeferredStart(snapshot, reference: "fresh-reference"))
+    let reopened = LiveSyntheticHTTPGateway(transport: freshTransport, catalogue: catalogue(key, issuer: issuer),
+                                           membership: ScriptedMembership(keys: keys), storage: storage, clock: clock.read)
+    let fresh = try await reopened.startMembership(issuer: .membershipA, mode: .deferred)
+    #expect(fresh.reference == "fresh-reference")
+    #expect(await reopened.pendingMembership() == fresh)
+    await #expect(throws: WalletIssue.requestExpired) { try await reopened.finishMembership(reference: pending.reference) }
+    #expect(await freshTransport.isEmpty)
+}
+
+@Test(arguments: [false, true])
+func liveMembershipRetryRefusesChangedCatalogueAuthority(withdrawn: Bool) async throws {
+    let key = try WalletECDSA.generate()
+    let issuer = try DemoMembershipIssuer()
+    let replacement = try WalletECDSA.generate()
+    let replacementID = "membership-credential-signer." + WalletEncoding.base64URL(try WalletCrypto.sha256(replacement.publicKey.spkiDER))
+    let original = try DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID)
+    let admission = catalogue(key, issuer: issuer)
+    let accepted = try await admission.refresh(original)
+    let successor = try DemoCatalogue.input(releaseKey: key, membershipKeyID: withdrawn ? issuer.keyID : replacementID,
+        version: 2, previous: accepted.checkpoint.digest, state: withdrawn ? "WITHDRAWN" : "APPROVED")
+    let snapshot = try liveCatalogueStep(original)
+    let credential = try liveCredential(key: issuer.key, keyID: issuer.keyID)
+    let transport = ScriptedLiveTransport(liveDeferredStart(snapshot) + [
+        snapshot, livePoll(status: 200, body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}"),
+        try liveCatalogueStep(successor),
+    ])
+    let clock = AuditClock()
+    let storage = MemoryWalletStorage()
+    let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey, replacementID: replacement.publicKey],
+                                        failure: .beforeCommit)
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, catalogue: admission,
+                                          membership: authorizer, storage: storage, clock: clock.read)
+    let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
+    clock.set(now.addingTimeInterval(5))
+    await #expect(throws: WalletIssue.storage) { try await gateway.finishMembership(reference: pending.reference) }
+    if withdrawn {
+        await #expect(throws: CatalogueAdmissionError.withdrawn) { try await gateway.finishMembership(reference: pending.reference) }
+    } else {
+        await #expect(throws: WalletIssue.invalidSignature) { try await gateway.finishMembership(reference: pending.reference) }
+    }
+    #expect(await authorizer.installationAttempts == 1)
+    #expect(try await authorizer.installed().isEmpty)
+    #expect(await gateway.pendingMembership()?.reference == pending.reference)
+    let stored = try #require(try storage.load(.liveMembership))
+    #expect(stored.range(of: Data(credential.utf8)) != nil)
+    #expect(await transport.isEmpty)
+}
+
+@Test(arguments: [false, true])
+func liveMembershipRecoversPendingAndStagedCredentialsAcrossRelaunch(committedBeforeRelaunch: Bool) async throws {
+    let key = try WalletECDSA.generate()
+    let issuer = try DemoMembershipIssuer()
+    let snapshot = try liveCatalogueStep(DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID))
+    let credential = try liveCredential(key: issuer.key, keyID: issuer.keyID)
+    let keys = [issuer.keyID: issuer.key.publicKey]
+    let clock = AuditClock()
+    let storage = MemoryWalletStorage()
+    let installedStorage = MemoryWalletStorage()
+    let startTransport = ScriptedLiveTransport(liveDeferredStart(snapshot))
+    let start = LiveSyntheticHTTPGateway(transport: startTransport, catalogue: catalogue(key, issuer: issuer),
+        membership: ScriptedMembership(keys: keys), storage: storage, clock: clock.read)
+    let pending = try await start.startMembership(issuer: .membershipA, mode: .deferred)
+    #expect(await startTransport.isEmpty)
+
+    let pollTransport = ScriptedLiveTransport([snapshot, livePoll(status: 200,
+        body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}")])
+    let failingAuthorizer = ScriptedMembership(keys: keys, failure: committedBeforeRelaunch ? .afterCommit : .beforeCommit,
+                                              storage: installedStorage)
+    let polling = LiveSyntheticHTTPGateway(transport: pollTransport, catalogue: catalogue(key, issuer: issuer),
+        membership: failingAuthorizer, storage: storage, clock: clock.read)
+    #expect(await polling.pendingMembership() == pending)
+    #expect(try await polling.finishMembership(reference: pending.reference) == pending)
+    clock.set(now.addingTimeInterval(5))
+    await #expect(throws: WalletIssue.storage) { try await polling.finishMembership(reference: pending.reference) }
+    #expect(await pollTransport.isEmpty)
+    let staged = try #require(try storage.load(.liveMembership))
+    #expect(staged.range(of: Data(credential.utf8)) != nil)
+    #expect(staged.range(of: Data("synthetic-access".utf8)) == nil)
+
+    clock.set(now.addingTimeInterval(120))
+    let retryTransport = ScriptedLiveTransport(committedBeforeRelaunch ? [] : [snapshot])
+    let retryAuthorizer = ScriptedMembership(keys: keys, storage: installedStorage)
+    let retry = LiveSyntheticHTTPGateway(transport: retryTransport, catalogue: catalogue(key, issuer: issuer),
+        membership: retryAuthorizer, storage: storage, clock: clock.read)
+    let recovered = try #require(await retry.pendingMembership())
+    #expect(recovered.reference == pending.reference && recovered.issuer == .membershipA)
+    #expect(recovered.nextPollAt == nil && recovered.authorizationExpiresAt == nil)
+    let installed = try await retry.finishMembership(reference: recovered.reference)
+    #expect(!installed.pending && installed.count == 1 && installed.issuer == .membershipA)
+    #expect(await retry.pendingMembership() == nil)
+    #expect(await retryTransport.isEmpty)
+    #expect(await retryAuthorizer.installationAttempts == (committedBeforeRelaunch ? 0 : 1))
+    #expect(try await retryAuthorizer.installed() == [pending.reference: [credential]])
+    let receipt = try #require(try storage.load(.liveMembership))
+    #expect(receipt.range(of: Data(credential.utf8)) == nil)
+
+    let final = LiveSyntheticHTTPGateway(transport: RefusingTransport(), membership: retryAuthorizer, storage: storage)
+    #expect(await final.pendingMembership() == nil)
+    #expect(try await final.finishMembership(reference: pending.reference) == installed)
+}
+
+@Test @MainActor func demoDeferredMembershipBindsIssuerAndCommitsWithPendingRemoval() async throws {
+    let storage = MemoryWalletStorage()
+    let clock = AuditClock()
+    let first = try SyntheticDemoGateway(storage: storage, clock: clock.read)
+    try await activate(first)
+    let pending = try await first.startMembership(issuer: .membershipA, mode: .deferred)
+    #expect(pending.issuer == .membershipA)
+    #expect(pending.authorizationExpiresAt == now.addingTimeInterval(120))
+
+    let restored = try SyntheticDemoGateway(storage: storage, clock: clock.read)
+    let model = WalletViewModel(demo: restored, live: LiveSyntheticHTTPGateway(transport: RefusingTransport()))
+    await model.restoreMembership()
+    #expect(model.state.membershipProgress == pending)
+    await model.startMembership(issuer: .membershipB, mode: .deferred)
+    #expect(model.state.issueCode == WalletIssue.invalidTransition.rawValue)
+    #expect(model.state.membershipProgress == pending)
+    await model.finishMembership(reference: "stale-ui-reference")
+    #expect(await restored.snapshot().documents.isEmpty)
+    storage.failSave(.vault, true)
+    await model.finishMembership(reference: pending.reference)
+    #expect(model.state.membershipProgress == pending)
+    #expect(await restored.snapshot().documents.isEmpty)
+    storage.failSave(.vault, false)
+
+    let retry = try SyntheticDemoGateway(storage: storage, clock: clock.read)
+    #expect(await retry.pendingMembership() == pending)
+    let installed = try await retry.finishMembership(reference: pending.reference)
+    #expect(!installed.pending && installed.count == 1 && installed.issuer == .membershipA)
+    let committed = try SyntheticDemoGateway(storage: storage, clock: clock.read)
+    #expect(await committed.pendingMembership() == nil)
+    #expect(try await committed.finishMembership(reference: pending.reference) == installed)
+    #expect(await committed.snapshot().documents.map(\.issuer) == [FullIssuer.membershipA.rawValue])
+    #expect(await committed.snapshot().history.filter { $0.id == pending.reference }.count == 1)
+
+    let second = try await committed.startMembership(issuer: .membershipB, mode: .deferred)
+    clock.set(now.addingTimeInterval(120))
+    let expired = try SyntheticDemoGateway(storage: storage, clock: clock.read)
+    #expect(await expired.pendingMembership() == nil)
+    await #expect(throws: WalletIssue.requestExpired) { try await expired.finishMembership(reference: second.reference) }
+    let new = try await expired.startMembership(issuer: .membershipB, mode: .deferred)
+    #expect(new.issuer == .membershipB && new.reference != second.reference)
+}
+
+@Test func liveMembershipDoesNotInstallUntilCredentialStagingCommits() async throws {
+    let key = try WalletECDSA.generate()
+    let issuer = try DemoMembershipIssuer()
+    let snapshot = try liveCatalogueStep(DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID))
+    let credential = try liveCredential(key: issuer.key, keyID: issuer.keyID)
+    let clock = AuditClock()
+    let storage = MemoryWalletStorage()
+    let transport = ScriptedLiveTransport(liveDeferredStart(snapshot) + [
+        snapshot, livePoll(status: 200, body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}") {
+            storage.failSave(.liveMembership, true)
+        },
+        snapshot,
+    ])
+    let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+                                          membership: authorizer, storage: storage, clock: clock.read)
+    let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
+    clock.set(now.addingTimeInterval(5))
+    await #expect(throws: WalletIssue.storage) { try await gateway.finishMembership(reference: pending.reference) }
+    #expect(await authorizer.installationAttempts == 0)
+    #expect(await gateway.pendingMembership()?.nextPollAt == nil)
+    storage.failSave(.liveMembership, false)
+    #expect(try await gateway.finishMembership(reference: pending.reference).count == 1)
+    #expect(try await authorizer.installed() == [pending.reference: [credential]])
+    #expect(await transport.isEmpty)
+}
+
+@Test(arguments: [false, true])
+func liveMembershipVerifiesCredentialSignatureAndIssuer(wrongIssuer: Bool) async throws {
+    let key = try WalletECDSA.generate()
+    let issuer = try DemoMembershipIssuer()
+    let snapshot = try liveCatalogueStep(DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID))
+    let credential = try liveCredential(key: wrongIssuer ? issuer.key : WalletECDSA.generate(), keyID: issuer.keyID,
+        issuer: wrongIssuer ? "https://pid.bg-open-wallet.test" : DemoMembershipIssuer.origin)
+    let clock = AuditClock()
+    let transport = ScriptedLiveTransport(liveDeferredStart(snapshot) + [
+        snapshot, livePoll(status: 200, body: "{\"credentials\":[{\"credential\":\"\(credential)\"}]}"),
+    ])
+    let authorizer = ScriptedMembership(keys: [issuer.keyID: issuer.key.publicKey])
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+                                          membership: authorizer, clock: clock.read)
+    let pending = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
+    clock.set(now.addingTimeInterval(5))
+    await #expect(throws: WalletIssue.invalidSignature) { try await gateway.finishMembership(reference: pending.reference) }
+    #expect(await authorizer.installationAttempts == 0)
+    #expect(await transport.isEmpty)
 }

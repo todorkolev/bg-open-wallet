@@ -9,11 +9,15 @@ extension SyntheticDemoGateway {
         var next = vault
         change(&next)
         next.pendingActivity = (vault.pendingActivity ?? []) + [entry]
-        try storage.save(JSONEncoder().encode(next), partition: .vault)
-        vault = next
+        try saveVault(next)
 
         // The vault already committed. Keep the receipt in its outbox until history accepts it.
         try? flushActivity()
+    }
+
+    func saveVault(_ next: DemoVault) throws {
+        try storage.save(JSONEncoder().encode(next), partition: .vault)
+        vault = next
     }
 
     static func mergingActivity(_ pending: [WalletActivity], into entries: [WalletActivity]) -> [WalletActivity] {

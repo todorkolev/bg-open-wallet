@@ -44,7 +44,7 @@ public enum FullFeature: String, CaseIterable, Sendable {
     case issuers, peer, agePredicate, payment, browser, secondDevice, migration
 }
 
-public enum FullIssuer: String, CaseIterable, Sendable {
+public enum FullIssuer: String, CaseIterable, Codable, Sendable {
     case membershipA = "synthetic-membership-a"
     case membershipB = "synthetic-membership-b"
     case crossBorder = "synthetic-foreign-issuer"
@@ -54,6 +54,7 @@ public enum FullIssuer: String, CaseIterable, Sendable {
     }
 
     public var country: String { self == .crossBorder ? "EU" : "BG" }
+    public var localizationKey: String { "issuer." + rawValue }
 
     public static func admitted(by catalogue: AdmittedCatalogueSnapshot) -> [Self] {
         allCases.filter {
@@ -72,15 +73,20 @@ public enum MembershipMode: String, CaseIterable, Sendable {
 
 public struct MembershipProgress: Equatable, Sendable {
     public let reference: String
+    public let issuer: FullIssuer
     public let pending: Bool
     public let count: Int
     public let nextPollAt: Date?
+    public let authorizationExpiresAt: Date?
 
-    init(reference: String, pending: Bool, count: Int, nextPollAt: Date? = nil) {
+    init(reference: String, issuer: FullIssuer, pending: Bool, count: Int, nextPollAt: Date? = nil,
+         authorizationExpiresAt: Date? = nil) {
         self.reference = reference
+        self.issuer = issuer
         self.pending = pending
         self.count = count
         self.nextPollAt = nextPollAt
+        self.authorizationExpiresAt = authorizationExpiresAt
     }
 }
 

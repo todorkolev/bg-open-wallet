@@ -1,6 +1,6 @@
 import Foundation
 
-public enum DemoWalletPartition: String, Sendable { case vault, history, catalogue, enrollmentKeys }
+public enum DemoWalletPartition: String, Sendable { case vault, history, catalogue, enrollmentKeys, liveMembership }
 public enum DemoWalletStorageError: Error, Sendable { case corruptPartition }
 
 public protocol DemoWalletStorage: Sendable {
@@ -77,6 +77,7 @@ struct DemoVault: Codable {
     var units: [WalletUnitSummary] = []
     var documents: [WalletDocument] = []
     var membership: [String: [Data]] = [:]
+    var deferredMembership: DemoDeferredMembership?
     var pidFormats: [String: Data] = [:]
     var pidIssuerSPKI: Data?
     var pendingActivity: [WalletActivity]?
@@ -85,6 +86,12 @@ struct DemoVault: Codable {
     var paymentReplay: [String: Date] = [:]
     var migrationItems: [String: MigrationImportedItem] = [:]
     var migrationReissuance: [String: MigrationCredentialInfo] = [:]
+}
+
+struct DemoDeferredMembership: Codable {
+    let reference: String
+    let issuer: FullIssuer
+    let expires: Date
 }
 
 struct DemoActivityJournal: Codable {
@@ -107,7 +114,6 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     var pid: DemoPIDTransaction?
     var consent: (request: WalletConsent, subject: String)?
     var signing: (review: WalletSigningReview, expires: Date)?
-    var deferred: (reference: String, issuer: FullIssuer, expires: Date)?
     var secondDevice = SecondDeviceFlow()
     var peer: PeerFlow
     var predicate = AgePredicateFlow()

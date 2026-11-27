@@ -14,35 +14,50 @@ extension SyntheticDemoGateway {
               admitted.membershipModes.contains(mode.rawValue) else { throw WalletIssue.invalidIssuanceMode }
         let existing = vault.documents.contains { $0.kind == .membership && $0.issuer == issuer.rawValue }
         guard existing == (mode == .reissue) else { throw WalletIssue.invalidIssuanceMode }
-        guard currentDeferredMembership == nil else { throw WalletIssue.invalidTransition }
-        deferred = nil
+        guard try currentDeferredMembership() == nil else { throw WalletIssue.invalidTransition }
         let reference = try walletReference()
         if mode == .deferred {
-            deferred = (reference, issuer, clock().addingTimeInterval(120))
-            return MembershipProgress(reference: reference, pending: true, count: 0)
+            let expires = clock().addingTimeInterval(120)
+            var next = vault
+            next.deferredMembership = DemoDeferredMembership(reference: reference, issuer: issuer, expires: expires)
+            try saveVault(next)
+            return MembershipProgress(reference: reference, issuer: issuer, pending: true, count: 0,
+                                      authorizationExpiresAt: expires)
         }
         return try installMembership(issuer: issuer, count: mode == .batch ? 2 : 1, reference: reference)
     }
 
-    public func pendingMembership() async -> MembershipProgress? { currentDeferredMembership }
+    public func pendingMembership() async -> MembershipProgress? {
+        guard let deferred = try? currentDeferredMembership() else { return nil }
+        return MembershipProgress(reference: deferred.reference, issuer: deferred.issuer, pending: true, count: 0,
+                                  authorizationExpiresAt: deferred.expires)
+    }
 
-    private var currentDeferredMembership: MembershipProgress? {
-        guard let deferred, deferred.expires > clock() else { return nil }
-        return MembershipProgress(reference: deferred.reference, pending: true, count: 0)
+    private func currentDeferredMembership() throws -> DemoDeferredMembership? {
+        guard let deferred = vault.deferredMembership else { return nil }
+        if clock() < deferred.expires { return deferred }
+        var next = vault
+        next.deferredMembership = nil
+        try saveVault(next)
+        return nil
     }
 
     public func finishMembership(reference: String) async throws -> MembershipProgress {
         try requireActive()
-        if let installed = vault.documents.first(where: { $0.kind == .membership && $0.id == reference }) {
-            return MembershipProgress(reference: reference, pending: false, count: installed.count)
-        }
+        if let installed = installedMembership(reference: reference) { return installed }
+        guard try currentDeferredMembership()?.reference == reference else { throw WalletIssue.requestExpired }
         let admitted = try await admittedCatalogue()
-        guard let deferred, deferred.reference == reference, deferred.expires > clock(),
+        if let installed = installedMembership(reference: reference) { return installed }
+        guard let deferred = try currentDeferredMembership(), deferred.reference == reference,
               FullIssuer.admitted(by: admitted).contains(deferred.issuer), admitted.membershipKeyID == membershipIssuer.keyID
         else { throw WalletIssue.requestExpired }
-        let installed = try installMembership(issuer: deferred.issuer, count: 1, reference: reference)
-        self.deferred = nil
-        return installed
+        return try installMembership(issuer: deferred.issuer, count: 1, reference: reference)
+    }
+
+    private func installedMembership(reference: String) -> MembershipProgress? {
+        guard let installed = vault.documents.first(where: { $0.kind == .membership && $0.id == reference }),
+              let issuer = FullIssuer(rawValue: installed.issuer) else { return nil }
+        return MembershipProgress(reference: reference, issuer: issuer, pending: false, count: installed.count)
     }
 
     private func installMembership(issuer: FullIssuer, count: Int, reference: String) throws -> MembershipProgress {
@@ -58,8 +73,9 @@ extension SyntheticDemoGateway {
             $0.documents.removeAll { $0.kind == .membership && $0.issuer == issuer.rawValue }
             $0.documents.append(document)
             $0.membership[reference] = attestation
+            $0.deferredMembership = nil
         }
-        return MembershipProgress(reference: reference, pending: false, count: count)
+        return MembershipProgress(reference: reference, issuer: issuer, pending: false, count: count)
     }
 
     public func startPeer() async throws -> PeerEngagement {

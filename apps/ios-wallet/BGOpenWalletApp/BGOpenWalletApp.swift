@@ -70,7 +70,8 @@ struct BGOpenWalletApp: App {
             let storage = try WalletPlatformStorage()
             let keys = EnrollmentKeyStaging(storage: storage, deleteKey: SecureEnclaveOperationFacade.deleteEnrollmentKey)
             let demo = try SyntheticDemoGateway(storage: storage, enrollmentKeys: keys)
-            let live = LiveSyntheticHTTPGateway(transport: PinnedWalletTransport(), catalogue: liveCatalogue(storage: storage))
+            let live = LiveSyntheticHTTPGateway(transport: PinnedWalletTransport(), catalogue: liveCatalogue(storage: storage),
+                                                storage: storage)
             enrollmentKeys = keys
             model = WalletViewModel(demo: demo, live: live, locale: language)
             loadFailed = false
