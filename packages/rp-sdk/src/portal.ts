@@ -30,6 +30,40 @@ const BACKEND_CODES = new Set([
   "UNSUPPORTED_IN_CURRENT_CONTEXT",
 ]);
 
+const MAX_BACKEND_RESPONSE_BYTES = 65_536;
+const MEDIA_TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+const MEDIA_QUOTED = String.raw`"(?:[\t\x20-\x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t\x20-\x7e\x80-\xff])*"`;
+const JSON_MEDIA_TYPE = new RegExp(
+  `^application/json(?:[ \t]*;[ \t]*${MEDIA_TOKEN}=(?:${MEDIA_TOKEN}|${MEDIA_QUOTED}))*[ \t]*$`, "i",
+);
+
+async function readBackendJson(response: Response): Promise<unknown> {
+  if (!JSON_MEDIA_TYPE.test(response.headers.get("content-type") ?? "")) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error("invalid backend content type");
+  }
+  if (response.body === null) throw new Error("missing backend body");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_BACKEND_RESPONSE_BYTES) throw new Error("backend body is too large");
+      text += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+  } catch (failure) {
+    void reader.cancel().catch(() => {});
+    throw failure;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 function record(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("BACKEND_PAYLOAD_REJECTED");
   return value as Record<string, unknown>;
@@ -216,11 +250,14 @@ export class HttpVerifierTransport implements PortalVerifierTransport {
         redirect: "error",
         cache: "no-store",
       });
-      if (response.status === 202 || response.status === 204) return null;
-      if (!response.headers.get("content-type")?.startsWith("application/json")) throw new Error("invalid backend content type");
-      const data = await response.json();
+      if (response.status === 202 || response.status === 204) {
+        void response.body?.cancel().catch(() => {});
+        return null;
+      }
+      const data = await readBackendJson(response);
       if (response.ok) return data;
-      if (typeof data?.error === "string" && BACKEND_CODES.has(data.error)) throw new VerifierBackendError(data.error, response.status);
+      const { error } = record(data);
+      if (typeof error === "string" && BACKEND_CODES.has(error)) throw new VerifierBackendError(error, response.status);
       throw new Error("unknown backend refusal");
     } catch (failure) {
       if (failure instanceof VerifierBackendError) throw failure;

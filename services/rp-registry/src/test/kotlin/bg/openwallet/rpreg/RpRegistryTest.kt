@@ -37,6 +37,8 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "authenticated-framework-refusals-http" to ::authenticatedFrameworkRefusalsHttp,
     "internal-failure-is-not-refusal-http" to ::internalFailureIsNotRefusalHttp,
     "production-entrypoint-wiring" to ::productionEntrypointWiring,
+    "bounded-counterpart-responses" to ::boundedCounterpartResponses,
+    "jcs-edge-cases" to ::jcsEdgeCases,
     "production-bean-closure" to ::productionBeanClosure,
     "obligation-map-completeness" to ::obligationMapCompleteness,
     "full-registrar-lifecycle" to ::fullRegistrarLifecycle,
@@ -981,7 +983,7 @@ private fun obligationMapCompleteness() {
         "FAULT_RETRIEVAL_RESTRICTIONS", "FAULT_LIFECYCLE_IDEMPOTENCY_AUDIT",
         "FAULT_PROTECTED_AUDIT_UNLINKABLE", "FAULT_POST_AUTHENTICATION_STATE_ORDERING",
         "AC67_PRODUCTION_BEAN_CLOSURE",
-        "AC67_PRODUCTION_ENTRYPOINT", "AC102_FULL_LIFECYCLE", "AC102_FULL_APPROVALS", "AC117_AC119_FULL_ACTOR_ISOLATION",
+        "AC67_PRODUCTION_ENTRYPOINT", "AUDIT_COUNTERPART_RESPONSE_BOUNDS", "AUDIT_JCS_EDGE_CASES", "AC102_FULL_LIFECYCLE", "AC102_FULL_APPROVALS", "AC117_AC119_FULL_ACTOR_ISOLATION",
     )
     check(rows.map { it.substringBefore('\t') }.toSet() == required)
     val source = Files.readString(root.resolve("services/rp-registry/src/test/kotlin/bg/openwallet/rpreg/RpRegistryTest.kt"))

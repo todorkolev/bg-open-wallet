@@ -1,19 +1,12 @@
 package bg.openwallet.pidprovider
 
 import tools.jackson.databind.node.ObjectNode
-import tools.jackson.databind.node.StringNode
 import java.security.KeyPair
 import java.security.SecureRandom
-import java.security.InvalidKeyException
-import java.security.SignatureException
-import java.security.cert.CertificateFactory
-import java.security.cert.CertificateException
-import java.security.cert.X509Certificate
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
-import java.util.Date
 
 data class ParCommand(
     val runId: String,
@@ -51,215 +44,6 @@ data class ActivationChallenge(val requestId: String, val challenge: String, val
 data class ActivationCommand(val runId: String, val issuanceId: String, val endpoint: String, val idempotencyKey: String, val proofs: List<String>)
 data class FlowMetrics(val par: Int, val token: Int, val nonce: Int, val mdocCredential: Int, val sdJwtCredential: Int)
 data class ParResult(val issuanceId: String, val requestUri: String)
-
-data class NonceState(val value: String, val expiresAt: Instant, val used: Boolean = false)
-data class Transaction(
-    val runId: String,
-    val issuanceId: String,
-    var wia: String,
-    var wiaDigest: String,
-    var wiaJkt: String,
-    var dpopJkt: String,
-    var poaDpopJkt: String,
-    val clientId: String,
-    var redirectUri: String,
-    var stateValue: String,
-    var codeChallenge: String,
-    var requestUri: String,
-    var authorizationCode: String? = null,
-    var predecessor: String?,
-    var state: PairState,
-    var record: CanonicalPidRecord? = null,
-    var accessToken: String? = null,
-    var accessTokenExpiresAt: Instant? = null,
-    var invalidNonceCount: Int = 0,
-    var restartTargetJkt: String? = null,
-    val issued: MutableMap<PidConfiguration, IssuedCredential> = linkedMapOf(),
-    val targetKeys: MutableMap<PidConfiguration, PublicJwk> = linkedMapOf(),
-    val usedTargetKeys: MutableSet<String> = mutableSetOf(),
-    var activation: ActivationChallenge? = null,
-    var receipt: ActivationResult? = null,
-    var activationBinding: String? = null,
-    var predecessorDisposition: String? = null,
-    var statusOutboxCommit: String? = null,
-    var revision: Long = 0,
-    var poaParProofDigest: String = "",
-    var authorizationCodeCommitment: String? = null,
-    var reissuanceKind: ReissuanceKind = if (predecessor == null) ReissuanceKind.INITIAL else ReissuanceKind.ORDINARY_REISSUANCE,
-    var pairStatus: PairStatus = PairStatus.VALID,
-    var statusDecisionCommit: String? = null,
-    var poaFamilyState: PoaFamilyState = PoaFamilyState.INACTIVE,
-    var poaCurrentRefreshTokenSha256: String? = null,
-    var poaPreviousRefreshTokenSha256: String? = null,
-    var poaRefreshAbsoluteExpiry: Instant? = null,
-    var poaEpoch: Long = 0,
-    var poaRotationBinding: String? = null,
-    var poaRotationResponse: ExactBytes? = null,
-    var poaRotationReplayUntil: Instant? = null,
-    var poaAccessToken: String? = null,
-    var poaAccessTokenSha256: String? = null,
-    var poaAccessTokenExpiresAt: Instant? = null,
-    var poaEpochWiaDigest: String? = null,
-    var poaEpochKaExpiresAt: Instant? = null,
-    var poaGrantBinding: String? = null,
-    var poaGrantResponse: ExactBytes? = null,
-    var poaGrantExpiresAt: Instant? = null,
-    var poaGrantJti: String? = null,
-    var poaAgeOver18: PredicateValue? = null,
-    var poaPredicateValidUntil: Instant? = null,
-    var poaPredicateEvidenceBinding: String? = null,
-    var poaCleanupCommandDigest: String? = null,
-    var poaCleanupReceiptDigest: String? = null,
-    val poaUsedTargetKeys: MutableSet<String> = mutableSetOf(),
-    val poaUsedWiaDigests: MutableSet<String> = mutableSetOf(),
-    val credentialKaDigests: MutableSet<String> = mutableSetOf(),
-    val poaKaDigests: MutableSet<String> = mutableSetOf(),
-    val poaMaterialDigests: MutableSet<String> = mutableSetOf(),
-    var poaConsentDecisionDigest: String? = null,
-    var unitInvalidationEvidenceDigest: String? = null,
-) {
-    fun deepCopy(): Transaction = fromNode(toNode())
-
-    fun toNode(): ObjectNode {
-        val node = JSON.createObjectNode().put("runId", runId).put("issuanceId", issuanceId).put("wia", wia)
-            .put("wiaDigest", wiaDigest).put("wiaJkt", wiaJkt).put("dpopJkt", dpopJkt).put("poaDpopJkt", poaDpopJkt)
-            .put("clientId", clientId).put("redirectUri", redirectUri).put("stateValue", stateValue)
-            .put("codeChallenge", codeChallenge).put("requestUri", requestUri).put("state", state.name)
-            .put("revision", revision)
-            .put("invalidNonceCount", invalidNonceCount)
-            .put("poaParProofDigest", poaParProofDigest)
-            .put("reissuanceKind", reissuanceKind.name).put("pairStatus", pairStatus.name)
-            .put("poaFamilyState", poaFamilyState.name).put("poaEpoch", poaEpoch)
-        fun optional(name: String, value: String?) { if (value == null) node.putNull(name) else node.put(name, value) }
-        optional("authorizationCode", authorizationCode); optional("predecessor", predecessor); optional("accessToken", accessToken)
-        optional("authorizationCodeCommitment", authorizationCodeCommitment)
-        optional("statusDecisionCommit", statusDecisionCommit)
-        optional("poaCurrentRefreshTokenSha256", poaCurrentRefreshTokenSha256)
-        optional("poaPreviousRefreshTokenSha256", poaPreviousRefreshTokenSha256)
-        optional("poaRotationBinding", poaRotationBinding); optional("poaAccessToken", poaAccessToken)
-        optional("poaAccessTokenSha256", poaAccessTokenSha256)
-        optional("poaEpochWiaDigest", poaEpochWiaDigest); optional("poaGrantBinding", poaGrantBinding)
-        optional("poaGrantJti", poaGrantJti); optional("poaCleanupCommandDigest", poaCleanupCommandDigest)
-        optional("poaAgeOver18", poaAgeOver18?.name)
-        optional("poaPredicateEvidenceBinding", poaPredicateEvidenceBinding)
-        optional("poaCleanupReceiptDigest", poaCleanupReceiptDigest)
-        optional("poaConsentDecisionDigest", poaConsentDecisionDigest)
-        optional("unitInvalidationEvidenceDigest", unitInvalidationEvidenceDigest)
-        optional("restartTargetJkt", restartTargetJkt); optional("activationBinding", activationBinding)
-        optional("predecessorDisposition", predecessorDisposition); optional("statusOutboxCommit", statusOutboxCommit)
-        accessTokenExpiresAt?.let { node.put("accessTokenExpiresAt", it.toString()) }
-        poaRefreshAbsoluteExpiry?.let { node.put("poaRefreshAbsoluteExpiry", it.toString()) }
-        poaRotationReplayUntil?.let { node.put("poaRotationReplayUntil", it.toString()) }
-        poaAccessTokenExpiresAt?.let { node.put("poaAccessTokenExpiresAt", it.toString()) }
-        poaEpochKaExpiresAt?.let { node.put("poaEpochKaExpiresAt", it.toString()) }
-        poaGrantExpiresAt?.let { node.put("poaGrantExpiresAt", it.toString()) }
-        poaPredicateValidUntil?.let { node.put("poaPredicateValidUntil", it.toString()) }
-        poaRotationResponse?.let { node.put("poaRotationResponse", B64.encodeToString(it.bytes())) }
-        poaGrantResponse?.let { node.put("poaGrantResponse", B64.encodeToString(it.bytes())) }
-        record?.let { source ->
-            val recordNode = JSON.createObjectNode().put("sourceId", source.sourceId).put("retrievedAt", source.retrievedAt.toString())
-                .put("validFrom", source.validFrom.toString()).put("validUntil", source.validUntil.toString()).put("matchResult", source.matchResult)
-            val claims = JSON.createObjectNode()
-            source.claims.forEach { (key, value) -> when (value) {
-                is ByteArray -> claims.put(key, B64.encodeToString(value.copyOf()))
-                else -> claims.set(key, JSON.valueToTree(value))
-            } }
-            recordNode.set("claims", claims); recordNode.set("provenance", JSON.valueToTree(source.provenance))
-            node.set("record", recordNode)
-        }
-        val issuedNode = JSON.createObjectNode()
-        issued.forEach { (configuration, credential) -> issuedNode.set(configuration.name, JSON.createObjectNode()
-            .put("targetJkt", credential.targetJkt).put("idx", credential.status.idx).put("uri", credential.status.uri)
-            .put("encoded", B64.encodeToString(credential.encoded.bytes()))) }
-        node.set("issued", issuedNode)
-        val targetNode = JSON.createObjectNode(); targetKeys.forEach { (configuration, key) -> targetNode.set(configuration.name, key.canonicalNode()) }
-        node.set("targetKeys", targetNode); node.set("usedTargetKeys", JSON.valueToTree(usedTargetKeys.toList()))
-        node.set("poaUsedTargetKeys", JSON.valueToTree(poaUsedTargetKeys.toList()))
-        node.set("poaUsedWiaDigests", JSON.valueToTree(poaUsedWiaDigests.toList()))
-        node.set("credentialKaDigests", JSON.valueToTree(credentialKaDigests.toList()))
-        node.set("poaKaDigests", JSON.valueToTree(poaKaDigests.toList()))
-        node.set("poaMaterialDigests", JSON.valueToTree(poaMaterialDigests.toList()))
-        activation?.let { node.set("activation", JSON.createObjectNode().put("requestId", it.requestId).put("challenge", it.challenge)
-            .put("orderedPairDigest", it.orderedPairDigest).put("expiresAt", it.expiresAt.toString())) }
-        receipt?.let { node.set("receipt", JSON.createObjectNode().put("receipt", it.receipt).put("activatedAt", it.activatedAt.toString())
-            .put("expiresAt", it.expiresAt.toString()).put("idempotent", it.idempotent)) }
-        return node
-    }
-
-    companion object {
-        fun fromNode(node: tools.jackson.databind.JsonNode): Transaction {
-            fun text(name: String): String = node[name].asString()
-            fun optional(name: String): String? = node[name]?.takeUnless { it.isNull }?.asString()
-            val record = node["record"]?.let { source ->
-                val claims = linkedMapOf<String, Any>()
-                source["claims"].properties().forEach { (name, value) -> claims[name] = when (name) {
-                    "portrait" -> B64D.decode(value.asString()).copyOf()
-                    "nationality" -> (0 until value.size()).map { index -> value[index].asString() }
-                    "birth_place" -> value.properties().asSequence().associate { it.key to it.value.asString() }
-                    else -> value.asString()
-                } }
-                val provenance = source["provenance"].properties().asSequence().associate { row ->
-                    row.key to row.value.properties().asSequence().associate { it.key to it.value.asString() }
-                }
-                CanonicalPidRecord(source["sourceId"].asString(), Instant.parse(source["retrievedAt"].asString()),
-                    Instant.parse(source["validFrom"].asString()), Instant.parse(source["validUntil"].asString()),
-                    source["matchResult"].asString(), claims, provenance)
-            }
-            val transaction = Transaction(text("runId"), text("issuanceId"), text("wia"), text("wiaDigest"), text("wiaJkt"),
-                text("dpopJkt"), text("poaDpopJkt"), text("clientId"), text("redirectUri"), text("stateValue"), text("codeChallenge"),
-                text("requestUri"), optional("authorizationCode"), optional("predecessor"), PairState.valueOf(text("state")), record,
-                optional("accessToken"), optional("accessTokenExpiresAt")?.let(Instant::parse), node["invalidNonceCount"].asInt(),
-                optional("restartTargetJkt"), revision = node["revision"]?.longValue() ?: 0,
-                poaParProofDigest = optional("poaParProofDigest") ?: "",
-                authorizationCodeCommitment = optional("authorizationCodeCommitment"),
-                reissuanceKind = optional("reissuanceKind")?.let(ReissuanceKind::valueOf)
-                    ?: if (optional("predecessor") == null) ReissuanceKind.INITIAL else ReissuanceKind.ORDINARY_REISSUANCE,
-                pairStatus = optional("pairStatus")?.let(PairStatus::valueOf) ?: PairStatus.VALID,
-                statusDecisionCommit = optional("statusDecisionCommit"),
-                poaFamilyState = optional("poaFamilyState")?.let(PoaFamilyState::valueOf) ?: PoaFamilyState.INACTIVE,
-                poaCurrentRefreshTokenSha256 = optional("poaCurrentRefreshTokenSha256"),
-                poaPreviousRefreshTokenSha256 = optional("poaPreviousRefreshTokenSha256"),
-                poaRefreshAbsoluteExpiry = optional("poaRefreshAbsoluteExpiry")?.let(Instant::parse),
-                poaEpoch = node["poaEpoch"]?.longValue() ?: 0,
-                poaRotationBinding = optional("poaRotationBinding"),
-                poaRotationResponse = optional("poaRotationResponse")?.let { ExactBytes(B64D.decode(it)) },
-                poaRotationReplayUntil = optional("poaRotationReplayUntil")?.let(Instant::parse),
-                poaAccessToken = optional("poaAccessToken"),
-                poaAccessTokenSha256 = optional("poaAccessTokenSha256"),
-                poaAccessTokenExpiresAt = optional("poaAccessTokenExpiresAt")?.let(Instant::parse),
-                poaEpochWiaDigest = optional("poaEpochWiaDigest"),
-                poaEpochKaExpiresAt = optional("poaEpochKaExpiresAt")?.let(Instant::parse),
-                poaGrantBinding = optional("poaGrantBinding"),
-                poaGrantResponse = optional("poaGrantResponse")?.let { ExactBytes(B64D.decode(it)) },
-                poaGrantExpiresAt = optional("poaGrantExpiresAt")?.let(Instant::parse),
-                poaGrantJti = optional("poaGrantJti"),
-                poaAgeOver18 = optional("poaAgeOver18")?.let(PredicateValue::valueOf),
-                poaPredicateValidUntil = optional("poaPredicateValidUntil")?.let(Instant::parse),
-                poaPredicateEvidenceBinding = optional("poaPredicateEvidenceBinding"),
-                poaCleanupCommandDigest = optional("poaCleanupCommandDigest"),
-                poaCleanupReceiptDigest = optional("poaCleanupReceiptDigest"),
-                poaConsentDecisionDigest = optional("poaConsentDecisionDigest"),
-                unitInvalidationEvidenceDigest = optional("unitInvalidationEvidenceDigest"))
-            node["issued"].properties().forEach { (name, value) ->
-                val configuration = PidConfiguration.valueOf(name)
-                transaction.issued[configuration] = IssuedCredential(configuration, value["targetJkt"].asString(),
-                    StatusReference(value["idx"].asInt(), value["uri"].asString()), CredentialBytes(B64D.decode(value["encoded"].asString())))
-            }
-            node["targetKeys"].properties().forEach { (name, value) -> transaction.targetKeys[PidConfiguration.valueOf(name)] = PublicJwk.from(value) }
-            node["usedTargetKeys"].forEach { transaction.usedTargetKeys.add(it.asString()) }
-            node["poaUsedTargetKeys"]?.forEach { transaction.poaUsedTargetKeys.add(it.asString()) }
-            node["poaUsedWiaDigests"]?.forEach { transaction.poaUsedWiaDigests.add(it.asString()) }
-            node["credentialKaDigests"]?.forEach { transaction.credentialKaDigests.add(it.asString()) }
-            node["poaKaDigests"]?.forEach { transaction.poaKaDigests.add(it.asString()) }
-            node["poaMaterialDigests"]?.forEach { transaction.poaMaterialDigests.add(it.asString()) }
-            node["activation"]?.let { transaction.activation = ActivationChallenge(it["requestId"].asString(), it["challenge"].asString(), it["orderedPairDigest"].asString(), Instant.parse(it["expiresAt"].asString())) }
-            node["receipt"]?.let { transaction.receipt = ActivationResult(it["receipt"].asString(), Instant.parse(it["activatedAt"].asString()), Instant.parse(it["expiresAt"].asString()), it["idempotent"].asBoolean()) }
-            transaction.activationBinding = optional("activationBinding"); transaction.predecessorDisposition = optional("predecessorDisposition")
-            transaction.statusOutboxCommit = optional("statusOutboxCommit")
-            return transaction
-        }
-    }
-}
 
 data class CanonicalPidDecision(
     val record: CanonicalPidRecord,
@@ -314,6 +98,9 @@ class PidIssuanceService(
     private val unitInvalidationAuthority: UnitInvalidationAuthority,
     private val poaReleaseDelay: java.time.Duration = java.time.Duration.ofMillis(CanonicalPidProfile.poaReleaseMinimumMillis),
 ) {
+    private val certificateVerifier = PidCertificateVerifier(
+        walletAuthority, poaTokenKey.public, clock, attestationProfile, store::replaySeen,
+    )
     private var metrics = FlowMetrics(0, 0, 0, 0, 0)
 
     init {
@@ -331,9 +118,9 @@ class PidIssuanceService(
             command.responseType != "code" || command.redirectUri !in setOf(CanonicalPidProfile.androidRedirectUri, CanonicalPidProfile.iosRedirectUri) ||
             !isB64(command.codeChallenge, 32) || !isB64(command.stateValue, 32)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (command.dpopJkt == command.poaDpopJkt) throw ProtocolFailure(FailureReason.KEY_REUSE)
-        val wia = verifyWia(command.wia, command.runId)
-        val popReservation = verifyWiaPop(command.wiaPop, wia.key, command.endpoint)
-        val poaProof = verifyPoaDpop(command.poaDpopProof, command.endpoint, command.dpopJkt,
+        val wia = certificateVerifier.verifyWia(command.wia, command.runId)
+        val popReservation = certificateVerifier.verifyWiaPop(command.wiaPop, wia.key, command.endpoint)
+        val poaProof = certificateVerifier.verifyPoaDpop(command.poaDpopProof, command.endpoint, command.dpopJkt,
             command.poaDpopJkt, command.runId, command.clientId)
         val digest = sha256Hex(command.wia.toByteArray(Charsets.US_ASCII))
         val requestUri = "urn:ietf:params:oauth:request_uri:${randomB64(32)}"
@@ -374,14 +161,17 @@ class PidIssuanceService(
         if (command.clientId != transaction.clientId || command.redirectUri != transaction.redirectUri || command.grantType != "authorization_code") throw ProtocolFailure(FailureReason.WRONG_BODY)
         if (command.wia != transaction.wia) throw ProtocolFailure(FailureReason.WRONG_KEY)
         if (sha256B64(command.codeVerifier) != transaction.codeChallenge) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val wia = verifyWia(command.wia, command.runId)
-        val popReservation = verifyWiaPop(command.wiaPop, wia.key, command.endpoint)
+        val wia = certificateVerifier.verifyWia(command.wia, command.runId)
+        val popReservation = certificateVerifier.verifyWiaPop(command.wiaPop, wia.key, command.endpoint)
         val dpopReservation = Jose.verifyDpop(command.dpop, "POST", command.endpoint, clock.instant(), transaction.dpopJkt, null, store::replaySeen)
         if (transaction.poaParProofDigest.isEmpty()) throw ProtocolFailure(FailureReason.CONFLICT)
-        val poaDpopReservation = verifyPoaDpop(command.poaDpopProof, command.endpoint, transaction.dpopJkt,
+        val poaDpopReservation = certificateVerifier.verifyPoaDpop(command.poaDpopProof, command.endpoint, transaction.dpopJkt,
             transaction.poaDpopJkt, transaction.runId, transaction.clientId).reservation
         val issuanceInstant = clock.instant()
-        val sourceDecision = pidSource.exactDecision(transaction.issuanceId)
+        val (sourceDecision, matchingValidUntil) = when (pidSource) {
+            is CrossBorderPidSource -> pidSource.exactDecision(transaction, clock).let { it.decision to it.validUntil }
+            else -> pidSource.exactDecision(transaction.issuanceId) to null
+        }
         validateRecord(sourceDecision.record)
         val ageOver18 = deriveAgeOver18(sourceDecision.record, issuanceInstant)
         if ((sourceDecision.predecessorPairReference == null) != (sourceDecision.reissuanceKind == ReissuanceKind.INITIAL)) {
@@ -429,7 +219,7 @@ class PidIssuanceService(
         transaction.authorizationCode = null
         store.save(transaction, listOfNotNull(predecessorGuard),
             commitPremises(listOf(popReservation, dpopReservation, poaDpopReservation),
-                listOfNotNull(wia.validUntil, lostUnitEvidence?.validUntil)))
+                listOfNotNull(wia.validUntil, lostUnitEvidence?.validUntil, matchingValidUntil)))
         metrics = metrics.copy(token = metrics.token + 1)
         return TokenResult(token, expiry, refreshToken)
     }
@@ -454,7 +244,7 @@ class PidIssuanceService(
             val token = transaction.accessToken ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
             if (command.accessToken != token) throw ProtocolFailure(FailureReason.WRONG_ATH)
             if (!clock.instant().isBefore(transaction.accessTokenExpiresAt)) return compensate(transaction, FailureReason.WRONG_TIME)
-            val wia = verifyWia(transaction.wia, transaction.runId)
+            val wia = certificateVerifier.verifyWia(transaction.wia, transaction.runId)
             issueCredential(command, transaction, token, wia)
         } catch (failure: Exception) {
             if (hadCompletedFirstSubflow) {
@@ -485,8 +275,8 @@ class PidIssuanceService(
         if (!now.isBefore(teardown) || !now.isBefore(absoluteExpiry) || transaction.poaFamilyState != PoaFamilyState.ACTIVE) {
             throw ProtocolFailure(FailureReason.EXPIRED)
         }
-        val wia = verifyWia(command.wia, command.runId)
-        val pop = verifyWiaPop(command.wiaPop, wia.key, command.endpoint)
+        val wia = certificateVerifier.verifyWia(command.wia, command.runId)
+        val pop = certificateVerifier.verifyWiaPop(command.wiaPop, wia.key, command.endpoint)
         val dpop = Jose.verifyDpop(command.dpop, "POST", command.endpoint, clock.instant(), transaction.poaDpopJkt, null, store::replaySeen)
         val replay = transaction.poaPreviousRefreshTokenSha256 == suppliedDigest
         val epoch = if (replay) transaction.poaEpoch else transaction.poaEpoch + 1
@@ -566,7 +356,7 @@ class PidIssuanceService(
         }
         if (command.endpoint != poaGrantEndpoint(command.runId)) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         val transaction = store.findByPoaAccessToken(command.accessToken) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        verifyPoaAccessToken(command.accessToken, transaction)
+        certificateVerifier.verifyPoaAccessToken(command.accessToken, transaction)
         val accessExpiry = transaction.poaAccessTokenExpiresAt ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (!clock.instant().isBefore(accessExpiry) || !clock.instant().isBefore(plannedTeardown())) {
             transaction.poaFamilyState = PoaFamilyState.REVOKED
@@ -583,7 +373,7 @@ class PidIssuanceService(
         if (request["profile_id"].asString() != CanonicalPidProfile.poaProfileId || request["run_id"].asString() != command.runId ||
             !isB64(request["issuance_request_id"].asString(), 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val wiaCompact = request["wia_compact_jwt"].asString()
-        val wia = verifyWia(wiaCompact, command.runId)
+        val wia = certificateVerifier.verifyWia(wiaCompact, command.runId)
         val wiaDigest = sha256Hex(wiaCompact.toByteArray(Charsets.US_ASCII))
         if (wiaDigest != transaction.poaEpochWiaDigest) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val keyNodes = request["ordered_target_public_keys"]
@@ -598,7 +388,7 @@ class PidIssuanceService(
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
         val kaCompact = request["ka_compact_jwt"].asString()
-        val kaExpiry = verifyPoaKa(kaCompact, command.runId, keys)
+        val kaExpiry = certificateVerifier.verifyPoaKa(kaCompact, command.runId, keys)
         transaction.poaEpochKaExpiresAt = kaExpiry
         transaction.poaRotationReplayUntil = minOf(checkNotNull(transaction.poaRotationReplayUntil), kaExpiry)
         val kaDigest = sha256Hex(kaCompact.toByteArray(Charsets.US_ASCII))
@@ -696,27 +486,6 @@ class PidIssuanceService(
         return sha256Hex(Jcs.encode(binding))
     }
 
-    private fun verifyPoaAccessToken(compact: String, transaction: Transaction) {
-        val token = Jose.decodeProjectWire(compact)
-        Jose.exact(token.header, setOf("alg", "kid", "typ"), FailureReason.WRONG_HEADER)
-        Jose.exact(token.payload, CanonicalPidProfile.poaAccessTokenClaims, FailureReason.WRONG_BODY)
-        val expectedKid = deriveKeyVersionId(CanonicalPidProfile.poaAccessTokenKeyId, poaTokenKey.public)
-        if (token.header["alg"].asString() != "ES256" || token.header["kid"].asString() != expectedKid ||
-            token.header["typ"].asString() != CanonicalPidProfile.poaAccessTokenType) throw ProtocolFailure(FailureReason.SIGNER_REPLACED)
-        Jose.verify(token, PublicJwk.fromKey(poaTokenKey.public).publicKey())
-        val audience = token.payload["aud"]
-        val expiresAt = Instant.ofEpochSecond(token.payload["exp"].longValue())
-        val issuedAt = Instant.ofEpochSecond(token.payload["iat"].longValue())
-        if (!audience.isArray || (0 until audience.size()).map { audience[it].asString() } != listOf("SVC-ATTEST", "SVC-PID") ||
-            token.payload["iss"].asString() != CanonicalPidProfile.authorizationServerIssuer ||
-            token.payload["profile_id"].asString() != CanonicalPidProfile.poaProfileId ||
-            token.payload["run_id"].asString() != transaction.runId || token.payload["epoch_id"].longValue() != transaction.poaEpoch ||
-            token.payload["scope"].asString() != CanonicalPidProfile.proofOfAgeScope ||
-            token.payload["cnf"]["jkt"].asString() != transaction.poaDpopJkt || !isB64(token.payload["jti"].asString(), 16) ||
-            expiresAt != transaction.poaAccessTokenExpiresAt || issuedAt.isAfter(clock.instant().plusSeconds(5)) ||
-            expiresAt.isAfter(issuedAt.plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_BODY)
-    }
-
     /**
      * Authenticates a transport-rejected Credential request before applying the same partial-pair
      * compensation as the ordinary service path. An unknown token or invalid DPoP cannot mutate a saga.
@@ -753,14 +522,14 @@ class PidIssuanceService(
         command: CredentialCommand,
         transaction: Transaction,
         token: String,
-        wia: VerifiedWia,
+        wia: PidCertificateVerifier.VerifiedWia,
     ): IssuedCredential {
         val dpopReservation = Jose.verifyDpop(command.dpop, "POST", command.endpoint, clock.instant(), transaction.dpopJkt, token, store::replaySeen)
         if (command.configurations.size != 1) throw ProtocolFailure(FailureReason.MIXED_BATCH)
         val configuration = configuration(command.configurations.single())
         val expected = if (transaction.issued.isEmpty()) PidConfiguration.MDOC else PidConfiguration.SD_JWT
         if (configuration != expected) throw ProtocolFailure(FailureReason.WRONG_ORDER)
-        val proof = verifyCredentialProof(command.proof, transaction.runId)
+        val proof = certificateVerifier.verifyCredentialProof(command.proof, transaction.runId)
         val targetJkt = proof.key.thumbprint()
         if (transaction.restartTargetJkt != null && transaction.restartTargetJkt != targetJkt) throw ProtocolFailure(FailureReason.WRONG_KEY)
         if (targetJkt in transaction.usedTargetKeys ||
@@ -839,7 +608,7 @@ class PidIssuanceService(
             if (jws.header["kid"].asString() != expectedKeys[index]) throw ProtocolFailure(FailureReason.WRONG_KEY)
             val proofJwk = transaction.targetKeys.getValue(if (index == 0) PidConfiguration.MDOC else PidConfiguration.SD_JWT)
             Jose.verify(jws, proofJwk.publicKey())
-            verifyActivationPayload(jws.payload, transaction, challenge)
+            certificateVerifier.verifyActivationPayload(jws.payload, transaction, challenge)
             val bytes = jws.payloadBytes()
             if (exactPayload?.contentEquals(bytes) == false) throw ProtocolFailure(FailureReason.WRONG_BODY)
             exactPayload = bytes.copyOf()
@@ -973,213 +742,6 @@ class PidIssuanceService(
         ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
     fun storeView(issuanceId: String): Transaction = get(issuanceId).deepCopy()
 
-    private data class VerifiedWia(val key: PublicJwk, val validUntil: Instant)
-    private data class VerifiedPoaDpop(val reservation: ReplayReservation, val digest: String)
-
-    private fun verifyPoaDpop(
-        compact: String,
-        endpoint: String,
-        ordinaryJkt: String,
-        dedicatedJkt: String,
-        runId: String,
-        clientId: String,
-    ): VerifiedPoaDpop {
-        val jws = Jose.decodeProjectWire(compact)
-        Jose.exact(jws.header, setOf("alg", "jwk", "typ"), FailureReason.WRONG_HEADER)
-        if (jws.header["alg"].asString() != CanonicalPidProfile.poaDpopAlgorithm ||
-            jws.header["typ"].asString() != CanonicalPidProfile.poaDpopProofType) {
-            throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        }
-        val key = try { PublicJwk.from(jws.header["jwk"]) } catch (_: IllegalArgumentException) {
-            throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        }
-        if (key.crv != "P-256" || key.thumbprint() != dedicatedJkt) throw ProtocolFailure(FailureReason.WRONG_JKT)
-        Jose.verify(jws, key.publicKey())
-        Jose.exact(jws.payload, CanonicalPidProfile.poaDpopPayloadFields, FailureReason.WRONG_BODY)
-        if (jws.payload["aud"].asString() != CanonicalPidProfile.authorizationServerIssuer ||
-            jws.payload["htm"].asString() != "POST" || jws.payload["htu"].asString() != endpoint) {
-            throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
-        }
-        if (jws.payload["ordinary_transaction_dpop_jkt"].asString() != ordinaryJkt ||
-            jws.payload["proof_of_age_replenishment_dpop_jkt"].asString() != dedicatedJkt) {
-            throw ProtocolFailure(FailureReason.WRONG_JKT)
-        }
-        if (jws.payload["profile_id"].asString() != CanonicalPidProfile.profileId ||
-            jws.payload["client_id"].asString() != clientId ||
-            jws.payload["scope"].asString() != CanonicalPidProfile.proofOfAgeScope) {
-            throw ProtocolFailure(FailureReason.WRONG_BODY)
-        }
-        if (jws.payload["run_id"].asString() != runId) throw ProtocolFailure(FailureReason.WRONG_RUN)
-        val issuedAt = Instant.ofEpochSecond(jws.payload["iat"].longValue())
-        if (issuedAt.isBefore(clock.instant().minusSeconds(60)) || issuedAt.isAfter(clock.instant().plusSeconds(5))) {
-            throw ProtocolFailure(FailureReason.WRONG_TIME)
-        }
-        val jti = jws.payload["jti"].asString()
-        if (!isB64(jti, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val reservation = ReplayReservation(dedicatedJkt, jti, issuedAt.plusSeconds(60), issuedAt.plusSeconds(65))
-        if (store.replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
-        return VerifiedPoaDpop(reservation, sha256Hex(compact.toByteArray(Charsets.US_ASCII)))
-    }
-
-    private fun verifyWia(compact: String, runId: String): VerifiedWia {
-        val jws = Jose.decode(compact)
-        Jose.exact(jws.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
-        Jose.exact(jws.payload, setOf("client_status", "cnf", "exp", "sub", "wallet_link", "wallet_name", "wallet_solution_certification_information", "wallet_version"), FailureReason.WRONG_BODY)
-        if (jws.header["alg"].asString() !in setOf("ES256", "ES384", "ES512") || jws.header["typ"].asString() != CanonicalPidProfile.wiaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        Jose.verify(jws, verifyX5c(jws.header))
-        if (jws.payload["sub"].asString() != CanonicalPidProfile.clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        if (jws.payload["wallet_name"].asString() != CanonicalPidProfile.walletName ||
-            jws.payload["wallet_version"].asString() != attestationProfile.walletVersion ||
-            jws.payload["wallet_link"].asString() != CanonicalPidProfile.walletLink ||
-            jws.payload["wallet_solution_certification_information"].asString() != attestationProfile.walletCertificationUri) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val expires = Instant.ofEpochSecond(jws.payload["exp"].longValue())
-        if (!clock.instant().isBefore(expires) || expires.isAfter(clock.instant().plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        verifyStatus(jws.payload["client_status"], attestationProfile.wiaStatusUri, { it in 0 until CanonicalPidProfile.statusAllocatableCardinality }, runId)
-        Jose.exact(jws.payload["cnf"] as ObjectNode, setOf("jwk"), FailureReason.WRONG_BODY)
-        return VerifiedWia(PublicJwk.from(jws.payload["cnf"]["jwk"]), minOf(expires, attestationProfile.statusExpiresAt))
-    }
-
-    private fun verifyX5c(header: ObjectNode): java.security.PublicKey {
-        val chain = header["x5c"]
-        if (!chain.isArray || chain.size() != 1) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        val certificateBytes = try {
-            java.util.Base64.getDecoder().decode(chain[0].asString())
-        } catch (_: IllegalArgumentException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
-        }
-        val certificate = try {
-            CertificateFactory.getInstance("X.509").generateCertificate(certificateBytes.inputStream()) as X509Certificate
-        } catch (_: CertificateException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
-        }
-        try {
-            certificate.checkValidity(Date.from(clock.instant()))
-            certificate.verify(walletAuthority)
-        } catch (_: CertificateException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
-        } catch (_: InvalidKeyException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
-        } catch (_: SignatureException) {
-            throw ProtocolFailure(FailureReason.WRONG_KEY)
-        }
-        if (certificate.subjectX500Principal == certificate.issuerX500Principal) throw ProtocolFailure(FailureReason.WRONG_KEY)
-        return certificate.publicKey
-    }
-
-    private fun verifyStatus(node: tools.jackson.databind.JsonNode, expectedUri: String, indexAllowed: (Int) -> Boolean, runId: String) {
-        if (!expectedUri.contains("/$runId/")) throw ProtocolFailure(FailureReason.WRONG_RUN)
-        Jose.exact(node as ObjectNode, setOf("exp", "status"), FailureReason.WRONG_BODY)
-        if (Instant.ofEpochSecond(node["exp"].longValue()) != attestationProfile.statusExpiresAt ||
-            !attestationProfile.statusExpiresAt.isAfter(clock.instant().plusSeconds(CanonicalPidProfile.preferredStatusPeriod))) {
-            throw ProtocolFailure(FailureReason.WRONG_TIME)
-        }
-        Jose.exact(node["status"] as ObjectNode, setOf("status_list"), FailureReason.WRONG_BODY)
-        val status = node["status"]["status_list"]
-        Jose.exact(status as ObjectNode, setOf("idx", "uri"), FailureReason.WRONG_BODY)
-        if (!status["uri"].asString().contains("/$runId/")) throw ProtocolFailure(FailureReason.WRONG_RUN)
-        if (!indexAllowed(status["idx"].asInt()) || status["uri"].asString() != expectedUri) throw ProtocolFailure(FailureReason.WRONG_BODY)
-    }
-
-    private fun verifyKaProfile(payload: ObjectNode, runId: String) {
-        val keyStorage = payload["key_storage"]
-        val userAuthentication = payload["user_authentication"]
-        if (payload["certification"].asString() != attestationProfile.keyCertificationUri ||
-            !keyStorage.isArray || keyStorage.size() != 1 || keyStorage[0] !is StringNode ||
-            keyStorage[0].asString() != CanonicalPidProfile.keyStorage ||
-            !userAuthentication.isArray || userAuthentication.size() != 1 || userAuthentication[0] !is StringNode ||
-            userAuthentication[0].asString() != CanonicalPidProfile.userAuthentication) {
-            throw ProtocolFailure(FailureReason.WRONG_BODY)
-        }
-        val issued = Instant.ofEpochSecond(payload["iat"].longValue())
-        val expires = Instant.ofEpochSecond(payload["exp"].longValue())
-        if (issued.isBefore(clock.instant().minusSeconds(60)) || issued.isAfter(clock.instant().plusSeconds(5)) ||
-            !clock.instant().isBefore(expires) || expires.isAfter(issued.plusSeconds(900))) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        verifyStatus(payload["key_storage_status"], attestationProfile.kaStatusUri,
-            { it in 0 until CanonicalPidProfile.statusAllocatableCardinality }, runId)
-    }
-
-    private fun verifyWiaPop(compact: String, jwk: PublicJwk, endpoint: String): ReplayReservation {
-        val jws = Jose.decode(compact)
-        Jose.exact(jws.header, setOf("alg", "typ"), FailureReason.WRONG_HEADER)
-        Jose.exact(jws.payload, setOf("aud", "iat", "iss", "jti"), FailureReason.WRONG_BODY)
-        if (jws.header["typ"].asString() != CanonicalPidProfile.wiaPopType || jws.header["alg"].asString() != "ES256") throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        if (jws.payload["aud"].asString() != CanonicalPidProfile.authorizationServerIssuer || jws.payload["iss"].asString() != CanonicalPidProfile.clientId) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val iat = Instant.ofEpochSecond(jws.payload["iat"].longValue())
-        if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        Jose.verify(jws, jwk.publicKey())
-        val reservation = ReplayReservation(jwk.thumbprint(), "wia:${endpoint}:${jws.payload["jti"].asString()}",
-            iat.plusSeconds(60), iat.plusSeconds(65))
-        if (store.replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
-        return reservation
-    }
-
-    private data class VerifiedCredentialProof(
-        val key: PublicJwk,
-        val nonce: String,
-        val kaDigest: String,
-        val proofDigest: String,
-        val validUntil: Instant,
-    )
-    private fun verifyPoaKa(compact: String, runId: String, keys: List<PublicJwk>): Instant {
-        val ka = Jose.decode(compact)
-        Jose.exact(ka.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
-        Jose.exact(ka.payload, setOf("attested_keys", "certification", "exp", "iat", "key_storage", "key_storage_status", "nonce", "user_authentication"), FailureReason.WRONG_BODY)
-        if (ka.header["alg"].asString() !in setOf("ES256", "ES384", "ES512") || ka.header["typ"].asString() != CanonicalPidProfile.kaType) {
-            throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        }
-        Jose.verify(ka, verifyX5c(ka.header))
-        verifyKaProfile(ka.payload, runId)
-        val attested = ka.payload["attested_keys"]
-        if (!attested.isArray || attested.size() != 30) throw ProtocolFailure(FailureReason.WRONG_KEY)
-        (0 until 30).forEach { index ->
-            val presented = attested[index] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_KEY)
-            Jose.exact(presented, setOf("crv", "kty", "x", "y"), FailureReason.WRONG_HEADER)
-            if (PublicJwk.from(presented) != keys[index]) throw ProtocolFailure(FailureReason.WRONG_KEY)
-        }
-        if (ka.payload["nonce"].asString().isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        return minOf(Instant.ofEpochSecond(ka.payload["exp"].longValue()), attestationProfile.statusExpiresAt)
-    }
-
-    private fun verifyCredentialProof(compact: String, runId: String): VerifiedCredentialProof {
-        val jws = Jose.decode(compact)
-        Jose.exact(jws.header, setOf("alg", "jwk", "key_attestation", "typ"), FailureReason.WRONG_HEADER)
-        Jose.exact(jws.payload, setOf("aud", "iat", "nonce"), FailureReason.WRONG_BODY)
-        if (jws.header["alg"].asString() != "ES256" || jws.header["typ"].asString() != CanonicalPidProfile.credentialProofType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        if (jws.payload["aud"].asString() != CanonicalPidProfile.credentialIssuer) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
-        val proofJwk = PublicJwk.from(jws.header["jwk"])
-        Jose.verify(jws, proofJwk.publicKey())
-        val ka = Jose.decode(jws.header["key_attestation"].asString())
-        Jose.exact(ka.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
-        Jose.exact(ka.payload, setOf("attested_keys", "certification", "exp", "iat", "key_storage", "key_storage_status", "nonce", "user_authentication"), FailureReason.WRONG_BODY)
-        if (ka.header["alg"].asString() !in setOf("ES256", "ES384", "ES512") || ka.header["typ"].asString() != CanonicalPidProfile.kaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
-        Jose.verify(ka, verifyX5c(ka.header))
-        verifyKaProfile(ka.payload, runId)
-        if (ka.payload["attested_keys"].size() != 1 || PublicJwk.from(ka.payload["attested_keys"][0]) != proofJwk) throw ProtocolFailure(FailureReason.WRONG_KEY)
-        if (ka.payload["nonce"].asString() != jws.payload["nonce"].asString()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        if (Instant.ofEpochSecond(ka.payload["exp"].longValue()).isBefore(clock.instant())) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        val iat = Instant.ofEpochSecond(jws.payload["iat"].longValue())
-        if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
-        return VerifiedCredentialProof(proofJwk, jws.payload["nonce"].asString(),
-            sha256Hex(jws.header["key_attestation"].asString().toByteArray(Charsets.US_ASCII)),
-            sha256Hex(compact.toByteArray(Charsets.US_ASCII)),
-            minOf(Instant.ofEpochSecond(ka.payload["exp"].longValue()), iat.plusSeconds(60), attestationProfile.statusExpiresAt))
-    }
-
-    private fun verifyActivationPayload(payload: ObjectNode, transaction: Transaction, challenge: ActivationChallenge) {
-        Jose.exact(payload, setOf("activation_kind", "activation_request_id", "activation_challenge", "domain", "issuance_transaction_id", "ordered_pair_digest", "predecessor_pair_reference", "profile_id", "run_id"), FailureReason.WRONG_BODY)
-        val expectedKind = when (transaction.reissuanceKind) {
-            ReissuanceKind.INITIAL -> CanonicalPidProfile.initialActivationKind
-            ReissuanceKind.ORDINARY_REISSUANCE -> CanonicalPidProfile.ordinaryReissuanceKind
-            ReissuanceKind.LOST_UNIT_REPLACEMENT -> CanonicalPidProfile.lostUnitReplacementKind
-        }
-        if (payload["domain"].asString() != CanonicalPidProfile.activationDomain || payload["profile_id"].asString() != CanonicalPidProfile.profileId ||
-            payload["run_id"].asString() != transaction.runId || payload["issuance_transaction_id"].asString() != transaction.issuanceId ||
-            payload["activation_request_id"].asString() != challenge.requestId || payload["activation_challenge"].asString() != challenge.challenge ||
-            payload["activation_kind"].asString() != expectedKind ||
-            payload["ordered_pair_digest"].asString() != challenge.orderedPairDigest ||
-            payload["predecessor_pair_reference"].asString() != (transaction.predecessor ?: CanonicalPidProfile.initialStatusOutboxReference)) throw ProtocolFailure(FailureReason.WRONG_BODY)
-    }
-
     private fun orderedPairDigest(transaction: Transaction): String {
         val entries = JSON.createArrayNode()
         listOf(PidConfiguration.MDOC, PidConfiguration.SD_JWT).forEach { configuration ->
@@ -1278,9 +840,6 @@ class PidIssuanceService(
     }
     private fun get(issuanceId: String): Transaction = store.load(issuanceId) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
     private fun randomB64(size: Int): String = B64.encodeToString(ByteArray(size).also(random::nextBytes))
-    private fun isB64(value: String, bytes: Int): Boolean = try {
-        value.length == (bytes * 8 + 5) / 6 && B64D.decode(value).size == bytes
-    } catch (_: IllegalArgumentException) { false }
     private fun commitPremises(
         replayReservations: List<ReplayReservation> = emptyList(),
         expiries: List<Instant> = emptyList(),

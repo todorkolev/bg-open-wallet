@@ -16,6 +16,8 @@ val canonicalProfile = rootProject.file("baseline/test-profiles/onboarding-synth
 
 val componentRuntime by configurations.creating
 val databaseTestRuntime by configurations.creating
+val matchingClasses = files(project(":adp-match").layout.buildDirectory.dir("classes/main"))
+    .builtBy(":adp-match:compileKotlin")
 
 val processResources by tasks.registering(Sync::class) {
     from(componentRoot.resolve("src/main/resources"))
@@ -26,6 +28,7 @@ val processResources by tasks.registering(Sync::class) {
 }
 
 dependencies {
+    componentRuntime(matchingClasses)
     componentRuntime(libs.kotlin.stdlib)
     componentRuntime(libs.spring.boot.starter.webflux)
     componentRuntime(libs.spring.boot.starter.data.r2dbc)
@@ -45,7 +48,7 @@ val compileKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(mainSources)
+    inputs.files(mainSources, componentRuntime)
     outputs.dir(mainClasses)
     doFirst {
         args("-Werror", "-java-parameters", "-no-stdlib", "-no-reflect", "-classpath", componentRuntime.asPath,

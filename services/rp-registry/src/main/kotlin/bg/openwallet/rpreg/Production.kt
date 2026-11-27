@@ -9,6 +9,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -24,8 +25,14 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 private const val MAX_COUNTERPART_RESPONSE_BYTES = 1_048_576
+private val COUNTERPART_TIMEOUT = Duration.ofSeconds(10)
+private val counterpartReadTimeouts = ScheduledThreadPoolExecutor(1) { task ->
+    Thread.ofPlatform().daemon().name("rp-registry-counterpart-timeout").unstarted(task)
+}.apply { removeOnCancelPolicy = true }
 private const val MAX_STATE_BYTES = 67_108_864L
 private val P256_CURVE_ORDER = java.math.BigInteger(
     "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16,
@@ -182,18 +189,39 @@ private fun httpsUri(value: String): URI = URI(value).also { uri ->
     }
 }
 
-private fun postJcs(endpoint: URI, body: ByteArray, client: HttpClient, refusal: RefusalCode): ByteArray {
-    val request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(10))
+internal fun postJcs(endpoint: URI, body: ByteArray, client: HttpClient, refusal: RefusalCode): ByteArray {
+    val request = HttpRequest.newBuilder(endpoint).timeout(COUNTERPART_TIMEOUT)
         .header("Content-Type", "application/jcs+json")
         .header("Accept", "application/jcs+json")
         .POST(HttpRequest.BodyPublishers.ofByteArray(body.copyOf())).build()
-    val response = try { client.send(request, HttpResponse.BodyHandlers.ofByteArray()) } catch (failure: Exception) {
+    val deadline = System.nanoTime() + COUNTERPART_TIMEOUT.toNanos()
+    try {
+        val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+        return response.body().use { stream ->
+            val declaredLength = response.headers().firstValueAsLong("Content-Length").orElse(-1)
+            if (response.statusCode() != 200 || declaredLength > MAX_COUNTERPART_RESPONSE_BYTES) {
+                throw RegistryRefusal(refusal)
+            }
+            // The JDK 25 request timer ends at the headers for an InputStream response.
+            val timeout = counterpartReadTimeouts.schedule({ stream.close() },
+                deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+            try {
+                val bytes = stream.readNBytes(MAX_COUNTERPART_RESPONSE_BYTES + 1)
+                if (System.nanoTime() - deadline >= 0) throw HttpTimeoutException("counterpart response timed out")
+                if (bytes.size > MAX_COUNTERPART_RESPONSE_BYTES) throw RegistryRefusal(refusal)
+                bytes
+            } finally {
+                timeout.cancel(false)
+            }
+        }
+    } catch (failure: RegistryRefusal) {
+        throw failure
+    } catch (failure: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw RegistryRefusal(refusal, failure)
+    } catch (failure: Exception) {
         throw RegistryRefusal(refusal, failure)
     }
-    if (response.statusCode() != 200 || response.body().size > MAX_COUNTERPART_RESPONSE_BYTES) {
-        throw RegistryRefusal(refusal)
-    }
-    return response.body().copyOf()
 }
 
 private fun decodeBase64(value: String): ByteArray = try {

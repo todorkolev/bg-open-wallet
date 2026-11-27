@@ -41,19 +41,8 @@ internal object Jcs {
     }
 
     private fun scalar(value: String) {
-        var index = 0
-        while (index < value.length) {
-            val current = value[index]
-            when {
-                current.isHighSurrogate() -> {
-                    if (index + 1 >= value.length || !value[index + 1].isLowSurrogate()) {
-                        throw TrustRefusal(RefusalCode.WRONG_BODY)
-                    }
-                    index += 2
-                }
-                current.isLowSurrogate() -> throw TrustRefusal(RefusalCode.WRONG_BODY)
-                else -> index += 1
-            }
+        if (value.codePoints().anyMatch { it in 0xd800..0xdfff }) {
+            throw TrustRefusal(RefusalCode.WRONG_BODY)
         }
     }
 }

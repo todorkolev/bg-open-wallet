@@ -61,3 +61,64 @@ test("HTTP transport requires a secure origin and a canonical run scope", () => 
   assert.throws(() => new HttpVerifierTransport("https://verifier.example.test/redirect", run, token), /BACKEND_CONFIGURATION_REJECTED/);
   assert.throws(() => new HttpVerifierTransport("https://verifier.example.test", "bad-run", token), /BACKEND_CONFIGURATION_REJECTED/);
 });
+
+test("HTTP transport parses the exact JSON media type and its parameters", async (t) => {
+  const transport = new HttpVerifierTransport("https://verifier.example.test", "A".repeat(22), "T".repeat(32));
+  let contentType = 'Application/JSON; charset="utf-8"; note="a;b"';
+  t.mock.method(globalThis, "fetch", async () => new Response('{"result":true}', { headers: { "content-type": contentType } }));
+
+  assert.deepEqual(await transport.session(ID), { result: true });
+  contentType = "application/json; charset=utf-8";
+  assert.deepEqual(await transport.session(ID), { result: true });
+  for (contentType of ["application/json-evil", "application/json;charset", "application/json, text/plain", "application/json; charset="]) {
+    await assert.rejects(transport.session(ID), { message: "BACKEND_UNAVAILABLE", status: 503 });
+  }
+});
+
+test("HTTP transport accepts the byte limit even when UTF-8 characters span chunks", async (t) => {
+  const transport = new HttpVerifierTransport("https://verifier.example.test", "A".repeat(22), "T".repeat(32));
+  const value = "é".repeat(32_767);
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  assert.equal(bytes.byteLength, 65_536);
+  t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes.subarray(0, 2));
+      controller.enqueue(bytes.subarray(2));
+      controller.close();
+    },
+  }), { headers: { "content-type": "application/json" } }));
+
+  assert.equal(await transport.session(ID), value);
+});
+
+test("HTTP transport stops reading oversized streaming success and error bodies", async (t) => {
+  const transport = new HttpVerifierTransport("https://verifier.example.test", "A".repeat(22), "T".repeat(32));
+  let status = 200;
+  let pulls = 0;
+  let cancelled = false;
+  t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+    pull(controller) {
+      pulls += 1;
+      assert.ok(pulls <= 2, "the body reader pulled past its byte ceiling");
+      controller.enqueue(new Uint8Array(pulls === 1 ? 65_536 : 1).fill(0x20));
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 }), { status, headers: { "content-type": "application/json" } }));
+
+  for (status of [200, 400]) {
+    pulls = 0;
+    cancelled = false;
+    await assert.rejects(transport.session(ID), { message: "BACKEND_UNAVAILABLE", status: 503 });
+    assert.equal(pulls, 2);
+    assert.equal(cancelled, true);
+  }
+});
+
+test("HTTP transport preserves known JSON error codes within the byte ceiling", async (t) => {
+  const transport = new HttpVerifierTransport("https://verifier.example.test", "A".repeat(22), "T".repeat(32));
+  t.mock.method(globalThis, "fetch", async () => new Response('{"error":"RP_REVOKED"}', {
+    status: 403,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  }));
+  await assert.rejects(transport.session(ID), { message: "RP_REVOKED", status: 403 });
+});

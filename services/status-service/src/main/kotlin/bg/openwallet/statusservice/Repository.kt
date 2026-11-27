@@ -13,19 +13,29 @@ class R2dbcStatusRepository(
         for (candidate in candidates) {
             if (candidate !in 0 until STATUS_ENTRY_COUNT) continue
             val allocated = transactions.execute { _ ->
+                // Lock the list before touching any candidate. PostgreSQL rechecks this
+                // predicate after a concurrent winner freezes the list.
                 database.sql(
-                    """UPDATE status_index_allocation SET index_state='ASSIGNED', status_value=0, assigned_at=:at
-                       WHERE list_id=:list AND status_index=:idx AND index_state='UNUSED_ALLOCATABLE'
-                         AND EXISTS (SELECT 1 FROM status_list WHERE list_id=:list AND allocation_frozen=FALSE)
-                       RETURNING status_index""",
-                ).bind("at", assignedAt).bind("list", listId).bind("idx", candidate).map { row, _ -> row.get("status_index", Int::class.javaObjectType)!! }.one()
-                    .flatMap { index ->
+                    """SELECT list_id FROM status_list WHERE list_id=:list
+                       AND allocation_frozen=FALSE AND assigned_count<:limit FOR UPDATE""",
+                ).bind("list", listId).bind("limit", STATUS_ROLLOVER_ASSIGNMENTS)
+                    .map { row, _ -> row.get("list_id", String::class.java)!! }.one()
+                    .switchIfEmpty(Mono.error(StatusRefusal(RefusalCode.ALLOCATION_EXHAUSTED)))
+                    .flatMap {
+                        database.sql(
+                            """UPDATE status_index_allocation SET index_state='ASSIGNED', status_value=0, assigned_at=:at
+                               WHERE list_id=:list AND status_index=:idx AND index_state='UNUSED_ALLOCATABLE'
+                               RETURNING status_index""",
+                        ).bind("at", assignedAt).bind("list", listId).bind("idx", candidate)
+                            .map { row, _ -> row.get("status_index", Int::class.javaObjectType)!! }.one()
+                    }.flatMap { index ->
                         database.sql(
                             """UPDATE status_list SET assigned_count=assigned_count+1,
-                               allocation_frozen=(assigned_count+1=9216) WHERE list_id=:list
-                               RETURNING assigned_count""",
-                        ).bind("list", listId).map { row, _ -> row.get("assigned_count", Int::class.javaObjectType)!! }.one()
-                            .map { index }
+                               allocation_frozen=(assigned_count+1=:limit) WHERE list_id=:list""",
+                        ).bind("list", listId).bind("limit", STATUS_ROLLOVER_ASSIGNMENTS).fetch().rowsUpdated().map { updated ->
+                            check(updated == 1L) { "status list disappeared while locked" }
+                            index
+                        }
                     }
             }.singleOrEmpty().block()
             if (allocated != null) return allocated

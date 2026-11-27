@@ -4,7 +4,6 @@ import org.erdtman.jcs.JsonCanonicalizer
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
-import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.io.IOException
 import java.nio.charset.StandardCharsets
@@ -41,26 +40,16 @@ internal object Jcs {
     }
 
     private fun scalar(value: String) {
-        var index = 0
-        while (index < value.length) {
-            val current = value[index]
-            when {
-                current.isHighSurrogate() -> {
-                    if (index + 1 >= value.length || !value[index + 1].isLowSurrogate()) {
-                        throw RegistryRefusal(RefusalCode.WRONG_BODY)
-                    }
-                    index += 2
-                }
-                current.isLowSurrogate() -> throw RegistryRefusal(RefusalCode.WRONG_BODY)
-                else -> index += 1
-            }
+        if (value.codePoints().anyMatch { it in 0xd800..0xdfff }) {
+            throw RegistryRefusal(RefusalCode.WRONG_BODY)
         }
     }
 }
 
 internal fun parseExactObject(raw: ByteArray, allowed: Set<String>, required: Set<String> = allowed): ObjectNode {
-    val input = raw.copyOf()
-    val node = try { JSON.readTree(input) } catch (failure: Exception) { throw RegistryRefusal(RefusalCode.WRONG_BODY, failure) }
+    val node = try { JSON.readTree(raw.copyOf()) } catch (failure: Exception) {
+        throw RegistryRefusal(RefusalCode.WRONG_BODY, failure)
+    }
     if (!node.isObject) throw RegistryRefusal(RefusalCode.WRONG_BODY)
     val objectNode = node as ObjectNode
     val names = objectNode.propertyNames().toSet()

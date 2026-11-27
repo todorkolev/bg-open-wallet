@@ -74,5 +74,13 @@ val foundationTest by tasks.registering(JavaExec::class) {
     systemProperty("bgow.repository.root", repositoryRoot.absolutePath)
 }
 
-val componentCheck = tasks.named("check") { dependsOn(foundationTest) }
+val identityMatcherTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Runs the CTR-032 matching engine regressions"
+    dependsOn(compileTestKotlin)
+    mainClass.set("bg.openwallet.adapters.identitymatching.SyntheticIdentityMatcherTestKt")
+    classpath = files(testClasses, mainClasses, componentRuntime)
+}
+
+val componentCheck = tasks.named("check") { dependsOn(foundationTest, identityMatcherTest) }
 rootProject.tasks.named("check") { dependsOn(componentCheck) }

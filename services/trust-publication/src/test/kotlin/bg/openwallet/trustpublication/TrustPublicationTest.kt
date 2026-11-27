@@ -25,6 +25,7 @@ fun main(args: Array<String>) {
         "full-publication-under-inherited-roots-ac14" to ::fullPublicationUnderInheritedRoots,
         "full-publication-refusals-ac14" to ::fullPublicationRefusals,
         "sealed-http-publication" to ::sealedHttpPublication,
+        "jcs-edge-cases" to ::jcsEdgeCases,
         "obligation-map-completeness" to ::obligationMapCompleteness,
     )
     val selected = if (args.isEmpty()) tests else {

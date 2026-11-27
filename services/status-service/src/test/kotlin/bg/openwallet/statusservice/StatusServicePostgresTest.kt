@@ -7,6 +7,7 @@ import org.springframework.transaction.reactive.TransactionalOperator
 import org.springframework.context.annotation.Bean
 import org.springframework.scheduling.annotation.Scheduled
 import java.security.SecureRandom
+import java.sql.DriverManager
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
@@ -22,6 +23,7 @@ fun main() {
         val database = DatabaseClient.create(factory)
         val repository = R2dbcStatusRepository(database, TransactionalOperator.create(R2dbcTransactionManager(factory)))
         allocationProof(database, repository)
+        finalAllocationRace(database, repository, postgres)
         associationCascadeProof(repository)
         scheduledAssociationCascadeProof(repository)
         snapshotCasProof(database, factory)
@@ -73,6 +75,53 @@ private fun allocationProof(database: DatabaseClient, repository: R2dbcStatusRep
     check(runCatching { repository.allocate("list", listOf(0, 1, 2), at) }.exceptionOrNull() is StatusRefusal)
     println("PASS POSTGRES_AC1_CSPRNG_CAS")
     println("PROOF AC#1-postgres attack=same-candidate-race,decoy-only red=unique-4096-4097+ALLOCATION_EXHAUSTED")
+}
+
+private fun finalAllocationRace(database: DatabaseClient, repository: R2dbcStatusRepository, postgres: EmbeddedPostgres) {
+    val at = Instant.parse("2026-08-01T00:00:00Z")
+    val firstCandidate = 4096 + STATUS_ROLLOVER_ASSIGNMENTS - 1
+    val candidates = listOf(firstCandidate, firstCandidate + 1)
+    database.sql(
+        """UPDATE status_index_allocation SET index_state='ASSIGNED', assigned_at=:at
+           WHERE list_id='list' AND status_index>=4096 AND status_index<:candidate""",
+    ).bind("at", at).bind("candidate", firstCandidate).fetch().rowsUpdated().block()
+    database.sql("UPDATE status_list SET assigned_count=9215 WHERE list_id='list'").fetch().rowsUpdated().block()
+
+    Executors.newFixedThreadPool(2).use { pool ->
+        val attempts = DriverManager.getConnection(postgres.jdbcUrl, postgres.user, postgres.password).use { lock ->
+            lock.autoCommit = false
+            lock.createStatement().use { it.executeQuery("SELECT list_id FROM status_list WHERE list_id='list' FOR UPDATE").close() }
+            val pending = candidates.map { candidate ->
+                pool.submit(Callable { runCatching { repository.allocate("list", listOf(candidate), at) } })
+            }
+            val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            do {
+                val waiting = database.sql(
+                    """SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type='Lock'
+                       AND (query LIKE 'SELECT list_id FROM status_list%' OR query LIKE 'UPDATE status_list SET assigned_count%')""",
+                ).map { row, _ -> row.get("n", Long::class.javaObjectType)!! }.one().block()
+                if (waiting == 2L) break
+                check(System.nanoTime() < waitDeadline) { "both final allocations must contend for the list row" }
+                Thread.sleep(10)
+            } while (true)
+            lock.commit()
+            pending
+        }
+        val results = attempts.map { it.get(10, TimeUnit.SECONDS) }
+        val winner = results.single { it.isSuccess }.getOrThrow()
+        val loser = results.single { it.isFailure }.exceptionOrNull() as? StatusRefusal
+        check(winner in candidates && loser?.code == RefusalCode.ALLOCATION_EXHAUSTED)
+        check(database.sql("SELECT assigned_count, allocation_frozen FROM status_list WHERE list_id='list'")
+            .map { row, _ -> row.get("assigned_count", Int::class.javaObjectType) to row.get("allocation_frozen", Boolean::class.javaObjectType) }
+            .one().block() == (STATUS_ROLLOVER_ASSIGNMENTS to true))
+        check(database.sql("SELECT count(*) AS n FROM status_index_allocation WHERE list_id='list' AND index_state='ASSIGNED'")
+            .map { row, _ -> row.get("n", Long::class.javaObjectType) }.one().block() == STATUS_ROLLOVER_ASSIGNMENTS.toLong())
+        check(database.sql("SELECT index_state, assigned_at FROM status_index_allocation WHERE list_id='list' AND status_index=:idx")
+            .bind("idx", candidates.single { it != winner })
+            .map { row, _ -> row.get("index_state", String::class.java) to row.get("assigned_at", Instant::class.java) }
+            .one().block() == ("UNUSED_ALLOCATABLE" to null))
+    }
+    println("PASS POSTGRES_FINAL_ALLOCATION_RACE")
 }
 
 private fun associationCascadeProof(repository: R2dbcStatusRepository) {

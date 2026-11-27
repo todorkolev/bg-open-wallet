@@ -1,5 +1,15 @@
 package bg.openwallet.pidprovider
 
+import bg.openwallet.adapters.identitymatching.CountryPairFixture
+import bg.openwallet.adapters.identitymatching.GeneratedCountryPairSource
+import bg.openwallet.adapters.identitymatching.MATCHING_COUNTRY_PAIR
+import bg.openwallet.adapters.identitymatching.MATCHING_SOURCE_ENDPOINT
+import bg.openwallet.adapters.identitymatching.MatchingAttributes
+import bg.openwallet.adapters.identitymatching.MatchingOverlay
+import bg.openwallet.adapters.identitymatching.MatchingProfile
+import bg.openwallet.adapters.identitymatching.MatchingPurpose
+import bg.openwallet.adapters.identitymatching.MatchingRequest
+import bg.openwallet.adapters.identitymatching.SyntheticIdentityMatcher
 import COSE.Message
 import COSE.OneKey
 import COSE.Sign1Message
@@ -40,6 +50,7 @@ import java.security.cert.X509Certificate
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -355,6 +366,7 @@ private class Fixture(
     private val poaReleaseDelay: Duration = Duration.ZERO,
     initialNow: Instant = Instant.now().truncatedTo(ChronoUnit.SECONDS),
     private val deployedComposition: Boolean = false,
+    matchingFixture: CountryPairFixture? = null,
 ) {
     val now: Instant = initialNow
     val clock = MutableClock(now)
@@ -375,6 +387,8 @@ private class Fixture(
     val cleanup = VerifiedWalletCleanup(cleanupKey.public, clock::instant, cleanupCounterpart)
     private val consentAuthority = VerifiedPoaConsentAuthority(consentKey.public, clock::instant)
     private val invalidationAuthority = VerifiedUnitInvalidationAuthority(unitInvalidationKey.public, clock::instant)
+    var matchingReference: String? = null
+        private set
     private val predecessors = mutableMapOf<String, String?>()
     private val reissuanceKinds = mutableMapOf<String, ReissuanceKind>()
     private val lostStatusCommits = mutableMapOf<String, String?>()
@@ -382,6 +396,21 @@ private class Fixture(
     private val expectedWiaDigests = mutableMapOf<String, MutableSet<String>>()
     private val expectedKaDigests = mutableMapOf<String, MutableSet<String>>()
     private val expectedPoaMaterialDigests = mutableMapOf<String, MutableSet<String>>()
+    private val canonicalSource = CanonicalPidSource { issuanceId ->
+        sourceLookups += 1
+        CanonicalPidDecision(canonicalRecord(issuanceId, clock.instant(), birthDate), predecessors[issuanceId],
+            reissuanceKinds[issuanceId] ?: if (predecessors[issuanceId] == null) ReissuanceKind.INITIAL else ReissuanceKind.ORDINARY_REISSUANCE,
+            lostStatusCommits[issuanceId], lostInvalidationProofs[issuanceId])
+    }
+    private val issuanceSource = if (matchingFixture == null) canonicalSource else CrossBorderPidSource(
+        canonicalSource,
+        SyntheticIdentityMatcher(MatchingOverlay.SYNTHETIC_FULL_V1, runId, GeneratedCountryPairSource(clock) { matchingFixture }, clock),
+    ) { binding ->
+        matchingReference = binding.transactionReference
+        MatchingRequest(binding, MatchingPurpose.PID_ISSUANCE, MatchingProfile.FULL, MATCHING_COUNTRY_PAIR,
+            MATCHING_SOURCE_ENDPOINT, clock.instant(),
+            MatchingAttributes("Élitsa Mariya", "Stoyanova", LocalDate.of(1990, 2, 3), "Sofiya"))
+    }
     val service = if (deployedComposition) {
         PidProviderApplication().composePidIssuanceService(
             clock, runId, walletAuthority.public, receiptKey, poaGrantKey, poaTokenKey,
@@ -396,12 +425,7 @@ private class Fixture(
     } else {
         PidIssuanceService(
             runId, walletAuthority.public,
-            CanonicalPidSource { issuanceId ->
-                sourceLookups += 1
-                CanonicalPidDecision(canonicalRecord(issuanceId, clock.instant(), birthDate), predecessors[issuanceId],
-                    reissuanceKinds[issuanceId] ?: if (predecessors[issuanceId] == null) ReissuanceKind.INITIAL else ReissuanceKind.ORDINARY_REISSUANCE,
-                    lostStatusCommits[issuanceId], lostInvalidationProofs[issuanceId])
-            },
+            issuanceSource,
             MdocIssuer(certs.material, clock), SdJwtIssuer(SdJwtSignerMaterial(BaselineOracle.sdJwtSignerLogicalKeyId,
                 sdIssuerKeyVersion, sdIssuerKey, listOf(sdIssuerCertificates.leaf.encoded)), sdRandom), receiptKey, clock, stateStore,
             AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri,
@@ -2821,7 +2845,29 @@ private fun testObligationMap() {
     println("PROOF obligation-map rows=${rows.size} executable=true")
 }
 
+private fun matchingAllowsIssuance() {
+    val fixture = Fixture(matchingFixture = CountryPairFixture.TRANSLITERATION)
+    val flow = fixture.begin()
+    fixture.issuePair(flow)
+    check(fixture.sourceLookups == 1 && fixture.matchingReference == flow.issuanceId)
+    check(fixture.service.storeView(flow.issuanceId).state == PairState.ISSUED_PENDING_ACTIVATION)
+}
+
+private fun matchingBlocksIssuance(fixtureCase: CountryPairFixture, expected: FailureReason) {
+    val fixture = Fixture(matchingFixture = fixtureCase)
+    val failure = runCatching { fixture.begin() }.exceptionOrNull()
+    check(failure is ProtocolFailure && failure.reason == expected)
+    val issuanceId = requireNotNull(fixture.matchingReference)
+    val state = fixture.service.storeView(issuanceId)
+    check(fixture.sourceLookups == 0 && state.state == PairState.SOURCE_PENDING)
+    check(state.accessToken == null && state.issued.isEmpty() && state.record == null)
+}
+
 private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
+    "matching-exact-continues-issuance" to ::matchingAllowsIssuance,
+    "matching-no-match-blocks-issuance" to { matchingBlocksIssuance(CountryPairFixture.DATE_VARIATION, FailureReason.MATCHING_NO_MATCH) },
+    "matching-ambiguity-blocks-issuance" to { matchingBlocksIssuance(CountryPairFixture.HOMONYMS, FailureReason.MATCHING_AMBIGUOUS) },
+    "matching-insufficient-blocks-issuance" to { matchingBlocksIssuance(CountryPairFixture.MISSING_FIELDS, FailureReason.MATCHING_INSUFFICIENT) },
     "production-composition-startup" to ::testProductionCompositionStartup,
     "happy-path" to ::testHappyPath,
     "typed-rejections" to ::testTypedRejections,
