@@ -30,8 +30,8 @@ internal object DemoHistoryCodec {
                 text("syntheticMarker"), text("testCertificateReference"), SyntheticTestCertificateStatus.valueOf(text("testCertificateStatus")),
                 TypedValidationResult.valueOf(text("finalValidationOutcome")), reason,
             )
-            TransactionType.CredentialIssuance -> CredentialIssuancePayload(
-                CredentialIssuanceKind.ISSUANCE, party("provider"), (fields.getValue("requestedCount") as Long).toInt(),
+            TransactionType.CredentialIssuance, TransactionType.CredentialReissuance -> CredentialIssuancePayload(
+                CredentialIssuanceKind.entries.single { it.transactionType == type }, party("provider"), (fields.getValue("requestedCount") as Long).toInt(),
                 (fields.getValue("issuedCount") as Long).toInt(), texts("requestedCredentialTypes"), texts("issuedCredentialTypes"),
                 text("userTriggered").toBooleanStrict(), text("registrarUrl"), reason,
             )

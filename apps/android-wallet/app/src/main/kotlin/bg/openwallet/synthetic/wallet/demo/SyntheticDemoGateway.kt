@@ -23,10 +23,15 @@ internal class SyntheticDemoGateway(
     private var blockedReference: String? = null
     private var exportGrant: ExportGrant? = null
 
+    override val full: FullFlowGateway = SyntheticFullGateway(lock, ::now, { data.wallet }, ::commit)
+
     private data class ExportGrant(val token: String, val scope: List<String>, val expires: Long)
 
     override suspend fun snapshot() = lock.withLock {
-        WalletSnapshot(activation.progress, data.wallet.credentials.map(StoredCredential::project), data.history, data.quarantine)
+        WalletSnapshot(
+            activation.progress, data.wallet.credentials.map(StoredCredential::project), data.history, data.quarantine,
+            unitKeys(data.wallet).map(::WalletUnitSummary), data.wallet.full.migrationPreferences, data.wallet.full.migrationReceipt,
+        )
     }
 
     override suspend fun beginActivation() = lock.withLock { activation.begin() }
@@ -79,18 +84,27 @@ internal class SyntheticDemoGateway(
         ProofOfAgeResult(epoch, age.project())
     }
 
-    override suspend fun removeCredential(kind: CredentialKind) {
+    override suspend fun removeCredential(kind: CredentialKind, id: String?) {
         lock.withLock {
-            val removed = requireNotNull(credential(kind))
+            val removed = requireNotNull(data.wallet.credentials.singleOrNull { it.kind == kind && (id == null || it.project().id == id) })
+            val (type, issuer) = when (removed) {
+                is StoredCredential.Pid -> PID_TYPE to PID_PROVIDER.identifier
+                is StoredCredential.Age -> AGE_TYPE to "synthetic-bg-age"
+                is StoredCredential.Membership -> MEMBERSHIP_TYPE to removed.issuer.id
+            }
             val record = LocalHistoryWriters.credentialDeletion(
-                reference(), utc(now()), true, if (kind == CredentialKind.PID) PID_TYPE else AGE_TYPE,
-                if (kind == CredentialKind.PID) PID_PROVIDER.identifier else "synthetic-bg-age", removed.project().issuer, null,
+                reference(), utc(now()), true, type, issuer, removed.project().issuer, null,
             )
-            commit(data.wallet.copy(credentials = data.wallet.credentials.filterNot { it.kind == kind }), listOf(record))
-            if (kind == CredentialKind.PID) {
-                (removed as StoredCredential.Pid).holderPrivate.fill(0)
-                disclosure = null
-            } else (removed as StoredCredential.Age).privateKeys.forEach { it.fill(0) }
+            val full = if (kind == CredentialKind.AGE) data.wallet.full.copy(consumedAgeOrdinal = 0) else data.wallet.full
+            commit(data.wallet.copy(credentials = data.wallet.credentials - removed, full = full), listOf(record))
+            when (removed) {
+                is StoredCredential.Pid -> {
+                    removed.holderPrivate.fill(0)
+                    disclosure = null
+                }
+                is StoredCredential.Age -> removed.privateKeys.forEach { it.fill(0) }
+                is StoredCredential.Membership -> Unit
+            }
         }
     }
 
@@ -105,6 +119,9 @@ internal class SyntheticDemoGateway(
         val attempt = DemoPresentation(activePid, ::now)
         attempt.fetch(scenario).also { outcome ->
             if (outcome is DisclosureRequest.Consent) disclosure = attempt else blockedReference = attempt.requestReference
+            if (outcome is DisclosureRequest.Refusal && outcome.issue == DisclosureIssue.INTERMEDIARY_UNVERIFIED) {
+                commit(records = listOf(attempt.intermediaryRefusal()))
+            }
         }
     }
 
@@ -244,9 +261,14 @@ internal class SyntheticDemoGateway(
 
     private fun persistActivation(progress: ActivationProgress): ActivationProgress {
         try {
+            val identity = activation.committedIdentity
+            val full = if (identity == null) data.wallet.full else data.wallet.full.copy(
+                account = identity.first, unitKeys = listOf(identity.second),
+            )
             commit(data.wallet.copy(
                 activationState = progress.state,
                 receipt = progress.receipt,
+                full = full,
             ))
         } catch (failure: Exception) {
             activation = DemoActivation(::now, data.wallet.receipt, data.wallet.activationState)

@@ -29,16 +29,21 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.WalletUnitActivationState
 
 @Composable
-internal fun ScreenContent(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun ScreenContent(
+    modifier: Modifier,
+    verticalSpacing: Dp = 22.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(
             start = 20.dp, end = 20.dp, top = 22.dp, bottom = 24.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
         content = content,
     )
 }
@@ -210,6 +215,7 @@ internal fun claimName(id: String): String = when (id) {
     "family_name" -> stringResource(R.string.claim_family)
     "given_name" -> stringResource(R.string.claim_given)
     "personal_administrative_number" -> stringResource(R.string.claim_number)
+    "membership_active" -> stringResource(R.string.full_membership_active)
     "age_over_18" -> stringResource(R.string.claim_age)
     else -> id
 }

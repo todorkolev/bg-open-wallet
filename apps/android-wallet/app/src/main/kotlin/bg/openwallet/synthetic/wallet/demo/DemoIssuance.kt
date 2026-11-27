@@ -164,6 +164,30 @@ internal sealed interface StoredCredential {
     val kind: CredentialKind
     fun project(): WalletCredential
 
+    data class Membership(
+        val issuer: FullIssuer,
+        val issuerSpki: ByteArray,
+        val attestations: List<String>,
+    ) : StoredCredential {
+        override val kind = CredentialKind.MEMBERSHIP
+
+        override fun project(): WalletCredential {
+            require(issuer.country == "BG" && attestations.size in 1..2)
+            val claims = attestations.map { verifyJws(it, publicKey(issuerSpki), MEMBERSHIP_TYPE) }
+            val first = claims.first()
+            require(claims.all {
+                it["vct"] == MEMBERSHIP_TYPE && it["iss"] == issuer.id && it["membership_active"] == "true" &&
+                    it["iat"] == first["iat"] && it["exp"] == first["exp"]
+            })
+            require(claims.map { it["jti"] }.toSet().size == attestations.size)
+            return WalletCredential(
+                kind, issuer.issuerName, first["iat"] as Long, first["exp"] as Long,
+                mapOf("membership_active" to BooleanDisclosureValue(true)), batchCount = attestations.size,
+                id = issuer.id,
+            )
+        }
+    }
+
     data class Pid(
         val issuerSpki: ByteArray,
         val mdoc: StoredMdoc,
@@ -225,6 +249,7 @@ internal sealed interface StoredCredential {
         val issuerSpki: ByteArray,
         val credentials: List<String>,
         val privateKeys: List<ByteArray>,
+        val holderPublicKeys: List<ByteArray> = emptyList(),
     ) : StoredCredential {
         override val kind = CredentialKind.AGE
 
@@ -297,7 +322,7 @@ internal fun issueAge(at: Long): Pair<StoredCredential.Age, PoaEpochSnapshot> {
         val decoded = bg.openwallet.androidwallet.demo.SyntheticCorePrimitives.decode(
             BgowPadV1.decode(batchResponse, ProofOfAgeContract.BATCH_RESPONSE_BYTES),
         ) as List<*>
-        val result = StoredCredential.Age(issuer.public.encoded, decoded.map { it as String }, keyBytes)
+        val result = StoredCredential.Age(issuer.public.encoded, decoded.map { it as String }, keyBytes, keyPairs.map { it.public.encoded })
         result.project()
         check(epoch.state == PoaEpochState.COMMITTED)
         return result to epoch.snapshot()

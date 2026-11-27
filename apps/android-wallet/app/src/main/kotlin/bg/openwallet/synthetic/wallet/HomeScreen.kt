@@ -42,7 +42,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.CriticalFlow
 import bg.openwallet.androidwallet.WalletUnitActivationState
-import bg.openwallet.synthetic.wallet.demo.CredentialKind
 import bg.openwallet.synthetic.wallet.demo.WalletSnapshot
 
 @Composable
@@ -54,7 +53,8 @@ internal fun HomeScreen(
     onIssue: () -> Unit,
     onShare: () -> Unit,
     onSign: () -> Unit,
-    onDocument: (CredentialKind) -> Unit,
+    onFull: () -> Unit,
+    onDocument: (String) -> Unit,
     onFlow: (CriticalFlow) -> Unit,
 ) {
     val state = wallet.activation.state
@@ -73,7 +73,7 @@ internal fun HomeScreen(
                 if (wallet.credentials.isEmpty()) {
                     ActionButton(R.string.add_first_document, onClick = onIssue)
                 } else wallet.credentials.forEach { item ->
-                    CredentialCard(item, compact = true) { onDocument(item.kind) }
+                    CredentialCard(item, compact = true) { onDocument(item.id) }
                 }
             }
         } else WalletSetupCard(state, onActivation)
@@ -99,6 +99,7 @@ internal fun HomeScreen(
                 }
             }
         }
+        FullEntry(onFull)
         FlowOverview(projection, active, onFlow)
     }
 }
@@ -239,8 +240,7 @@ private fun FlowOverview(projection: ShellProjection, active: Boolean, onFlow: (
                     if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp))
                     val action = projection.action(flow)
                     val enabled = when (flow) {
-                        CriticalFlow.PROXIMITY_AUTHORIZATION -> false
-                        CriticalFlow.PID_ISSUANCE_ACTIVATION, CriticalFlow.ONLINE_AUTHORIZATION,
+                        CriticalFlow.PID_ISSUANCE_ACTIVATION, CriticalFlow.ONLINE_AUTHORIZATION, CriticalFlow.PROXIMITY_AUTHORIZATION,
                         CriticalFlow.SYNTHETIC_SIGNING_VALIDATION -> active
                         else -> true
                     }
@@ -269,7 +269,7 @@ private fun FlowOverview(projection: ShellProjection, active: Boolean, onFlow: (
                         )
                         if (!enabled) {
                             Text(
-                                stringResource(if (flow == CriticalFlow.PROXIMITY_AUTHORIZATION) R.string.coming_later else R.string.state_installed),
+                                stringResource(R.string.state_installed),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -280,6 +280,5 @@ private fun FlowOverview(projection: ShellProjection, active: Boolean, onFlow: (
                 }
             }
         }
-        BodyText(R.string.second_device_upcoming)
     }
 }

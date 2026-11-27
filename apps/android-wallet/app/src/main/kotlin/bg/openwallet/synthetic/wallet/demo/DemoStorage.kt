@@ -18,6 +18,7 @@ internal data class DemoWalletData(
     val activationState: WalletUnitActivationState = WalletUnitActivationState.INSTALLED,
     val receipt: ActivationReceipt? = null,
     val credentials: List<StoredCredential> = emptyList(),
+    val full: FullWalletState = FullWalletState(),
 )
 
 internal data class DemoData(
@@ -120,8 +121,18 @@ internal class EncryptedDemoStorage(
     private fun encodeWallet(value: DemoWalletData): ByteArray = json(buildMap {
         put("state", value.activationState.name)
         value.receipt?.let { put("activation", listOf(it.activationRequestId, it.activationBindingDigest, it.receiptDigest)) }
+        put("full", with(value.full) {
+            mapOf(
+                "units" to unitKeys, "account" to account.orEmpty(), "consumedAgeOrdinal" to consumedAgeOrdinal,
+                "reminders" to migrationPreferences.reminders.toString(), "selectedState" to selectedState,
+                "receipt" to migrationReceipt.orEmpty(), "replay" to paymentReplay, "verifierUses" to verifierUses,
+            )
+        })
         put("credentials", value.credentials.map { credential ->
             when (credential) {
+                is StoredCredential.Membership -> with(credential) {
+                    mapOf("kind" to kind.name, "issuerId" to issuer.name, "issuer" to b64(issuerSpki), "attestations" to attestations)
+                }
                 is StoredCredential.Pid -> with(credential) {
                     mapOf(
                         "kind" to kind.name, "issuer" to b64(issuerSpki), "mdoc" to b64(mdoc.encoded), "mdocRoot" to b64(mdoc.issuerRoot),
@@ -133,7 +144,7 @@ internal class EncryptedDemoStorage(
                 }
                 is StoredCredential.Age -> with(credential) {
                     mapOf("kind" to kind.name, "issuer" to b64(issuerSpki), "credentials" to credentials,
-                        "holders" to privateKeys.map(::b64))
+                        "holders" to privateKeys.map(::b64), "holderPublic" to holderPublicKeys.map(::b64))
                 }
             }
         })
@@ -161,14 +172,31 @@ internal class EncryptedDemoStorage(
                         ),
                     )
                 }
+                CredentialKind.MEMBERSHIP -> StoredCredential.Membership(
+                    FullIssuer.valueOf(text("issuerId")), unb64(text("issuer")),
+                    (item["attestations"] as List<*>).map { it as String },
+                )
                 CredentialKind.AGE -> StoredCredential.Age(
                     unb64(text("issuer")), (item["credentials"] as List<*>).map { it as String },
                     (item["holders"] as List<*>).map { unb64(it as String) },
+                    (item["holderPublic"] as? List<*>)?.map { unb64(it as String) }.orEmpty(),
                 )
             }
         }
-        require(credentials.distinctBy { it.kind }.size == credentials.size)
-        DemoWalletData(state, receipt, credentials)
+        require(credentials.distinctBy { it.project().id }.size == credentials.size)
+        val full = (fields["full"] as? Map<*, *>)?.let {
+            FullWalletState(
+                (it["units"] as List<*>).map { id -> id as String },
+                (it["account"] as? String)?.ifEmpty { null },
+                (it["consumedAgeOrdinal"] as Long).toInt(),
+                MigrationPreferences((it["reminders"] as String).toBooleanStrict()),
+                (it["selectedState"] as List<*>).map { id -> id as String },
+                (it["receipt"] as String).ifEmpty { null },
+                (it["replay"] as Map<*, *>).entries.associate { (id, time) -> id as String to time as Long },
+                (it["verifierUses"] as List<*>).map { time -> time as Long },
+            )
+        } ?: FullWalletState()
+        DemoWalletData(state, receipt, credentials, full)
     } finally {
         bytes.fill(0)
     }

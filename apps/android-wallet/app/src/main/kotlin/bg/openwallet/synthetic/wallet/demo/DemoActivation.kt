@@ -8,10 +8,12 @@ import bg.openwallet.androidwallet.WalletUnitActivationState
 import bg.openwallet.androidwallet.demo.SyntheticCorePrimitives
 
 /** Separate key pairs model the synthetic device and independent recovery authenticator. */
-internal class DemoActivationEvidence(private val now: Long) : AndroidActivationEvidenceBridge {
+internal class DemoActivationEvidence(
+    private val now: Long,
+    val account: String = reference(),
+) : AndroidActivationEvidenceBridge {
     private val device = p256()
     private val recovery = p256()
-    private val account = reference()
     private val unit = reference()
     private val requestId = reference()
     private val challenge = reference(32)
@@ -84,6 +86,8 @@ internal class DemoActivation(
             restoredState == WalletUnitActivationState.FAILED_NON_OPERATIONAL -> recoverAfterCrash(null)
         }
     }
+    var committedIdentity: Pair<String, String>? = null
+        private set
     private var evidence: DemoActivationEvidence? = null
     private var device: Map<String, String>? = null
     private var recovery: Map<String, String>? = null
@@ -111,6 +115,7 @@ internal class DemoActivation(
         val request = if (fail) valid.copy(fields = valid.fields + ("user_control_result" to "FAIL")) else valid
         val next = try {
             val receipt = client.activate(request, now())
+            committedIdentity = requireNotNull(evidence).account to requireNotNull(device).getValue("keystore_key_digest")
             ActivationProgress(client.state, ActivationStep.COMPLETE, receipt)
         } catch (_: IllegalArgumentException) {
             ActivationProgress(client.recoverAfterCrash(null), issue = ActivationIssue.BOOTSTRAP_FAILED)

@@ -43,7 +43,8 @@ internal fun DocumentsScreen(
     wallet: WalletSnapshot,
     onActivation: () -> Unit,
     onIssue: () -> Unit,
-    onDetail: (CredentialKind) -> Unit,
+    onDetail: (String) -> Unit,
+    onFull: () -> Unit,
 ) {
     ScreenContent(modifier) {
         ScreenHeading(R.string.tab_documents, R.string.documents_intro)
@@ -62,10 +63,11 @@ internal fun DocumentsScreen(
                     BodyText(R.string.documents_empty_body)
                 }
             } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                wallet.credentials.forEach { item -> CredentialCard(item, compact = false) { onDetail(item.kind) } }
+                wallet.credentials.forEach { item -> CredentialCard(item, compact = false) { onDetail(item.id) } }
             }
             ActionButton(R.string.add_document, "documents_issue", onClick = onIssue)
         }
+        FullEntry(onFull)
     }
 }
 
@@ -77,7 +79,11 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
     val expired = Instant.now().epochSecond >= item.validUntil
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().testTag(if (pid) "credential_pid" else "credential_age"),
+        modifier = Modifier.fillMaxWidth().testTag(when (item.kind) {
+            CredentialKind.PID -> "credential_pid"
+            CredentialKind.AGE -> "credential_age"
+            CredentialKind.MEMBERSHIP -> "credential_${item.id}"
+        }),
         shape = RoundedCornerShape(22.dp), color = navy, contentColor = Color.White,
     ) {
         Box {
@@ -92,7 +98,7 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
             Column(Modifier.padding(if (compact) 14.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        stringResource(if (pid) R.string.pid_card_title else R.string.poa_card_title),
+                        stringResource(item.kind.title()),
                         Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -104,7 +110,7 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
                         style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.SemiBold)
                 } else if (!compact) {
-                    Text(claimValue(item.claims.getValue("age_over_18")), style = MaterialTheme.typography.titleLarge)
+                    Text(claimValue(item.claims.values.single()), style = MaterialTheme.typography.titleLarge)
                 }
                 if (!compact) {
                     Text(issuerDisplay(item), color = WalletMint, style = MaterialTheme.typography.bodySmall)
@@ -136,7 +142,13 @@ private fun CardPill(label: String) {
 private fun issuerDisplay(item: WalletCredential): String = when (item.issuer) {
     PID_ISSUER -> stringResource(R.string.pid_issuer_display)
     AGE_ISSUER -> stringResource(R.string.age_issuer_display)
-    else -> item.issuer
+    else -> FullIssuer.entries.firstOrNull { it.id == item.id }?.let { stringResource(it.label()) } ?: item.issuer
+}
+
+internal fun CredentialKind.title() = when (this) {
+    CredentialKind.PID -> R.string.pid_card_title
+    CredentialKind.AGE -> R.string.poa_card_title
+    CredentialKind.MEMBERSHIP -> R.string.full_membership_card
 }
 
 @Composable
@@ -157,7 +169,7 @@ internal fun CredentialDetailScreen(modifier: Modifier, item: WalletCredential, 
         InfoGroup {
             InfoField(R.string.credential_issuer, issuerDisplay(item), "credential_issuer")
             InfoField(R.string.credential_type,
-                stringResource(if (item.kind == CredentialKind.PID) R.string.pid_pair_type else R.string.poa_card_title),
+                stringResource(if (item.kind == CredentialKind.PID) R.string.pid_pair_type else item.kind.title()),
                 "credential_type")
             InfoField(R.string.credential_validity, stringResource(R.string.validity_dates,
                 instantLabel(item.validFrom), instantLabel(item.validUntil)), "credential_validity")

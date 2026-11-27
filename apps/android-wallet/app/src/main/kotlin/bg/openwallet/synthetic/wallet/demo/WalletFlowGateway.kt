@@ -18,6 +18,7 @@ import bg.openwallet.androidwallet.WalletUnitActivationState
 
 /** UI port. Remote providers can suspend for transport without changing screen or consent state. */
 internal interface WalletFlowGateway {
+    val full: FullFlowGateway
     suspend fun snapshot(): WalletSnapshot
     suspend fun beginActivation(): ActivationProgress
     suspend fun confirmRecovery(): ActivationProgress
@@ -28,7 +29,7 @@ internal interface WalletFlowGateway {
     suspend fun advancePid(): PidProgress
     suspend fun cancelPid()
     suspend fun issueProofOfAge(): ProofOfAgeResult
-    suspend fun removeCredential(kind: CredentialKind)
+    suspend fun removeCredential(kind: CredentialKind, id: String? = null)
     suspend fun requestDisclosure(scenario: RequestScenario): DisclosureRequest
     suspend fun allowDisclosure(requestId: String, claims: Set<String>): DisclosureResult
     suspend fun denyDisclosure(requestId: String)
@@ -51,7 +52,7 @@ internal data class ActivationProgress(
     val issue: ActivationIssue? = null,
 )
 
-internal enum class CredentialKind { PID, AGE }
+internal enum class CredentialKind { PID, AGE, MEMBERSHIP }
 internal data class WalletCredential(
     val kind: CredentialKind,
     val issuer: String,
@@ -62,6 +63,7 @@ internal data class WalletCredential(
     val receiptDigest: String? = null,
     val generation: PoaGenerationSnapshot? = null,
     val batchCount: Int? = null,
+    val id: String = kind.name,
 )
 
 internal data class WalletSnapshot(
@@ -69,6 +71,9 @@ internal data class WalletSnapshot(
     val credentials: List<WalletCredential>,
     val history: List<LocalHistoryRecord>,
     val quarantine: QuarantineEvidence?,
+    val units: List<WalletUnitSummary> = emptyList(),
+    val migrationPreferences: MigrationPreferences = MigrationPreferences(),
+    val migrationReceipt: String? = null,
 )
 
 internal enum class PidScenario { STANDARD, INVALID_NONCE, DENIED_AUTHORIZATION, EXPIRED_WIA_KA }
@@ -76,8 +81,8 @@ internal enum class PidIssue { AUTHENTICATED_INVALID_NONCE, DENIED_AUTHORIZATION
 internal data class PidProgress(val core: PidClientSnapshot?, val issue: PidIssue? = null)
 internal data class ProofOfAgeResult(val epoch: PoaEpochSnapshot, val credential: WalletCredential)
 
-internal enum class RequestScenario { STANDARD, OUTSIDE_REGISTRATION, EXCESSIVE_RETENTION, DOWNGRADE, UNTRUSTED }
-internal enum class DisclosureIssue { OUTSIDE_REGISTRATION, RETENTION_MISMATCH, CORE_REFUSAL, EXPIRED, DENIED, PID_REQUIRED }
+internal enum class RequestScenario { STANDARD, OUTSIDE_REGISTRATION, EXCESSIVE_RETENTION, DOWNGRADE, UNTRUSTED, BROWSER, INTERMEDIARY_MISMATCH }
+internal enum class DisclosureIssue { OUTSIDE_REGISTRATION, RETENTION_MISMATCH, CORE_REFUSAL, EXPIRED, DENIED, PID_REQUIRED, INTERMEDIARY_UNVERIFIED }
 internal sealed interface DisclosureRequest {
     data class Consent(
         val id: String,
@@ -88,10 +93,19 @@ internal sealed interface DisclosureRequest {
         val retentionSeconds: Long,
         val lawfulBasis: String,
         val claims: Map<String, DisclosureValue>,
+        val browser: BrowserHandoff? = null,
     ) : DisclosureRequest
 
     data class Refusal(val issue: DisclosureIssue, val core: OpenId4VpRejection? = null) : DisclosureRequest
 }
+
+internal data class BrowserHandoff(
+    val origin: String,
+    val intermediary: bg.openwallet.androidwallet.HistoryIntermediary,
+    val intermediaryPurpose: String,
+    val relyingPartyClaims: Set<String>,
+    val intermediaryClaims: Set<String>,
+)
 
 internal class DisclosureSelection(private val required: Set<String>) {
     fun allows(selected: Set<String>): Boolean = required.isNotEmpty() && selected == required

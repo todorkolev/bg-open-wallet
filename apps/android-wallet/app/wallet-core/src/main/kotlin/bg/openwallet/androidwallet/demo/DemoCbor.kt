@@ -30,6 +30,7 @@ object DemoCbor {
         fun item(depth: Int): Any? {
             require(depth <= 12)
             val initial = octet()
+            if (initial == 0xf4 || initial == 0xf5) return initial == 0xf5
             if (initial == 0xf6) return null
             val short = initial and 31
             val count = when {

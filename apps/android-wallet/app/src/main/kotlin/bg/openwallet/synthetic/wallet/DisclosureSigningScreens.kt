@@ -34,10 +34,19 @@ import bg.openwallet.androidwallet.TypedValidationResult
 import bg.openwallet.synthetic.wallet.demo.*
 
 @Composable
-internal fun ShareRequestScreen(modifier: Modifier, onRequest: (RequestScenario) -> Unit) {
+internal fun ShareRequestScreen(modifier: Modifier, browserOnly: Boolean = false, onRequest: (RequestScenario) -> Unit) {
     ScreenContent(modifier) {
+        if (browserOnly) {
+            ScreenHeading(R.string.full_browser, R.string.full_browser_intro)
+            ActionButton(R.string.full_browser_start, "browser_request") { onRequest(RequestScenario.BROWSER) }
+            ActionButton(R.string.full_browser_mismatch, "browser_mismatch", secondary = true) {
+                onRequest(RequestScenario.INTERMEDIARY_MISMATCH)
+            }
+            return@ScreenContent
+        }
         ScreenHeading(R.string.share_title, R.string.share_intro)
         ActionButton(R.string.share_request, "share_request") { onRequest(RequestScenario.STANDARD) }
+        ActionButton(R.string.full_browser_start, "browser_request", secondary = true) { onRequest(RequestScenario.BROWSER) }
         SectionHeading(R.string.share_negative)
         InfoGroup {
             val examples = listOf(
@@ -98,6 +107,17 @@ internal fun ConsentScreen(
                 )
                 InfoField(R.string.consent_lawful, request.lawfulBasis, "disclosure_lawful_basis")
             }
+            request.browser?.let { browser ->
+                InfoGroup(Modifier.testTag("disclosure_browser_handoff")) {
+                    InfoField(R.string.full_end_rp_scope, browser.relyingPartyClaims.map { claimName(it) }.joinToString())
+                    HorizontalDivider()
+                    SectionHeading(R.string.full_intermediary)
+                    Text(browser.intermediary.name, Modifier.testTag("disclosure_intermediary"))
+                    InfoField(R.string.full_browser_origin, browser.origin)
+                    InfoField(R.string.consent_purpose, stringResource(R.string.full_intermediary_purpose))
+                    InfoField(R.string.full_intermediary_scope, browser.intermediaryClaims.map { claimName(it) }.joinToString())
+                }
+            }
             GroupSurface {
                 Column {
                     request.claims.entries.forEachIndexed { index, (id, value) ->
@@ -154,7 +174,9 @@ internal fun CheckRow(
         Checkbox(checked, null, enabled = enabled)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (subtitle.isNotEmpty()) {
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -177,6 +199,7 @@ internal fun PresentationRefusalScreen(
         DisclosureIssue.RETENTION_MISMATCH -> R.string.refusal_retention
         DisclosureIssue.EXPIRED -> R.string.refusal_expired
         DisclosureIssue.DENIED -> R.string.refusal_denied
+        DisclosureIssue.INTERMEDIARY_UNVERIFIED -> R.string.full_unverified_intermediary
         DisclosureIssue.PID_REQUIRED -> R.string.refusal_pid
         DisclosureIssue.CORE_REFUSAL -> when (refusal.core) {
             OpenId4VpRejection.RESPONSE_ENCRYPTION_DOWNGRADE -> R.string.refusal_downgrade

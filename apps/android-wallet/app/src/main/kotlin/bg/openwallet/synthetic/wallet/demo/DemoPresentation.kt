@@ -23,6 +23,11 @@ internal const val RP_PROTOCOL_ORIGIN = "https://egov-login.rp.bg-open-wallet.te
 internal const val RP_NAME = "Synthetic e-Gov Portal"
 internal const val RP_PURPOSE = "identity_authentication"
 internal const val RP_CONTROLLER = "synthetic_e_government"
+internal const val BROWSER_ORIGIN = "https://browser-handoff.bg-open-wallet.test"
+internal const val INTERMEDIARY_PURPOSE = "route_identity_request"
+internal val BROWSER_INTERMEDIARY = HistoryIntermediary(
+    "synthetic-browser-intermediary", "Synthetic Civic Intermediary", BROWSER_ORIGIN,
+)
 internal const val RP_LAWFUL_BASIS = "NOT_APPLICABLE_SYNTHETIC"
 internal const val REPORT_AUTHORITY = "Synthetic Bulgarian Data Protection Authority"
 internal val REPORT_SUPERVISOR = SupervisingAuthority(REPORT_AUTHORITY, "BG", "https://rights.bg-open-wallet.test")
@@ -48,6 +53,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         "retention_seconds" to 0L,
         "lawful_basis" to RP_LAWFUL_BASIS,
     )
+    private var browser: BrowserHandoff? = null
     private val party = HistoryParty(RP_ID, "relying-party", RP_NAME, "https://$RP_AUTHORITY", "BG")
 
     fun fetch(scenario: RequestScenario): DisclosureRequest {
@@ -79,11 +85,21 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
             SyntheticCorePrimitives.certificate(p256().public, reader = true).rootDer
         } else chain.rootDer
         val trust = OpenId4VpTrust(root, projection.copy(signature = projectionSignature))
-        val policy = signed("synthetic-rp-registration", registration + ("leaf_digest" to digest(chain.leafDer)), registryKey)
+        val mediated = scenario in setOf(RequestScenario.BROWSER, RequestScenario.INTERMEDIARY_MISMATCH)
+        val actor = if (mediated) mapOf(
+            "profile" to "synthetic-browser-intermediary-v1", "origin" to BROWSER_ORIGIN,
+            "intermediary" to BROWSER_INTERMEDIARY.identifier, "intermediary_name" to BROWSER_INTERMEDIARY.name,
+            "intermediary_contact" to BROWSER_INTERMEDIARY.contact, "intermediary_purpose" to INTERMEDIARY_PURPOSE,
+            "intermediary_claims" to listOf("given_name"),
+            "rp_claims" to listOf("family_name", "personal_administrative_number"),
+        ) else emptyMap()
+        val admitted = registration + actor
+        val policy = signed("synthetic-rp-registration", admitted + ("leaf_digest" to digest(chain.leafDer)), registryKey)
         val requestedPolicy = when (scenario) {
             RequestScenario.OUTSIDE_REGISTRATION -> registration + ("purpose" to "unregistered_marketing")
             RequestScenario.EXCESSIVE_RETENTION -> registration + ("retention_seconds" to 86_400L)
-            else -> registration
+            RequestScenario.INTERMEDIARY_MISMATCH -> admitted + ("origin" to "https://unbound.bg-open-wallet.test")
+            else -> admitted
         }
         val metadata = mapOf(
             "encrypted_response_enc_values_supported" to
@@ -125,8 +141,17 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         if (signedRegistration["retention_seconds"] != signedRequest["retention_seconds"]) {
             return DisclosureRequest.Refusal(DisclosureIssue.RETENTION_MISMATCH)
         }
+        if (mediated && (signedRegistration - "leaf_digest" != signedRequest)) {
+            return DisclosureRequest.Refusal(DisclosureIssue.INTERMEDIARY_UNVERIFIED)
+        }
         if (signedRegistration - "leaf_digest" != signedRequest || signedRegistration["purpose"] != projection.intendedUse) {
             return DisclosureRequest.Refusal(DisclosureIssue.OUTSIDE_REGISTRATION)
+        }
+        if (mediated) {
+            val relay = (signedRequest["intermediary_claims"] as List<*>).filterIsInstance<String>().toSet()
+            val rp = (signedRequest["rp_claims"] as List<*>).filterIsInstance<String>().toSet()
+            check(relay.intersect(rp).isEmpty() && relay + rp == request.requestedClaims)
+            browser = BrowserHandoff(BROWSER_ORIGIN, BROWSER_INTERMEDIARY, INTERMEDIARY_PURPOSE, rp, relay)
         }
         validated = request
         policyDigest = digest(policy.toByteArray() + sha(jar.toByteArray()))
@@ -135,7 +160,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
             signedRegistration.getValue("purpose") as String, signedRegistration.getValue("controller") as String,
             (signedRegistration.getValue("recipients") as List<*>).map { it as String },
             signedRegistration.getValue("retention_seconds") as Long, signedRegistration.getValue("lawful_basis") as String,
-            pid.project().claims.filterKeys { it in request.requestedClaims },
+            pid.project().claims.filterKeys { it in request.requestedClaims }, browser,
         )
     }
 
@@ -164,7 +189,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         return LocalHistoryRecord(
             HistoryEnvelope(reference(), utc(now()), TransactionType.Presentation, TransactionResult.NotCompleted),
             PresentationPayload(
-                party, false, null, "$RP_PROTOCOL_ORIGIN/registration", listOf(RP_PURPOSE),
+                party, browser != null, browser?.intermediary, "$RP_PROTOCOL_ORIGIN/registration", purposes(),
                 listOf("$RP_PROTOCOL_ORIGIN/privacy"), REPORT_SUPERVISOR, listOf(PID_TYPE), claims.sorted(),
                 emptyList(), "user_denied",
             ),
@@ -173,10 +198,21 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
 
     private fun history(auth: DisclosureAuthorization, disclosed: MinimizedDisclosure) =
         LocalHistoryWriters.onlinePresentation(
-            reference(), utc(now()), requireNotNull(client.state), auth, disclosed, party, null,
-            "$RP_PROTOCOL_ORIGIN/registration", listOf(RP_PURPOSE), listOf("$RP_PROTOCOL_ORIGIN/privacy"),
+            reference(), utc(now()), requireNotNull(client.state), auth, disclosed, party, browser?.intermediary,
+            "$RP_PROTOCOL_ORIGIN/registration", purposes(), listOf("$RP_PROTOCOL_ORIGIN/privacy"),
             REPORT_SUPERVISOR, listOf(PID_TYPE), null,
         )
+
+    fun intermediaryRefusal() = LocalHistoryRecord(
+        HistoryEnvelope(reference(), utc(now()), TransactionType.Presentation, TransactionResult.NotCompleted),
+        PresentationPayload(
+            party, true, BROWSER_INTERMEDIARY, "$RP_PROTOCOL_ORIGIN/registration", listOf(RP_PURPOSE, INTERMEDIARY_PURPOSE),
+            listOf("$RP_PROTOCOL_ORIGIN/privacy", "$BROWSER_ORIGIN/privacy"), REPORT_SUPERVISOR, listOf(PID_TYPE),
+            PID_CLAIMS.sorted(), emptyList(), DisclosureIssue.INTERMEDIARY_UNVERIFIED.name,
+        ),
+    )
+
+    private fun purposes() = listOfNotNull(RP_PURPOSE, browser?.intermediaryPurpose)
 
     private fun acceptAtSyntheticPortal(compact: ByteArray, presentation: String) {
         val parts = compact.toString(Charsets.US_ASCII).split('.')
