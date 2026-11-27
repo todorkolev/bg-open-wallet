@@ -19,21 +19,25 @@ struct MigrationView: View {
     var body: some View {
         WalletCard {
             WalletSectionTitle("migration.export")
-            WalletLabel("migration.selection")
-            ForEach(model.state.snapshot.documents) { document in
-                Picker(walletText("credential." + document.kind.rawValue, language), selection: Binding(
-                    get: { choices[document.id] }, set: { choices[document.id] = $0 }
-                )) {
-                    WalletLabel("migration.skip").tag(Optional<MigrationChoice>.none)
-                    WalletLabel("migration.metadata").tag(Optional(MigrationChoice.metadataAndReissue))
-                    if document.kind == .membership && document.count == 1 {
-                        WalletLabel("migration.transfer").tag(Optional(MigrationChoice.fullTransfer))
+            if model.state.snapshot.documents.isEmpty {
+                WalletStatus(key: "migration.empty", icon: "doc")
+            } else {
+                WalletLabel("migration.selection")
+                ForEach(model.state.snapshot.documents) { document in
+                    Picker(walletText("credential." + document.kind.rawValue, language), selection: Binding(
+                        get: { choices[document.id] }, set: { choices[document.id] = $0 }
+                    )) {
+                        WalletLabel("migration.skip").tag(Optional<MigrationChoice>.none)
+                        WalletLabel("migration.metadata").tag(Optional(MigrationChoice.metadataAndReissue))
+                        if document.kind == .membership && document.count == 1 {
+                            WalletLabel("migration.transfer").tag(Optional(MigrationChoice.fullTransfer))
+                        }
                     }
                 }
+                SecureField(walletText("field.passphrase", language), text: $password).textContentType(.newPassword)
+                WalletAction(key: "migration.authorize", icon: "lock.shield",
+                             disabled: password.count < 14 || choices.isEmpty || model.state.isRunning()) { exportFile() }
             }
-            SecureField(walletText("field.passphrase", language), text: $password).textContentType(.newPassword)
-            WalletAction(key: "migration.authorize", icon: "lock.shield",
-                         disabled: password.count < 14 || choices.isEmpty || model.state.isRunning()) { exportFile() }
             if !ownerDigest.isEmpty {
                 WalletField(key: "migration.ownerDigest", value: ownerDigest).textSelection(.enabled)
                 WalletLabel("migration.ownerDigest.detail").font(.caption)

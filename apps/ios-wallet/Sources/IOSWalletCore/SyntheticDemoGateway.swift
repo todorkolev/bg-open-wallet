@@ -1,6 +1,6 @@
 import Foundation
 
-public enum DemoWalletPartition: String, Sendable { case vault, history, catalogue }
+public enum DemoWalletPartition: String, Sendable { case vault, history, catalogue, enrollmentKeys }
 public enum DemoWalletStorageError: Error, Sendable { case corruptPartition }
 
 public protocol DemoWalletStorage: Sendable {
@@ -14,6 +14,63 @@ public struct EphemeralDemoWalletStorage: DemoWalletStorage {
     public func load(_ partition: DemoWalletPartition) throws -> Data? { nil }
     public func save(_ bytes: Data, partition: DemoWalletPartition) throws {}
     public func quarantineHistory() throws -> WalletQuarantine? { nil }
+}
+
+public final class EnrollmentKeyStaging: @unchecked Sendable {
+    private let storage: any DemoWalletStorage
+    private let deleteKey: @Sendable (String) throws -> Void
+    private let lock = NSLock()
+    private var active: Set<String> = []
+
+    public init(storage: any DemoWalletStorage, deleteKey: @escaping @Sendable (String) throws -> Void) {
+        self.storage = storage
+        self.deleteKey = deleteKey
+    }
+
+    func stage(_ reference: String) throws {
+        try lock.withLock {
+            var staged = try load()
+            try requireContract(staged.insert(reference).inserted, "duplicate enrollment reference")
+            try save(staged)
+            active.insert(reference)
+        }
+    }
+
+    public func withStagedKey<T>(_ reference: String, operation: () throws -> T) throws -> T {
+        try lock.withLock {
+            guard active.contains(reference) else { throw WalletIssue.requestExpired }
+            return try operation()
+        }
+    }
+
+    func resolve(_ reference: String, committed: Bool) throws {
+        try lock.withLock {
+            active.remove(reference)
+            var staged = try load()
+            guard staged.remove(reference) != nil else { return }
+            if !committed { try deleteKey(reference) }
+            try save(staged)
+        }
+    }
+
+    func reconcile(committed: Set<String>) throws {
+        try lock.withLock {
+            active.removeAll()
+            let staged = try load()
+            guard !staged.isEmpty else { return }
+            for reference in staged.subtracting(committed).sorted() { try deleteKey(reference) }
+            try save([])
+        }
+    }
+
+    private func load() throws -> Set<String> {
+        guard let data = try storage.load(.enrollmentKeys) else { return [] }
+        return try JSONDecoder().decode(Set<String>.self, from: data)
+    }
+
+    private func save(_ staged: Set<String>) throws {
+        try storage.save(JSONEncoder().encode(staged.sorted()), partition: .enrollmentKeys)
+    }
 }
 
 struct DemoVault: Codable {
@@ -37,6 +94,7 @@ struct DemoActivityJournal: Codable {
 
 public actor SyntheticDemoGateway: WalletFlowGateway {
     let storage: any DemoWalletStorage
+    let enrollmentKeys: EnrollmentKeyStaging?
     let clock: @Sendable () -> Date
     private let consumePresentation: @Sendable (WalletConsent, Set<String>) throws -> Void
     let catalogue: CatalogueAdmission
@@ -60,13 +118,15 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     var sessionRevision = 0
 
     public init(storage: any DemoWalletStorage = EphemeralDemoWalletStorage(),
+                enrollmentKeys: EnrollmentKeyStaging? = nil,
                 clock: @escaping @Sendable () -> Date = Date.init) throws {
-        try self.init(storage: storage, clock: clock, consumePresentation: DemoPresentation.consume)
+        try self.init(storage: storage, enrollmentKeys: enrollmentKeys, clock: clock, consumePresentation: DemoPresentation.consume)
     }
 
-    init(storage: any DemoWalletStorage, clock: @escaping @Sendable () -> Date,
+    init(storage: any DemoWalletStorage, enrollmentKeys: EnrollmentKeyStaging? = nil, clock: @escaping @Sendable () -> Date,
          consumePresentation: @escaping @Sendable (WalletConsent, Set<String>) throws -> Void) throws {
         self.storage = storage
+        self.enrollmentKeys = enrollmentKeys
         self.clock = clock
         self.consumePresentation = consumePresentation
         let releaseKey = try WalletECDSA.generate()
@@ -96,6 +156,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         }
         activation = vault.units.first?.keyReference == nil ? .device : .active
         journal = try Self.loadJournal(from: storage)
+        try enrollmentKeys?.reconcile(committed: Set(vault.units.compactMap(\.keyReference)))
         try? Self.flushActivity(storage: storage, vault: &vault, journal: &journal)
     }
 
@@ -129,21 +190,24 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     public func clearSession() async {
         sessionRevision += 1
         if activation != .active { activation = .device }
+        if let reference = activationAttempt?.id { try? enrollmentKeys?.resolve(reference, committed: false) }
         activationAttempt = nil
         authorizations.removeAll()
         resetPID()
         consent = nil
         signing = nil
-        deferred = nil
         peer.clear()
         predicate.clear()
-        secondDevice.cancel()
+        if let reference = secondDevice.pendingChallenge { try? abandonSecondDevice(reference) }
         payment.clear()
     }
 
     public func beginActivation() async throws -> String {
         guard activation != .active else { throw WalletIssue.invalidTransition }
+        if let reference = activationAttempt?.id { try enrollmentKeys?.resolve(reference, committed: false) }
+        activationAttempt = nil
         let id = try walletReference()
+        try enrollmentKeys?.stage(id)
         activationAttempt = (id, clock(), nil, nil)
         activation = .device
         return id
@@ -152,6 +216,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     public func submitDeviceEvidence(_ evidence: WalletDeviceEvidence) async throws {
         guard activation == .device, let attempt = activationAttempt, clock() < attempt.at.addingTimeInterval(120)
         else { throw WalletIssue.requestExpired }
+        guard enrollmentKeys == nil || evidence.keyReference == attempt.id else { throw WalletIssue.reauthentication }
         activationAttempt?.device = (try evidence.verify(challenge: attempt.id), evidence.keyReference)
         activation = .recovery
     }
@@ -167,25 +232,37 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     public func finishActivation(failBootstrap: Bool) async throws {
         guard activation == .ready, let attempt = activationAttempt,
               let device = attempt.device, let recovery = attempt.recovery else { throw WalletIssue.recoveryRequired }
-        guard !failBootstrap, clock() < attempt.at.addingTimeInterval(120) else {
+        do {
+            guard !failBootstrap, clock() < attempt.at.addingTimeInterval(120) else { throw WalletIssue.bootstrapFailed }
+            let result = try DemoActivation.commit(attempt: attempt.id, issued: attempt.at, key: device.digest,
+                                                   recovery: recovery, now: clock())
+            let unit = WalletUnitSummary(id: result.id, keyDigest: device.digest, keyReference: device.reference)
+            try updateVault(.activation) { $0.units = [unit] }
+        } catch {
             activationAttempt = nil
             activation = .failed
-            try record(.activation, .failure, reason: WalletIssue.bootstrapFailed.rawValue)
-            throw WalletIssue.bootstrapFailed
+            try? enrollmentKeys?.resolve(attempt.id, committed: false)
+            try? record(.activation, .failure, reason: WalletIssuePresentation.code(for: error))
+            throw error
         }
-        let result = try DemoActivation.commit(attempt: attempt.id, issued: attempt.at, key: device.digest,
-                                               recovery: recovery, now: clock())
-        let unit = WalletUnitSummary(id: result.id, keyDigest: device.digest, keyReference: device.reference)
-        try updateVault(.activation) { $0.units = [unit] }
         activationAttempt = nil
         activation = .active
+        // A marker left after the vault commits is reconciled against the committed unit.
+        try? enrollmentKeys?.resolve(attempt.id, committed: true)
     }
 
     public func cancelActivation() async throws {
         guard activation != .active else { throw WalletIssue.invalidTransition }
+        let reference = activationAttempt?.id
         activationAttempt = nil
         activation = .cancelled
+        if let reference { try enrollmentKeys?.resolve(reference, committed: false) }
         try record(.activation, .failure, reason: MigrationReason.cancelled.rawValue)
+    }
+
+    public func discardActivation(challenge: String) async {
+        guard activationAttempt?.id == challenge else { return }
+        try? await cancelActivation()
     }
 
     public func beginPID(_ scenario: PIDScenario) async throws -> PIDTransactionState {

@@ -5,10 +5,19 @@ struct WalletLanguageKey: EnvironmentKey {
     static let defaultValue = WalletLocale.en
 }
 
+private struct WalletEnrollmentKeysKey: EnvironmentKey {
+    static let defaultValue: EnrollmentKeyStaging? = nil
+}
+
 extension EnvironmentValues {
     var walletLanguage: WalletLocale {
         get { self[WalletLanguageKey.self] }
         set { self[WalletLanguageKey.self] = newValue }
+    }
+
+    var walletEnrollmentKeys: EnrollmentKeyStaging? {
+        get { self[WalletEnrollmentKeysKey.self] }
+        set { self[WalletEnrollmentKeysKey.self] = newValue }
     }
 }
 

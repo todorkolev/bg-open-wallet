@@ -7,6 +7,7 @@ struct BGOpenWalletApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("wallet-language") private var languageCode = Locale.current.language.languageCode?.identifier ?? "en"
     @State private var model: WalletViewModel?
+    @State private var enrollmentKeys: EnrollmentKeyStaging?
     @State private var loadFailed = false
     @State private var captured = false
 
@@ -16,12 +17,12 @@ struct BGOpenWalletApp: App {
             Group {
                 if let model {
                     ContentView(model: model)
+                        .environment(\.walletEnrollmentKeys, enrollmentKeys)
                         .onChange(of: model.state.locale) { _, newValue in
                             languageCode = newValue == .bg ? "bg" : "en"
                         }
                 } else {
                     VStack(spacing: 18) {
-                        WalletBanner(mode: .demo)
                         if loadFailed {
                             WalletStatus(key: "storage.failed", icon: "exclamationmark.shield")
                             WalletAction(key: "action.retry") { start(language: language) }
@@ -44,7 +45,6 @@ struct BGOpenWalletApp: App {
                         VStack(spacing: 15) {
                             Image(systemName: "lock.shield").font(.largeTitle).accessibilityHidden(true)
                             WalletLabel("privacy.cover").font(.headline)
-                            WalletBanner(mode: model?.state.mode ?? .demo)
                         }
                         .foregroundStyle(.white)
                         .environment(\.walletLanguage, model?.state.locale ?? language)
@@ -68,8 +68,10 @@ struct BGOpenWalletApp: App {
     private func start(language: WalletLocale) {
         do {
             let storage = try WalletPlatformStorage()
-            let demo = try SyntheticDemoGateway(storage: storage)
+            let keys = EnrollmentKeyStaging(storage: storage, deleteKey: SecureEnclaveOperationFacade.deleteEnrollmentKey)
+            let demo = try SyntheticDemoGateway(storage: storage, enrollmentKeys: keys)
             let live = LiveSyntheticHTTPGateway(transport: PinnedWalletTransport(), catalogue: liveCatalogue(storage: storage))
+            enrollmentKeys = keys
             model = WalletViewModel(demo: demo, live: live, locale: language)
             loadFailed = false
         } catch { loadFailed = true }

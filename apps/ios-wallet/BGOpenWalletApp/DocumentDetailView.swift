@@ -33,7 +33,8 @@ struct DocumentDetailView: View {
                     if let claims = model.state.snapshot.documentClaims[id] {
                         ForEach(claims.keys.sorted(), id: \.self) { name in
                             if let value = claims[name] {
-                                WalletField(key: "claim." + name, value: value.displayValue, fallbackLabel: name)
+                                WalletField(key: "claim." + name, value: value.displayValue(locale: language),
+                                            fallbackLabel: walletText("claim.unknown", language))
                             }
                         }
                     }

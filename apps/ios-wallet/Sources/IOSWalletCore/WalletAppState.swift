@@ -126,6 +126,7 @@ public struct WalletAppState {
     public internal(set) var disclosure: WalletConsent?
     public internal(set) var selection = DisclosureSelection(required: [])
     public internal(set) var issueCode: String?
+    public internal(set) var membershipProgress: MembershipProgress?
     public internal(set) var runningOperations: Set<WalletOperation> = []
     public func isRunning(_ operation: WalletOperation = .general) -> Bool { runningOperations.contains(operation) }
 
@@ -135,7 +136,7 @@ public struct WalletAppState {
     }
 }
 
-public enum WalletOperation: Hashable, Sendable { case general, refresh, disclosure, issuance, signing }
+public enum WalletOperation: Hashable, Sendable { case general, refresh, disclosure, issuance, signing, membership }
 
 @MainActor @Observable
 public final class WalletViewModel {
@@ -172,6 +173,7 @@ public final class WalletViewModel {
         state.mode = mode
         state.routes = [:]
         state.snapshot = .empty
+        state.membershipProgress = nil
         cancelAll()
         clearConsent()
         await previous.clearSession()
@@ -224,6 +226,40 @@ public final class WalletViewModel {
         await gateway.cancelSigning()
     }
 
+    public func discardActivation(challenge: String) async {
+        await gateway.discardActivation(challenge: challenge)
+        await refresh()
+    }
+
+    public func cancelSecondDevice(challenge: String) async {
+        await gateway.cancelSecondDevice(challenge: challenge)
+    }
+
+    public func restoreMembership() async {
+        await perform(.membership) { _ in true }
+    }
+
+    public func startMembership(issuer: FullIssuer, mode: MembershipMode) async {
+        let epoch = revision
+        if let progress = await perform(.membership, { try await $0.startMembership(issuer: issuer, mode: mode) }),
+           epoch == revision {
+            state.membershipProgress = progress
+        }
+    }
+
+    public func finishMembership() async {
+        guard let progress = state.membershipProgress, progress.pending else { return }
+        let epoch = revision
+        if let result = await perform(.membership, { try await $0.finishMembership(reference: progress.reference) }),
+           epoch == revision {
+            state.membershipProgress = result
+        }
+    }
+
+    public func clearCompletedMembership() {
+        if state.membershipProgress?.pending == false { state.membershipProgress = nil }
+    }
+
     public func clearSession() async {
         revision += 1
         cancelAll()
@@ -258,8 +294,12 @@ public final class WalletViewModel {
 
         let result = await withTaskCancellationHandler { await task.result } onCancel: { task.cancel() }
         let projection = await active.snapshot()
+        let pending = kind == .membership ? await active.pendingMembership() : nil
         guard revision == epoch, operations[kind]?.id == id, !Task.isCancelled else { return nil }
         state.snapshot = projection
+        if kind == .membership, pending != nil || state.membershipProgress?.pending == true {
+            state.membershipProgress = pending
+        }
         switch result {
         case let .success(value): return value
         case let .failure(error):

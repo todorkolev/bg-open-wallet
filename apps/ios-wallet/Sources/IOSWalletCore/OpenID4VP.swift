@@ -182,7 +182,7 @@ public struct ValidatedOpenID4VPRequest: Sendable {
 
 public enum OpenID4VPRequestValidator {
   private static let ttl: Int64 = 300
-  private static let claims = ["family_name", "given_name", "personal_administrative_number"]
+  static let claims = ["family_name", "given_name", "personal_administrative_number"]
   private static let headerFields: Set<String> = ["alg", "typ", "x5c"]
 
   public static func validate(

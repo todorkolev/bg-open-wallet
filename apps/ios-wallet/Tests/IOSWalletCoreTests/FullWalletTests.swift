@@ -15,9 +15,9 @@ struct TestWalletSigner: Sendable {
     let key: WalletECDSAKey
     let reference: String
 
-    init() throws {
+    init(reference: String? = nil) throws {
         key = try WalletECDSA.generate()
-        reference = try walletReference()
+        self.reference = try reference ?? walletReference()
     }
 
     func evidence(_ challenge: String) throws -> WalletDeviceEvidence {
@@ -418,13 +418,19 @@ final class MemoryWalletStorage: DemoWalletStorage {
     private let lock = NSLock()
     nonisolated(unsafe) private var values: [DemoWalletPartition: Data] = [:]
     func load(_ partition: DemoWalletPartition) throws -> Data? { lock.withLock { values[partition] } }
-    nonisolated(unsafe) private var rejectHistory = false
+    nonisolated(unsafe) private var rejectedSaves: Set<DemoWalletPartition> = []
 
-    func failHistorySave(_ fail: Bool) { lock.withLock { rejectHistory = fail } }
+    func failHistorySave(_ fail: Bool) { failSave(.history, fail) }
+
+    func failSave(_ partition: DemoWalletPartition, _ fail: Bool) {
+        lock.withLock {
+            if fail { rejectedSaves.insert(partition) } else { rejectedSaves.remove(partition) }
+        }
+    }
 
     func save(_ bytes: Data, partition: DemoWalletPartition) throws {
         try lock.withLock {
-            if partition == .history && rejectHistory { throw WalletIssue.storage }
+            if rejectedSaves.contains(partition) { throw WalletIssue.storage }
             values[partition] = bytes
         }
     }
@@ -509,6 +515,7 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
         let method: String
         let status: Int
         let body: Data
+        var failure: URLError.Code? = nil
     }
 
     private var steps: [Step]
@@ -526,6 +533,7 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "DPoP synthetic-access")
             #expect(request.value(forHTTPHeaderField: "DPoP") == "synthetic-dpop")
         }
+        if let failure = step.failure { throw URLError(failure) }
         let type = step.path.hasPrefix("/oid4vp/request/") ? "application/oauth-authz-req+jwt" : "application/json; charset=utf-8"
         return WalletHTTPResponse(status: step.status, contentType: type, body: step.body)
     }
@@ -582,7 +590,7 @@ private actor ScriptedPresentation: LivePresentationAuthorizer {
     func cancel(id: String) { cancelled.append(id) }
 }
 
-@Test func liveGatewayKeepsDeferredMembershipAcrossDisclosureCancellationAndInstallRetry() async throws {
+@Test @MainActor func liveMembershipSurvivesNavigationAndHonorsPollingIntervalsAndRetries() async throws {
     let key = try WalletECDSA.generate()
     let issuer = try DemoMembershipIssuer()
     let source = try DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID)
@@ -599,32 +607,80 @@ private actor ScriptedPresentation: LivePresentationAuthorizer {
         .init(service: .membership, path: "/credential-offer", method: "POST", status: 200, body: Data("{\"issuer\":\"synthetic\"}".utf8)),
         .init(service: .membership, path: "/nonce", method: "POST", status: 200, body: Data("{\"c_nonce\":\"synthetic-nonce\"}".utf8)),
         .init(service: .membership, path: "/credential", method: "POST", status: 202,
-              body: Data("{\"transaction_id\":\"transaction-reference\"}".utf8)),
+              body: Data("{\"transaction_id\":\"transaction-reference\",\"interval\":5}".utf8)),
         .init(service: .verifier, path: "/oid4vp/request/disclosure-request-reference", method: "GET", status: 200,
               body: Data("verified-request".utf8)),
         .init(service: .verifier, path: "/oid4vp/request/disclosure-request-reference", method: "GET", status: 200,
               body: Data("verified-request".utf8)),
+        catalogueStep,
+        .init(service: .membership, path: "/deferred_credential", method: "POST", status: 202,
+              body: Data("{\"transaction_id\":\"transaction-reference\",\"interval\":7}".utf8)),
+        catalogueStep,
+        .init(service: .membership, path: "/deferred_credential", method: "POST", status: 400,
+              body: Data("{\"error\":\"issuance_pending\"}".utf8)),
+        catalogueStep,
+        .init(service: .membership, path: "/deferred_credential", method: "POST", status: 0,
+              body: Data(), failure: .networkConnectionLost),
         catalogueStep,
         .init(service: .membership, path: "/deferred_credential", method: "POST", status: 200,
               body: Data("{\"credentials\":[{\"credential\":\"synthetic-transfer\"}]}".utf8)),
     ])
     let authorizer = ScriptedMembership()
     let presenter = ScriptedPresentation()
+    let clock = AuditClock()
     let gateway = LiveSyntheticHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
-                                          authorizer: presenter, membership: authorizer, clock: { now })
+                                          authorizer: presenter, membership: authorizer, clock: clock.read)
     #expect(try await gateway.issuers() == [.membershipA, .crossBorder])
     await #expect(throws: WalletIssue.crossBorderBlocked) {
         try await gateway.startMembership(issuer: .crossBorder, mode: .deferred)
     }
-    let transaction = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
+    let model = WalletViewModel(demo: try demo(), live: gateway)
+    await model.changeMode(.live)
+    model.open(.feature(.issuers))
+    await model.startMembership(issuer: .membershipA, mode: .deferred)
+    let transaction = try #require(model.state.membershipProgress)
     #expect(transaction.pending)
+    #expect(transaction.nextPollAt == now.addingTimeInterval(5))
+    await model.finishMembership()
+    #expect(model.state.membershipProgress == transaction)
+    model.state.routes[.home] = []
+    model.clearCompletedMembership()
+    await model.changeMode(.demo)
+    #expect(model.state.membershipProgress == nil)
+    await model.changeMode(.live)
+    model.open(.feature(.issuers))
+    await model.restoreMembership()
+    #expect(model.state.membershipProgress == transaction)
     let priorConsent = try await gateway.requestDisclosure(.standard)
     let currentConsent = try await gateway.requestDisclosure(.standard)
     #expect(await presenter.cancelled == [priorConsent.id])
     #expect(try await gateway.decideDisclosure(id: currentConsent.id, selected: [], allow: false) == false)
     #expect(await presenter.cancelled == [priorConsent.id, currentConsent.id])
-    await #expect(throws: WalletIssue.storage) { try await gateway.finishMembership(reference: transaction.reference) }
-    #expect(try await gateway.finishMembership(reference: transaction.reference).count == 1)
+    clock.set(now.addingTimeInterval(5))
+    await model.finishMembership()
+    #expect(model.state.membershipProgress?.nextPollAt == now.addingTimeInterval(12))
+    clock.set(now.addingTimeInterval(11))
+    await model.finishMembership()
+    #expect(model.state.membershipProgress?.nextPollAt == now.addingTimeInterval(12))
+    clock.set(now.addingTimeInterval(12))
+    await model.finishMembership()
+    #expect(model.state.membershipProgress?.nextPollAt == now.addingTimeInterval(19))
+    #expect(model.state.issueCode == nil)
+    clock.set(now.addingTimeInterval(19))
+    await model.finishMembership()
+    #expect(model.state.membershipProgress?.reference == transaction.reference)
+    #expect(model.state.membershipProgress?.nextPollAt == now.addingTimeInterval(26))
+    #expect(model.state.issueCode == WalletIssuePresentation.networkCode)
+    await model.finishMembership()
+    #expect(model.state.membershipProgress?.nextPollAt == now.addingTimeInterval(26))
+    clock.set(now.addingTimeInterval(26))
+    await model.finishMembership()
+    #expect(model.state.issueCode == WalletIssue.storage.rawValue)
+    #expect(model.state.membershipProgress?.reference == transaction.reference)
+    await model.finishMembership()
+    #expect(model.state.membershipProgress?.count == 1)
+    #expect(model.state.membershipProgress?.pending == false)
+    #expect(await gateway.pendingMembership() == nil)
     #expect(await authorizer.installed == ["synthetic-transfer"])
     #expect(await transport.isEmpty)
     #expect(try await gateway.finishMembership(reference: transaction.reference).count == 1)

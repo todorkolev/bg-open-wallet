@@ -816,6 +816,7 @@ private func minimalPDF() -> Data {
 struct PadesInspection {
     let signedAttributeOIDs: Set<String>
     let signatureVerified: Bool
+    let signingCertificateV2DER: Data
 }
 
 func inspectPades(_ pdf: Data, expectedDate: String, leafDER expectedLeaf: Data? = nil) throws -> PadesInspection {
@@ -879,7 +880,13 @@ func inspectPades(_ pdf: Data, expectedDate: String, leafDER expectedLeaf: Data?
     )
     let messageDigest = try attributes["1.2.840.113549.1.9.4"]![1].children().only().content
     try requireTest(messageDigest == WalletCrypto.sha256(Data(byteRange)), "CMS message-digest does not bind ByteRange")
-    let certificateDigest = try attributes["1.2.840.113549.1.9.16.2.47"]![1].firstDescendant(tag: 0x04).content
+    let attributeValue = try attributes["1.2.840.113549.1.9.16.2.47"]![1].children().only()
+    let certs = try attributeValue.children().only()
+    let essCertID = try certs.children().only()
+    let certHash = try essCertID.children().only()
+    try requireTest([attributeValue.tag, certs.tag, essCertID.tag, certHash.tag] == [0x30, 0x30, 0x30, 0x04],
+                    "CMS SigningCertificateV2 must contain certs, ESSCertIDv2 and certHash")
+    let certificateDigest = certHash.content
     guard let leafDER = try certificates.first(where: { try WalletCrypto.sha256($0) == certificateDigest }) else {
         throw TestFailure.message("signing-certificate-v2 does not identify a certificate")
     }
@@ -889,7 +896,8 @@ func inspectPades(_ pdf: Data, expectedDate: String, leafDER expectedLeaf: Data?
     let publicKey = try extractLeafPublicKey(leafDER)
     let verified = WalletECDSA.verifyDER(signerFields[5].content, data: signedAttributesDER, publicKey: publicKey)
     try requireTest(verified, "CMS ECDSA signature does not verify")
-    return PadesInspection(signedAttributeOIDs: Set(attributes.keys), signatureVerified: verified)
+    return PadesInspection(signedAttributeOIDs: Set(attributes.keys), signatureVerified: verified,
+                           signingCertificateV2DER: attributeValue.encoded)
 }
 
 private func extractLeafPublicKey(_ certificate: Data) throws -> WalletECPublicKey {
@@ -1236,13 +1244,6 @@ private struct TestDERNode {
     }
     func oid() throws -> String { try TestDERReader.decodeOID(content) }
     func integer() throws -> UInt64 { content.reduce(0) { ($0 << 8) | UInt64($1) } }
-    func firstDescendant(tag expected: UInt8) throws -> TestDERNode {
-        if tag == expected { return self }
-        for child in try children() {
-            if let found = try? child.firstDescendant(tag: expected) { return found }
-        }
-        throw TestFailure.message("DER descendant is absent")
-    }
 }
 
 private struct TestDERReader {

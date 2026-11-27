@@ -7,20 +7,20 @@ struct IssuerPickerView: View {
     @State private var issuers: [FullIssuer] = []
     @State private var selected: FullIssuer?
     @State private var mode = MembershipMode.immediate
-    @State private var progress: MembershipProgress?
 
     var body: some View {
+        let progress = model.state.membershipProgress
         WalletCard {
             WalletAction(key: "issuer.refresh", icon: "arrow.clockwise", prominent: false, disabled: model.state.isRunning()) {
                 Task { await load() }
             }
             ForEach(issuers, id: \.self) { issuer in
                 WalletRow(key: "issuer." + issuer.rawValue, icon: issuer == selected ? "checkmark.circle.fill" : "building.columns") {
-                    progress = nil
+                    model.clearCompletedMembership()
                     selected = issuer
                     model.clearIssue()
                     if issuer == .crossBorder {
-                        Task { await model.perform { try await $0.startMembership(issuer: issuer, mode: .immediate) } }
+                        Task { await model.startMembership(issuer: issuer, mode: .immediate) }
                     }
                 }
                 .accessibilityAddTraits(issuer == selected ? .isSelected : [])
@@ -30,15 +30,18 @@ struct IssuerPickerView: View {
                 Picker(walletText("issuer.mode", language), selection: $mode) {
                     ForEach(MembershipMode.allCases, id: \.self) { mode in WalletLabel("issuer.mode." + mode.rawValue).tag(mode) }
                 }
-                WalletAction(key: "issuer.issue", disabled: model.state.isRunning() || progress?.pending == true) {
-                    Task { progress = await model.perform { try await $0.startMembership(issuer: selected, mode: mode) } }
+                WalletAction(key: "issuer.issue", disabled: model.state.isRunning(.membership) || progress?.pending == true) {
+                    Task { await model.startMembership(issuer: selected, mode: mode) }
                 }
             }
             if let progress {
                 if progress.pending {
                     WalletStatus(key: "issuer.pending", icon: "clock")
-                    WalletAction(key: "issuer.finish", disabled: model.state.isRunning()) {
-                        Task { self.progress = await model.perform { try await $0.finishMembership(reference: progress.reference) } }
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let waiting = (progress.nextPollAt ?? .distantPast) > context.date
+                        WalletAction(key: "issuer.finish", disabled: waiting || model.state.isRunning(.membership)) {
+                            Task { await model.finishMembership() }
+                        }
                     }
                 } else {
                     WalletStatus(key: "status.issued", icon: "checkmark.circle")
@@ -46,7 +49,10 @@ struct IssuerPickerView: View {
                 }
             }
         }
-        .task { await load() }
+        .task {
+            await model.restoreMembership()
+            await load()
+        }
     }
 
     private func load() async {

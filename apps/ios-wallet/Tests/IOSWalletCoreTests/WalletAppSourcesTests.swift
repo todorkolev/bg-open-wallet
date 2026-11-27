@@ -9,8 +9,12 @@ private var packageRoot: URL {
 private var appRoot: URL { packageRoot.appendingPathComponent("BGOpenWalletApp") }
 
 private func appSources() throws -> [URL] {
-    try FileManager.default.contentsOfDirectory(at: appRoot, includingPropertiesForKeys: nil)
-        .filter { $0.pathExtension == "swift" }
+    let files = try #require(FileManager.default.enumerator(at: appRoot, includingPropertiesForKeys: [.isRegularFileKey]))
+    return try files.compactMap { entry -> URL? in
+        guard let url = entry as? URL, url.pathExtension == "swift",
+              try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return nil }
+        return url
+    }.sorted { $0.path < $1.path }
 }
 
 private func localized(_ language: String, table: String = "Localizable") throws -> [String: String] {
@@ -29,7 +33,7 @@ private func localized(_ language: String, table: String = "Localizable") throws
     for removed in ["banner.synthetic", "signing.test", "history.quarantine", "fixture.given_name", "fixture.family_name"] {
         #expect(en[removed] == nil)
     }
-    #expect(bg["mode.demo"] == "Демо режим")
+    #expect(bg["mode.demo"] == "Примерни данни")
     #expect(bg["tab.documents"] == "Документи")
     let enPermissions = try localized("en", table: "InfoPlist")
     let bgPermissions = try localized("bg", table: "InfoPlist")
@@ -51,11 +55,12 @@ private func localized(_ language: String, table: String = "Localizable") throws
     append("payment.status.", PaymentStatus.allCases.map(\.rawValue))
     append("payment.scenario.", PaymentScenario.allCases.map(\.rawValue))
     append("disclosure.", DisclosureScenario.allCases.map(\.rawValue))
-    append("error.", WalletIssue.allCases.map(\.rawValue) + [WalletIssuePresentation.unexpectedCode])
+    append("error.", WalletIssue.allCases.map(\.rawValue) + [WalletIssuePresentation.unexpectedCode, WalletIssuePresentation.networkCode])
     #expect(WalletIssuePresentation.localizationKey(for: "UNKNOWN") == "error." + WalletIssuePresentation.unexpectedCode)
     append("error.", MigrationReason.allCases.map(\.rawValue))
     append("error.", LiveWalletError.allCases.map(\.rawValue))
     append("error.CATALOGUE_", CatalogueAdmissionError.allCases.map(\.rawValue))
+    required.formUnion(["signing.valid", "signing.invalid", "signing.indeterminate", "signing.revoked"])
     let literal = try NSRegularExpression(pattern: #"(?:WalletLabel\(|WalletSectionTitle\(|\bkey:\s*|walletText\()"([A-Za-z][A-Za-z0-9_:.\-]+)"(?!(?:\s*\+))"#)
     for url in try appSources() {
         let source = try String(contentsOf: url, encoding: .utf8)
@@ -64,10 +69,55 @@ private func localized(_ language: String, table: String = "Localizable") throws
         }
     }
     #expect(required.subtracting(en.keys).isEmpty)
+    #expect(required.subtracting(bg.keys).isEmpty)
     let combined = en.values.joined(separator: " ").lowercased() + bg.values.joined(separator: " ").lowercased()
-    for forbidden in ["trust mark", "знак за доверие", "cap-024", "pseudonym", "псевдоним", "synthetic test / not certified", "not_applicable_synthetic"] {
+    for forbidden in ["trust mark", "знак за доверие", "cap-024", "pseudonym", "псевдоним", "synthetic test / not certified",
+                      "not_applicable_synthetic", "ageatleast18v1", "bulgarian pid", "webauthn", "ts10", "ts12", "over 18"] {
         #expect(!combined.contains(forbidden))
     }
+}
+
+@Test func bilingualStringsCoverDynamicClaimsAndPaymentValues() async throws {
+    let en = try localized("en")
+    let bg = try localized("bg")
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    let gateway = try SyntheticDemoGateway(clock: { date })
+    try await activate(gateway)
+    try await issuePID(gateway)
+    _ = try await gateway.issueAge()
+    _ = try await gateway.startMembership(issuer: .membershipA, mode: .immediate)
+    let snapshot = await gateway.snapshot()
+    let demoClaims = snapshot.documentClaims.values.flatMap(\.keys)
+    #expect(!demoClaims.isEmpty)
+    let claims = Set(demoClaims + OpenID4VPRequestValidator.claims)
+    for name in claims {
+        #expect(en["claim." + name] != nil)
+        #expect(bg["claim." + name] != nil)
+    }
+    #expect(en["claim.personal_administrative_number"] == "Personal administrative number")
+    #expect(bg["claim.personal_administrative_number"] == "Личен административен номер")
+    var payment = try PaymentFlow()
+    for type in PaymentType.allCases {
+        let review = try payment.begin(type, scenario: .signed, now: date)
+        for name in review.fields.keys {
+            #expect(en["payment.field." + name] != nil)
+            #expect(bg["payment.field." + name] != nil)
+            if let key = review.localizationKey(forField: name) {
+                #expect(en[key] != nil)
+                #expect(bg[key] != nil)
+            }
+        }
+        if type == .loginRisk { #expect(review.localizationKey(forField: "action") == "payment.value.new_device_login") }
+        if type == .eMandate { #expect(review.localizationKey(forField: "recurrence.frequency") == "payment.value.MNTH") }
+        payment.clear()
+    }
+}
+
+@Test func disclosureBooleansUseTheWalletLanguage() {
+    #expect(DisclosureValue.boolean(true).displayValue(locale: .bg) == "Да")
+    #expect(DisclosureValue.boolean(false).displayValue(locale: .bg) == "Не")
+    #expect(DisclosureValue.boolean(true).displayValue(locale: .en) == "Yes")
+    #expect(DisclosureValue.boolean(false).displayValue(locale: .en) == "No")
 }
 
 @Test func appTargetRegistersEverySwiftSourceOnceAndExcludesCertificationAndPseudonymControls() throws {
@@ -79,6 +129,7 @@ private func localized(_ language: String, table: String = "Localizable") throws
     for file in files {
         let name = file.lastPathComponent
         let source = try String(contentsOf: file, encoding: .utf8)
+        #expect(!source.contains("WalletBanner"), "Deleted banner referenced by \(name)")
         #expect(!source.localizedCaseInsensitiveContains("cap-024"))
         #expect(!source.localizedCaseInsensitiveContains("pseudonym"))
         let escaped = NSRegularExpression.escapedPattern(for: name)

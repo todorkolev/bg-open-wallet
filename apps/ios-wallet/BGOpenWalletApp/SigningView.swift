@@ -15,10 +15,13 @@ struct SigningView: View {
         WalletPage {
             if let result {
                 WalletCard {
-                    WalletStatus(key: "signing.valid", icon: "checkmark.shield")
+                    WalletStatus(key: validationKey(result.validation),
+                                 icon: result.validation == .valid ? "checkmark.shield" : "exclamationmark.shield")
                     WalletField(key: "field.digest", value: result.digest)
                     WalletLabel("signing.effect")
-                    WalletAction(key: "signing.save", icon: "square.and.arrow.down") { exporting = true }
+                    if result.validation == .valid {
+                        WalletAction(key: "signing.save", icon: "square.and.arrow.down") { exporting = true }
+                    }
                     WalletAction(key: "action.done") { dismiss() }
                 }
             } else if let review {
@@ -70,6 +73,15 @@ struct SigningView: View {
 
     private func prepare() async {
         review = await model.perform(.signing) { try await $0.reviewSigning() }
+    }
+
+    private func validationKey(_ validation: TypedValidationResult) -> String {
+        switch validation {
+        case .valid: "signing.valid"
+        case .invalid: "signing.invalid"
+        case .indeterminate: "signing.indeterminate"
+        case .invalidRevoked: "signing.revoked"
+        }
     }
 }
 

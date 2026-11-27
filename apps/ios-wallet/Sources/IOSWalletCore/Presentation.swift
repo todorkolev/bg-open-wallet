@@ -13,10 +13,11 @@ public enum DisclosureValue: Equatable, Sendable {
         switch self { case .text: .text; case .boolean: .boolean }
     }
 
-    public var displayValue: String {
+    public func displayValue(locale: WalletLocale) -> String {
         switch self {
         case let .text(value): value
-        case let .boolean(value): String(value)
+        case .boolean(true): locale == .bg ? "Да" : "Yes"
+        case .boolean(false): locale == .bg ? "Не" : "No"
         }
     }
 
@@ -319,6 +320,8 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
     public static let transport = "BLE_GATT"
 
     private let walletSessionKey: WalletECDSAKey
+    private let lock = NSLock()
+    private var consumed = false
     public let encodedDeviceEngagement: Data
     public let qrURI: String
     public let bleServiceUUID: String
@@ -358,6 +361,10 @@ public final class WalletOwnedMdocEngagement: @unchecked Sendable {
         try requireContract(
             readerSessionPublicKey.spkiDER != walletSessionKey.publicKey.spkiDER,
             "reader and wallet session keys are not distinct")
+        try lock.withLock {
+            try requireContract(!consumed, "device engagement was already consumed")
+            consumed = true
+        }
         let readerKeyBytes = mdocTag24(CborEncoding.bytes(try mdocCoseKey(readerSessionPublicKey)))
         let transcript = CborEncoding.array(
             mdocTag24(CborEncoding.bytes(encodedDeviceEngagement)), readerKeyBytes, CborEncoding.null)

@@ -84,7 +84,8 @@ struct DisclosureConsentView: View {
                 ForEach(request.claims.keys.sorted(), id: \.self) { name in
                     Toggle(isOn: Binding(get: { model.state.selection.selected.contains(name) },
                                          set: { model.setClaim(name, enabled: $0) })) {
-                        WalletField(key: "claim." + name, value: request.claims[name]?.displayValue ?? "", fallbackLabel: name)
+                        WalletField(key: "claim." + name, value: request.claims[name]?.displayValue(locale: language) ?? "",
+                                    fallbackLabel: walletText("claim.unknown", language))
                     }
                     .accessibilityIdentifier("disclosure-claim-" + name)
                 }

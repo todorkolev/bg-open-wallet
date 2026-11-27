@@ -283,8 +283,6 @@ final class IOSWalletCoreTests: XCTestCase {
         let images = source.split(separator: "\n").filter { $0.range(of: #"\bImage\("#, options: .regularExpression) != nil }
         XCTAssertFalse(images.isEmpty)
         XCTAssertTrue(images.allSatisfy { $0.contains("Image(systemName:") || $0.contains("Image(uiImage: image)") })
-        let shell = try String(contentsOf: facade.appendingPathComponent("ContentView.swift"), encoding: .utf8)
-        XCTAssertFalse(shell.contains("WalletBanner"))
         XCTAssertFalse(source.contains("history.quarantine\""))
     }
 

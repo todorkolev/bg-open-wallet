@@ -232,9 +232,10 @@ public final class SyntheticDeviceSigningClient {
         let messageDigest = DerEncoding.sequence(
             DerEncoding.oid(messageDigestAttributeOID), DerEncoding.set(DerEncoding.octetString(documentDigest))
         )
+        let essCertID = DerEncoding.sequence(DerEncoding.octetString(certificateDigest))
         let signingCertificateV2 = DerEncoding.sequence(
             DerEncoding.oid(signingCertificateV2AttributeOID),
-            DerEncoding.set(DerEncoding.sequence(DerEncoding.sequence(DerEncoding.octetString(certificateDigest))))
+            DerEncoding.set(DerEncoding.sequence(DerEncoding.sequence(essCertID)))
         )
         return DerEncoding.set(contentType, messageDigest, signingCertificateV2)
     }

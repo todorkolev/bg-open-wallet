@@ -4,6 +4,7 @@ import SwiftUI
 struct SecondDeviceView: View {
     let model: WalletViewModel
     @Environment(\.walletLanguage) private var language
+    @Environment(\.walletEnrollmentKeys) private var enrollmentKeys
     @State private var challenge: SecondDeviceEnrollment?
     @State private var recovery = false
 
@@ -21,16 +22,29 @@ struct SecondDeviceView: View {
                 Toggle(isOn: $recovery) { WalletLabel("device.recovery") }
                 WalletAction(key: "device.enroll", disabled: !recovery || model.state.isRunning()) {
                     Task {
-                        if await model.perform({ gateway in
-                            let evidence = try await SecureEnclaveOperationFacade.enroll(
-                                challenge: challenge.challenge, reason: walletText("device.enroll", language)
-                            )
-                            try await gateway.enrollSecondDevice(challenge: challenge.challenge, evidence: evidence, confirmedRecovery: recovery)
-                        }) != nil { self.challenge = nil }
+                        await model.perform { gateway in
+                            do {
+                                let evidence = try await SecureEnclaveOperationFacade.enroll(
+                                    challenge: challenge.challenge, reason: walletText("device.enroll", language),
+                                    staging: enrollmentKeys
+                                )
+                                try Task.checkCancellation()
+                                try await gateway.enrollSecondDevice(challenge: challenge.challenge, evidence: evidence, confirmedRecovery: recovery)
+                            } catch {
+                                await gateway.cancelSecondDevice(challenge: challenge.challenge)
+                                throw error
+                            }
+                        }
+                        if self.challenge == challenge { self.challenge = nil }
                     }
                 }
             }
             WalletRow(key: "full.migration", icon: "arrow.left.arrow.right.square") { model.open(.feature(.migration)) }
+        }
+        .onDisappear {
+            if let challenge {
+                Task { await model.cancelSecondDevice(challenge: challenge.challenge) }
+            }
         }
     }
 }

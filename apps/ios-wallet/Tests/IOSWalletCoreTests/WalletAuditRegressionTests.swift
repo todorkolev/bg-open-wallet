@@ -2,7 +2,158 @@ import Foundation
 import Testing
 @testable import IOSWalletCore
 
+@Test func mdocEngagementCanEstablishOnlyOnce() throws {
+    let engagement = try WalletOwnedMdocEngagement.start()
+    let reader = try WalletECDSA.generate().publicKey
+    let session = try engagement.establish(readerSessionPublicKey: reader)
+    _ = try session.encryptDeviceResponse(Data("device response".utf8))
+    #expect(throws: WalletContractError.self) {
+        try engagement.establish(readerSessionPublicKey: reader)
+    }
+    let differentReader = try WalletECDSA.generate().publicKey
+    #expect(throws: WalletContractError.self) {
+        try engagement.establish(readerSessionPublicKey: differentReader)
+    }
+}
+
+@Test func concurrentMdocEstablishmentHasExactlyOneWinner() async throws {
+    let engagement = try WalletOwnedMdocEngagement.start()
+    let reader = try WalletECDSA.generate().publicKey
+    let successes = await withTaskGroup(of: Bool.self, returning: Int.self) { group in
+        for _ in 0..<32 {
+            group.addTask {
+                do {
+                    let session = try engagement.establish(readerSessionPublicKey: reader)
+                    _ = try session.encryptReaderRequest(Data("reader request".utf8))
+                    return true
+                } catch { return false }
+            }
+        }
+        var successes = 0
+        for await succeeded in group where succeeded { successes += 1 }
+        return successes
+    }
+    #expect(successes == 1)
+}
+
+#if os(Linux)
+@_silgen_name("d2i_ESS_SIGNING_CERT_V2")
+private func decodeESSCertificateV2(_ result: UnsafeMutablePointer<OpaquePointer?>?,
+                                    _ input: UnsafeMutablePointer<UnsafePointer<UInt8>?>, _ length: Int) -> OpaquePointer?
+
+@_silgen_name("ESS_SIGNING_CERT_V2_free")
+private func freeESSCertificateV2(_ decoded: OpaquePointer)
+
+private func opensslAcceptsESSCertificateV2(_ der: Data) -> Bool {
+    der.withUnsafeBytes { bytes in
+        guard let start = bytes.bindMemory(to: UInt8.self).baseAddress else { return false }
+        var cursor: UnsafePointer<UInt8>? = start
+        guard let value = decodeESSCertificateV2(nil, &cursor, der.count) else { return false }
+        defer { freeESSCertificateV2(value) }
+        return cursor == start.advanced(by: der.count)
+    }
+}
+
+@Test func exportedPadesSigningCertificateV2DecodesWithOpenSSL() async throws {
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    let gateway = try SyntheticDemoGateway(clock: { date })
+    let signer = try await activate(gateway)
+    let review = try await gateway.reviewSigning()
+    let result = try await gateway.sign(reviewID: review.id, authorization: signer.evidence(review.id))
+    let parsed = try inspectPades(result.pdf, expectedDate: "20270115080000")
+    #expect(opensslAcceptsESSCertificateV2(parsed.signingCertificateV2DER))
+    let oldStructure = DerEncoding.sequence(DerEncoding.sequence(DerEncoding.octetString(Data(repeating: 1, count: 32))))
+    #expect(!opensslAcceptsESSCertificateV2(oldStructure))
+}
+#endif
+
 private let auditDate = Date(timeIntervalSince1970: 1_800_000_000)
+
+private final class EnrollmentKeyFixture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var keys: Set<String> = []
+
+    func enroll(_ reference: String, staging: EnrollmentKeyStaging) throws -> WalletDeviceEvidence {
+        try staging.withStagedKey(reference) {
+            let evidence = try TestWalletSigner(reference: reference).evidence(reference)
+            _ = lock.withLock { keys.insert(reference) }
+            return evidence
+        }
+    }
+
+    func delete(_ reference: String) {
+        _ = lock.withLock { keys.remove(reference) }
+    }
+
+    func contains(_ reference: String) -> Bool {
+        lock.withLock { keys.contains(reference) }
+    }
+}
+
+@Test func abandonedActivationDeletesStagedKeysOnCancelAndBootstrapFailure() async throws {
+    let storage = MemoryWalletStorage()
+    let keychain = EnrollmentKeyFixture()
+    let staging = EnrollmentKeyStaging(storage: storage, deleteKey: keychain.delete)
+    let gateway = try SyntheticDemoGateway(storage: storage, enrollmentKeys: staging, clock: { auditDate })
+
+    let cancelled = try await gateway.beginActivation()
+    try await gateway.submitDeviceEvidence(keychain.enroll(cancelled, staging: staging))
+    try await gateway.cancelActivation()
+    #expect(!keychain.contains(cancelled))
+    #expect(throws: WalletIssue.requestExpired) { try keychain.enroll(cancelled, staging: staging) }
+
+    let failed = try await gateway.beginActivation()
+    try await gateway.submitDeviceEvidence(keychain.enroll(failed, staging: staging))
+    try await gateway.confirmRecovery()
+    await #expect(throws: WalletIssue.bootstrapFailed) { try await gateway.finishActivation(failBootstrap: true) }
+    #expect(!keychain.contains(failed))
+
+    let interrupted = try await gateway.beginActivation()
+    try await gateway.submitDeviceEvidence(keychain.enroll(interrupted, staging: staging))
+    await gateway.clearSession()
+    #expect(!keychain.contains(interrupted))
+
+    let uncommitted = try await gateway.beginActivation()
+    try await gateway.submitDeviceEvidence(keychain.enroll(uncommitted, staging: staging))
+    try await gateway.confirmRecovery()
+    storage.failSave(.vault, true)
+    await #expect(throws: WalletIssue.storage) { try await gateway.finishActivation(failBootstrap: false) }
+    #expect(!keychain.contains(uncommitted))
+    #expect(await gateway.snapshot().units.isEmpty)
+    let markers = try #require(try storage.load(.enrollmentKeys))
+    #expect(try JSONDecoder().decode([String].self, from: markers).isEmpty)
+}
+
+@Test func enrolledKeysSurviveReconciliationAndAbandonedKeysAreRemoved() async throws {
+    let storage = MemoryWalletStorage()
+    let keychain = EnrollmentKeyFixture()
+    let staging = EnrollmentKeyStaging(storage: storage, deleteKey: keychain.delete)
+    let gateway = try SyntheticDemoGateway(storage: storage, enrollmentKeys: staging, clock: { auditDate })
+    let committed = try await gateway.beginActivation()
+    try await gateway.submitDeviceEvidence(keychain.enroll(committed, staging: staging))
+    try await gateway.confirmRecovery()
+    storage.failSave(.enrollmentKeys, true)
+    try await gateway.finishActivation(failBootstrap: false)
+    storage.failSave(.enrollmentKeys, false)
+
+    let cancelled = try await gateway.beginSecondDevice().challenge
+    _ = try keychain.enroll(cancelled, staging: staging)
+    await gateway.cancelSecondDevice(challenge: cancelled)
+    #expect(!keychain.contains(cancelled))
+
+    let orphan = try await gateway.beginSecondDevice().challenge
+    _ = try keychain.enroll(orphan, staging: staging)
+    let oldMarkers = try #require(try storage.load(.enrollmentKeys))
+    #expect(Set(try JSONDecoder().decode([String].self, from: oldMarkers)) == [committed, orphan])
+
+    let reopenedStaging = EnrollmentKeyStaging(storage: storage, deleteKey: keychain.delete)
+    let reopened = try SyntheticDemoGateway(storage: storage, enrollmentKeys: reopenedStaging, clock: { auditDate })
+    #expect(await reopened.snapshot().units.compactMap(\.keyReference) == [committed])
+    #expect(keychain.contains(committed))
+    #expect(!keychain.contains(orphan))
+    let markers = try #require(try storage.load(.enrollmentKeys))
+    #expect(try JSONDecoder().decode([String].self, from: markers).isEmpty)
+}
 
 @Test func committedWalletMutationRecoversItsReceiptAfterHistoryWriteFailure() async throws {
     let storage = MemoryWalletStorage()
@@ -34,7 +185,7 @@ private let auditDate = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(await reopenedAgain.snapshot().history == snapshot.history)
 }
 
-private final class AuditClock: @unchecked Sendable {
+final class AuditClock: @unchecked Sendable {
     private let lock = NSLock()
     private var now = auditDate
 
@@ -74,7 +225,7 @@ private final class CapturedPresentation: @unchecked Sendable {
         #expect(await model.decideDisclosure(allow: true))
         let wire = try #require(captured.ciphertext())
         let decrypted = try decryptAuditPresentation(wire, recipient: captured.recipient)
-        #expect(consent.claims.mapValues(\.displayValue) == decrypted)
+        #expect(consent.claims.mapValues { $0.displayValue(locale: locale) } == decrypted)
         let pid = try #require(model.state.snapshot.documents.first)
         #expect(model.state.snapshot.documentClaims[pid.id] == consent.claims)
     }

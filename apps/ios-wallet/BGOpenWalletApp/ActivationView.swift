@@ -4,6 +4,9 @@ import SwiftUI
 struct ActivationView: View {
     let model: WalletViewModel
     @Environment(\.walletLanguage) private var language
+    @Environment(\.walletEnrollmentKeys) private var enrollmentKeys
+    @State private var enrollmentChallenge: String?
+    @State private var enrollmentTask: Task<Void, Never>?
 
     var body: some View {
         WalletPage {
@@ -14,13 +17,22 @@ struct ActivationView: View {
                 case .device, .failed, .cancelled:
                     WalletLabel("activation.device.detail")
                     WalletAction(key: "activation.device.action", icon: "key", disabled: model.state.isRunning()) {
-                        Task {
-                            await model.perform { gateway in
+                        enrollmentTask = Task {
+                            _ = await model.perform { gateway in
                                 let challenge = try await gateway.beginActivation()
-                                let evidence = try await SecureEnclaveOperationFacade.enroll(
-                                    challenge: challenge, reason: walletText("activation.device.action", language)
-                                )
-                                try await gateway.submitDeviceEvidence(evidence)
+                                enrollmentChallenge = challenge
+                                do {
+                                    try Task.checkCancellation()
+                                    let evidence = try await SecureEnclaveOperationFacade.enroll(
+                                        challenge: challenge, reason: walletText("activation.device.action", language),
+                                        staging: enrollmentKeys
+                                    )
+                                    try Task.checkCancellation()
+                                    try await gateway.submitDeviceEvidence(evidence)
+                                } catch {
+                                    await gateway.discardActivation(challenge: challenge)
+                                    throw error
+                                }
                             }
                         }
                     }
@@ -51,5 +63,11 @@ struct ActivationView: View {
         }
         .navigationTitle(walletText("activation.title", language))
         .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            enrollmentTask?.cancel()
+            if let enrollmentChallenge {
+                Task { await model.discardActivation(challenge: enrollmentChallenge) }
+            }
+        }
     }
 }

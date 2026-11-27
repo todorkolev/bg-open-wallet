@@ -11,6 +11,7 @@ public protocol WalletFlowGateway: Sendable {
     func confirmRecovery() async throws
     func finishActivation(failBootstrap: Bool) async throws
     func cancelActivation() async throws
+    func discardActivation(challenge: String) async
     func beginPID(_ scenario: PIDScenario) async throws -> PIDTransactionState
     func advancePID() async throws -> PIDTransactionState
     func cancelPID() async
@@ -28,6 +29,7 @@ public protocol WalletFlowGateway: Sendable {
     func handoff(_ kind: WalletHandoff) async throws -> WalletHandoffResult
     func issuers() async throws -> [FullIssuer]
     func startMembership(issuer: FullIssuer, mode: MembershipMode) async throws -> MembershipProgress
+    func pendingMembership() async -> MembershipProgress?
     func finishMembership(reference: String) async throws -> MembershipProgress
     func startPeer() async throws -> PeerEngagement
     func authorizePeer(qrURI: String, trust: PeerTrust, consent: Bool) async throws -> PeerDisclosure?
@@ -41,6 +43,7 @@ public protocol WalletFlowGateway: Sendable {
     func cancelPayment(reviewID: String) async throws
     func beginSecondDevice() async throws -> SecondDeviceEnrollment
     func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) async throws
+    func cancelSecondDevice(challenge: String) async
     func exportMigration(choices: [String: MigrationChoice], passphrase: Data,
                          authorization: WalletDeviceEvidence) async throws -> MigrationExport
     func importMigration(compact: Data, lock: MigrationOwnerLock, passphrase: Data) async throws -> MigrationImportResult
@@ -54,6 +57,7 @@ public extension WalletFlowGateway {
     func confirmRecovery() async throws { throw WalletIssue.liveUnavailable }
     func finishActivation(failBootstrap: Bool) async throws { throw WalletIssue.liveUnavailable }
     func cancelActivation() async throws { throw WalletIssue.liveUnavailable }
+    func discardActivation(challenge: String) async {}
     func beginPID(_ scenario: PIDScenario) async throws -> PIDTransactionState { throw WalletIssue.liveUnavailable }
     func advancePID() async throws -> PIDTransactionState { throw WalletIssue.liveUnavailable }
     func cancelPID() async {}
@@ -71,6 +75,7 @@ public extension WalletFlowGateway {
     func handoff(_ kind: WalletHandoff) async throws -> WalletHandoffResult { throw WalletIssue.liveUnavailable }
     func issuers() async throws -> [FullIssuer] { throw WalletIssue.liveUnavailable }
     func startMembership(issuer: FullIssuer, mode: MembershipMode) async throws -> MembershipProgress { throw WalletIssue.liveUnavailable }
+    func pendingMembership() async -> MembershipProgress? { nil }
     func finishMembership(reference: String) async throws -> MembershipProgress { throw WalletIssue.liveUnavailable }
     func startPeer() async throws -> PeerEngagement { throw WalletIssue.liveUnavailable }
     func authorizePeer(qrURI: String, trust: PeerTrust, consent: Bool) async throws -> PeerDisclosure? { throw WalletIssue.liveUnavailable }
@@ -84,6 +89,7 @@ public extension WalletFlowGateway {
     func cancelPayment(reviewID: String) async throws { throw WalletIssue.liveUnavailable }
     func beginSecondDevice() async throws -> SecondDeviceEnrollment { throw WalletIssue.liveUnavailable }
     func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) async throws { throw WalletIssue.liveUnavailable }
+    func cancelSecondDevice(challenge: String) async {}
     func exportMigration(choices: [String: MigrationChoice], passphrase: Data,
                          authorization: WalletDeviceEvidence) async throws -> MigrationExport { throw WalletIssue.liveUnavailable }
     func importMigration(compact: Data, lock: MigrationOwnerLock, passphrase: Data) async throws -> MigrationImportResult { throw WalletIssue.liveUnavailable }
@@ -156,12 +162,14 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
     private let membership: (any LiveMembershipAuthorizer)?
     private let clock: @Sendable () -> Date
     private enum DeferredMembership {
-        case awaiting
+        case awaiting(interval: Int, nextPollAt: Date)
         case received([String], AdmittedCatalogueSnapshot)
         case installed(Int)
     }
 
     private var deferred: [String: DeferredMembership] = [:]
+    private var pendingMembershipReference: String?
+    private var startingMembership = false
     private var finishing: Set<String> = []
     private var active: (reference: String, consent: WalletConsent)?
     private var revision = 0
@@ -208,6 +216,9 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
     public func startMembership(issuer: FullIssuer, mode: MembershipMode) async throws -> MembershipProgress {
         guard issuer.country == "BG" else { throw WalletIssue.crossBorderBlocked }
         guard let membership else { throw LiveWalletError.authorizationRequired }
+        guard !startingMembership, pendingMembershipReference == nil else { throw WalletIssue.invalidTransition }
+        startingMembership = true
+        defer { startingMembership = false }
         let epoch = revision
         let snapshot = try await refreshCatalogue()
         guard issuer == .membershipA, snapshot.membershipIssuer == "https://" + issuer.authority,
@@ -227,18 +238,33 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
                                         "proofs": ["jwt": proofs.credentialProofs]]),
             headers: headers, statuses: [200, 202])
         let fields = try parseResponse(response.body)
-        guard epoch == revision else { throw WalletIssue.requestExpired }
         if response.status == 202 {
             let id = try CanonicalJSON.string(fields, "transaction_id")
-            guard fullyMatches(id, "[A-Za-z0-9_-]{1,128}") else { throw LiveWalletError.unexpectedResponse }
-            guard deferred[id] == nil else { throw LiveWalletError.unexpectedResponse }
-            deferred[id] = .awaiting
-            return MembershipProgress(reference: id, pending: true, count: 0)
+            guard mode == .deferred, fullyMatches(id, "[A-Za-z0-9_-]{1,128}"), deferred[id] == nil
+            else { throw LiveWalletError.unexpectedResponse }
+            let interval = try Self.pollInterval(fields)
+            let nextPollAt = clock().addingTimeInterval(TimeInterval(interval))
+            deferred[id] = .awaiting(interval: interval, nextPollAt: nextPollAt)
+            pendingMembershipReference = id
+            return MembershipProgress(reference: id, pending: true, count: 0, nextPollAt: nextPollAt)
         }
+        guard epoch == revision else { throw WalletIssue.requestExpired }
         let credentials = try parseCredentials(fields)
         let id = try walletReference()
         try await membership.install(transactionID: id, credentials: credentials, catalogue: snapshot)
         return MembershipProgress(reference: id, pending: false, count: credentials.count)
+    }
+
+    public func pendingMembership() async -> MembershipProgress? {
+        guard let reference = pendingMembershipReference, let item = deferred[reference] else { return nil }
+        switch item {
+        case let .awaiting(_, nextPollAt):
+            return MembershipProgress(reference: reference, pending: true, count: 0, nextPollAt: nextPollAt)
+        case .received:
+            return MembershipProgress(reference: reference, pending: true, count: 0)
+        case .installed:
+            return nil
+        }
     }
 
     public func finishMembership(reference: String) async throws -> MembershipProgress {
@@ -254,14 +280,40 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         let credentials: [String]
         let snapshot: AdmittedCatalogueSnapshot
         switch item {
-        case .awaiting:
+        case let .awaiting(interval, nextPollAt):
+            if clock() < nextPollAt {
+                return MembershipProgress(reference: reference, pending: true, count: 0, nextPollAt: nextPollAt)
+            }
             snapshot = try await refreshCatalogue()
             let approved = try await membership.authorizeDeferred(reference: reference)
             let headers = try Self.membershipHeaders(accessToken: approved.accessToken, dpop: approved.dpop)
             guard epoch == revision else { throw WalletIssue.requestExpired }
+            let subsequentPollAt = clock().addingTimeInterval(TimeInterval(interval))
+            deferred[reference] = .awaiting(interval: interval, nextPollAt: subsequentPollAt)
             let response = try await exchange(.membership, path: "/deferred_credential",
-                                              body: CanonicalJSON.encode(["transaction_id": reference]), headers: headers)
-            credentials = try parseCredentials(parseResponse(response.body))
+                                              body: CanonicalJSON.encode(["transaction_id": reference]),
+                                              headers: headers, statuses: [200, 202, 400])
+            let fields = try parseResponse(response.body)
+            if response.status != 200 {
+                if response.status == 400, fields["error"] as? String == "invalid_transaction_id" {
+                    deferred[reference] = nil
+                    pendingMembershipReference = nil
+                    throw WalletIssue.requestExpired
+                }
+                let delay: Int
+                if response.status == 202 {
+                    guard fields["transaction_id"] as? String == reference, fields["error"] == nil
+                    else { throw LiveWalletError.unexpectedResponse }
+                    delay = try Self.pollInterval(fields)
+                } else {
+                    guard fields["error"] as? String == "issuance_pending" else { throw LiveWalletError.unexpectedResponse }
+                    delay = if fields["interval"] != nil { try Self.pollInterval(fields) } else { interval }
+                }
+                let retryAt = clock().addingTimeInterval(TimeInterval(delay))
+                deferred[reference] = .awaiting(interval: delay, nextPollAt: retryAt)
+                return MembershipProgress(reference: reference, pending: true, count: 0, nextPollAt: retryAt)
+            }
+            credentials = try parseCredentials(fields)
             deferred[reference] = .received(credentials, snapshot)
         case let .received(staged, admitted):
             credentials = staged
@@ -272,7 +324,14 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         guard epoch == revision else { throw WalletIssue.requestExpired }
         try await membership.install(transactionID: reference, credentials: credentials, catalogue: snapshot)
         deferred[reference] = .installed(credentials.count)
+        pendingMembershipReference = nil
         return MembershipProgress(reference: reference, pending: false, count: credentials.count)
+    }
+
+    private static func pollInterval(_ fields: [String: Any]) throws -> Int {
+        guard let interval = try? CanonicalJSON.integer(fields, "interval"), (1...86_400).contains(interval)
+        else { throw LiveWalletError.unexpectedResponse }
+        return interval
     }
 
     private static func membershipHeaders(accessToken: String, dpop: String) throws -> [String: String] {

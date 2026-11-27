@@ -74,6 +74,14 @@ public struct MembershipProgress: Equatable, Sendable {
     public let reference: String
     public let pending: Bool
     public let count: Int
+    public let nextPollAt: Date?
+
+    init(reference: String, pending: Bool, count: Int, nextPollAt: Date? = nil) {
+        self.reference = reference
+        self.pending = pending
+        self.count = count
+        self.nextPollAt = nextPollAt
+    }
 }
 
 public struct WalletUnitSummary: Equatable, Codable, Sendable, Identifiable {
@@ -95,6 +103,7 @@ public struct SecondDeviceEnrollment: Equatable, Sendable {
 
 struct SecondDeviceFlow {
     private var pending: SecondDeviceEnrollment?
+    var pendingChallenge: String? { pending?.challenge }
 
     mutating func begin(units: [WalletUnitSummary], now: Date) throws -> SecondDeviceEnrollment {
         guard units.count < 2 else { throw WalletIssue.maxUnits }
@@ -289,6 +298,20 @@ public struct PaymentReview: Equatable, Sendable {
     public let fields: [String: String]
     public let unsigned: Bool
     public let expires: Date
+
+    public func localizationKey(forField name: String) -> String? {
+        switch (name, fields[name]) {
+        case ("action", "new_device_login"): "payment.value.new_device_login"
+        case ("recurrence.frequency", "MNTH"): "payment.value.MNTH"
+        case ("service", "Synthetic Banking"): "payment.value.banking"
+        case ("description", "Read synthetic account balances"): "payment.value.readBalances"
+        case ("purpose", "Recurring civic services"): "payment.value.recurringServices"
+        case ("payee.name", "Synthetic Civic Services"): "payment.value.civicServices"
+        case ("aisp.legal_name", "Synthetic Account Services"): "payment.value.accountServices"
+        case ("aisp.brand_name", "Account Demo"): "payment.value.accountDemo"
+        default: nil
+        }
+    }
 }
 
 public struct PaymentAuthorization: Equatable, Sendable {

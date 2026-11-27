@@ -25,7 +25,8 @@ struct PaymentSCAView: View {
             if let review, authorization == nil {
                 WalletField(key: "field.reference", value: review.id)
                 ForEach(review.fields.keys.sorted(), id: \.self) { name in
-                    WalletField(key: "payment.field." + name, value: review.fields[name] ?? "")
+                    let value = review.localizationKey(forField: name).map { walletText($0, language) }
+                    WalletField(key: "payment.field." + name, value: value ?? review.fields[name] ?? "")
                 }
                 if review.unsigned {
                     Toggle(isOn: $confirmedUnsigned) { WalletLabel("payment.unsignedConfirm") }

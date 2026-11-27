@@ -14,6 +14,7 @@ extension SyntheticDemoGateway {
               admitted.membershipModes.contains(mode.rawValue) else { throw WalletIssue.invalidIssuanceMode }
         let existing = vault.documents.contains { $0.kind == .membership && $0.issuer == issuer.rawValue }
         guard existing == (mode == .reissue) else { throw WalletIssue.invalidIssuanceMode }
+        guard currentDeferredMembership == nil else { throw WalletIssue.invalidTransition }
         deferred = nil
         let reference = try walletReference()
         if mode == .deferred {
@@ -21,6 +22,13 @@ extension SyntheticDemoGateway {
             return MembershipProgress(reference: reference, pending: true, count: 0)
         }
         return try installMembership(issuer: issuer, count: mode == .batch ? 2 : 1, reference: reference)
+    }
+
+    public func pendingMembership() async -> MembershipProgress? { currentDeferredMembership }
+
+    private var currentDeferredMembership: MembershipProgress? {
+        guard let deferred, deferred.expires > clock() else { return nil }
+        return MembershipProgress(reference: deferred.reference, pending: true, count: 0)
     }
 
     public func finishMembership(reference: String) async throws -> MembershipProgress {
@@ -150,11 +158,17 @@ extension SyntheticDemoGateway {
 
     public func beginSecondDevice() async throws -> SecondDeviceEnrollment {
         try requireActive()
-        return try secondDevice.begin(units: vault.units, now: clock())
+        if let reference = secondDevice.pendingChallenge { try abandonSecondDevice(reference) }
+        var flow = secondDevice
+        let pending = try flow.begin(units: vault.units, now: clock())
+        try enrollmentKeys?.stage(pending.challenge)
+        secondDevice = flow
+        return pending
     }
 
     public func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) async throws {
         try requireActive()
+        guard enrollmentKeys == nil || evidence.keyReference == challenge else { throw WalletIssue.reauthentication }
         let digest = try evidence.verify(challenge: challenge)
         guard !vault.units.contains(where: { $0.keyReference == evidence.keyReference })
         else { throw WalletIssue.cloningForbidden }
@@ -164,6 +178,17 @@ extension SyntheticDemoGateway {
         let unit = WalletUnitSummary(id: result.id, keyDigest: digest, keyReference: evidence.keyReference)
         try updateVault(.secondDevice) { $0.units.append(unit) }
         secondDevice = enrollment
+        try? enrollmentKeys?.resolve(challenge, committed: true)
+    }
+
+    public func cancelSecondDevice(challenge: String) async {
+        guard secondDevice.pendingChallenge == challenge else { return }
+        try? abandonSecondDevice(challenge)
+    }
+
+    func abandonSecondDevice(_ challenge: String) throws {
+        secondDevice.cancel()
+        try enrollmentKeys?.resolve(challenge, committed: false)
     }
 
     public func exportMigration(choices: [String: MigrationChoice], passphrase: Data,
