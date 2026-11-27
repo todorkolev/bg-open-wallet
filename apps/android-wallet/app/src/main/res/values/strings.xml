@@ -20,7 +20,7 @@
     <string name="quick_issuance">Issue</string>
     <string name="quick_disclosure">Share</string>
     <string name="quick_signing">Sign</string>
-    <string name="coming_later">Coming later</string>
+    <string name="coming_later">After activation</string>
     <string name="flow_overview">Wallet features</string>
     <string name="documents_intro">Digital credentials issued to your wallet.</string>
     <string name="documents_locked">Activate to add documents</string>
@@ -244,7 +244,7 @@
     <string name="scope_controller">Action and controller reference</string>
     <string name="file_saved">File saved</string>
     <string name="file_save_failed">The file could not be saved.</string>
-    <string name="second_device_upcoming">Second-device sharing is planned.</string>
+    <string name="second_device_upcoming">Manage second-device enrollment and migration.</string>
     <string name="try_again">Try again</string>
 
     <string name="full_title">Extended FULL Flows</string>

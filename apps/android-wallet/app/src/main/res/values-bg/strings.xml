@@ -20,7 +20,7 @@
     <string name="quick_issuance">Издаване</string>
     <string name="quick_disclosure">Споделяне</string>
     <string name="quick_signing">Подписване</string>
-    <string name="coming_later">Предстои</string>
+    <string name="coming_later">След активиране</string>
     <string name="flow_overview">Функции на портфейла</string>
     <string name="documents_intro">Цифрови удостоверения, издадени за вашия портфейл.</string>
     <string name="documents_locked">Активирайте, за да добавите документи</string>
@@ -244,7 +244,7 @@
     <string name="scope_controller">Действие и референция за администратора</string>
     <string name="file_saved">Файлът е запазен</string>
     <string name="file_save_failed">Файлът не може да бъде запазен.</string>
-    <string name="second_device_upcoming">Предстои споделяне с второ устройство.</string>
+    <string name="second_device_upcoming">Управление на второ устройство и прехвърляне на документи.</string>
     <string name="try_again">Опитайте отново</string>
 
     <string name="full_title">Разширени FULL функции</string>
