@@ -8,3 +8,4 @@ AC5	ac5-four-distinct-complete-action-types	four distinct typed actions each ret
 AC5	ac5-delivery-status-not-decision	protocol RECEIVED cannot enter the authority decision journal
 FULL	full-incident-four-eyes-authority-and-safe-audit	FULL proposals require a signed command binding and distinct role principal and key before execution
 FULL	full-incident-partial-dispatch-replay-and-deadline	FULL dispatch reconciles timeout and restart using a hop-local id without resetting the deadline
+JOURNAL-ROOT-EXCLUSIVITY	journal-root-contention-and-recovery	One writer owns the journal root and reopening recovers the committed lineage.

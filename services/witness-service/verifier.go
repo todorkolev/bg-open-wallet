@@ -253,6 +253,8 @@ type inclusionProof struct {
 	Hashes    []string `json:"hashes"`
 }
 
+var errReleasePredecessorConflict = errors.New("release does not advance the archived predecessor")
+
 func Verify(in VerifyInput) (Verification, error) {
 	if len(in.ManifestBytes) == 0 || len(in.ManifestBytes) > MaximumManifestBytes {
 		return Verification{}, errors.New("manifest size outside contract")
@@ -336,15 +338,18 @@ func Verify(in VerifyInput) (Verification, error) {
 		if manifest.PreviousDigest != strings.Repeat("0", 64) {
 			return Verification{}, errors.New("genesis manifest previous digest must be zero")
 		}
-		if in.Previous != nil || head.Size != 1 {
+		if in.Previous != nil {
+			return Verification{}, errReleasePredecessorConflict
+		}
+		if head.Size != 1 {
 			return Verification{}, errors.New("genesis release must bind the one-leaf log genesis")
 		}
 	} else {
 		if in.Previous == nil {
-			return Verification{}, errors.New("non-genesis release requires archived predecessor consistency")
+			return Verification{}, errReleasePredecessorConflict
 		}
 		if requireDigest(in.Previous.ManifestDigest) != nil || manifest.PreviousDigest != in.Previous.ManifestDigest {
-			return Verification{}, errors.New("manifest previous digest does not bind archived predecessor compact JWS")
+			return Verification{}, errReleasePredecessorConflict
 		}
 		if in.Previous.Head.Origin != head.Origin {
 			return Verification{}, errors.New("checkpoint origin changed")
@@ -1043,8 +1048,8 @@ func decodeHashPath(values []string) ([][32]byte, error) {
 }
 
 func strictRawURLDecode(value string, maximum int) ([]byte, error) {
-	if strings.Contains(value, "=") {
-		return nil, errors.New("base64url padding prohibited")
+	if len(value) > base64.RawURLEncoding.EncodedLen(maximum) || strings.Contains(value, "=") {
+		return nil, errors.New("base64url exceeds bound or contains padding")
 	}
 	decoded, err := base64.RawURLEncoding.Strict().DecodeString(value)
 	if err != nil || len(decoded) > maximum || base64.RawURLEncoding.EncodeToString(decoded) != value {

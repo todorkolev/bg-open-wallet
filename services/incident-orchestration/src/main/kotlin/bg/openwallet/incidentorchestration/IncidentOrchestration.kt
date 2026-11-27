@@ -6,7 +6,9 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
@@ -16,8 +18,10 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 const val INCIDENT_PROFILE_ID: String = "SYNTHETIC_E2E_V1"
+internal const val JOURNAL_LOCK_FILE = ".incident-journal.lock"
 private const val STORE_MAGIC = "BGOW_INCIDENT_STATE_V1"
 private const val ZERO_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
 private val PAYLOAD_RETENTION: Duration = Duration.ofHours(24)
@@ -151,13 +155,64 @@ internal data class PayloadRecord(
 )
 
 /** Atomic path snapshot of an in-memory append-only journal. There is no backup or replica surface. */
-internal class IncidentStateStore(private val path: Path) {
+internal class IncidentStateStore(statePath: Path) : AutoCloseable {
+    private val path = statePath.toAbsolutePath().normalize()
+    private val parent: Path
+    private val temporaryPrefix = ".${path.fileName}.stage-"
     private val journal = mutableListOf<JournalEntry>()
     private val payloads = linkedMapOf<String, PayloadRecord>()
-    init { load() }
+    private val lockChannel: FileChannel
+
+    init {
+        require(path.fileName.toString() != JOURNAL_LOCK_FILE)
+        parent = Files.createDirectories(path.parent).toRealPath()
+        check(openRoots.add(parent)) { "incident journal root is already in use" }
+        try {
+            lockChannel = openJournalLock(parent)
+            try {
+                load()
+                Files.newDirectoryStream(parent) { entry ->
+                    entry.fileName.toString().startsWith(temporaryPrefix) && entry.fileName.toString().endsWith(".new")
+                }.use { entries -> entries.forEach(Files::deleteIfExists) }
+            } catch (failure: Throwable) {
+                try { lockChannel.close() } catch (closeFailure: Throwable) { failure.addSuppressed(closeFailure) }
+                throw failure
+            }
+        } catch (failure: Throwable) {
+            openRoots.remove(parent)
+            throw failure
+        }
+    }
+
+    private fun openJournalLock(root: Path): FileChannel {
+        val channel = FileChannel.open(root.resolve(JOURNAL_LOCK_FILE),
+            StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+        try {
+            val rootLock = try { channel.tryLock() } catch (_: OverlappingFileLockException) { null }
+            check(rootLock != null) { "incident journal root is already in use" }
+            return channel
+        } catch (failure: Throwable) {
+            try { channel.close() } catch (closeFailure: Throwable) { failure.addSuppressed(closeFailure) }
+            throw failure
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        if (!lockChannel.isOpen) return
+        try { lockChannel.close() } finally { openRoots.remove(parent) }
+    }
+
+    private companion object {
+        // Opening and closing another descriptor can release POSIX locks owned by this JVM.
+        val openRoots = ConcurrentHashMap.newKeySet<Path>()
+    }
+
+    private fun requireOpen() = check(lockChannel.isOpen) { "incident journal is closed" }
 
     @Synchronized
     fun append(caseId: String, commandId: String, kind: String, occurredAt: Instant, metadata: Map<String, String>): CommandResult {
+        requireOpen()
         val commandDigest = digestStrings("command", caseId, kind, canonicalMetadata(metadata))
         journal.firstOrNull { it.commandId == commandId }?.let { existing ->
             return if (existing.commandDigest == commandDigest) CommandResult.Replayed(existing)
@@ -174,6 +229,7 @@ internal class IncidentStateStore(private val path: Path) {
 
     @Synchronized
     fun putPayload(record: PayloadRecord) {
+        requireOpen()
         val next = payloads.toMutableMap().also { it[record.caseId] = record }
         persist(journal, next.values.toList())
         payloads[record.caseId] = record
@@ -181,6 +237,7 @@ internal class IncidentStateStore(private val path: Path) {
 
     @Synchronized
     fun purge(now: Instant) {
+        requireOpen()
         val nextPayloads = payloads.filterValues { now.isBefore(it.expiresAt) }
         val metadataExpired = journal.firstOrNull()?.occurredAt?.plus(METADATA_RETENTION)?.let { !now.isBefore(it) } == true
         if (nextPayloads.size == payloads.size && !metadataExpired) return
@@ -192,11 +249,19 @@ internal class IncidentStateStore(private val path: Path) {
         if (metadataExpired) journal.clear()
     }
 
-    @Synchronized fun entries(): List<JournalEntry> = journal.toList()
-    @Synchronized fun payloadPresent(caseId: String): Boolean = payloads.containsKey(caseId)
+    @Synchronized fun entries(): List<JournalEntry> {
+        requireOpen()
+        return journal.toList()
+    }
+
+    @Synchronized fun payloadPresent(caseId: String): Boolean {
+        requireOpen()
+        return payloads.containsKey(caseId)
+    }
 
     @Synchronized
     fun verifyLineage(): Boolean {
+        requireOpen()
         var previous = ZERO_HASH
         journal.forEachIndexed { index, entry ->
             if (entry.sequence != index.toLong() || entry.previousHash != previous) return false
@@ -211,43 +276,41 @@ internal class IncidentStateStore(private val path: Path) {
     }
 
     private fun persist(entries: List<JournalEntry>, records: List<PayloadRecord>) {
-        val parent = path.toAbsolutePath().parent
-        Files.createDirectories(parent)
-        val temporary = path.resolveSibling("${path.fileName}.new")
-        DataOutputStream(BufferedOutputStream(Files.newOutputStream(
-            temporary, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE,
-        ))).use { output ->
-            output.writeString(STORE_MAGIC)
-            output.writeInt(entries.size)
-            entries.forEach { entry ->
-                output.writeLong(entry.sequence)
-                output.writeString(entry.caseId)
-                output.writeString(entry.commandId)
-                output.writeString(entry.commandDigest)
-                output.writeString(entry.kind)
-                output.writeLong(entry.occurredAt.epochSecond)
-                output.writeInt(entry.occurredAt.nano)
-                output.writeString(entry.previousHash)
-                output.writeString(entry.contentHash)
-                output.writeInt(entry.metadata.size)
-                entry.metadata.toSortedMap().forEach { (key, value) -> output.writeString(key); output.writeString(value) }
-            }
-            output.writeInt(records.size)
-            records.sortedBy { it.caseId }.forEach { record ->
-                output.writeString(record.caseId)
-                output.writeString(record.affectedScope)
-                output.writeString(record.possibleCompromiseDescription)
-                output.writeLong(record.expiresAt.epochSecond)
-                output.writeInt(record.expiresAt.nano)
-            }
-        }
-        FileChannel.open(temporary, StandardOpenOption.WRITE).use { it.force(true) }
+        val temporary = Files.createTempFile(parent, temporaryPrefix, ".new")
         try {
-            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-            Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
+            DataOutputStream(BufferedOutputStream(Files.newOutputStream(temporary))).use { output ->
+                output.writeString(STORE_MAGIC)
+                output.writeInt(entries.size)
+                entries.forEach { entry ->
+                    output.writeLong(entry.sequence)
+                    output.writeString(entry.caseId)
+                    output.writeString(entry.commandId)
+                    output.writeString(entry.commandDigest)
+                    output.writeString(entry.kind)
+                    output.writeLong(entry.occurredAt.epochSecond)
+                    output.writeInt(entry.occurredAt.nano)
+                    output.writeString(entry.previousHash)
+                    output.writeString(entry.contentHash)
+                    output.writeInt(entry.metadata.size)
+                    entry.metadata.toSortedMap().forEach { (key, value) -> output.writeString(key); output.writeString(value) }
+                }
+                output.writeInt(records.size)
+                records.sortedBy { it.caseId }.forEach { record ->
+                    output.writeString(record.caseId)
+                    output.writeString(record.affectedScope)
+                    output.writeString(record.possibleCompromiseDescription)
+                    output.writeLong(record.expiresAt.epochSecond)
+                    output.writeInt(record.expiresAt.nano)
+                }
+            }
+            FileChannel.open(temporary, StandardOpenOption.WRITE).use { it.force(true) }
+            FileChannel.open(parent, StandardOpenOption.READ).use { directory ->
+                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                directory.force(true)
+            }
+        } finally {
+            Files.deleteIfExists(temporary)
         }
-        FileChannel.open(parent, StandardOpenOption.READ).use { it.force(true) }
     }
 
     private fun load() {
@@ -282,9 +345,11 @@ internal class IncidentStateStore(private val path: Path) {
     }
 }
 
-class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> Instant) {
+class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> Instant) : AutoCloseable {
     val storagePolicy = StoragePolicy()
     private val store = IncidentStateStore(statePath)
+
+    override fun close() = store.close()
 
     fun intake(commandId: String, alert: IncidentAlert): CommandResult {
         if (caseExists(alert.caseId)) {

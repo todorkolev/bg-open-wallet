@@ -23,6 +23,9 @@ import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 private val moduleRoot: Path = Path.of("").toAbsolutePath().normalize()
 private val repositoryRoot: Path = Path.of("/workspace")
@@ -1008,7 +1011,7 @@ private fun testRetentionAndRestoreReconciliation() {
 
     // A live object restores normally, so the refusal above is reconciliation
     // and not a store that simply refuses every restore.
-    val fresh = provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    val fresh = evidenceRestoreStore(composition)
     val liveRestore = fresh.restore(snapshot)
     checkThat(
         liveRestore.restored.sorted() == snapshot.map { it.contentAddress }.sorted(),
@@ -1045,13 +1048,112 @@ private fun copiedStored(
     signerSpki,
 )
 
+private fun evidenceRestoreStore(vararg trusted: SyntheticEvidenceComposition): EvidenceBatchStore {
+    val target = provisionComposition()
+    val batchClass = EvidenceBatchClass.SYNTHETIC_RESULT
+    val history = trusted.flatMap { it.broker.signingPublicKeys(batchClass.keyId).entries }.associate { it.toPair() }
+    return EvidenceBatchStore(batchClass, target.broker, target.svid, target.counterparts, history)
+}
+
+private fun testRestoreUsesTrustedSigningHistory() {
+    val original = provisionComposition()
+    val rotated = provisionComposition()
+    val outsider = provisionComposition()
+    val batchClass = EvidenceBatchClass.SYNTHETIC_RESULT
+    val oldBatch = original.store(batchClass).submit(submission(seed = 710))
+    val newBatch = rotated.store(batchClass).submit(submission(seed = 711))
+    val unregistered = outsider.store(batchClass).submit(submission(seed = 712))
+    val history = original.broker.signingPublicKeys(batchClass.keyId)
+    val restored = EvidenceBatchStore(batchClass, rotated.broker, rotated.svid, rotated.counterparts, history)
+    checkThat(oldBatch.keyVersionId != newBatch.keyVersionId, "rotation fixture must have distinct versions")
+    checkThat(restored.restore(listOf(oldBatch, newBatch)).restored == listOf(oldBatch.contentAddress, newBatch.contentAddress),
+        "restore failed to admit both historical and current signing keys")
+    checkThat(Dsse.verify(batchClass, unregistered.envelopeBytes, unregistered.signerSpki).keyId == unregistered.keyVersionId,
+        "unregistered test signer must have a cryptographically valid envelope")
+    expectStoreRejection(EvidenceStoreRejectionReason.SIGNATURE_SELF_CHECK_FAILED, "restore unregistered signer") {
+        restored.restore(listOf(unregistered))
+    }
+    expectStoreRejection(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH, "restore different stored SPKI") {
+        evidenceRestoreStore(original).restore(listOf(copiedStored(oldBatch, signerSpki = unregistered.signerSpki)))
+    }
+    checkThat(restored.record(unregistered.contentAddress) == null, "unregistered signer became visible")
+}
+
+private fun testConcurrentCorrectionsHaveOneSuccessor() {
+    val store = provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    val root = store.submit(submission(seed = 713))
+    val ready = CountDownLatch(2)
+    val start = CountDownLatch(1)
+    Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+        try {
+            val corrections = (714..715).map { seed ->
+                executor.submit<Result<StoredEvidence>> {
+                    ready.countDown()
+                    check(start.await(5, TimeUnit.SECONDS))
+                    runCatching { store.submit(submission(seed = seed, supersedes = Sha256Digest.of(root.contentAddress))) }
+                }
+            }
+            checkThat(ready.await(5, TimeUnit.SECONDS), "corrections did not reach the starting point")
+            start.countDown()
+            val results = corrections.map { it.get(5, TimeUnit.SECONDS) }
+            val winner = results.mapNotNull { it.getOrNull() }.single()
+            val refusal = results.mapNotNull { it.exceptionOrNull() }.single() as? EvidenceStoreRejection
+            checkThat(refusal?.reason == EvidenceStoreRejectionReason.PREDECESSOR_ALREADY_SUPERSEDED,
+                "losing correction was not refused as a fork")
+            checkThat(store.current(root.lineageId)?.contentAddress == winner.contentAddress &&
+                store.lineage(root.lineageId).size == 2, "lineage contains inconsistent concurrent successors")
+        } finally {
+            start.countDown()
+        }
+    }
+}
+
+private fun testRetentionCannotResurrectAnInterleavedRestore() {
+    val store = provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    val saved = store.submit(submission(seed = 716))
+    val restoring = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val beforeRetaining = CountDownLatch(1)
+    val snapshot = object : AbstractCollection<StoredEvidence>() {
+        override val size = 1
+        override fun iterator(): Iterator<StoredEvidence> {
+            restoring.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            return listOf(saved).iterator()
+        }
+    }
+
+    Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+        try {
+            val restore = executor.submit<RestoreOutcome> { store.restore(snapshot) }
+            checkThat(restoring.await(5, TimeUnit.SECONDS), "restore did not reach snapshot iteration")
+            val retention = executor.submit<RetentionReconciliation> {
+                beforeRetaining.countDown()
+                store.reconcileRetention(saved.retentionUntil)
+            }
+            checkThat(beforeRetaining.await(5, TimeUnit.SECONDS), "retention did not reach the store")
+            checkThat(runCatching { retention.get(300, TimeUnit.MILLISECONDS) }
+                .exceptionOrNull() is java.util.concurrent.TimeoutException, "retention ran inside the restore transaction")
+            release.countDown()
+            restore.get(5, TimeUnit.SECONDS)
+            checkThat(retention.get(5, TimeUnit.SECONDS).expired == listOf(saved.contentAddress), "retention failed to expire the batch")
+            checkThat(store.isDeleted(saved.contentAddress) && store.record(saved.contentAddress) == null,
+                "restore republished an expired batch")
+            checkThat(store.restore(listOf(saved)).refusedAsDeleted == listOf(saved.contentAddress),
+                "subsequent restore failed to respect the deletion journal")
+        } finally {
+            release.countDown()
+        }
+    }
+}
+
 private fun testRestoreRunsTheCompleteAdmissionOracle() {
     val sourceComposition = provisionComposition()
     val sourceStore = sourceComposition.store(EvidenceBatchClass.SYNTHETIC_RESULT)
     val root = sourceStore.submit(submission(seed = 700))
     val successor = sourceStore.submit(submission(seed = 701, supersedes = Sha256Digest.of(root.contentAddress)))
 
-    val validStore = provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    val validStore = evidenceRestoreStore(sourceComposition)
     val valid = validStore.restore(listOf(root, successor))
     checkThat(valid.restored == listOf(root.contentAddress, successor.contentAddress), "valid ordered restore control failed")
     checkThat(validStore.current(root.lineageId)?.contentAddress == successor.contentAddress, "valid restore lost lineage")
@@ -1079,7 +1181,7 @@ private fun testRestoreRunsTheCompleteAdmissionOracle() {
 
     val forgedMetadata = copiedStored(root, createdAt = root.createdAt.plusSeconds(1))
     expectStoreRejection(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH, "restore forged typed metadata") {
-        provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT).restore(listOf(forgedMetadata))
+        evidenceRestoreStore(sourceComposition).restore(listOf(forgedMetadata))
     }
 
     val forgedSignature = copiedStored(root, envelopeBytes = root.envelopeBytes.clone().also { it[it.lastIndex - 2] = 'A'.code.toByte() })
@@ -1094,7 +1196,7 @@ private fun testRestoreRunsTheCompleteAdmissionOracle() {
     val competingSuccessor = competingStore.submit(
         submission(seed = 702, supersedes = Sha256Digest.of(competingRoot.contentAddress)),
     )
-    val forkStore = provisionComposition().store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    val forkStore = evidenceRestoreStore(sourceComposition, competingComposition)
     expectStoreRejection(EvidenceStoreRejectionReason.PREDECESSOR_ALREADY_SUPERSEDED, "restore fork") {
         forkStore.restore(listOf(root, successor, competingSuccessor))
     }
@@ -1712,6 +1814,9 @@ private val obligations: Map<String, String> = linkedMapOf(
     "O-AC2-04-supersession-and-lineage-rules" to "supersession-and-lineage",
     "O-AC2-05-retention-and-restore-reconciliation" to "retention-and-restore-reconciliation",
     "O-AC2-06-generic-class-fails-closed-without-its-counterpart" to "generic-class-counterpart-fail-closed",
+    "O-TRUSTED-HISTORIC-SIGNERS" to "restore-trusted-signing-history",
+    "O-CONCURRENT-CORRECTIONS" to "concurrent-corrections",
+    "O-INTERLEAVED-RETENTION-RESTORE" to "interleaved-retention-and-restore",
     "O-INHERITED-01-restore-runs-complete-admission-oracle" to "restore-complete-admission",
     "O-INHERITED-02-every-restored-value-runs-creation-equivalent-admission" to "protected-receipt-restore-admission",
     "O-INHERITED-03-typed-sub-second-and-maximum-payload-controls" to "typed-timestamp-and-payload-ceiling",
@@ -1776,6 +1881,9 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "content-address-and-immutability" to ::testContentAddressAndImmutability,
     "supersession-and-lineage" to ::testSupersessionAndLineage,
     "retention-and-restore-reconciliation" to ::testRetentionAndRestoreReconciliation,
+    "restore-trusted-signing-history" to ::testRestoreUsesTrustedSigningHistory,
+    "concurrent-corrections" to ::testConcurrentCorrectionsHaveOneSuccessor,
+    "interleaved-retention-and-restore" to ::testRetentionCannotResurrectAnInterleavedRestore,
     "restore-complete-admission" to ::testRestoreRunsTheCompleteAdmissionOracle,
     "protected-classes-access-custody" to ::testProtectedObjectClassesAccessAndCustody,
     "protected-deletion-erasure-restore" to ::testProtectedDeletionCryptoErasureAndRestore,

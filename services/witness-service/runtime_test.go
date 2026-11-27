@@ -1,0 +1,365 @@
+package witness
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	transparency "bg.openwallet/services/transparency-service"
+)
+
+func testTrustPins(t *testing.T, input VerifyInput) map[string]string {
+	t.Helper()
+	var capsule trustCapsule
+	if err := json.Unmarshal(input.CapsuleBytes, &capsule); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{capsule.RunID: input.ExpectedBootstrapSPKI}
+}
+
+func publicationWire(input VerifyInput) transparency.PublishHTTPRequest {
+	encode := base64.RawURLEncoding.EncodeToString
+	history := make(map[string]string, len(input.ProjectionHistory))
+	for key, projection := range input.ProjectionHistory {
+		history[key] = string(projection)
+	}
+	path := make([]string, len(input.ConsistencyPath))
+	for i, hash := range input.ConsistencyPath {
+		path[i] = hex.EncodeToString(hash[:])
+	}
+	return transparency.PublishHTTPRequest{
+		ManifestBase64URL: encode(input.ManifestBytes), BundleBase64URL: encode(input.BundleBytes),
+		CapsuleBase64URL: encode(input.CapsuleBytes), ExpectedBootstrapSPKI: input.ExpectedBootstrapSPKI,
+		ProjectionHistory: history, ConsistencyPath: path,
+	}
+}
+
+func postWire(t *testing.T, client *http.Client, endpoint string, wire any) (int, []byte, error) {
+	t.Helper()
+	body := mustJCS(t, wire)
+	response, err := client.Post(endpoint, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	defer response.Body.Close()
+	encoded, err := io.ReadAll(response.Body)
+	return response.StatusCode, encoded, err
+}
+
+func TestProductionRuntimeWiresVerifyAndDurableArchive(t *testing.T) {
+	fixture := newVerificationFixture(t, fixtureOptions{sequence: 1, witnessOffset: 2 * time.Minute, durableOffset: 3 * time.Minute})
+	genesis := fixture.predecessorInputs[0]
+	successor := fixture.input
+	var capsule trustCapsule
+	if err := json.Unmarshal(genesis.CapsuleBytes, &capsule); err != nil {
+		t.Fatal(err)
+	}
+
+	archive, err := OpenArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = archive.Close() })
+	runtime := NewRuntimeVerifier(archive, func() time.Time { return successor.DurableAt }, testTrustPins(t, genesis))
+	var witnessCalls atomic.Int32
+	var loseWitnessResponse atomic.Bool
+	witnessHandler := NewRuntimeHandler(runtime)
+	witnessServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		witnessCalls.Add(1)
+		if loseWitnessResponse.Swap(false) {
+			dropCommittedResponse(w, r, witnessHandler)
+			return
+		}
+		witnessHandler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(witnessServer.Close)
+	client, err := transparency.NewWitnessClient(witnessServer.URL, witnessServer.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var durableAt atomic.Value
+	durableAt.Store(genesis.DurableAt)
+	publisherRoot := t.TempDir()
+	publisher, err := transparency.OpenPublisher(publisherRoot, client, func() time.Time { return durableAt.Load().(time.Time) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = publisher.Close() })
+	handler := transparency.NewRuntimeHandler(publisher)
+	var losePublisherResponse atomic.Bool
+	publisherServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if losePublisherResponse.Swap(false) {
+			dropCommittedResponse(w, r, handler)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(publisherServer.Close)
+
+	genesisWire, successorWire := publicationWire(genesis), publicationWire(successor)
+	post := func(t *testing.T, wire transparency.PublishHTTPRequest, wantStatus int) []byte {
+		t.Helper()
+		status, body, err := postWire(t, publisherServer.Client(), publisherServer.URL+"/release", wire)
+		if err != nil || status != wantStatus {
+			t.Fatalf("publish status=%d want=%d body=%q err=%v", status, wantStatus, body, err)
+		}
+		return body
+	}
+	requireHead := func(t *testing.T, body []byte, wantDigest string) {
+		t.Helper()
+		var head transparency.Head
+		if err := json.Unmarshal(body, &head); err != nil || head.ManifestDigest != wantDigest {
+			t.Fatalf("wrong committed head: %+v err=%v", head, err)
+		}
+	}
+	rejected := genesisWire
+	var envelope bundle
+	if err := json.Unmarshal(genesis.BundleBytes, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope.WitnessBindings = nil
+	rejected.BundleBase64URL = base64.RawURLEncoding.EncodeToString(mustJCS(t, envelope))
+	genesisDigest, successorDigest := digest(genesis.ManifestBytes), digest(successor.ManifestBytes)
+
+	t.Run("rejected bundle leaves the digest paths free for a verified correction", func(t *testing.T) {
+		post(t, rejected, http.StatusBadRequest)
+		if _, err := publisher.Bundle(genesisDigest); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("rejected bundle occupied its path: %v", err)
+		}
+		if _, err := publisher.Manifest(genesisDigest); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("rejected manifest occupied its path: %v", err)
+		}
+		// Exercise upgrade from a former writer that staged directly at the digest path.
+		legacyPath := filepath.Join(publisherRoot, "transparency", "by-manifest-sha256", genesisDigest+".json")
+		if err := os.WriteFile(legacyPath, mustJCS(t, envelope), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		requireHead(t, post(t, genesisWire, http.StatusOK), genesisDigest)
+	})
+
+	t.Run("a lost witness response leaves a retryable publisher", func(t *testing.T) {
+		durableAt.Store(successor.DurableAt)
+		loseWitnessResponse.Store(true)
+		post(t, successorWire, http.StatusBadGateway)
+		if _, err := publisher.Bundle(successorDigest); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unconfirmed bundle occupied its path: %v", err)
+		}
+		heads, err := archive.Recover("bg-open-wallet.test/release-transparency/" + capsule.RunID)
+		if err != nil || len(heads) != 2 {
+			t.Fatalf("witness failed to archive before dropping the reply: heads=%v err=%v", heads, err)
+		}
+	})
+
+	t.Run("a lost publisher response returns the committed head on exact retry", func(t *testing.T) {
+		losePublisherResponse.Store(true)
+		status, _, err := postWire(t, publisherServer.Client(), publisherServer.URL+"/release", successorWire)
+		if err == nil || status != 0 {
+			t.Fatalf("expected a dropped publication response: status=%d err=%v", status, err)
+		}
+		calls := witnessCalls.Load()
+		requireHead(t, post(t, successorWire, http.StatusOK), successorDigest)
+		requireHead(t, post(t, genesisWire, http.StatusOK), genesisDigest)
+		if witnessCalls.Load() != calls {
+			t.Fatal("committed retry contacted the witness")
+		}
+	})
+
+	t.Run("conflicting bytes cannot replace a committed release", func(t *testing.T) {
+		post(t, rejected, http.StatusConflict)
+		differentCapsule := genesisWire
+		differentCapsule.CapsuleBase64URL = base64.RawURLEncoding.EncodeToString([]byte("{}"))
+		post(t, differentCapsule, http.StatusConflict)
+		differentPin := genesisWire
+		differentPin.ExpectedBootstrapSPKI = strings.Repeat("f", 64)
+		post(t, differentPin, http.StatusBadRequest)
+		chain, err := publisher.Recover()
+		if err != nil || len(chain) != 2 || chain[0].ManifestDigest != genesisDigest || chain[1].ManifestDigest != successorDigest {
+			t.Fatalf("conflict changed committed chain: chain=%v err=%v", chain, err)
+		}
+		if got, err := publisher.Bundle(genesisDigest); err != nil || !bytes.Equal(got, genesis.BundleBytes) {
+			t.Fatalf("conflict changed committed bundle: err=%v", err)
+		}
+	})
+}
+
+func dropCommittedResponse(w http.ResponseWriter, req *http.Request, handler http.Handler) {
+	record := httptest.NewRecorder()
+	handler.ServeHTTP(record, req)
+	if record.Code != http.StatusOK {
+		w.WriteHeader(record.Code)
+		return
+	}
+	conn, _, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	_ = conn.Close()
+}
+
+func TestRuntimeRequiresIndependentlyConfiguredRunPin(t *testing.T) {
+	fixture := newVerificationFixture(t, fixtureOptions{witnessOffset: 2 * time.Minute, durableOffset: 3 * time.Minute})
+	archive, err := OpenArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = archive.Close() })
+	request := publicationWire(fixture.input)
+	wire := VerifyHTTPRequest{ManifestBase64URL: request.ManifestBase64URL, BundleBase64URL: request.BundleBase64URL,
+		CapsuleBase64URL: request.CapsuleBase64URL, ExpectedBootstrapSPKI: request.ExpectedBootstrapSPKI,
+		DurableAt: fixture.input.DurableAt.UTC().Format("2006-01-02T15:04:05Z")}
+	now := func() time.Time { return fixture.input.DurableAt }
+	pins := testTrustPins(t, fixture.input)
+	differentRun := base64.RawURLEncoding.EncodeToString([]byte("fedcba9876543210"))
+	wrongPin := strings.Repeat("f", 64)
+	for _, tc := range []struct {
+		name      string
+		pins      map[string]string
+		assertion string
+		status    int
+	}{
+		{"unconfigured", nil, wire.ExpectedBootstrapSPKI, http.StatusServiceUnavailable},
+		{"unregistered run", map[string]string{differentRun: wire.ExpectedBootstrapSPKI}, wire.ExpectedBootstrapSPKI, http.StatusBadRequest},
+		{"payload pin disagrees with independent pin", pins, wrongPin, http.StatusBadRequest},
+		{"wire and capsule agree on an untrusted pin", testTrustPins(t, VerifyInput{CapsuleBytes: fixture.input.CapsuleBytes, ExpectedBootstrapSPKI: wrongPin}), wire.ExpectedBootstrapSPKI, http.StatusBadRequest},
+		{"configured run and assertion match", pins, wire.ExpectedBootstrapSPKI, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := NewRuntimeHandler(NewRuntimeVerifier(archive, now, tc.pins))
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				probe := httptest.NewRequest(method, "/verify-and-archive", nil)
+				probe.Header.Set("Content-Type", "application/json")
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, probe)
+				if response.Code != http.StatusBadRequest || strings.TrimSpace(response.Body.String()) != "request rejected" {
+					t.Fatalf("invalid %s probe: %d %q", method, response.Code, response.Body.String())
+				}
+			}
+			wire.ExpectedBootstrapSPKI = tc.assertion
+			req := httptest.NewRequest(http.MethodPost, "/verify-and-archive", bytes.NewReader(mustJCS(t, wire)))
+			req.Header.Set("Content-Type", "application/json")
+			res := httptest.NewRecorder()
+			handler.ServeHTTP(res, req)
+			if res.Code != tc.status {
+				t.Fatalf("HTTP %d want %d: %s", res.Code, tc.status, res.Body)
+			}
+		})
+	}
+}
+
+func TestRuntimeCanDecodeMaximumBundleAndClassifiesArchiveFailure(t *testing.T) {
+	fixture := newVerificationFixture(t, fixtureOptions{witnessOffset: 2 * time.Minute, durableOffset: 3 * time.Minute})
+	now := func() time.Time { return fixture.input.DurableAt }
+	archive, err := OpenArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = archive.Close() })
+	request := publicationWire(fixture.input)
+	wire := VerifyHTTPRequest{ManifestBase64URL: request.ManifestBase64URL, BundleBase64URL: request.BundleBase64URL,
+		CapsuleBase64URL: request.CapsuleBase64URL, ExpectedBootstrapSPKI: request.ExpectedBootstrapSPKI,
+		DurableAt: now().UTC().Format("2006-01-02T15:04:05Z")}
+	post := func(runtime *RuntimeVerifier, wire VerifyHTTPRequest) int {
+		req := httptest.NewRequest(http.MethodPost, "/verify-and-archive", bytes.NewReader(mustJCS(t, wire)))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		NewRuntimeHandler(runtime).ServeHTTP(res, req)
+		return res.Code
+	}
+	large := wire
+	large.BundleBase64URL = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{'a'}, MaximumBundleBytes))
+	if got := post(NewRuntimeVerifier(archive, now, nil), large); got != http.StatusServiceUnavailable {
+		t.Fatalf("maximum-sized wire bundle did not reach the trust lookup: HTTP %d", got)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := post(NewRuntimeVerifier(archive, now, testTrustPins(t, fixture.input)), wire); got != http.StatusInternalServerError {
+		t.Fatalf("closed local archive: got HTTP %d", got)
+	}
+}
+
+func TestParseTrustPins(t *testing.T) {
+	run := base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef"))
+	pin := strings.Repeat("a", 64)
+	encoded := string(mustJCS(t, map[string]string{run: pin}))
+	pins, err := ParseTrustPins(encoded)
+	if err != nil || pins[run] != pin {
+		t.Fatalf("valid configured run pin rejected: %v", err)
+	}
+	duplicate := "{" + encoded[1:len(encoded)-1] + "," + encoded[1:]
+	for _, invalid := range []string{"null", "[]", duplicate, encoded + "{}", string(mustJCS(t, map[string]string{run: "invalid"}))} {
+		if _, err := ParseTrustPins(invalid); err == nil {
+			t.Fatal("invalid pin configuration admitted")
+		}
+	}
+}
+
+func TestWritableRootsExcludeOtherProcesses(t *testing.T) {
+	publisherOpen := func(root string) (io.Closer, error) {
+		client, err := transparency.NewWitnessClient("http://localhost", http.DefaultClient)
+		if err != nil {
+			return nil, err
+		}
+		return transparency.OpenPublisher(root, client, time.Now)
+	}
+	archiveOpen := func(root string) (io.Closer, error) { return OpenArchive(root) }
+	stores := map[string]func(string) (io.Closer, error){"publisher": publisherOpen, "archive": archiveOpen}
+	if root := os.Getenv("BGOW_TEST_CONTENDED_ROOT"); root != "" {
+		open := stores[os.Getenv("BGOW_TEST_CONTENDED_STORE")]
+		store, err := open(root)
+		if err == nil {
+			_ = store.Close()
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			t.Fatalf("second process: expected EWOULDBLOCK, got %v", err)
+		}
+		return
+	}
+	for name, open := range stores {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			first, err := open(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer first.Close()
+			other, err := open(root)
+			if err == nil {
+				_ = other.Close()
+			}
+			if !errors.Is(err, syscall.EWOULDBLOCK) {
+				t.Fatalf("second store: expected EWOULDBLOCK, got %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWritableRootsExcludeOtherProcesses$")
+			cmd.Env = append(os.Environ(), "BGOW_TEST_CONTENDED_ROOT="+root, "BGOW_TEST_CONTENDED_STORE="+name)
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("cross-process lock check: %v\n%s", err, output)
+			}
+			if err := first.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := open(root)
+			if err != nil {
+				t.Fatalf("could not reopen after lock release: %v", err)
+			}
+			_ = reopened.Close()
+		})
+	}
+}

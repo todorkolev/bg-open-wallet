@@ -1,8 +1,10 @@
 package witness
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -10,26 +12,88 @@ import (
 	"time"
 )
 
+const (
+	maximumCapsuleBytes   = 1 << 20
+	maximumHistoryBytes   = 8 << 20
+	maximumHistoryEntries = 2880
+	maximumProofHashes    = 64
+	// The base64url fields need 4 bytes of JSON text for every 3 binary bytes.
+	// Budget up to 8 MiB for projection JWS strings and the remainder for JSON framing and proof hashes.
+	maximumRequestBytes = 16 << 20
+)
+
+var (
+	errTrustNotConfigured = errors.New("witness trust pins are not configured")
+	errArchiveUnavailable = errors.New("witness archive unavailable")
+)
+
 type RuntimeVerifier struct {
-	Archive *Archive
-	Now     func() time.Time
-	mu      sync.Mutex
+	Archive   *Archive
+	Now       func() time.Time
+	trustPins map[string]string
+	mu        sync.Mutex
+}
+
+// ParseTrustPins reads a JSON object mapping canonical run IDs to bootstrap SPKI SHA-256 pins.
+func ParseTrustPins(encoded string) (map[string]string, error) {
+	if encoded == "" {
+		return nil, nil
+	}
+	var pins map[string]string
+	if rejectDuplicateMembers([]byte(encoded)) != nil || json.Unmarshal([]byte(encoded), &pins) != nil || pins == nil {
+		return nil, errors.New("invalid witness trust pin configuration")
+	}
+	for runID, pin := range pins {
+		if validateRunID(runID) != nil || requireDigest(pin) != nil {
+			return nil, errors.New("invalid run ID or bootstrap SPKI pin in witness configuration")
+		}
+	}
+	return pins, nil
+}
+
+func NewRuntimeVerifier(archive *Archive, now func() time.Time, trustPins map[string]string) *RuntimeVerifier {
+	pins := make(map[string]string, len(trustPins))
+	for runID, pin := range trustPins {
+		pins[runID] = pin
+	}
+	return &RuntimeVerifier{Archive: archive, Now: now, trustPins: pins}
 }
 
 func (r *RuntimeVerifier) VerifyAndArchive(input VerifyInput) (Verification, error) {
+	return r.verifyAndArchive(context.Background(), input)
+}
+
+func (r *RuntimeVerifier) verifyAndArchive(ctx context.Context, input VerifyInput) (Verification, error) {
 	if r == nil || r.Archive == nil || r.Now == nil {
-		return Verification{}, errors.New("runtime verifier archive and clock are required")
+		return Verification{}, errArchiveUnavailable
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return Verification{}, err
+	}
+	if len(input.CapsuleBytes) == 0 || len(input.CapsuleBytes) > maximumCapsuleBytes {
+		return Verification{}, errors.New("capsule size outside contract")
+	}
 	var capsule trustCapsule
 	if err := decodeExactJCS(input.CapsuleBytes, &capsule); err != nil {
 		return Verification{}, err
 	}
+	if validateRunID(capsule.RunID) != nil {
+		return Verification{}, errors.New("invalid witness run ID")
+	}
+	if len(r.trustPins) == 0 {
+		return Verification{}, errTrustNotConfigured
+	}
+	pin, ok := r.trustPins[capsule.RunID]
+	if !ok || requireDigest(pin) != nil || input.ExpectedBootstrapSPKI != pin {
+		return Verification{}, errors.New("bootstrap SPKI assertion does not match the configured run pin")
+	}
+	input.ExpectedBootstrapSPKI = pin
 	origin := "bg-open-wallet.test/release-transparency/" + capsule.RunID
 	previous, err := r.Archive.VerificationPredecessor(origin, digest(input.ManifestBytes))
 	if err != nil {
-		return Verification{}, err
+		return Verification{}, fmt.Errorf("%w: %v", errArchiveUnavailable, err)
 	}
 	input.Previous = previous
 	verified, err := Verify(input)
@@ -48,9 +112,15 @@ func (r *RuntimeVerifier) VerifyAndArchive(input VerifyInput) (Verification, err
 	if input.Previous != nil {
 		previousHead = &input.Previous.Head
 	}
+	if err := ctx.Err(); err != nil {
+		return Verification{}, err
+	}
 	observation := Observation{Head: verified.Head, ManifestDigest: verified.ManifestDigest, NoteDigest: digest(note), Accepted: verified.Accepted, Previous: previousHead, ConsistencyPath: input.ConsistencyPath}
 	if err := r.Archive.Observe(observation, r.Now().UTC()); err != nil {
-		return Verification{}, err
+		if errors.Is(err, errObservationConflict) {
+			return Verification{}, err
+		}
+		return Verification{}, fmt.Errorf("%w: %v", errArchiveUnavailable, err)
 	}
 	return verified, nil
 }
@@ -78,7 +148,7 @@ func NewRuntimeHandler(runtime *RuntimeVerifier) http.Handler {
 			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
-		reader := http.MaxBytesReader(response, request.Body, MaximumBundleBytes+2*MaximumCheckpointData)
+		reader := http.MaxBytesReader(response, request.Body, maximumRequestBytes)
 		decoder := json.NewDecoder(reader)
 		decoder.DisallowUnknownFields()
 		var wire VerifyHTTPRequest
@@ -88,28 +158,43 @@ func NewRuntimeHandler(runtime *RuntimeVerifier) http.Handler {
 		}
 		manifest, err1 := strictRawURLDecode(wire.ManifestBase64URL, MaximumManifestBytes)
 		bundleBytes, err2 := strictRawURLDecode(wire.BundleBase64URL, MaximumBundleBytes)
-		capsule, err3 := strictRawURLDecode(wire.CapsuleBase64URL, 1048576)
+		capsule, err3 := strictRawURLDecode(wire.CapsuleBase64URL, maximumCapsuleBytes)
 		durableAt, err4 := parseTime(wire.DurableAt)
-		if err1 != nil || err2 != nil || err3 != nil || err4 != nil || requireDigest(wire.ExpectedBootstrapSPKI) != nil {
-			http.Error(response, "verification rejected", http.StatusUnprocessableEntity)
+		if err1 != nil || err2 != nil || err3 != nil || len(manifest) == 0 || len(bundleBytes) == 0 || len(capsule) == 0 || err4 != nil || requireDigest(wire.ExpectedBootstrapSPKI) != nil {
+			http.Error(response, "request rejected", http.StatusBadRequest)
+			return
+		}
+		if len(wire.ProjectionHistory) > maximumHistoryEntries || len(wire.ConsistencyPath) > maximumProofHashes {
+			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
 		history := make(map[string][]byte, len(wire.ProjectionHistory))
+		historyBytes := 0
 		for key, value := range wire.ProjectionHistory {
-			if requireDigest(key) != nil || digest([]byte(value)) != key {
-				http.Error(response, "verification rejected", http.StatusUnprocessableEntity)
+			historyBytes += len(value)
+			if historyBytes > maximumHistoryBytes || len(value) > maximumProjectionBytes || requireDigest(key) != nil || digest([]byte(value)) != key {
+				http.Error(response, "request rejected", http.StatusBadRequest)
 				return
 			}
 			history[key] = []byte(value)
 		}
 		path, err := decodeHashPath(wire.ConsistencyPath)
 		if err != nil {
-			http.Error(response, "verification rejected", http.StatusUnprocessableEntity)
+			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
-		verified, err := runtime.VerifyAndArchive(VerifyInput{ManifestBytes: manifest, BundleBytes: bundleBytes, CapsuleBytes: capsule, ExpectedBootstrapSPKI: wire.ExpectedBootstrapSPKI, ProjectionHistory: history, ConsistencyPath: path, DurableAt: durableAt})
+		verified, err := runtime.verifyAndArchive(request.Context(), VerifyInput{ManifestBytes: manifest, BundleBytes: bundleBytes, CapsuleBytes: capsule, ExpectedBootstrapSPKI: wire.ExpectedBootstrapSPKI, ProjectionHistory: history, ConsistencyPath: path, DurableAt: durableAt})
 		if err != nil {
-			http.Error(response, "verification rejected", http.StatusUnprocessableEntity)
+			switch {
+			case errors.Is(err, errTrustNotConfigured):
+				http.Error(response, "witness unavailable", http.StatusServiceUnavailable)
+			case errors.Is(err, errArchiveUnavailable):
+				http.Error(response, "archive unavailable", http.StatusInternalServerError)
+			case errors.Is(err, errObservationConflict), errors.Is(err, errReleasePredecessorConflict):
+				http.Error(response, "checkpoint conflict", http.StatusConflict)
+			default:
+				http.Error(response, "request rejected", http.StatusBadRequest)
+			}
 			return
 		}
 		response.Header().Set("Content-Type", "application/json")

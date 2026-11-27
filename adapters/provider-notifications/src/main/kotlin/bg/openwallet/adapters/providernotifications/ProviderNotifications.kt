@@ -72,7 +72,7 @@ class ProviderNotifications(
     private data class Row(
         val providerId: String, val action: RegistryAction, val metadataExpiry: Instant, val payloadExpiry: Instant,
         var event: ProviderEvent?,
-        val etag: String, var payload: Ts2Package?, var delivery: Delivery,
+        val etag: String, var payload: Ts2Package?, var delivery: Delivery, var inFlight: Boolean = false,
     )
     private val entries = mutableMapOf<Pair<String, Long>, Row>()
     private val etagPattern = Regex("\"[A-Za-z0-9_-]{1,96}\"")
@@ -102,38 +102,53 @@ class ProviderNotifications(
         return queued
     }
 
-    @Synchronized
     fun attempt(providerId: String, version: Long): Delivery {
-        purge()
-        val row = requireEntry(providerId, version)
-        if (row.delivery.state !in setOf(DeliveryState.QUEUED, DeliveryState.SUBMITTED)) return row.delivery
-        val payload = row.payload ?: fail(NotificationReason.EXPIRED)
-        try {
-            registry.requireDispatchAuthority(checkNotNull(row.event))
-        } catch (_: RegistryRefusal) {
-            row.clearPayload()
-            row.delivery = row.delivery.copy(state = DeliveryState.SUPERSEDED)
-            return row.delivery
-        }
-        val attempts = row.delivery.attempts + 1
-        row.delivery = row.delivery.copy(state = DeliveryState.SUBMITTED, attempts = attempts)
-        val result = try {
-            receiver.submit(SYNTHETIC_TS2_RECEIVER, payload, row.etag)
-        } catch (_: java.io.IOException) {
-            Ts2Reply.Timeout
-        }
-        when (result) {
-            is Ts2Reply.Accepted -> {
-                val receipt = result.receipt
-                row.delivery = if (matches(row, receipt)) row.delivery.copy(state = DeliveryState.ACCEPTED,
-                    receipt = receipt.copy(published = false)) else row.delivery.copy(state = DeliveryState.DRIFT)
+        val (row, payload, submitted) = synchronized(this) {
+            purge()
+            val row = requireEntry(providerId, version)
+            if (row.inFlight || row.delivery.state !in setOf(DeliveryState.QUEUED, DeliveryState.SUBMITTED)) {
+                return row.delivery
             }
-            Ts2Reply.Rejected -> row.delivery = row.delivery.copy(state = DeliveryState.REJECTED)
-            Ts2Reply.StaleEtag -> row.delivery = row.delivery.copy(state = DeliveryState.STALE_ETAG)
-            Ts2Reply.Timeout -> if (attempts >= maxAttempts) row.delivery = row.delivery.copy(state = DeliveryState.AMBIGUOUS)
+            val payload = row.payload ?: fail(NotificationReason.EXPIRED)
+            try {
+                registry.requireDispatchAuthority(checkNotNull(row.event))
+            } catch (_: RegistryRefusal) {
+                row.clearPayload()
+                row.delivery = row.delivery.copy(state = DeliveryState.SUPERSEDED)
+                return row.delivery
+            }
+            val submitted = row.delivery.copy(state = DeliveryState.SUBMITTED, attempts = row.delivery.attempts + 1)
+            row.delivery = submitted
+            row.inFlight = true
+            Triple(row, payload, submitted)
         }
-        if (row.delivery.state != DeliveryState.SUBMITTED) row.clearPayload()
-        return row.delivery
+
+        try {
+            val result = try {
+                receiver.submit(SYNTHETIC_TS2_RECEIVER, payload, row.etag)
+            } catch (_: java.io.IOException) {
+                Ts2Reply.Timeout
+            }
+            return synchronized(this) {
+                purge()
+                val current = requireEntry(providerId, version)
+                if (current !== row || current.delivery !== submitted) return@synchronized current.delivery
+                row.delivery = when (result) {
+                    is Ts2Reply.Accepted -> {
+                        val receipt = result.receipt
+                        if (matches(row, receipt)) submitted.copy(state = DeliveryState.ACCEPTED,
+                            receipt = receipt.copy(published = false)) else submitted.copy(state = DeliveryState.DRIFT)
+                    }
+                    Ts2Reply.Rejected -> submitted.copy(state = DeliveryState.REJECTED)
+                    Ts2Reply.StaleEtag -> submitted.copy(state = DeliveryState.STALE_ETAG)
+                    Ts2Reply.Timeout -> if (submitted.attempts >= maxAttempts) submitted.copy(state = DeliveryState.AMBIGUOUS) else submitted
+                }
+                if (row.delivery.state != DeliveryState.SUBMITTED) row.clearPayload()
+                row.delivery
+            }
+        } finally {
+            synchronized(this) { row.inFlight = false }
+        }
     }
 
     @Synchronized

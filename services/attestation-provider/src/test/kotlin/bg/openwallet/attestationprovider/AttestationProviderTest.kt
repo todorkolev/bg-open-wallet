@@ -41,6 +41,8 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.Date
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -427,6 +429,7 @@ private class Fixture(
     }
     fun client(): RawH2Client = RawH2Client(application.localPort, tls.root)
     fun port(): Int = application.localPort
+    fun stopIngress() = application.close()
     fun dpop(key: KeyPair, accessToken: String, htu: String = service.credentialEndpoint()): String = Jose.sign(
         JSON.createObjectNode().put("alg", "ES256").set("jwk", PublicJwk.fromKey(key.public).node()).put("typ", "dpop+jwt"),
         JSON.createObjectNode().put("ath", oracleSha256B64(accessToken)).put("htm", "POST").put("htu", htu)
@@ -699,6 +702,93 @@ private fun testTransportAndReleaseWindow() = Fixture("transport-window").use { 
     println("PROOF transport-and-release-window tls=1.3-only alpn=h2-only hpack=literal-never-indexed no_huffman=true table_zero=true exact_header_order=true request_bad_frame=refused response_frames=64x16384 release_ms=${badFrame.elapsedMillis}")
 }
 
+private fun testIngressBoundsBeforeBodyRead() = Fixture("ingress-bounds").use { fixture ->
+    val client = fixture.client()
+    val request = fixture.prepare()
+    val cases = listOf(
+        nonceHeaders(fixture.runId) to CanonicalAttestationProfile.nonceRequestBytes,
+        credentialHeaders(fixture.runId, request.accessToken, fixture.dpop(request.dpopKey, request.accessToken)) to
+            CanonicalAttestationProfile.credentialRequestBytes,
+    )
+    for ((headers, exactBytes) in cases) {
+        val wrongLength = headers.map { (name, value) ->
+            name to if (name == "content-length") (exactBytes + 1).toString() else value
+        }
+        val responseBudget = CanonicalAttestationProfile.releaseMaximumMillis.toInt() + 1_000
+        val refusal = client.exchange(wrongLength, ByteArray(0), headersOnly = true, readTimeoutMillis = responseBudget)
+        val paddedBytes = if (exactBytes == CanonicalAttestationProfile.nonceRequestBytes) {
+            CanonicalAttestationProfile.nonceResponseBytes
+        } else {
+            CanonicalAttestationProfile.credentialResponseBytes
+        }
+        check(refusal.status == 400 && refusal.body.size == paddedBytes)
+        check(JSON.readTree(BgowPad.decode(ExactBytes(refusal.body), paddedBytes))["error"].asString() == "wrong_header")
+        check(refusal.elapsedMillis in CanonicalAttestationProfile.releaseMinimumMillis..responseBudget.toLong()) {
+            "padded refusal took ${refusal.elapsedMillis} ms including TLS transfer"
+        }
+    }
+
+    val blocks = listOf(
+        byteArrayOf(0x10, 0x7f, 1), // The string length exceeds the remaining header block.
+        byteArrayOf(0x10, 0x7f) + ByteArray(4) { 0x80.toByte() } + byteArrayOf(8), // Integer exceeds Int.MAX_VALUE.
+        byteArrayOf(0x10, 0x7f, 0x80.toByte()), // Truncated length.
+    )
+    for (block in blocks) {
+        check(runCatching {
+            client.exchange(emptyList(), ByteArray(0), rawHeaderBlock = block, readTimeoutMillis = 3_000)
+        }.isFailure)
+    }
+    check(fixture.service.state().isEmpty() && fixture.status.allocations == 0)
+}
+
+private fun testShutdownClosesStalledHandshake(): Unit = Fixture("stalled-handshake").use { fixture ->
+    Socket("127.0.0.1", fixture.port()).use { stalled ->
+        stalled.soTimeout = 2_000
+        // A later complete TLS request demonstrates that the listener advanced beyond the stalled connection.
+        val metadata = listOf(":method" to "GET", ":scheme" to "https", ":authority" to "attest.bg-open-wallet.test",
+            ":path" to "/.well-known/openid-credential-issuer")
+        check(fixture.client().exchange(metadata, ByteArray(0), readTimeoutMillis = 2_000).status == 200)
+        CompletableFuture.runAsync { fixture.stopIngress() }.get(2, TimeUnit.SECONDS)
+        // JSSE can send a TLS alert before closing an unfinished handshake.
+        stalled.getInputStream().readAllBytes()
+    }
+}
+
+private fun testCommitAndReplayPersistenceFailure() = Fixture("state-persistence-failure").use { fixture ->
+    check(fixture.issue(fixture.prepare()).status == 200)
+    val committed = fixture.service.state().single()
+    val association = committed.copy(phase = BatchPhase.ASSOCIATED, committedAt = null)
+    val directory = Files.createTempDirectory("attestation-state-persistence-")
+    try {
+        val path = directory.resolve("state.jcs")
+        val backup = directory.resolve("prior.jcs")
+        val store = AttestationStateStore(path)
+        val jti = association.grantJti
+        val now = fixture.clock.instant()
+        store.prepare(association)
+        fun obstructSnapshot(operation: () -> Unit) {
+            Files.move(path, backup)
+            Files.createDirectory(path)
+            try { check(runCatching(operation).exceptionOrNull() is java.io.IOException) }
+            finally { Files.delete(path); Files.move(backup, path) }
+        }
+
+        obstructSnapshot { store.commit(jti, now) }
+        check(store.findByGrant(jti)?.phase == BatchPhase.ASSOCIATED && store.findByGrant(jti)?.committedAt == null)
+        check(AttestationStateStore(path).findByGrant(jti)?.phase == BatchPhase.ASSOCIATED)
+        store.commit(jti, now)
+        check(AttestationStateStore(path).findByGrant(jti)?.committedAt == now)
+
+        obstructSnapshot { store.markReplayed(jti) }
+        check(store.findByGrant(jti)?.replayed == false)
+        check(AttestationStateStore(path).findByGrant(jti)?.replayed == false)
+        store.markReplayed(jti)
+        check(store.findByGrant(jti)?.replayed == true && AttestationStateStore(path).findByGrant(jti)?.replayed == true)
+    } finally {
+        deleteTree(directory)
+    }
+}
+
 private fun testFixedRecoveryAndInvalidNonce() {
     Fixture("invalid-nonce").use { fixture ->
         val epoch = "shared-invalid-nonce-epoch"
@@ -849,6 +939,9 @@ private fun testObligationMap() {
 }
 
 private val TESTS = linkedMapOf<String, () -> Unit>(
+    "ingress-bounds-before-body-read" to ::testIngressBoundsBeforeBodyRead,
+    "shutdown-closes-stalled-handshake" to ::testShutdownClosesStalledHandshake,
+    "commit-and-replay-persistence-failure" to ::testCommitAndReplayPersistenceFailure,
     "exact-batch-over-http2" to ::testExactBatchOverHttp2,
     "run-id-startup-shape" to ::testRunIdStartupShape,
     "durable-association-and-crash-recovery" to ::testDurableAssociationAndCrashRecovery,
@@ -984,6 +1077,9 @@ private class RawH2Client(
         headerTableSize: Int = 0,
         headerRepresentation: Int = 0x10,
         huffmanFirstName: Boolean = false,
+        headersOnly: Boolean = false,
+        rawHeaderBlock: ByteArray? = null,
+        readTimeoutMillis: Int = 35_000,
     ): H2Result {
         Socket("127.0.0.1", port).use { raw ->
             val socket = context.socketFactory.createSocket(raw, "attest.bg-open-wallet.test", port, true) as SSLSocket
@@ -992,12 +1088,12 @@ private class RawH2Client(
                 arrayOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384")
             socket.sslParameters = socket.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS"; applicationProtocols = this@RawH2Client.applicationProtocols }
             socket.startHandshake()
-            socket.soTimeout = 35_000; val output = socket.getOutputStream().buffered(); val input = socket.getInputStream().buffered()
+            socket.soTimeout = readTimeoutMillis; val output = socket.getOutputStream().buffered(); val input = socket.getInputStream().buffered()
             output.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
             writeFrame(output, 4, 0, 0, ByteBuffer.allocate(12).putShort(1.toShort()).putInt(headerTableSize)
                 .putShort(4.toShort()).putInt(-1).array())
-            val encoded = encodeHeaders(headers, headerRepresentation, huffmanFirstName)
-            writeFrame(output, 1, if (body.isEmpty()) 5 else 4, 1, encoded)
+            val encoded = rawHeaderBlock ?: encodeHeaders(headers, headerRepresentation, huffmanFirstName)
+            writeFrame(output, 1, if (body.isEmpty() && !headersOnly) 5 else 4, 1, encoded)
             var offset = 0
             while (offset < body.size) {
                 val count = minOf(requestFrameSize, body.size - offset)

@@ -70,6 +70,8 @@ private class FullFixture : AutoCloseable {
     }
 
     override fun close() {
+        service.close()
+        Files.deleteIfExists(root.resolve(JOURNAL_LOCK_FILE))
         Files.deleteIfExists(state)
         Files.delete(root)
     }
@@ -100,6 +102,7 @@ internal fun fullIncidentPartialDispatchReplayAndDeadline() = FullFixture().use 
     f.containmentOutcome = ActionOutcome.PENDING
     f.recorded(f.service.contain(containment, case), IncidentPhase.CONTAINMENT, IncidentProgressState.PENDING)
     check(f.service.dispatch(notice, case, Recipient.COMMISSION) == FullIncidentResult.Refused(IncidentProgressReason.INVALID_TRANSITION))
+    f.service.close()
     f.service = f.newService()
     f.containmentOutcome = ActionOutcome.SUCCEEDED
     f.recorded(f.service.contain(containment, case), IncidentPhase.CONTAINMENT, IncidentProgressState.COMMITTED)
@@ -111,6 +114,7 @@ internal fun fullIncidentPartialDispatchReplayAndDeadline() = FullFixture().use 
     f.timeoutAfterDispatch = true
     val lostReceipt = f.recorded(f.service.dispatch(notice, case, Recipient.COMMISSION), IncidentPhase.DISPATCH, IncidentProgressState.FAILED)
     check(lostReceipt.reason == IncidentProgressReason.BACKEND_TIMEOUT)
+    f.service.close()
     f.service = f.newService()
     f.timeoutAfterDispatch = false
     val committed = f.service.dispatch(notice, case, Recipient.COMMISSION) as FullIncidentResult.Recorded
@@ -124,6 +128,7 @@ internal fun fullIncidentPartialDispatchReplayAndDeadline() = FullFixture().use 
     val expired = f.recorded(f.service.dispatch(UUID.randomUUID(), case, Recipient.NATIONAL_SPOC),
         IncidentPhase.DISPATCH, IncidentProgressState.FAILED)
     check(expired.reason == IncidentProgressReason.DEADLINE_EXPIRED && f.dispatchHops.size == 3)
+    f.service.close()
     check(runCatching {
         FullIncidentOrchestration(f.state, "different-run-0000", { f.now }, f.authority, f.containment, f.dispatch)
     }.isFailure)

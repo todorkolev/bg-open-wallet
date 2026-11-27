@@ -3,6 +3,7 @@ package bg.openwallet.attestationprovider
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.EOFException
+import java.io.IOException
 import java.net.InetAddress
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -10,7 +11,9 @@ import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.ExtendedSSLSession
@@ -24,7 +27,9 @@ private data class RawRequest(val headers: List<Header>, val body: ByteArray, va
     fun value(name: String): String? = headers.filter { it.name == name }.singleOrNull()?.value
 }
 private data class WireResponse(val status: Int, val headers: List<Header>, val body: ByteArray, val timed: Boolean)
-private class RequestWireFailure(val requestHeaders: List<Header>, val path: String?, val completedAtNanos: Long) : RuntimeException()
+private class RequestWireFailure(
+    val requestHeaders: List<Header>, val path: String?, val completedAtNanos: Long, val genericRefusal: Boolean = false,
+) : RuntimeException()
 
 /**
  * Component-owned inner HTTP/2 ingress. TLS termination supplies the authenticated h2 connection;
@@ -40,22 +45,47 @@ internal class CanonicalH2Server(
     private val server = tlsContext(tlsMaterial).serverSocketFactory.createServerSocket(port, 50, bindAddress) as SSLServerSocket
     private val running = AtomicBoolean(true)
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
-    private val acceptor = Thread.ofVirtual().name("svc-attest-h2-accept").start {
-        while (running.get()) try {
-            val socket = server.accept()
-            executor.submit { handle(socket) }
-        } catch (_: java.net.SocketException) { break }
-    }
-    val localPort: Int get() = server.localPort
-
-    override fun close() {
-        running.set(false); server.close(); acceptor.join(); executor.close()
-    }
+    private val permits = Semaphore(32)
+    private val active = ConcurrentHashMap.newKeySet<Socket>()
 
     init {
         server.enabledProtocols = arrayOf("TLSv1.3")
         server.enabledCipherSuites = arrayOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384")
         server.sslParameters = server.sslParameters.apply { applicationProtocols = arrayOf("h2"); useCipherSuitesOrder = true }
+    }
+
+    private val acceptor = Thread.ofVirtual().name("svc-attest-h2-accept").start {
+        while (running.get()) {
+            val socket = try { server.accept() } catch (_: java.net.SocketException) { break }
+            if (!permits.tryAcquire()) {
+                closeSocket(socket)
+                continue
+            }
+            active.add(socket)
+            executor.execute {
+                try {
+                    handle(socket)
+                } catch (_: IOException) {
+                    // TLS or transport failure before a request could be attributed.
+                } finally {
+                    active.remove(socket)
+                    permits.release()
+                }
+            }
+        }
+    }
+    val localPort: Int get() = server.localPort
+
+    override fun close() {
+        if (!running.getAndSet(false)) return
+        server.close()
+        acceptor.join()
+        active.forEach(::closeSocket)
+        executor.close()
+    }
+
+    private fun closeSocket(socket: Socket) {
+        try { socket.close() } catch (_: IOException) { }
     }
 
     private fun handle(socket: Socket) {
@@ -64,6 +94,7 @@ internal class CanonicalH2Server(
             tls.enabledProtocols = arrayOf("TLSv1.3")
             tls.enabledCipherSuites = arrayOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384")
             tls.sslParameters = tls.sslParameters.apply { applicationProtocols = arrayOf("h2"); useCipherSuitesOrder = true }
+            tls.soTimeout = 5_000
             tls.startHandshake()
             val sni = (tls.session as? ExtendedSSLSession)?.requestedServerNames?.singleOrNull() as? SNIHostName
             if (tls.applicationProtocol != "h2" || sni?.asciiName != "attest.bg-open-wallet.test" || tls.session.protocol != "TLSv1.3") return
@@ -74,7 +105,7 @@ internal class CanonicalH2Server(
                 val request = readRequest(input, output)
                 writeResponse(output, route(request), request.completedAtNanos)
             } catch (failure: RequestWireFailure) {
-                val response = attributedFailure(failure.path, failure.requestHeaders)
+                val response = if (failure.genericRefusal) generic(404) else attributedFailure(failure.path, failure.requestHeaders)
                 if (response != null) writeResponse(output, response, failure.completedAtNanos)
             } catch (_: Exception) {
                 // An unframeable or unauthenticated message cannot be attributed; close without an oracle.
@@ -111,9 +142,16 @@ internal class CanonicalH2Server(
             throw RequestWireFailure(headers, path, System.nanoTime())
         }
         if (headerFrame.flags and 1 != 0) return RawRequest(headers, ByteArray(0), System.nanoTime())
-        val declared = headers.singleOrNull { it.name == "content-length" }?.value?.toIntOrNull()
-            ?: throw RequestWireFailure(headers, path, System.nanoTime())
-        val body = ByteArray(declared); var offset = 0
+        val declared = when (path) {
+            java.net.URI(service.nonceEndpoint()).rawPath -> CanonicalAttestationProfile.nonceRequestBytes
+            java.net.URI(service.credentialEndpoint()).rawPath -> CanonicalAttestationProfile.credentialRequestBytes
+            else -> throw RequestWireFailure(headers, path, System.nanoTime(), genericRefusal = true)
+        }
+        if (headers.singleOrNull { it.name == "content-length" }?.value != declared.toString()) {
+            throw RequestWireFailure(headers, path, System.nanoTime())
+        }
+        val body = ByteArray(declared)
+        var offset = 0
         while (offset < declared) {
             val frame = try { readFrame(input) } catch (_: Exception) { throw RequestWireFailure(headers, path, System.nanoTime()) }
             if (frame.type != 0 || frame.stream != 1 || frame.payload.isEmpty() || frame.payload.size != minOf(16_384, declared - offset) ||
@@ -245,10 +283,20 @@ internal class CanonicalH2Server(
         if (first and 0x80 != 0) throw IllegalArgumentException("Huffman is prohibited")
         var length = first and 0x7f
         if (length == 0x7f) {
-            var shift = 0; length = 0x7f
-            while (true) { val next = buffer.get().toInt() and 0xff; length += (next and 0x7f) shl shift; if (next and 0x80 == 0) break; shift += 7 }
+            var shift = 0
+            while (true) {
+                require(buffer.hasRemaining() && shift <= 28) { "invalid HPACK string length" }
+                val next = buffer.get().toInt() and 0xff
+                val part = next and 0x7f
+                require(part <= (Int.MAX_VALUE - length) ushr shift) { "HPACK string length overflow" }
+                length += part shl shift
+                if (next and 0x80 == 0) break
+                shift += 7
+            }
         }
-        val bytes = ByteArray(length); buffer.get(bytes)
+        require(length <= buffer.remaining()) { "HPACK string exceeds header block" }
+        val bytes = ByteArray(length)
+        buffer.get(bytes)
         return bytes.toString(StandardCharsets.US_ASCII).also { if (it.any { c -> c.code !in 0x20..0x7e }) throw IllegalArgumentException() }
     }
     private fun encodeNeverIndexed(headers: List<Header>): ByteArray {

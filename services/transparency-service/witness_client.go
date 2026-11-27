@@ -2,9 +2,11 @@ package transparency
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -34,7 +36,7 @@ type witnessVerifyRequest struct {
 	DurableAt             string            `json:"durable_at"`
 }
 
-func (c *WitnessClient) Verify(manifest, bundle, capsule []byte, expectedPin string, history map[string][]byte, consistencyPath []string, durableAt time.Time) (VerifiedBundle, error) {
+func (c *WitnessClient) Verify(ctx context.Context, manifest, bundle, capsule []byte, expectedPin string, history map[string][]byte, consistencyPath []string, durableAt time.Time) (VerifiedBundle, error) {
 	projectionHistory := make(map[string]string, len(history))
 	for key, value := range history {
 		projectionHistory[key] = string(value)
@@ -44,32 +46,40 @@ func (c *WitnessClient) Verify(manifest, bundle, capsule []byte, expectedPin str
 	if err != nil {
 		return VerifiedBundle{}, err
 	}
-	request, err := http.NewRequest(http.MethodPost, c.endpoint+"/verify-and-archive", bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint+"/verify-and-archive", bytes.NewReader(body))
 	if err != nil {
 		return VerifiedBundle{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	response, err := c.client.Do(request)
 	if err != nil {
-		return VerifiedBundle{}, err
+		return VerifiedBundle{}, fmt.Errorf("%w: %w", ErrWitnessUnavailable, err)
 	}
 	defer response.Body.Close()
-	limited := io.LimitReader(response.Body, 4097)
-	encoded, err := io.ReadAll(limited)
-	if err != nil {
-		return VerifiedBundle{}, err
+	switch response.StatusCode {
+	case http.StatusOK:
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return VerifiedBundle{}, ErrReleaseRejected
+	case http.StatusConflict:
+		return VerifiedBundle{}, ErrCASConflict
+	default:
+		return VerifiedBundle{}, fmt.Errorf("%w: HTTP %d", ErrWitnessUnavailable, response.StatusCode)
 	}
-	if response.StatusCode != http.StatusOK || len(encoded) > 4096 {
-		return VerifiedBundle{}, errors.New("witness rejected release evidence")
+	encoded, err := io.ReadAll(io.LimitReader(response.Body, 4097))
+	if err != nil {
+		return VerifiedBundle{}, fmt.Errorf("%w: %w", ErrWitnessUnavailable, err)
+	}
+	if len(encoded) > 4096 {
+		return VerifiedBundle{}, fmt.Errorf("%w: response exceeds size limit", ErrWitnessUnavailable)
 	}
 	var result VerifiedBundle
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&result) != nil || decoder.Decode(new(any)) != io.EOF {
-		return VerifiedBundle{}, errors.New("witness response schema invalid")
+		return VerifiedBundle{}, fmt.Errorf("%w: response schema invalid", ErrWitnessUnavailable)
 	}
 	if requireDigest(result.ManifestDigest) != nil || requireDigest(result.PreviousDigest) != nil {
-		return VerifiedBundle{}, errors.New("witness response digest invalid")
+		return VerifiedBundle{}, fmt.Errorf("%w: response digest invalid", ErrWitnessUnavailable)
 	}
 	return result, nil
 }

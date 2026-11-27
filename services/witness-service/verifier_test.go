@@ -1,7 +1,6 @@
 package witness
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -14,8 +13,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math/big"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,8 +20,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	transparency "bg.openwallet/services/transparency-service"
 )
 
 type fixtureOptions struct {
@@ -221,7 +216,8 @@ func runtimeWithAcceptedPredecessors(t *testing.T, fixture verificationFixture) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := &RuntimeVerifier{Archive: archive, Now: func() time.Time { return fixture.input.DurableAt }}
+	t.Cleanup(func() { _ = archive.Close() })
+	runtime := NewRuntimeVerifier(archive, func() time.Time { return fixture.input.DurableAt }, testTrustPins(t, fixture.input))
 	for sequence, predecessor := range fixture.predecessorInputs {
 		predecessor.Previous = nil
 		if _, err := runtime.VerifyAndArchive(predecessor); err != nil {
@@ -510,51 +506,13 @@ func TestC2SPWitnessKeyIDsMatchPinnedSpecBytes(t *testing.T) {
 	}
 }
 
-func TestProductionRuntimeWiresVerifyAndDurableArchive(t *testing.T) {
-	fixture := newVerificationFixture(t, fixtureOptions{witnessOffset: 2 * time.Minute, durableOffset: 3 * time.Minute})
-	archive, err := OpenArchive(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := &RuntimeVerifier{Archive: archive, Now: func() time.Time { return fixture.input.DurableAt }}
-	witnessServer := httptest.NewServer(NewRuntimeHandler(runtime))
-	defer witnessServer.Close()
-	witnessClient, err := transparency.NewWitnessClient(witnessServer.URL, witnessServer.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
-	publisher, err := transparency.OpenPublisher(t.TempDir(), witnessClient, func() time.Time { return fixture.input.DurableAt })
-	if err != nil {
-		t.Fatal(err)
-	}
-	transparencyServer := httptest.NewServer(transparency.NewRuntimeHandler(publisher))
-	defer transparencyServer.Close()
-	wire := transparency.PublishHTTPRequest{ManifestBase64URL: base64.RawURLEncoding.EncodeToString(fixture.input.ManifestBytes), BundleBase64URL: base64.RawURLEncoding.EncodeToString(fixture.input.BundleBytes), CapsuleBase64URL: base64.RawURLEncoding.EncodeToString(fixture.input.CapsuleBytes), ExpectedBootstrapSPKI: fixture.input.ExpectedBootstrapSPKI, ProjectionHistory: map[string]string{}, ConsistencyPath: []string{}}
-	body := mustJCS(t, wire)
-	response, err := http.Post(transparencyServer.URL+"/release", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		t.Fatalf("production cross-service path rejected valid release: %s", response.Status)
-	}
-	chain, err := publisher.Recover()
-	if err != nil || len(chain) != 1 || chain[0].ManifestDigest != digest(fixture.input.ManifestBytes) {
-		t.Fatalf("production transparency path did not publish verified head: chain=%v err=%v", chain, err)
-	}
-	heads, err := archive.Recover("bg-open-wallet.test/release-transparency/MDEyMzQ1Njc4OWFiY2RlZg")
-	if err != nil || len(heads) != 1 {
-		t.Fatalf("production verification was not durably archived: heads=%d err=%v", len(heads), err)
-	}
-}
-
 func TestAcceptanceCriterion3ArchiveGossipRecoveryAndRetention(t *testing.T) {
 	root := t.TempDir()
 	archive, err := OpenArchive(root)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = archive.Close() })
 	origin := "bg-open-wallet.test/release-transparency/run"
 	leafA := LeafHash([]byte("manifest-a"))
 	leafB := LeafHash([]byte("manifest-b"))

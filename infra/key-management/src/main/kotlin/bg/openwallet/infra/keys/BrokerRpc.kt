@@ -8,6 +8,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.security.cert.X509Certificate
 import java.time.Instant
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -229,6 +230,9 @@ class BrokerRpcServer(
     private val operations: OpaqueKeyOperations,
 ) : AutoCloseable {
     private val socket = tls.serverSocketFactory.createServerSocket() as SSLServerSocket
+    // Admission bounds submitted work and tracks sockets that must be closed on shutdown.
+    private val active = mutableSetOf<SSLSocket>()
+    private val executor = Executors.newVirtualThreadPerTaskExecutor()
     private val running = AtomicBoolean(true)
 
     init {
@@ -245,16 +249,35 @@ class BrokerRpcServer(
                 if (!running.get()) return
                 throw failure
             }
-            try {
-                peer.use { handle(it) }
-            } catch (_: IOException) {
-                // A malformed or unauthenticated connection cannot stop the broker listener.
-            } catch (_: RuntimeException) {
-                // Nor can a request whose fields fail to parse (any authenticated peer may send one).
-            } catch (_: StackOverflowError) {
-                // Nor can hostile nesting.
+            val admitted = synchronized(active) {
+                if (!running.get() || active.size >= MAX_CONNECTIONS) {
+                    false
+                } else {
+                    active.add(peer)
+                    executor.execute { servePeer(peer) }
+                    true
+                }
             }
+            if (!admitted) closePeer(peer)
         }
+    }
+
+    private fun servePeer(peer: SSLSocket) {
+        try {
+            peer.use { handle(it) }
+        } catch (_: IOException) {
+            // A malformed or unauthenticated connection cannot stop the broker listener.
+        } catch (_: RuntimeException) {
+            // An authenticated peer can still send fields that fail to parse.
+        } catch (_: StackOverflowError) {
+            // Request parsing rejects excessive nesting.
+        } finally {
+            synchronized(active) { active.remove(peer) }
+        }
+    }
+
+    private fun closePeer(peer: SSLSocket) {
+        try { peer.close() } catch (_: IOException) { }
     }
 
     private fun handle(peer: SSLSocket) {
@@ -448,8 +471,15 @@ class BrokerRpcServer(
     }
 
     override fun close() {
-        running.set(false)
+        if (!running.getAndSet(false)) return
         socket.close()
+        val peers = synchronized(active) { active.toList() }
+        peers.forEach(::closePeer)
+        executor.close()
+    }
+
+    private companion object {
+        const val MAX_CONNECTIONS = 16
     }
 }
 

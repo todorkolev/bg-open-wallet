@@ -31,7 +31,11 @@ class SyntheticEvidenceComposition private constructor(
     val broker: TypedKeyBroker,
     val svid: WorkloadSvid,
     val counterparts: CounterpartRegistry,
+    historicalSigningKeys: Map<EvidenceBatchClass, Map<String, ByteArray>>,
 ) {
+    private val keyHistory = historicalSigningKeys.mapValues { (_, versions) ->
+        versions.mapValues { (_, spki) -> spki.clone() }
+    }
     private val stores = LinkedHashMap<EvidenceBatchClass, EvidenceBatchStore>()
     private val protectedStore = ProtectedObjectStore(broker, svid)
 
@@ -40,8 +44,11 @@ class SyntheticEvidenceComposition private constructor(
      * to this composition's single workload identity, is what makes a
      * mixed-class chain unrepresentable.
      */
+    @Synchronized
     fun store(batchClass: EvidenceBatchClass): EvidenceBatchStore =
-        stores.getOrPut(batchClass) { EvidenceBatchStore(batchClass, broker, svid, counterparts) }
+        stores.getOrPut(batchClass) {
+            EvidenceBatchStore(batchClass, broker, svid, counterparts, keyHistory[batchClass].orEmpty())
+        }
 
     fun protectedObjects(): ProtectedObjectStore = protectedStore
 
@@ -50,6 +57,7 @@ class SyntheticEvidenceComposition private constructor(
             runId: String,
             keyCataloguePath: Path,
             counterpartDeclarationPath: Path,
+            historicalSigningKeys: Map<EvidenceBatchClass, Map<String, ByteArray>> = emptyMap(),
         ): SyntheticEvidenceComposition {
             val catalogueBytes = Files.readAllBytes(keyCataloguePath)
             val catalogue = KeyCatalogue.load(keyCataloguePath)
@@ -85,6 +93,7 @@ class SyntheticEvidenceComposition private constructor(
                 broker = broker,
                 svid = svid,
                 counterparts = counterparts,
+                historicalSigningKeys = historicalSigningKeys,
             )
         }
     }

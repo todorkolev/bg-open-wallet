@@ -399,6 +399,16 @@ class TypedKeyBroker(
         }
     }
 
+    /** Public verification material from the provisioned signer, independent of any signed record. */
+    fun signingPublicKeys(keyId: String): Map<String, ByteArray> {
+        val key = keys[keyId] ?: return emptyMap()
+        if (key.definition.keyClass !in setOf(KeyClass.ONLINE_SIGNER_P256, KeyClass.ONLINE_C2SP_COSIGNER_ED25519)) {
+            return emptyMap()
+        }
+        val material = key.material as KeyMaterial.Asymmetric
+        return mapOf(material.versionId to material.pair.public.encoded)
+    }
+
     override fun status(keyId: String): KeyStatus? = keys[keyId]?.status?.get()
         ?: KeyStatus.DESTROYED.takeIf { keyId in destroyedKeys }
 

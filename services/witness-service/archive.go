@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -55,23 +56,52 @@ type journalRecord struct {
 type Archive struct {
 	root string
 	mu   sync.Mutex
+	lock *os.File
 }
 
 func OpenArchive(root string) (*Archive, error) {
 	if root == "" || !filepath.IsAbs(root) {
 		return nil, errors.New("archive root must be absolute")
 	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lock.Close()
+		return nil, fmt.Errorf("lock witness archive root: %w", err)
+	}
 	for _, directory := range []string{"history", "journal/operational", "journal/security"} {
 		if err := os.MkdirAll(filepath.Join(root, directory), 0o700); err != nil {
+			_ = lock.Close()
 			return nil, err
 		}
 	}
-	return &Archive{root: root}, nil
+	return &Archive{root: root, lock: lock}, nil
 }
+
+func (a *Archive) Close() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lock == nil {
+		return nil
+	}
+	err := a.lock.Close()
+	a.lock = nil
+	return err
+}
+
+var errObservationConflict = errors.New("conflicting checkpoint observation")
 
 func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.lock == nil {
+		return os.ErrClosed
+	}
 	if observation.Head.Origin == "" || strings.ContainsAny(observation.Head.Origin, "\r\n") || observation.Head.Size == 0 || requireDigest(observation.ManifestDigest) != nil || requireDigest(observation.NoteDigest) != nil || validateAcceptedReleaseShape(observation.Accepted) != nil || observation.Accepted.ManifestDigest != observation.ManifestDigest {
 		return errors.New("invalid non-identity observation")
 	}
@@ -81,7 +111,7 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 		}
 		if err := VerifyConsistency(observation.Previous.Size, observation.Head.Size, observation.Previous.Root, observation.Head.Root, observation.ConsistencyPath); err != nil {
 			_ = a.writeFindingLocked(Finding{Class: "SPLIT_VIEW", Origin: observation.Head.Origin, TreeSize: observation.Head.Size, FirstRoot: hex.EncodeToString(observation.Previous.Root[:]), SecondRoot: hex.EncodeToString(observation.Head.Root[:]), ObservedAt: observedAt.UTC().Format("2006-01-02T15:04:05Z")})
-			return fmt.Errorf("split view or inconsistent checkpoint: %w", err)
+			return fmt.Errorf("%w: split view or inconsistent checkpoint: %v", errObservationConflict, err)
 		}
 	}
 	path := a.historyPath(observation.Head.Origin, observation.Head.Size)
@@ -89,7 +119,7 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 		var record archiveRecord
 		if decodeExactJCS(existing, &record) != nil || record.RootHash != hex.EncodeToString(observation.Head.Root[:]) || record.ManifestDigest != observation.ManifestDigest || record.NoteDigest != observation.NoteDigest || record.Accepted != observation.Accepted {
 			_ = a.writeFindingLocked(Finding{Class: "SPLIT_VIEW", Origin: observation.Head.Origin, TreeSize: observation.Head.Size, FirstRoot: record.RootHash, SecondRoot: hex.EncodeToString(observation.Head.Root[:]), ObservedAt: observedAt.UTC().Format("2006-01-02T15:04:05Z")})
-			return errors.New("same-size checkpoint fork detected")
+			return fmt.Errorf("%w: same-size checkpoint fork detected", errObservationConflict)
 		}
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -119,6 +149,9 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 func (a *Archive) Gossip(peer TreeHead, observedAt time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.lock == nil {
+		return os.ErrClosed
+	}
 	path := a.historyPath(peer.Origin, peer.Size)
 	encoded, err := os.ReadFile(path)
 	if err != nil {
@@ -259,6 +292,9 @@ func (a *Archive) VerificationPredecessor(origin, manifestDigest string) (*Prede
 func (a *Archive) PurgeJournals(now time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.lock == nil {
+		return os.ErrClosed
+	}
 	for _, policy := range []struct {
 		class string
 		age   time.Duration

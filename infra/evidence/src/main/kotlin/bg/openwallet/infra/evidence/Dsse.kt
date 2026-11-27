@@ -60,7 +60,12 @@ object Dsse {
      * public key. Every failure is a named refusal; nothing is returned unless
      * the ES256 signature verifies over the PAE of the recovered payload.
      */
-    fun verify(batchClass: EvidenceBatchClass, envelopeBytes: ByteArray, publicKeySpki: ByteArray): DsseVerification {
+    fun verify(batchClass: EvidenceBatchClass, envelopeBytes: ByteArray, publicKeySpki: ByteArray): DsseVerification =
+        verify(batchClass, envelopeBytes) { publicKeySpki }
+
+    internal fun verify(
+        batchClass: EvidenceBatchClass, envelopeBytes: ByteArray, resolveKey: (String) -> ByteArray?,
+    ): DsseVerification {
         val parsed = try {
             StrictJson.parse(envelopeBytes)
         } catch (_: Exception) {
@@ -91,8 +96,10 @@ object Dsse {
             if (member !in SIGNATURE_MEMBERS) throw DsseRejection(DsseRejectionReason.UNKNOWN_ENVELOPE_MEMBER)
         }
         val keyId = string(signatureRow, "keyid")
+        val publicKeySpki = resolveKey(keyId)?.clone()
+            ?: throw DsseRejection(DsseRejectionReason.UNRESOLVED_KEY_ID)
         val expectedKeyId = batchClass.keyId + "." + Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(MessageDigest.getInstance("SHA-256").digest(publicKeySpki.clone()))
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest(publicKeySpki))
         if (keyId != expectedKeyId) {
             throw DsseRejection(DsseRejectionReason.UNRESOLVED_KEY_ID)
         }
@@ -100,7 +107,7 @@ object Dsse {
         val signature = decode(string(signatureRow, "sig"))
         val verifier = Signature.getInstance("SHA256withECDSA")
         val publicKey = try {
-            KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(publicKeySpki.clone()))
+            KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(publicKeySpki))
         } catch (_: Exception) {
             throw DsseRejection(DsseRejectionReason.SIGNATURE_DOES_NOT_VERIFY)
         }

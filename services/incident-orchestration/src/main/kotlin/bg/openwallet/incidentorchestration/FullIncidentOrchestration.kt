@@ -65,14 +65,23 @@ class FullIncidentOrchestration(
     private val authority: IncidentAuthority,
     private val containment: SyntheticContainmentPort,
     private val notifications: GovernedNotificationPort,
-) {
-    private val store = IncidentStateStore(statePath)
+) : AutoCloseable {
     private val namespace = digestStrings("SYNTHETIC_FULL_V1", "incident-orchestration", runId)
+    private val store: IncidentStateStore
 
     init {
         require(runId.matches(Regex("[A-Za-z0-9_-]{16,64}")))
-        require(store.entries().all { it.metadata["namespace"] == namespace }) { "wrong incident profile or run" }
+        store = IncidentStateStore(statePath)
+        try {
+            require(store.entries().all { it.metadata["namespace"] == namespace }) { "wrong incident profile or run" }
+        } catch (failure: Throwable) {
+            try { store.close() } catch (closeFailure: Throwable) { failure.addSuppressed(closeFailure) }
+            throw failure
+        }
     }
+
+    @Synchronized
+    override fun close() = store.close()
 
     @Synchronized
     fun intake(commandId: UUID, finding: IncidentFinding): FullIncidentResult {

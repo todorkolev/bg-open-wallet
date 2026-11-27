@@ -100,7 +100,9 @@ internal class AttestationStateStore(private val path: Path) {
     @Synchronized fun commit(jti: String, now: Instant) {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.phase != BatchPhase.ASSOCIATED || record.statusEvidenceDigest == null) throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
-        record.phase = BatchPhase.COMMITTED; record.committedAt = now; persist()
+        val committed = record.copy(phase = BatchPhase.COMMITTED, committedAt = now)
+        persist(committed)
+        batches[jti] = committed
     }
 
     @Synchronized fun terminal(jti: String) {
@@ -111,7 +113,9 @@ internal class AttestationStateStore(private val path: Path) {
     @Synchronized fun markReplayed(jti: String) {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.replayed) throw ProtocolFailure(FailureReason.TERMINAL_GONE)
-        record.replayed = true; persist()
+        val replayed = record.copy(replayed = true)
+        persist(replayed)
+        batches[jti] = replayed
     }
 
     @Synchronized fun cutover(generationId: Long, now: Instant) {
@@ -140,18 +144,23 @@ internal class AttestationStateStore(private val path: Path) {
         invalidNonceEpochs[epochId] = 1; persist()
     }
 
-    private fun persist() {
-        Files.createDirectories(path.parent)
-        val bytes = Jcs.encode(toNode())
-        val temporary = path.resolveSibling("${path.fileName}.new")
-        FileChannel.open(temporary, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE).use {
-            var offset = 0
-            while (offset < bytes.size) offset += it.write(java.nio.ByteBuffer.wrap(bytes, offset, bytes.size - offset))
-            it.force(true)
+    private fun persist(replacement: BatchRecord? = null) {
+        val parent = Files.createDirectories(path.toAbsolutePath().parent)
+        val bytes = Jcs.encode(toNode(replacement))
+        val temporary = Files.createTempFile(parent, ".attestation-", ".new")
+        try {
+            FileChannel.open(temporary, StandardOpenOption.WRITE).use { file ->
+                val buffer = java.nio.ByteBuffer.wrap(bytes)
+                while (buffer.hasRemaining()) file.write(buffer)
+                file.force(true)
+            }
+            FileChannel.open(parent, StandardOpenOption.READ).use { directory ->
+                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                directory.force(true)
+            }
+        } finally {
+            Files.deleteIfExists(temporary)
         }
-        try { Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING) }
-        catch (_: java.nio.file.AtomicMoveNotSupportedException) { Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING) }
-        FileChannel.open(path.parent, StandardOpenOption.READ).use { it.force(true) }
     }
 
     private fun load() {
@@ -195,7 +204,7 @@ internal class AttestationStateStore(private val path: Path) {
         }
     }
 
-    private fun toNode(): ObjectNode {
+    private fun toNode(replacement: BatchRecord?): ObjectNode {
         val root = JSON.createObjectNode(); val nonceRows = JSON.createArrayNode()
         nonces.values.forEach { nonceRows.add(JSON.createObjectNode().put("expires_at", it.expiresAt.epochSecond).put("issued_at", it.issuedAt.epochSecond)
             .put("request_digest", it.requestDigest).put("value", it.value)) }
@@ -209,7 +218,9 @@ internal class AttestationStateStore(private val path: Path) {
         root.set("invalid_nonce_epochs", JSON.createArrayNode().also { rows -> invalidNonceEpochs.forEach { (epochId, count) ->
             rows.add(JSON.createObjectNode().put("count", count).put("epoch_id", epochId))
         } })
-        val batchRows = JSON.createArrayNode(); batches.values.forEach { record ->
+        val batchRows = JSON.createArrayNode()
+        batches.values.forEach { stored ->
+            val record = if (replacement?.grantJti == stored.grantJti) replacement else stored
             val association = JSON.createObjectNode().put("association_id", record.association.associationId)
                 .put("created_at", record.association.createdAt.epochSecond).put("expires_at", record.association.expiresAt.epochSecond)
                 .put("profile_id", record.association.profileId).put("run_id", record.association.runId)

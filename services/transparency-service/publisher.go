@@ -2,6 +2,7 @@ package transparency
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,9 +10,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -22,8 +23,10 @@ const (
 )
 
 var (
-	ErrInjectedCrash = errors.New("injected publication crash")
-	ErrCASConflict   = errors.New("current release head compare-and-swap conflict")
+	ErrInjectedCrash      = errors.New("injected publication crash")
+	ErrCASConflict        = errors.New("current release head compare-and-swap conflict")
+	ErrReleaseRejected    = errors.New("release evidence rejected")
+	ErrWitnessUnavailable = errors.New("witness unavailable")
 )
 
 type CrashPoint string
@@ -53,7 +56,7 @@ type VerifiedBundle struct {
 }
 
 type BundleVerifier interface {
-	Verify(manifest, bundle, capsule []byte, expectedBootstrapSPKI string, projectionHistory map[string][]byte, consistencyPath []string, durableAt time.Time) (VerifiedBundle, error)
+	Verify(ctx context.Context, manifest, bundle, capsule []byte, expectedBootstrapSPKI string, projectionHistory map[string][]byte, consistencyPath []string, durableAt time.Time) (VerifiedBundle, error)
 }
 
 type PublishRequest struct {
@@ -78,70 +81,239 @@ type Publisher struct {
 	verifier BundleVerifier
 	now      func() time.Time
 	mu       sync.Mutex
+	lock     *os.File
 }
 
 func OpenPublisher(root string, verifier BundleVerifier, now func() time.Time) (*Publisher, error) {
 	if root == "" || !filepath.IsAbs(root) || verifier == nil || now == nil {
 		return nil, errors.New("absolute root, verifier, and clock are required")
 	}
-	for _, directory := range []string{"manifests", "transparency/by-manifest-sha256", "heads", "journal/operational", "journal/security"} {
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lock.Close()
+		return nil, fmt.Errorf("lock publisher root: %w", err)
+	}
+	objectDirectories := []string{"manifests", "transparency/by-manifest-sha256", "heads"}
+	for _, directory := range append(objectDirectories, "journal/operational", "journal/security") {
 		if err := os.MkdirAll(filepath.Join(root, directory), 0o700); err != nil {
+			_ = lock.Close()
 			return nil, err
 		}
 	}
-	return &Publisher{root: root, verifier: verifier, now: now}, nil
+	if err := syncDirectory(filepath.Join(root, "transparency")); err != nil {
+		_ = lock.Close()
+		return nil, err
+	}
+	if err := syncDirectory(root); err != nil {
+		_ = lock.Close()
+		return nil, err
+	}
+	for _, directory := range append(objectDirectories, ".") {
+		if err := discardStagedObjects(filepath.Join(root, directory)); err != nil {
+			_ = lock.Close()
+			return nil, err
+		}
+	}
+	return &Publisher{root: root, verifier: verifier, now: now, lock: lock}, nil
+}
+
+func discardStagedObjects(directory string) error {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasPrefix(entry.Name(), ".staged-") {
+			if err := os.Remove(filepath.Join(directory, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (p *Publisher) Close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lock == nil {
+		return nil
+	}
+	err := p.lock.Close()
+	p.lock = nil
+	return err
 }
 
 func (p *Publisher) Publish(request PublishRequest) (Head, error) {
+	return p.PublishContext(context.Background(), request)
+}
+
+func (p *Publisher) PublishContext(ctx context.Context, request PublishRequest) (Head, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.lock == nil {
+		return Head{}, os.ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return Head{}, err
+	}
 	if len(request.Manifest) == 0 || len(request.Manifest) > MaximumManifestBytes || len(request.Bundle) == 0 || len(request.Bundle) > MaximumBundleBytes {
-		return Head{}, errors.New("release object exceeds size contract")
+		return Head{}, ErrReleaseRejected
 	}
 	manifestDigest := digest(request.Manifest)
-	if err := verifyBundlePathBinding(request.Bundle, manifestDigest); err != nil {
-		return Head{}, err
-	}
-	if err := writeImmutableAt(p.manifestPath(manifestDigest), request.Manifest, request.CrashAt, "manifest"); err != nil {
-		return Head{}, err
-	}
-	if err := writeImmutableAt(p.bundlePath(manifestDigest), request.Bundle, request.CrashAt, "bundle"); err != nil {
-		return Head{}, err
-	}
-	durableAt := p.now().UTC()
-	verification, err := p.verifier.Verify(request.Manifest, request.Bundle, request.Capsule, request.ExpectedBootstrapSPKI, request.ProjectionHistory, request.ConsistencyPath, durableAt)
+	capsuleDigest, err := verifyBundlePathBinding(request.Bundle, manifestDigest)
 	if err != nil {
-		return Head{}, fmt.Errorf("transparency quorum verification: %w", err)
+		return Head{}, fmt.Errorf("%w: %v", ErrReleaseRejected, err)
 	}
-	if verification.ManifestDigest != manifestDigest || requireDigest(verification.PreviousDigest) != nil {
-		return Head{}, errors.New("verifier returned a different manifest identity")
-	}
+
 	current, exists, err := p.readCurrentLocked()
 	if err != nil {
 		return Head{}, err
 	}
+	var committed Head
+	var found bool
+	if exists {
+		committed, found, err = p.committedHead(current, manifestDigest)
+		if err != nil {
+			return Head{}, err
+		}
+	}
+	manifestPath, bundlePath := p.manifestPath(manifestDigest), p.bundlePath(manifestDigest)
+	hasManifest, err := matchesImmutable(manifestPath, request.Manifest)
+	if err != nil {
+		return Head{}, err
+	}
+	hasBundle, err := matchesImmutable(bundlePath, request.Bundle)
+	if err != nil && (found || !errors.Is(err, ErrCASConflict)) {
+		return Head{}, err
+	}
+	if found {
+		if !hasManifest || !hasBundle {
+			return Head{}, errors.New("committed release objects are missing")
+		}
+		if capsuleDigest != digest(request.Capsule) {
+			return Head{}, fmt.Errorf("%w: committed release capsule differs", ErrCASConflict)
+		}
+		if request.ExpectedBootstrapSPKI != "" {
+			var capsule struct {
+				BootstrapPin string `json:"bootstrap_signer_spki_sha256"`
+			}
+			if json.Unmarshal(request.Capsule, &capsule) != nil || capsule.BootstrapPin != request.ExpectedBootstrapSPKI {
+				return Head{}, fmt.Errorf("%w: committed release bootstrap assertion differs", ErrReleaseRejected)
+			}
+		}
+		if err := syncDirectory(p.root); err != nil {
+			return Head{}, err
+		}
+		return committed, nil
+	}
+	// Older publishers could leave unverified bytes at the digest path. Only a
+	// successful witness check can replace such bytes for an uncommitted release.
+
+	manifestStage, err := stageObject(manifestPath, request.Manifest, request.CrashAt, "manifest")
+	if err != nil {
+		return Head{}, err
+	}
+	defer os.Remove(manifestStage)
+	bundleStage, err := stageObject(bundlePath, request.Bundle, request.CrashAt, "bundle")
+	if err != nil {
+		return Head{}, err
+	}
+	defer os.Remove(bundleStage)
+	if err := ctx.Err(); err != nil {
+		return Head{}, err
+	}
+	durableAt := p.now().UTC()
+	verification, err := p.verifier.Verify(ctx, request.Manifest, request.Bundle, request.Capsule, request.ExpectedBootstrapSPKI, request.ProjectionHistory, request.ConsistencyPath, durableAt)
+	if err != nil {
+		return Head{}, fmt.Errorf("transparency quorum verification: %w", err)
+	}
+	if verification.ManifestDigest != manifestDigest || requireDigest(verification.PreviousDigest) != nil {
+		return Head{}, fmt.Errorf("%w: verifier returned a different manifest identity", ErrWitnessUnavailable)
+	}
 	if (!exists && (verification.PreviousDigest != zeroDigest || verification.Sequence != 0)) || (exists && (verification.PreviousDigest != current.ManifestDigest || verification.Sequence != current.Sequence+1)) {
 		return Head{}, ErrCASConflict
+	}
+	if err := ctx.Err(); err != nil {
+		return Head{}, err
+	}
+	// Once promotion begins, finish the commit even if the caller disconnects.
+	if err := promoteReleaseObject(manifestStage, manifestPath, hasManifest, request.CrashAt, "manifest"); err != nil {
+		return Head{}, err
+	}
+	if err := promoteReleaseObject(bundleStage, bundlePath, hasBundle, request.CrashAt, "bundle"); err != nil {
+		return Head{}, err
 	}
 	head := Head{SchemaVersion: 1, Sequence: verification.Sequence, ManifestDigest: manifestDigest, PreviousDigest: verification.PreviousDigest}
 	headBytes, err := marshalJCS(head)
 	if err != nil {
 		return Head{}, err
 	}
-	if err := writeImmutableAt(p.headPath(manifestDigest), headBytes, request.CrashAt, "head"); err != nil {
+	if existing, err := matchesImmutable(p.headPath(manifestDigest), headBytes); err != nil {
+		return Head{}, err
+	} else if existing {
+		if err := syncDirectory(filepath.Dir(p.headPath(manifestDigest))); err != nil {
+			return Head{}, err
+		}
+	} else if err := writeAtomicAt(p.headPath(manifestDigest), headBytes, request.CrashAt, "head"); err != nil {
 		return Head{}, err
 	}
-	current, exists, err = p.readCurrentLocked()
-	if err != nil {
-		return Head{}, err
-	}
-	if (!exists && verification.PreviousDigest != zeroDigest) || (exists && current.ManifestDigest != verification.PreviousDigest) {
-		return Head{}, ErrCASConflict
-	}
-	if err := writeReplaceAtomicAt(filepath.Join(p.root, "current.json"), headBytes, request.CrashAt, "current"); err != nil {
+	if err := writeAtomicAt(filepath.Join(p.root, "current.json"), headBytes, request.CrashAt, "current"); err != nil {
 		return Head{}, err
 	}
 	return head, nil
+}
+
+// An immutable head file can precede the current pointer after a crash.
+func (p *Publisher) committedHead(current Head, manifestDigest string) (Head, bool, error) {
+	if current.ManifestDigest == manifestDigest {
+		return current, true, nil
+	}
+	target, err := p.readHead(manifestDigest)
+	if errors.Is(err, os.ErrNotExist) {
+		return Head{}, false, nil
+	}
+	if err != nil {
+		return Head{}, false, err
+	}
+	for current.Sequence > target.Sequence {
+		current, err = p.predecessor(current)
+		if err != nil {
+			return Head{}, false, err
+		}
+	}
+	return current, current == target, nil
+}
+
+func (p *Publisher) readHead(manifestDigest string) (Head, error) {
+	if err := requireDigest(manifestDigest); err != nil {
+		return Head{}, err
+	}
+	encoded, err := os.ReadFile(p.headPath(manifestDigest))
+	if err != nil {
+		return Head{}, err
+	}
+	var head Head
+	if err := decodeExactJCS(encoded, &head); err != nil {
+		return Head{}, err
+	}
+	if head.SchemaVersion != 1 || head.ManifestDigest != manifestDigest || requireDigest(head.PreviousDigest) != nil {
+		return Head{}, errors.New("invalid release head")
+	}
+	return head, nil
+}
+
+func (p *Publisher) predecessor(head Head) (Head, error) {
+	previous, err := p.readHead(head.PreviousDigest)
+	if err != nil || head.Sequence == 0 || previous.Sequence != head.Sequence-1 {
+		return Head{}, errors.New("release head predecessor mismatch")
+	}
+	return previous, nil
 }
 
 func (p *Publisher) Recover() ([]Head, error) {
@@ -165,15 +337,10 @@ func (p *Publisher) Recover() ([]Head, error) {
 		if current.PreviousDigest == zeroDigest {
 			break
 		}
-		encoded, err := os.ReadFile(p.headPath(current.PreviousDigest))
+		current, err = p.predecessor(current)
 		if err != nil {
-			return nil, errors.New("release head chain is incomplete")
+			return nil, err
 		}
-		var previous Head
-		if err := decodeExactJCS(encoded, &previous); err != nil || previous.ManifestDigest != current.PreviousDigest || previous.Sequence+1 != current.Sequence {
-			return nil, errors.New("release head predecessor mismatch")
-		}
-		current = previous
 	}
 	for left, right := 0, len(chain)-1; left < right; left, right = left+1, right-1 {
 		chain[left], chain[right] = chain[right], chain[left]
@@ -203,7 +370,7 @@ func (p *Publisher) Bundle(manifestDigest string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyBundlePathBinding(value, manifestDigest); err != nil {
+	if _, err := verifyBundlePathBinding(value, manifestDigest); err != nil {
 		return nil, err
 	}
 	manifest, err := p.Manifest(manifestDigest)
@@ -214,6 +381,11 @@ func (p *Publisher) Bundle(manifestDigest string) ([]byte, error) {
 }
 
 func (p *Publisher) PurgeJournals(now time.Time) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lock == nil {
+		return os.ErrClosed
+	}
 	for _, policy := range []struct {
 		class string
 		age   time.Duration
@@ -265,6 +437,9 @@ func (p *Publisher) readCurrentLocked() (Head, bool, error) {
 	if err := decodeExactJCS(encoded, &head); err != nil {
 		return Head{}, false, err
 	}
+	if head.SchemaVersion != 1 || requireDigest(head.ManifestDigest) != nil || requireDigest(head.PreviousDigest) != nil {
+		return Head{}, false, errors.New("invalid current release head")
+	}
 	return head, true, nil
 }
 
@@ -280,69 +455,76 @@ func (p *Publisher) headPath(value string) string {
 	return filepath.Join(p.root, "heads", value+".json")
 }
 
-func verifyBundlePathBinding(encoded []byte, expected string) error {
+func verifyBundlePathBinding(encoded []byte, expected string) (string, error) {
 	var envelope struct {
 		ManifestDigest string `json:"release_manifest_digest"`
+		CapsuleDigest  string `json:"release_verification_trust_capsule_digest"`
 	}
 	if err := decodeJCS(encoded, &envelope); err != nil {
-		return fmt.Errorf("bundle is not canonical JSON: %w", err)
+		return "", fmt.Errorf("bundle is not canonical JSON: %w", err)
 	}
 	if envelope.ManifestDigest != expected || requireDigest(envelope.ManifestDigest) != nil {
-		return errors.New("bundle stored or retrieved under another manifest digest path")
+		return "", errors.New("bundle stored or retrieved under another manifest digest path")
 	}
-	return nil
+	return envelope.CapsuleDigest, nil
 }
 
-func writeImmutable(path string, value []byte) error {
-	return writeImmutableAt(path, value, CrashNone, "")
+func matchesImmutable(path string, value []byte) (bool, error) {
+	existing, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, err
+	case !bytes.Equal(existing, value):
+		return false, fmt.Errorf("%w: immutable release object conflict", ErrCASConflict)
+	default:
+		return true, nil
+	}
 }
 
-func writeImmutableAt(path string, value []byte, crashAt CrashPoint, object string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	if existing, err := os.ReadFile(path); err == nil {
-		if bytes.Equal(existing, value) {
-			return nil
-		}
-		return errors.New("immutable release object conflict")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	temporary := path + ".new-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+func stageObject(path string, value []byte, crashAt CrashPoint, object string) (string, error) {
+	directory := filepath.Dir(path)
+	file, err := os.CreateTemp(directory, ".staged-*")
 	if err != nil {
-		return err
+		return "", err
 	}
-	cleanup := true
+	keep := false
 	defer func() {
-		_ = file.Close()
-		if cleanup {
-			_ = os.Remove(temporary)
+		if !keep {
+			_ = file.Close()
+			_ = os.Remove(file.Name())
 		}
 	}()
 	if _, err := file.Write(value); err != nil {
-		return err
+		return "", err
 	}
 	if err := injectCrash(crashAt, object, "write"); err != nil {
-		return err
+		return "", err
 	}
 	if err := file.Sync(); err != nil {
-		return err
+		return "", err
 	}
 	if err := injectCrash(crashAt, object, "file-sync"); err != nil {
-		return err
+		return "", err
 	}
 	if err := file.Close(); err != nil {
-		return err
+		return "", err
 	}
 	if err := injectCrash(crashAt, object, "close"); err != nil {
-		return err
+		return "", err
 	}
+	if err := syncDirectory(directory); err != nil {
+		return "", err
+	}
+	keep = true
+	return file.Name(), nil
+}
+
+func promoteObject(temporary, path string, crashAt CrashPoint, object string) error {
 	if err := os.Rename(temporary, path); err != nil {
 		return err
 	}
-	cleanup = false
 	if err := injectCrash(crashAt, object, "rename"); err != nil {
 		return err
 	}
@@ -352,55 +534,20 @@ func writeImmutableAt(path string, value []byte, crashAt CrashPoint, object stri
 	return injectCrash(crashAt, object, "directory-sync")
 }
 
-func writeReplaceAtomic(path string, value []byte) error {
-	return writeReplaceAtomicAt(path, value, CrashNone, "")
+func promoteReleaseObject(temporary, path string, exists bool, crashAt CrashPoint, object string) error {
+	if exists {
+		return syncDirectory(filepath.Dir(path))
+	}
+	return promoteObject(temporary, path, crashAt, object)
 }
 
-func writeReplaceAtomicAt(path string, value []byte, crashAt CrashPoint, object string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	temporary := path + ".new-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+func writeAtomicAt(path string, value []byte, crashAt CrashPoint, object string) error {
+	temporary, err := stageObject(path, value, crashAt, object)
 	if err != nil {
 		return err
 	}
-	cleanup := true
-	defer func() {
-		_ = file.Close()
-		if cleanup {
-			_ = os.Remove(temporary)
-		}
-	}()
-	if _, err := file.Write(value); err != nil {
-		return err
-	}
-	if err := injectCrash(crashAt, object, "write"); err != nil {
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		return err
-	}
-	if err := injectCrash(crashAt, object, "file-sync"); err != nil {
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := injectCrash(crashAt, object, "close"); err != nil {
-		return err
-	}
-	if err := os.Rename(temporary, path); err != nil {
-		return err
-	}
-	cleanup = false
-	if err := injectCrash(crashAt, object, "rename"); err != nil {
-		return err
-	}
-	if err := syncDirectory(filepath.Dir(path)); err != nil {
-		return err
-	}
-	return injectCrash(crashAt, object, "directory-sync")
+	defer os.Remove(temporary)
+	return promoteObject(temporary, path, crashAt, object)
 }
 
 func injectCrash(actual CrashPoint, object, boundary string) error {

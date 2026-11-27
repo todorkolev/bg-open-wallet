@@ -17,3 +17,6 @@ AC3_BINDING_RELEASE_MAXIMUM	release-maximum-is-binding
 FAULT_DURABLE_PRE_ALLOCATION_INTENT	durable-allocation-intent
 CTR010_COUNTERPART_ABSENT_FAILS_CLOSED	status-counterpart-fail-closed
 FAULT_DEFECT_CLASS_AUDIT	defect-class-guards
+FAULT_INGRESS_PREALLOCATION_BOUNDS	ingress-bounds-before-body-read
+FAULT_STALLED_HANDSHAKE_SHUTDOWN	shutdown-closes-stalled-handshake
+FAULT_STATE_PERSISTENCE_FAILURE	commit-and-replay-persistence-failure

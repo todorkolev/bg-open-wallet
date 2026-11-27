@@ -5,6 +5,11 @@ import bg.openwallet.services.providerregistry.RegistryAction
 import bg.openwallet.services.providerregistry.RegistryFixture
 import bg.openwallet.services.providerregistry.RegistryRefusal
 import java.net.URI
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 fun main() {
     mapOf(ProviderRole.WRP_REGISTRAR to "WRPRegistrar", ProviderRole.WALLET_PROVIDER to "WalletProvider",
@@ -18,7 +23,7 @@ fun main() {
         if (category == "PubEAA") check(refusal.promotionGate == "REGULATION_2025_1569_ARTICLE_5_ANNEX_III_REAL_ACTOR")
         println("PASS TS2 ineligible $category")
     }
-    val tests = listOf(::retryAndAmbiguous, ::rejectionAndStaleEtag, ::reconcileDrift, ::unapprovedAndExpired)
+    val tests = listOf(::retryAndAmbiguous, ::rejectionAndStaleEtag, ::reconcileDrift, ::unapprovedAndExpired, ::slowDeliveryDoesNotBlockOtherAttempts)
     tests.forEach { it(); println("PASS TS2 ${it.name}") }
 }
 
@@ -115,4 +120,49 @@ private fun unapprovedAndExpired() {
     c.f.fixture.clock.advance(86_400)
     check(runCatching { c.adapter.attempt(event.projection.providerId, event.projection.version) }.exceptionOrNull() is NotificationRefusal)
     check(c.receiver.calls == 0)
+}
+
+
+private fun slowDeliveryDoesNotBlockOtherAttempts() {
+    val registry = RegistryFixture()
+    val slow = registry.approved(ProviderRole.PID_PROVIDER)
+    val fast = registry.approved(ProviderRole.WRP_REGISTRAR)
+    val slowId = slow.projection.providerId
+    val started = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val slowCalls = AtomicInteger()
+    val publication = AtomicReference<Ts2Receipt>()
+    val receiver = object : SyntheticTs2Receiver {
+        override fun submit(endpoint: URI, value: Ts2Package, expectedEtag: String): Ts2Reply {
+            val receipt = Ts2Receipt("r".repeat(22), value.providerId, value.version, value.digest, "\"accepted\"", true)
+            if (value.providerId != slowId) return Ts2Reply.Accepted(receipt)
+            slowCalls.incrementAndGet()
+            publication.set(receipt)
+            started.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            return Ts2Reply.Rejected
+        }
+
+        override fun current(endpoint: URI, providerId: String): Ts2Receipt? = publication.get()
+    }
+    val adapter = ProviderNotifications(registry.registry, receiver, registry.fixture.clock, registry.fixture.teardown)
+    val slowVersion = adapter.queue(slow, "\"initial\"").version
+    Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+        try {
+            val pending = executor.submit<Delivery> { adapter.attempt(slowId, slowVersion) }
+            check(started.await(2, TimeUnit.SECONDS))
+            val fastDelivery = executor.submit<Delivery> {
+                val queued = adapter.queue(fast, "\"initial\"")
+                adapter.attempt(fast.projection.providerId, queued.version)
+            }
+            check(fastDelivery.get(2, TimeUnit.SECONDS).state == DeliveryState.ACCEPTED)
+            val duplicate = adapter.attempt(slowId, slowVersion)
+            check(duplicate.state == DeliveryState.SUBMITTED && duplicate.attempts == 1 && slowCalls.get() == 1)
+            check(adapter.reconcile(slowId, slowVersion).state == DeliveryState.SIMULATED_PUBLISHED)
+            release.countDown()
+            check(pending.get(2, TimeUnit.SECONDS).state == DeliveryState.SIMULATED_PUBLISHED)
+        } finally {
+            release.countDown()
+        }
+    }
 }

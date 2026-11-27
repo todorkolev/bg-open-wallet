@@ -2,8 +2,10 @@ package transparency
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,7 +20,7 @@ type verifierStub struct {
 	reject    error
 }
 
-func (v verifierStub) Verify(manifest, bundle, capsule []byte, expectedBootstrapSPKI string, projectionHistory map[string][]byte, consistencyPath []string, durableAt time.Time) (VerifiedBundle, error) {
+func (v verifierStub) Verify(_ context.Context, manifest, bundle, capsule []byte, expectedBootstrapSPKI string, projectionHistory map[string][]byte, consistencyPath []string, durableAt time.Time) (VerifiedBundle, error) {
 	if v.reject != nil {
 		return VerifiedBundle{}, v.reject
 	}
@@ -94,10 +96,14 @@ func TestAcceptanceCriterion2DurableQuorumCASAndCrashRecovery(t *testing.T) {
 			if !errors.Is(err, ErrInjectedCrash) {
 				t.Fatalf("crash point was not injected: %v", err)
 			}
+			if err := publisher.Close(); err != nil {
+				t.Fatal(err)
+			}
 			reopened, openErr := OpenPublisher(publisher.root, verifier, testClock)
 			if openErr != nil {
 				t.Fatal(openErr)
 			}
+			t.Cleanup(func() { _ = reopened.Close() })
 			chain, err := reopened.Recover()
 			if err != nil {
 				t.Fatalf("recovery left an incomplete current head: %v", err)
@@ -212,6 +218,113 @@ func TestProductionRuntimeWiresHTTPToPublisher(t *testing.T) {
 	}
 }
 
+func TestRuntimeAcceptsMaximumBundleAndSurfacesLocalIO(t *testing.T) {
+	manifest := []byte("maximum-runtime-manifest")
+	manifestDigest := digest(manifest)
+	publisher := openTestPublisher(t, verifierStub{sequences: map[string]uint64{manifestDigest: 0}})
+	prefix := `{"padding":"`
+	suffix := `","release_manifest_digest":"` + manifestDigest + `"}`
+	bundle := append([]byte(prefix), bytes.Repeat([]byte{'x'}, MaximumBundleBytes-len(prefix)-len(suffix))...)
+	bundle = append(bundle, suffix...)
+	wire := PublishHTTPRequest{
+		ManifestBase64URL:     base64.RawURLEncoding.EncodeToString(manifest),
+		BundleBase64URL:       base64.RawURLEncoding.EncodeToString(bundle),
+		CapsuleBase64URL:      base64.RawURLEncoding.EncodeToString([]byte("capsule")),
+		ExpectedBootstrapSPKI: digest([]byte("pin")),
+	}
+	body, err := marshalJCS(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewRuntimeHandler(publisher)
+	probe := httptest.NewRecorder()
+	handler.ServeHTTP(probe, httptest.NewRequest(http.MethodGet, "/release", nil))
+	if probe.Code != http.StatusBadRequest || probe.Body.String() != "request rejected\n" {
+		t.Fatalf("unexpected invalid probe response: %d %q", probe.Code, probe.Body.String())
+	}
+	post := func(want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/release", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("got HTTP %d want %d: %s", res.Code, want, res.Body)
+		}
+	}
+
+	blocked := publisher.manifestPath(manifestDigest)
+	if err := os.Mkdir(blocked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	post(http.StatusInternalServerError)
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	post(http.StatusOK)
+}
+
+func TestRuntimeCancellationReachesWitnessAndLeavesNoPublication(t *testing.T) {
+	witnessStarted := make(chan struct{})
+	witnessCanceled := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		// Consume the request before waiting for the HTTP transport to observe cancellation.
+		if _, err := io.Copy(io.Discard, req.Body); err != nil {
+			return
+		}
+		close(witnessStarted)
+		select {
+		case <-req.Context().Done():
+			close(witnessCanceled)
+		case <-release:
+		}
+	}))
+	t.Cleanup(server.Close)
+	defer close(release)
+	client, err := NewWitnessClient(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := openTestPublisher(t, client)
+	manifest := []byte("canceled-runtime-manifest")
+	manifestDigest := digest(manifest)
+	body, err := marshalJCS(PublishHTTPRequest{
+		ManifestBase64URL:     base64.RawURLEncoding.EncodeToString(manifest),
+		BundleBase64URL:       base64.RawURLEncoding.EncodeToString(bundleFor(t, manifestDigest)),
+		CapsuleBase64URL:      base64.RawURLEncoding.EncodeToString([]byte("capsule")),
+		ExpectedBootstrapSPKI: digest([]byte("pin")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/release", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		NewRuntimeHandler(publisher).ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	select {
+	case <-witnessStarted:
+	case <-ctx.Done():
+		t.Fatal("witness did not receive verification")
+	}
+	cancel()
+	for _, finished := range []<-chan struct{}{witnessCanceled, done} {
+		select {
+		case <-finished:
+		case <-time.After(3 * time.Second):
+			t.Fatal("HTTP cancellation did not reach the witness")
+		}
+	}
+	if _, err := publisher.Bundle(manifestDigest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canceled publication made its bundle visible: %v", err)
+	}
+}
+
 type countingSink struct {
 	calls *int
 }
@@ -227,6 +340,7 @@ func openTestPublisher(t *testing.T, verifier BundleVerifier) *Publisher {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = publisher.Close() })
 	return publisher
 }
 

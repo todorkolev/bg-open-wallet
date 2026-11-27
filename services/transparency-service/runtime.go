@@ -1,6 +1,7 @@
 package transparency
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,16 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+)
+
+const (
+	maximumCapsuleBytes   = 1 << 20
+	maximumHistoryBytes   = 8 << 20
+	maximumHistoryEntries = 2880
+	maximumProofHashes    = 64
+	// The base64url fields need 4 bytes of JSON text for every 3 binary bytes.
+	// Budget up to 8 MiB for projection JWS strings and the remainder for JSON framing and proof hashes.
+	maximumRequestBytes = 16 << 20
 )
 
 type PublishHTTPRequest struct {
@@ -20,8 +31,8 @@ type PublishHTTPRequest struct {
 }
 
 func strictRawURLDecode(value string, maximum int) ([]byte, error) {
-	if strings.Contains(value, "=") {
-		return nil, errors.New("base64url padding prohibited")
+	if len(value) > base64.RawURLEncoding.EncodedLen(maximum) || strings.Contains(value, "=") {
+		return nil, errors.New("base64url exceeds bound or contains padding")
 	}
 	decoded, err := base64.RawURLEncoding.Strict().DecodeString(value)
 	if err != nil || len(decoded) > maximum || base64.RawURLEncoding.EncodeToString(decoded) != value {
@@ -37,7 +48,7 @@ func NewRuntimeHandler(publisher *Publisher) http.Handler {
 			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
-		decoder := json.NewDecoder(http.MaxBytesReader(response, request.Body, MaximumBundleBytes+2*MaximumManifestBytes))
+		decoder := json.NewDecoder(http.MaxBytesReader(response, request.Body, maximumRequestBytes))
 		decoder.DisallowUnknownFields()
 		var wire PublishHTTPRequest
 		if decoder.Decode(&wire) != nil || decoder.Decode(new(any)) != io.EOF {
@@ -46,22 +57,43 @@ func NewRuntimeHandler(publisher *Publisher) http.Handler {
 		}
 		manifest, e1 := strictRawURLDecode(wire.ManifestBase64URL, MaximumManifestBytes)
 		bundle, e2 := strictRawURLDecode(wire.BundleBase64URL, MaximumBundleBytes)
-		capsule, e3 := strictRawURLDecode(wire.CapsuleBase64URL, 1048576)
-		if e1 != nil || e2 != nil || e3 != nil || requireDigest(wire.ExpectedBootstrapSPKI) != nil {
-			http.Error(response, "release rejected", http.StatusUnprocessableEntity)
+		capsule, e3 := strictRawURLDecode(wire.CapsuleBase64URL, maximumCapsuleBytes)
+		if e1 != nil || e2 != nil || e3 != nil || len(manifest) == 0 || len(bundle) == 0 || len(capsule) == 0 || requireDigest(wire.ExpectedBootstrapSPKI) != nil {
+			http.Error(response, "request rejected", http.StatusBadRequest)
+			return
+		}
+		if len(wire.ProjectionHistory) > maximumHistoryEntries || len(wire.ConsistencyPath) > maximumProofHashes {
+			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
 		history := make(map[string][]byte, len(wire.ProjectionHistory))
+		historyBytes := 0
 		for key, value := range wire.ProjectionHistory {
-			if requireDigest(key) != nil || digest([]byte(value)) != key {
-				http.Error(response, "release rejected", http.StatusUnprocessableEntity)
+			historyBytes += len(value)
+			if historyBytes > maximumHistoryBytes || len(value) > MaximumManifestBytes || requireDigest(key) != nil || digest([]byte(value)) != key {
+				http.Error(response, "request rejected", http.StatusBadRequest)
 				return
 			}
 			history[key] = []byte(value)
 		}
-		head, err := publisher.Publish(PublishRequest{Manifest: manifest, Bundle: bundle, Capsule: capsule, ExpectedBootstrapSPKI: wire.ExpectedBootstrapSPKI, ProjectionHistory: history, ConsistencyPath: wire.ConsistencyPath})
+		for _, hash := range wire.ConsistencyPath {
+			if requireDigest(hash) != nil {
+				http.Error(response, "request rejected", http.StatusBadRequest)
+				return
+			}
+		}
+		head, err := publisher.PublishContext(request.Context(), PublishRequest{Manifest: manifest, Bundle: bundle, Capsule: capsule, ExpectedBootstrapSPKI: wire.ExpectedBootstrapSPKI, ProjectionHistory: history, ConsistencyPath: wire.ConsistencyPath})
 		if err != nil {
-			http.Error(response, "release rejected", http.StatusUnprocessableEntity)
+			switch {
+			case errors.Is(err, ErrReleaseRejected):
+				http.Error(response, "request rejected", http.StatusBadRequest)
+			case errors.Is(err, ErrCASConflict):
+				http.Error(response, "release conflict", http.StatusConflict)
+			case errors.Is(err, ErrWitnessUnavailable), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+				http.Error(response, "witness unavailable", http.StatusBadGateway)
+			default:
+				http.Error(response, "publication unavailable", http.StatusInternalServerError)
+			}
 			return
 		}
 		response.Header().Set("Content-Type", "application/json")

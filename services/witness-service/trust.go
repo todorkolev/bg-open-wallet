@@ -117,7 +117,7 @@ type parsedProjection struct {
 }
 
 func resolveTrustedKeySet(capsuleBytes []byte, expectedPin string, history map[string][]byte) (KeySet, resolvedTrust, error) {
-	if len(capsuleBytes) == 0 || len(capsuleBytes) > 1048576 {
+	if len(capsuleBytes) == 0 || len(capsuleBytes) > maximumCapsuleBytes {
 		return KeySet{}, resolvedTrust{}, errors.New("capsule size outside contract")
 	}
 	var capsule trustCapsule

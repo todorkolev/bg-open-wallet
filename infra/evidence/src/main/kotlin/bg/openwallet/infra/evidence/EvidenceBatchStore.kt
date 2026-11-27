@@ -86,11 +86,16 @@ class EvidenceBatchStore(
     private val broker: TypedKeyBroker,
     private val svid: WorkloadSvid,
     private val counterparts: CounterpartRegistry,
+    // Supplied by the site's trusted key registry, independently of backup contents.
+    historicalSigningKeys: Map<String, ByteArray> = emptyMap(),
 ) {
+    private val trustedSigningKeys = (historicalSigningKeys + broker.signingPublicKeys(batchClass.keyId))
+        .mapValues { (_, spki) -> spki.clone() }
     private val records = LinkedHashMap<String, StoredEvidence>()
     private val successors = LinkedHashMap<String, String>()
     private val deletionJournal = LinkedHashSet<String>()
 
+    @Synchronized
     fun submit(submission: PublicEvidenceSubmission): StoredEvidence {
         if (batchClass.requiresCounterpartArtefact) {
             val declaration = counterparts.declaration(batchClass)
@@ -164,15 +169,19 @@ class EvidenceBatchStore(
         return stored
     }
 
+    @Synchronized
     fun record(contentAddress: String): StoredEvidence? = records[contentAddress]
 
+    @Synchronized
     fun lineage(lineageId: String): List<StoredEvidence> =
         records.values.filter { it.lineageId == lineageId }
 
     /** Current is the latest non-superseded, non-expired object of the lineage. */
+    @Synchronized
     fun current(lineageId: String): StoredEvidence? =
         lineage(lineageId).singleOrNull { it.contentAddress !in successors }
 
+    @Synchronized
     fun isDeleted(contentAddress: String): Boolean = contentAddress in deletionJournal
 
     /**
@@ -181,6 +190,7 @@ class EvidenceBatchStore(
      * enters the deletion journal, which is what a later restore reconciles
      * against.
      */
+    @Synchronized
     fun reconcileRetention(now: Instant): RetentionReconciliation {
         val expired = records.values
             .filter { !it.retentionUntil.isAfter(now) }
@@ -198,6 +208,7 @@ class EvidenceBatchStore(
      * become visible, so a pre-deletion backup cannot resurrect an expired
      * object.
      */
+    @Synchronized
     fun restore(snapshot: Collection<StoredEvidence>): RestoreOutcome {
         val restored = mutableListOf<String>()
         val refused = mutableListOf<String>()
@@ -248,13 +259,14 @@ class EvidenceBatchStore(
             refuse(EvidenceStoreRejectionReason.CONTENT_ADDRESS_MISMATCH)
         }
         val verification = try {
-            Dsse.verify(batchClass, candidate.envelopeBytes, candidate.signerSpki)
+            Dsse.verify(batchClass, candidate.envelopeBytes, trustedSigningKeys::get)
         } catch (_: DsseRejection) {
             refuse(EvidenceStoreRejectionReason.SIGNATURE_SELF_CHECK_FAILED)
         }
         if (
             !verification.payload.contentEquals(candidate.payloadBytes) ||
             verification.keyId != candidate.keyVersionId ||
+            trustedSigningKeys[verification.keyId]?.contentEquals(candidate.signerSpki) != true ||
             admitted.createdAt != candidate.createdAt ||
             admitted.retentionUntil != candidate.retentionUntil ||
             admitted.supersedesDigest != candidate.supersedesDigest

@@ -12,9 +12,12 @@ import java.security.cert.X509Certificate
 import java.security.spec.X509EncodedKeySpec
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
 
 private fun tlsContext(identity: IssuedWorkloadIdentity, root: X509Certificate): SSLContext {
@@ -88,7 +91,17 @@ internal fun testBrokerRpc(moduleRoot: Path) {
         val address = InetSocketAddress("127.0.0.1", listener.localPort())
         val client = RemoteKeyBrokerClient(tlsContext(authorised, root), address, serverId)
         val payload = "opaque-key-id over mutual TLS".toByteArray()
-        val signed = client.sign(authorised.svid, definition.keyId, definition.purpose, definition.domain, payload)
+        val stalled = tlsContext(authorised, root).socketFactory.createSocket() as SSLSocket
+        val signed = stalled.use {
+            stalled.connect(address)
+            stalled.soTimeout = 3_000
+            stalled.startHandshake()
+            // Leave the first connection waiting for its RPC request while a second peer completes one.
+            CompletableFuture.supplyAsync {
+                client.sign(authorised.svid, definition.keyId, definition.purpose, definition.domain, payload)
+            }.get(3, TimeUnit.SECONDS)
+        }
+        println("PROOF a stalled authenticated broker connection does not block another peer")
         val verifier = Signature.getInstance("SHA256withECDSA")
         verifier.initVerify(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(signed.publicKeySpki)))
         verifier.update(payload)

@@ -6,6 +6,7 @@ import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.TimeUnit
 
 private class MutableClock(var now: Instant) { fun read(): Instant = now }
 
@@ -16,7 +17,8 @@ private data class Fixture(
     val service: SyntheticIncidentOrchestration,
 ) : AutoCloseable {
     override fun close() {
-        Files.deleteIfExists(statePath.resolveSibling("${statePath.fileName}.new"))
+        service.close()
+        Files.deleteIfExists(directory.resolve(JOURNAL_LOCK_FILE))
         Files.deleteIfExists(statePath)
         Files.deleteIfExists(directory)
     }
@@ -107,19 +109,21 @@ private fun ac3DrillRestartReplayEscalation() = fixture().use { f ->
     check(drill.cirasShapedFields.size == 15)
     check(!drill.authorityContacted && !drill.memberStateDecisionClaimed)
     val hashes = f.service.journal().map { it.contentHash }
-    val restored = SyntheticIncidentOrchestration(f.statePath, f.clock::read)
-    check(restored.state("case-001") == WorkflowState.SUSPENDED)
-    check(restored.journal().map { it.contentHash } == hashes)
-    check(restored.verifyEvidenceLineage())
-    check(restored.decide("suspend", "case-001", "decision-001", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND, approval) is CommandResult.Replayed)
-    f.clock.now = drill.withdrawalActionDeadline.plusSeconds(1)
-    val tasks = restored.escalateDeadlines()
-    check(tasks.map { it.kind }.toSet() == EscalationTaskKind.entries.toSet())
-    check(tasks.all { it.authorityOutcome == "NONE_AUTOMATION_PROHIBITED" })
-    check(restored.escalateDeadlines().isEmpty())
-    check(restored.journal().filter { it.kind == "ESCALATION" }.all {
-        it.metadata["authority_outcome"] == "NONE_AUTOMATION_PROHIBITED"
-    })
+    f.service.close()
+    SyntheticIncidentOrchestration(f.statePath, f.clock::read).use { restored ->
+        check(restored.state("case-001") == WorkflowState.SUSPENDED)
+        check(restored.journal().map { it.contentHash } == hashes)
+        check(restored.verifyEvidenceLineage())
+        check(restored.decide("suspend", "case-001", "decision-001", SyntheticDecisionValue.SYNTHETIC_ONLY_SUSPEND, approval) is CommandResult.Replayed)
+        f.clock.now = drill.withdrawalActionDeadline.plusSeconds(1)
+        val tasks = restored.escalateDeadlines()
+        check(tasks.map { it.kind }.toSet() == EscalationTaskKind.entries.toSet())
+        check(tasks.all { it.authorityOutcome == "NONE_AUTOMATION_PROHIBITED" })
+        check(restored.escalateDeadlines().isEmpty())
+        check(restored.journal().filter { it.kind == "ESCALATION" }.all {
+            it.metadata["authority_outcome"] == "NONE_AUTOMATION_PROHIBITED"
+        })
+    }
 }
 
 private fun ac3AuditLineageRetentionAndTamper() = fixture().use { f ->
@@ -139,6 +143,7 @@ private fun ac3AuditLineageRetentionAndTamper() = fixture().use { f ->
     val bytes = Files.readAllBytes(f.statePath)
     val mutationIndex = bytes.size / 2
     bytes[mutationIndex] = (bytes[mutationIndex].toInt() xor 1).toByte()
+    f.service.close()
     Files.write(f.statePath, bytes, StandardOpenOption.TRUNCATE_EXISTING)
     val rejected = runCatching { SyntheticIncidentOrchestration(f.statePath, f.clock::read) }.exceptionOrNull()
     check(rejected != null) { "tampered snapshot was accepted" }
@@ -207,9 +212,42 @@ private fun ac5DeliveryStatusCannotBecomeDecision() = fixture().use { f ->
     check(f.service.journal().none { it.kind == "DECISION" })
 }
 
+private fun journalRootContentionAndRecovery() = fixture().use { f ->
+    val alert = IncidentAlert("case-lock", "wallet-solution", "possible compromise")
+    check(f.service.intake("detect-lock", alert) is CommandResult.Accepted)
+    val contention = runCatching { SyntheticIncidentOrchestration(f.statePath, f.clock::read) }.exceptionOrNull()
+    check(contention is IllegalStateException && contention.message == "incident journal root is already in use")
+    check(runCatching { IncidentStateStore(f.directory.resolve("alternate.snapshot")) }.isFailure)
+    val checkProcess = ProcessBuilder(
+        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        "-cp", System.getProperty("java.class.path"),
+        "bg.openwallet.incidentorchestration.IncidentOrchestrationTestKt", "--check-journal-lock", f.statePath.toString(),
+    ).inheritIO().start()
+    try {
+        check(checkProcess.waitFor(10, TimeUnit.SECONDS) && checkProcess.exitValue() == 0)
+    } finally {
+        checkProcess.destroyForcibly()
+    }
+
+    val abandoned = f.directory.resolve(".${f.statePath.fileName}.stage-abandoned.new")
+    Files.writeString(abandoned, "partial snapshot")
+    val committed = f.service.journal().map { it.contentHash }
+    f.service.close()
+    SyntheticIncidentOrchestration(f.statePath, f.clock::read).use { reopened ->
+        check(reopened.journal().map { it.contentHash } == committed)
+        check(reopened.intake("detect-lock", alert) is CommandResult.Replayed)
+        check(reopened.verifyEvidenceLineage())
+        check(runCatching { f.service.intake("closed-writer", alert) }.isFailure)
+    }
+    Files.list(f.directory).use { files ->
+        check(files.noneMatch { it.fileName.toString().endsWith(".new") })
+    }
+}
+
 private val tests = linkedMapOf<String, () -> Unit>(
     "full-incident-four-eyes-authority-and-safe-audit" to ::fullIncidentFourEyesAndAuthority,
     "full-incident-partial-dispatch-replay-and-deadline" to ::fullIncidentPartialDispatchReplayAndDeadline,
+    "journal-root-contention-and-recovery" to ::journalRootContentionAndRecovery,
     "ac1-immutable-timeline-alert-never-breach" to ::ac1ImmutableTimelineAlertNeverBreach,
     "ac2-named-distinct-four-eyes" to ::ac2NamedDistinctFourEyes,
     "ac3-drill-restart-replay-escalation" to ::ac3DrillRestartReplayEscalation,
@@ -232,6 +270,11 @@ private fun verifyObligationMap() {
 }
 
 fun main(args: Array<String>) {
+    if (args.size == 2 && args[0] == "--check-journal-lock") {
+        val error = runCatching { IncidentStateStore(Path.of(args[1])).use { } }.exceptionOrNull()
+        check(error is IllegalStateException && error.message == "incident journal root is already in use")
+        return
+    }
     verifyObligationMap()
     val requested = if (args.size == 2 && args[0] == "--test") args[1] else null
     val selected = requested?.let { name -> mapOf(name to requireNotNull(tests[name]) { "unknown test $name" }) } ?: tests
