@@ -50,12 +50,12 @@ flowchart LR
         WP["Web portals<br/>Verifier · Operator · Self-care"]
     end
 
-    EDGE["Nginx edge<br/>TLS 1.3 only · SNI + Host binding"]
+    EDGE["Nginx edge<br/>TLS 1.3 only · SNI + Host binding<br/>read-only static UI assets"]
     WAF["OPS-PLATFORM ingress + WAF<br/>external DDoS boundary"]
 
-    subgraph Services["Domain services"]
+    subgraph Services["Domain services &amp; Zero-Node BFFs"]
         direction TB
-        KT["Kotlin / JVM 25<br/>Wallet Provider · PID · Attestation<br/>Verifier · Trust · Catalogue · Device signing"]
+        KT["Kotlin / JVM 25<br/>Wallet Provider + Self-care BFF · Operator BFF<br/>Verifier + BFF · PID · Attestation · Trust · Catalogue"]
         GO["Go<br/>Transparency · Witness"]
         VAL["Validation<br/>isolated Longfellow worker · prlimit"]
     end
@@ -70,12 +70,11 @@ flowchart LR
     ZKP["libzkp.so<br/>native Longfellow on device"]
 
     Clients --> EDGE --> KT
-    EDGE --> WP
     WAF -.-> EDGE
     KT --> PG
     KT --> GO
     KT --> VAL
-    WP --> KC
+    KT --> KC
     KC --> PG
     KT -.-> KEYS
     AW --> ZKP
@@ -251,11 +250,11 @@ v2.24+, JDK 25, Node.js 24, Python 3, Bash, GNU tar и OpenSSL 3. Nginx слуш
 
 ```sh
 ./infra/demo-stack/up.sh
-node infra/demo-stack/smoke-live-docker.mjs   # TLS 1.3, edge, PostgreSQL, Keycloak, Go handlers
+node infra/demo-stack/smoke-live-docker.mjs   # 25 live проверки: TLS 1.3, Zero-Node BFF, Postgres, Keycloak, Go
 ./infra/demo-stack/down.sh
 ```
 
-**Локални web портали.** Node.js 24.18.0, без `npm install`. Порталите слушат
+**Локални web портали (dev runner).** Node.js 24.18.0, без `npm install`. Порталите слушат
 на `127.0.0.1:4101`–`4105`.
 
 ```sh
@@ -264,12 +263,13 @@ node scripts/demo/run-synthetic-stack.mjs --smoke   # 29 live HTTP провер�
 ```
 
 **Android Wallet и Verifier.** Temurin 21, Android SDK 37 и Gradle 9.5.0.
-Wallet се изгражда по подразбиране в synthetic key lane; при ръчен Gradle build
-`-PbgowKeyLane=physical` дава отделен `.physical` вариант за hardware-backed ключове.
+Wallet има два compile-time flavor-а (`synthetic` и `production`) с автоматичен DEX
+boundary gate (`verifyProductionBinaryBoundary`), който гарантира 0 синтетични
+маркери в `production` бинарния файл.
 
 ```sh
-./scripts/demo/build-android-apks.sh             # :assembleDebug, пътища и SHA-256
-./scripts/demo/build-android-apks.sh --install   # инсталира на свързано устройство
+./scripts/demo/build-android-apks.sh             # synthetic debug, production release + DEX gate, verifier debug и SHA-256
+./scripts/demo/build-android-apks.sh --install   # инсталира synthetic wallet и verifier APK на свързано устройство
 ```
 
 **iOS Wallet.** macOS с Xcode 26.3+ и iOS Simulator runtime.
@@ -285,10 +285,10 @@ open apps/ios-wallet/BGOpenWallet.xcodeproj
 
 | Тема | Реализация | Граница в този profile |
 |---|---|---|
-| Ключове на устройството | Non-exportable Android Keystore / StrongBox и iOS Secure Enclave; `OPS-KEYS` е единственият общ PKCS#11 caller в backend | Synthetic lane използва opaque key evidence и domain-isolated SoftHSM2; `assurance_claim: NONE` |
-| Edge | Nginx само с TLS 1.3, SNI и Host binding, TLS 1.2 се отхвърля; услугите нямат директна експозиция | Live smoke проверява edge-а в Docker stack |
-| WAF и DDoS | Target edge е `OPS-PLATFORM` ingress с WAF и L7 limits плюс външна volumetric-DDoS граница | Не е част от локалния stack; виж [deployment](docs/architecture/deployment.md) |
-| Runtime | Target web SPAs се доставят от Kotlin услуги | Демо порталите работят на Node.js 24 |
+| Ключове и flavors | Non-exportable Android Keystore / StrongBox и iOS Secure Enclave; compile-time `production` Android flavor с `verifyProductionBinaryBoundary` DEX gate (0 synthetic маркери); `OPS-KEYS` е единственият общ PKCS#11 caller в backend | `synthetic` flavor използва тестови roots и domain-isolated SoftHSM2; `assurance_claim: NONE` |
+| Edge | Nginx само с TLS 1.3, SNI и Host binding, TLS 1.2 се отхвърля; read-only static assets и услуги без директна експозиция | Live smoke (25/25) проверява edge-а и Zero-Node BFF топологията в Docker stack |
+| WAF и DDoS | Target edge е `OPS-PLATFORM` ingress с WAF и L7 limits плюс външна volumetric-DDoS граница; Kotlin BFF-овете са vendor-agnostic чрез `trustedProxyCidrs` | Външният WAF не е част от локалния Docker stack; виж [deployment](docs/architecture/deployment.md) |
+| Runtime | **Zero-Node production портали** в Docker stack: Nginx сервира read-only статични активи за Operator, Verifier и Self-care, а hardened Java 25 Kotlin BFF обработва auth/API | Само synthetic test fixtures (Mailbox, TS12 PSP) и локалният dev runner ползват Node.js 24 |
 | WAL-036 | Без OS/cloud backup и platform indexing, защита от заснемане, без clipboard, re-authenticated криптиран експорт | Реализирано в synthetic apps; requirement статусът остава `NOT_ASSESSED` |
 | Longfellow ZKP | `AgeAtLeast18V1` чрез native `libzkp.so` на Android; backend проверката е в отделен JVM worker под `prlimit` (512 MiB, 5 s CPU) | Experimental profile без production assurance |
 | Unlinkability | PID и attestation отговорите, включително грешките, са padded; proximity verifier изтрива суровите данни от сесията след резултат | Без абсолютна unlinkability claim; виж [модела](docs/architecture/security-and-privacy.md) |
