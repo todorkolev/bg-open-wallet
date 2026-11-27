@@ -121,8 +121,7 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 			return errors.New("origin changed across archive chain")
 		}
 		if err := VerifyConsistency(observation.Previous.Size, observation.Head.Size, observation.Previous.Root, observation.Head.Root, observation.ConsistencyPath); err != nil {
-			finding := Finding{Class: "SPLIT_VIEW", Origin: observation.Head.Origin, TreeSize: observation.Head.Size, FirstRoot: hex.EncodeToString(observation.Previous.Root[:]), SecondRoot: hex.EncodeToString(observation.Head.Root[:]), ObservedAt: observedAt.UTC().Format(time.RFC3339)}
-			return a.refuseConflictLocked(finding, fmt.Errorf("%w: split view or inconsistent checkpoint: %v", errObservationConflict, err))
+			return a.recordCheckpointConflictLocked(&checkpointConflict{previous: *observation.Previous, head: observation.Head, cause: err}, observedAt)
 		}
 	}
 	path := a.historyPath(observation.Head.Origin, observation.Head.Size)
@@ -131,8 +130,7 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 		if err := decodeExactJCS(existing, &record); err != nil {
 			return err
 		}
-		integrity, err := archiveIntegrityDigest(record)
-		if err != nil || integrity != record.IntegrityDigest {
+		if err := validateArchiveIntegrity(&record); err != nil {
 			return errors.New("archive record failed exact retry validation")
 		}
 		if record.RootHash != hex.EncodeToString(observation.Head.Root[:]) || record.ManifestDigest != observation.ManifestDigest || record.NoteDigest != observation.NoteDigest || record.Accepted != observation.Accepted {
@@ -240,8 +238,7 @@ func (a *Archive) Recover(origin string) ([]TreeHead, error) {
 		if err := decodeExactJCS(encoded, &record); err != nil {
 			return nil, errors.New("archive record failed exact recovery validation")
 		}
-		expectedIntegrity, integrityErr := archiveIntegrityDigest(record)
-		if integrityErr != nil || record.IntegrityDigest != expectedIntegrity || releasewire.RequireDigest(record.IntegrityDigest) != nil || record.Origin != origin || releasewire.RequireDigest(record.ManifestDigest) != nil || releasewire.RequireDigest(record.NoteDigest) != nil || releasewire.RequireDigest(record.RootHash) != nil || validateAcceptedReleaseShape(record.Accepted) != nil || record.Accepted.ManifestDigest != record.ManifestDigest {
+		if validateArchiveIntegrity(&record) != nil || record.Origin != origin || releasewire.RequireDigest(record.ManifestDigest) != nil || releasewire.RequireDigest(record.NoteDigest) != nil || releasewire.RequireDigest(record.RootHash) != nil || validateAcceptedReleaseShape(record.Accepted) != nil || record.Accepted.ManifestDigest != record.ManifestDigest {
 			return nil, errors.New("archive record failed exact recovery validation")
 		}
 		rootBytes, _ := hex.DecodeString(record.RootHash)
@@ -416,11 +413,7 @@ func (a *Archive) recoverCheckpointJournalsLocked(now time.Time) error {
 			if err := decodeExactJCS(encoded, &record); err != nil {
 				return err
 			}
-			if record.ObservedAt == "" {
-				continue // Historical records predate the recoverable journal.
-			}
-			integrity, err := archiveIntegrityDigest(record)
-			if err != nil || integrity != record.IntegrityDigest || a.historyPath(record.Origin, record.TreeSize) != path {
+			if validateArchiveIntegrity(&record) != nil || a.historyPath(record.Origin, record.TreeSize) != path {
 				return errors.New("archive record failed journal recovery validation")
 			}
 			if err := a.recoverCheckpointJournalLocked(record, now); err != nil {
@@ -453,6 +446,23 @@ func (a *Archive) refuseConflictLocked(finding Finding, conflict error) error {
 		return errors.Join(conflict, fmt.Errorf("%w: security journal: %w", errArchiveUnavailable, err))
 	}
 	return conflict
+}
+
+func (a *Archive) recordCheckpointConflict(conflict *checkpointConflict, observedAt time.Time) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lock == nil {
+		return fmt.Errorf("%w: %w", errArchiveUnavailable, os.ErrClosed)
+	}
+	return a.recordCheckpointConflictLocked(conflict, observedAt)
+}
+
+func (a *Archive) recordCheckpointConflictLocked(conflict *checkpointConflict, observedAt time.Time) error {
+	return a.refuseConflictLocked(Finding{
+		Class: "SPLIT_VIEW", Origin: conflict.head.Origin, TreeSize: conflict.head.Size,
+		FirstRoot: hex.EncodeToString(conflict.previous.Root[:]), SecondRoot: hex.EncodeToString(conflict.head.Root[:]),
+		ObservedAt: observedAt.UTC().Format(time.RFC3339),
+	}, conflict)
 }
 
 func (a *Archive) historyPath(origin string, size uint64) string {
@@ -562,19 +572,30 @@ func encodeHashPath(path [][32]byte) []string {
 
 func archiveIntegrityDigest(record archiveRecord) (string, error) {
 	projection := struct {
-		Origin          string          `json:"origin"`
-		TreeSize        uint64          `json:"tree_size"`
-		RootHash        string          `json:"root_hash"`
-		ManifestDigest  string          `json:"manifest_digest"`
-		NoteDigest      string          `json:"note_digest"`
-		Accepted        AcceptedRelease `json:"accepted_release"`
-		PreviousSize    *uint64         `json:"previous_size,omitempty"`
-		PreviousRoot    string          `json:"previous_root,omitempty"`
-		ConsistencyPath []string        `json:"consistency_path"`
-	}{record.Origin, record.TreeSize, record.RootHash, record.ManifestDigest, record.NoteDigest, record.Accepted, record.PreviousSize, record.PreviousRoot, record.ConsistencyPath}
+		archiveRecord
+		// Omit the digest itself while retaining the legacy projection for undated records.
+		IntegrityDigest string `json:"integrity_digest,omitempty"`
+	}{archiveRecord: record}
 	encoded, err := releasewire.MarshalJCS(projection)
 	if err != nil {
 		return "", err
 	}
 	return digest(encoded), nil
+}
+
+func validateArchiveIntegrity(record *archiveRecord) error {
+	expected, err := archiveIntegrityDigest(*record)
+	if err != nil || expected == record.IntegrityDigest {
+		return err
+	}
+	if record.ObservedAt != "" {
+		// Legacy records with an unbound timestamp can supply history, but cannot recreate a journal event.
+		legacy := *record
+		legacy.ObservedAt = ""
+		if expected, err := archiveIntegrityDigest(legacy); err == nil && expected == record.IntegrityDigest {
+			record.ObservedAt = ""
+			return nil
+		}
+	}
+	return errors.New("archive integrity digest mismatch")
 }

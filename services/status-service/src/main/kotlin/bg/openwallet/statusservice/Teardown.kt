@@ -13,6 +13,7 @@ interface FinalPublicationPersistence {
     fun earlyShutdownAt(): Instant? = null
     fun recordEarlyShutdown(at: Instant) {}
     fun loadFinal(): FinalTombstone? = null
+    fun <T> withPublicationLock(action: () -> T): T = action()
 }
 
 private val finalSignerIds = setOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer")
@@ -94,7 +95,11 @@ class TeardownService(
      * remains the only exceptional signing path after this one-way seal.
      */
     @Synchronized
-    fun earlyOperationalShutdown(at: Instant) {
+    fun earlyOperationalShutdown(at: Instant) = publisher.withRunLock {
+        persistence.withPublicationLock { earlyOperationalShutdownLocked(at) }
+    }
+
+    private fun earlyOperationalShutdownLocked(at: Instant) {
         if (at < runStart || at >= plannedTeardown) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
         earlyShutdown?.let { sealedAt ->
             if (sealedAt != at) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
@@ -109,6 +114,14 @@ class TeardownService(
 
     @Synchronized
     fun createFinal(
+        at: Instant,
+        uris: Map<String, String>,
+        coverages: Map<String, TombstoneCoverage>,
+    ): FinalTombstone = publisher.withRunLock {
+        persistence.withPublicationLock { createFinalLocked(at, uris, coverages) }
+    }
+
+    private fun createFinalLocked(
         at: Instant,
         uris: Map<String, String>,
         coverages: Map<String, TombstoneCoverage>,
@@ -209,20 +222,24 @@ class R2dbcFinalPublicationPersistence(
     ).map { row, _ -> row.get("early_shutdown_at", Instant::class.java)!! }.one().block()
 
     override fun recordEarlyShutdown(at: Instant) {
-        val written = transactions.execute { _ ->
-            head.lock().then(head.query(
+        val written = head.write(transactions) { client ->
+            head.query(
                 """UPDATE status_run_publication SET early_shutdown_at=:at
                    WHERE profile_id=:profile AND run_id=:run AND (early_shutdown_at IS NULL OR early_shutdown_at=:at)""",
-            ).bind("at", at).fetch().rowsUpdated())
-        }.single().block()
+                client,
+            ).bind("at", at).fetch().rowsUpdated()
+        }
         if (written != 1L) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
     }
 
-    fun isSealed(): Boolean = head.query(
-        """SELECT EXISTS (SELECT 1 FROM final_pid_snapshot WHERE profile_id=:profile AND run_id=:run)
-             OR EXISTS (SELECT 1 FROM status_run_publication
-                        WHERE profile_id=:profile AND run_id=:run AND early_shutdown_at IS NOT NULL) AS sealed""",
-    ).map { row, _ -> row.get("sealed", Boolean::class.javaObjectType)!! }.one().block()!!
+    fun isSealed(): Boolean = head.isSealed()
+
+    override fun <T> withPublicationLock(action: () -> T): T = head.withLock(action)
+
+    internal fun <T> withOpenPublication(action: () -> T): T = withPublicationLock {
+        if (isSealed()) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED)
+        action()
+    }
 
     override fun loadFinal(): FinalTombstone? {
         val snapshot = head.query(
@@ -232,7 +249,7 @@ class R2dbcFinalPublicationPersistence(
             Triple(row.get("issued_at", Instant::class.java)!!, row.get("expires_at", Instant::class.java)!!,
                 ExactBytes(row.get("exact_compact_jws", ByteArray::class.java)!!))
         }.one().block() ?: return null
-        val objects = R2dbcFinalPublicationReader(profileId, runId, database).statusObjects()
+        val objects = R2dbcFinalPublicationReader(profileId, runId, head.databaseClient).statusObjects()
         if (objects.isEmpty()) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
         return FinalTombstone(snapshot.first, snapshot.second, finalSignerIds.sorted(), objects, snapshot.third)
     }
@@ -241,8 +258,8 @@ class R2dbcFinalPublicationPersistence(
         if (statusLists.isEmpty() || statusLists.map(PublishedStatusList::uri).distinct().size != statusLists.size) {
             throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
         }
-        transactions.execute { _ ->
-            head.lock().then(head.nextEpoch()).flatMap { epoch ->
+        head.write(transactions) { client ->
+            head.nextEpoch(client).flatMap { epoch ->
                 if (epoch != FinalEpoch(snapshot.sequence, snapshot.previousDigest)) {
                     return@flatMap Mono.error(StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT))
                 }
@@ -250,12 +267,13 @@ class R2dbcFinalPublicationPersistence(
                 """INSERT INTO final_pid_snapshot(profile_id,run_id,epoch,previous_digest,exact_compact_jws,issued_at,expires_at)
                    SELECT :profile,:run,:epoch,:prior,:compact,:issued,:expires
                    ON CONFLICT (profile_id,run_id) DO NOTHING""",
+                    client,
                 ).bind("epoch", snapshot.sequence)
                 .bind("prior", snapshot.previousDigest).bind("compact", snapshot.compact.bytes())
                 .bind("issued", snapshot.issuedAt).bind("expires", snapshot.expiresAt).fetch().rowsUpdated().flatMap { inserted ->
                     if (inserted != 1L) Mono.error(StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT))
                     else Flux.fromIterable(statusLists).concatMap { published ->
-                        database.sql(
+                        client.sql(
                             """INSERT INTO final_status_publication(profile_id,run_id,list_uri,list_type,pid_status_epoch,
                                exact_compact_jws,issued_at,expires_at) VALUES(:profile,:run,:uri,:type,:epoch,:compact,:issued,:expires)""",
                         ).bind("profile", profileId).bind("run", runId).bind("uri", published.uri)
@@ -264,14 +282,14 @@ class R2dbcFinalPublicationPersistence(
                                 else spec.bind("epoch", published.epoch)
                             }.bind("compact", published.compact.bytes()).bind("issued", published.issuedAt)
                             .bind("expires", published.expiresAt).fetch().rowsUpdated()
-                    }.then(database.sql(
+                    }.then(client.sql(
                         """INSERT INTO status_outbox(event_type,aggregate_id,payload,created_at)
                            VALUES('FINAL_STATUS_PUBLICATION',:run,:payload,:at)""",
                     ).bind("run", runId).bind("payload", snapshot.sequence.toString()).bind("at", snapshot.issuedAt)
                         .fetch().rowsUpdated())
                 }
             }
-        }.then().block()
+        }
     }
 }
 

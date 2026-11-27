@@ -206,9 +206,10 @@ class StatusListPublisher(
     private val operationSeal: PrivateOperationSeal = PrivateOperationSeal(),
 ) {
     private val signerByLogical = signers.associateBy(ProjectionSigner::logicalKeyId)
+    private val run = PublicationRun(profileId, runId)
 
     fun publish(list: StatusList, uri: String, at: Instant, epoch: Long? = null, expiry: Instant = at.plusSeconds(STATUS_EXPIRY_SECONDS)): PublishedStatusList =
-        publish(list, uri, at, epoch, expiry, requireOpen = true)
+        withOpenPublication { sign(list, uri, at, epoch, expiry) }
 
     internal fun publishFinalTombstone(
         list: StatusList,
@@ -216,17 +217,15 @@ class StatusListPublisher(
         at: Instant,
         epoch: Long?,
         expiry: Instant,
-    ): PublishedStatusList = publish(list, uri, at, epoch, expiry, requireOpen = false)
+    ): PublishedStatusList = sign(list, uri, at, epoch, expiry)
 
-    private fun publish(
+    private fun sign(
         list: StatusList,
         uri: String,
         at: Instant,
         epoch: Long?,
         expiry: Instant,
-        requireOpen: Boolean,
     ): PublishedStatusList {
-        if (requireOpen) operationSeal.requireOpen()
         if (PidStatusLists.isPidListUri(uri) && (!list.authoritativePidLayout || list.id != uri)) {
             throw StatusRefusal(RefusalCode.INVALID_WIRE)
         }
@@ -246,11 +245,21 @@ class StatusListPublisher(
 
     internal fun sealPrivateOperations() = operationSeal.seal()
     internal fun privateOperationSeal(): PrivateOperationSeal = operationSeal
+    internal fun <T> withRunLock(action: () -> T): T = run.locked(action)
+    internal fun <T> withOpenPublication(action: () -> T): T = withRunLock { operationSeal.withOpenPublication(action) }
 }
 
-class PrivateOperationSeal {
+class PrivateOperationSeal(private val publication: R2dbcFinalPublicationPersistence? = null) {
     @Volatile private var sealed = false
     fun isOpen(): Boolean = !sealed
     fun requireOpen() { if (sealed) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED) }
     @Synchronized fun seal() { sealed = true }
+
+    internal fun <T> withOpenPublication(action: () -> T): T {
+        requireOpen()
+        return if (publication == null) action() else publication.withOpenPublication {
+            requireOpen()
+            action()
+        }
+    }
 }

@@ -13,4 +13,5 @@ AC3	journal-entry-retention-and-lineage	Individual expiry preserves live case me
 AC3	case-survives-expired-detection	Retained case state admits assessment and prevents repeated intake after detection expires.
 AC3	pending-deadlines-survive-journal-expiry	Pending clocks survive journal expiry and restart, and each due escalation is recorded once.
 FULL	full-incident-dispatch-after-intake-pruning	Committed dispatch replays after intake retention; new dispatch is refused at the original deadline.
+FULL	full-incident-reserves-dispatch-outcome-capacity	Dispatch checks intent and outcome capacity before any new or resumed call to the notification port.
 AC3	snapshot-capacity-preserves-previous-file	An over-capacity append is typed and preserves the readable snapshot.

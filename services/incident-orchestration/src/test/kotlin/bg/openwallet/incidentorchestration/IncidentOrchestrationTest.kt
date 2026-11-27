@@ -390,6 +390,7 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "full-incident-four-eyes-authority-and-safe-audit" to ::fullIncidentFourEyesAndAuthority,
     "full-incident-partial-dispatch-replay-and-deadline" to ::fullIncidentPartialDispatchReplayAndDeadline,
     "full-incident-dispatch-after-intake-pruning" to ::fullIncidentDispatchAfterIntakePruning,
+    "full-incident-reserves-dispatch-outcome-capacity" to ::fullIncidentReservesDispatchOutcomeCapacity,
     "snapshot-capacity-preserves-previous-file" to ::snapshotCapacityPreservesPreviousFile,
     "journal-root-contention-and-recovery" to ::journalRootContentionAndRecovery,
     "journal-entry-retention-and-lineage" to ::journalPrunesIndividualEntriesAndPreservesLineage,

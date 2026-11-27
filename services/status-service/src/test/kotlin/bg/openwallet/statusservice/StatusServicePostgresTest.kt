@@ -7,14 +7,20 @@ import org.springframework.transaction.reactive.TransactionalOperator
 import org.springframework.context.annotation.Bean
 import org.springframework.scheduling.annotation.Scheduled
 import java.security.SecureRandom
+import java.sql.Connection
 import java.sql.DriverManager
+import java.sql.SQLException
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 fun main() {
     val scratch = Path.of(requireNotNull(System.getProperty("bgow.status-service.postgres-scratch")))
@@ -29,6 +35,7 @@ fun main() {
         scheduledAssociationCascadeProof(repository)
         snapshotCasProof(database, factory)
         concurrentFinalAndHeartbeatProof(database, factory)
+        ordinaryPublicationSigningLockProof(database, factory, postgres)
         durableTeardownProof(database, factory)
         productionCompositionProbe(postgres)
     }
@@ -101,6 +108,134 @@ private fun concurrentFinalAndHeartbeatProof(database: DatabaseClient, factory: 
         snapshot(latest.sequence, latest.previousDigest, "late ordinary")))
     check(final.isSealed() && repositoryCount(database, run, "FINAL_STATUS_PUBLICATION") == 1L)
     println("PASS POSTGRES_HEARTBEAT_FINALIZATION_SERIALIZATION")
+}
+
+private fun ordinaryPublicationSigningLockProof(
+    database: DatabaseClient,
+    factory: io.r2dbc.spi.ConnectionFactory,
+    postgres: EmbeddedPostgres,
+) {
+    val profile = "onboarding-synthetic-v1"
+    val run = "publication-signing-race"
+    val at = Instant.parse("2026-08-01T00:00:00Z")
+    val clock = MutableClock(at)
+    val tx = TransactionalOperator.create(R2dbcTransactionManager(factory))
+    val snapshots = R2dbcSnapshotPersistence(profile, run, database, tx)
+    val final = R2dbcFinalPublicationPersistence(profile, run, database, tx)
+    val chain = PairSnapshotChain(profile, run, snapshots, clock)
+    val signCalls = AtomicInteger()
+    val signingDelegate = TestSigner("pid-status-signer")
+    val signer = object : ProjectionSigner by signingDelegate {
+        override fun signP1363(signingInput: ByteArray): ByteArray {
+            signCalls.incrementAndGet()
+            return signingDelegate.signP1363(signingInput)
+        }
+    }
+    val storeDelegate = InMemoryPublishedObjectStore()
+    val objectWrites = AtomicInteger()
+    val freezeNextWrite = AtomicReference<(() -> Unit)?>(null)
+    val store = object : PublishedObjectStore by storeDelegate {
+        override fun putIfAbsent(digest: String, compact: ExactBytes): Boolean {
+            objectWrites.incrementAndGet()
+            freezeNextWrite.getAndSet(null)?.invoke()
+            return storeDelegate.putIfAbsent(digest, compact)
+        }
+    }
+    val authority = TestAuthority()
+    val list = StatusListPublisher(profile, run, "https://status.bg-open-wallet.test", listOf(signer), authority)
+    val pair = PairSnapshotPublisher(profile, run, signer, authority, store, chain)
+    val mdoc = StatusListSource(StatusList.create("mdoc", StatusListType.PID_MDOC, SecureRandom()), "https://status/mdoc")
+    val sdJwt = StatusListSource(StatusList.create("sd", StatusListType.PID_SD_JWT_VC, SecureRandom()), "https://status/sd")
+    val publisher = RepublishingPairSnapshotHeartbeat(list, pair, store, chain, listOf(mdoc), listOf(sdJwt))
+    val seal = StatusServiceConfiguration().privateOperationSeal(final)
+    val heartbeat = StatusHeartbeat(chain, publisher, clock, seal)
+    seal.withOpenPublication { publisher.publish(at) }
+    check(signCalls.get() == 3 && objectWrites.get() == 2 && snapshots.load().size == 1)
+
+    fun jdbc() = DriverManager.getConnection(postgres.jdbcUrl, postgres.user, postgres.password).also { it.autoCommit = false }
+    fun lockRun(connection: Connection, nowait: Boolean = false) {
+        connection.prepareStatement(
+            "SELECT run_id FROM status_run_publication WHERE profile_id=? AND run_id=? FOR UPDATE" + if (nowait) " NOWAIT" else "",
+        ).use { statement ->
+            statement.setString(1, profile)
+            statement.setString(2, run)
+            statement.executeQuery().use { check(it.next()) }
+        }
+    }
+
+    Executors.newFixedThreadPool(2).use { workers ->
+        clock.advanceSeconds(900)
+        val writing = CountDownLatch(1)
+        val continueWriting = CountDownLatch(1)
+        freezeNextWrite.set {
+            writing.countDown()
+            check(continueWriting.await(10, TimeUnit.SECONDS))
+        }
+        val ordinary = workers.submit { heartbeat.observeDue() }
+        try {
+            check(writing.await(10, TimeUnit.SECONDS))
+            jdbc().use { independent ->
+                val conflict = runCatching { lockRun(independent, nowait = true) }.exceptionOrNull() as? SQLException
+                check(conflict?.sqlState == "55P03") { "run row must be locked during the ordinary object write" }
+            }
+        } finally {
+            continueWriting.countDown()
+        }
+        ordinary.get(10, TimeUnit.SECONDS)
+        check(signCalls.get() == 6 && objectWrites.get() == 4 && snapshots.load().size == 2)
+
+        clock.advanceSeconds(900)
+        // Use a separate connection to exercise a finalizer outside the JVM lock.
+        jdbc().use { finalizing ->
+            lockRun(finalizing)
+            val finalizingPid = finalizing.createStatement().use { statement ->
+                statement.executeQuery("SELECT pg_backend_pid()").use { it.next(); it.getInt(1) }
+            }
+            val pending = workers.submit { heartbeat.observeDue() }
+            DriverManager.getConnection(postgres.jdbcUrl, postgres.user, postgres.password).use { monitor ->
+                monitor.prepareStatement("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND ? = ANY(pg_blocking_pids(pid)))")
+                    .use { statement ->
+                        statement.setInt(1, finalizingPid)
+                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                        var blocked = false
+                        while (!blocked && System.nanoTime() < deadline && !pending.isDone) {
+                            blocked = statement.executeQuery().use { it.next(); it.getBoolean(1) }
+                            if (!blocked) Thread.sleep(10)
+                        }
+                        check(blocked) { "heartbeat never waited for the finalizer's row lock" }
+                    }
+            }
+            check(signCalls.get() == 6 && objectWrites.get() == 4)
+            val epoch = final.currentEpoch()
+            finalizing.prepareStatement(
+                """INSERT INTO final_pid_snapshot(profile_id,run_id,epoch,previous_digest,exact_compact_jws,issued_at,expires_at)
+                   VALUES(?,?,?,?,?,?,?)""",
+            ).use { statement ->
+                statement.setString(1, profile)
+                statement.setString(2, run)
+                statement.setLong(3, epoch.sequence)
+                statement.setString(4, epoch.previousDigest)
+                statement.setBytes(5, ascii("finalized by independent transaction"))
+                statement.setObject(6, OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC))
+                statement.setObject(7, OffsetDateTime.ofInstant(clock.instant().plusSeconds(86_400), ZoneOffset.UTC))
+                check(statement.executeUpdate() == 1)
+            }
+            finalizing.commit()
+            pending.get(10, TimeUnit.SECONDS)
+        }
+        check(final.isSealed() && !seal.isOpen())
+        val restartedSeal = PrivateOperationSeal(final)
+        expectRefusal(RefusalCode.TEARDOWN_SEALED) {
+            StatusListPublisher(profile, run, "https://status.bg-open-wallet.test", listOf(signer), authority, restartedSeal)
+                .publish(mdoc.list, mdoc.uri, clock.instant(), 2)
+        }
+        expectRefusal(RefusalCode.TEARDOWN_SEALED) {
+            PairSnapshotPublisher(profile, run, signer, authority, store, chain, restartedSeal)
+                .publish(clock.instant(), emptyList(), emptyList(), null)
+        }
+        check(signCalls.get() == 6 && objectWrites.get() == 4 && snapshots.load().size == 2)
+    }
+    println("PASS POSTGRES_ORDINARY_PUBLICATION_SIGNING_LOCK")
 }
 
 private fun allocationProof(database: DatabaseClient, repository: R2dbcStatusRepository) {

@@ -500,3 +500,138 @@ func TestArchiveRecoversCheckpointJournalAndRefusesUnjournaledFork(t *testing.T)
 		t.Fatalf("refused fork changed archived history: %v %v", heads, err)
 	}
 }
+
+func TestRuntimeJournalsAuthenticatedCheckpointConflictBeforeRefusal(t *testing.T) {
+	fixture := newVerificationFixture(t, fixtureOptions{sequence: 1, witnessOffset: time.Minute, durableOffset: 2 * time.Minute})
+	genesis, successor := fixture.predecessorInputs[0], fixture.input
+	archive, err := OpenArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	observedAt := successor.DurableAt.Add(time.Minute)
+	runtime := NewRuntimeVerifier(archive, func() time.Time { return observedAt }, testTrustPins(t, genesis))
+	post := func(input VerifyInput) int {
+		wire := publicationWire(input)
+		request := httptest.NewRequest(http.MethodPost, "/verify-and-archive", bytes.NewReader(mustJCS(t, VerifyHTTPRequest{
+			ManifestBase64URL: wire.ManifestBase64URL, BundleBase64URL: wire.BundleBase64URL,
+			CapsuleBase64URL: wire.CapsuleBase64URL, ExpectedBootstrapSPKI: wire.ExpectedBootstrapSPKI,
+			ProjectionHistory: wire.ProjectionHistory, ConsistencyPath: wire.ConsistencyPath,
+			DurableAt: input.DurableAt.Format(time.RFC3339),
+		})))
+		request.Header.Set("Content-Type", "application/json")
+		result := httptest.NewRecorder()
+		NewRuntimeHandler(runtime).ServeHTTP(result, request)
+		return result.Code
+	}
+	if status := post(genesis); status != http.StatusOK {
+		t.Fatalf("genesis: got HTTP %d", status)
+	}
+	verified, err := Verify(successor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	successor.ConsistencyPath = nil
+	if status := post(successor); status != http.StatusConflict {
+		t.Fatalf("inconsistent authenticated checkpoint: got HTTP %d", status)
+	}
+	security := filepath.Join(archive.root, "journal", "security")
+	entries, err := os.ReadDir(security)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected a durable finding at the time of refusal: %v, %v", entries, err)
+	}
+	encoded, err := os.ReadFile(filepath.Join(security, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Finding{Class: "SPLIT_VIEW", Origin: verified.Head.Origin, TreeSize: verified.Head.Size,
+		FirstRoot: hex.EncodeToString(successor.Previous.Head.Root[:]), SecondRoot: hex.EncodeToString(verified.Head.Root[:]),
+		ObservedAt: observedAt.Format(time.RFC3339)}
+	var finding Finding
+	if err := decodeExactJCS(encoded, &finding); err != nil || finding != want {
+		t.Fatalf("unexpected security finding: %+v, %v", finding, err)
+	}
+	if err := os.RemoveAll(security); err != nil {
+		t.Fatal(err)
+	}
+	if status := post(successor); status != http.StatusInternalServerError {
+		t.Fatalf("security journal unavailable: got HTTP %d", status)
+	}
+	if heads, err := archive.Recover(verified.Head.Origin); err != nil || len(heads) != 1 || heads[0] != successor.Previous.Head {
+		t.Fatalf("checkpoint conflict changed archived history: %v, %v", heads, err)
+	}
+}
+
+func TestArchiveJournalRecoveryChecksObservationTimeAndLegacyIntegrity(t *testing.T) {
+	fixture := newVerificationFixture(t, fixtureOptions{witnessOffset: time.Minute, durableOffset: 2 * time.Minute})
+	at := fixture.input.DurableAt
+	archive, err := OpenArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	runtime := NewRuntimeVerifier(archive, func() time.Time { return at }, testTrustPins(t, fixture.input))
+	verified, err := runtime.VerifyAndArchive(fixture.input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := archive.historyPath(verified.Head.Origin, verified.Head.Size)
+	encoded, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(encoded, &record); err != nil {
+		t.Fatal(err)
+	}
+	operational := filepath.Join(archive.root, "journal", "operational")
+	if err := os.RemoveAll(operational); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(operational, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeRecord := func() {
+		t.Helper()
+		if err := os.WriteFile(path, mustJCS(t, record), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, observedAt := range []string{at.Add(time.Hour).Format(time.RFC3339), ""} {
+		if observedAt == "" {
+			delete(record, "observed_at")
+		} else {
+			record["observed_at"] = observedAt
+		}
+		writeRecord()
+		if err := archive.PurgeJournals(at); err == nil {
+			t.Fatalf("removing or changing observed_at bypassed validation: %q", observedAt)
+		}
+		if _, err := archive.Recover(verified.Head.Origin); err == nil {
+			t.Fatalf("tampered archive record was accepted: %q", observedAt)
+		}
+	}
+	delete(record, "integrity_digest")
+	record["integrity_digest"] = digest(mustJCS(t, record))
+	for _, dated := range []bool{false, true} {
+		if dated {
+			record["observed_at"] = at.Format(time.RFC3339)
+		}
+		writeRecord()
+		if err := archive.PurgeJournals(at); err != nil {
+			t.Fatalf("legacy record failed recovery: %v", err)
+		}
+		if entries, err := os.ReadDir(operational); err != nil || len(entries) != 0 {
+			t.Fatalf("legacy record produced an operational journal entry: %v, %v", entries, err)
+		}
+		if _, err := archive.Recover(verified.Head.Origin); err != nil {
+			t.Fatalf("legacy head failed archive recovery: %v", err)
+		}
+	}
+	delete(record, "observed_at")
+	record["note_digest"] = digest([]byte("tampered legacy note"))
+	writeRecord()
+	if err := archive.PurgeJournals(at); err == nil {
+		t.Fatal("invalid legacy digest bypassed journal recovery validation")
+	}
+}

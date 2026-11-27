@@ -230,6 +230,8 @@ class FullIncidentOrchestration(
             return FullIncidentResult.Recorded(previous, replayed = true)
         }
         requirePrerequisites()?.let { return refused(it) }
+        // The synchronized workflow owns the journal through both intent and outcome writes.
+        if (!store.hasCapacity(if (intent == null) 2 else 1)) return refused(IncidentProgressReason.CAPACITY)
         val hopId = intent?.metadata?.get("hop")?.let(UUID::fromString) ?: UUID.randomUUID().also {
             val created = append(caseId, commandId, digest, phase, IncidentProgressState.PENDING,
                 mapOf("hop" to it.toString(), "target" to target))

@@ -6,6 +6,11 @@ import bg.openwallet.services.providerregistry.RegistryFixture
 import bg.openwallet.services.providerregistry.RegistryRefusal
 import java.net.URI
 import java.nio.file.Files
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -28,6 +33,7 @@ fun main() {
         ::retryAndAmbiguous, ::rejectionAndStaleEtag, ::reconcileDrift, ::unapprovedAndExpired,
         ::slowDeliveryDoesNotBlockOtherAttempts, ::slowReconciliationDoesNotBlockAndDiscardsStaleReply,
         ::payloadExpiryDuringDelivery, ::restartReconcilesCommittedSubmission,
+        ::restartPreservesPayloadUntilRegistryConfirmsAuthority, ::idleDurablePurgeAndClose,
     )
     tests.forEach { it(); println("PASS TS2 ${it.name}") }
 }
@@ -320,6 +326,95 @@ private fun restartReconcilesCommittedSubmission() {
             check(adapter.attempt(id, version).receipt == accepted)
         }
         check(submitCalls == 1 && reconcileCalls == 1)
+    } finally {
+        Files.deleteIfExists(root.resolve(".notifications.lock"))
+        Files.deleteIfExists(state)
+        Files.delete(root)
+    }
+}
+
+private fun restartPreservesPayloadUntilRegistryConfirmsAuthority() {
+    for (queuedOnly in listOf(true, false)) {
+        val root = Files.createTempDirectory("ts2-authority-")
+        val state = root.resolve("notifications")
+        val original = RegistryFixture()
+        val event = original.approved(ProviderRole.PID_PROVIDER)
+        val (id, version) = event.projection.let { it.providerId to it.version }
+        val receiver = Receiver().apply { result = Ts2Reply.Timeout }
+        fun open(fixture: RegistryFixture) = ProviderNotifications(fixture.registry, receiver, fixture.fixture.clock,
+            fixture.fixture.teardown, stateFile = state)
+        try {
+            val pending = open(original).use { adapter ->
+                val queued = adapter.queue(event, "\"initial\"")
+                if (queuedOnly) queued else adapter.attempt(id, version)
+            }
+            val durablePending = Files.readAllBytes(state)
+            val recovered = RegistryFixture()
+            check(recovered.registry.lifecycleEvents(0, 100).isEmpty())
+            val callsBeforeRestart = receiver.calls
+            open(recovered).use { adapter ->
+                repeat(2) { check(adapter.attempt(id, version) == pending) }
+                check(receiver.calls == callsBeforeRestart && Files.readAllBytes(state).contentEquals(durablePending))
+
+                recovered.approved(ProviderRole.PID_PROVIDER)
+                receiver.result = null
+                val accepted = adapter.attempt(id, version)
+                check(accepted.state == DeliveryState.ACCEPTED && accepted.attempts == pending.attempts + 1)
+                check(receiver.seen?.digest == pending.digest && receiver.calls == callsBeforeRestart + 1)
+            }
+        } finally {
+            Files.deleteIfExists(root.resolve(".notifications.lock"))
+            Files.deleteIfExists(state)
+            Files.delete(root)
+        }
+    }
+}
+
+private fun idleDurablePurgeAndClose() {
+    val root = Files.createTempDirectory("ts2-idle-purge-")
+    val state = root.resolve("notifications")
+    val registry = RegistryFixture()
+    val event = registry.approved(ProviderRole.PID_PROVIDER)
+    val (id, version) = event.projection.let { it.providerId to it.version }
+    val now = AtomicReference(registry.fixture.clock.instant())
+    val maintenanceThread = AtomicReference<Thread>()
+    val swept = CountDownLatch(1)
+    val payloadExpiry = event.createdAt.plusSeconds(86_400)
+    val clock = object : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId): Clock {
+            require(zone == ZoneOffset.UTC)
+            return this
+        }
+        override fun instant(): Instant = now.get().also { at ->
+            val thread = Thread.currentThread()
+            if (at >= payloadExpiry && thread.name == "provider-notifications-purge") {
+                maintenanceThread.set(thread)
+                swept.countDown()
+            }
+        }
+    }
+    val receiver = Receiver()
+    val adapter = ProviderNotifications(registry.registry, receiver, clock, registry.fixture.teardown.plusSeconds(3600),
+        stateFile = state, purgeInterval = Duration.ofMillis(10))
+    try {
+        adapter.use {
+            check(it.queue(event, "\"initial\"").state == DeliveryState.QUEUED)
+            val payloadMarker = "https://provider.bg-open-wallet.test"
+            check(payloadMarker in Files.readString(state, Charsets.ISO_8859_1))
+            now.set(payloadExpiry)
+            check(swept.await(5, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (payloadMarker in Files.readString(state, Charsets.ISO_8859_1) && System.nanoTime() < deadline) {
+                Thread.sleep(5)
+            }
+            check(payloadMarker !in Files.readString(state, Charsets.ISO_8859_1))
+        }
+        val worker = checkNotNull(maintenanceThread.get())
+        worker.join(5_000)
+        check(worker.isDaemon && !worker.isAlive)
+        ProviderNotifications(registry.registry, receiver, clock, registry.fixture.teardown.plusSeconds(3600), stateFile = state)
+            .use { check(it.attempt(id, version).state == DeliveryState.REJECTED && receiver.calls == 0) }
     } finally {
         Files.deleteIfExists(root.resolve(".notifications.lock"))
         Files.deleteIfExists(state)

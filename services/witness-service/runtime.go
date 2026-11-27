@@ -100,6 +100,10 @@ func (r *RuntimeVerifier) verifyAndArchive(ctx context.Context, input VerifyInpu
 	input.Previous = previous
 	verified, err := Verify(input)
 	if err != nil {
+		var conflict *checkpointConflict
+		if errors.As(err, &conflict) {
+			return Verification{}, r.Archive.recordCheckpointConflict(conflict, r.Now().UTC())
+		}
 		return Verification{}, err
 	}
 	var envelope bundle

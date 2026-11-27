@@ -1,9 +1,13 @@
 package bg.openwallet.statusservice
 
+import io.r2dbc.spi.Connection
+import org.springframework.r2dbc.connection.SingleConnectionFactory
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
 import reactor.core.publisher.Mono
 import java.time.Instant
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 class R2dbcStatusRepository(
     private val database: DatabaseClient,
@@ -172,14 +176,70 @@ class R2dbcStatusRepository(
     }
 }
 
+internal data class PublicationRun(val profileId: String, val runId: String) {
+    fun <T> locked(action: () -> T): T = locks[Math.floorMod(hashCode(), locks.size)].withLock(action)
+
+    private companion object {
+        val locks = Array(64) { ReentrantLock() }
+    }
+}
+
 /** Serializes publication decisions even when a run has no snapshots yet. */
 internal class RunPublicationHead(
     private val profileId: String,
     private val runId: String,
     private val database: DatabaseClient,
 ) {
-    fun query(sql: String): DatabaseClient.GenericExecuteSpec =
-        database.sql(sql).bind("profile", profileId).bind("run", runId)
+    private val run = PublicationRun(profileId, runId)
+    private val locked get() = active.get()?.takeIf { it.run == run }
+    val databaseClient: DatabaseClient get() = locked?.database ?: database
+
+    fun query(sql: String, client: DatabaseClient = databaseClient): DatabaseClient.GenericExecuteSpec =
+        client.sql(sql).bind("profile", profileId).bind("run", runId)
+
+    /** Runs blocking signers and storage on the caller thread with the run row held. */
+    fun <T> withLock(action: () -> T): T = run.locked {
+        if (locked?.committed == false) return@locked action()
+        val factory = database.connectionFactory
+        val connection = Mono.from(factory.create()).block()!!
+        val previous = active.get()
+        try {
+            val session = LockedPublication(run, connection, DatabaseClient.create(SingleConnectionFactory(connection, factory.metadata, true)))
+            Mono.from(connection.beginTransaction()).block()
+            active.set(session)
+            try {
+                checkNotNull(lock().block()) { "publication row disappeared while locking" }
+                action().also { session.commit() }
+            } catch (failure: Throwable) {
+                if (!session.committed) {
+                    try { Mono.from(connection.rollbackTransaction()).block() }
+                    catch (rollback: Throwable) { failure.addSuppressed(rollback) }
+                }
+                throw failure
+            }
+        } finally {
+            if (previous == null) active.remove() else active.set(previous)
+            Mono.from(connection.close()).block()
+        }
+    }
+
+    fun <T : Any> write(transactions: TransactionalOperator, operation: (DatabaseClient) -> Mono<T>): T? {
+        val session = locked
+        if (session == null) {
+            return run.locked {
+                transactions.execute { lock().then(Mono.defer { operation(database) }) }.singleOrEmpty().block()
+            }
+        }
+        // The durable write completes before a caller can update its in-memory head or seal.
+        check(!session.committed) { "publication write already committed" }
+        return operation(session.database).block().also { session.commit() }
+    }
+
+    fun isSealed(): Boolean = query(
+        """SELECT EXISTS (SELECT 1 FROM final_pid_snapshot WHERE profile_id=:profile AND run_id=:run)
+             OR EXISTS (SELECT 1 FROM status_run_publication
+                        WHERE profile_id=:profile AND run_id=:run AND early_shutdown_at IS NOT NULL) AS sealed""",
+    ).map { row, _ -> row.get("sealed", Boolean::class.javaObjectType)!! }.one().block()!!
 
     fun lock(): Mono<String> = query(
         """INSERT INTO status_run_publication(profile_id,run_id) VALUES(:profile,:run)
@@ -189,12 +249,28 @@ internal class RunPublicationHead(
            WHERE profile_id=:profile AND run_id=:run FOR UPDATE""",
     ).map { row, _ -> row.get("run_id", String::class.java)!! }.one())
 
-    fun nextEpoch(): Mono<FinalEpoch> = query(
+    fun nextEpoch(client: DatabaseClient = databaseClient): Mono<FinalEpoch> = query(
         """SELECT sequence,compact_jws_sha256 FROM pair_snapshot_head
            WHERE profile_id=:profile AND run_id=:run ORDER BY sequence DESC LIMIT 1""",
+        client,
     ).map { row, _ ->
         FinalEpoch(row.get("sequence", Long::class.javaObjectType)!! + 1, row.get("compact_jws_sha256", String::class.java)!!)
     }.one().defaultIfEmpty(FinalEpoch(0, "0".repeat(64)))
+
+    private class LockedPublication(val run: PublicationRun, val connection: Connection, val database: DatabaseClient) {
+        var committed = false
+            private set
+
+        fun commit() {
+            if (committed) return
+            Mono.from(connection.commitTransaction()).block()
+            committed = true
+        }
+    }
+
+    private companion object {
+        val active = ThreadLocal<LockedPublication>()
+    }
 }
 
 class R2dbcSnapshotPersistence(
@@ -222,8 +298,8 @@ class R2dbcSnapshotPersistence(
         val expected = expectedPriorDigest ?: "0".repeat(64)
         if (next.previousDigest != expected) return false
         return try {
-            transactions.execute { _ ->
-                head.lock().then(head.nextEpoch()).flatMap { epoch ->
+            head.write(transactions) { client ->
+                head.nextEpoch(client).flatMap { epoch ->
                     if (epoch != FinalEpoch(next.sequence, expected)) return@flatMap Mono.just(0L)
                     head.query(
                         """INSERT INTO pair_snapshot_head(profile_id,run_id,sequence,previous_digest,compact_jws_sha256,exact_compact_jws,issued_at,expires_at)
@@ -231,11 +307,12 @@ class R2dbcSnapshotPersistence(
                            WHERE NOT EXISTS (SELECT 1 FROM final_pid_snapshot WHERE profile_id=:profile AND run_id=:run)
                              AND NOT EXISTS (SELECT 1 FROM status_run_publication WHERE profile_id=:profile AND run_id=:run
                                              AND early_shutdown_at IS NOT NULL)""",
+                        client,
                     ).bind("sequence", next.sequence).bind("prior", expected)
                         .bind("digest", sha256Hex(next.compact.bytes())).bind("compact", next.compact.bytes())
                         .bind("issued", next.issuedAt).bind("expires", next.expiresAt).fetch().rowsUpdated()
                 }
-            }.singleOrEmpty().block() == 1L
+            } == 1L
         } catch (_: Exception) {
             false
         }

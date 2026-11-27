@@ -197,7 +197,23 @@ func (p *Publisher) recoverPendingLocked(ctx context.Context) error {
 		return err
 	}
 	_, err = p.beginOrFinishLocked(ctx, pending.Request, pending.DurableAt)
+	var rejection *clearedPublicationRejection
+	if errors.As(err, &rejection) {
+		return nil
+	}
 	return err
+}
+
+type clearedPublicationRejection struct{ cause error }
+
+func (r *clearedPublicationRejection) Error() string { return r.cause.Error() }
+func (r *clearedPublicationRejection) Unwrap() error { return r.cause }
+
+func (p *Publisher) rejectPendingLocked(rejection error) error {
+	if err := p.clearPendingLocked(); err != nil {
+		return fmt.Errorf("clear pending publication after %v: %w", rejection, err)
+	}
+	return &clearedPublicationRejection{cause: rejection}
 }
 
 func (p *Publisher) clearPendingLocked() error {
@@ -294,7 +310,7 @@ func (p *Publisher) beginOrFinishLocked(ctx context.Context, request PublishRequ
 	verification, err := p.verifier.Verify(ctx, request.Manifest, request.Bundle, request.Capsule, request.ExpectedBootstrapSPKI, request.ProjectionHistory, request.ConsistencyPath, durableAt)
 	if err != nil {
 		if errors.Is(err, ErrReleaseRejected) || errors.Is(err, ErrCASConflict) {
-			err = errors.Join(err, p.clearPendingLocked())
+			err = p.rejectPendingLocked(err)
 		}
 		return Head{}, fmt.Errorf("transparency quorum verification: %w", err)
 	}
@@ -302,7 +318,7 @@ func (p *Publisher) beginOrFinishLocked(ctx context.Context, request PublishRequ
 		return Head{}, fmt.Errorf("%w: verifier returned a different manifest identity", ErrWitnessUnavailable)
 	}
 	if (!exists && (verification.PreviousDigest != zeroDigest || verification.Sequence != 0)) || (exists && (verification.PreviousDigest != current.ManifestDigest || verification.Sequence != current.Sequence+1)) {
-		return Head{}, errors.Join(ErrCASConflict, p.clearPendingLocked())
+		return Head{}, p.rejectPendingLocked(ErrCASConflict)
 	}
 	if err := ctx.Err(); err != nil {
 		return Head{}, err

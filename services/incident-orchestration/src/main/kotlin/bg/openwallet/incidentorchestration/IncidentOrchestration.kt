@@ -377,6 +377,11 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
         return journal.filterIsInstance<RetainedEntry>().map { it.entry }
     }
 
+    @Synchronized fun hasCapacity(additionalEntries: Int): Boolean {
+        requireOpen()
+        return additionalEntries <= MAX_SNAPSHOT_COUNT - journal.size
+    }
+
     @Synchronized fun payloadPresent(caseId: String): Boolean {
         requireOpen()
         return payloads.containsKey(caseId)

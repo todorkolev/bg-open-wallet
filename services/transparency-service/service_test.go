@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +23,70 @@ type verifierStub struct {
 	sequences map[string]uint64
 	previous  map[string]string
 	reject    error
+}
+
+func TestPublishContinuesAfterTerminalPendingRejection(t *testing.T) {
+	for _, terminalStatus := range []int{http.StatusBadRequest, http.StatusConflict} {
+		t.Run(strconv.Itoa(terminalStatus), func(t *testing.T) {
+			prior := []byte("pending manifest A")
+			next := []byte("incoming manifest B")
+			request := func(manifest []byte) PublishRequest {
+				return PublishRequest{Manifest: manifest, Bundle: bundleFor(t, digest(manifest)), Capsule: []byte("capsule")}
+			}
+			var priorStatus, nextCalls atomic.Int32
+			priorStatus.Store(http.StatusServiceUnavailable)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var input PublishHTTPRequest
+				if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				switch input.ManifestBase64URL {
+				case base64.RawURLEncoding.EncodeToString(prior):
+					w.WriteHeader(int(priorStatus.Load()))
+				case base64.RawURLEncoding.EncodeToString(next):
+					nextCalls.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{"manifest_digest": digest(next), "previous_digest": zeroDigest, "sequence": 0})
+				default:
+					t.Error("unexpected manifest")
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer server.Close()
+			client, err := NewWitnessClient(server.URL, server.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			publisher := openTestPublisher(t, client)
+			if _, err := publisher.Publish(request(prior)); !errors.Is(err, ErrWitnessUnavailable) {
+				t.Fatalf("expected pending A after witness outage: %v", err)
+			}
+			if _, err := publisher.Publish(request(next)); !errors.Is(err, ErrWitnessUnavailable) || nextCalls.Load() != 0 {
+				t.Fatalf("B must wait during incomplete recovery: %v, B calls %d", err, nextCalls.Load())
+			}
+			if err := publisher.Close(); err != nil {
+				t.Fatal(err)
+			}
+			publisher, err = OpenPublisher(publisher.root, client, testClock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer publisher.Close()
+			priorStatus.Store(int32(terminalStatus))
+			head, err := publisher.Publish(request(next))
+			if err != nil || head.ManifestDigest != digest(next) || nextCalls.Load() != 1 {
+				t.Fatalf("B must be verified and committed on the first call: %+v, %v, B calls %d", head, err, nextCalls.Load())
+			}
+			if _, err := os.Stat(publisher.pendingPath()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("pending publication survived terminal rejection and commit: %v", err)
+			}
+			if _, err := os.Stat(publisher.manifestPath(digest(prior))); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("rejected A was published: %v", err)
+			}
+		})
+	}
 }
 
 func (v verifierStub) Verify(_ context.Context, manifest, bundle, capsule []byte, expectedBootstrapSPKI string, projectionHistory map[string][]byte, consistencyPath []string, durableAt time.Time) (VerifiedBundle, error) {

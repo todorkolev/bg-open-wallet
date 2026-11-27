@@ -256,6 +256,18 @@ type inclusionProof struct {
 
 var errReleasePredecessorConflict = errors.New("release does not advance the archived predecessor")
 
+type checkpointConflict struct {
+	previous TreeHead
+	head     TreeHead
+	cause    error
+}
+
+func (c *checkpointConflict) Error() string {
+	return fmt.Sprintf("%v: split view or inconsistent checkpoint: %v", errObservationConflict, c.cause)
+}
+
+func (c *checkpointConflict) Unwrap() error { return errObservationConflict }
+
 func Verify(in VerifyInput) (Verification, error) {
 	if len(in.ManifestBytes) == 0 || len(in.ManifestBytes) > MaximumManifestBytes {
 		return Verification{}, errors.New("manifest size outside contract")
@@ -356,7 +368,7 @@ func Verify(in VerifyInput) (Verification, error) {
 			return Verification{}, errors.New("checkpoint origin changed")
 		}
 		if err := VerifyConsistency(in.Previous.Head.Size, head.Size, in.Previous.Head.Root, head.Root, in.ConsistencyPath); err != nil {
-			return Verification{}, fmt.Errorf("split view or inconsistent tree: %w", err)
+			return Verification{}, &checkpointConflict{previous: in.Previous.Head, head: head, cause: err}
 		}
 	}
 	accepted, rollbacks, err := validateManifestPolicy(manifest, in.Previous, manifestHash, digest(in.BundleBytes), keys.Manifest.Public)

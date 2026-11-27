@@ -4,7 +4,10 @@ import bg.openwallet.adapters.incidentnotif.GovernedIncidentNotification
 import bg.openwallet.adapters.incidentnotif.GovernedNotificationPort
 import bg.openwallet.adapters.incidentnotif.Recipient
 import bg.openwallet.adapters.incidentnotif.SyntheticSinkBehavior
+import java.io.BufferedOutputStream
+import java.io.DataOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.time.Instant
 import java.util.UUID
@@ -153,6 +156,66 @@ internal fun fullIncidentDispatchAfterIntakePruning() = FullFixture().use { f ->
     check(f.service.dispatch(UUID.randomUUID(), case, Recipient.NATIONAL_SPOC) ==
         FullIncidentResult.Refused(IncidentProgressReason.DEADLINE_EXPIRED))
     check(f.dispatchHops.size == 1)
+}
+
+internal fun fullIncidentReservesDispatchOutcomeCapacity() {
+    for (entryCount in listOf(99_999, 100_000)) {
+        FullFixture().use { f ->
+            val (case, proposal) = f.prepare()
+            f.recorded(f.approve(case, proposal), IncidentPhase.APPROVAL, IncidentProgressState.COMMITTED)
+            f.recorded(f.service.contain(UUID.randomUUID(), case), IncidentPhase.CONTAINMENT, IncidentProgressState.COMMITTED)
+            val pending = UUID.randomUUID()
+            f.sinkBehavior = SyntheticSinkBehavior.RETRYABLE_FAILURE
+            f.recorded(f.service.dispatch(pending, case, Recipient.COMMISSION), IncidentPhase.DISPATCH, IncidentProgressState.PENDING)
+            val lastHash = f.service.audit().last().reference
+            f.service.close()
+
+            // Pad the real snapshot with valid compacted segments to reach the exact boundary cheaply.
+            val original = Files.readAllBytes(f.state)
+            val input = ByteBuffer.wrap(original)
+            val countOffset = Int.SIZE_BYTES + input.int
+            val originalCount = input.getInt(countOffset)
+            val tailOffset = original.size - 2 * Int.SIZE_BYTES
+            check(input.getLong(tailOffset) == 0L) // No payloads or deadline rows in the FULL workflow.
+            DataOutputStream(BufferedOutputStream(Files.newOutputStream(f.state))).use { output ->
+                output.write(original, 0, countOffset)
+                output.writeInt(entryCount)
+                val entryOffset = countOffset + Int.SIZE_BYTES
+                output.write(original, entryOffset, tailOffset - entryOffset)
+                val prunedHash = "a".repeat(64).toByteArray()
+                for (sequence in originalCount until entryCount) {
+                    output.writeByte(1)
+                    output.writeLong(sequence.toLong())
+                    output.writeLong(sequence.toLong())
+                    val predecessor = if (sequence == originalCount) lastHash.toByteArray() else prunedHash
+                    output.writeInt(predecessor.size)
+                    output.write(predecessor)
+                    output.writeInt(prunedHash.size)
+                    output.write(prunedHash)
+                }
+                output.write(original, tailOffset, original.size - tailOffset)
+            }
+
+            f.service = f.newService()
+            f.sinkBehavior = SyntheticSinkBehavior.ACCEPT_PROTOCOL
+            val beforeRefusal = Files.readAllBytes(f.state)
+            val capacity = FullIncidentResult.Refused(IncidentProgressReason.CAPACITY)
+            check(f.service.dispatch(UUID.randomUUID(), case, Recipient.NATIONAL_SPOC) == capacity)
+            check(f.dispatchHops.size == 1 && Files.readAllBytes(f.state).contentEquals(beforeRefusal))
+            val resumed = f.service.dispatch(pending, case, Recipient.COMMISSION)
+            if (entryCount == 100_000) {
+                check(resumed == capacity)
+                check(f.dispatchHops.size == 1 && Files.readAllBytes(f.state).contentEquals(beforeRefusal))
+            } else {
+                f.recorded(resumed, IncidentPhase.DISPATCH, IncidentProgressState.COMMITTED)
+                check(f.dispatchHops.size == 2 && f.dispatchHops.distinct().size == 1)
+                f.service.close()
+                f.service = f.newService()
+                check(f.service.dispatch(pending, case, Recipient.COMMISSION) == (resumed as FullIncidentResult.Recorded).copy(replayed = true))
+                check(f.dispatchHops.size == 2)
+            }
+        }
+    }
 }
 
 private fun List<UUID>.singleDistinct() = distinct().single()

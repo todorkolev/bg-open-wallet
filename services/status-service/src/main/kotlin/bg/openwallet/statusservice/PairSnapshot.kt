@@ -29,10 +29,23 @@ class PairSnapshotPublisher(
     private val authority: TrustProjectionAuthority,
     private val objectStore: PublishedObjectStore,
     private val chain: PairSnapshotChain,
+    private val operationSeal: PrivateOperationSeal = PrivateOperationSeal(),
 ) {
+    private val run = PublicationRun(profileId, runId)
     init { require(signer.logicalKeyId == "pid-status-signer") }
 
     fun publish(
+        at: Instant,
+        mdoc: List<PublishedStatusList>,
+        sdJwt: List<PublishedStatusList>,
+        expectedPriorDigest: String?,
+    ): PairSnapshotHead = withOpenPublication { publishLocked(at, mdoc, sdJwt, expectedPriorDigest) }
+
+    internal fun <T> withOpenPublication(action: () -> T): T = synchronized(chain) {
+        run.locked { operationSeal.withOpenPublication(action) }
+    }
+
+    private fun publishLocked(
         at: Instant,
         mdoc: List<PublishedStatusList>,
         sdJwt: List<PublishedStatusList>,
@@ -157,11 +170,15 @@ class RepublishingPairSnapshotHeartbeat(
     }
 
     override fun publish(at: Instant) {
-        val epoch = chain.nextSequence()
-        val publishedMdoc = publishAll(mdoc, at, epoch)
-        val publishedSdJwt = publishAll(sdJwt, at, epoch)
-        val prior = chain.currentOrNull()?.compact?.bytes()?.let(::sha256Hex)
-        snapshotPublisher.publish(at, publishedMdoc, publishedSdJwt, prior)
+        snapshotPublisher.withOpenPublication {
+            listPublisher.withOpenPublication {
+                val epoch = chain.nextSequence()
+                val publishedMdoc = publishAll(mdoc, at, epoch)
+                val publishedSdJwt = publishAll(sdJwt, at, epoch)
+                val prior = chain.currentOrNull()?.compact?.bytes()?.let(::sha256Hex)
+                snapshotPublisher.publish(at, publishedMdoc, publishedSdJwt, prior)
+            }
+        }
     }
 
     private fun publishAll(sources: List<StatusListSource>, at: Instant, epoch: Long): List<PublishedStatusList> = sources.map { source ->

@@ -4,14 +4,19 @@ import bg.openwallet.services.catalogue.catalogueSha256
 import bg.openwallet.services.providerregistry.ProviderEvent
 import bg.openwallet.services.providerregistry.ProviderRegistry
 import bg.openwallet.services.providerregistry.RegistryAction
+import bg.openwallet.services.providerregistry.RegistryReason
 import bg.openwallet.services.providerregistry.RegistryRefusal
 import org.erdtman.jcs.JsonCanonicalizer
 import java.io.IOException
 import java.net.URI
 import java.nio.file.Path
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 val SYNTHETIC_TS2_RECEIVER: URI = URI("https://ts2.receiver.bg-open-wallet.test")
 
@@ -72,15 +77,24 @@ class ProviderNotifications(
     private val maxAttempts: Int = 3,
     private val maxEntries: Int = 4096,
     stateFile: Path? = null,
+    purgeInterval: Duration = Duration.ofMinutes(1),
 ) : AutoCloseable {
     private val entries = mutableMapOf<Pair<String, Long>, NotificationRow>()
     private val etagPattern = Regex("\"[A-Za-z0-9_-]{1,96}\"")
     private val state: NotificationStateFile?
+    private val maintenance: ScheduledExecutorService?
     private var unavailable = false
 
     init {
         require(maxAttempts in 1..5 && maxEntries > 0)
+        val purgeDelayMillis = purgeInterval.toMillis()
+        require(purgeDelayMillis in 1..60_000)
         state = stateFile?.let(::NotificationStateFile)
+        maintenance = state?.let {
+            Executors.newSingleThreadScheduledExecutor { task ->
+                Thread(task, "provider-notifications-purge").apply { isDaemon = true }
+            }
+        }
         try {
             state?.load(maxEntries)?.forEach { row ->
                 check(entries.put(row.providerId to row.delivery.version, row) == null) { "duplicate notification row" }
@@ -88,16 +102,24 @@ class ProviderNotifications(
             purge()
             entries.filterValues { it.delivery.state in setOf(DeliveryState.SUBMITTED, DeliveryState.AMBIGUOUS) }
                 .keys.toList().forEach { (providerId, version) -> reconcile(providerId, version) }
+            maintenance?.scheduleWithFixedDelay(::purgeIfAvailable, purgeDelayMillis, purgeDelayMillis, TimeUnit.MILLISECONDS)
         } catch (failure: Throwable) {
+            maintenance?.shutdown()
             state?.close()
             throw failure
         }
     }
 
-    @Synchronized
     override fun close() {
-        unavailable = true
-        state?.close()
+        try {
+            synchronized(this) {
+                unavailable = true
+                maintenance?.shutdown()
+                state?.close()
+            }
+        } finally {
+            maintenance?.close()
+        }
     }
 
     @Synchronized
@@ -132,16 +154,15 @@ class ProviderNotifications(
                 return row.delivery
             }
             val payload = row.payload ?: fail(NotificationReason.EXPIRED)
-            val authorised = try {
-                (row.event ?: restoredAuthority(row, payload))?.let(registry::requireDispatchAuthority) != null
-            } catch (_: RegistryRefusal) {
-                false
-            }
-            if (!authorised) {
-                row.clearPayload()
-                row.delivery = row.delivery.copy(state = DeliveryState.SUPERSEDED)
-                persist()
-                return row.delivery
+            when (dispatchAuthority(row, payload)) {
+                DispatchAuthority.UNCONFIRMED -> return row.delivery
+                DispatchAuthority.SUPERSEDED -> {
+                    row.clearPayload()
+                    row.delivery = row.delivery.copy(state = DeliveryState.SUPERSEDED)
+                    persist()
+                    return row.delivery
+                }
+                DispatchAuthority.CURRENT -> Unit
             }
             val submitted = row.delivery.copy(state = DeliveryState.SUBMITTED, attempts = row.delivery.attempts + 1)
             row.delivery = submitted
@@ -224,6 +245,11 @@ class ProviderNotifications(
     }
 
     @Synchronized
+    private fun purgeIfAvailable() {
+        if (!unavailable) purge()
+    }
+
+    @Synchronized
     fun purge() {
         check(!unavailable) { "notification store unavailable" }
         val now = clock.instant()
@@ -263,16 +289,31 @@ class ProviderNotifications(
         payload = null
     }
 
-    private fun restoredAuthority(row: NotificationRow, payload: Ts2Package): ProviderEvent? {
-        // Registry authorization still requires its own exact current event after a restart.
+    private enum class DispatchAuthority { CURRENT, SUPERSEDED, UNCONFIRMED }
+
+    private fun dispatchAuthority(row: NotificationRow, payload: Ts2Package): DispatchAuthority = synchronized(registry) {
+        try {
+            val event = row.event ?: restoredEvent(row, payload) ?: return@synchronized DispatchAuthority.UNCONFIRMED
+            if (event.projection.version > row.delivery.version) return@synchronized DispatchAuthority.SUPERSEDED
+            registry.requireDispatchAuthority(event)
+            DispatchAuthority.CURRENT
+        } catch (refusal: RegistryRefusal) {
+            if (refusal.reason == RegistryReason.STALE_VERSION) DispatchAuthority.SUPERSEDED
+            else DispatchAuthority.UNCONFIRMED
+        }
+    }
+
+    private fun restoredEvent(row: NotificationRow, payload: Ts2Package): ProviderEvent? {
         var offset = 0
         while (true) {
             val events = registry.lifecycleEvents(offset, 100)
-            events.firstOrNull { event ->
-                event.projection.providerId == row.providerId && event.projection.version == row.delivery.version &&
-                    event.action == row.action && event.projection.role.ts2Category == payload.category &&
-                    packageFor(event, payload.category).digest == row.delivery.digest
-            }?.let { return it }
+            for (event in events) {
+                if (event.projection.providerId != row.providerId) continue
+                if (event.projection.version > row.delivery.version) return event
+                if (event.projection.version == row.delivery.version && event.action == row.action &&
+                    event.projection.role.ts2Category == payload.category && packageFor(event, payload.category).digest == row.delivery.digest
+                ) return event
+            }
             if (events.size < 100) return null
             offset += events.size
         }
