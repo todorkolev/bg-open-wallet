@@ -1,0 +1,509 @@
+const copy = {
+  portal: ["Операторски портал", "Operator portal"],
+  banner: ["САМО ЗА СИНТЕТИЧНИ ТЕСТОВЕ / БЕЗ СЕРТИФИКАЦИЯ", "SYNTHETIC TEST / NOT CERTIFIED"],
+  skip: ["Към основното съдържание", "Skip to main content"],
+  language: ["Език", "Language"],
+  login: ["Вход чрез Keycloak", "Sign in with Keycloak"],
+  logout: ["Изход", "Sign out"],
+  signedOut: ["Излязохте от модула.", "You signed out of the module."],
+  signIn: ["Влезте с разрешение за този модул и потвърдете самоличността си с устойчив на фишинг метод.",
+    "Sign in with access to this module and verify your identity with a phishing-resistant method."],
+  audit: ["Одитен преглед", "Audit viewer"],
+  "audit.help": ["Събития с идентификатори, валидни само в рамките на един преход между услуги.", "Events use identifiers scoped to a single hop."],
+  "rp-registrar": ["Регистър на доверяващите се страни", "Relying party registrar"],
+  "rp-registrar.help": ["Прегледайте статуса в регистъра и решението за допускане от проверяващата услуга.",
+    "Inspect registry status and the admission decision from the verifier service."],
+  "provider-registrar": ["Регистър на доставчиците", "Provider registrar"],
+  "provider-registrar.help": ["Прегледайте регистрацията, разписката TS2 и публикуването поотделно.",
+    "Inspect registration, the TS2 receipt and publication separately."],
+  incident: ["Управление на инциденти", "Incident review"],
+  "incident.help": ["Проследете констатациите, решенията, изпълнението и изпращането на уведомления.",
+    "Track findings, decisions, execution and dispatch."],
+  "approval": ["Одобрения на привилегировани операции", "Privileged approvals"],
+  "approval.help": ["Проверете предложената промяна, целта и срока ѝ преди одобрение.",
+    "Inspect the proposed change, purpose and expiry before approving."],
+  records: ["Показани записи", "Records shown"],
+  empty: ["Няма записи за показване.", "No records to display."],
+  filters: ["Филтри за събития", "Event filters"],
+  all: ["Всички", "All"],
+  apply: ["Приложи филтрите", "Apply filters"],
+  changes: ["Опашка за одобрения", "Approval queue"],
+  events: ["Одитни събития", "Audit events"],
+  relyingParties: ["Доверяващи се страни", "Relying parties"],
+  providers: ["Доставчици", "Providers"],
+  catalogue: ["Общ каталог", "Common catalogue"],
+  incidents: ["Инциденти", "Incidents"],
+  hopId: ["Локален идентификатор", "Hop-local ID"],
+  occurredAt: ["Време (UTC)", "Time (UTC)"],
+  event: ["Събитие", "Event"],
+  outcome: ["Резултат", "Outcome"],
+  reference: ["Справочен номер", "Reference"],
+  version: ["Версия", "Version"],
+  status: ["Статус", "Status"],
+  admission: ["Допускане от проверяващата услуга", "Verifier admission"],
+  category: ["Категория", "Category"],
+  transport: ["Разписка TS2", "TS2 receipt"],
+  publication: ["Симулирано публикуване", "Simulated publication"],
+  releaseDigest: ["Отпечатък на изданието", "Release digest"],
+  snapshotDigest: ["Отпечатък на версията", "Snapshot digest"],
+  provenance: ["Произход", "Provenance"],
+  trust: ["Статус на доверие", "Trust status"],
+  qualification: ["Квалификация", "Qualification"],
+  finding: ["Констатация", "Finding"],
+  assessment: ["Оценка", "Assessment"],
+  decision: ["Решение", "Decision"],
+  approvalSignature: ["Подписано одобрение (JWS)", "Signed approval (JWS)"],
+  approvalStatus: ["Одобрение", "Approval"],
+  execution: ["Изпълнение", "Execution"],
+  dispatch: ["Изпращане", "Dispatch"],
+  deadline: ["Краен срок (UTC)", "Deadline (UTC)"],
+  action: ["Действие", "Action"],
+  purpose: ["Цел", "Purpose"],
+  changeDigest: ["Отпечатък на промяната (SHA-256)", "Change digest (SHA-256)"],
+  expiresAt: ["Валидно до (UTC)", "Expires at (UTC)"],
+  expiryExample: ["Валидно до (UTC, напр. 2026-12-01T10:00:00Z)", "Expires at (UTC, e.g. 2026-12-01T10:00:00Z)"],
+  state: ["Състояние", "State"],
+  command: ["Действия", "Actions"],
+  commandHelp: ["Въведете подписаното от вас одобрение за точната промяна. Нов запис започва с версия 0.",
+    "Enter your signed approval for the exact change. Use version 0 for a new record."],
+  submit: ["Изпрати", "Submit"],
+  receipt: ["Резултат от изпращането", "Submission result"],
+  auditReference: ["Локален одитен идентификатор", "Hop-local audit reference"],
+  denied: ["Достъпът е отказан.", "Access was refused."],
+  expired: ["Сесията е изтекла. Влезте отново.", "Your session expired. Sign in again."],
+  error: ["Услугата временно е недостъпна.", "The service is temporarily unavailable."],
+  invalid: ["Проверете попълнените полета.", "Check the form fields."],
+  PENDING: ["Очаква потвърждение", "Pending"],
+  FAILED: ["Неуспешно", "Failed"],
+  COMMITTED: ["Потвърдено", "Committed"],
+  ACCESS_CHECKED: ["Проверен достъп", "Access checked"],
+  OPERATION_REQUESTED: ["Поискано действие", "Operation requested"],
+  OPERATION_DECIDED: ["Взето решение", "Operation decided"],
+  OPERATION_EXECUTED: ["Изпълнено действие", "Operation executed"],
+  ALLOWED: ["Разрешено", "Allowed"],
+  REFUSED: ["Отказано", "Refused"],
+  REGISTERED: ["Регистриран", "Registered"],
+  SUSPENDED: ["Спрян", "Suspended"],
+  CANCELLED: ["Прекратен", "Cancelled"],
+  ADMITTED: ["Допуснат", "Admitted"],
+  RP_REVOKED: ["Допускането е отнето", "Admission revoked"],
+  WRP_REGISTRAR: ["Регистратор на доверяващи се страни", "WRP registrar"],
+  WALLET_PROVIDER: ["Доставчик на портфейл", "Wallet provider"],
+  PID_PROVIDER: ["Доставчик на данни за идентификация", "PID provider"],
+  RP_ACCESS_CA: ["Орган за сертификати за достъп", "RP access CA"],
+  DEMO_ISSUER: ["Демонстрационен издател", "Demo issuer"],
+  QTSP: ["Доставчик на квалифицирани удостоверителни услуги", "Qualified trust service provider"],
+  QEAA: ["Квалифицирано удостоверение за атрибути", "Qualified electronic attestation of attributes"],
+  APPLICATION_PENDING: ["Заявлението се разглежда", "Application pending"],
+  WITHDRAWN: ["Оттеглен", "Withdrawn"],
+  NOT_ELIGIBLE: ["Не отговаря на условията", "Ineligible"],
+  NOT_SENT: ["Не е изпратено", "Not sent"],
+  RECEIVED: ["Получено", "Received"],
+  REJECTED: ["Отхвърлено", "Rejected"],
+  UNKNOWN: ["Неизвестно", "Unknown"],
+  NOT_PUBLISHED: ["Не е публикувано", "Unpublished"],
+  PUBLISHED: ["Публикувано", "Published"],
+  RELEASE_BOUND_PINNED_SYNTHETIC_FIXTURE: ["Тестови данни, обвързани с изданието", "Release-bound synthetic fixture"],
+  SYNTHETIC_PROVIDER_PROJECTION: ["Справка от синтетичния регистър", "Synthetic registry projection"],
+  SYNTHETIC_ALLOWLISTED: ["Разрешен за синтетични тестове", "Allowlisted for synthetic testing"],
+  EXPERIMENTAL: ["Експериментален", "Experimental"],
+  NOT_APPLICABLE_SYNTHETIC: ["Неприложима за тестови данни", "Not applicable to synthetic data"],
+  NOT_QUALIFIED: ["Без квалификация", "Unqualified"],
+  REPORTED: ["Докладвано", "Reported"],
+  CONFIRMED: ["Потвърдено", "Confirmed"],
+  DISMISSED: ["Отхвърлено", "Dismissed"],
+  UNDETERMINED: ["Неустановено", "Undetermined"],
+  AFFECTED: ["Засегнато", "Affected"],
+  NOT_AFFECTED: ["Незасегнато", "Unaffected"],
+  DECISION_PENDING: ["Очаква решение", "Decision pending"],
+  REVOKE: ["Отнемане", "Revocation"],
+  NO_ACTION: ["Без действие", "No action"],
+  QUEUED: ["На опашка", "Queued"],
+  HANDED_OFF: ["Предадено", "Handed off"],
+  REGISTER_RP: ["Регистрация на доверяваща се страна", "Register relying party"],
+  SUSPEND_RP: ["Спиране на регистрация", "Suspend registration"],
+  REINSTATE_RP: ["Възстановяване на регистрация", "Reinstate registration"],
+  REGISTER_PROVIDER: ["Регистрация на доставчик", "Register provider"],
+  PUBLISH_SNAPSHOT: ["Заявка за публикуване на версия", "Request snapshot publication"],
+  APPROVE_CHANGE: ["Одобрение на промяна", "Approve change"],
+  TRIAGE: ["Оценка на инцидент", "Triage incident"],
+  CONTAIN: ["Ограничаване на инцидент", "Contain incident"],
+  REQUEST_REVOCATION_NOTICE: ["Заявка за уведомление за отнемане", "Request revocation notice"],
+  REQUEST_RELEASE: ["Заявка за издание", "Request release"],
+  REQUEST_CATALOGUE_CHANGE: ["Заявка за промяна в каталога", "Request catalogue change"],
+  REQUEST_KEY_ACTION: ["Заявка за операция с ключ", "Request key operation"],
+  INCIDENT_RESPONSE: ["Реакция при инцидент", "Incident response"],
+  KEY_LIFECYCLE: ["Жизнен цикъл на ключ", "Key lifecycle"],
+  SYNTHETIC_RELEASE: ["Тестово издание", "Synthetic release"],
+  CATALOGUE_UPDATE: ["Обновяване на каталога", "Catalogue update"],
+  LOCAL_DISCOVERY_ONLY: ["Достъпен само в местния каталог", "Local discovery only"],
+  CATEGORY_NOT_ELIGIBLE: ["Категорията е недопустима.", "The category is ineligible."],
+  STALE_VERSION: ["Версията е остаряла. Обновете прегледа.", "The version is stale. Refresh the view."],
+  BACKEND_UNAVAILABLE: ["Изходът остава непотвърден поради недостъпна услуга.", "The outcome is unconfirmed because the service is unavailable."],
+  RECEIVER_OUTCOME_UNKNOWN: ["Изходът при получателя е непотвърден.", "The receiver outcome is unconfirmed."],
+  APPROVAL_REQUIRED: ["Необходимо е второ одобрение.", "A second approval is required."],
+  ROLE_CONFLICT: ["Ролите са в конфликт.", "The roles conflict."],
+  PACKAGE_REJECTED: ["Заявлението е отхвърлено.", "The application package was rejected."],
+  AUTHORITY_REQUIRED: ["Изисква се решение от компетентния орган.", "A decision from the responsible authority is required."],
+  BREAK_GLASS_EXPIRED: ["Извънредният достъп е изтекъл.", "Emergency access expired."],
+  APPROVAL_EXPIRED: ["Одобрението е изтекло.", "The approval expired."],
+  APPROVAL_REPLAYED: ["Одобрението вече е използвано.", "The approval was already used."],
+  SAME_PRINCIPAL: ["Изискват се две различни лица.", "Two distinct principals are required."],
+  SAME_KEY: ["Изискват се два различни ключа.", "Two distinct keys are required."],
+  APPROVAL_ROLE_CONFLATION: ["Изискват се различни роли за заявяване и одобрение.", "The proposer and approver must have different roles."],
+  INVALID_APPROVAL: ["Одобрението е невалидно.", "The approval is invalid."],
+  MISSING_APPROVAL: ["Липсва одобрение.", "An approval is missing."],
+  IDEMPOTENCY_CONFLICT: ["Заявката е в конфликт с вече подадена заявка.", "The request conflicts with a previous submission."],
+  CATALOGUE_SNAPSHOT_UNAVAILABLE: ["Версията на каталога е недостъпна.", "The catalogue snapshot is unavailable."],
+  CATALOGUE_SNAPSHOT_STALE: ["Версията на каталога е остаряла.", "The catalogue snapshot is stale."],
+  CATALOGUE_SNAPSHOT_ROLLBACK: ["Отказано е връщане към предходна версия на каталога.", "A catalogue rollback was refused."],
+  MFA_MISSING: ["Липсва потвърждение за многофакторна автентикация.", "Multi-factor authentication evidence is missing."],
+  MFA_FAILED: ["Многофакторната автентикация е неуспешна.", "Multi-factor authentication failed."],
+  MFA_EXPIRED: ["Многофакторното потвърждение е изтекло.", "Multi-factor authentication evidence expired."],
+  MFA_STALE: ["Необходимо е ново многофакторно потвърждение.", "Fresh multi-factor authentication is required."],
+  MFA_BINDING_REJECTED: ["Многофакторното потвърждение е за друг модул.", "Multi-factor authentication evidence is bound to another module."],
+  MODULE_BINDING_REJECTED: ["Удостоверението е за друг модул.", "The credential is bound to another module."],
+  signInTitle: ["Вход в модула", "Module sign-in"],
+  loading: ["Зареждане…", "Loading…"],
+  submitting: ["Изпращане…", "Submitting…"],
+  signingOut: ["Излизане…", "Signing out…"],
+  unknownModule: ["Отворете адреса на вашия операторски модул.", "Open the address for your operator module."],
+  refresh: ["Обнови записите", "Refresh records"],
+  CSRF_REFUSED: ["Потвърждението на сесията е невалидно. Обновете страницата.", "The session confirmation is invalid. Reload the page."],
+  AUDITOR_WRITE_DENIED: ["Одиторите имат достъп само за четене.", "Auditors have read-only access."],
+  ACTION_REFUSED: ["Нямате разрешение за това действие.", "You are not authorized to perform this action."],
+};
+
+const params = new URLSearchParams(location.search);
+const locale = params.get("lang") === "en" ? "en" : "bg";
+const text = (key) => Object.hasOwn(copy, key) ? copy[key][locale === "bg" ? 0 : 1] : String(key);
+const find = (id) => document.getElementById(id);
+const labels = { expiresAt: "expiryExample", digest: "changeDigest" };
+const hostModule = { audit: "audit", "rp-registrar": "rp-registrar", "provider-registrar": "provider-registrar",
+  "incident-review": "incident", approval: "approval" };
+const pathModule = /^\/modules\/([a-z-]+)$/.exec(location.pathname)?.[1];
+const candidate = pathModule ?? hostModule[location.hostname.split(".")[0]];
+const moduleId = Object.values(hostModule).includes(candidate) ? candidate : null;
+const api = `/api/modules/${moduleId}`;
+const auth = `/auth/${moduleId}`;
+const status = find("status");
+const login = find("sign-in-button");
+const logout = find("sign-out");
+const filters = find("filters");
+const tables = find("tables");
+const commands = find("commands");
+const forms = find("command-forms");
+const receipt = find("receipt");
+let session;
+let expiryTimer;
+let requestVersion = 0;
+
+document.documentElement.lang = locale;
+for (const element of document.querySelectorAll("[data-copy]")) element.textContent = text(element.dataset.copy);
+find("module-description").hidden = !moduleId;
+find("languages").setAttribute("aria-label", text("language"));
+for (const language of ["bg", "en"]) {
+  const anchor = find(`language-${language}`);
+  anchor.href = `${moduleId ? `/modules/${moduleId}` : location.pathname}?lang=${language}`;
+  if (language === locale) anchor.setAttribute("aria-current", "true");
+  else anchor.removeAttribute("aria-current");
+}
+
+function element(tag, content) {
+  const node = document.createElement(tag);
+  if (content !== undefined) node.textContent = content;
+  return node;
+}
+
+function message(key) {
+  status.textContent = key ? text(key) : "";
+}
+
+async function request(url, options = {}) {
+  const response = await fetch(url, {
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    headers: { Accept: "application/json" },
+    ...options,
+  });
+  const data = await response.json();
+  if (!response.ok && !(response.status === 409 && data.state === "FAILED")) {
+    throw Object.assign(new Error(data.error), { status: response.status });
+  }
+  return data;
+}
+
+function errorMessage(error) {
+  if (error.status === 400) return "invalid";
+  if (error.status === 403) return Object.hasOwn(copy, error.message) ? error.message : "denied";
+  return "error";
+}
+
+function clearSession() {
+  session?.controller.abort();
+  session = undefined;
+  ++requestVersion;
+  clearTimeout(expiryTimer);
+  filters.replaceChildren();
+  tables.replaceChildren();
+  forms.replaceChildren();
+  receipt.replaceChildren();
+  find("workspace").hidden = true;
+  logout.hidden = true;
+}
+
+function signedOut(key, restoreFocus = false) {
+  const restore = restoreFocus && (find("workspace").contains(document.activeElement) || document.activeElement === logout);
+  clearSession();
+  find("sign-in").hidden = false;
+  message(key);
+  if (restore) login.focus();
+}
+
+function handleError(error, active) {
+  if (session !== active || error.name === "AbortError") return;
+  if (error.status === 401) signedOut("expired", true);
+  else message(errorMessage(error));
+}
+
+function selectField(name, items, includeAll = false) {
+  const group = element("div");
+  const label = element("label", text(name));
+  const select = element("select");
+  select.name = name;
+  if (includeAll) select.add(new Option(text("all"), ""));
+  for (const option of items) select.add(new Option(text(option), option));
+  label.append(select);
+  group.append(label);
+  return group;
+}
+
+function showFilters(values) {
+  filters.hidden = !Object.keys(values).length;
+  if (filters.hidden) return;
+  filters.setAttribute("aria-label", text("filters"));
+  for (const [key, items] of Object.entries(values)) filters.append(selectField(key, items, true));
+  filters.append(element("button", text("apply")));
+}
+
+function renderTable({ kind, fields, rows }) {
+  const section = element("section");
+  const heading = element("h2", text(kind));
+  heading.id = `table-${kind}`;
+  section.append(heading);
+  if (!rows.length) {
+    section.append(element("p", text("empty")));
+    return section;
+  }
+  section.append(element("p", `${text("records")} ${rows.length}`));
+  const frame = element("div");
+  frame.className = "table-wrap";
+  frame.setAttribute("role", "region");
+  frame.setAttribute("aria-labelledby", heading.id);
+  frame.tabIndex = 0;
+
+  const table = element("table");
+  table.setAttribute("aria-labelledby", heading.id);
+  const header = table.createTHead().insertRow();
+  for (const field of fields) {
+    const column = element("th", text(field === "approval" ? "approvalStatus" : field));
+    column.scope = "col";
+    header.append(column);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const line = body.insertRow();
+    fields.forEach((field, index) => {
+      const value = row[field];
+      const label = index === 0 ? element("th", value) : element("td", text(value));
+      if (index === 0) label.scope = "row";
+      line.append(label);
+    });
+  }
+  frame.append(table);
+  section.append(frame);
+  return section;
+}
+
+async function loadView() {
+  const active = session;
+  if (!active) return;
+  const version = ++requestVersion;
+  const query = new URLSearchParams(new FormData(filters));
+  message("loading");
+  try {
+    const view = await request(`${api}/view?${query}`, { signal: active.controller.signal });
+    if (session !== active || version !== requestVersion) return;
+    tables.replaceChildren(...view.tables.map(renderTable));
+    message();
+  } catch (error) {
+    if (version === requestVersion) {
+      tables.replaceChildren();
+      handleError(error, active);
+    }
+  }
+}
+
+function inputField(name) {
+  const group = element("div");
+  const labelKey = name === "approval" ? "approvalSignature" : (labels[name] ?? name);
+  const label = element("label", text(labelKey));
+  const input = element("input");
+  input.name = name;
+  input.required = true;
+  if (name === "version") {
+    input.type = "number";
+    input.min = "0";
+    input.max = String(Number.MAX_SAFE_INTEGER);
+    input.step = "1";
+  } else {
+    input.maxLength = { reference: 96, approval: 8192, digest: 64, expiresAt: 24 }[name];
+    input.spellcheck = false;
+    if (name === "digest") input.pattern = "[a-f0-9]{64}";
+  }
+  label.append(input);
+  group.append(label);
+  return group;
+}
+
+function renderReceipt(result) {
+  const phase = element("strong", text(result.state));
+  phase.className = "receipt-state";
+  receipt.dataset.state = result.state;
+  const heading = element("h3", text("receipt"));
+  receipt.replaceChildren(heading, phase);
+  if (result.reason) receipt.append(element("p", text(result.reason)));
+  for (const key of ["reference", "auditReference"]) {
+    if (result[key]) {
+      const line = element("p", `${text(key)} `);
+      line.append(element("code", result[key]));
+      receipt.append(line);
+    }
+  }
+  const refresh = element("button", text("refresh"));
+  refresh.type = "button";
+  refresh.className = "secondary";
+  refresh.addEventListener("click", loadView);
+  receipt.append(refresh);
+}
+
+function renderCommand(command, active) {
+  const detail = element("details");
+  const form = element("form");
+  form.autocomplete = "off";
+  form.setAttribute("aria-label", text(command.action));
+  for (const name of ["reference", "version", ...command.fields, "approval"]) {
+    form.append(active.options[name] ? selectField(name, active.options[name]) : inputField(name));
+  }
+  const submit = element("button", text("submit"));
+  form.append(submit);
+  detail.append(element("summary", text(command.action)), form);
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (session !== active || submit.disabled) return;
+    const body = new URLSearchParams(new FormData(form));
+    body.set("action", command.action);
+    body.set("csrf", active.csrf);
+    submit.disabled = true;
+    form.elements.approval.value = "";
+    receipt.replaceChildren();
+    message("submitting");
+    try {
+      const result = await request(`${api}/changes`, { method: "POST", body, signal: active.controller.signal });
+      if (session !== active) return;
+      renderReceipt(result);
+      form.reset();
+      message();
+    } catch (error) {
+      handleError(error, active);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  return detail;
+}
+
+async function begin() {
+  const version = ++requestVersion;
+  if (!moduleId) {
+    message("unknownModule");
+    return;
+  }
+  message("loading");
+  const started = performance.now();
+  try {
+    const result = await request(`${api}/session`);
+    if (version !== requestVersion) return;
+    const deadline = started + result.remaining * 1000;
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
+      signedOut("expired");
+      return;
+    }
+    session = { ...result, controller: new AbortController(), deadline };
+    expiryTimer = setTimeout(() => signedOut("expired", true), remaining);
+    find("sign-in").hidden = true;
+    find("workspace").hidden = false;
+    logout.hidden = false;
+    showFilters(session.filters);
+    commands.hidden = !session.commands.length;
+    forms.replaceChildren(...session.commands.map((command) => renderCommand(command, session)));
+    await loadView();
+  } catch (error) {
+    if (version !== requestVersion) return;
+    if (error.status === 401) signedOut(error.message === "SESSION_REFUSED" ? null : "expired");
+    else signedOut(errorMessage(error));
+  }
+}
+
+filters.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void loadView();
+});
+
+login.addEventListener("click", async () => {
+  login.disabled = true;
+  message("loading");
+  try {
+    const result = await request(`${auth}/login?lang=${locale}`);
+    location.assign(result.authorizationUrl);
+  } catch (error) {
+    message(errorMessage(error));
+    login.disabled = false;
+  }
+});
+
+logout.addEventListener("click", async () => {
+  const active = session;
+  if (!active) return;
+  logout.disabled = true;
+  message("signingOut");
+  try {
+    await request(`${auth}/logout`, { method: "POST", body: new URLSearchParams({ csrf: active.csrf }),
+      signal: active.controller.signal });
+    if (session === active) signedOut("signedOut", true);
+  } catch (error) {
+    handleError(error, active);
+  } finally {
+    logout.disabled = false;
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (session && performance.now() >= session.deadline) signedOut("expired", true);
+});
+window.addEventListener("pagehide", clearSession);
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  login.disabled = false;
+  void begin();
+});
+
+if (moduleId) {
+  find("module-title").textContent = text(moduleId);
+  find("module-description").textContent = text(`${moduleId}.help`);
+  document.title = `${text(moduleId)} | ${text("portal")}`;
+}
+void begin();

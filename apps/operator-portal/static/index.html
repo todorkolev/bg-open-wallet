@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="bg">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>Операторски портал | BG Open Wallet</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main" data-copy="skip">Към основното съдържание</a>
+  <header>
+    <div class="utility shell">
+      <p class="brand">BG Open Wallet <span data-copy="portal">Операторски портал</span></p>
+      <nav id="languages" aria-label="Език">
+        <a id="language-bg" href="?lang=bg" lang="bg" hreflang="bg" aria-current="true">Български</a>
+        <a id="language-en" href="?lang=en" lang="en" hreflang="en">English</a>
+      </nav>
+    </div>
+    <div class="notice-band">
+      <p class="shell"><strong lang="en">SYNTHETIC TEST / NOT CERTIFIED</strong><span lang="bg">САМО ЗА СИНТЕТИЧНИ ТЕСТОВЕ / БЕЗ СЕРТИФИКАЦИЯ</span></p>
+    </div>
+  </header>
+  <main id="main" class="shell" tabindex="-1">
+    <div class="title">
+      <div>
+        <h1 id="module-title" data-copy="portal">Операторски портал</h1>
+        <p id="module-description" hidden></p>
+      </div>
+      <button id="sign-out" class="secondary" type="button" data-copy="logout" hidden>Изход</button>
+    </div>
+    <p id="status" class="status" role="status" aria-live="polite" aria-atomic="true"></p>
+    <noscript>
+      <p>За вход в операторския портал е необходим JavaScript.</p>
+      <p lang="en">Enable JavaScript to sign in to the operator portal.</p>
+    </noscript>
+    <section id="sign-in" class="sign-in" aria-labelledby="sign-in-title" hidden>
+      <h2 id="sign-in-title" data-copy="signInTitle">Вход в модула</h2>
+      <p data-copy="signIn">Влезте с разрешение за този модул и потвърдете самоличността си с устойчив на фишинг метод.</p>
+      <button id="sign-in-button" type="button" data-copy="login">Вход чрез Keycloak</button>
+    </section>
+    <div id="workspace" hidden>
+      <form id="filters" class="filters" hidden></form>
+      <div id="tables"></div>
+      <section id="commands" aria-labelledby="command-title" hidden>
+        <h2 id="command-title" data-copy="command">Действия</h2>
+        <p data-copy="commandHelp">Въведете подписаното от вас одобрение за точната промяна. Нов запис започва с версия 0.</p>
+        <div id="command-forms"></div>
+        <div id="receipt" class="receipt" role="status" aria-live="polite" aria-atomic="true"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

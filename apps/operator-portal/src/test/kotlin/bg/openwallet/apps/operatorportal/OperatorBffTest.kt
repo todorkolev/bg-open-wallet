@@ -1,0 +1,658 @@
+package bg.openwallet.apps.operatorportal
+
+import bg.openwallet.apps.operatorportal.OperatorModule.*
+import bg.openwallet.apps.operatorportal.OperatorRole.*
+import com.sun.net.httpserver.Headers
+import com.sun.net.httpserver.HttpsConfigurator
+import com.sun.net.httpserver.HttpsServer
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.URLDecoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+
+private const val NOW = 1_800_000_000L
+private val staticRoot = Path.of(System.getProperty("operator.static.root"))
+private val localhost = InetAddress.ofLiteral("127.0.0.1")
+private val bind = InetSocketAddress(localhost, 0)
+private val hop = "hop_" + "1".repeat(32)
+private val testTls by lazy(::fixtureTls)
+
+private class TestClock : Clock() {
+    private val time = AtomicLong(NOW)
+    override fun instant(): Instant = Instant.ofEpochSecond(time.get())
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+    override fun withZone(zone: ZoneId): Clock = Clock.fixed(instant(), zone)
+    fun advance(seconds: Long) { time.addAndGet(seconds) }
+}
+
+private enum class Alg(val signature: String) {
+    ES256("SHA256withECDSAinP1363Format"),
+    RS256("SHA256withRSA"),
+}
+
+private data class BrowserLogin(val transaction: String, val state: String, val nonce: String, val challenge: String, val redirect: String)
+private data class TokenExchange(val login: BrowserLogin, val config: OperatorConfig, val id: String, val access: String)
+private data class CommandCall(val token: String, val json: JsonObject)
+
+private class Fixture : AutoCloseable {
+    val clock = TestClock()
+    val keys = mapOf(
+        Alg.ES256 to KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair(),
+        Alg.RS256 to KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair(),
+    )
+    val tls = testTls
+    val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).sslContext(tls).build()
+    private val peer = OperatorPeer(client)
+    private val workers = Executors.newVirtualThreadPerTaskExecutor()
+    private val remote = HttpsServer.create(bind, 10)
+    private val tokenExchanges = ConcurrentHashMap<String, TokenExchange>()
+    private val sequence = AtomicInteger()
+    @Volatile var duplicateKeys = false
+    @Volatile var unavailable = false
+    @Volatile var lastCommand: CommandCall? = null
+    @Volatile var lastFilter: String? = null
+
+    val origin = "https://127.0.0.1:${remote.address.port}"
+    val issuer = "$origin/realms/operator"
+
+    init {
+        remote.httpsConfigurator = HttpsConfigurator(tls)
+        remote.executor = workers
+        remote.createContext("/") { exchange ->
+            exchange.use {
+                val path = exchange.requestURI.path
+                val token = exchange.requestHeaders.getFirst("Authorization")
+                val status: Int
+                val response: JsonObject
+                when {
+                    path.endsWith("/token") -> {
+                        val data = decodeForm(exchange.requestBody.readAllBytes().toString(UTF_8))
+                        val pending = tokenExchanges.remove(data["code"])
+                        val valid = pending != null && exchange.requestMethod == "POST" &&
+                            data["grant_type"] == "authorization_code" && data["client_id"] == pending.config.audience &&
+                            data["redirect_uri"] == pending.login.redirect && data["code_verifier"]?.let {
+                                encodeBase64Url(MessageDigest.getInstance("SHA-256").digest(it.toByteArray(UTF_8)))
+                            } == pending.login.challenge
+                        status = if (valid) 200 else 400
+                        response = if (valid) mapOf("id_token" to pending.id, "access_token" to pending.access)
+                        else mapOf("error" to "invalid_grant")
+                    }
+                    path.endsWith("/certs") -> {
+                        status = 200
+                        val jwks = keys.map { (alg, key) -> jwk(alg, key) }
+                        response = mapOf("keys" to if (duplicateKeys) jwks + jwks else jwks)
+                    }
+                    path.endsWith("/changes") && exchange.requestMethod == "POST" && token?.startsWith("Bearer ") == true -> {
+                        val command = parseJson(exchange.requestBody.readAllBytes())
+                        lastCommand = CommandCall(token.removePrefix("Bearer "), command)
+                        when {
+                            unavailable -> {
+                                status = 503
+                                response = mapOf("secret" to "must not be relayed")
+                            }
+                            command["reference"] == "stale-record" -> {
+                                status = 409
+                                response = mapOf("reason" to "STALE_VERSION", "secret" to "must not be relayed")
+                            }
+                            command["action"] == "APPROVE_CHANGE" -> {
+                                status = 200
+                                response = mapOf("state" to "COMMITTED", "reference" to command["reference"],
+                                    "auditReference" to hop, "secret" to "must not be relayed")
+                            }
+                            else -> {
+                                status = 202
+                                response = mapOf("state" to "PENDING", "reference" to command["reference"])
+                            }
+                        }
+                    }
+                    path.startsWith("/v1/operator/") && exchange.requestMethod == "GET" && token?.startsWith("Bearer ") == true -> {
+                        lastFilter = exchange.requestURI.rawQuery
+                        status = 200
+                        val audit = mapOf("hopId" to hop, "occurredAt" to "2026-11-10T08:00:00Z", "event" to "ACCESS_CHECKED",
+                            "outcome" to "ALLOWED", "privatePayload" to "must not be relayed")
+                        val rp = mapOf("reference" to "rp-example", "version" to 1, "status" to "SUSPENDED", "admission" to "RP_REVOKED")
+                        response = when (path.substringAfterLast('/')) {
+                            "audit" -> mapOf("events" to listOf(audit))
+                            "rp-registrar" -> mapOf("relyingParties" to listOf(rp), "changes" to emptyList<Any>())
+                            "provider-registrar" -> mapOf("providers" to emptyList<Any>(), "catalogue" to emptyList<Any>(), "changes" to emptyList<Any>())
+                            "incident" -> mapOf("incidents" to emptyList<Any>(), "changes" to emptyList<Any>())
+                            else -> mapOf("changes" to emptyList<Any>())
+                        }
+                    }
+                    else -> {
+                        status = 404
+                        response = emptyMap()
+                    }
+                }
+                val bytes = encodeJson(response).toByteArray(UTF_8)
+                exchange.responseHeaders.set("Content-Type", "application/json")
+                exchange.sendResponseHeaders(status, bytes.size.toLong())
+                exchange.responseBody.write(bytes)
+            }
+        }
+        remote.start()
+    }
+
+    fun app(module: OperatorModule, trusted: List<String> = loopbackProxyCidrs, static: Boolean = false, directTls: Boolean = false): App {
+        val config = OperatorConfig(module)
+        val server = OperatorBffServer(bind, config, OperatorOidcVerifier(issuer, config, clock, peer),
+            OperatorBackend(module, origin, peer), clock, trusted, staticRoot.takeIf { static }, tls.takeIf { directTls })
+        return App(config, server, client, directTls)
+    }
+
+    fun issue(
+        app: App,
+        login: BrowserLogin,
+        alg: Alg,
+        roles: List<OperatorRole>,
+        accessEdits: MutableMap<String, Any?>.() -> Unit = {},
+        idEdits: MutableMap<String, Any?>.() -> Unit = {},
+        accessToken: (String) -> String = { it },
+    ): Pair<String, String> {
+        val key = sequence.incrementAndGet()
+        val time = clock.instant().epochSecond
+        val config = app.config
+        val common: JsonObject = mapOf("iss" to issuer, "aud" to config.audience, "azp" to config.audience, "sub" to "operator-fixture",
+            "iat" to time, "exp" to time + 3_600, "nbf" to time)
+        val id = (common + mapOf("typ" to "ID", "nonce" to login.nonce)).toMutableMap().apply(idEdits)
+        val access = (common + mapOf(
+            "typ" to "Bearer", "jti" to "fixture-token-id-000$key", "scope" to "openid ${config.scope}",
+            "operator_permission" to config.module.permission, "operator_roles" to roles.map { it.name },
+            "acr" to MFA_ACR, "amr" to listOf("pwd", "webauthn"), "auth_time" to time,
+            "operator_mfa" to mapOf("result" to "VERIFIED", "audience" to config.audience, "scope" to config.scope,
+                "verified_at" to time, "expires_at" to time + 900),
+        )).toMutableMap().apply(accessEdits)
+        val code = "code-$key"
+        val token = accessToken(sign(alg, access))
+        tokenExchanges[code] = TokenExchange(login, config, sign(alg, id), token)
+        return code to token
+    }
+
+    private fun sign(alg: Alg, claims: JsonObject): String {
+        val header = encodeBase64Url(encodeJson(mapOf("alg" to alg.name, "kid" to "${alg.name}-fixture")).toByteArray(UTF_8))
+        val payload = encodeBase64Url(encodeJson(claims).toByteArray(UTF_8))
+        val bytes = Signature.getInstance(alg.signature).run {
+            initSign(keys.getValue(alg).private)
+            update("$header.$payload".toByteArray(UTF_8))
+            sign()
+        }
+        return "$header.$payload.${encodeBase64Url(bytes)}"
+    }
+
+    override fun close() {
+        remote.stop(0)
+        workers.shutdownNow()
+        client.close()
+    }
+}
+
+private class App(val config: OperatorConfig, private val server: OperatorBffServer, private val client: HttpClient, private val tls: Boolean)
+    : AutoCloseable {
+    fun call(
+        path: String,
+        cookies: List<String> = emptyList(),
+        fields: List<Pair<String, String>>? = null,
+        headers: Map<String, String> = emptyMap(),
+        proxy: Boolean = !tls,
+    ): HttpResponse<String> {
+        val request = HttpRequest.newBuilder(URI("${if (tls) "https" else "http"}://127.0.0.1:${server.port}$path"))
+            .timeout(Duration.ofSeconds(5))
+        val defaults = mutableMapOf("Host" to config.authority)
+        if (proxy) defaults["X-Forwarded-Proto"] = "https"
+        if (cookies.isNotEmpty()) defaults["Cookie"] = cookies.joinToString("; ")
+        if (fields != null) {
+            defaults["Origin"] = config.origin
+            defaults["Content-Type"] = "application/x-www-form-urlencoded"
+            val body = fields.joinToString("&") { (key, value) -> formEncoding(mapOf(key to value)) }
+            request.POST(HttpRequest.BodyPublishers.ofString(body))
+        }
+        (defaults + headers).forEach(request::header)
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString())
+    }
+
+    fun begin(previous: String? = null, json: Boolean = false): BrowserLogin {
+        val result = call("${config.auth}/login?lang=en", listOfNotNull(previous),
+            headers = if (json) mapOf("Accept" to "application/json") else emptyMap())
+        val target = if (json) result.expect(200).json()["authorizationUrl"] as String else result.expect(303).header("Location")!!
+        val query = decodeForm(URI(target).rawQuery)
+        check(query["client_id"] == config.audience && query["scope"] == "openid ${config.scope}")
+        check(query["prompt"] == "login" && query["max_age"] == "0" && query["acr_values"] == MFA_ACR)
+        check(query["kc_locale"] == "en" && query["code_challenge_method"] == "S256")
+        val redirect = query.getValue("redirect_uri")
+        check(redirect == "${config.origin}${config.auth}/callback")
+        val cookie = result.cookie(config.transactionCookie)
+        check(cookie.contains("Max-Age=120") && cookie.contains("SameSite=Lax"))
+        return BrowserLogin(cookie.substringBefore(';'), query.getValue("state"), query.getValue("nonce"),
+            query.getValue("code_challenge"), redirect)
+    }
+
+    fun complete(login: BrowserLogin, code: String, state: String = login.state): HttpResponse<String> =
+        call("${config.auth}/callback?${formEncoding(mapOf("state" to state, "code" to code))}", listOf(login.transaction))
+
+    fun session(cookie: String) = call("${config.api}/session", listOf(cookie))
+    fun view(cookie: String, query: String = "") = call("${config.api}/view$query", listOf(cookie))
+    fun logout(cookie: String, csrf: String) = call("${config.auth}/logout", listOf(cookie), listOf("csrf" to csrf))
+    fun csrf(cookie: String) = session(cookie).expect(200).json()["csrf"] as String
+    override fun close() { server.close() }
+}
+
+private fun HttpResponse<String>.header(name: String): String? = headers().firstValue(name).orElse(null)
+private fun HttpResponse<String>.cookie(name: String): String = headers().allValues("Set-Cookie").single { it.startsWith("$name=") }
+private fun HttpResponse<String>.json() = parseJson(body().toByteArray(UTF_8))
+private fun HttpResponse<String>.expect(status: Int, code: String? = null): HttpResponse<String> {
+    check(statusCode() == status) { "Expected HTTP $status, received ${statusCode()}: ${body()}" }
+    if (code != null) check(json()["error"] == code) { "Expected $code, received ${body()}" }
+    check(header("Cache-Control") == "no-store, private")
+    check(header("Content-Security-Policy") == OPERATOR_CSP)
+    return this
+}
+
+private fun Fixture.signIn(app: App, alg: Alg, roles: List<OperatorRole>): String {
+    val login = app.begin()
+    val (code) = issue(app, login, alg, roles)
+    val reply = app.complete(login, code).expect(303)
+    check(reply.header("Location") == "${app.config.page}?lang=en")
+    check(reply.cookie(app.config.transactionCookie).contains("Max-Age=0"))
+    val cookie = reply.cookie(app.config.cookie)
+    check(listOf("HttpOnly", "Secure", "SameSite=Strict", "Path=/").all(cookie::contains))
+    val ttl = Regex("Max-Age=([0-9]+)").find(cookie)!!.groupValues[1].toLong()
+    check(ttl in 1..SESSION_TTL)
+    return cookie.substringBefore(';')
+}
+
+private fun loginMatrix() = Fixture().use { fixture ->
+    val profiles = listOf(AUDIT to listOf(AUDITOR), RP to listOf(REGISTRAR, MAKER), PROVIDER to listOf(REGISTRAR, CHECKER),
+        INCIDENT to listOf(MAKER), INCIDENT to listOf(CHECKER), APPROVAL to listOf(KEY_CUSTODIAN),
+        APPROVAL to listOf(MAKER), APPROVAL to listOf(CHECKER))
+    for (algorithm in Alg.entries) for ((module, roles) in profiles) fixture.app(module).use { app ->
+        val cookie = fixture.signIn(app, algorithm, roles)
+        val data = app.session(cookie).expect(200).json()
+        check(data["roles"] == roles.map { it.name })
+        check(jsonInteger(data["remaining"]) == MFA_MAX_AGE)
+        check((data["csrf"] as? String)?.let(opaqueCredential::matches) == true)
+        check("token" !in data && "subject" !in data)
+        app.view(cookie).expect(200)
+    }
+}
+
+private fun crossModuleIsolation() = Fixture().use { fixture ->
+    fixture.app(AUDIT).use { audit ->
+        fixture.app(APPROVAL).use { approval ->
+            val auditor = fixture.signIn(audit, Alg.ES256, listOf(AUDITOR))
+            approval.session(auditor).expect(403, "MODULE_BINDING_REJECTED")
+            approval.session("${approval.config.cookie}=${auditor.substringAfter('=')}").expect(401, "SESSION_EXPIRED")
+            audit.call(approval.config.api + "/session", listOf(auditor)).expect(403, "MODULE_BINDING_REJECTED")
+            audit.call(audit.config.api + "/session", listOf(auditor), headers = mapOf("Host" to approval.config.authority))
+                .expect(404, "ROUTE_REFUSED")
+            audit.call(audit.config.api + "/session", listOf(auditor), headers = mapOf("Authorization" to "Bearer browser-replay"))
+                .expect(403, "MODULE_BINDING_REJECTED")
+
+            val login = approval.begin()
+            val (code) = fixture.issue(approval, login, Alg.RS256, listOf(CHECKER), accessEdits = {
+                this["aud"] = audit.config.audience
+            })
+            approval.complete(login, code).expect(403, "MODULE_BINDING_REJECTED")
+            val next = approval.begin()
+            val (otherCode) = fixture.issue(approval, next, Alg.ES256, listOf(CHECKER), idEdits = {
+                this["aud"] = listOf(approval.config.audience, audit.config.audience)
+            })
+            approval.complete(next, otherCode).expect(403, "MODULE_BINDING_REJECTED")
+        }
+    }
+}
+
+private fun claimsAndRoles() = Fixture().use { fixture ->
+    fixture.app(RP).use { app ->
+        fun refuse(status: Int, code: String, edit: MutableMap<String, Any?>.() -> Unit) {
+            val login = app.begin()
+            val (handle) = fixture.issue(app, login, Alg.ES256, listOf(MAKER, REGISTRAR), accessEdits = edit)
+            app.complete(login, handle).expect(status, code)
+        }
+        refuse(401, "TOKEN_REFUSED") { this["iss"] = fixture.issuer + "/other" }
+        refuse(401, "TOKEN_REFUSED") { this["exp"] = NOW }
+        refuse(401, "TOKEN_REFUSED") { this["nbf"] = NOW + 1 }
+        refuse(401, "TOKEN_REFUSED") { this["iat"] = NOW + 1 }
+        refuse(403, "MODULE_BINDING_REJECTED") { this["azp"] = "another-client" }
+        refuse(403, "MODULE_BINDING_REJECTED") { this["scope"] = "openid ${app.config.scope} operator:audit" }
+        refuse(403, "MODULE_BINDING_REJECTED") { this["operator_permission"] = "audit.read" }
+        refuse(403, "ROLE_REFUSED") { this["operator_roles"] = listOf("REGISTRAR") }
+        refuse(403, "ROLE_REFUSED") { this["operator_roles"] = listOf("REGISTRAR", "MAKER", "CHECKER") }
+        refuse(403, "ROLE_REFUSED") { this["operator_roles"] = listOf("REGISTRAR", "MAKER", "MAKER") }
+        refuse(403, "ROLE_REFUSED") { this["operator_roles"] = listOf("REGISTRAR", "MAKER", "SUPERADMIN") }
+        val login = app.begin()
+        val (handle) = fixture.issue(app, login, Alg.ES256, listOf(MAKER, REGISTRAR), accessEdits = {
+            this["aud"] = listOf(app.config.audience)
+        }, idEdits = { this["aud"] = listOf(app.config.audience) })
+        app.complete(login, handle).expect(303)
+    }
+}
+
+private fun phishingResistantMfa() = Fixture().use { fixture ->
+    fixture.app(APPROVAL).use { app ->
+        fun verify(status: Int, code: String? = null, edit: MutableMap<String, Any?>.() -> Unit) {
+            val login = app.begin()
+            val (handle) = fixture.issue(app, login, Alg.RS256, listOf(MAKER), accessEdits = edit)
+            app.complete(login, handle).expect(status, code)
+        }
+        fun MutableMap<String, Any?>.mfa(vararg values: Pair<String, Any?>) {
+            this["operator_mfa"] = jsonObject(get("operator_mfa")) + values
+        }
+        verify(403, "MFA_MISSING") { remove("operator_mfa") }
+        verify(403, "MFA_FAILED") { remove("auth_time") }
+        verify(403, "MFA_FAILED") { this["amr"] = listOf("pwd") }
+        verify(403, "MFA_FAILED") { this["acr"] = "urn:password" }
+        verify(403, "MFA_FAILED") { this["auth_time"] = NOW + 1 }
+        verify(403, "MFA_EXPIRED") { this["auth_time"] = NOW - 10; mfa("verified_at" to NOW - 10, "expires_at" to NOW) }
+        verify(403, "MFA_STALE") { this["auth_time"] = NOW - MFA_MAX_AGE; mfa("verified_at" to NOW - MFA_MAX_AGE) }
+        verify(403, "MFA_BINDING_REJECTED") { mfa("scope" to "operator:incident") }
+        verify(303) { remove("amr") } // Current Keycloak clients assert the exact acr and module-bound evidence.
+    }
+}
+
+private fun pkceAndReplay() = Fixture().use { fixture ->
+    fixture.app(APPROVAL).use { app ->
+        val login = app.begin(json = true)
+        val (code, token) = fixture.issue(app, login, Alg.RS256, listOf(CHECKER))
+        app.complete(login, code).expect(303)
+        app.complete(login, code).expect(401, "LOGIN_REFUSED")
+        val replay = app.begin()
+        val (replayCode) = fixture.issue(app, replay, Alg.RS256, listOf(CHECKER), accessToken = { token })
+        app.complete(replay, replayCode).expect(401, "TOKEN_REPLAYED")
+        val invalid = app.begin()
+        val (wrongNonce) = fixture.issue(app, invalid, Alg.RS256, listOf(CHECKER), idEdits = { this["nonce"] = randomCredential() })
+        app.complete(invalid, wrongNonce).expect(401, "TOKEN_REFUSED")
+        val badState = app.begin()
+        val (unused) = fixture.issue(app, badState, Alg.RS256, listOf(CHECKER))
+        app.complete(badState, unused, randomCredential()).expect(401, "LOGIN_REFUSED")
+        app.complete(badState, unused).expect(401, "LOGIN_REFUSED")
+    }
+}
+
+private fun signatureRejection() = Fixture().use { fixture ->
+    fixture.app(INCIDENT).use { app ->
+        for (alg in Alg.entries) {
+            val login = app.begin()
+            val (code) = fixture.issue(app, login, alg, listOf(MAKER), accessToken = { token ->
+                val signature = decodeBase64Url(token.substringAfterLast('.'))
+                signature[signature.lastIndex] = (signature.last().toInt() xor 1).toByte()
+                "${token.substringBeforeLast('.')}.${encodeBase64Url(signature)}"
+            })
+            app.complete(login, code).expect(401, "TOKEN_REFUSED")
+        }
+        val login = app.begin()
+        val (code) = fixture.issue(app, login, Alg.ES256, listOf(MAKER))
+        fixture.duplicateKeys = true
+        app.complete(login, code).expect(401, "TOKEN_REFUSED")
+    }
+}
+
+private fun ecdsaEncoding() {
+    val raw = ByteArray(64).apply { this[0] = 0x80.toByte(); this[63] = 1 }
+    val der = P256Signature.toDer(raw)
+    check(der[3] == 33.toByte() && der[4] == 0.toByte())
+    check(P256Signature.toP1363(der).contentEquals(raw))
+    for (invalid in listOf(der + byteArrayOf(0), der.copyOf().apply { this[1] = 0x81.toByte() },
+        byteArrayOf(0x30, 7, 2, 2, 0, 1, 2, 1, 1), byteArrayOf(0x30, 6, 2, 1, -1, 2, 1, 1))
+    ) {
+        check(runCatching { P256Signature.toP1363(invalid) }.isFailure)
+    }
+    check(runCatching { P256Signature.toDer(ByteArray(64)) }.isFailure)
+    check(runCatching { P256Signature.toDer(ByteArray(64) { -1 }) }.isFailure)
+    check(runCatching { P256Signature.toDer(raw.copyOf(63)) }.isFailure)
+}
+
+private fun auditReadOnly() = Fixture().use { fixture ->
+    fixture.app(AUDIT).use { app ->
+        val cookie = fixture.signIn(app, Alg.ES256, listOf(AUDITOR))
+        val csrf = app.csrf(cookie)
+        app.call(app.config.api + "/changes", listOf(cookie), listOf("csrf" to csrf)).expect(403, "AUDITOR_WRITE_DENIED")
+        check(fixture.lastCommand == null)
+        val view = app.view(cookie, "?event=ACCESS_CHECKED&outcome=ALLOWED").expect(200).body()
+        check(fixture.lastFilter == "event=ACCESS_CHECKED&outcome=ALLOWED")
+        check(hop in view && "privatePayload" !in view && "must not be relayed" !in view)
+        app.view(cookie, "?subject=operator-fixture").expect(400, "INVALID_INPUT")
+        app.view(cookie, "?event=ACCESS_CHECKED&event=OPERATION_DECIDED").expect(400, "INVALID_INPUT")
+        app.logout(cookie, csrf).expect(200)
+    }
+}
+
+private fun csrfAndOrigin() = Fixture().use { fixture ->
+    fixture.app(RP).use { app ->
+        val cookie = fixture.signIn(app, Alg.RS256, listOf(MAKER, REGISTRAR))
+        val csrf = app.csrf(cookie)
+        val route = app.config.api + "/changes"
+        val command = listOf("action" to "SUSPEND_RP", "reference" to "rp-example", "version" to "1", "approval" to "abba.bbab.baba")
+        app.call(route, fields = command).expect(401, "SESSION_REFUSED")
+        app.call(route, listOf(cookie), command).expect(403, "CSRF_REFUSED")
+        app.call(route, listOf(cookie), command + ("csrf" to randomCredential())).expect(403, "CSRF_REFUSED")
+        app.call(route, listOf(cookie), command + listOf("csrf" to csrf, "csrf" to csrf)).expect(403, "CSRF_REFUSED")
+        app.call(route, listOf(cookie), command + ("csrf" to csrf), headers = mapOf("Origin" to "https://other.test"))
+            .expect(403, "ORIGIN_REFUSED")
+        app.call(app.config.auth + "/logout", listOf(cookie), emptyList()).expect(403, "CSRF_REFUSED")
+        check(fixture.lastCommand == null)
+        app.call(route, listOf(cookie), command + ("csrf" to csrf)).expect(202)
+        val sent = fixture.lastCommand!!
+        check(sent.token.count { it == '.' } == 2)
+        check(sent.json["approval"] == "abba.bbab.baba" && "csrf" !in sent.json)
+
+        app.call(route, listOf(cookie), command.map { if (it.first == "reference") "reference" to "stale-record" else it } +
+            ("csrf" to csrf)).expect(409).json().also {
+            check(it == mapOf("state" to "FAILED", "reason" to "STALE_VERSION"))
+        }
+        fixture.unavailable = true
+        app.call(route, listOf(cookie), command + ("csrf" to csrf)).expect(202).json().also {
+            check(it == mapOf("state" to "PENDING", "reason" to "BACKEND_UNAVAILABLE"))
+        }
+    }
+}
+
+private fun approvalRoleAndReceipt() = Fixture().use { fixture ->
+    fixture.app(APPROVAL).use { app ->
+        val readOnly = fixture.signIn(app, Alg.ES256, listOf(KEY_CUSTODIAN))
+        val checker = fixture.signIn(app, Alg.ES256, listOf(CHECKER))
+        val action = listOf("action" to "APPROVE_CHANGE", "reference" to "priv-200", "version" to "4", "approval" to "aaa.bbb.ccc")
+        app.call(app.config.api + "/changes", listOf(readOnly), action + ("csrf" to app.csrf(readOnly))).expect(403, "ACTION_REFUSED")
+        val reply = app.call(app.config.api + "/changes", listOf(checker), action + ("csrf" to app.csrf(checker))).expect(200).json()
+        check(reply == mapOf("state" to "COMMITTED", "reference" to "priv-200", "auditReference" to hop))
+    }
+}
+
+private fun expiryAndLogout() = Fixture().use { fixture ->
+    fixture.app(INCIDENT).use { app ->
+        val cookie = fixture.signIn(app, Alg.RS256, listOf(MAKER))
+        val pending = app.begin(previous = cookie)
+        val csrf = app.csrf(cookie)
+        val logout = app.logout(cookie, csrf).expect(200)
+        check(logout.cookie(app.config.cookie).contains("Max-Age=0"))
+        check(logout.header("Clear-Site-Data") == "\"cache\", \"storage\"")
+        app.session(cookie).expect(401, "SESSION_EXPIRED")
+        val (pendingCode) = fixture.issue(app, pending, Alg.RS256, listOf(MAKER))
+        app.complete(pending, pendingCode).expect(401, "LOGIN_REFUSED")
+
+        val expiring = fixture.signIn(app, Alg.ES256, listOf(CHECKER))
+        fixture.clock.advance(MFA_MAX_AGE - 1)
+        check(jsonInteger(app.session(expiring).expect(200).json()["remaining"]) == 1L)
+        fixture.clock.advance(1)
+        val response = app.session(expiring).expect(401)
+        check(response.cookie(app.config.cookie).contains("Max-Age=0"))
+        app.session(expiring).expect(401, "SESSION_EXPIRED")
+    }
+}
+
+private fun tokenAndTransactionExpiry() = Fixture().use { fixture ->
+    fixture.app(INCIDENT).use { app ->
+        val login = app.begin()
+        val (code) = fixture.issue(app, login, Alg.ES256, listOf(MAKER), accessEdits = { this["exp"] = NOW + 7 })
+        val session = app.complete(login, code).expect(303).cookie(app.config.cookie)
+        check("Max-Age=7;" in session)
+        fixture.clock.advance(7)
+        app.session(session.substringBefore(';')).expect(401, "SESSION_EXPIRED")
+
+        val stale = app.begin()
+        val (lateCode) = fixture.issue(app, stale, Alg.ES256, listOf(MAKER))
+        fixture.clock.advance(120)
+        app.complete(stale, lateCode).expect(401, "LOGIN_REFUSED")
+    }
+}
+
+private fun trustedProxy() = Fixture().use { fixture ->
+    val forwarded = mapOf("X-Forwarded-Host" to OperatorConfig(AUDIT).authority,
+        "X-Forwarded-Proto" to "https", "X-Forwarded-For" to "127.0.0.1", "Host" to "foreign.test")
+    fixture.app(AUDIT).use { app ->
+        app.call(app.config.auth + "/login", headers = forwarded).expect(303)
+        app.call(app.config.auth + "/login", proxy = false).expect(403, "TLS_REQUIRED")
+    }
+    fixture.app(AUDIT, trusted = listOf("192.0.2.0/24")).use { app ->
+        app.call(app.config.auth + "/login", headers = forwarded).expect(404, "ROUTE_REFUSED")
+        app.call(app.config.auth + "/login", headers = forwarded - "Host").expect(403, "TLS_REQUIRED")
+        app.call("/healthz", headers = forwarded).expect(200)
+    }
+    fixture.app(AUDIT, trusted = emptyList(), directTls = true).use { app ->
+        app.call(app.config.auth + "/login", headers = mapOf("X-Forwarded-Host" to "foreign.test",
+            "X-Forwarded-For" to "not-an-ip-address", "X-Forwarded-Proto" to "http")).expect(303)
+    }
+    val headers = Headers().apply {
+        set("Host", "direct.test")
+        set("X-Forwarded-Host", "edge.test")
+        set("X-Forwarded-Proto", "https")
+        set("X-Forwarded-For", "198.51.100.77, 203.0.113.8, 10.1.1.2")
+    }
+    val edge = OperatorEdge(listOf("10.0.0.0/8", "2001:db8::/33"))
+    val direct = edge.resolve(localhost, false, headers)
+    check(direct.clientAddress == localhost && direct.authority == "direct.test" && !direct.secure)
+    val trusted = edge.resolve(InetAddress.ofLiteral("2001:db8::1"), false, headers)
+    check(trusted.clientAddress == InetAddress.ofLiteral("203.0.113.8") && trusted.authority == "edge.test" && trusted.secure)
+}
+
+private fun staticAssets() = Fixture().use { fixture ->
+    fixture.app(AUDIT).use { app -> app.call(app.config.page).expect(404, "ROUTE_REFUSED") }
+    fixture.app(AUDIT, static = true).use { app ->
+        val html = app.call(app.config.page).expect(200).body()
+        val js = app.call("/app.js").expect(200).body()
+        val css = app.call("/style.css").expect(200).body()
+        check(html == Files.readString(staticRoot.resolve("index.html")))
+        val scripts = Regex("<script\\b([^>]*)>(.*?)</script>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+            .findAll(html).toList()
+        check(scripts.size == 1 && "src=\"/app.js\"" in scripts.single().groupValues[1] && scripts.single().groupValues[2].isBlank())
+        check(!Regex("\\s(?:style|on[a-z]+)\\s*=", RegexOption.IGNORE_CASE).containsMatchIn(html))
+        check("<style" !in html && "localStorage" !in html + js + css && "sessionStorage" !in html + js + css)
+        check(!Regex("trust mark|analytics", RegexOption.IGNORE_CASE).containsMatchIn(html + js + css))
+        check(listOf("lang=\"bg\"", "lang=\"en\"", "SYNTHETIC TEST / NOT CERTIFIED", "САМО ЗА СИНТЕТИЧНИ ТЕСТОВЕ",
+            "<main", "<h1", "aria-live=\"polite\"").all(html::contains))
+        check(listOf("Audit viewer", "Одитен преглед", "credentials: \"same-origin\"").all(js::contains))
+        check(OPERATOR_CSP in Files.readString(staticRoot.resolve("nginx-operator.conf")))
+        app.call("/nginx-operator.conf").expect(404, "ROUTE_REFUSED")
+        app.call("/modules/approval").expect(404, "ROUTE_REFUSED")
+        app.call("/modules/%61udit").expect(404, "ROUTE_REFUSED")
+    }
+}
+
+private fun jsonFailureCases() {
+    for (raw in listOf("""{"x":null,"x":2}""", """{"x":01}""", """{"x":"\uD800"}""", """{"x":1}false""",
+        """{"x":NaN}""", """{"x":1,}""", """{"x":1e1000000000}""", """{"x":""" + "[".repeat(40) + "]".repeat(40) + "}")
+    ) {
+        check(runCatching { parseJson(raw.toByteArray(UTF_8)) }.isFailure) { "Unexpectedly parsed $raw" }
+    }
+    val strings = mapOf("value" to "Български \"тест\" \\ \n")
+    check(parseJson(encodeJson(strings).toByteArray(UTF_8)) == strings)
+}
+
+fun main() {
+    val cases = listOf(
+        "ES256 and RS256 login across all modules and roles" to ::loginMatrix,
+        "cross-module cookie, token and host isolation" to ::crossModuleIsolation,
+        "issuer, time, resource and role claims" to ::claimsAndRoles,
+        "phishing-resistant MFA evidence and freshness" to ::phishingResistantMfa,
+        "PKCE, state, nonce and token replay" to ::pkceAndReplay,
+        "invalid signatures and ambiguous JWKS" to ::signatureRejection,
+        "strict ECDSA DER and P1363 encodings" to ::ecdsaEncoding,
+        "auditor write denial and least-data view" to ::auditReadOnly,
+        "CSRF, origin and signed command forwarding" to ::csrfAndOrigin,
+        "approval role and authoritative receipt" to ::approvalRoleAndReceipt,
+        "MFA TTL, logout and pending login purge" to ::expiryAndLogout,
+        "token and login transaction expiry" to ::tokenAndTransactionExpiry,
+        "trusted proxy, direct TLS and spoofing refusal" to ::trustedProxy,
+        "read-only bilingual static assets" to ::staticAssets,
+        "strict JSON parsing" to ::jsonFailureCases,
+    )
+    for ((name, run) in cases) {
+        run()
+        println("PASS $name")
+    }
+    println("APP-OPERATOR BFF OK: ${cases.size} scenarios (16 successful signed login combinations in the role matrix)")
+}
+
+private fun decodeForm(query: String): Map<String, String> = query.split('&').associate {
+    URLDecoder.decode(it.substringBefore('='), UTF_8) to URLDecoder.decode(it.substringAfter('='), UTF_8)
+}
+
+private fun jwk(alg: Alg, pair: KeyPair): JsonObject {
+    val base = mapOf("kid" to "${alg.name}-fixture", "use" to "sig", "alg" to alg.name)
+    return when (val key = pair.public) {
+        is ECPublicKey -> {
+            val x = key.w.affineX.toString(16).padStart(64, '0').chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            val y = key.w.affineY.toString(16).padStart(64, '0').chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            base + mapOf("kty" to "EC", "crv" to "P-256", "x" to encodeBase64Url(x), "y" to encodeBase64Url(y))
+        }
+        is RSAPublicKey -> base + mapOf("kty" to "RSA", "n" to encodeBase64Url(key.modulus.toByteArray().dropWhile { it == 0.toByte() }.toByteArray()),
+            "e" to encodeBase64Url(key.publicExponent.toByteArray()))
+        else -> error("Unexpected fixture key")
+    }
+}
+
+private fun fixtureTls(): SSLContext {
+    val root = Files.createTempDirectory("operator-tls")
+    val storeFile = root.resolve("fixture.p12")
+    val password = "operator-fixture-only"
+    try {
+        val keytool = Path.of(System.getProperty("java.home"), "bin", "keytool").toString()
+        val generate = ProcessBuilder(keytool, "-genkeypair", "-alias", "fixture", "-keyalg", "EC", "-groupname", "secp256r1",
+            "-dname", "CN=loopback", "-ext", "SAN=ip:127.0.0.1", "-validity", "2", "-storetype", "PKCS12",
+            "-keystore", storeFile.toString(), "-storepass", password, "-noprompt").redirectErrorStream(true).start()
+        if (!generate.waitFor(20, TimeUnit.SECONDS)) {
+            generate.destroyForcibly()
+            error("Fixture keytool timed out")
+        }
+        check(generate.exitValue() == 0) { generate.inputStream.readAllBytes().toString(UTF_8) }
+        val store = Files.newInputStream(storeFile).use {
+            KeyStore.getInstance("PKCS12").apply { load(it, password.toCharArray()) }
+        }
+        val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, password.toCharArray()) }
+        val trust = KeyStore.getInstance("PKCS12").apply {
+            load(null, null)
+            setCertificateEntry("fixture", store.getCertificate("fixture"))
+        }
+        val trustManagers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trust) }
+        return SSLContext.getInstance("TLS").apply { init(keys.keyManagers, trustManagers.trustManagers, null) }
+    } finally {
+        Files.deleteIfExists(storeFile)
+        Files.deleteIfExists(root)
+    }
+}

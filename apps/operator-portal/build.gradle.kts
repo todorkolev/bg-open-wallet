@@ -31,11 +31,11 @@ dependencies {
 
 val compileKotlin by tasks.registering(JavaExec::class) {
     group = "build"
-    description = "Compiles the admitted the FULL-only operator portal foundation"
+    description = "Compiles the FULL-only operator portal and its BFF"
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
-    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(mainSources)
+    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=${temporaryDir.absolutePath}")
+    inputs.files(mainSources, componentRuntime)
     outputs.dir(mainClasses)
     doFirst {
         args(
@@ -49,12 +49,12 @@ val compileKotlin by tasks.registering(JavaExec::class) {
 
 val compileTestKotlin by tasks.registering(JavaExec::class) {
     group = "build"
-    description = "Compiles the APP-OPERATOR foundation regressions"
+    description = "Compiles the APP-OPERATOR foundation and BFF regressions"
     dependsOn(compileKotlin)
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
-    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources)
+    jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=${temporaryDir.absolutePath}")
+    inputs.files(testSources, mainClasses, componentRuntime)
     outputs.dir(testClasses)
     doFirst {
         args(
@@ -79,3 +79,27 @@ val foundationTest by tasks.registering(JavaExec::class) {
 
 val componentCheck = tasks.named("check") { dependsOn(foundationTest) }
 rootProject.tasks.named("check") { dependsOn(componentCheck) }
+
+val operatorBffTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Exercises the operator BFF over loopback HTTP and validates the static assets"
+    dependsOn(compileTestKotlin)
+    mainClass.set("bg.openwallet.apps.operatorportal.OperatorBffTestKt")
+    classpath = files(testClasses, mainClasses, componentRuntime)
+    systemProperty("operator.static.root", componentRoot.resolve("static").absolutePath)
+    systemProperty("jdk.httpclient.allowRestrictedHeaders", "host")
+}
+componentCheck.configure { dependsOn(operatorBffTest) }
+
+tasks.register<Sync>("installOperatorBff") {
+    group = "distribution"
+    description = "Stages the operator BFF and its locked runtime dependencies for deployment"
+    dependsOn(compileKotlin)
+    into(layout.buildDirectory.dir("operator-bff"))
+    from(mainClasses) { into("classes") }
+    from(componentRuntime) { into("lib") }
+    from("static") {
+        include("index.html", "app.js", "style.css")
+        into("static")
+    }
+}

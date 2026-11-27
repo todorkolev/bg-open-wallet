@@ -1,0 +1,19 @@
+# From the repository root with JDK 25 and the provisioned Maven mirror:
+#   ./gradlew --offline :app-operator:installOperatorBff
+#   docker build -f apps/operator-portal/Dockerfile.kotlin-bff apps/operator-portal/build/operator-bff
+# Run one container per OPERATOR_MODULE with --read-only, OPERATOR_ISSUER,
+# OPERATOR_BACKEND_ORIGIN, and OPERATOR_TRUSTED_PROXY_CIDRS for its private edge.
+# Register https://<module-host>/auth/<module>/callback for its OIDC client.
+# An alternate HTTPS origin can be set with OPERATOR_ORIGIN.
+FROM scratch AS distribution
+COPY classes/ /operator/classes/
+COPY lib/ /operator/lib/
+COPY static/ /operator/static/
+
+FROM docker.io/library/eclipse-temurin@sha256:69c2a26e9894016e274c880fa542956d005b3755f84db765145185e87405bd89
+WORKDIR /operator
+COPY --from=distribution --chmod=0555 /operator/ /operator/
+USER 10001:10001
+EXPOSE 8080
+ENTRYPOINT ["java", "-XX:-UsePerfData", "-XX:+DisableAttachMechanism", "-Dsun.net.httpserver.maxReqTime=15", "-Dsun.net.httpserver.maxRspTime=15", "-Djdk.httpserver.maxConnections=256", "-cp", "/operator/classes:/operator/lib/*", "bg.openwallet.apps.operatorportal.OperatorBffServerKt"]
+CMD ["--serve-static=false"]
