@@ -13,7 +13,6 @@ internal object StatusTrustTimeEngine {
     ): List<ValidationFinding> {
         budget.check()
         val root = parseCertificate(request.trustedRootDer)
-        validateCertificateTime(root, request.trustedNow)
         val jws = decodeJws(request.statusListJwt)
         jws.header.exact("alg", "kid", "typ", "x5c")
         requireRule(jws.header.string("alg") == "ES256", FindingDimension.SIGNATURE, FindingCode.WRONG_ALGORITHM,
@@ -22,8 +21,7 @@ internal object StatusTrustTimeEngine {
             ValidationObservation.POLICY_INVALID, "status list typ mismatch")
         requireRule(jws.header.string("kid") == request.expectedKid, FindingDimension.SIGNATURE, FindingCode.WRONG_KEY_ID,
             ValidationObservation.SIGNATURE_INVALID, "status signer key version mismatch")
-        val leaf = x5c(jws.header, root, exactlyOne = true).single()
-        validateCertificateTime(leaf, request.trustedNow)
+        val leaf = x5c(jws.header, root, request.trustedNow, exactlyOne = true).single()
         verifyEs256(jws, leaf.publicKey)
         requireRule(signerStatus == KeyStatus.CURRENT || signerStatus == KeyStatus.RETIRED_VALIDATION_ONLY,
             FindingDimension.STATUS, FindingCode.WRONG_KEY, ValidationObservation.STATUS_INVALID,
@@ -41,6 +39,11 @@ internal object StatusTrustTimeEngine {
             jws.payload.string("run_id") == request.expectedRunId,
             FindingDimension.BINDING, FindingCode.BINDING_FAILED, ValidationObservation.BINDING_INVALID,
             "status issuer/profile/run binding mismatch")
+        val subject = jws.payload.string("sub")
+        val listUri = request.expectedListUri
+        requireRule(subject.isNotEmpty() && (listUri == null || subject == listUri),
+            FindingDimension.BINDING, FindingCode.BINDING_FAILED, ValidationObservation.BINDING_INVALID,
+            "status list subject does not match the requested URI")
         requireRule(jws.payload.integer("ttl") == 900L && expiresAt == issuedAt.plusSeconds(2_678_400),
             FindingDimension.POLICY, FindingCode.STATUS_LIST_PROFILE, ValidationObservation.POLICY_INVALID,
             "status TTL or hard expiry mismatch")
@@ -55,6 +58,17 @@ internal object StatusTrustTimeEngine {
         status.exact("bits", "lst")
         requireRule(status.integer("bits") == request.bits.toLong(), FindingDimension.STATUS,
             FindingCode.STATUS_LIST_PROFILE, ValidationObservation.STATUS_INVALID, "status bit width mismatch")
+        val credentialFormat = request.expectedCredentialFormat
+        requireRule(hasEpoch == (request.bits == 2) && (credentialFormat == null || hasEpoch),
+            FindingDimension.STATUS, FindingCode.STATUS_LIST_PROFILE, ValidationObservation.STATUS_INVALID,
+            "status list epoch does not match the requested list profile")
+        if (hasEpoch) {
+            if (listUri == null || credentialFormat == null) {
+                refuse(FindingDimension.STATUS, FindingCode.STATUS_UNKNOWN, ValidationObservation.STATUS_UNKNOWN,
+                    "PID status validation requires a requested list URI and credential format")
+            }
+            validateSnapshot(request, jws, listUri, credentialFormat, budget)
+        }
         requireRule(request.index in 0 until 16_384, FindingDimension.STATUS, FindingCode.STATUS_INVALID,
             ValidationObservation.STATUS_INVALID, "status index outside list")
         val values = inflateStatus(status.string("lst"), request.bits)
@@ -68,7 +82,6 @@ internal object StatusTrustTimeEngine {
                 "status entry is reserved")
         }
 
-        if (request.bits == 2) validateSnapshot(request, jws, budget)
         return successFindings("status/trust/time exact JWT, chain, time, status and snapshot policy")
     }
 
@@ -88,7 +101,13 @@ internal object StatusTrustTimeEngine {
             "status list is a lower-iat rollback or same-iat fork")
     }
 
-    private fun validateSnapshot(request: StatusTrustTimeRequest, listJws: CompactJws, budget: Budget) {
+    private fun validateSnapshot(
+        request: StatusTrustTimeRequest,
+        listJws: CompactJws,
+        listUri: String,
+        credentialFormat: PidCredentialFormat,
+        budget: Budget,
+    ) {
         val compact = request.pidSnapshotJws ?: refuse(FindingDimension.STATUS, FindingCode.MIXED_STATUS_EPOCH,
             ValidationObservation.STATUS_INVALID, "PID list requires one complete signed snapshot")
         val spki = request.snapshotSignerSpki ?: refuse(FindingDimension.CHAIN,
@@ -124,10 +143,14 @@ internal object StatusTrustTimeEngine {
         requireRule(mdocRows.isNotEmpty() && sdJwtRows.isNotEmpty(), FindingDimension.STATUS,
             FindingCode.MIXED_STATUS_EPOCH, ValidationObservation.STATUS_INVALID,
             "PID snapshot is partial: both mso_mdoc and dc+sd-jwt list sets must be present")
-        val allRows = mdocRows + sdJwtRows
-        requireRule(allRows.count { it.second == digest && it.first == listJws.payload.string("sub") } == 1,
+        // The exact status-list JWT has no format claim. The signed snapshot assigns its format.
+        val formatRows = when (credentialFormat) {
+            PidCredentialFormat.MSO_MDOC -> mdocRows
+            PidCredentialFormat.DC_SD_JWT -> sdJwtRows
+        }
+        requireRule((listUri to digest) in formatRows && (mdocRows + sdJwtRows).count { it.first == listUri } == 1,
             FindingDimension.STATUS, FindingCode.MIXED_STATUS_EPOCH, ValidationObservation.STATUS_INVALID,
-            "snapshot does not bind exact status-list member")
+            "snapshot does not bind a unique status list at the requested URI and credential format")
     }
 
     private fun rows(array: JsonArray): List<Pair<String, String>> {

@@ -99,10 +99,7 @@ class FullSdJwtVerifier(private val clock: Clock, private val trust: FullCredent
         requireFinding(issuer.header.string("alg") == "ES256" && issuer.header.string("typ") == "dc+sd-jwt" &&
             issuer.header.string("kid") == admitted.keyId, FullCredentialFinding.CREDENTIAL_INVALID)
         val root = parseCertificate(admitted.rootDer())
-        validateCertificateTime(root, now)
-        val chain = x5c(issuer.header, root)
-        chain.forEach { validateCertificateTime(it, now) }
-        val leaf = chain.first()
+        val leaf = x5c(issuer.header, root, now).first()
         requireFinding(Digests.sha256Hex(leaf.publicKey.encoded) == admitted.leafSpkiSha256,
             FullCredentialFinding.PROVIDER_NOT_ADMITTED)
         verifyEs256(issuer, leaf.publicKey)

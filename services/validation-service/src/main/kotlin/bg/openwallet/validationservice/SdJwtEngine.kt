@@ -10,7 +10,7 @@ import org.erdtman.jcs.JsonCanonicalizer
 import java.nio.charset.StandardCharsets
 
 internal object SdJwtEngine {
-    fun validate(request: SdJwtRequest, budget: Budget): List<ValidationFinding> {
+    fun validate(request: SdJwtRequest, budget: Budget, issuerTrust: PidSdJwtIssuerTrust?): List<ValidationFinding> {
         budget.check()
         requireRule(request.context.artefactVersion == "dc+sd-jwt", FindingDimension.POLICY,
             FindingCode.WRONG_FORMAT, ValidationObservation.POLICY_INVALID, "only dc+sd-jwt is accepted")
@@ -31,16 +31,22 @@ internal object SdJwtEngine {
             FindingCode.WRONG_ALGORITHM, ValidationObservation.SIGNATURE_INVALID, "SD-JWT issuer requires ES256")
         requireRule(issuer.header.string("typ") == "dc+sd-jwt", FindingDimension.POLICY,
             FindingCode.WRONG_TYPE, ValidationObservation.POLICY_INVALID, "SD-JWT typ mismatch")
+        val admitted = issuerTrust ?: refuse(FindingDimension.CHAIN, FindingCode.WRONG_KEY,
+            ValidationObservation.TRUST_UNKNOWN, "PID SD-JWT issuer trust is unavailable")
         val root = parseCertificate(request.trustedRootDer)
-        validateCertificateTime(root, request.trustedNow)
-        val chain = x5c(issuer.header, root)
-        chain.forEach { validateCertificateTime(it, request.trustedNow) }
-        val expectedKid = "pid-sd-jwt-signer.${Encoding.b64Url(Digests.sha256(chain.first().publicKey.encoded))}"
+        val signer = x5c(issuer.header, root, request.trustedNow).first().publicKey
+        val spki = signer.encoded
+        val admittedSpki = admitted.signerSpkis.firstOrNull { it.contentEquals(spki) }
+            ?: refuse(FindingDimension.CHAIN, FindingCode.WRONG_KEY, ValidationObservation.CHAIN_INVALID,
+                "PID SD-JWT signer SPKI is outside the admitted trust configuration")
+        val expectedKid = "pid-sd-jwt-signer.${Encoding.b64Url(Digests.sha256(admittedSpki))}"
         requireRule(issuer.header.string("kid") == expectedKid, FindingDimension.SIGNATURE, FindingCode.WRONG_KEY_ID,
             ValidationObservation.SIGNATURE_INVALID, "SD-JWT immutable signer kid mismatch")
-        verifyEs256(issuer, chain.first().publicKey)
+        verifyEs256(issuer, signer)
 
         issuer.payload.exact("_sd", "_sd_alg", "cnf", "exp", "iat", "iss", "nbf", "status", "vct")
+        requireRule(issuer.payload.string("iss") == admitted.expectedIssuer, FindingDimension.BINDING,
+            FindingCode.BINDING_FAILED, ValidationObservation.BINDING_INVALID, "PID SD-JWT issuer identity mismatch")
         requireRule(issuer.payload.string("vct") == "urn:eudi:pid:1" && issuer.payload.string("_sd_alg") == "sha-256",
             FindingDimension.POLICY, FindingCode.WRONG_PROFILE, ValidationObservation.POLICY_INVALID,
             "PID vct or _sd_alg mismatch")

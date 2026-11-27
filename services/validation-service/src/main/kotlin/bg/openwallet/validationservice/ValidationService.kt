@@ -10,11 +10,14 @@ import bg.openwallet.infra.keys.TypedKeyBroker
  */
 class ValidationService private constructor(
     private val keyStatusResolver: ((String) -> KeyStatus?)?,
+    private val pidSdJwtIssuerTrust: PidSdJwtIssuerTrust?,
 ) {
-    constructor() : this(null)
+    constructor() : this(null, null)
 
     /** Read-only OPS-KEYS adapter: only lifecycle status is observed; signing is unreachable. */
-    constructor(broker: TypedKeyBroker) : this(broker::status)
+    constructor(broker: TypedKeyBroker) : this(broker::status, null)
+
+    constructor(pidSdJwtIssuerTrust: PidSdJwtIssuerTrust) : this(null, pidSdJwtIssuerTrust)
 
     fun validate(request: ValidationRequest): ValidationReport {
         val context = request.context
@@ -37,7 +40,7 @@ class ValidationService private constructor(
                 is WiaKaRequest -> WalletAttestationEngine.validate(request, budget)
                 is PoaRequest -> PoaEngine.validate(request, budget)
                 is MdocRequest -> MdocEngine.validate(request, budget)
-                is SdJwtRequest -> SdJwtEngine.validate(request, budget)
+                is SdJwtRequest -> SdJwtEngine.validate(request, budget, request.issuerTrust ?: pidSdJwtIssuerTrust)
                 is PadesRequest -> PadesEngine.validate(request, budget)
                 is ReleaseRequest -> ReleaseEngine.validate(request, budget)
                 is UnsupportedRequest -> listOf(unsupported(request))
@@ -134,7 +137,8 @@ class ValidationService private constructor(
         is WiaKaRequest -> listOf(request.wiaJwt, request.kaJwt, request.trustedRootDer)
         is PoaRequest -> listOf(request.proofJwt, request.kaJwt, request.trustedRootDer)
         is MdocRequest -> listOf(request.issuerSigned, request.iacaDer, request.crlDer)
-        is SdJwtRequest -> listOf(request.presentation, request.trustedRootDer)
+        is SdJwtRequest -> listOf(request.presentation, request.trustedRootDer) +
+            (request.issuerTrust ?: pidSdJwtIssuerTrust)?.signerSpkis.orEmpty()
         is PadesRequest -> listOf(request.pdf, request.trustedRootDer, request.crlDer)
         is ReleaseRequest -> listOf(request.manifestJws, request.capsule, request.transparencyBundle,
             request.candidateCutRecord, request.candidateCutTimeProofJws, request.implementationLockIndex,

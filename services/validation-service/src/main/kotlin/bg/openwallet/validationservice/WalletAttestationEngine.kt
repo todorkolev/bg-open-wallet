@@ -12,7 +12,6 @@ internal object WalletAttestationEngine {
         requireUse(request.useState)
         val root = parseCertificate(request.trustedRootDer)
         val now = request.context.validatedAt
-        validateCertificateTime(root, now)
         val wia = decodeJws(request.wiaJwt)
         val wiaLeaf = exactAttestationHeader(wia, "oauth-client-attestation+jwt", root, now)
         verifyEcJose(wia, wiaLeaf.publicKey, ATTESTATION_ALGORITHMS)
@@ -93,9 +92,7 @@ internal object WalletAttestationEngine {
         requireRule(jws.header.string("typ") == typ, FindingDimension.POLICY, FindingCode.WRONG_TYPE,
             ValidationObservation.POLICY_INVALID,
             if (jws.header.string("typ") == "keyattestation+jwt") "no-hyphen TS3 erratum value rejects" else "$typ mismatch")
-        val leaf = x5c(jws.header, root)
-        leaf.forEach { validateCertificateTime(it, now) }
-        return leaf.first()
+        return x5c(jws.header, root, now).first()
     }
 
     private fun statusExpiry(node: JsonObject): Instant {

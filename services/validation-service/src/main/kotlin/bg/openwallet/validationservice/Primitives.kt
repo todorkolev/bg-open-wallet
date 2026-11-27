@@ -17,11 +17,15 @@ import org.erdtman.jcs.JsonCanonicalizer
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.AlgorithmParameters
+import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.Signature
+import java.security.cert.CertPathValidator
 import java.security.cert.CertificateFactory
+import java.security.cert.PKIXParameters
+import java.security.cert.TrustAnchor
 import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
@@ -33,6 +37,7 @@ import java.security.spec.X509EncodedKeySpec
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.Date
 import java.util.HexFormat
 import java.util.zip.Inflater
 
@@ -257,7 +262,7 @@ internal fun parseCrl(der: ByteArray): X509CRL {
         ValidationObservation.STATUS_UNKNOWN, "CRL DER invalid") }
 }
 
-internal fun x5c(header: JsonObject, root: X509Certificate, exactlyOne: Boolean = false): List<X509Certificate> {
+internal fun x5c(header: JsonObject, root: X509Certificate, at: Instant, exactlyOne: Boolean = false): List<X509Certificate> {
     val values = header.array("x5c").strings()
     requireRule(values.isNotEmpty() && (!exactlyOne || values.size == 1), FindingDimension.CHAIN,
         FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID, "x5c cardinality invalid")
@@ -265,17 +270,29 @@ internal fun x5c(header: JsonObject, root: X509Certificate, exactlyOne: Boolean 
     requireRule(chain.none { it.encoded.contentEquals(root.encoded) || it.subjectX500Principal == it.issuerX500Principal },
         FindingDimension.CHAIN, FindingCode.ROOT_INCLUDED, ValidationObservation.CHAIN_INVALID,
         "trust root is included in x5c")
-    chain.zipWithNext().forEach { (child, issuer) ->
-        requireRule(child.issuerX500Principal == issuer.subjectX500Principal, FindingDimension.CHAIN,
-            FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID, "x5c order invalid")
-        try { child.verify(issuer.publicKey) } catch (_: Exception) { refuse(FindingDimension.CHAIN,
-            FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID, "x5c signature invalid") }
+    requireRule(chain.first().basicConstraints == -1, FindingDimension.CHAIN,
+        FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID, "x5c signer must be an end-entity certificate")
+    val issuers = chain.drop(1) + root
+    // Presented self-issued certificates are prohibited above, so each subordinate CA counts.
+    issuers.forEachIndexed { caDepth, issuer ->
+        val keyUsage = issuer.keyUsage
+        requireRule(issuer.basicConstraints >= caDepth && (keyUsage == null || keyUsage.getOrElse(5) { false }),
+            FindingDimension.CHAIN, FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID,
+            "x5c issuer lacks CA signing authority or exceeds its path length constraint")
     }
-    val last = chain.last()
-    requireRule(last.issuerX500Principal == root.subjectX500Principal, FindingDimension.CHAIN,
-        FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID, "x5c does not terminate at root")
-    try { last.verify(root.publicKey) } catch (_: Exception) { refuse(FindingDimension.CHAIN,
-        FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID, "root path invalid") }
+    validateCertificateTime(root, at)
+    chain.forEach { validateCertificateTime(it, at) }
+    try {
+        val path = CertificateFactory.getInstance("X.509").generateCertPath(chain)
+        val parameters = PKIXParameters(setOf(TrustAnchor(root, null))).apply {
+            date = Date.from(at)
+            isRevocationEnabled = false
+        }
+        CertPathValidator.getInstance("PKIX").validate(path, parameters)
+    } catch (_: GeneralSecurityException) {
+        refuse(FindingDimension.CHAIN, FindingCode.CHAIN_FAILED, ValidationObservation.CHAIN_INVALID,
+            "x5c does not form a valid path to the trusted root")
+    }
     return chain
 }
 

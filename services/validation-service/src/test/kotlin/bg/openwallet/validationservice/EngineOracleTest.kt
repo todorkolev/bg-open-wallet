@@ -5,12 +5,15 @@ import bg.openwallet.infra.keys.JsonArray
 import bg.openwallet.infra.keys.JsonString
 import bg.openwallet.infra.keys.KeyStatus
 import java.nio.charset.StandardCharsets
+import java.security.KeyPair
+import java.security.cert.X509Certificate
 import java.time.Instant
 
 internal fun statusTrustTimeEngineKat() {
     val chain = Oracle.chain("status-root", "status-leaf")
     val kid = "wia-status-signer.${Oracle.b64(Oracle.sha(chain.leafPair.public.encoded))}"
     val header = mapOf("alg" to "ES256", "kid" to kid, "typ" to "statuslist+jwt", "x5c" to Oracle.x5c(chain.leaf))
+    val listUri = "https://status.bg-open-wallet.test/wia/oracle"
     val payload = mapOf(
         "exp" to NOW.plusSeconds(2_678_300).epochSecond,
         "iat" to NOW.minusSeconds(100).epochSecond,
@@ -18,13 +21,14 @@ internal fun statusTrustTimeEngineKat() {
         "profile_id" to "onboarding-synthetic-v1",
         "run_id" to "RUN-ORACLE-STATUS",
         "status_list" to mapOf("bits" to 1, "lst" to Oracle.statusList()),
-        "sub" to "https://status.bg-open-wallet.test/wia/oracle",
+        "sub" to listUri,
         "ttl" to 900,
     )
     val valid = Oracle.jws(header, payload, chain.leafPair)
     val control = ValidationService().validate(StatusTrustTimeRequest(
         context("statuslist+jwt"), valid, chain.root.encoded, kid, "https://status.bg-open-wallet.test",
         "RUN-ORACLE-STATUS", 1, 17, KeyStatus.CURRENT, NOW.minusSeconds(200), NOW.plusSeconds(3600), NOW,
+        expectedListUri = listUri,
     ))
     expect(control, ValidationOutcome.VALID)
     val attacked = Oracle.jws(header + ("jku" to "http://127.0.0.1/steal"), payload, chain.leafPair)
@@ -39,8 +43,17 @@ internal fun statusTrustTimeEngineKat() {
         priorAcceptedIssuedAt = NOW.minusSeconds(50), priorAcceptedCompactSha256 = Oracle.shaHex(valid),
     ))
     expect(rollback, ValidationOutcome.INVALID, FindingCode.STATUS_ROLLBACK)
+    println("ATTACKED status/trust/time red=${red.findings.single().code} " +
+        "rollback=${rollback.findings.single().code} caller_jku_never_fetched=true")
+}
+
+internal fun pidStatusListBindingKat() {
+    val chain = Oracle.chain("pid-status-root", "pid-status-leaf")
+    val kid = "pid-status-signer.${Oracle.b64(Oracle.sha(chain.leafPair.public.encoded))}"
+    val header = mapOf("alg" to "ES256", "kid" to kid, "typ" to "statuslist+jwt", "x5c" to Oracle.x5c(chain.leaf))
     val pidEpoch = 7L
     val pidSub = "https://status.bg-open-wallet.test/pid-mdoc/oracle"
+    val sdJwtUri = "https://status.bg-open-wallet.test/pid-sd/oracle"
     val pidPayload = mapOf(
         "exp" to NOW.minusSeconds(100).plusSeconds(2_678_400).epochSecond,
         "iat" to NOW.minusSeconds(100).epochSecond,
@@ -53,12 +66,12 @@ internal fun statusTrustTimeEngineKat() {
         "ttl" to 900,
     )
     val pidList = Oracle.jws(header, pidPayload, chain.leafPair)
+    val sdJwtList = Oracle.jws(header, pidPayload + ("sub" to sdJwtUri), chain.leafPair)
     val snapshotSigner = Oracle.p256()
     val snapshotKid = "pid-status-signer.${Oracle.b64(Oracle.sha(snapshotSigner.public.encoded))}"
     val snapshotIssued = NOW.minusSeconds(60)
     val mdocRow = mapOf("compact_jws_sha256" to Oracle.shaHex(pidList), "uri" to pidSub)
-    val sdRow = mapOf("compact_jws_sha256" to "8".padStart(64, '0'),
-        "uri" to "https://status.bg-open-wallet.test/pid-sd/oracle")
+    val sdRow = mapOf("compact_jws_sha256" to Oracle.shaHex(sdJwtList), "uri" to sdJwtUri)
     fun snapshot(mdocRows: List<Map<String, Any?>>, sdRows: List<Map<String, Any?>>): ByteArray = Oracle.jws(
         mapOf("alg" to "ES256", "kid" to snapshotKid,
             "typ" to "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws"),
@@ -73,22 +86,37 @@ internal fun statusTrustTimeEngineKat() {
             "sequence" to pidEpoch,
         ), snapshotSigner,
     )
-    fun pidRequest(snapshotJws: ByteArray): StatusTrustTimeRequest = StatusTrustTimeRequest(
-        context("statuslist+jwt"), pidList, chain.root.encoded, kid,
+    val bothFormats = snapshot(listOf(mdocRow), listOf(sdRow))
+    fun pidRequest(
+        snapshotJws: ByteArray = bothFormats,
+        list: ByteArray = pidList,
+        uri: String? = pidSub,
+        format: PidCredentialFormat? = PidCredentialFormat.MSO_MDOC,
+    ): StatusTrustTimeRequest = StatusTrustTimeRequest(
+        context("statuslist+jwt"), list, chain.root.encoded, kid,
         "https://status.bg-open-wallet.test", "RUN-ORACLE-STATUS", 2, 17, KeyStatus.CURRENT,
-        NOW.minusSeconds(200), NOW.plusSeconds(3_600), NOW, snapshotJws,
-        snapshotSigner.public.encoded, pidEpoch,
+        NOW.minusSeconds(200), NOW.plusSeconds(3_600), NOW, snapshotJws, snapshotSigner.public.encoded, pidEpoch,
+        expectedListUri = uri, expectedCredentialFormat = format,
     )
-    expect(ValidationService().validate(pidRequest(snapshot(listOf(mdocRow), listOf(sdRow)))),
+    val validation = ValidationService()
+    expect(validation.validate(pidRequest()), ValidationOutcome.VALID)
+    expect(validation.validate(pidRequest(list = sdJwtList, uri = sdJwtUri, format = PidCredentialFormat.DC_SD_JWT)),
         ValidationOutcome.VALID)
-    val noMdoc = ValidationService().validate(pidRequest(snapshot(emptyList(), listOf(sdRow))))
+    expect(validation.validate(pidRequest(list = sdJwtList)), ValidationOutcome.INVALID, FindingCode.BINDING_FAILED)
+    expect(validation.validate(pidRequest(format = PidCredentialFormat.DC_SD_JWT)),
+        ValidationOutcome.INVALID, FindingCode.MIXED_STATUS_EPOCH)
+    expect(validation.validate(pidRequest(snapshot(listOf(mdocRow + ("uri" to "$pidSub/other")), listOf(sdRow)))),
+        ValidationOutcome.INVALID, FindingCode.MIXED_STATUS_EPOCH)
+    expect(validation.validate(pidRequest(snapshot(listOf(mdocRow), listOf(mdocRow, sdRow)))),
+        ValidationOutcome.INVALID, FindingCode.MIXED_STATUS_EPOCH)
+    expect(validation.validate(pidRequest(uri = null)), ValidationOutcome.INDETERMINATE, FindingCode.STATUS_UNKNOWN)
+    expect(validation.validate(pidRequest(format = null)), ValidationOutcome.INDETERMINATE, FindingCode.STATUS_UNKNOWN)
+    val noMdoc = validation.validate(pidRequest(snapshot(emptyList(), listOf(sdRow))))
     expect(noMdoc, ValidationOutcome.INVALID, FindingCode.MIXED_STATUS_EPOCH)
-    val noSdJwt = ValidationService().validate(pidRequest(snapshot(listOf(mdocRow), emptyList())))
+    val noSdJwt = validation.validate(pidRequest(snapshot(listOf(mdocRow), emptyList())))
     expect(noSdJwt, ValidationOutcome.INVALID, FindingCode.MIXED_STATUS_EPOCH)
     check(noMdoc.findings.single().detail.contains("both mso_mdoc and dc+sd-jwt") &&
         noSdJwt.findings.single().detail.contains("both mso_mdoc and dc+sd-jwt"))
-    println("ATTACKED status/trust/time red=${red.findings.single().code} " +
-        "rollback=${rollback.findings.single().code} caller_jku_never_fetched=true")
     println("PROOF complete_pid_snapshot=VALID empty_mdoc=${noMdoc.findings.single().code} " +
         "empty_sd_jwt=${noSdJwt.findings.single().code}")
 }
@@ -134,35 +162,93 @@ internal fun poaEngineKat() {
 
 internal fun sdJwtEngineKat() {
     val chain = Oracle.chain("pid-sd-root", "pid-sd-leaf")
+    val trust = PidSdJwtIssuerTrust(PID_ISSUER, listOf(chain.leafPair.public.encoded))
+    fun validate(presentation: ByteArray) = ValidationService().validate(SdJwtRequest(
+        context("dc+sd-jwt"), presentation, chain.root.encoded, AUDIENCE, NONCE, NOW, LocalStatus.VALID, trust,
+    ))
+    expect(validate(pidSdJwtPresentation(chain.leafPair, chain.leaf)), ValidationOutcome.VALID)
+    expect(validate(pidSdJwtPresentation(chain.leafPair, chain.leaf, invalidSdHash = true)),
+        ValidationOutcome.INVALID, FindingCode.SD_HASH)
+}
+
+internal fun pidSdJwtSignerAndPathKat() {
+    val trusted = Oracle.chain("pid-root", "pid-sd-jwt-signer", rootPathLen = 1)
+    val siblingKey = Oracle.p256()
+    val sibling = Oracle.certificate("pid-mdoc-signer", "pid-root", siblingKey, trusted.rootPair, null, trusted.root)
+    val unusedPin = Oracle.p256().public.encoded
+    val signerPin = trusted.leafPair.public.encoded
+    val trust = PidSdJwtIssuerTrust(PID_ISSUER, listOf(unusedPin, signerPin))
+    signerPin.fill(0)
+    val configuredValidator = ValidationService(trust)
+    val genuinePresentation = pidSdJwtPresentation(trusted.leafPair, trusted.leaf)
+    fun request(presentation: ByteArray, root: X509Certificate = trusted.root) = SdJwtRequest(
+        context("dc+sd-jwt"), presentation, root.encoded, AUDIENCE, NONCE, NOW, LocalStatus.VALID,
+    )
+
+    expect(configuredValidator.validate(request(genuinePresentation)), ValidationOutcome.VALID)
+    expect(ValidationService().validate(request(genuinePresentation)), ValidationOutcome.INDETERMINATE, FindingCode.WRONG_KEY)
+    expect(configuredValidator.validate(request(pidSdJwtPresentation(siblingKey, sibling))),
+        ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
+    expect(configuredValidator.validate(request(pidSdJwtPresentation(trusted.leafPair, trusted.leaf,
+        issuerIdentity = "https://other-issuer.bg-open-wallet.test"))),
+        ValidationOutcome.INVALID, FindingCode.BINDING_FAILED)
+
+    val intermediateKey = Oracle.p256()
+    val intermediate = Oracle.certificate("pid-intermediate", "pid-root", intermediateKey, trusted.rootPair, 0, trusted.root)
+    val leaf = Oracle.certificate("pid-sd-jwt-signer", "pid-intermediate", trusted.leafPair, intermediateKey, null, intermediate)
+    expect(configuredValidator.validate(request(pidSdJwtPresentation(trusted.leafPair, leaf, intermediate))),
+        ValidationOutcome.VALID)
+
+    val nonCaIntermediate = Oracle.certificate("pid-intermediate", "pid-root", intermediateKey, trusted.rootPair,
+        null, trusted.root)
+    expect(configuredValidator.validate(request(pidSdJwtPresentation(trusted.leafPair, leaf, nonCaIntermediate))),
+        ValidationOutcome.INVALID, FindingCode.CHAIN_FAILED)
+
+    val constrainedRoot = Oracle.certificate("pid-root", "pid-root", trusted.rootPair, trusted.rootPair, 0)
+    expect(configuredValidator.validate(request(pidSdJwtPresentation(trusted.leafPair, leaf, intermediate), constrainedRoot)),
+        ValidationOutcome.INVALID, FindingCode.CHAIN_FAILED)
+    val nonCaRoot = Oracle.certificate("pid-root", "pid-root", trusted.rootPair, trusted.rootPair, null)
+    expect(configuredValidator.validate(request(genuinePresentation, nonCaRoot)),
+        ValidationOutcome.INVALID, FindingCode.CHAIN_FAILED)
+
+    val subCaKey = Oracle.p256()
+    val subCa = Oracle.certificate("pid-subordinate-ca", "pid-intermediate", subCaKey, intermediateKey, 0, intermediate)
+    val subLeaf = Oracle.certificate("pid-sd-jwt-signer", "pid-subordinate-ca", trusted.leafPair, subCaKey, null, subCa)
+    val rootAllowingTwoCas = Oracle.certificate("pid-root", "pid-root", trusted.rootPair, trusted.rootPair, 2)
+    expect(configuredValidator.validate(request(pidSdJwtPresentation(trusted.leafPair, subLeaf, subCa, intermediate),
+        rootAllowingTwoCas)), ValidationOutcome.INVALID, FindingCode.CHAIN_FAILED)
+
+    val caSigner = Oracle.certificate("pid-sd-jwt-signer", "pid-root", trusted.leafPair, trusted.rootPair, 0, trusted.root)
+    expect(configuredValidator.validate(request(pidSdJwtPresentation(trusted.leafPair, caSigner))),
+        ValidationOutcome.INVALID, FindingCode.CHAIN_FAILED)
+}
+
+private fun pidSdJwtPresentation(
+    signer: KeyPair,
+    vararg chain: X509Certificate,
+    issuerIdentity: String = PID_ISSUER,
+    invalidSdHash: Boolean = false,
+): ByteArray {
     val holder = Oracle.p256()
     val disclosure = JsonArray(mutableListOf(JsonString("0123456789abcdef"), JsonString("family_name"), JsonString("Synthetic")))
     val disclosureEncoded = Oracle.b64(CanonicalJson.bytes(disclosure))
     val disclosureDigest = Oracle.b64(Oracle.sha(disclosureEncoded.toByteArray(StandardCharsets.US_ASCII)))
-    val kid = "pid-sd-jwt-signer.${Oracle.b64(Oracle.sha(chain.leafPair.public.encoded))}"
-    val issuerHeader = mapOf("alg" to "ES256", "kid" to kid, "typ" to "dc+sd-jwt", "x5c" to Oracle.x5c(chain.leaf))
+    val kid = "pid-sd-jwt-signer.${Oracle.b64(Oracle.sha(signer.public.encoded))}"
+    val issuerHeader = mapOf("alg" to "ES256", "kid" to kid, "typ" to "dc+sd-jwt", "x5c" to Oracle.x5c(*chain))
     val issuerPayload = mapOf(
         "_sd" to listOf(disclosureDigest), "_sd_alg" to "sha-256", "cnf" to mapOf("jwk" to Oracle.jwk(holder)),
         "exp" to NOW.plusSeconds(3600).epochSecond, "iat" to NOW.minusSeconds(60).epochSecond,
-        "iss" to "https://pid.bg-open-wallet.test", "nbf" to NOW.minusSeconds(60).epochSecond,
+        "iss" to issuerIdentity, "nbf" to NOW.minusSeconds(60).epochSecond,
         "status" to mapOf("status_list" to mapOf("idx" to 9, "uri" to "https://status.bg-open-wallet.test/pid-sd/oracle")),
         "vct" to "urn:eudi:pid:1",
     )
-    val issuer = Oracle.jws(issuerHeader, issuerPayload, chain.leafPair).toString(StandardCharsets.US_ASCII)
+    val issuer = Oracle.jws(issuerHeader, issuerPayload, signer).toString(StandardCharsets.US_ASCII)
     val sdInput = "$issuer~$disclosureEncoded~"
     val kbHeader = mapOf("alg" to "ES256", "typ" to "kb+jwt")
-    val kbPayload = mapOf("aud" to AUDIENCE, "iat" to NOW.epochSecond, "nonce" to NONCE,
-        "sd_hash" to Oracle.b64(Oracle.sha(sdInput.toByteArray(StandardCharsets.US_ASCII))))
+    val sdHash = if (invalidSdHash) "A".repeat(43) else Oracle.b64(Oracle.sha(sdInput.toByteArray(StandardCharsets.US_ASCII)))
+    val kbPayload = mapOf("aud" to AUDIENCE, "iat" to NOW.epochSecond, "nonce" to NONCE, "sd_hash" to sdHash)
     val kb = Oracle.jws(kbHeader, kbPayload, holder).toString(StandardCharsets.US_ASCII)
-    val presentation = "$sdInput$kb".toByteArray(StandardCharsets.US_ASCII)
-    expect(ValidationService().validate(SdJwtRequest(context("dc+sd-jwt"), presentation, chain.root.encoded,
-        AUDIENCE, NONCE, NOW, LocalStatus.VALID)), ValidationOutcome.VALID)
-    val badKb = Oracle.jws(kbHeader, kbPayload + ("sd_hash" to "A".repeat(43)), holder)
-        .toString(StandardCharsets.US_ASCII)
-    val red = ValidationService().validate(SdJwtRequest(context("dc+sd-jwt"),
-        "$sdInput$badKb".toByteArray(StandardCharsets.US_ASCII), chain.root.encoded,
-        AUDIENCE, NONCE, NOW, LocalStatus.VALID))
-    expect(red, ValidationOutcome.INVALID, FindingCode.SD_HASH)
-    println("ATTACKED PID SD-JWT red=${red.findings.single().code} kb_sd_hash=true")
+    return "$sdInput$kb".toByteArray(StandardCharsets.US_ASCII)
 }
 
 private data class WalletFixture(
@@ -220,3 +306,4 @@ internal fun expect(report: ValidationReport, result: ValidationOutcome, code: F
 private const val CLIENT = "wallet-client-oracle"
 private const val NONCE = "fresh-c-nonce-oracle"
 private const val AUDIENCE = "https://pid.bg-open-wallet.test/openid4vci/oracle/credential"
+private const val PID_ISSUER = "https://pid.bg-open-wallet.test"

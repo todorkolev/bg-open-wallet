@@ -36,9 +36,6 @@ class SyntheticIdentityProofingAdapter(
     fun normalize(request: ProofingRequest, callback: ProviderCallback): AdapterDecision {
         if (!request.isAdmissible(clock())) return AdapterDecision.refused(Failure.REQUEST_INVALID)
         if (!callback.verify(providerVerificationKey)) return AdapterDecision.refused(Failure.SIGNATURE_INVALID)
-        if (!store.begin(request.proofingTransactionId, callback.digest(), request.expiresAt)) {
-            return AdapterDecision.refused(Failure.REPLAY)
-        }
 
         val bindingMatches = callback.routeId == request.routeId &&
             callback.providerId == request.providerId && callback.providerId == providerIdentity.providerId &&
@@ -57,14 +54,18 @@ class SyntheticIdentityProofingAdapter(
             callback.sourceReference == providerIdentity.sourceReference &&
             callback.signingKeyId == providerIdentity.signingKeyId
         if (!bindingMatches) return AdapterDecision.refused(Failure.BINDING_MISMATCH)
+        return store.recordOutcome(
+            callback.proofingTransactionId, callback.digest(), callback.expiresAt,
+            remediationRequested = callback.outcome == ProviderOutcome.REMEDIATION_REQUIRED,
+        ) { normalizeBoundCallback(callback) }
+    }
+
+    private fun normalizeBoundCallback(callback: ProviderCallback): AdapterDecision {
         if (!callback.hasSyntheticReferences()) return AdapterDecision.refused(Failure.PROVENANCE_INVALID)
         if (!callback.complete || !callback.livenessPassed || !callback.devicePassed || !callback.evidencePassed) {
             return AdapterDecision.refused(Failure.EVIDENCE_FAILED)
         }
         if (callback.assuranceClaim != ASSURANCE || callback.outcome != ProviderOutcome.VERIFIED) {
-            if (callback.outcome == ProviderOutcome.REMEDIATION_REQUIRED) {
-                store.markRemediationEligible(request.proofingTransactionId)
-            }
             return AdapterDecision.refused(Failure.NON_SUCCESS_OUTCOME)
         }
 
@@ -102,7 +103,6 @@ class SyntheticIdentityProofingAdapter(
             signature = ByteArray(0),
         )
         val result = unsigned.copy(signature = sign(resultSigningKey, Jcs.encode(unsigned.signingDocument())))
-        store.complete(request.proofingTransactionId, result)
         return AdapterDecision.accepted(result)
     }
 
@@ -432,29 +432,33 @@ internal class BoundedTransactionStore(
     private data class Stored(
         val callbackDigest: String,
         val expiresAt: Instant,
-        var result: NormalizedProofingResult? = null,
-        var remediationEligible: Boolean = false,
+        val outcome: AdapterDecision,
+        val remediationEligible: Boolean,
         val attempts: MutableMap<String, MutableList<Instant>> = mutableMapOf(),
         val audit: MutableList<RemediationAudit> = mutableListOf(),
     )
 
     private val records = ConcurrentHashMap<String, Stored>()
 
-    fun begin(id: String, callbackDigest: String, expiresAt: Instant): Boolean =
-        records.putIfAbsent(id, Stored(callbackDigest, expiresAt)) == null
-
-    fun complete(id: String, result: NormalizedProofingResult) {
-        val stored = requireNotNull(records[id])
-        synchronized(stored) {
-            stored.result = result
+    fun recordOutcome(
+        id: String,
+        callbackDigest: String,
+        expiresAt: Instant,
+        remediationRequested: Boolean,
+        resolveOutcome: () -> AdapterDecision,
+    ): AdapterDecision {
+        var decision = AdapterDecision.refused(Failure.REPLAY)
+        records.compute(id) { _, existing ->
+            if (existing != null) return@compute existing
+            decision = AdapterDecision.refused(Failure.REQUEST_INVALID)
+            if (!clock().isBefore(expiresAt)) return@compute null
+            val outcome = resolveOutcome()
+            if (!clock().isBefore(expiresAt)) return@compute null
+            decision = outcome
+            Stored(callbackDigest, expiresAt, outcome,
+                remediationRequested && outcome.failure == Failure.NON_SUCCESS_OUTCOME)
         }
-    }
-
-    fun markRemediationEligible(id: String) {
-        val stored = requireNotNull(records[id])
-        synchronized(stored) {
-            stored.remediationEligible = true
-        }
+        return decision
     }
 
     fun recordRemediationAttempt(id: String, actor: String, audit: RemediationAudit): Boolean {

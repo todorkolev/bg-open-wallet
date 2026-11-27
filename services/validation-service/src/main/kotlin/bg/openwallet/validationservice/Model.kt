@@ -71,6 +71,7 @@ sealed interface ValidationRequest { val context: ValidationContext }
 
 enum class OneUseState { FRESH, REPLAYED, UNKNOWN }
 enum class LocalStatus { VALID, INVALID, SUSPENDED, UNKNOWN }
+enum class PidCredentialFormat { MSO_MDOC, DC_SD_JWT }
 
 class StatusTrustTimeRequest(
     override val context: ValidationContext,
@@ -91,7 +92,33 @@ class StatusTrustTimeRequest(
     val signerLogicalKeyId: String? = null,
     val priorAcceptedIssuedAt: Instant? = null,
     val priorAcceptedCompactSha256: String? = null,
+    val expectedListUri: String?,
+    val expectedCredentialFormat: PidCredentialFormat? = null,
 ) : ValidationRequest {
+    constructor(
+        context: ValidationContext,
+        statusListJwt: ByteArray,
+        trustedRootDer: ByteArray,
+        expectedKid: String,
+        expectedIssuer: String,
+        expectedRunId: String,
+        bits: Int,
+        index: Int,
+        signerStatus: KeyStatus,
+        signingNotBefore: Instant,
+        signingNotAfter: Instant,
+        trustedNow: Instant,
+        pidSnapshotJws: ByteArray? = null,
+        snapshotSignerSpki: ByteArray? = null,
+        expectedSnapshotEpoch: Long? = null,
+        signerLogicalKeyId: String? = null,
+        priorAcceptedIssuedAt: Instant? = null,
+        priorAcceptedCompactSha256: String? = null,
+    ) : this(context, statusListJwt, trustedRootDer, expectedKid, expectedIssuer, expectedRunId,
+        bits, index, signerStatus, signingNotBefore, signingNotAfter, trustedNow,
+        pidSnapshotJws, snapshotSignerSpki, expectedSnapshotEpoch, signerLogicalKeyId,
+        priorAcceptedIssuedAt, priorAcceptedCompactSha256, null, null)
+
     internal val statusListJwt = statusListJwt.copyOf()
     internal val trustedRootDer = trustedRootDer.copyOf()
     internal val pidSnapshotJws = pidSnapshotJws?.copyOf()
@@ -154,9 +181,30 @@ class SdJwtRequest(
     val expectedNonce: String,
     val trustedNow: Instant,
     val status: LocalStatus,
+    val issuerTrust: PidSdJwtIssuerTrust?,
 ) : ValidationRequest {
+    constructor(
+        context: ValidationContext,
+        presentation: ByteArray,
+        trustedRootDer: ByteArray,
+        expectedAudience: String,
+        expectedNonce: String,
+        trustedNow: Instant,
+        status: LocalStatus,
+    ) : this(context, presentation, trustedRootDer, expectedAudience, expectedNonce, trustedNow, status, null)
+
     internal val presentation = presentation.copyOf()
     internal val trustedRootDer = trustedRootDer.copyOf()
+}
+
+/** Issuer and signing keys from the admitted PID trust configuration. */
+class PidSdJwtIssuerTrust(val expectedIssuer: String, admittedSignerSpkis: Collection<ByteArray>) {
+    internal val signerSpkis = admittedSignerSpkis.map { it.copyOf() }
+
+    init {
+        require(expectedIssuer.isNotBlank())
+        require(signerSpkis.isNotEmpty() && signerSpkis.all { it.isNotEmpty() })
+    }
 }
 
 class PadesRequest(

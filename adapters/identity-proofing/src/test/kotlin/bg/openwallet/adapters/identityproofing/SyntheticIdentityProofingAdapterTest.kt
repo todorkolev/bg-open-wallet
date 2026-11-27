@@ -209,6 +209,7 @@ private fun testInvalidRequestMatrixFailsBeforeSuccess() {
     )
     requests.forEach { input ->
         val harness = SyntheticProofingHarness.create { NOW }
+        requireThat(!input.isAdmissible(NOW))
         requireRefused(harness.adapter.normalize(input, harness.provider.callback(input)))
         requireEquals(0, harness.adapter.transactionCount())
     }
@@ -221,6 +222,36 @@ private fun testReplayFailsClosedWithoutReturningStoredSuccess() {
     requireThat(harness.adapter.normalize(input, callback).accepted)
     requireRefused(harness.adapter.normalize(input, callback))
     requireEquals(1, harness.adapter.transactionCount())
+}
+
+private fun testMisroutedCallbackLeavesPendingTransactionAvailable() {
+    val harness = SyntheticProofingHarness.create { NOW }
+    val pending = request()
+    val other = pending.copy(
+        proofingTransactionId = "PROOFING_TX__________2",
+        issuerTransactionId = "ISSUER_TX____________2",
+        opaqueSubjectReference = "SYN-SUBJECT-OTHER-0001",
+        oauthState = "X".repeat(43),
+        nonce = "Y".repeat(43),
+    )
+    val misrouted = harness.adapter.normalize(pending, harness.provider.callback(other))
+    requireRefused(misrouted)
+    requireEquals(Failure.BINDING_MISMATCH, misrouted.failure)
+    requireEquals(0, harness.adapter.transactionCount())
+
+    val genuine = harness.provider.callback(pending)
+    requireThat(harness.adapter.normalize(pending, genuine).accepted)
+    requireEquals(Failure.REPLAY, harness.adapter.normalize(pending, genuine).failure)
+    requireEquals(1, harness.adapter.transactionCount())
+}
+
+private fun testCallbackExpiringDuringVerificationLeavesNoRecord() {
+    val pending = request(expiresAt = NOW.plusSeconds(1))
+    var clockReads = 0
+    val harness = SyntheticProofingHarness.create { if (clockReads++ == 0) NOW else pending.expiresAt }
+    val decision = harness.adapter.normalize(pending, harness.provider.callback(pending))
+    requireEquals(Failure.REQUEST_INVALID, decision.failure)
+    requireEquals(0, harness.adapter.transactionCount())
 }
 
 private fun testSignatureTamperFailsBeforeState() {
@@ -307,8 +338,9 @@ private fun testConcurrentRemediationNeverAdmitsMoreThanThreeAttempts() {
     )
     val transactionId = "PROOFING_TX__________1"
     val actor = "SYN-REMEDIATOR-LOCAL-01"
-    requireThat(store.begin(transactionId, "callback-digest", NOW.plusSeconds(900)))
-    store.markRemediationEligible(transactionId)
+    requireEquals(Failure.NON_SUCCESS_OUTCOME, store.recordOutcome(
+        transactionId, "callback-digest", NOW.plusSeconds(900), remediationRequested = true,
+    ) { AdapterDecision.refused(Failure.NON_SUCCESS_OUTCOME) }.failure)
     val admittedBeforeContention = List(2) { index ->
         store.recordRemediationAttempt(
             transactionId,
@@ -428,6 +460,8 @@ private val tests = linkedMapOf(
     "binding-matrix" to ::testEveryCallbackBindingMismatchFailsClosed,
     "request-matrix" to ::testInvalidRequestMatrixFailsBeforeSuccess,
     "replay" to ::testReplayFailsClosedWithoutReturningStoredSuccess,
+    "misrouted-callback" to ::testMisroutedCallbackLeavesPendingTransactionAvailable,
+    "callback-expiry-during-verification" to ::testCallbackExpiringDuringVerificationLeavesNoRecord,
     "signature" to ::testSignatureTamperFailsBeforeState,
     "synthetic-provenance" to ::testNonSyntheticProvenanceMatrixFailsClosed,
     "remediation" to ::testRemediationRequiresSeparateAuthenticationIsRateLimitedAndNeverSucceedsIssuance,

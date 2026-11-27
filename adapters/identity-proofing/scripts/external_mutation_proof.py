@@ -70,7 +70,7 @@ MUTATIONS = (
     K("request-window", "request-matrix", MAIN, b"Duration.between(issuedAt, expiresAt) <= Duration.ofMinutes(15)", b"true"),
     K("request-contract-binding", "request-matrix", MAIN, b"fun isAdmissible(now: Instant): Boolean = binding.isValid() &&", b"fun isAdmissible(now: Instant): Boolean = true &&"),
     K("provider-signature", "signature", MAIN, b"if (!callback.verify(providerVerificationKey))", b"if (false)"),
-    K("replay", "replay", MAIN, b"if (!store.begin(request.proofingTransactionId, callback.digest(), request.expiresAt))", b"if (false)"),
+    K("replay", "replay", MAIN, b"if (existing != null) return@compute existing", b"if (false) return@compute existing"),
     K("synthetic-provenance", "synthetic-provenance", MAIN, b"if (!callback.hasSyntheticReferences())", b"if (false)"),
     K("remediation-authentication", "remediation", MAIN, b"if (!remediationAuthenticator.authenticate(request.actorReference, request.proof))", b"if (false)"),
     K("remediation-eligibility", "remediation", MAIN, b"if (!value.remediationEligible || !now.isBefore(value.expiresAt)) return false", b"if (false || !now.isBefore(value.expiresAt)) return false"),

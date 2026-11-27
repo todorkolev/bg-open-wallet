@@ -145,7 +145,7 @@ internal object Oracle {
             "y" to b64(fixed32(key.w.affineY)))
     }
 
-    fun x5c(leaf: X509Certificate): List<String> = listOf(Base64.getEncoder().encodeToString(leaf.encoded))
+    fun x5c(vararg chain: X509Certificate): List<String> = chain.map { Base64.getEncoder().encodeToString(it.encoded) }
 
     fun statusList(bits: Int = 1, index: Int = 17, value: Int = 0): String {
         val packed = ByteArray(16_384 * bits / 8)
