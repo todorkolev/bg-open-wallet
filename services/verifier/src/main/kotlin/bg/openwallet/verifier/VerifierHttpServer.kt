@@ -19,8 +19,11 @@ class VerifierHttpServer(
     address: InetSocketAddress,
     private val backend: PresentationBackend,
     token: String,
+    trustedProxyCidrs: List<String> = System.getenv("BGOW_VERIFIER_TRUSTED_PROXY_CIDRS").orEmpty()
+        .split(',').map(String::trim).filter(String::isNotEmpty),
 ) : AutoCloseable {
     private val bearer = "Bearer ${token.also { require(it.matches(Regex("[A-Za-z0-9_-]{32,256}"))) }}".toByteArray(UTF_8)
+    private val portal = VerifierPortalBff(backend, trustedProxyCidrs)
     private val server = HttpServer.create(address.also {
         require(it.address?.isLoopbackAddress == true) { "terminate TLS at the local ingress" }
     }, 16)
@@ -35,7 +38,10 @@ class VerifierHttpServer(
 
     fun start() {
         server.start()
-        cleanup.scheduleWithFixedDelay(backend::purgeExpired, 1, 1, TimeUnit.SECONDS)
+        cleanup.scheduleWithFixedDelay({
+            backend.purgeExpired()
+            portal.purgeExpired()
+        }, 1, 1, TimeUnit.SECONDS)
     }
 
     override fun close() {
@@ -46,6 +52,13 @@ class VerifierHttpServer(
 
     private fun handle(exchange: HttpExchange) = exchange.use {
         try {
+            if (portal.handles(exchange.requestURI.rawPath)) {
+                exchange.responseHeaders.set("Cache-Control", "no-store, private")
+                exchange.responseHeaders.set("Referrer-Policy", "no-referrer")
+                exchange.responseHeaders.set("X-Content-Type-Options", "nosniff")
+                portal.headers(exchange)
+                return@use portal.handle(exchange)
+            }
             require(exchange.requestURI.rawQuery == null)
             val path = exchange.requestURI.rawPath
             val request = REQUEST_PATH.matchEntire(path)
@@ -131,27 +144,7 @@ class VerifierHttpServer(
             requireMethod(exchange, "POST")
             require(exchange.requestBody.read() == -1)
             val delivered = backend.takeResult(id) ?: return send(exchange, 202)
-            val age = delivered.ageProof
-            return json(exchange, 200, buildMap {
-                put("requestId", delivered.requestId)
-                put("state", delivered.outcome.name)
-                if (age == null) {
-                    put("findingCodes", delivered.findingCodes.sorted())
-                    put("claims", delivered.claims.mapValues { (key, value) ->
-                        if (key == "member") value == "true" else value
-                    })
-                } else {
-                    put("age_at_least_18", true)
-                    put("profile_id", age.profileId)
-                    put("profile_version", age.profileVersion)
-                    put("findings", mapOf(
-                        "proof_cryptography" to age.findings.proofCryptography,
-                        "holder_binding" to age.findings.holderBinding,
-                        "status" to age.findings.status,
-                        "overall" to age.findings.overall,
-                    ))
-                }
-            })
+            return json(exchange, 200, delivered.publicResponse())
         }
         return when (exchange.requestMethod) {
             "GET" -> sendPresentation(exchange, 200, backend.session(id))
@@ -203,7 +196,7 @@ class VerifierHttpServer(
         send(exchange, status, "application/json", CanonicalJson.bytes(value))
 
     private fun send(exchange: HttpExchange, status: Int, contentType: String? = null, bytes: ByteArray? = null) {
-        exchange.responseHeaders.set("Cache-Control", "no-store")
+        if (!exchange.responseHeaders.containsKey("Cache-Control")) exchange.responseHeaders.set("Cache-Control", "no-store")
         exchange.responseHeaders.set("Referrer-Policy", "no-referrer")
         exchange.responseHeaders.set("X-Content-Type-Options", "nosniff")
         if (contentType != null) exchange.responseHeaders.set("Content-Type", contentType)

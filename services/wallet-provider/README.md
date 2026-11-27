@@ -251,3 +251,20 @@ make provision-jvm-dependencies
 ./scripts/build/run-target.sh verify
 git diff --check
 ```
+
+## Static Self-Care portal
+
+Include `portal-nginx.conf` in the TLS virtual host for
+`selfcare.bg-open-wallet.test` and mount `apps/selfcare-portal/static` at
+`/srv/bgow/selfcare` read-only. The JVM serves the browser API in FULL under
+`/auth/selfcare/` and `/api/selfcare/`. Sign-in returns a CSRF token and sets
+a 15-minute Secure, HttpOnly, SameSite=Strict cookie. Enrollment completion has
+its own challenge CSRF token. Revocation requires a new assertion bound to the
+chosen unit. The migration endpoint returns guidance for the selected scope;
+the wallet performs the encrypted TS10 export and import on-device.
+
+`BGOW_SELFCARE_TRUSTED_PROXY_CIDRS` accepts comma-separated CIDRs of immediate
+HTTP proxy peers. The default trusts no forwarding headers. A trusted proxy
+must overwrite the forwarded address, host and scheme with single values.
+Validate SNI and Host at the TLS edge and restrict access to the upstream
+listener.

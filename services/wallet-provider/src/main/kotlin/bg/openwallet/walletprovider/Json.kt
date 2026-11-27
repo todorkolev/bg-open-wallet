@@ -62,12 +62,13 @@ object Json {
             require(index == source.length) { "trailing JSON data" }
         }
 
-        fun value(): JsonValue {
+        fun value(depth: Int = 0): JsonValue {
+            require(depth < 64) { "JSON nesting limit exceeded" }
             whitespace()
             require(index < source.length) { "missing JSON value" }
             return when (source[index]) {
-                '{' -> objectValue()
-                '[' -> arrayValue()
+                '{' -> objectValue(depth + 1)
+                '[' -> arrayValue(depth + 1)
                 '\"' -> JsonValue.StringValue(string())
                 't' -> keyword("true", JsonValue.BooleanValue(true))
                 'f' -> keyword("false", JsonValue.BooleanValue(false))
@@ -76,7 +77,7 @@ object Json {
             }
         }
 
-        private fun objectValue(): JsonValue.Object {
+        private fun objectValue(depth: Int): JsonValue.Object {
             index++
             whitespace()
             val result = linkedMapOf<String, JsonValue>()
@@ -88,7 +89,7 @@ object Json {
                 require(result[key] == null) { "duplicate JSON member: $key" }
                 whitespace()
                 require(take(':')) { "missing colon" }
-                result[key] = value()
+                result[key] = value(depth)
                 whitespace()
                 if (take('}')) break
                 require(take(',')) { "missing object comma" }
@@ -96,13 +97,13 @@ object Json {
             return JsonValue.Object(result)
         }
 
-        private fun arrayValue(): JsonValue.Array {
+        private fun arrayValue(depth: Int): JsonValue.Array {
             index++
             whitespace()
             val result = mutableListOf<JsonValue>()
             if (take(']')) return JsonValue.Array(result)
             while (true) {
-                result += value()
+                result += value(depth)
                 whitespace()
                 if (take(']')) break
                 require(take(',')) { "missing array comma" }

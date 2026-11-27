@@ -1,0 +1,415 @@
+const copy = {
+  bg: {
+    skip: "Към съдържанието", title: "Грижа за портфейла", signIn: "Вход с ключ за достъп", account: "Препратка към профила",
+    prepareLogin: "Подготви вход", confirmLogin: "Потвърди с ключ за достъп", enroll: "Настройте независим ключ за възстановяване",
+    enrollDetails: "Използвайте данните от започнатото активиране. Изберете ключ за достъп, който ще остане достъпен, ако загубите устройството с портфейла.",
+    attempt: "Идентификатор на активирането", secret: "Код за свързване от портфейла", prepareEnroll: "Подготви записване",
+    confirmEnroll: "Създай ключ за достъп", cancel: "Отмени", units: "Устройства на портфейла", logout: "Излез",
+    refresh: "Обнови устройствата", selectUnit: "Устройство за действието", selectPlaceholder: "Изберете устройство",
+    action: "Действие при загубено устройство", hold: "Временно блокиране", revoke: "Окончателно прекратяване",
+    revokeDetails: "Действието засяга само избраното устройство. Окончателното прекратяване е необратимо.",
+    confirmAction: "Потвърди действието с ключ за достъп", migration: "Прехвърляне към ново устройство",
+    migrationDetails: "Изберете вид запис за указания. Изборът на конкретните записи и шифроването на TS10 файла се извършват в стария портфейл.",
+    scope: "Записи за прехвърляне", log: "Дневник на действията", deviceBound: "Удостоверение, обвързано с устройство",
+    transferable: "Прехвърляемо удостоверение", mode: "Начин на прехвърляне", guidance: "Покажи указания",
+    SELECTED_ENTRIES: "Избрани записи", METADATA_FOR_REISSUANCE: "Данни за преиздаване", FULL_TRANSFER: "Пълно прехвърляне",
+    SELECT_LOG_ENTRIES_IN_SOURCE: "Изберете записи от дневника в стария портфейл.",
+    SELECT_METADATA_FOR_ISSUER_REISSUANCE: "Изберете данните, нужни на издателя за преиздаване на удостоверението на новото устройство.",
+    SELECT_ELIGIBLE_CREDENTIAL_FOR_FULL_TRANSFER: "Изберете допустимо удостоверение за пълно прехвърляне.",
+    EXPORT_ENCRYPTED_TS10_ON_SOURCE: "Създайте шифрован TS10 файл в стария портфейл. Частните ключове остават на устройството, което ги е създало.",
+    APPROVE_FRESH_UNIT_WITH_PASSKEY: "Потвърдете активирането на новото устройство с независимия ключ за достъп.",
+    IMPORT_AND_CHECK_PER_ITEM_RESULTS_ON_DESTINATION: "Отворете шифрования файл в новия портфейл и проверете резултата за всеки запис.",
+    activation: "Потвърдете активирането на ново устройство", confirmActivation: "Потвърди активирането с ключ за достъп",
+    authReady: "Входът е подготвен. Потвърдете с ключа си.", signedIn: "Влязохте с независимия си ключ.", signedOut: "Излязохте от защитената сесия.",
+    enrollmentReady: "Записването е подготвено. Създайте ключ за достъп.", cancelled: "Действието е отменено.",
+    enrolled: "Ключът е записан. Завършете активирането в портфейла и влезте тук с ключа си.",
+    loaded: "Състоянията на устройствата са обновени.", empty: "Няма устройства за този профил.",
+    INSTALLED: "Инсталирано", OPERATIONAL: "Активно", VALID: "Валидно", HELD: "Временно блокирано", REVOKED: "Окончателно прекратено",
+    PENDING: "Действието се обработва.", ACTIVATION_APPROVED: "Активирането е потвърдено. Довършете го в новия портфейл.",
+    PROFILE_DISABLED: "Грижата за портфейла е достъпна само в пълната синтетична среда.",
+    ASSERTION_REJECTED: "Потвърждението е отказано. Подгответе ново потвърждение.",
+    ENROLLMENT_REFUSED: "Записването е отказано. Проверете данните за активиране.",
+    ENROLLMENT_EXPIRED: "Срокът за записване изтече. Подгответе го отново.",
+    SESSION_EXPIRED: "Защитената сесия изтече. Влезте отново.", SOURCE_RATE_LIMITED: "Твърде много опити. Опитайте по-късно.",
+    UNIT_REFERENCE_REJECTED: "Обновете списъка и изберете устройство.", UNIT_TERMINAL: "Устройството вече е окончателно прекратено.",
+    error: "Действието не завърши. Проверете състоянието, преди да опитате отново.",
+    passkeyUnavailable: "За тази стъпка е необходим браузър с поддръжка на ключове за достъп.",
+  },
+  en: {
+    skip: "Skip to content", title: "Wallet self-care", signIn: "Sign in with a passkey", account: "Account reference",
+    prepareLogin: "Prepare sign-in", confirmLogin: "Confirm with a passkey", enroll: "Set up an independent recovery passkey",
+    enrollDetails: "Use the details from your pending activation. Choose a passkey you can still access if you lose the device that holds your wallet.",
+    attempt: "Activation identifier", secret: "Binding code from your wallet", prepareEnroll: "Prepare enrollment",
+    confirmEnroll: "Create passkey", cancel: "Cancel", units: "Wallet Units", logout: "Sign out",
+    refresh: "Refresh Wallet Units", selectUnit: "Wallet Unit for this action", selectPlaceholder: "Choose a Wallet Unit",
+    action: "Action for a lost device", hold: "Temporarily hold the unit", revoke: "Permanently revoke the unit",
+    revokeDetails: "This action applies to the selected Wallet Unit only. Permanent revocation cannot be undone.",
+    confirmAction: "Confirm the action with a passkey", migration: "Move to a new Wallet Unit",
+    migrationDetails: "Choose a record type for guidance. Select individual records and encrypt the TS10 file in your old wallet.",
+    scope: "Records to move", log: "Transaction log", deviceBound: "Device-bound credential", transferable: "Transferable credential",
+    mode: "Transfer choice", guidance: "Show guidance", SELECTED_ENTRIES: "Selected entries",
+    METADATA_FOR_REISSUANCE: "Metadata for reissuance", FULL_TRANSFER: "Full transfer",
+    SELECT_LOG_ENTRIES_IN_SOURCE: "Select transaction log entries in your old wallet.",
+    SELECT_METADATA_FOR_ISSUER_REISSUANCE: "Select the metadata the issuer needs to reissue the credential to your new Wallet Unit.",
+    SELECT_ELIGIBLE_CREDENTIAL_FOR_FULL_TRANSFER: "Select an eligible credential for full transfer.",
+    EXPORT_ENCRYPTED_TS10_ON_SOURCE: "Create an encrypted TS10 file in your old wallet. Private keys stay on the device that created them.",
+    APPROVE_FRESH_UNIT_WITH_PASSKEY: "Use your independent recovery passkey to approve activation of the new Wallet Unit.",
+    IMPORT_AND_CHECK_PER_ITEM_RESULTS_ON_DESTINATION: "Open the encrypted file in your new wallet and check the result for each item.",
+    activation: "Approve activation of a new Wallet Unit", confirmActivation: "Approve activation with a passkey",
+    authReady: "Sign-in is ready. Confirm with your passkey.", signedIn: "You signed in with your independent passkey.",
+    signedOut: "You signed out of your protected session.", enrollmentReady: "Enrollment is ready. Create your passkey.",
+    cancelled: "Action cancelled.", enrolled: "Your passkey is saved. Finish activation in the wallet, then sign in here.",
+    loaded: "Wallet Unit statuses are up to date.", empty: "There are no Wallet Units for this account.",
+    INSTALLED: "Installed", OPERATIONAL: "Operational", VALID: "Valid", HELD: "Temporarily held", REVOKED: "Permanently revoked",
+    PENDING: "The action is still processing.", ACTIVATION_APPROVED: "Activation approved. Finish activating in the new wallet.",
+    PROFILE_DISABLED: "Self-care is available in the full synthetic environment.",
+    ASSERTION_REJECTED: "The confirmation was refused. Prepare a new confirmation.",
+    ENROLLMENT_REFUSED: "Enrollment was refused. Check your activation details.", ENROLLMENT_EXPIRED: "Enrollment expired. Prepare it again.",
+    SESSION_EXPIRED: "Your protected session expired. Sign in again.", SOURCE_RATE_LIMITED: "Too many attempts. Try again later.",
+    UNIT_REFERENCE_REJECTED: "Refresh the list and choose a Wallet Unit.", UNIT_TERMINAL: "The Wallet Unit has already been permanently revoked.",
+    error: "The action could not be completed. Check the status before trying again.",
+    passkeyUnavailable: "This step requires a browser that supports passkeys.",
+  },
+};
+
+const rpId = "selfcare.bg-open-wallet.test";
+const api = "/api/selfcare/";
+const auth = "/auth/selfcare/";
+const $ = (id) => document.getElementById(id);
+const modes = {
+  TRANSACTION_LOG: ["SELECTED_ENTRIES"],
+  DEVICE_BOUND_CREDENTIAL: ["METADATA_FOR_REISSUANCE"],
+  TRANSFERABLE_CREDENTIAL: ["METADATA_FOR_REISSUANCE", "FULL_TRANSFER"],
+};
+let locale = new URLSearchParams(location.search).get("lang") === "en" ? "en" : "bg";
+let enrollment;
+let login;
+let session;
+let expiryTimer;
+let inventory = [];
+let steps = [];
+let notice;
+let failure;
+let busy = false;
+
+function translate() {
+  document.documentElement.lang = locale;
+  document.title = copy[locale].title;
+  $("language").lang = locale === "bg" ? "en" : "bg";
+  $("language").textContent = locale === "bg" ? "English" : "Български";
+  document.querySelectorAll("[data-copy]").forEach((node) => { node.textContent = copy[locale][node.dataset.copy]; });
+  setMessage(notice, failure);
+  renderUnits();
+  renderSteps();
+  renderModes();
+}
+
+function setMessage(status, error) {
+  notice = status;
+  failure = error;
+  $("status").textContent = copy[locale][status] ?? "";
+  $("error").textContent = copy[locale][error] ?? "";
+}
+
+function bytes(value) {
+  return Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0));
+}
+
+function base64url(value) {
+  const binary = Array.from(new Uint8Array(value), (byte) => String.fromCharCode(byte)).join("");
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function timeout(issued) {
+  const left = issued.expiresAt - Date.now();
+  if (left <= 0) throw new Error("CHALLENGE_EXPIRED");
+  return left;
+}
+
+async function send(path, body, csrfToken) {
+  const headers = {};
+  const method = body === undefined ? "GET" : "POST";
+  if (method === "POST") headers["Content-Type"] = "application/json";
+  if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  const response = await fetch(path, {
+    method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: "same-origin", redirect: "error", cache: "no-store",
+  });
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error);
+  return value;
+}
+
+async function perform(action) {
+  if (busy) return;
+  busy = true;
+  try {
+    await action();
+  } catch (error) {
+    const code = error.message;
+    if (["NotAllowedError", "AbortError"].includes(error.name)) {
+      setMessage("cancelled");
+    } else if (["SESSION_REJECTED", "SESSION_EXPIRED", "CSRF_REJECTED"].includes(code)) {
+      clearSession();
+      setMessage(undefined, "SESSION_EXPIRED");
+    } else {
+      setMessage(undefined, code === "CHALLENGE_EXPIRED" ? "ASSERTION_REJECTED" : Object.hasOwn(copy[locale], code) ? code : "error");
+    }
+  } finally {
+    busy = false;
+  }
+}
+
+function requirePasskeys() {
+  if (location.hostname !== rpId || !globalThis.PublicKeyCredential || !navigator.credentials) {
+    throw new Error("passkeyUnavailable");
+  }
+}
+
+async function assertion(issued, allowCredentials = []) {
+  requirePasskeys();
+  const credential = await navigator.credentials.get({ publicKey: {
+    challenge: bytes(issued.challenge), rpId, userVerification: "required", allowCredentials, timeout: timeout(issued),
+  } });
+  if (!credential) throw new Error("ASSERTION_REJECTED");
+  return {
+    challenge: issued.challenge, credentialId: base64url(credential.rawId),
+    clientDataJSON: base64url(credential.response.clientDataJSON),
+    authenticatorData: base64url(credential.response.authenticatorData), signature: base64url(credential.response.signature),
+  };
+}
+
+function clearEnrollment() {
+  enrollment = undefined;
+  $("confirm-enroll").disabled = true;
+  $("cancel-enroll").disabled = true;
+}
+
+function cancelEnrollment(issued) {
+  return send(api + "enrollment/cancel", { ...issued.binding, challenge: issued.challenge }, issued.csrfToken);
+}
+
+$("enroll").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void perform(async () => {
+    requirePasskeys();
+    if (enrollment) {
+      const previous = enrollment;
+      clearEnrollment();
+      if (previous.expiresAt > Date.now()) await cancelEnrollment(previous);
+    }
+    const binding = { accountReference: $("enroll-account").value, attemptId: $("enroll-attempt").value };
+    const bindingSecret = $("enroll-secret").value;
+    $("enroll-secret").value = "";
+    const issued = await send(api + "enrollment/start", { ...binding, bindingSecret });
+    enrollment = { ...issued, binding };
+    $("confirm-enroll").disabled = false;
+    $("cancel-enroll").disabled = false;
+    setMessage("enrollmentReady");
+    $("confirm-enroll").focus();
+  });
+});
+
+$("cancel-enroll").addEventListener("click", () => void perform(async () => {
+  const issued = enrollment;
+  if (!issued) return;
+  clearEnrollment();
+  await cancelEnrollment(issued);
+  setMessage("cancelled");
+}));
+
+$("confirm-enroll").addEventListener("click", () => void perform(async () => {
+  const issued = enrollment;
+  if (!issued) return;
+  clearEnrollment();
+  let credential;
+  let proof;
+  try {
+    const account = issued.binding.accountReference;
+    credential = await navigator.credentials.create({ publicKey: {
+      challenge: bytes(issued.challenge), rp: { id: rpId, name: "BG Open Wallet" },
+      user: { id: bytes(account), name: account, displayName: account },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      attestation: "none", timeout: timeout(issued),
+    } });
+    if (!credential) throw new DOMException("", "NotAllowedError");
+    proof = await assertion({ challenge: issued.confirmation, expiresAt: issued.expiresAt }, [{ type: "public-key", id: credential.rawId }]);
+  } catch (error) {
+    await cancelEnrollment(issued).catch(() => {});
+    throw error;
+  }
+  await send(api + "enrollment/complete", {
+    ...issued.binding, challenge: issued.challenge, credentialId: base64url(credential.rawId),
+    clientDataJSON: base64url(credential.response.clientDataJSON), attestationObject: base64url(credential.response.attestationObject),
+    confirmationCredentialId: proof.credentialId, confirmationClientDataJSON: proof.clientDataJSON,
+    confirmationAuthenticatorData: proof.authenticatorData, confirmationSignature: proof.signature,
+  }, issued.csrfToken);
+  $("enroll").reset();
+  $("login-account").value = issued.binding.accountReference;
+  setMessage("enrolled");
+  $("login-account").focus();
+}));
+
+function clearSession() {
+  clearTimeout(expiryTimer);
+  session = undefined;
+  inventory = [];
+  steps = [];
+  $("protected").hidden = true;
+  $("sign-in").hidden = false;
+  $("enroll-section").hidden = false;
+  $("activation").reset();
+  renderUnits();
+  renderSteps();
+}
+
+$("login").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void perform(async () => {
+    requirePasskeys();
+    login = undefined;
+    $("confirm-login").disabled = true;
+    login = await send(auth + "start", { accountReference: $("login-account").value });
+    $("confirm-login").disabled = false;
+    setMessage("authReady");
+    $("confirm-login").focus();
+  });
+});
+
+$("confirm-login").addEventListener("click", () => void perform(async () => {
+  const issued = login;
+  if (!issued) return;
+  login = undefined;
+  $("confirm-login").disabled = true;
+  session = await send(auth + "complete", await assertion(issued));
+  $("login").reset();
+  $("sign-in").hidden = true;
+  $("enroll-section").hidden = true;
+  $("protected").hidden = false;
+  expiryTimer = setTimeout(() => {
+    clearSession();
+    setMessage(undefined, "SESSION_EXPIRED");
+    $("login-account").focus();
+  }, Math.max(0, session.expiresAt - Date.now()));
+  $("load-units").focus();
+  setMessage("signedIn");
+  await loadUnits(session);
+}));
+
+async function loadUnits(current) {
+  if (!current) return;
+  const value = await send(api + "units", undefined, current.csrfToken);
+  if (current !== session) return;
+  inventory = value.units;
+  renderUnits();
+}
+
+function renderUnits() {
+  const unitSelect = $("unit");
+  const selection = unitSelect.value;
+  unitSelect.replaceChildren(new Option(copy[locale].selectPlaceholder, ""));
+  $("units-list").replaceChildren();
+  for (const { unitReference, state } of inventory) {
+    const item = document.createElement("li");
+    const reference = document.createElement("code");
+    reference.textContent = unitReference;
+    item.append(reference, copy[locale][state] ?? state);
+    $("units-list").append(item);
+    if (state !== "REVOKED") unitSelect.add(new Option(unitReference, unitReference));
+  }
+  if ([...unitSelect.options].some((option) => option.value === selection)) unitSelect.value = selection;
+  if (unitSelect.options.length === 2) unitSelect.selectedIndex = 1;
+  $("lifecycle").hidden = unitSelect.options.length === 1;
+}
+
+$("load-units").addEventListener("click", () => void perform(async () => {
+  await loadUnits(session);
+  if (session) setMessage(inventory.length ? "loaded" : "empty");
+}));
+
+$("logout").addEventListener("click", () => void perform(async () => {
+  if (!session) return;
+  await send(auth + "logout", {}, session.csrfToken);
+  clearSession();
+  setMessage("signedOut");
+  $("login-account").focus();
+}));
+
+async function authorize(operation, input) {
+  const current = session;
+  if (!current) throw new Error("SESSION_EXPIRED");
+  const issued = await send(api + operation + "/start", input, current.csrfToken);
+  const proof = await assertion(issued);
+  if (current !== session) throw new Error("SESSION_EXPIRED");
+  return send(api + operation + "/complete", proof, current.csrfToken);
+}
+
+$("lifecycle").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void perform(async () => {
+    const outcome = await authorize("lifecycle", { unitReference: $("unit").value, action: $("action").value });
+    setMessage(outcome.state);
+    await loadUnits(session);
+  });
+});
+
+$("activation").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void perform(async () => {
+    const input = { attemptId: $("activation-attempt").value, bindingSecret: $("activation-secret").value };
+    $("activation-secret").value = "";
+    const outcome = await authorize("activation", input);
+    $("activation").reset();
+    setMessage(outcome.state);
+  });
+});
+
+function renderModes() {
+  const select = $("mode");
+  const selected = select.value;
+  const options = modes[$("scope").value];
+  select.replaceChildren(...options.map((mode) => new Option(copy[locale][mode], mode)));
+  if (options.includes(selected)) select.value = selected;
+}
+
+function renderSteps() {
+  $("migration-steps").replaceChildren(...steps.map((step) => {
+    const li = document.createElement("li");
+    li.textContent = copy[locale][step];
+    return li;
+  }));
+  $("migration-steps").hidden = steps.length === 0;
+}
+
+function clearGuidance() {
+  steps = [];
+  renderSteps();
+}
+$("scope").addEventListener("change", () => { renderModes(); clearGuidance(); });
+$("mode").addEventListener("change", clearGuidance);
+$("migration").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void perform(async () => {
+    const current = session;
+    if (!current) return;
+    const scope = $("scope").value;
+    const transferMode = $("mode").value;
+    const value = await send(api + "migration/guidance", { scope, transferMode }, current.csrfToken);
+    if (session !== current || scope !== $("scope").value || transferMode !== $("mode").value) return;
+    steps = value.steps;
+    renderSteps();
+  });
+});
+
+$("language").addEventListener("click", () => { locale = locale === "bg" ? "en" : "bg"; translate(); });
+window.addEventListener("pagehide", () => {
+  clearSession();
+  clearEnrollment();
+  login = undefined;
+  $("confirm-login").disabled = true;
+  $("login").reset();
+  $("enroll").reset();
+  setMessage();
+});
+translate();

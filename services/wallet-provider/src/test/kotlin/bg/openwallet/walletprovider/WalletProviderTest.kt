@@ -2182,7 +2182,144 @@ private fun testVerifierProvisioningWindows() {
     checkVerifierProvisioningQuota(List(50) { now.minus(Duration.ofDays(7)) } + List(4) { now }, now)
 }
 
+private fun testSelfCareBffFullWorkflow() = SelfCareFixture(browserGrease = true).use { fixture ->
+    SelfCareBffClient(fixture.context.service, fixture.lifecycle).use { client ->
+        val api = "/api/selfcare"
+        val auth = "/auth/selfcare"
+        val account = mapOf("accountReference" to fixture.bootstrap.accountHandle)
+        val enrollment = fixture.binding + ("bindingSecret" to fixture.bootstrap.bindingSecret)
+        val action = mapOf("action" to "REVOKE", "unitReference" to fixture.bootstrap.unitHandle)
+        val unitsPath = "$api/units"
+        fun startEnrollment() = client.request("$api/enrollment/start", enrollment).json()
+        fun login(current: SelfCareBffClient.Session? = null, count: Int): SelfCareBffClient.Session {
+            val challenge = client.request("$auth/start", account).json().string("challenge")
+            val response = client.request("$auth/complete", fixture.assertion(challenge, count), session = current)
+            return client.session(response).also {
+                check(it.expiresAt == fixture.context.clock.instant().plusSeconds(900).toEpochMilli())
+            }
+        }
+        fun inventory(current: SelfCareBffClient.Session): Map<String, String> {
+            val units = client.request(unitsPath, session = current, origin = null)
+            check(units.statusCode() == 200)
+            return (units.json().fields.getValue("units") as JsonValue.Array).values.associate {
+                val unit = it as JsonValue.Object
+                unit.string("unitReference") to unit.string("state")
+            }
+        }
+
+        check(client.request("$api/enrollment/start", enrollment, origin = "https://example.test").statusCode() == 403)
+        check(client.request("$api/enrollment/start", enrollment, origin = null).statusCode() == 403)
+        check(client.request("$api/enrollment/start", enrollment, source = "192.0.2.34, 127.0.0.1").statusCode() == 400)
+        val cancelled = startEnrollment()
+        val cancelRequest = fixture.binding + ("challenge" to cancelled.string("challenge"))
+        check(client.request("$api/enrollment/cancel", cancelRequest, csrf = cancelled.string("csrfToken")).json()
+            .string("state") == "CANCELLED")
+        check(client.request("$api/enrollment/complete", fixture.evidence(cancelled), csrf = cancelled.string("csrfToken")).statusCode() == 400)
+
+        val invalidRp = startEnrollment()
+        check(client.request("$api/enrollment/complete", fixture.evidence(invalidRp, rpId = "example.test"),
+            csrf = invalidRp.string("csrfToken")).statusCode() == 400)
+        val issued = startEnrollment()
+        val proof = fixture.evidence(issued)
+        val enrollmentCsrf = issued.string("csrfToken")
+        check(client.request("$api/enrollment/complete", proof).json().string("error") == "ENROLLMENT_REFUSED")
+        check(client.request("$api/enrollment/complete", proof, csrf = enrollmentCsrf, source = "192.0.2.98").statusCode() == 400)
+        check(client.request("$api/enrollment/complete", proof, csrf = enrollmentCsrf).json().string("state") == "ENROLLED")
+        check(fixture.lifecycle.queuedNotificationCommandIds().isEmpty())
+        val first = fixture.bootstrap.unitHandle
+        check(fixture.activate().status == 200)
+        var session = login(count = 2)
+        check(inventory(session) == mapOf(first to "OPERATIONAL"))
+        check(client.request(unitsPath, csrf = session.csrf, bearer = session.cookie.substringAfter('=')).statusCode() == 401)
+        check(client.request(unitsPath, session = session, csrf = null).statusCode() == 403)
+        check(client.request(unitsPath, cookie = session.cookie + "; " + session.cookie, csrf = session.csrf).statusCode() == 401)
+
+        val secondBootstrap = fixture.context.service.startBootstrap(StartBootstrapCommand())
+        val second = secondBootstrap.unitHandle
+        val activation = client.request("$api/activation/start", mapOf(
+            "attemptId" to secondBootstrap.attemptId, "bindingSecret" to secondBootstrap.bindingSecret,
+        ), session).json().string("challenge")
+        check(client.request("$api/activation/complete", fixture.assertion(activation, 3), session).json()
+            .string("state") == "ACTIVATION_APPROVED")
+        check(fixture.activate(bootstrap = secondBootstrap).status == 200)
+        check(inventory(session) == mapOf(first to "OPERATIONAL", second to "OPERATIONAL"))
+        check(fixture.lifecycle.queuedNotificationCommandIds().isEmpty())
+
+        val migration = "$api/migration/guidance"
+        val selected = mapOf("scope" to "TRANSFERABLE_CREDENTIAL", "transferMode" to "FULL_TRANSFER")
+        check(client.request(migration, selected).statusCode() == 401)
+        check(client.request(migration, selected, session, csrf = null).statusCode() == 403)
+        check(client.request(migration, selected + ("scope" to "DEVICE_BOUND_CREDENTIAL"), session)
+            .json().string("error") == "MIGRATION_SCOPE_REJECTED")
+        val guidance = client.request(migration, selected, session).json()
+        check(guidance.string("profile") == "synthetic-ts10-migration-v1")
+        check(guidance.fields.getValue("privateKeyTransfer") == JsonValue.BooleanValue(false))
+        check(guidance.stringList("steps").first() == "SELECT_ELIGIBLE_CREDENTIAL_FOR_FULL_TRANSFER")
+        val metadata = client.request(migration,
+            mapOf("scope" to "DEVICE_BOUND_CREDENTIAL", "transferMode" to "METADATA_FOR_REISSUANCE"), session).json()
+        check(metadata.stringList("steps").first() == "SELECT_METADATA_FOR_ISSUER_REISSUANCE")
+        val log = client.request(migration,
+            mapOf("scope" to "TRANSACTION_LOG", "transferMode" to "SELECTED_ENTRIES"), session).json()
+        check(log.stringList("steps").first() == "SELECT_LOG_ENTRIES_IN_SOURCE")
+
+        check(client.request("$api/lifecycle/start", action, session, csrf = "A".repeat(43)).statusCode() == 403)
+        check(client.request("$api/lifecycle/start", action - "unitReference", session).statusCode() == 400)
+        val revoke = client.request("$api/lifecycle/start", action, session).json().string("challenge")
+        val assertion = fixture.assertion(revoke, 4)
+        check(client.request("$api/lifecycle/complete", assertion, session, origin = "https://example.test").statusCode() == 403)
+        val outcome = client.request("$api/lifecycle/complete", assertion, session).json()
+        check(outcome.string("state") == "REVOKED")
+        check(client.request("$api/lifecycle/complete", assertion, session).statusCode() == 400)
+        check(inventory(session) == mapOf(first to "REVOKED", second to "OPERATIONAL"))
+        val receipt = outcome.string("receipt")
+        check(fixture.lifecycle.queuedNotificationCommandIds() == listOf(receipt))
+        val notices = mutableListOf<String>()
+        fixture.lifecycle.deliverNotification(receipt, object : SyntheticNotificationSink {
+            override val endpoint = WalletLifecycleService.SYNTHETIC_MAILBOX_ENDPOINT
+            override val boundary = WalletLifecycleService.SYNTHETIC_NOTIFICATION_BOUNDARY
+            override fun deliver(destination: String, template: String, oneTimeReference: String): Boolean {
+                notices += template
+                return true
+            }
+        })
+        check(notices == listOf("UNIT_REVOKED_BG_EN_V1"))
+        check(fixture.lifecycle.queuedNotificationCommandIds().isEmpty())
+
+        val previous = session
+        session = login(current = previous, count = 5)
+        check(session.cookie != previous.cookie && client.request(unitsPath, session = previous).statusCode() == 401)
+        check(inventory(session)[second] == "OPERATIONAL")
+        check(client.request("$auth/logout", emptyMap(), session, csrf = null).statusCode() == 403)
+        val logout = client.request("$auth/logout", emptyMap(), session)
+        check(logout.json().string("state") == "SIGNED_OUT")
+        check("Max-Age=0" in logout.headers().firstValue("Set-Cookie").orElseThrow())
+        check(client.request(unitsPath, session = session).statusCode() == 401)
+
+        session = login(count = 6)
+        fixture.context.clock.advance(Duration.ofMinutes(15))
+        check(client.request(unitsPath, session = session).json().string("error") == "SESSION_EXPIRED")
+        check(client.request("/", origin = null).statusCode() == 404)
+    }
+}
+
+private fun testSelfCareBffProxyAndProfile() {
+    val other = TestContext(withLifecycle = true, executionOverlay = "SYNTHETIC_E2E_V1")
+    SelfCareBffClient(other.service, other.lifecycle).use { client ->
+        val reply = client.request("/api/selfcare/enrollment/start", emptyMap())
+        check(reply.statusCode() == 404 && reply.json().string("error") == "PROFILE_DISABLED")
+        check(client.request("/auth/selfcare/start", emptyMap()).statusCode() == 404)
+    }
+    val full = TestContext(withLifecycle = true, executionOverlay = FULL_EXECUTION_OVERLAY)
+    SelfCareBffClient(full.service, full.lifecycle, emptyList()).use { client ->
+        val spoof = client.request("/auth/selfcare/start", mapOf("accountReference" to SecureValues().id128()))
+        check(spoof.statusCode() == 403 && spoof.json().string("error") == "HOST_REJECTED")
+    }
+}
+
 private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
+    "selfcare-kotlin-bff-enrollment-session-activation-revocation-migration" to ::testSelfCareBffFullWorkflow,
+    "selfcare-kotlin-bff-forwarded-header-and-profile-refusal" to ::testSelfCareBffProxyAndProfile,
+    "selfcare-kotlin-bff-static-assets" to ::selfCareBffStaticAssets,
     "selfcare-full-enroll-assert-revoke-notify-and-recover" to ::testFullSelfCareLifecycle,
     "selfcare-non-full-routes-absent" to ::testFullSelfCareProfileIsolation,
     "selfcare-full-two-independent-units-and-recovery" to ::testFullSimultaneousUnits,

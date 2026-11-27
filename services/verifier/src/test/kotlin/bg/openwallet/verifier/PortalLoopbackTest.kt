@@ -97,6 +97,97 @@ internal fun portalLoopbackSmoke() {
     }
 }
 
+internal fun verifierBffPid() {
+    val clock = MutableClock(START)
+    val entropy = SystemEntropy()
+    val access = verifierCredentials()
+    val issuerRoot = entropy.p256KeyPair()
+    val issuer = entropy.p256KeyPair()
+    val rootCert = certificate("PID root", "PID root", issuerRoot, issuerRoot, true, 15)
+    val issuerCert = certificate("PID root", "PID issuer", issuer, issuerRoot, false, 16)
+    val registryKey = entropy.p256KeyPair()
+    val registry = SignedRpRegistryProjection(RUN, clock, registryKey.public)
+    val genesis = registryProjection(access.projection, registryKey, START, "REGISTERED")
+    registry.accept(listOf(genesis))
+    val backend = PresentationBackend(RUN, clock, OnlineRequestBuilder(clock, entropy, access, ByteArray(20)),
+        registry, ValidatedPidPresentation(clock, rootCert.encoded, PidStatusProjection { _, index, _ ->
+            if (index == 9) LocalStatus.VALID else LocalStatus.UNKNOWN
+        }))
+
+    withVerifierBff(backend, listOf("127.0.0.0/24")) { client ->
+        val session = client.session()
+        val anonymous = client.request(PORTAL_REQUESTS, "POST", PID_USE_CASE)
+        check(anonymous.statusCode() == 401)
+        val noCsrf = client.request(PORTAL_REQUESTS, "POST", PID_USE_CASE, session, csrf = null)
+        check(noCsrf.statusCode() == 403 && noCsrf.json()["error"] == "CSRF_REJECTED")
+        val crossOrigin = client.request(PORTAL_REQUESTS, "POST", PID_USE_CASE, session,
+            origin = "https://other.test", forwardedHost = "verifier.bg-open-wallet.test")
+        check(crossOrigin.statusCode() == 403 && crossOrigin.json()["error"] == "ORIGIN_REJECTED")
+        val duplicateForward = client.request(PORTAL_SESSION, "POST", forwardedAddress = "192.0.2.2, 127.0.0.1")
+        check(duplicateForward.statusCode() == 400)
+        check(client.request(PORTAL_SESSION, "POST", forwardedProto = "http").statusCode() == 400)
+        for (injected in listOf(
+            """{"useCaseId":"RP-SYN-EGOV-LOGIN","state":"VALID"}""",
+            """{"useCaseId":"RP-SYN-EGOV-LOGIN","requestedClaims":["family_name"]}""",
+            """{"useCaseId":"RP-SYN-EGOV-LOGIN","claims":{"member":true}}""",
+        )) {
+            check(client.request(PORTAL_REQUESTS, "POST", injected, session).statusCode() == 400)
+        }
+        check(client.request(PORTAL_REQUESTS, "POST", AGE_USE_CASE, session).json()["state"] == "UNSUPPORTED")
+
+        fun start(): String {
+            val reply = client.request(PORTAL_REQUESTS, "POST", PID_USE_CASE, session)
+            check(reply.statusCode() == 201 && reply.json()["state"] == "PENDING")
+            check((reply.json()["engagement"] as String).startsWith("openid4vp://?"))
+            return reply.json().getValue("requestId") as String
+        }
+
+        val id = start()
+        val other = client.session()
+        check(client.request("$PORTAL_REQUESTS/$id", "GET", session = other).statusCode() == 404)
+        check(client.request("$PORTAL_REQUESTS/$id", "GET", session = session, csrf = null).statusCode() == 403)
+        check(client.request("$PORTAL_REQUESTS/$id/cancel", "POST", session = session, csrf = null).statusCode() == 403)
+        check(client.request("$PORTAL_REQUESTS/$id", "GET", session = session).json()["state"] == "PENDING")
+        check(client.request("$PORTAL_REQUESTS/$id/cancel", "POST", session = session).statusCode() == 204)
+        check(backend.fetch(id).status == 410)
+
+        for ((mode, expected) in mapOf("valid" to "VALID", "invalid" to "INVALID", "unknown" to "INDETERMINATE")) {
+            val requestId = start()
+            val fetched = client.request("/oid4vp/request/$requestId", "GET")
+            check(fetched.statusCode() == 200)
+            val encrypted = walletResponse(fetched.body(), mode, clock.instant(), issuer, issuerCert).toString(US_ASCII)
+            val submitted = client.request("/oid4vp/response/$requestId", "POST", "response=$encrypted",
+                contentType = "application/x-www-form-urlencoded")
+            check(submitted.statusCode() == 200)
+            val resultPath = "$PORTAL_REQUESTS/$requestId"
+            val result = client.request(resultPath, "GET", session = session).json()
+            check(result["state"] == expected)
+            check(result["claims"] == if (expected == "VALID") CLAIMS else emptyMap<String, String>())
+            check(client.request(resultPath, "GET", session = session).statusCode() == 409)
+        }
+
+        val expires = start()
+        clock.advance(301)
+        check(client.request("$PORTAL_REQUESTS/$expires", "GET", session = session).json()["state"] == "EXPIRED")
+        val revoked = start()
+        registry.accept(listOf(registryProjection(access.projection, registryKey, clock.instant(), "SUSPENDED", 1, sha256Hex(genesis))))
+        check(client.request("$PORTAL_REQUESTS/$revoked", "GET", session = session).json()["state"] == "RP_REVOKED")
+        check(client.request(PORTAL_REQUESTS, "POST", PID_USE_CASE, session).json()["state"] == "RP_REVOKED")
+        check(client.request("/", "GET").statusCode() == 404)
+    }
+
+    withVerifierBff(backend, emptyList()) { client ->
+        val spoof = client.request(PORTAL_SESSION, "POST")
+        check(spoof.statusCode() == 403 && spoof.json()["error"] == "HOST_REJECTED")
+    }
+    val proxy = PortalProxy(listOf("2001:db8::/51", "192.0.2.0/25"))
+    val fields = mapOf("Host" to listOf("internal"), "X-Forwarded-Host" to listOf("external"),
+        "X-Forwarded-For" to listOf("203.0.113.7"))
+    check(proxy.client(java.net.InetAddress.ofLiteral("2001:db8::1"), fields::get).address == "203.0.113.7")
+    check(proxy.client(java.net.InetAddress.ofLiteral("192.0.2.127"), fields::get).host == "external")
+    check(proxy.client(java.net.InetAddress.ofLiteral("192.0.2.128"), fields::get).host == "internal")
+}
+
 internal fun certificate(issuer: String, subject: String, public: KeyPair, signing: KeyPair, ca: Boolean, serial: Long): X509Certificate {
     val builder = JcaX509v3CertificateBuilder(X500Name("CN=$issuer"), BigInteger.valueOf(serial),
         Date.from(START.minusSeconds(86_400)), Date.from(START.plusSeconds(86_400)), X500Name("CN=$subject"), public.public)

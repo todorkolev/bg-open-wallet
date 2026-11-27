@@ -107,11 +107,13 @@ internal fun Application.walletProviderMainApplication(
     lifecycle: WalletLifecycleService,
     notificationSink: SyntheticNotificationSink,
     notificationPollInterval: Duration = Duration.ofSeconds(1),
+    trustedProxyCidrs: List<String> = emptyList(),
 ) {
     walletProviderApi(
         service,
         lifecycle,
         LifecycleNotificationWorker(lifecycle, notificationSink, notificationPollInterval),
+        trustedProxyCidrs,
     )
 }
 
@@ -222,7 +224,9 @@ fun main() {
         lifecycle = lifecycle,
     )
     val port = environment["BGOW_WP_PORT"]?.toIntOrNull() ?: 8080
+    val trustedProxyCidrs = environment["BGOW_SELFCARE_TRUSTED_PROXY_CIDRS"].orEmpty()
+        .split(',').map(String::trim).filter(String::isNotEmpty)
     embeddedServer(CIO, port = port, host = "0.0.0.0") {
-        walletProviderMainApplication(service, lifecycle, HttpSyntheticNotificationSink())
+        walletProviderMainApplication(service, lifecycle, HttpSyntheticNotificationSink(), trustedProxyCidrs = trustedProxyCidrs)
     }.start(wait = true)
 }

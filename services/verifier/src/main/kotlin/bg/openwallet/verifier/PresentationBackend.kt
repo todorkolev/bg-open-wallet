@@ -29,7 +29,7 @@ data class PortalPresentation(val requestId: String, val channel: String, val ex
 /** The BFF can restart independently. All active request and result authority stays in this run's verifier. */
 class PresentationBackend(
     val runId: String,
-    private val clock: Clock,
+    internal val clock: Clock,
     private val requestBuilder: OnlineRequestBuilder,
     private val registry: RpRegistryProjection,
     private val validator: OnlinePresentationValidation,

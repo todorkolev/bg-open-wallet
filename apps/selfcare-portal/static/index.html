@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="bg">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Грижа за портфейла</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main" data-copy="skip">Към съдържанието</a>
+  <header>
+    <div class="shell masthead">
+      <p class="wordmark">BG Open Wallet</p>
+      <nav aria-label="Language">
+        <button id="language" type="button" lang="en">English</button>
+      </nav>
+    </div>
+  </header>
+  <main class="shell" id="main">
+    <h1 data-copy="title">Грижа за портфейла</h1>
+    <p class="notice" role="note" lang="en">SYNTHETIC TEST / NOT CERTIFIED</p>
+    <section aria-labelledby="login-heading" id="sign-in">
+      <h2 id="login-heading" data-copy="signIn">Вход с ключ за достъп</h2>
+      <form id="login">
+        <label for="login-account" data-copy="account">Препратка към профила</label>
+        <input id="login-account" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="username" spellcheck="false">
+        <div class="actions">
+          <button type="submit" data-copy="prepareLogin">Подготви вход</button>
+          <button id="confirm-login" type="button" data-copy="confirmLogin" disabled>Потвърди с ключ за достъп</button>
+        </div>
+      </form>
+    </section>
+    <section aria-labelledby="enroll-heading" id="enroll-section">
+      <h2 id="enroll-heading" data-copy="enroll">Настройте независим ключ за възстановяване</h2>
+      <p class="description" data-copy="enrollDetails">Използвайте данните от започнатото активиране. Изберете ключ за достъп, който ще остане достъпен, ако загубите устройството с портфейла.</p>
+      <form id="enroll">
+        <label for="enroll-account" data-copy="account">Препратка към профила</label>
+        <input id="enroll-account" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false">
+        <label for="enroll-attempt" data-copy="attempt">Идентификатор на активирането</label>
+        <input id="enroll-attempt" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false">
+        <label for="enroll-secret" data-copy="secret">Код за свързване от портфейла</label>
+        <input id="enroll-secret" type="password" required pattern="[A-Za-z0-9_\-]{43}" maxlength="43" autocomplete="off">
+        <div class="actions">
+          <button type="submit" data-copy="prepareEnroll">Подготви записване</button>
+          <button id="confirm-enroll" type="button" data-copy="confirmEnroll" disabled>Създай ключ за достъп</button>
+          <button id="cancel-enroll" type="button" class="secondary" data-copy="cancel" disabled>Отмени</button>
+        </div>
+      </form>
+    </section>
+    <div id="protected" hidden>
+      <section aria-labelledby="units-heading">
+        <div class="section-title">
+          <h2 id="units-heading" data-copy="units">Устройства на портфейла</h2>
+          <button id="logout" type="button" class="secondary" data-copy="logout">Излез</button>
+        </div>
+        <button id="load-units" type="button" class="secondary" data-copy="refresh">Обнови устройствата</button>
+        <ul id="units-list" class="inventory"></ul>
+        <form id="lifecycle" hidden>
+          <label for="unit" data-copy="selectUnit">Устройство за действието</label>
+          <select id="unit" required></select>
+          <label for="action" data-copy="action">Действие при загубено устройство</label>
+          <select id="action">
+            <option value="HOLD" data-copy="hold">Временно блокиране</option>
+            <option value="REVOKE" data-copy="revoke">Окончателно прекратяване</option>
+          </select>
+          <p class="description" data-copy="revokeDetails">Действието засяга само избраното устройство. Окончателното прекратяване е необратимо.</p>
+          <button type="submit" data-copy="confirmAction">Потвърди действието с ключ за достъп</button>
+        </form>
+      </section>
+      <section aria-labelledby="migration-heading">
+        <h2 id="migration-heading" data-copy="migration">Прехвърляне към ново устройство</h2>
+        <p class="description" data-copy="migrationDetails">Изберете вид запис за указания. Изборът на конкретните записи и шифроването на TS10 файла се извършват в стария портфейл.</p>
+        <form id="migration">
+          <label for="scope" data-copy="scope">Записи за прехвърляне</label>
+          <select id="scope">
+            <option value="TRANSACTION_LOG" data-copy="log">Дневник на действията</option>
+            <option value="DEVICE_BOUND_CREDENTIAL" data-copy="deviceBound">Удостоверение, обвързано с устройство</option>
+            <option value="TRANSFERABLE_CREDENTIAL" data-copy="transferable">Прехвърляемо удостоверение</option>
+          </select>
+          <label for="mode" data-copy="mode">Начин на прехвърляне</label>
+          <select id="mode"></select>
+          <div class="actions"><button type="submit" data-copy="guidance">Покажи указания</button></div>
+        </form>
+        <ol id="migration-steps" hidden></ol>
+        <h3 data-copy="activation">Потвърдете активирането на ново устройство</h3>
+        <form id="activation">
+          <label for="activation-attempt" data-copy="attempt">Идентификатор на активирането</label>
+          <input id="activation-attempt" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false">
+          <label for="activation-secret" data-copy="secret">Код за свързване от портфейла</label>
+          <input id="activation-secret" type="password" required pattern="[A-Za-z0-9_\-]{43}" maxlength="43" autocomplete="off">
+          <div class="actions"><button type="submit" data-copy="confirmActivation">Потвърди активирането с ключ за достъп</button></div>
+        </form>
+      </section>
+    </div>
+    <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
+    <p id="error" role="alert"></p>
+  </main>
+</body>
+</html>

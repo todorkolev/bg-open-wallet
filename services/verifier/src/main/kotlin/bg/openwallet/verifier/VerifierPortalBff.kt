@@ -1,0 +1,197 @@
+package bg.openwallet.verifier
+
+import com.sun.net.httpserver.HttpExchange
+import java.nio.charset.StandardCharsets.UTF_8
+import java.security.MessageDigest
+import java.time.Instant
+
+private const val VERIFIER_HOST = "verifier.bg-open-wallet.test"
+private const val MEMBERSHIP_HOST = "membership.rp.bg-open-wallet.test"
+private const val PORTAL_COOKIE = "__Host-bgow-verifier"
+private const val SESSION_SECONDS = 900L
+private const val SESSION_RENEWAL_SECONDS = REQUEST_TTL_SECONDS + 15
+private const val REQUESTS_PATH = "/api/portal/requests"
+private const val SESSION_PATH = "/auth/portal/session"
+private val OWNED_PATH = Regex("$REQUESTS_PATH/([A-Za-z0-9_-]{43})(/cancel)?")
+private val TOKEN = Regex("[A-Za-z0-9_-]{43}")
+private val PORTAL_INTENTS = mapOf(
+    "RP-SYN-EGOV-LOGIN" to PresentationIntent("ONLINE_OPENID4VP", ACTIVE_ROUTE_POLICIES.getValue("ONLINE_OPENID4VP").claims),
+    "RP-SYN-DEMO-MEMBERSHIP-B" to PresentationIntent(AGE_PROOF_ROUTE, setOf("age_at_least_18")),
+    "RP-SYN-DEMO-MEMBERSHIP-A" to PresentationIntent(BROWSER_INTERMEDIARY_ROUTE, setOf("given_name", "member")),
+)
+
+internal class VerifierPortalBff(
+    private val backend: PresentationBackend,
+    trustedProxyCidrs: List<String>,
+) {
+    private class Rejected(val status: Int, val code: String) : RuntimeException(code)
+    private data class Session(
+        val origin: String,
+        val source: String,
+        val csrf: String,
+        val expiresAt: Instant,
+        val requests: MutableMap<String, Instant> = mutableMapOf(),
+    )
+
+    private val proxy = PortalProxy(trustedProxyCidrs)
+    private val entropy = SystemEntropy()
+    private val sessions = mutableMapOf<String, Session>()
+
+    fun handles(path: String) = path.startsWith("/api/portal/") || path.startsWith("/auth/portal/")
+
+    fun headers(exchange: HttpExchange) {
+        exchange.responseHeaders.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        exchange.responseHeaders.set("X-Frame-Options", "DENY")
+    }
+
+    fun handle(exchange: HttpExchange) {
+        try {
+            if (exchange.requestURI.rawQuery != null) reject(400, "REQUEST_REJECTED")
+            val client = proxy.client(exchange.remoteAddress.address) { exchange.requestHeaders[it] }
+            val host = client.host.lowercase().removeSuffix(":443")
+            if (host !in setOf(VERIFIER_HOST, MEMBERSHIP_HOST)) reject(403, "HOST_REJECTED")
+            val origin = "https://$host"
+            val originHeaders = exchange.requestHeaders["Origin"]
+            if ((exchange.requestMethod != "GET" || originHeaders != null) && originHeaders != listOf(origin)) {
+                reject(403, "ORIGIN_REJECTED")
+            }
+            route(exchange, origin, client.address)
+        } catch (failure: Rejected) {
+            send(exchange, failure.status, mapOf("error" to failure.code))
+        } catch (failure: VerifierRefusal) {
+            when (failure.code) {
+                RefusalCode.RP_REVOKED -> send(exchange, 403, mapOf("state" to "RP_REVOKED"))
+                RefusalCode.UNSUPPORTED_ROUTE, RefusalCode.UNSUPPORTED_IN_CURRENT_CONTEXT ->
+                    send(exchange, 422, mapOf("state" to "UNSUPPORTED"))
+                RefusalCode.REQUEST_EXPIRED, RefusalCode.RESULT_EXPIRED ->
+                    send(exchange, 410, mapOf("state" to "EXPIRED"))
+                RefusalCode.REQUEST_NOT_FOUND -> send(exchange, 404, mapOf("error" to "REQUEST_NOT_FOUND"))
+                RefusalCode.REQUEST_TERMINAL, RefusalCode.RESULT_ALREADY_DELIVERED ->
+                    send(exchange, 409, mapOf("error" to failure.code.name))
+                else -> send(exchange, 400, mapOf("error" to failure.code.name))
+            }
+        } catch (_: IllegalArgumentException) {
+            send(exchange, 400, mapOf("error" to "REQUEST_REJECTED"))
+        }
+    }
+
+    private fun route(exchange: HttpExchange, origin: String, source: String) {
+        val path = exchange.requestURI.rawPath
+        val method = exchange.requestMethod
+        if (path == SESSION_PATH) {
+            if (method != "POST") reject(405, "METHOD_NOT_ALLOWED")
+            require(exchange.requestBody.read() == -1)
+            val (token, session) = session(exchange, origin, source, create = true)
+            val remaining = session.expiresAt.epochSecond - backend.clock.instant().epochSecond
+            exchange.responseHeaders.set("Set-Cookie", "$PORTAL_COOKIE=$token; Path=/; Max-Age=$remaining; HttpOnly; Secure; SameSite=Strict")
+            return send(exchange, 200, mapOf("csrfToken" to session.csrf, "expiresAt" to session.expiresAt.toString()))
+        }
+        val owned = OWNED_PATH.matchEntire(path)
+        if (path != REQUESTS_PATH && owned == null) reject(404, "ROUTE_NOT_FOUND")
+        val expected = if (owned != null && owned.groupValues[2].isEmpty()) "GET" else "POST"
+        if (method != expected) reject(405, "METHOD_NOT_ALLOWED")
+        val (_, session) = session(exchange, origin, source)
+        val csrf = exchange.requestHeaders["X-CSRF-Token"]?.singleOrNull()?.takeIf(TOKEN::matches)
+        if (csrf == null || !MessageDigest.isEqual(csrf.toByteArray(UTF_8), session.csrf.toByteArray(UTF_8))) {
+            reject(403, "CSRF_REJECTED")
+        }
+        if (owned == null) return start(exchange, session)
+        val id = owned.groupValues[1]
+        val expiresAt = synchronized(this) { session.requests[requestKey(id)] } ?: reject(404, "REQUEST_NOT_FOUND")
+        require(exchange.requestBody.read() == -1)
+        if (!backend.clock.instant().isBefore(expiresAt)) {
+            return send(exchange, 410, mapOf("requestId" to id, "state" to "EXPIRED"))
+        }
+        if (method == "POST") {
+            backend.cancel(id)
+            return send(exchange, 204)
+        }
+        val result = backend.takeResult(id)
+        send(exchange, 200, result?.publicResponse() ?: mapOf("requestId" to id, "state" to "PENDING"))
+    }
+
+    private fun start(exchange: HttpExchange, session: Session) {
+        require(exchange.requestHeaders["Content-Type"]?.singleOrNull() == "application/json")
+        val body = exchange.requestBody.readNBytes(1025)
+        val input = try {
+            require(body.size in 1..1024)
+            StrictJson.objectValue(body)
+        } catch (_: Exception) {
+            reject(400, "REQUEST_REJECTED")
+        }
+        require(input.keys == setOf("useCaseId"))
+        val useCaseId = input["useCaseId"] as? String ?: reject(400, "REQUEST_REJECTED")
+        val intent = PORTAL_INTENTS[useCaseId] ?: throw VerifierRefusal(RefusalCode.UNSUPPORTED_ROUTE)
+        if (intent.routeId == BROWSER_INTERMEDIARY_ROUTE && session.origin != "https://$MEMBERSHIP_HOST") {
+            reject(403, "BROWSER_ORIGIN_MISMATCH")
+        }
+        val request = synchronized(this) {
+            if (session.requests.size >= 32) reject(429, "REQUEST_LIMIT_REACHED")
+            if (!backend.clock.instant().plusSeconds(REQUEST_TTL_SECONDS).isBefore(session.expiresAt)) {
+                reject(401, "SESSION_EXPIRING")
+            }
+            backend.start(intent).also { session.requests[requestKey(it.requestId)] = it.expiresAt }
+        }
+        send(exchange, 201, mapOf(
+            "requestId" to request.requestId, "channel" to request.channel,
+            "engagement" to request.engagement, "expiresAt" to request.expiresAt.toString(), "state" to "PENDING",
+        ))
+    }
+
+    @Synchronized
+    private fun session(exchange: HttpExchange, origin: String, source: String, create: Boolean = false): Pair<String, Session> {
+        val token = exchange.requestHeaders["Cookie"].orEmpty().flatMap { it.split(';') }
+            .map(String::trim).filter { it.startsWith("$PORTAL_COOKIE=") }
+            .singleOrNull()?.substringAfter('=')?.takeIf(TOKEN::matches)
+        val now = backend.clock.instant()
+        purgeExpired(now)
+        val existing = sessions[token]?.takeIf { it.origin == origin }
+        if (token != null && existing != null && (!create || now.plusSeconds(SESSION_RENEWAL_SECONDS).isBefore(existing.expiresAt))) {
+            return token to existing
+        }
+        if (!create) reject(401, "SESSION_REJECTED")
+        if (sessions.size >= 4096 || sessions.values.count { it.source == source } >= 64) reject(429, "SESSION_LIMIT_REACHED")
+        val newToken = b64Url(entropy.bytes(32))
+        val newSession = Session(origin, source, b64Url(entropy.bytes(32)), now.plusSeconds(SESSION_SECONDS))
+        sessions[newToken] = newSession
+        return newToken to newSession
+    }
+
+    @Synchronized
+    fun purgeExpired(now: Instant = backend.clock.instant()) {
+        sessions.values.removeIf { !now.isBefore(it.expiresAt) }
+    }
+
+    private fun requestKey(id: String) = sha256Hex(id.toByteArray(UTF_8))
+
+    private fun reject(status: Int, code: String): Nothing = throw Rejected(status, code)
+
+    private fun send(exchange: HttpExchange, status: Int, body: Map<String, Any?>? = null) {
+        val bytes = body?.let(CanonicalJson::bytes)
+        if (bytes != null) exchange.responseHeaders.set("Content-Type", "application/json")
+        exchange.sendResponseHeaders(status, bytes?.size?.toLong() ?: -1)
+        if (bytes != null) exchange.responseBody.write(bytes)
+    }
+}
+
+internal fun MinimizedResult.publicResponse(): Map<String, Any?> = buildMap {
+    put("requestId", requestId)
+    put("state", outcome.name)
+    val age = ageProof
+    if (age == null) {
+        put("findingCodes", findingCodes.sorted())
+        put("claims", claims.mapValues { (key, value) ->
+            if (key == "member") value == "true" else value
+        })
+    } else {
+        put("age_at_least_18", true)
+        put("profile_id", age.profileId)
+        put("profile_version", age.profileVersion)
+        put("findings", mapOf(
+            "proof_cryptography" to age.findings.proofCryptography,
+            "holder_binding" to age.findings.holderBinding,
+            "status" to age.findings.status,
+            "overall" to age.findings.overall,
+        ))
+    }
+}

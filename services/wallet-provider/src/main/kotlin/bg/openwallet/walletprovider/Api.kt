@@ -25,10 +25,12 @@ fun Application.walletProviderApi(
     service: WalletProviderService,
     lifecycle: WalletLifecycleService? = null,
     notificationWorker: LifecycleNotificationWorker? = null,
+    trustedProxyCidrs: List<String> = emptyList(),
 ) {
     notificationWorker?.install(this)
     service.verifierStatusPublisher?.install(this)
     routing {
+        SelfCareBffServer(service.selfCare, trustedProxyCidrs).mount(this)
         get("/livez") {
             healthResponse {
                 call.rejectUnexpectedHealthRequest()
@@ -521,7 +523,7 @@ fun Application.walletProviderApi(
 
 private val SELFCARE_ENROLLMENT_BINDING = setOf("accountReference", "attemptId")
 private val SELFCARE_ASSERTION_FIELDS = setOf("challenge", "credentialId", "clientDataJSON", "authenticatorData", "signature")
-private val SELFCARE_REQUEST_FIELDS = mapOf(
+internal val SELFCARE_REQUEST_FIELDS = mapOf(
     "enrollment/start" to SELFCARE_ENROLLMENT_BINDING + "bindingSecret",
     "enrollment/complete" to SELFCARE_ENROLLMENT_BINDING + setOf(
         "challenge", "credentialId", "clientDataJSON", "attestationObject", "confirmationCredentialId",
@@ -565,7 +567,7 @@ private suspend fun io.ktor.server.application.ApplicationCall.receiveObject(
 }
 
 @Suppress("DEPRECATION")
-private suspend fun io.ktor.server.application.ApplicationCall.receiveSelfCareObject(
+internal suspend fun io.ktor.server.application.ApplicationCall.receiveSelfCareObject(
     fields: Set<String>, requiredFields: Set<String>,
 ): JsonValue.Object {
     val bytes = receiveChannel().readRemaining(65_537L).readBytes()
@@ -651,7 +653,7 @@ private suspend fun io.ktor.server.application.ApplicationCall.rejectUnexpectedH
     if (receiveText().isNotEmpty()) throw WalletProviderException("WUA_REQUEST_INVALID")
 }
 
-private fun io.ktor.server.application.ApplicationCall.requireJsonContentType() {
+internal fun io.ktor.server.application.ApplicationCall.requireJsonContentType() {
     val declarations = request.headers.getAll(HttpHeaders.ContentType)
     if (declarations == null || declarations.size != 1) throw UnsupportedJsonContentTypeException()
     if (!MediaTypeParser(declarations.single()).isApplicationJson()) throw UnsupportedJsonContentTypeException()

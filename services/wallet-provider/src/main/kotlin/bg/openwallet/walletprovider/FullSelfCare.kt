@@ -6,7 +6,8 @@ import java.time.Instant
 
 internal const val FULL_EXECUTION_OVERLAY = "SYNTHETIC_FULL_V1"
 internal const val SELFCARE_RP_ID = "selfcare.bg-open-wallet.test"
-internal const val SELFCARE_ORIGIN = "https://selfcare.bg-open-wallet.test"
+internal const val SELFCARE_ORIGIN = "https://$SELFCARE_RP_ID"
+internal const val SELFCARE_SESSION_SECONDS = 900L
 
 internal class SelfCareRejected(val code: String) : RuntimeException(code)
 
@@ -50,8 +51,17 @@ internal class FullSelfCare(
             "enrollment/start" -> beginEnrollment(request, source)
             "enrollment/complete", "enrollment/cancel" -> finishEnrollment(request, source, csrf, path.endsWith("/cancel"))
             "auth/start" -> beginLogin(request, source)
-            "auth/complete" -> finishLogin(request, source)
+            "auth/complete" -> finishLogin(request, source, authorization)
             "units" -> units(requireSession(authorization, csrf))
+            "migration/guidance" -> {
+                requireSession(authorization, csrf)
+                migrationGuidance(request)
+            }
+            "logout" -> {
+                requireSession(authorization, csrf)
+                sessions.remove(authorization?.substringAfter("Bearer "))
+                Json.objectOf("state" to Json.quote("SIGNED_OUT"))
+            }
             "activation/start" -> beginAdditionalActivation(requireSession(authorization, csrf), request, source)
             "activation/complete" -> finishAdditionalActivation(requireSession(authorization, csrf), request, source)
             "lifecycle/start" -> beginAction(requireSession(authorization, csrf), request, source)
@@ -147,16 +157,17 @@ internal class FullSelfCare(
         return challenge.json()
     }
 
-    private fun finishLogin(request: JsonValue.Object, source: String): String {
+    private fun finishLogin(request: JsonValue.Object, source: String, authorization: String?): String {
         val challenge = request.string("challenge")
         val login = logins[challenge]?.takeIf { it.source == source } ?: throw SelfCareRejected("ASSERTION_REJECTED")
         logins.remove(challenge)
         requireFresh(login.challenge)
         val assertion = assertion(request, login.target, login.challenge, source)
         authenticate { lifecycle.confirmSelfCareAssertion(assertion) }
+        sessions.remove(authorization?.takeIf { it.startsWith("Bearer ") }?.substringAfter("Bearer "))
         val token = secureValues.sessionToken()
         val csrf = secureValues.sessionToken()
-        val expiresAt = clock.instant().plus(Duration.ofMinutes(15))
+        val expiresAt = clock.instant().plusSeconds(SELFCARE_SESSION_SECONDS)
         sessions[token] = Session(login.target.account, csrf, expiresAt)
         return Json.objectOf(
             "sessionId" to Json.quote(token),

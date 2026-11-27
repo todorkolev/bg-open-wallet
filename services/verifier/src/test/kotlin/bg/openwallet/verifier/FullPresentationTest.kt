@@ -193,6 +193,40 @@ internal val fullPresentationTests = linkedMapOf<String, () -> Unit>(
         val result = checkNotNull(it.backend.takeResult(active.requestId))
         check(result.outcome != ValidationOutcome.VALID && result.findingCodes == setOf("PSP_OUTAGE"))
     } },
+    "portal-kotlin-bff-full-membership-and-four-age-findings" to { FullFixture().use { fixture ->
+        withVerifierBff(fixture.backend) { client ->
+            val portal = client.session()
+            check(client.request(PORTAL_REQUESTS, "POST", MEMBERSHIP_USE_CASE, portal).statusCode() == 403)
+            val membership = client.session(MEMBERSHIP_ORIGIN)
+            val created = client.request(PORTAL_REQUESTS, "POST", MEMBERSHIP_USE_CASE, membership)
+            check(created.statusCode() == 201)
+            val id = created.json().getValue("requestId") as String
+            check(created.json()["channel"] == BROWSER_INTERMEDIARY_ROUTE)
+            val jar = client.request("/oid4vp/request/$id", "GET", origin = MEMBERSHIP_ORIGIN)
+            check(jar.headers().firstValue("Access-Control-Allow-Origin").orElseThrow() == MEMBERSHIP_ORIGIN)
+            val response = fixture.browserResponse(jar.body()).toString(US_ASCII)
+            check(client.request("/oid4vp/browser-response/$id", "POST", "response=$response", origin = MEMBERSHIP_ORIGIN,
+                contentType = "application/x-www-form-urlencoded").statusCode() == 200)
+            val result = client.request("$PORTAL_REQUESTS/$id", "GET", session = membership).json()
+            check(result["state"] == "VALID" && result["claims"] == mapOf("given_name" to "Demo", "member" to true))
+
+            val age = client.request(PORTAL_REQUESTS, "POST", AGE_USE_CASE, portal)
+            check(age.statusCode() == 201 && age.json()["channel"] == AGE_PROOF_ROUTE)
+            val ageId = age.json().getValue("requestId") as String
+            val proofJar = client.request("/oid4vp/request/$ageId", "GET").body()
+            val proof = fixture.ageResponse(fixture.backend.session(ageId), proofJar).toString(US_ASCII)
+            check(client.request("/oid4vp/response/$ageId", "POST", "response=$proof",
+                contentType = "application/x-www-form-urlencoded").statusCode() == 200)
+            val checked = client.request("$PORTAL_REQUESTS/$ageId", "GET", session = portal)
+            check(checked.statusCode() == 200 && checked.json() == mapOf(
+                "requestId" to ageId, "state" to "INDETERMINATE", "age_at_least_18" to true,
+                "profile_id" to AGE_PROOF_PROFILE, "profile_version" to 1L, "findings" to mapOf(
+                    "proof_cryptography" to "VALID", "holder_binding" to "EXPERIMENTAL_NOT_APPROVED",
+                    "status" to "NOT_EVALUATED_SYNTHETIC_ONLY", "overall" to "NON_PRODUCTION",
+                ),
+            ))
+        }
+    } },
     "full-age-proof-http-output-allowlist" to { FullFixture().use { fixture ->
         val session = fixture.backend.start(PresentationIntent(AGE_PROOF_ROUTE, setOf("age_at_least_18")))
         val jar = fixture.backend.fetch(session.requestId).body
