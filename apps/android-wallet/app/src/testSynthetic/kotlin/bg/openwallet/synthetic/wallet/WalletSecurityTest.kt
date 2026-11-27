@@ -31,6 +31,16 @@ class WalletSecurityTest {
     private fun cipher() = AesGcmWalletCipher(SecretKeySpec(ByteArray(32) { it.toByte() }, "AES"))
 
     @Test
+    fun walletWireBase64UrlKeepsPlatformDecodingSemantics() {
+        val expected = byteArrayOf(-1)
+        assertEquals("_w", b64(expected))
+        assertArrayEquals(expected, unb64("_w=="))
+        assertArrayEquals(expected, unb64("_x"))
+        assertArrayEquals(byteArrayOf(), unb64(""))
+        assertThrows(IllegalArgumentException::class.java) { unb64("/w") }
+    }
+
+    @Test
     fun aesGcmUsesFresh96BitIvAndAuthenticatesTheSectionAndVersion() {
         val cipher = cipher()
         val plaintext = "wallet contents".toByteArray()

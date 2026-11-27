@@ -1275,14 +1275,6 @@ def _require_embedded_profile_exact_bytes(content: bytes, expected: bytes) -> No
     )
 
 
-def _require_regular_root_owned(row: dict[str, Any], mode: int, label: str) -> None:
-    _require_regular_entry_type(row, label)
-    if row["uid"] != 0 or row["gid"] != 0:
-        raise CanonicalError(f"{label}: must be root owned")
-    if row["mode"] != mode:
-        raise CanonicalError(f"{label}: mode must be {mode:04o}, got {row['mode']:04o}")
-
-
 def _require_entrypoint_owner_mode(row: dict[str, Any]) -> None:
     _require_entrypoint_root_owner(row)
     _require_entrypoint_mode(row)

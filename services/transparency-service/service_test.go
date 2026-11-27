@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	releasewire "bg.openwallet/services/transparency-service/wire"
 )
 
 type verifierStub struct {
@@ -201,7 +203,7 @@ func TestProductionRuntimeWiresHTTPToPublisher(t *testing.T) {
 	manifestDigest := digest(manifest)
 	publisher := openTestPublisher(t, verifierStub{sequences: map[string]uint64{manifestDigest: 0}})
 	wire := PublishHTTPRequest{ManifestBase64URL: base64.RawURLEncoding.EncodeToString(manifest), BundleBase64URL: base64.RawURLEncoding.EncodeToString(bundleFor(t, manifestDigest)), CapsuleBase64URL: base64.RawURLEncoding.EncodeToString([]byte("capsule")), ExpectedBootstrapSPKI: digest([]byte("external-pin")), ProjectionHistory: map[string]string{}, ConsistencyPath: []string{}}
-	body, err := marshalJCS(wire)
+	body, err := releasewire.MarshalJCS(wire)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +234,7 @@ func TestRuntimeAcceptsMaximumBundleAndSurfacesLocalIO(t *testing.T) {
 		CapsuleBase64URL:      base64.RawURLEncoding.EncodeToString([]byte("capsule")),
 		ExpectedBootstrapSPKI: digest([]byte("pin")),
 	}
-	body, err := marshalJCS(wire)
+	body, err := releasewire.MarshalJCS(wire)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +291,7 @@ func TestRuntimeCancellationReachesWitnessAndLeavesNoPublication(t *testing.T) {
 	publisher := openTestPublisher(t, client)
 	manifest := []byte("canceled-runtime-manifest")
 	manifestDigest := digest(manifest)
-	body, err := marshalJCS(PublishHTTPRequest{
+	body, err := releasewire.MarshalJCS(PublishHTTPRequest{
 		ManifestBase64URL:     base64.RawURLEncoding.EncodeToString(manifest),
 		BundleBase64URL:       base64.RawURLEncoding.EncodeToString(bundleFor(t, manifestDigest)),
 		CapsuleBase64URL:      base64.RawURLEncoding.EncodeToString([]byte("capsule")),
@@ -348,7 +350,7 @@ func testClock() time.Time { return time.Date(2026, 8, 22, 12, 0, 0, 0, time.UTC
 
 func bundleFor(t *testing.T, manifestDigest string) []byte {
 	t.Helper()
-	encoded, err := marshalJCS(map[string]any{
+	encoded, err := releasewire.MarshalJCS(map[string]any{
 		"checkpoint_binding_jws":                    "checkpoint",
 		"checkpoint_note_base64url":                 "bm90ZQ",
 		"inclusion_proof_jcs_base64url":             "e30",

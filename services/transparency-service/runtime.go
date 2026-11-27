@@ -2,13 +2,13 @@ package transparency
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
+
+	releasewire "bg.openwallet/services/transparency-service/wire"
 )
 
 const (
@@ -30,17 +30,6 @@ type PublishHTTPRequest struct {
 	ConsistencyPath       []string          `json:"consistency_path"`
 }
 
-func strictRawURLDecode(value string, maximum int) ([]byte, error) {
-	if len(value) > base64.RawURLEncoding.EncodedLen(maximum) || strings.Contains(value, "=") {
-		return nil, errors.New("base64url exceeds bound or contains padding")
-	}
-	decoded, err := base64.RawURLEncoding.Strict().DecodeString(value)
-	if err != nil || len(decoded) > maximum || base64.RawURLEncoding.EncodeToString(decoded) != value {
-		return nil, errors.New("non-canonical base64url")
-	}
-	return decoded, nil
-}
-
 func NewRuntimeHandler(publisher *Publisher) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/release", func(response http.ResponseWriter, request *http.Request) {
@@ -55,10 +44,10 @@ func NewRuntimeHandler(publisher *Publisher) http.Handler {
 			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
-		manifest, e1 := strictRawURLDecode(wire.ManifestBase64URL, MaximumManifestBytes)
-		bundle, e2 := strictRawURLDecode(wire.BundleBase64URL, MaximumBundleBytes)
-		capsule, e3 := strictRawURLDecode(wire.CapsuleBase64URL, maximumCapsuleBytes)
-		if e1 != nil || e2 != nil || e3 != nil || len(manifest) == 0 || len(bundle) == 0 || len(capsule) == 0 || requireDigest(wire.ExpectedBootstrapSPKI) != nil {
+		manifest, e1 := releasewire.StrictRawURLDecode(wire.ManifestBase64URL, MaximumManifestBytes)
+		bundle, e2 := releasewire.StrictRawURLDecode(wire.BundleBase64URL, MaximumBundleBytes)
+		capsule, e3 := releasewire.StrictRawURLDecode(wire.CapsuleBase64URL, maximumCapsuleBytes)
+		if e1 != nil || e2 != nil || e3 != nil || len(manifest) == 0 || len(bundle) == 0 || len(capsule) == 0 || releasewire.RequireDigest(wire.ExpectedBootstrapSPKI) != nil {
 			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
@@ -70,14 +59,14 @@ func NewRuntimeHandler(publisher *Publisher) http.Handler {
 		historyBytes := 0
 		for key, value := range wire.ProjectionHistory {
 			historyBytes += len(value)
-			if historyBytes > maximumHistoryBytes || len(value) > MaximumManifestBytes || requireDigest(key) != nil || digest([]byte(value)) != key {
+			if historyBytes > maximumHistoryBytes || len(value) > MaximumManifestBytes || releasewire.RequireDigest(key) != nil || digest([]byte(value)) != key {
 				http.Error(response, "request rejected", http.StatusBadRequest)
 				return
 			}
 			history[key] = []byte(value)
 		}
 		for _, hash := range wire.ConsistencyPath {
-			if requireDigest(hash) != nil {
+			if releasewire.RequireDigest(hash) != nil {
 				http.Error(response, "request rejected", http.StatusBadRequest)
 				return
 			}

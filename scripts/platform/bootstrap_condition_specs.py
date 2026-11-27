@@ -68,10 +68,6 @@ def _changed(context: BootstrapObservation, field: str, value: Value) -> Bootstr
     return BootstrapObservation(context.state, evidence, context.artifact)
 
 
-def _state_changed(context: BootstrapObservation, **changes: Any) -> BootstrapObservation:
-    return BootstrapObservation(replace(context.state, **changes), deepcopy(context.evidence), context.artifact)
-
-
 def _register_value(
     row: str,
     name: str,

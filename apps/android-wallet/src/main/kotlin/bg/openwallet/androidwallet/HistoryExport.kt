@@ -222,19 +222,11 @@ object SyntheticHistoryExport {
             Encoding.requireVisibleAscii(id, 1, 128, "selected_record_ids[$index]")
         }
         val sorted = metadata.selectedRecordIds.sortedWith { left, right ->
-            compareUnsignedUtf8(left.toByteArray(StandardCharsets.UTF_8), right.toByteArray(StandardCharsets.UTF_8))
+            Encoding.compareUnsigned(left.toByteArray(StandardCharsets.UTF_8), right.toByteArray(StandardCharsets.UTF_8))
         }
         require(metadata.selectedRecordIds == sorted && sorted.toSet().size == sorted.size) {
             "selected_record_ids must be unique and UTF-8 lexicographically ascending"
         }
-    }
-
-    private fun compareUnsignedUtf8(left: ByteArray, right: ByteArray): Int {
-        for (index in 0 until minOf(left.size, right.size)) {
-            val difference = (left[index].toInt() and 0xff) - (right[index].toInt() and 0xff)
-            if (difference != 0) return difference
-        }
-        return left.size - right.size
     }
 
     private fun scopeDigest(ids: List<String>): String {

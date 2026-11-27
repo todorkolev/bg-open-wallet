@@ -161,7 +161,6 @@
 "field.issuer" = "Issuer";
 "field.passphrase" = "Passphrase, at least 14 characters";
 "field.pool" = "One-time proof pool";
-"field.predicate" = "Predicate";
 "field.purpose" = "Purpose";
 "field.reason" = "Reason";
 "field.receipt" = "Activation receipt digest";

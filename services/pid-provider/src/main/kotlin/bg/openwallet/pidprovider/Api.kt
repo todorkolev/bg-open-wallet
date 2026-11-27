@@ -36,8 +36,6 @@ import java.time.Duration
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.databind.node.StringNode
 
-data class CredentialProofsHttpRequest(val jwt: List<String>)
-data class CredentialHttpRequest(val credential_configuration_id: String, val proofs: CredentialProofsHttpRequest)
 data class ActivationHttpRequest(val issuance_transaction_id: String, val idempotency_key: String, val proofs: List<String>)
 data class ErrorHttpResponse(val error: String)
 

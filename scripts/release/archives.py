@@ -2219,26 +2219,6 @@ def _decode_checked_tar_text(field: bytes) -> str:
     return field.split(b"\0", 1)[0].decode("utf-8", errors="replace")
 
 
-def _tar_name_text(field: bytes, label: str) -> str:
-    return _tar_text(field, label)
-
-
-def _tar_prefix_text(field: bytes, label: str) -> str:
-    return _tar_text(field, label)
-
-
-def _tar_link_target_text(field: bytes, label: str) -> str:
-    return _tar_text(field, label)
-
-
-def _tar_uname_text(field: bytes, label: str) -> str:
-    return _tar_text(field, label)
-
-
-def _tar_gname_text(field: bytes, label: str) -> str:
-    return _tar_text(field, label)
-
-
 def _require_ustar_entry_type(typeflag: bytes, *, label: str, index: int) -> str:
     if typeflag == PAX_EXTENDED_HEADER_TYPE:
         _reject_ustar_pax_extended_typeflag(typeflag, label=label, index=index)

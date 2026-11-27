@@ -248,7 +248,7 @@ class SyntheticDeviceSigningClient(
             DerEncoding.octetString(signature),
         )
         val certificates = listOf(chain.leafDer, chain.rootDer).sortedWith { left, right ->
-            compareUnsigned(left, right)
+            Encoding.compareUnsigned(left, right)
         }.fold(ByteArray(0), ByteArray::plus)
         val signedData = DerEncoding.sequence(
             DerEncoding.integer(BigInteger.ONE),
@@ -258,14 +258,6 @@ class SyntheticDeviceSigningClient(
             DerEncoding.set(signerInfo),
         )
         return DerEncoding.sequence(DerEncoding.oid(SIGNED_DATA_OID), DerEncoding.context(0, signedData))
-    }
-
-    private fun compareUnsigned(left: ByteArray, right: ByteArray): Int {
-        for (index in 0 until minOf(left.size, right.size)) {
-            val result = (left[index].toInt() and 0xff).compareTo(right[index].toInt() and 0xff)
-            if (result != 0) return result
-        }
-        return left.size.compareTo(right.size)
     }
 }
 

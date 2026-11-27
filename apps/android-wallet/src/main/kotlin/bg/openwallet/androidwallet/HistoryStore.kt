@@ -90,7 +90,7 @@ class LocalHistoryStore(private val minimumRetention: MinimumRetentionPolicy) {
      * is what makes it absent from every later export.
      */
     fun exportableIdentifiers(): List<String> = records.keys.sortedWith { left, right ->
-        compareUnsignedBytes(left.toByteArray(Charsets.UTF_8), right.toByteArray(Charsets.UTF_8))
+        Encoding.compareUnsigned(left.toByteArray(Charsets.UTF_8), right.toByteArray(Charsets.UTF_8))
     }
 
     fun deleteByUser(
@@ -140,12 +140,4 @@ class LocalHistoryStore(private val minimumRetention: MinimumRetentionPolicy) {
 
     private fun writtenAt(record: LocalHistoryRecord): Long =
         Encoding.utcSecondsToEpoch(record.envelope.time)
-
-    private fun compareUnsignedBytes(left: ByteArray, right: ByteArray): Int {
-        for (index in 0 until minOf(left.size, right.size)) {
-            val difference = (left[index].toInt() and 0xff) - (right[index].toInt() and 0xff)
-            if (difference != 0) return difference
-        }
-        return left.size - right.size
-    }
 }

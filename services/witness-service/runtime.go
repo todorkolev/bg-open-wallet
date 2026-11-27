@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	releasewire "bg.openwallet/services/transparency-service/wire"
 )
 
 const (
@@ -40,11 +42,11 @@ func ParseTrustPins(encoded string) (map[string]string, error) {
 		return nil, nil
 	}
 	var pins map[string]string
-	if rejectDuplicateMembers([]byte(encoded)) != nil || json.Unmarshal([]byte(encoded), &pins) != nil || pins == nil {
+	if releasewire.RejectDuplicateMembers([]byte(encoded)) != nil || json.Unmarshal([]byte(encoded), &pins) != nil || pins == nil {
 		return nil, errors.New("invalid witness trust pin configuration")
 	}
 	for runID, pin := range pins {
-		if validateRunID(runID) != nil || requireDigest(pin) != nil {
+		if validateRunID(runID) != nil || releasewire.RequireDigest(pin) != nil {
 			return nil, errors.New("invalid run ID or bootstrap SPKI pin in witness configuration")
 		}
 	}
@@ -86,7 +88,7 @@ func (r *RuntimeVerifier) verifyAndArchive(ctx context.Context, input VerifyInpu
 		return Verification{}, errTrustNotConfigured
 	}
 	pin, ok := r.trustPins[capsule.RunID]
-	if !ok || requireDigest(pin) != nil || input.ExpectedBootstrapSPKI != pin {
+	if !ok || releasewire.RequireDigest(pin) != nil || input.ExpectedBootstrapSPKI != pin {
 		return Verification{}, errors.New("bootstrap SPKI assertion does not match the configured run pin")
 	}
 	input.ExpectedBootstrapSPKI = pin
@@ -104,7 +106,7 @@ func (r *RuntimeVerifier) verifyAndArchive(ctx context.Context, input VerifyInpu
 	if err := decodeExactJCS(input.BundleBytes, &envelope); err != nil {
 		return Verification{}, err
 	}
-	note, err := strictRawURLDecode(envelope.CheckpointNote, MaximumCheckpointData)
+	note, err := releasewire.StrictRawURLDecode(envelope.CheckpointNote, MaximumCheckpointData)
 	if err != nil {
 		return Verification{}, err
 	}
@@ -156,11 +158,11 @@ func NewRuntimeHandler(runtime *RuntimeVerifier) http.Handler {
 			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
-		manifest, err1 := strictRawURLDecode(wire.ManifestBase64URL, MaximumManifestBytes)
-		bundleBytes, err2 := strictRawURLDecode(wire.BundleBase64URL, MaximumBundleBytes)
-		capsule, err3 := strictRawURLDecode(wire.CapsuleBase64URL, maximumCapsuleBytes)
+		manifest, err1 := releasewire.StrictRawURLDecode(wire.ManifestBase64URL, MaximumManifestBytes)
+		bundleBytes, err2 := releasewire.StrictRawURLDecode(wire.BundleBase64URL, MaximumBundleBytes)
+		capsule, err3 := releasewire.StrictRawURLDecode(wire.CapsuleBase64URL, maximumCapsuleBytes)
 		durableAt, err4 := parseTime(wire.DurableAt)
-		if err1 != nil || err2 != nil || err3 != nil || len(manifest) == 0 || len(bundleBytes) == 0 || len(capsule) == 0 || err4 != nil || requireDigest(wire.ExpectedBootstrapSPKI) != nil {
+		if err1 != nil || err2 != nil || err3 != nil || len(manifest) == 0 || len(bundleBytes) == 0 || len(capsule) == 0 || err4 != nil || releasewire.RequireDigest(wire.ExpectedBootstrapSPKI) != nil {
 			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
@@ -172,7 +174,7 @@ func NewRuntimeHandler(runtime *RuntimeVerifier) http.Handler {
 		historyBytes := 0
 		for key, value := range wire.ProjectionHistory {
 			historyBytes += len(value)
-			if historyBytes > maximumHistoryBytes || len(value) > maximumProjectionBytes || requireDigest(key) != nil || digest([]byte(value)) != key {
+			if historyBytes > maximumHistoryBytes || len(value) > maximumProjectionBytes || releasewire.RequireDigest(key) != nil || digest([]byte(value)) != key {
 				http.Error(response, "request rejected", http.StatusBadRequest)
 				return
 			}

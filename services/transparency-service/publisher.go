@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	releasewire "bg.openwallet/services/transparency-service/wire"
 )
 
 const (
@@ -233,7 +235,7 @@ func (p *Publisher) PublishContext(ctx context.Context, request PublishRequest) 
 	if err != nil {
 		return Head{}, fmt.Errorf("transparency quorum verification: %w", err)
 	}
-	if verification.ManifestDigest != manifestDigest || requireDigest(verification.PreviousDigest) != nil {
+	if verification.ManifestDigest != manifestDigest || releasewire.RequireDigest(verification.PreviousDigest) != nil {
 		return Head{}, fmt.Errorf("%w: verifier returned a different manifest identity", ErrWitnessUnavailable)
 	}
 	if (!exists && (verification.PreviousDigest != zeroDigest || verification.Sequence != 0)) || (exists && (verification.PreviousDigest != current.ManifestDigest || verification.Sequence != current.Sequence+1)) {
@@ -250,7 +252,7 @@ func (p *Publisher) PublishContext(ctx context.Context, request PublishRequest) 
 		return Head{}, err
 	}
 	head := Head{SchemaVersion: 1, Sequence: verification.Sequence, ManifestDigest: manifestDigest, PreviousDigest: verification.PreviousDigest}
-	headBytes, err := marshalJCS(head)
+	headBytes, err := releasewire.MarshalJCS(head)
 	if err != nil {
 		return Head{}, err
 	}
@@ -291,7 +293,7 @@ func (p *Publisher) committedHead(current Head, manifestDigest string) (Head, bo
 }
 
 func (p *Publisher) readHead(manifestDigest string) (Head, error) {
-	if err := requireDigest(manifestDigest); err != nil {
+	if err := releasewire.RequireDigest(manifestDigest); err != nil {
 		return Head{}, err
 	}
 	encoded, err := os.ReadFile(p.headPath(manifestDigest))
@@ -302,7 +304,7 @@ func (p *Publisher) readHead(manifestDigest string) (Head, error) {
 	if err := decodeExactJCS(encoded, &head); err != nil {
 		return Head{}, err
 	}
-	if head.SchemaVersion != 1 || head.ManifestDigest != manifestDigest || requireDigest(head.PreviousDigest) != nil {
+	if head.SchemaVersion != 1 || head.ManifestDigest != manifestDigest || releasewire.RequireDigest(head.PreviousDigest) != nil {
 		return Head{}, errors.New("invalid release head")
 	}
 	return head, nil
@@ -349,7 +351,7 @@ func (p *Publisher) Recover() ([]Head, error) {
 }
 
 func (p *Publisher) Manifest(manifestDigest string) ([]byte, error) {
-	if err := requireDigest(manifestDigest); err != nil {
+	if err := releasewire.RequireDigest(manifestDigest); err != nil {
 		return nil, err
 	}
 	value, err := os.ReadFile(p.manifestPath(manifestDigest))
@@ -363,7 +365,7 @@ func (p *Publisher) Manifest(manifestDigest string) ([]byte, error) {
 }
 
 func (p *Publisher) Bundle(manifestDigest string) ([]byte, error) {
-	if err := requireDigest(manifestDigest); err != nil {
+	if err := releasewire.RequireDigest(manifestDigest); err != nil {
 		return nil, err
 	}
 	value, err := os.ReadFile(p.bundlePath(manifestDigest))
@@ -412,7 +414,7 @@ func (p *Publisher) PurgeJournals(now time.Time) error {
 }
 
 func (p *Publisher) validateHeadObjectsLocked(head Head) error {
-	if head.SchemaVersion != 1 || requireDigest(head.ManifestDigest) != nil || requireDigest(head.PreviousDigest) != nil {
+	if head.SchemaVersion != 1 || releasewire.RequireDigest(head.ManifestDigest) != nil || releasewire.RequireDigest(head.PreviousDigest) != nil {
 		return errors.New("invalid release head")
 	}
 	manifest, err := p.Manifest(head.ManifestDigest)
@@ -437,7 +439,7 @@ func (p *Publisher) readCurrentLocked() (Head, bool, error) {
 	if err := decodeExactJCS(encoded, &head); err != nil {
 		return Head{}, false, err
 	}
-	if head.SchemaVersion != 1 || requireDigest(head.ManifestDigest) != nil || requireDigest(head.PreviousDigest) != nil {
+	if head.SchemaVersion != 1 || releasewire.RequireDigest(head.ManifestDigest) != nil || releasewire.RequireDigest(head.PreviousDigest) != nil {
 		return Head{}, false, errors.New("invalid current release head")
 	}
 	return head, true, nil
@@ -463,7 +465,7 @@ func verifyBundlePathBinding(encoded []byte, expected string) (string, error) {
 	if err := decodeJCS(encoded, &envelope); err != nil {
 		return "", fmt.Errorf("bundle is not canonical JSON: %w", err)
 	}
-	if envelope.ManifestDigest != expected || requireDigest(envelope.ManifestDigest) != nil {
+	if envelope.ManifestDigest != expected || releasewire.RequireDigest(envelope.ManifestDigest) != nil {
 		return "", errors.New("bundle stored or retrieved under another manifest digest path")
 	}
 	return envelope.CapsuleDigest, nil
@@ -566,123 +568,12 @@ func syncDirectory(path string) error {
 	return directory.Sync()
 }
 
-func marshalJCS(value any) ([]byte, error) {
-	initial, err := json.Marshal(value)
-	if err != nil {
-		return nil, err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(initial))
-	decoder.UseNumber()
-	var generic any
-	if err := decoder.Decode(&generic); err != nil {
-		return nil, err
-	}
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(generic); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(buffer.Bytes(), []byte{'\n'}), nil
-}
-
 func decodeExactJCS(data []byte, target any) error {
-	if _, err := canonicalBytes(data); err != nil {
-		return err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	return decoder.Decode(target)
+	return releasewire.DecodeJCS(data, target, releasewire.DecodeOptions{DisallowUnknownFields: true, ScanFloat64First: true})
 }
 
 func decodeJCS(data []byte, target any) error {
-	if _, err := canonicalBytes(data); err != nil {
-		return err
-	}
-	return json.Unmarshal(data, target)
-}
-
-func canonicalBytes(data []byte) ([]byte, error) {
-	if err := rejectDuplicateMembers(data); err != nil {
-		return nil, err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, err
-	}
-	if decoder.Decode(new(any)) == nil {
-		return nil, errors.New("trailing JSON value")
-	}
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, err
-	}
-	canonical := bytes.TrimSuffix(buffer.Bytes(), []byte{'\n'})
-	if !bytes.Equal(canonical, data) {
-		return nil, errors.New("JSON is not exact canonical encoding")
-	}
-	return canonical, nil
-}
-
-func rejectDuplicateMembers(data []byte) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	var walk func() error
-	walk = func() error {
-		token, err := decoder.Token()
-		if err != nil {
-			return err
-		}
-		delim, ok := token.(json.Delim)
-		if !ok {
-			return nil
-		}
-		switch delim {
-		case '{':
-			seen := map[string]bool{}
-			for decoder.More() {
-				nameToken, err := decoder.Token()
-				if err != nil {
-					return err
-				}
-				name, ok := nameToken.(string)
-				if !ok || seen[name] {
-					return errors.New("duplicate or invalid JSON member")
-				}
-				seen[name] = true
-				if err := walk(); err != nil {
-					return err
-				}
-			}
-			_, err = decoder.Token()
-			return err
-		case '[':
-			for decoder.More() {
-				if err := walk(); err != nil {
-					return err
-				}
-			}
-			_, err = decoder.Token()
-			return err
-		default:
-			return errors.New("invalid JSON delimiter")
-		}
-	}
-	return walk()
-}
-
-func requireDigest(value string) error {
-	if len(value) != 64 || strings.ToLower(value) != value {
-		return errors.New("digest must be lowercase SHA-256 hex")
-	}
-	decoded, err := hex.DecodeString(value)
-	if err != nil || len(decoded) != 32 {
-		return errors.New("digest must be lowercase SHA-256 hex")
-	}
-	return nil
+	return releasewire.DecodeJCS(data, target, releasewire.DecodeOptions{ScanFloat64First: true})
 }
 
 func digest(value []byte) string {

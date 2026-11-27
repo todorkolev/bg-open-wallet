@@ -39,38 +39,6 @@ def contract_schema() -> dict[str, Any]:
     return json.loads(CONTRACT_SCHEMA.read_text(encoding="utf-8"))
 
 
-def lookup_envelope() -> dict[str, Any]:
-    return {
-        "binding": {
-            "canonical_contract_row_sha256": "63e855f8354019e3dd39ba07419c2ed2eed3ff4c2c66a2dc7e245c18ab02c9e6",
-            "canonical_input_set_digest": "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262",
-            "execution_overlay": "SYNTHETIC_E2E_V1",
-            "profile_id": "onboarding-synthetic-v1",
-            "profile_sha256": "544d0e8848e30a2e307f51e970a16cc2a026793394d226d49929e833f3837e01",
-            "request_id": "REQUEST______________1",
-            "run_id": "RUN__________________1",
-            "source_base_commit": "e448f7a8d6435cc9f47d1c76b99217632a439a9e",
-        },
-        "contract_id": "CTR-003",
-        "message_id": "MESSAGE______________1",
-        "message_type": "lookup_pid_source",
-        "operation": "LOOKUP_PID_AUTHENTIC_SOURCE",
-        "payload": {
-            "authorization_digest": "a" * 64,
-            "fresh_until": "2026-08-09T00:00:00Z",
-            "purpose": "PID_ISSUANCE",
-            "source_profile_id": "synthetic-registry-v1",
-            "source_schema_version": "SYN-PID-SNAPSHOT-V1",
-            "source_snapshot_digest": "b" * 64,
-            "transaction_id": "TRANSACTION__________1",
-        },
-        "privacy_context": {"classification": "D3", "identifier_scope": "RUN_LOCAL", "telemetry": "PROHIBITED"},
-        "production_claim": False,
-        "protocol_version": "synthetic-authentic-source-v1",
-        "schema_version": "1.0.0",
-    }
-
-
 def _type_matches(expected: str, value: Any) -> bool:
     return {
         "object": isinstance(value, dict),

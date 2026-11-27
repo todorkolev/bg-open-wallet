@@ -20,6 +20,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	releasewire "bg.openwallet/services/transparency-service/wire"
 )
 
 type fixtureOptions struct {
@@ -74,7 +76,7 @@ func TestAcceptanceCriterion1ExactBundleAndQuorum(t *testing.T) {
 		candidate := cloneInput(valid.input)
 		var envelope bundle
 		mustDecode(t, candidate.BundleBytes, &envelope)
-		raw, err := strictRawURLDecode(envelope.WitnessBindings[0].ExternalLine, MaximumWitnessLine)
+		raw, err := releasewire.StrictRawURLDecode(envelope.WitnessBindings[0].ExternalLine, MaximumWitnessLine)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -944,7 +946,7 @@ func signECDSADER(t *testing.T, key *ecdsa.PrivateKey, message []byte) []byte {
 
 func mustJCS(t *testing.T, value any) []byte {
 	t.Helper()
-	encoded, err := marshalJCS(value)
+	encoded, err := releasewire.MarshalJCS(value)
 	if err != nil {
 		t.Fatal(err)
 	}

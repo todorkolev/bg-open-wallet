@@ -22,7 +22,7 @@ internal object DerEncoding {
     fun sequence(vararg values: ByteArray): ByteArray = value(0x30, join(*values))
 
     fun set(vararg values: ByteArray): ByteArray {
-        val sorted = values.sortedWith { left, right -> compareUnsigned(left, right) }
+        val sorted = values.sortedWith { left, right -> Encoding.compareUnsigned(left, right) }
         return value(0x31, sorted.fold(ByteArray(0), ByteArray::plus))
     }
 
@@ -76,14 +76,6 @@ internal object DerEncoding {
         parts.indices.reversed().forEach { index ->
             output += ((parts[index].toInt() and 0x7f) or if (index != 0) 0x80 else 0).toByte()
         }
-    }
-
-    private fun compareUnsigned(left: ByteArray, right: ByteArray): Int {
-        for (index in 0 until minOf(left.size, right.size)) {
-            val result = (left[index].toInt() and 0xff).compareTo(right[index].toInt() and 0xff)
-            if (result != 0) return result
-        }
-        return left.size.compareTo(right.size)
     }
 }
 

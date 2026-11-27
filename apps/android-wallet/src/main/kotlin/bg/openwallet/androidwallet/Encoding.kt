@@ -12,13 +12,16 @@ import java.util.Base64
 internal object Encoding {
     fun base64Url(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
+    /** Platform decoding for callers that accept padding, empty input, and noncanonical trailing bits. */
+    fun decodeBase64Url(value: String): ByteArray = Base64.getUrlDecoder().decode(value)
+
     fun decodeBase64Url(value: String, label: String): ByteArray {
         require(value.isNotEmpty()) { "$label must not be empty" }
         require('=' !in value && value.all { it.isLetterOrDigit() || it == '-' || it == '_' }) {
             "$label is not unpadded base64url"
         }
         val decoded = try {
-            Base64.getUrlDecoder().decode(value)
+            decodeBase64Url(value)
         } catch (exception: IllegalArgumentException) {
             throw IllegalArgumentException("$label is not base64url", exception)
         }
@@ -40,6 +43,14 @@ internal object Encoding {
     fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
 
     fun lowercaseHex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    fun compareUnsigned(left: ByteArray, right: ByteArray): Int {
+        for (index in 0 until minOf(left.size, right.size)) {
+            val result = (left[index].toInt() and 0xff).compareTo(right[index].toInt() and 0xff)
+            if (result != 0) return result
+        }
+        return left.size.compareTo(right.size)
+    }
 
     fun readBounded(input: InputStream, maximum: Int, label: String): ByteArray {
         val output = ByteArrayOutputStream(minOf(maximum, 8192))

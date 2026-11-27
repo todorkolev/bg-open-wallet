@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	releasewire "bg.openwallet/services/transparency-service/wire"
 )
 
 const (
@@ -125,10 +127,10 @@ func resolveTrustedKeySet(capsuleBytes []byte, expectedPin string, history map[s
 		return KeySet{}, resolvedTrust{}, fmt.Errorf("exact capsule schema: %w", err)
 	}
 	createdAt, err := parseTime(capsule.CreatedAt)
-	if err != nil || capsule.SchemaVersion != 1 || capsule.ProfileID != trustCapsuleProfile || validateRunID(capsule.RunID) != nil || !equalStrings(capsule.ReleaseKeyIDs, requiredReleaseKeyIDs) || requireDigest(capsule.RequiredTrustHeadDigest) != nil {
+	if err != nil || capsule.SchemaVersion != 1 || capsule.ProfileID != trustCapsuleProfile || validateRunID(capsule.RunID) != nil || !equalStrings(capsule.ReleaseKeyIDs, requiredReleaseKeyIDs) || releasewire.RequireDigest(capsule.RequiredTrustHeadDigest) != nil {
 		return KeySet{}, resolvedTrust{}, errors.New("capsule profile, run, key IDs, or time is invalid")
 	}
-	if expectedPin == "" || requireDigest(expectedPin) != nil || capsule.BootstrapSignerSPKISHA != expectedPin {
+	if expectedPin == "" || releasewire.RequireDigest(expectedPin) != nil || capsule.BootstrapSignerSPKISHA != expectedPin {
 		return KeySet{}, resolvedTrust{}, errors.New("bootstrap SPKI does not match caller's independent pin")
 	}
 	bootstrapJWS := []byte(capsule.BootstrapCompactJWS)
@@ -219,7 +221,7 @@ func verifyBootstrap(compact []byte, expectedPin, runID string) (bootstrapResolv
 		return bootstrapResolved{}, bootstrapSignerKey{}, errors.New("bootstrap payload profile, run, pin, or horizon mismatch")
 	}
 	for _, name := range []string{"PROJECTION_RP_REGISTRY", "STATUS_PID_PAIR_SNAPSHOT", "TRUSTED_TIME_SIGNED_ANCHOR"} {
-		if requireDigest(wire.InitialMonotonicChainGenesisDigests[name]) != nil {
+		if releasewire.RequireDigest(wire.InitialMonotonicChainGenesisDigests[name]) != nil {
 			return bootstrapResolved{}, bootstrapSignerKey{}, errors.New("bootstrap monotonic genesis digest missing")
 		}
 	}
@@ -253,7 +255,7 @@ func collectProjectionChain(initial, head []byte, history map[string][]byte) ([]
 			return nil, err
 		}
 		var envelope projectionEnvelope
-		if err := decodeExactJCS(payload, &envelope); err != nil || requireDigest(envelope.PreviousDigest) != nil {
+		if err := decodeExactJCS(payload, &envelope); err != nil || releasewire.RequireDigest(envelope.PreviousDigest) != nil {
 			return nil, errors.New("projection history link invalid")
 		}
 		next, ok := history[envelope.PreviousDigest]
@@ -312,7 +314,7 @@ func splitJWS(compact []byte, typ string) ([]string, jwsHeader, []byte, error) {
 	if len(parts) != 3 {
 		return nil, jwsHeader{}, nil, errors.New("compact JWS must have three segments")
 	}
-	headerBytes, err := strictRawURLDecode(parts[0], 4096)
+	headerBytes, err := releasewire.StrictRawURLDecode(parts[0], 4096)
 	if err != nil {
 		return nil, jwsHeader{}, nil, err
 	}
@@ -320,11 +322,11 @@ func splitJWS(compact []byte, typ string) ([]string, jwsHeader, []byte, error) {
 	if err := decodeExactJCS(headerBytes, &header); err != nil || header.Alg != "ES256" || header.Kid == "" || header.Typ != typ {
 		return nil, jwsHeader{}, nil, errors.New("JWS protected header mismatch")
 	}
-	payload, err := strictRawURLDecode(parts[1], maximumProjectionBytes)
+	payload, err := releasewire.StrictRawURLDecode(parts[1], maximumProjectionBytes)
 	if err != nil {
 		return nil, jwsHeader{}, nil, err
 	}
-	if _, err := canonicalBytes(payload); err != nil {
+	if err := releasewire.ValidateJCS(payload); err != nil {
 		return nil, jwsHeader{}, nil, err
 	}
 	return parts, header, payload, nil
@@ -334,7 +336,7 @@ func verifyJWSParts(parts []string, key *ecdsa.PublicKey) error {
 	if key == nil || key.Curve != elliptic.P256() {
 		return errors.New("JWS key is not P-256")
 	}
-	sig, err := strictRawURLDecode(parts[2], 64)
+	sig, err := releasewire.StrictRawURLDecode(parts[2], 64)
 	if err != nil || len(sig) != 64 {
 		return errors.New("JWS signature length invalid")
 	}
@@ -397,8 +399,8 @@ func parseP256Row(row keyHistoryRow) (*ecdsa.PublicKey, string, time.Time, time.
 	if err := decodeExactJCS(row.PublicJWK, &jwk); err != nil || jwk.KTY != "EC" || jwk.CRV != "P-256" {
 		return nil, "", time.Time{}, time.Time{}, errors.New("invalid P-256 JWK")
 	}
-	xb, err1 := strictRawURLDecode(jwk.X, 32)
-	yb, err2 := strictRawURLDecode(jwk.Y, 32)
+	xb, err1 := releasewire.StrictRawURLDecode(jwk.X, 32)
+	yb, err2 := releasewire.StrictRawURLDecode(jwk.Y, 32)
 	if err1 != nil || err2 != nil || len(xb) != 32 || len(yb) != 32 {
 		return nil, "", time.Time{}, time.Time{}, errors.New("invalid P-256 coordinates")
 	}
@@ -431,7 +433,7 @@ func parseEdRow(row keyHistoryRow) (ed25519.PublicKey, time.Time, time.Time, err
 	if err := decodeExactJCS(row.PublicJWK, &jwk); err != nil || jwk.KTY != "OKP" || jwk.CRV != "Ed25519" {
 		return nil, time.Time{}, time.Time{}, errors.New("invalid Ed25519 JWK")
 	}
-	raw, err := strictRawURLDecode(jwk.X, 32)
+	raw, err := releasewire.StrictRawURLDecode(jwk.X, 32)
 	if err != nil || len(raw) != 32 {
 		return nil, time.Time{}, time.Time{}, errors.New("invalid Ed25519 key")
 	}

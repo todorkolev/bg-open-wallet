@@ -161,7 +161,6 @@
 "field.issuer" = "Издател";
 "field.passphrase" = "Кодова фраза с поне 14 знака";
 "field.pool" = "Пул за еднократни доказателства";
-"field.predicate" = "Проверявано условие";
 "field.purpose" = "Цел";
 "field.reason" = "Причина";
 "field.receipt" = "Отпечатък на потвърждението за активиране";

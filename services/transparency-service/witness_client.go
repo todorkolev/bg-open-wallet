@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	releasewire "bg.openwallet/services/transparency-service/wire"
 )
 
 type WitnessClient struct {
@@ -78,7 +80,7 @@ func (c *WitnessClient) Verify(ctx context.Context, manifest, bundle, capsule []
 	if decoder.Decode(&result) != nil || decoder.Decode(new(any)) != io.EOF {
 		return VerifiedBundle{}, fmt.Errorf("%w: response schema invalid", ErrWitnessUnavailable)
 	}
-	if requireDigest(result.ManifestDigest) != nil || requireDigest(result.PreviousDigest) != nil {
+	if releasewire.RequireDigest(result.ManifestDigest) != nil || releasewire.RequireDigest(result.PreviousDigest) != nil {
 		return VerifiedBundle{}, fmt.Errorf("%w: response digest invalid", ErrWitnessUnavailable)
 	}
 	return result, nil

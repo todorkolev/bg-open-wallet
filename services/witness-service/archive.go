@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	releasewire "bg.openwallet/services/transparency-service/wire"
 )
 
 type Observation struct {
@@ -102,7 +104,7 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 	if a.lock == nil {
 		return os.ErrClosed
 	}
-	if observation.Head.Origin == "" || strings.ContainsAny(observation.Head.Origin, "\r\n") || observation.Head.Size == 0 || requireDigest(observation.ManifestDigest) != nil || requireDigest(observation.NoteDigest) != nil || validateAcceptedReleaseShape(observation.Accepted) != nil || observation.Accepted.ManifestDigest != observation.ManifestDigest {
+	if observation.Head.Origin == "" || strings.ContainsAny(observation.Head.Origin, "\r\n") || observation.Head.Size == 0 || releasewire.RequireDigest(observation.ManifestDigest) != nil || releasewire.RequireDigest(observation.NoteDigest) != nil || validateAcceptedReleaseShape(observation.Accepted) != nil || observation.Accepted.ManifestDigest != observation.ManifestDigest {
 		return errors.New("invalid non-identity observation")
 	}
 	if observation.Previous != nil {
@@ -136,7 +138,7 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 		return err
 	}
 	record.IntegrityDigest = integrityDigest
-	encoded, err := marshalJCS(record)
+	encoded, err := releasewire.MarshalJCS(record)
 	if err != nil {
 		return err
 	}
@@ -204,7 +206,7 @@ func (a *Archive) Recover(origin string) ([]TreeHead, error) {
 			return nil, errors.New("archive record failed exact recovery validation")
 		}
 		expectedIntegrity, integrityErr := archiveIntegrityDigest(record)
-		if integrityErr != nil || record.IntegrityDigest != expectedIntegrity || requireDigest(record.IntegrityDigest) != nil || record.Origin != origin || requireDigest(record.ManifestDigest) != nil || requireDigest(record.NoteDigest) != nil || requireDigest(record.RootHash) != nil || validateAcceptedReleaseShape(record.Accepted) != nil || record.Accepted.ManifestDigest != record.ManifestDigest {
+		if integrityErr != nil || record.IntegrityDigest != expectedIntegrity || releasewire.RequireDigest(record.IntegrityDigest) != nil || record.Origin != origin || releasewire.RequireDigest(record.ManifestDigest) != nil || releasewire.RequireDigest(record.NoteDigest) != nil || releasewire.RequireDigest(record.RootHash) != nil || validateAcceptedReleaseShape(record.Accepted) != nil || record.Accepted.ManifestDigest != record.ManifestDigest {
 			return nil, errors.New("archive record failed exact recovery validation")
 		}
 		rootBytes, _ := hex.DecodeString(record.RootHash)
@@ -243,7 +245,7 @@ func (a *Archive) Recover(origin string) ([]TreeHead, error) {
 // VerificationPredecessor returns the archived predecessor for an idempotent
 // retry of manifestDigest, or the latest archived head for a new manifest.
 func (a *Archive) VerificationPredecessor(origin, manifestDigest string) (*Predecessor, error) {
-	if requireDigest(manifestDigest) != nil {
+	if releasewire.RequireDigest(manifestDigest) != nil {
 		return nil, errors.New("manifest digest invalid")
 	}
 	heads, err := a.Recover(origin)
@@ -279,7 +281,7 @@ func (a *Archive) VerificationPredecessor(origin, manifestDigest string) (*Prede
 	var root [32]byte
 	copy(root[:], raw)
 	previousRecord := records[len(records)-2]
-	if previousRecord.RootHash != record.PreviousRoot || requireDigest(previousRecord.ManifestDigest) != nil {
+	if previousRecord.RootHash != record.PreviousRoot || releasewire.RequireDigest(previousRecord.ManifestDigest) != nil {
 		return nil, errors.New("archived predecessor manifest invalid")
 	}
 	history := make([]AcceptedRelease, len(records)-1)
@@ -311,7 +313,7 @@ func (a *Archive) PurgeJournals(now time.Time) error {
 				return err
 			}
 			var fields map[string]json.RawMessage
-			if err := decodeJCS(encoded, &fields); err != nil {
+			if err := releasewire.DecodeJCS(encoded, &fields, releasewire.DecodeOptions{}); err != nil {
 				return errors.New("journal recovery rejected malformed record")
 			}
 			timeField := "created_at"
@@ -345,7 +347,7 @@ func (a *Archive) writeFindingLocked(finding Finding) error {
 	if _, err := parseTime(finding.ObservedAt); err != nil {
 		return err
 	}
-	encoded, err := marshalJCS(finding)
+	encoded, err := releasewire.MarshalJCS(finding)
 	if err != nil {
 		return err
 	}
@@ -355,31 +357,11 @@ func (a *Archive) writeFindingLocked(finding Finding) error {
 
 func (a *Archive) writeJournalLocked(class string, at time.Time, detail string) error {
 	record := journalRecord{Class: class, CreatedAt: at.UTC().Format("2006-01-02T15:04:05Z"), Detail: detail}
-	encoded, err := marshalJCS(record)
+	encoded, err := releasewire.MarshalJCS(record)
 	if err != nil {
 		return err
 	}
 	return writeImmutable(filepath.Join(a.root, "journal", class, digest(encoded)+".json"), encoded)
-}
-
-func marshalJCS(value any) ([]byte, error) {
-	initial, err := json.Marshal(value)
-	if err != nil {
-		return nil, err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(initial))
-	decoder.UseNumber()
-	var generic any
-	if err := decoder.Decode(&generic); err != nil {
-		return nil, err
-	}
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(generic); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(buffer.Bytes(), []byte{'\n'}), nil
 }
 
 func writeImmutable(path string, value []byte) error {
@@ -447,7 +429,7 @@ func archiveIntegrityDigest(record archiveRecord) (string, error) {
 		PreviousRoot    string          `json:"previous_root,omitempty"`
 		ConsistencyPath []string        `json:"consistency_path"`
 	}{record.Origin, record.TreeSize, record.RootHash, record.ManifestDigest, record.NoteDigest, record.Accepted, record.PreviousSize, record.PreviousRoot, record.ConsistencyPath}
-	encoded, err := marshalJCS(projection)
+	encoded, err := releasewire.MarshalJCS(projection)
 	if err != nil {
 		return "", err
 	}

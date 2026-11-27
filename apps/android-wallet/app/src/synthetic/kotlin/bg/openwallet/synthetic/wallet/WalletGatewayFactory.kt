@@ -32,7 +32,6 @@ import bg.openwallet.synthetic.wallet.zkp.LongfellowAndroidProver
 
 internal const val SYNTHETIC_UI = true
 internal const val BUILD_QUALIFICATION = "SYNTHETIC TEST / NOT CERTIFIED"
-internal const val APP_PROFILE = "synthetic-full-v1"
 internal val paymentPinHint: String? get() = DEMO_PIN
 
 internal class WalletGatewayFactory(application: Application, prompt: PlatformSigningPrompt) {

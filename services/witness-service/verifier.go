@@ -11,7 +11,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -19,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	releasewire "bg.openwallet/services/transparency-service/wire"
 )
 
 const (
@@ -281,20 +282,20 @@ func Verify(in VerifyInput) (Verification, error) {
 	if b.SchemaVersion != 1 || b.ProfileID != ProfileID || b.ProfileID != manifest.ProfileID || b.RunID != manifest.RunID || b.RunID != keys.RunID {
 		return Verification{}, errors.New("bundle profile or run mismatch")
 	}
-	if err := requireDigest(b.ManifestDigest); err != nil || b.ManifestDigest != manifestHash {
+	if err := releasewire.RequireDigest(b.ManifestDigest); err != nil || b.ManifestDigest != manifestHash {
 		return Verification{}, errors.New("bundle manifest digest mismatch")
 	}
-	if err := requireDigest(b.CapsuleDigest); err != nil || b.CapsuleDigest != manifest.CapsuleSHA || b.CapsuleDigest != digest(in.CapsuleBytes) {
+	if err := releasewire.RequireDigest(b.CapsuleDigest); err != nil || b.CapsuleDigest != manifest.CapsuleSHA || b.CapsuleDigest != digest(in.CapsuleBytes) {
 		return Verification{}, errors.New("release trust capsule binding mismatch")
 	}
 	if manifest.BootstrapSHA != digest(trust.BootstrapJWS) || manifest.InitialProjectionSHA != digest(trust.InitialProjectionJWS) || !manifest.IssuedAt.Equal(trust.CreatedAt) {
 		return Verification{}, errors.New("manifest trust bootstrap, initial projection, or capsule time mismatch")
 	}
-	note, err := strictRawURLDecode(b.CheckpointNote, MaximumCheckpointData)
+	note, err := releasewire.StrictRawURLDecode(b.CheckpointNote, MaximumCheckpointData)
 	if err != nil {
 		return Verification{}, fmt.Errorf("checkpoint note: %w", err)
 	}
-	proofBytes, err := strictRawURLDecode(b.InclusionProof, MaximumCheckpointData)
+	proofBytes, err := releasewire.StrictRawURLDecode(b.InclusionProof, MaximumCheckpointData)
 	if err != nil {
 		return Verification{}, fmt.Errorf("inclusion proof: %w", err)
 	}
@@ -348,7 +349,7 @@ func Verify(in VerifyInput) (Verification, error) {
 		if in.Previous == nil {
 			return Verification{}, errReleasePredecessorConflict
 		}
-		if requireDigest(in.Previous.ManifestDigest) != nil || manifest.PreviousDigest != in.Previous.ManifestDigest {
+		if releasewire.RequireDigest(in.Previous.ManifestDigest) != nil || manifest.PreviousDigest != in.Previous.ManifestDigest {
 			return Verification{}, errReleasePredecessorConflict
 		}
 		if in.Previous.Head.Origin != head.Origin {
@@ -377,7 +378,7 @@ func Verify(in VerifyInput) (Verification, error) {
 		if !ok {
 			return Verification{}, errors.New("unknown witness domain key")
 		}
-		line, err := strictRawURLDecode(row.ExternalLine, MaximumWitnessLine)
+		line, err := releasewire.StrictRawURLDecode(row.ExternalLine, MaximumWitnessLine)
 		if err != nil {
 			return Verification{}, fmt.Errorf("witness %s line: %w", row.Domain, err)
 		}
@@ -438,7 +439,7 @@ func verifyManifest(compact []byte, key ProjectKey, keys KeySet) (releaseManifes
 		return releaseManifest{}, errors.New("manifest time horizon is invalid")
 	}
 	for _, value := range []string{wire.ActiveLocalProfileManifestDigest, wire.TrustBootstrapDigest, wire.InitialTrustProjectionDigest, wire.ReleaseVerificationTrustCapsuleDigest, wire.ImplementationLockIndexDigest, wire.CandidateCutRecordDigest, wire.PreviousDigest, wire.ArtifactSetDigest} {
-		if err := requireDigest(value); err != nil {
+		if err := releasewire.RequireDigest(value); err != nil {
 			return releaseManifest{}, err
 		}
 	}
@@ -715,7 +716,7 @@ func validateArtifactSuccessor(previous, current ArtifactIdentity) (bool, error)
 
 func validateAcceptedReleaseShape(entry AcceptedRelease) error {
 	for _, value := range []string{entry.ManifestDigest, entry.BundleDigest, entry.SignerIdentity, entry.Artifact.ArtifactSetDigest, entry.Artifact.ImplementationLockIndexDigest, entry.Artifact.CandidateCutRecordDigest, entry.ArtifactOriginManifestDigest, entry.ArtifactOriginBundleDigest} {
-		if requireDigest(value) != nil {
+		if releasewire.RequireDigest(value) != nil {
 			return errors.New("accepted release contains an invalid digest")
 		}
 	}
@@ -735,7 +736,7 @@ func validateAcceptedReleaseShape(entry AcceptedRelease) error {
 }
 
 func manifestApplicationID(runID string) (string, error) {
-	decoded, err := strictRawURLDecode(runID, 16)
+	decoded, err := releasewire.StrictRawURLDecode(runID, 16)
 	if err != nil || len(decoded) != 16 {
 		return "", errors.New("cannot derive manifest application ID from run ID")
 	}
@@ -808,7 +809,7 @@ func verifyProjectJWS(compact []byte, key ProjectKey, signedAt time.Time, keys K
 	if len(parts) != 3 {
 		return nil, errors.New("compact JWS must have three segments")
 	}
-	headerBytes, err := strictRawURLDecode(parts[0], 4096)
+	headerBytes, err := releasewire.StrictRawURLDecode(parts[0], 4096)
 	if err != nil {
 		return nil, err
 	}
@@ -823,14 +824,14 @@ func verifyProjectJWS(compact []byte, key ProjectKey, signedAt time.Time, keys K
 	if header.Alg != "ES256" || header.Kid != key.VersionID || header.Typ != expectedType {
 		return nil, errors.New("JWS protected header key or type mismatch")
 	}
-	payload, err := strictRawURLDecode(parts[1], MaximumManifestBytes)
+	payload, err := releasewire.StrictRawURLDecode(parts[1], MaximumManifestBytes)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := canonicalBytes(payload); err != nil {
+	if err := releasewire.ValidateJCS(payload); err != nil {
 		return nil, fmt.Errorf("JWS payload is not canonical JSON: %w", err)
 	}
-	signature, err := strictRawURLDecode(parts[2], 64)
+	signature, err := releasewire.StrictRawURLDecode(parts[2], 64)
 	if err != nil || len(signature) != 64 {
 		return nil, errors.New("JWS signature must be exact P1363 ES256")
 	}
@@ -1038,24 +1039,13 @@ func decodeHashPath(values []string) ([][32]byte, error) {
 	}
 	result := make([][32]byte, len(values))
 	for i, value := range values {
-		if err := requireDigest(value); err != nil {
+		if err := releasewire.RequireDigest(value); err != nil {
 			return nil, fmt.Errorf("invalid Merkle hash %d", i)
 		}
 		raw, _ := hex.DecodeString(value)
 		copy(result[i][:], raw)
 	}
 	return result, nil
-}
-
-func strictRawURLDecode(value string, maximum int) ([]byte, error) {
-	if len(value) > base64.RawURLEncoding.EncodedLen(maximum) || strings.Contains(value, "=") {
-		return nil, errors.New("base64url exceeds bound or contains padding")
-	}
-	decoded, err := base64.RawURLEncoding.Strict().DecodeString(value)
-	if err != nil || len(decoded) > maximum || base64.RawURLEncoding.EncodeToString(decoded) != value {
-		return nil, errors.New("non-canonical base64url")
-	}
-	return decoded, nil
 }
 
 func strictStdDecode(value string, maximum int) ([]byte, error) {
@@ -1067,98 +1057,7 @@ func strictStdDecode(value string, maximum int) ([]byte, error) {
 }
 
 func decodeExactJCS(data []byte, target any) error {
-	if _, err := canonicalBytes(data); err != nil {
-		return err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		return err
-	}
-	if decoder.Decode(new(any)) == nil {
-		return errors.New("trailing JSON value")
-	}
-	return nil
-}
-
-func decodeJCS(data []byte, target any) error {
-	if _, err := canonicalBytes(data); err != nil {
-		return err
-	}
-	return json.Unmarshal(data, target)
-}
-
-func canonicalBytes(data []byte) ([]byte, error) {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, err
-	}
-	if decoder.Decode(new(any)) == nil {
-		return nil, errors.New("trailing JSON value")
-	}
-	if err := rejectDuplicateMembers(data); err != nil {
-		return nil, err
-	}
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, err
-	}
-	canonical := bytes.TrimSuffix(buffer.Bytes(), []byte{'\n'})
-	if !bytes.Equal(canonical, data) {
-		return nil, errors.New("JSON is not exact canonical encoding")
-	}
-	return canonical, nil
-}
-
-func rejectDuplicateMembers(data []byte) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var walk func() error
-	walk = func() error {
-		token, err := decoder.Token()
-		if err != nil {
-			return err
-		}
-		delim, ok := token.(json.Delim)
-		if !ok {
-			return nil
-		}
-		switch delim {
-		case '{':
-			seen := map[string]bool{}
-			for decoder.More() {
-				nameToken, err := decoder.Token()
-				if err != nil {
-					return err
-				}
-				name, ok := nameToken.(string)
-				if !ok || seen[name] {
-					return errors.New("duplicate or invalid JSON member")
-				}
-				seen[name] = true
-				if err := walk(); err != nil {
-					return err
-				}
-			}
-			_, err = decoder.Token()
-			return err
-		case '[':
-			for decoder.More() {
-				if err := walk(); err != nil {
-					return err
-				}
-			}
-			_, err = decoder.Token()
-			return err
-		default:
-			return errors.New("invalid JSON delimiter")
-		}
-	}
-	return walk()
+	return releasewire.DecodeJCS(data, target, releasewire.DecodeOptions{DisallowUnknownFields: true})
 }
 
 func parseTime(value string) (time.Time, error) {
@@ -1176,19 +1075,8 @@ func parseCanonicalUint(value string) (uint64, error) {
 	return strconv.ParseUint(value, 10, 64)
 }
 
-func requireDigest(value string) error {
-	if len(value) != 64 || strings.ToLower(value) != value {
-		return errors.New("digest must be lowercase SHA-256 hex")
-	}
-	decoded, err := hex.DecodeString(value)
-	if err != nil || len(decoded) != 32 {
-		return errors.New("digest must be lowercase SHA-256 hex")
-	}
-	return nil
-}
-
 func validateRunID(value string) error {
-	decoded, err := strictRawURLDecode(value, 16)
+	decoded, err := releasewire.StrictRawURLDecode(value, 16)
 	if err != nil || len(decoded) != 16 {
 		return errors.New("run ID must be canonical base64url of 16 bytes")
 	}

@@ -1,6 +1,5 @@
 package bg.openwallet.statusservice
 
-import java.nio.charset.StandardCharsets
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -171,11 +170,4 @@ class RepublishingPairSnapshotHeartbeat(
             if (!objectStore.putIfAbsent(digest, published.compact)) throw StatusRefusal(RefusalCode.SNAPSHOT_INCOMPLETE)
         }
     }
-}
-
-internal fun compactPayload(compact: ExactBytes): tools.jackson.databind.node.ObjectNode {
-    val segments = compact.bytes().toString(StandardCharsets.US_ASCII).split('.')
-    if (segments.size != 3) throw StatusRefusal(RefusalCode.INVALID_WIRE)
-    return JSON.readTree(decodeB64(segments[1])) as? tools.jackson.databind.node.ObjectNode
-        ?: throw StatusRefusal(RefusalCode.INVALID_WIRE)
 }

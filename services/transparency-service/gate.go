@@ -3,6 +3,8 @@ package transparency
 import (
 	"errors"
 	"fmt"
+
+	releasewire "bg.openwallet/services/transparency-service/wire"
 )
 
 const ReleaseEventType = "release"
@@ -35,13 +37,13 @@ func Submit(eventType string, prepare func() (ReleaseCommitment, error), sink Re
 	if err != nil {
 		return err
 	}
-	if err := requireDigest(commitment.ManifestDigest); err != nil {
+	if err := releasewire.RequireDigest(commitment.ManifestDigest); err != nil {
 		return fmt.Errorf("manifest digest: %w", err)
 	}
 	if commitment.ProvenanceURI == "" || commitment.PolicyVersion == "" || commitment.IssuerOrServiceID == "" {
 		return errors.New("release commitment fields are incomplete")
 	}
-	if err := requireDigest(commitment.ProvenanceDigest); err != nil {
+	if err := releasewire.RequireDigest(commitment.ProvenanceDigest); err != nil {
 		return fmt.Errorf("provenance digest: %w", err)
 	}
 	return sink.CommitRelease(commitment)
