@@ -117,6 +117,9 @@ val validationServiceTest by tasks.registering(JavaExec::class) {
     mainClass.set("bg.openwallet.validationservice.ValidationServiceTestKt")
     classpath = files(testClasses, mainClasses, componentRuntime, longfellowRuntime, opsKeysClasses, opsEvidenceClasses)
     jvmArgs("--enable-native-access=ALL-UNNAMED")
+    val nativeScratch = layout.buildDirectory.dir("native-test-scratch").get().asFile
+    systemProperty("java.io.tmpdir", nativeScratch.absolutePath)
+    doFirst { nativeScratch.mkdirs() }
     systemProperty("bgow.age-proof.worker", longfellowAgeProofWorkerJar.flatMap { it.archiveFile }.get().asFile.absolutePath)
     systemProperty("bgow.age-proof.worker.java", workerJavaHome.get().file("bin/java").asFile.absolutePath)
     workingDir(rootProject.projectDir)

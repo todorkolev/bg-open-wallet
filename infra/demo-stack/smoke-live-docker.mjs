@@ -174,7 +174,7 @@ function fixturePid(request) {
 }
 
 function compose(...args) {
-  return execFileSync("docker", ["compose", "-f", "docker-compose.yml", "--env-file", ".runtime/compose.env", ...args],
+  return execFileSync("docker", ["compose", "-f", "runtime.demo.yml", "--env-file", ".runtime/compose.env", ...args],
     { cwd: directory, timeout: 20_000, encoding: "utf8" }).trim();
 }
 

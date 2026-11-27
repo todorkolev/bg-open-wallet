@@ -26127,9 +26127,9 @@ def _generated_supporting_schemas() -> dict[str, dict[str, Any]]:
                         "apksigner_sha256": "b47549e373b895ce6ca620d0c7887e674d9615ffa837a86ac601dcfd04adb0f0",
                     },
                     "dependency_closure": {
-                        "artifacts": 1383,
-                        "components": 830,
-                        "metadata_sha256": "56dc6f8d54dcc366245af827204d1aecaf4da122f31cf7148c1392fbe38a7ae5",
+                        "artifacts": 1387,
+                        "components": 832,
+                        "metadata_sha256": "20d29a3272488b653b1fb09410e24bedd8ea373c26c19418bdb1d9c9d5c7aa2b",
                     },
                     "adoption": {
                         "compatibility": "AGP_9_2_1_KOTLIN_2_4_GRADLE_9_5_JDK_21_JVM_17",
@@ -26158,8 +26158,8 @@ def _generated_supporting_schemas() -> dict[str, dict[str, Any]]:
                         "circuit_manifest_sha256": "411830a6937cae26e1bb3ca48e0ba99d2a30899f5c8ef74ab48f327335521fb3",
                         "license_pom_count": 505,
                         "license_closure_sha256": "02adcbc8de26384b0f6bd4163760b5ae1e50dac1be508199a064d7efa979221a",
-                        "sbom_component_count": 830,
-                        "sbom_sha256": "65e0a5dff1da44f4f488c6fe8444bb205dfee34498abe1b40ca335347b0e5474",
+                        "sbom_component_count": 832,
+                        "sbom_sha256": "13a1de2337e49d55025050ba1b654748d44ca8175b9027e0e85375e4dc375f92",
                         "status": "ACCEPTED_FOUNDATION_ADOPTION",
                     },
                 }

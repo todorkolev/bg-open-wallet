@@ -279,6 +279,7 @@ internal fun testRunCertificateOracle() {
 /** The consumer sources whose literals the oracle guards (RP access first). */
 private val CanonCertificateOracleFiles = listOf(
     "adapters/rp-access-ca/src/main/kotlin/bg/openwallet/adapters/rpaccessca/RpAccessCa.kt",
+    "adapters/rp-access-ca/src/main/kotlin/bg/openwallet/adapters/rpaccessca/RpAccessValidator.kt",
     "services/validation-service/src/main/kotlin/bg/openwallet/validationservice/MdocEngine.kt",
     "services/validation-service/src/main/kotlin/bg/openwallet/validationservice/Primitives.kt",
     "services/validation-service/src/main/kotlin/bg/openwallet/validationservice/WalletAttestationEngine.kt",

@@ -3507,6 +3507,54 @@ private fun matchingBlocksIssuance(fixtureCase: CountryPairFixture, expected: Fa
     check(state.accessToken == null && state.issued.isEmpty() && state.record == null)
 }
 
+private fun matchingRefusalCompleteness() {
+    val clock = MutableClock(Instant.parse("2026-08-28T12:00:00Z"))
+    val transaction = persistenceTransaction("BBBBBBBBBBBBBBBBBBBBBA").copy(state = PairState.SOURCE_PENDING)
+    val exercised = mutableSetOf<FailureReason>()
+
+    fun source(
+        fixture: CountryPairFixture = CountryPairFixture.TRANSLITERATION,
+        overlay: MatchingOverlay = MatchingOverlay.SYNTHETIC_FULL_V1,
+        purpose: MatchingPurpose = MatchingPurpose.PID_ISSUANCE,
+        profile: MatchingProfile = MatchingProfile.FULL,
+        requestRun: String = transaction.runId,
+        countryPair: String = MATCHING_COUNTRY_PAIR,
+        submittedAt: Instant = clock.instant(),
+        unavailable: Boolean = false,
+    ): CrossBorderPidSource {
+        val generated = GeneratedCountryPairSource(clock) { fixture }
+        val matcher = SyntheticIdentityMatcher(overlay, transaction.runId, { endpoint, binding ->
+            check(!unavailable) { "synthetic matching source unavailable" }
+            generated.read(endpoint, binding)
+        }, clock)
+        val pid = CanonicalPidSource { error("A refused match must not reach the canonical PID source") }
+        return CrossBorderPidSource(pid, matcher) { binding ->
+            MatchingRequest(binding.copy(runId = requestRun), purpose, profile, countryPair, MATCHING_SOURCE_ENDPOINT,
+                submittedAt, MatchingAttributes("Élitsa Mariya", "Stoyanova", LocalDate.of(1990, 2, 3), "Sofiya"))
+        }
+    }
+
+    fun verify(reason: FailureReason, source: CrossBorderPidSource) {
+        expectReason(reason) { source.exactDecision(transaction, clock) }
+        exercised += reason
+    }
+
+    val noMatch = source(fixture = CountryPairFixture.DATE_VARIATION)
+    verify(FailureReason.MATCHING_NO_MATCH, noMatch)
+    verify(FailureReason.MATCHING_REPLAY_MARKER_CONFLICT, noMatch)
+    verify(FailureReason.MATCHING_AMBIGUOUS, source(fixture = CountryPairFixture.HOMONYMS))
+    verify(FailureReason.MATCHING_INSUFFICIENT, source(fixture = CountryPairFixture.MISSING_FIELDS))
+    verify(FailureReason.MATCHING_DISABLED, source(overlay = MatchingOverlay.SYNTHETIC_E2E_V1))
+    verify(FailureReason.MATCHING_WRONG_PURPOSE, source(purpose = MatchingPurpose.OTHER))
+    verify(FailureReason.MATCHING_WRONG_PROFILE, source(profile = MatchingProfile("other-profile", 1)))
+    verify(FailureReason.MATCHING_TRANSACTION_BINDING_MISMATCH, source(requestRun = "CCCCCCCCCCCCCCCCCCCCCA"))
+    verify(FailureReason.MATCHING_SOURCE_NOT_ALLOWLISTED, source(countryPair = "non-allowlisted-fixture"))
+    verify(FailureReason.MATCHING_STALE, source(submittedAt = clock.instant().minusSeconds(900)))
+    verify(FailureReason.MATCHING_SOURCE_UNAVAILABLE, source(unavailable = true))
+    check(exercised == FailureReason.entries.filter { it.name.startsWith("MATCHING_") }.toSet())
+    println("PROOF matching PID refusals=${exercised.size} completeness=exact")
+}
+
 private fun matchingSourceDoesNotBlockOtherPidRequests() {
     val reading = CountDownLatch(1)
     val release = CountDownLatch(1)
@@ -3544,6 +3592,7 @@ private fun matchingSourceDoesNotBlockOtherPidRequests() {
 
 private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "matching-exact-continues-issuance" to ::matchingAllowsIssuance,
+    "matching-refusal-completeness" to ::matchingRefusalCompleteness,
     "matching-source-does-not-block-unrelated-pid-requests" to ::matchingSourceDoesNotBlockOtherPidRequests,
     "matching-no-match-blocks-issuance" to { matchingBlocksIssuance(CountryPairFixture.DATE_VARIATION, FailureReason.MATCHING_NO_MATCH) },
     "matching-ambiguity-blocks-issuance" to { matchingBlocksIssuance(CountryPairFixture.HOMONYMS, FailureReason.MATCHING_AMBIGUOUS) },

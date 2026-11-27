@@ -1,5 +1,6 @@
 package bg.openwallet.integration.attestation
 
+import bg.openwallet.attestationprovider.AttestationStateStore
 import bg.openwallet.attestationprovider.BatchPhase
 import bg.openwallet.attestationprovider.B64
 import bg.openwallet.attestationprovider.BgowPad
@@ -8,6 +9,7 @@ import bg.openwallet.attestationprovider.ExactBytes
 import bg.openwallet.attestationprovider.FailureReason as AttestFailureReason
 import bg.openwallet.attestationprovider.Jcs
 import bg.openwallet.attestationprovider.Jose
+import bg.openwallet.attestationprovider.NonceState
 import bg.openwallet.attestationprovider.ProtocolFailure as AttestProtocolFailure
 import bg.openwallet.attestationprovider.PublicJwk
 import bg.openwallet.attestationprovider.StatusReference
@@ -15,6 +17,7 @@ import bg.openwallet.attestationprovider.TlsServerMaterial
 import bg.openwallet.attestationprovider.UnavailableEpochTerminalizer
 import bg.openwallet.attestationprovider.UnavailableStatusLifecycle
 import bg.openwallet.attestationprovider.JSON
+import bg.openwallet.integration.onboarding.MutableClock
 import bg.openwallet.pidprovider.PoaFamilyState
 import bg.openwallet.walletprovider.IssuanceKind
 import org.erdtman.jcs.JsonCanonicalizer
@@ -47,8 +50,8 @@ private fun testInitialAndDailyRealChain() {
         checkThat(initialResponse.body.size == Canon.credentialResponseBytes, "credential response padding drifted")
         checkThat(initialResponse.requestDataFrames == List(4) { 16_384 }, "credential request frame shape drifted")
         checkThat(initialResponse.responseDataFrames == List(64) { 16_384 }, "credential response frame shape drifted")
-        checkThat(initialResponse.elapsedMillis in Canon.releaseMinimumMillis..Canon.releaseMaximumMillis,
-            "credential response release window drifted: ${initialResponse.elapsedMillis}ms")
+        checkThat(initialResponse.releaseElapsedMillis in Canon.releaseMinimumMillis..Canon.releaseMaximumMillis,
+            "credential response release window drifted: ${initialResponse.releaseElapsedMillis}ms")
         val initialDecoded = decodeIssuedBatch(initialResponse.body, initial.targetKeys, chain.mdoc.signer)
         assertDecodedOracle(initialDecoded, chain.mdoc.teardown)
         checkThat(chain.ledger.normalNames() == Canon.initialConnections, "initial epoch was not exact five-leg order")
@@ -505,6 +508,21 @@ private fun exerciseAttestationReasons() {
     }
     expectAttest(AttestFailureReason.SIGNER_UNAVAILABLE) {
         TlsServerMaterial(attestEcKey(), emptyList())
+    }
+    val scratch = Files.createTempDirectory("attestation-reason-capacity-")
+    val statePath = scratch.resolve("state.jcs")
+    try {
+        val store = AttestationStateStore(statePath, MutableClock(Canon.now), maxLiveNonces = 1)
+        store.createNonce(NonceState("admitted", Canon.now, Canon.now.plusSeconds(300)))
+        val accepted = Files.readAllBytes(statePath)
+        expectAttest(AttestFailureReason.NONCE_CAPACITY) {
+            store.createNonce(NonceState("excess", Canon.now, Canon.now.plusSeconds(300)))
+        }
+        checkThat(store.nonce("excess") == null && accepted.contentEquals(Files.readAllBytes(statePath)),
+            "nonce capacity refusal mutated the durable store")
+    } finally {
+        Files.deleteIfExists(statePath)
+        Files.deleteIfExists(scratch)
     }
 }
 

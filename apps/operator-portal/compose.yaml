@@ -1,81 +1,20 @@
+# Repository-owned BGOW scaffold Compose profile for APP-OPERATOR.
+# Bounded skeleton over the admitted SYNTHETIC_FULL_V1 build root: it declares
+# the future inner image build binding only. It is not deployable runtime
+# evidence, it does not require the component Dockerfile or inner image to
+# exist yet, and it implements no transport, network or admission plane.
 name: bgow-app-operator
-
-x-portal: &portal
-  image: bgow/operator-portal:synthetic-full-v1
-  build:
-    context: ./build/operator-bff
-    dockerfile: ../../Dockerfile.kotlin-bff
-  command: ["--serve-static=true"]
-  profiles: ["synthetic-full-v1"]
-  read_only: true
-  user: "10001:10001"
-  tmpfs: [/tmp]
-  cap_drop: ["ALL"]
-  security_opt: ["no-new-privileges:true"]
-  pids_limit: 64
-  mem_limit: 256m
-  cpus: 0.5
-  expose: ["8080"]
-  healthcheck:
-    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz"]
-    interval: 15s
-    timeout: 3s
-    retries: 3
-
-x-operator-env: &operator-env
-  OPERATOR_ISSUER: "${OPERATOR_ISSUER:-}"
-  OPERATOR_TRUSTED_PROXY_CIDRS: "${OPERATOR_TRUSTED_PROXY_CIDRS:-}"
-
 services:
   app-operator:
-    <<: *portal
-    environment:
-      <<: *operator-env
-      OPERATOR_MODULE: audit
-      OPERATOR_BACKEND_ORIGIN: "${OPERATOR_AUDIT_BACKEND:-}"
-    labels:
-      org.bg-open-wallet.https-authority: audit.operator.bg-open-wallet.test
-    networks: [audit]
-  rp-registrar:
-    <<: *portal
-    environment:
-      <<: *operator-env
-      OPERATOR_MODULE: rp-registrar
-      OPERATOR_BACKEND_ORIGIN: "${OPERATOR_RP_BACKEND:-}"
-    labels:
-      org.bg-open-wallet.https-authority: rp-registrar.operator.bg-open-wallet.test
-    networks: [rp-registrar]
-  provider-registrar:
-    <<: *portal
-    environment:
-      <<: *operator-env
-      OPERATOR_MODULE: provider-registrar
-      OPERATOR_BACKEND_ORIGIN: "${OPERATOR_PROVIDER_BACKEND:-}"
-    labels:
-      org.bg-open-wallet.https-authority: provider-registrar.operator.bg-open-wallet.test
-    networks: [provider-registrar]
-  incident-review:
-    <<: *portal
-    environment:
-      <<: *operator-env
-      OPERATOR_MODULE: incident
-      OPERATOR_BACKEND_ORIGIN: "${OPERATOR_INCIDENT_BACKEND:-}"
-    labels:
-      org.bg-open-wallet.https-authority: incident-review.operator.bg-open-wallet.test
-    networks: [incident-review]
-  approval:
-    <<: *portal
-    environment:
-      <<: *operator-env
-      OPERATOR_MODULE: approval
-      OPERATOR_BACKEND_ORIGIN: "${OPERATOR_APPROVAL_BACKEND:-}"
-    labels:
-      org.bg-open-wallet.https-authority: approval.operator.bg-open-wallet.test
-    networks: [approval]
-
-networks:
-  audit: { internal: true }
-  rp-registrar: { internal: true }
-  provider-registrar: { internal: true }
-  incident-review: { internal: true }
-  approval: { internal: true }
+    build:
+      context: "."
+      dockerfile: "Dockerfile"
+    profiles:
+      - "scaffold"
+    network_mode: "none"
+    read_only: true
+    user: "1000:1000"
+    cap_drop:
+      - "ALL"
+    security_opt:
+      - "no-new-privileges:true"

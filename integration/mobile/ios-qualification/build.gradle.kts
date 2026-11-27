@@ -65,7 +65,7 @@ val swiftCoreTest by tasks.registering(Exec::class) {
     workingDir(rootProject.projectDir)
     commandLine(
         "swift", "test", "--package-path", "apps/ios-wallet",
-        "--scratch-path", "/work/swift-build/ios-qualification", "--jobs", "2",
+        "--scratch-path", "/work/swift-build/ios-wallet", "--jobs", "2",
     )
     environment("HOME", "/work/swift-home")
     environment("TMPDIR", "/work/swift-tmp")
@@ -75,7 +75,7 @@ val swiftCoreTest by tasks.registering(Exec::class) {
     })
     doFirst {
         file("/work/swift-home").mkdirs()
-        file("/work/swift-build/ios-qualification").mkdirs()
+        file("/work/swift-build/ios-wallet").mkdirs()
         file("/work/swift-tmp").mkdirs()
         check(!rootProject.file("apps/ios-wallet/Package.resolved").exists()) {
             "Package.resolved is prohibited for the dependency-free iOS package"

@@ -157,7 +157,7 @@ DECLARED_ATTRIBUTION_GOLDEN = (
     ("APP-AND", ('gradle/verification-metadata.xml',)),
     ("APP-IOS", ('gradle/verification-metadata.xml', 'package-lock.json')),
     ("APP-OPERATOR", ('gradle/verification-metadata.xml', 'package-lock.json')),
-    ("APP-SELFCARE", ('package-lock.json',)),
+    ("APP-SELFCARE", ('gradle/verification-metadata.xml',)),
     ("APP-VERIFIER", ('gradle/verification-metadata.xml', 'package-lock.json')),
     ("OPS-EVIDENCE", ('gradle/verification-metadata.xml',)),
     ("OPS-IAM", ('go.work.sum', 'gradle/verification-metadata.xml', 'infra/iam/spire-keymanager/go.sum')),
@@ -198,7 +198,7 @@ E2E_DECLARED_ATTRIBUTION_GOLDEN = (
     ("ADP-SUPPORT", ('gradle/verification-metadata.xml',)),
     ("APP-AND", ('gradle/verification-metadata.xml',)),
     ("APP-IOS", ('gradle/verification-metadata.xml',)),
-    ("APP-SELFCARE", ('package-lock.json',)),
+    ("APP-SELFCARE", ('gradle/verification-metadata.xml',)),
     ("APP-VERIFIER", ('package-lock.json',)),
     ("OPS-EVIDENCE", ('gradle/verification-metadata.xml',)),
     ("OPS-IAM", ('gradle/verification-metadata.xml',)),
@@ -1014,7 +1014,8 @@ class LockConsumptionTests(unittest.TestCase):
         descriptor.write_text(
             descriptor.read_text(encoding="utf-8")
             .replace("componentRuntime(libs.kotlin.stdlib)", "")
-            .replace("componentRuntime(libs.json.canonicalization)", ""),
+            .replace("componentRuntime(libs.json.canonicalization)", "")
+            .replace('componentRuntime("tools.jackson.core:jackson-databind:3.1.4")', ""),
             encoding="utf-8",
         )
         with self.assertRaisesRegex(registry.RegistryError, "NATIVE_LOCK_NOT_CONSUMED"):

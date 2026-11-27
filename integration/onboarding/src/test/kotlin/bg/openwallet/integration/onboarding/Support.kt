@@ -21,11 +21,16 @@ import bg.openwallet.walletprovider.P256PublicJwk
 import bg.openwallet.walletprovider.SignerBinding
 import bg.openwallet.walletprovider.StartBootstrapResult
 import bg.openwallet.walletprovider.StoredIssuance
+import bg.openwallet.walletprovider.TargetKeyDeviceEvidence
 import bg.openwallet.walletprovider.UnitRecord
+import bg.openwallet.walletprovider.UnitState
+import bg.openwallet.walletprovider.WalletLifecycleService
 import bg.openwallet.walletprovider.WalletProviderConfig
 import bg.openwallet.walletprovider.WalletProviderException
 import bg.openwallet.walletprovider.WalletProviderService
 import bg.openwallet.walletprovider.WalletRepository
+import bg.openwallet.walletprovider.WalletWorkloadProof
+import bg.openwallet.walletprovider.WebAuthnCredential
 import bg.openwallet.walletprovider.WebAuthnVerifier
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.BasicConstraints
@@ -254,11 +259,32 @@ internal class MemoryWalletRepository : WalletRepository {
         val current = bootstraps[attemptId] ?: throw WalletProviderException("WUA_REPLAY")
         bootstraps[attemptId] = current.copy(disposition = disposition)
     }
+    // This fixture exercises the single-unit onboarding profile. Fail closed
+    // if a test routes FULL recovery or verifier provisioning through it.
+    override fun findRecoveryEnrollment(attemptId: String): WebAuthnCredential? =
+        error("FULL recovery enrollment is outside the onboarding fixture")
+    override fun saveRecoveryEnrollment(attemptId: String, credential: WebAuthnCredential, now: Instant): Boolean =
+        error("FULL recovery enrollment is outside the onboarding fixture")
+    override fun linkAdditionalBootstrap(attemptId: String, accountHandle: String, now: Instant): Boolean =
+        error("FULL additional-unit bootstrap is outside the onboarding fixture")
+    override fun bindVerifierFixture(runId: String, fixtureDigest: String, keyDigests: Set<String>) {
+        error("Verifier provisioning is outside the onboarding fixture")
+    }
+    override fun reserveVerifierProvisioning(runId: String, unitHandle: String, now: Instant) {
+        error("Verifier provisioning is outside the onboarding fixture")
+    }
     @Synchronized override fun findUnit(unitHandle: String) = units[unitHandle]
     @Synchronized override fun findUnitByCredentialId(credentialId: String) = units.values.firstOrNull { it.webAuthn.credentialId == credentialId }
     @Synchronized override fun findUnitBySessionTokenHash(sessionTokenHash: String) =
         units.values.firstOrNull { it.sessionTokenHash == sessionTokenHash }
-    @Synchronized override fun commitActivation(attemptId: String, requestDigest: String, unit: UnitRecord): ActivationCommitResult {
+    @Synchronized override fun commitActivation(
+        attemptId: String,
+        requestDigest: String,
+        unit: UnitRecord,
+        maximumActiveUnits: Int,
+        now: () -> Instant,
+    ): ActivationCommitResult {
+        check(maximumActiveUnits == 1) { "The onboarding fixture supports only a single active unit" }
         val current = bootstraps[attemptId] ?: throw WalletProviderException("WUA_REPLAY")
         if (current.disposition == BootstrapDisposition.COMMITTED) {
             if (current.activationRequestDigest != requestDigest) throw WalletProviderException("WUA_BINDING_FAILED")
@@ -267,6 +293,10 @@ internal class MemoryWalletRepository : WalletRepository {
         if (current.disposition != BootstrapDisposition.OPEN || unit.accountHandle != current.accountHandle || unit.unitHandle != current.unitHandle) {
             throw WalletProviderException("WUA_REPLAY")
         }
+        if (!now().isBefore(current.expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
+        if (units.values.any {
+                it.accountHandle == unit.accountHandle && it.state in setOf(UnitState.OPERATIONAL, UnitState.VALID)
+            }) throw WalletProviderException("MAX_ACTIVE_UNITS_EXCEEDED")
         if (failActivationOnce) { failActivationOnce = false; throw WalletProviderException("WUA_AMBIGUOUS_RESULT") }
         units[unit.unitHandle] = unit
         bootstraps[attemptId] = current.copy(activationRequestDigest = requestDigest, disposition = BootstrapDisposition.COMMITTED)
@@ -340,12 +370,13 @@ internal data class WalletActivation(
 internal class WalletFixture(
     val clock: MutableClock = MutableClock(Canon.now),
     val repository: MemoryWalletRepository = MemoryWalletRepository(),
-    sharedRoot: LeafChain? = null,
+    sharedSigners: Pair<LeafChain, LeafChain>? = null,
 ) {
-    private val rootAndWia = sharedRoot ?: leafChain(clock.instant(), "Wallet WIA")
-    private val kaChain = leafChain(clock.instant(), "Wallet KA", rootAndWia.rootKey to rootAndWia.root)
+    private val rootAndWia = sharedSigners?.first ?: leafChain(clock.instant(), "Wallet WIA")
+    private val kaChain = sharedSigners?.second ?: leafChain(clock.instant(), "Wallet KA", rootAndWia.rootKey to rootAndWia.root)
     private val callbackSecret = ByteArray(32) { (it + 1).toByte() }
     private val adapterKey = ecKey()
+    private val pidCleanupKey = ecKey()
     private val statusSequence = AtomicInteger(0)
     val signingRoot: X509Certificate = rootAndWia.root
     val signingRootKey: KeyPair = rootAndWia.rootKey
@@ -353,7 +384,7 @@ internal class WalletFixture(
     val wiaLeaf: X509Certificate = rootAndWia.leaf
     val kaLeafKey: KeyPair = kaChain.leafKey
     val kaLeaf: X509Certificate = kaChain.leaf
-    fun sharedChain(): LeafChain = rootAndWia
+    fun sharedSignerChains(): Pair<LeafChain, LeafChain> = rootAndWia to kaChain
     val keyOperations = TestKeyOperations(mapOf("wp-wia-signer" to wiaLeafKey, "wp-ka-signer" to kaLeafKey))
     val config = WalletProviderConfig(
         Canon.profileId, Canon.profileWire.clientId, Canon.runId, Canon.plannedTeardown, Canon.now.plusSeconds(61 * 24 * 3600L),
@@ -365,6 +396,7 @@ internal class WalletFixture(
         SignerBinding("wp-wia-signer", listOf(Base64.getEncoder().encodeToString(wiaLeaf.encoded)), Base64.getEncoder().encodeToString(signingRoot.encoded)),
         mapOf(IssuanceKind.PID_MDOC to Canon.profileWire.issuer, IssuanceKind.PID_SD_JWT_VC to Canon.profileWire.issuer,
             IssuanceKind.PROOF_OF_AGE to "https://attest.bg-open-wallet.test"), callbackSecret,
+        pidCleanupWorkloadKey = pidCleanupKey.public,
     )
     fun service(): WalletProviderService = WalletProviderService(
         repository, WebAuthnVerifier(clock), DeviceEvidenceVerifier(adapterKey.public), keyOperations, config, clock,
@@ -373,6 +405,25 @@ internal class WalletFixture(
         },
     )
     var currentService = service()
+
+    fun cleanupFromPid(command: CleanupCommand): CleanupCommit {
+        val body = canonicalBytes(JSON.createObjectNode()
+            .put("command_sha256", command.commandDigest).put("issuance_id", command.issuanceId)
+            .put("ka_sha256", command.kaDigest).put("run_id", command.runId).put("wia_sha256", command.wiaDigest))
+        val credential = "pid-cleanup-v1"
+        val workload = "svc-pid"
+        val audience = WalletLifecycleService.EXPECTED_RECIPIENT_AUDIENCE
+        val timestamp = clock.instant().epochSecond.toString()
+        val prefix = listOf(WalletLifecycleService.WORKLOAD_PROOF_DOMAIN, credential, workload, audience,
+            "COMMIT_WIA_KA_CLEANUP", timestamp).joinToString(separator = "\n", postfix = "\n").toByteArray(Charsets.UTF_8)
+        val signature = Signature.getInstance("SHA256withECDSA").run {
+            initSign(pidCleanupKey.private)
+            update(prefix)
+            update(body)
+            sign()
+        }
+        return currentService.cleanup(command, WalletWorkloadProof(credential, workload, audience, timestamp, signature), body)
+    }
 
     fun activationCommand(
         start: StartBootstrapResult,
@@ -435,6 +486,7 @@ internal class WalletFixture(
         kind: IssuanceKind,
         nonce: String,
         targetKeys: List<KeyPair>,
+        issuer: String = Canon.profileWire.issuer,
     ): IssueCommand {
         val publicKeys = targetKeys.map(::walletJwk)
         val request = JSON.createObjectNode().put("c_nonce", nonce).put("credential_format", kind.name)
@@ -442,10 +494,29 @@ internal class WalletFixture(
                 publicKeys.forEach { key ->
                     keys.add(JSON.createObjectNode().put("crv", "P-256").put("kty", "EC").put("x", key.x).put("y", key.y))
                 }
-            }).put("profile_id", Canon.profileId).put("target_issuer", Canon.profileWire.issuer)
+            }).put("profile_id", Canon.profileId).put("target_issuer", issuer)
+        val orderedSpki = MessageDigest.getInstance("SHA-256")
+        targetKeys.forEach { orderedSpki.update(it.public.encoded) }
+        val payload = canonicalBytes(
+            JSON.createObjectNode()
+                .put("purpose", "bgow-ka-target-key-evidence-v1")
+                .put("run_id", Canon.runId)
+                .put("unit_handle", activation.result.unitHandle)
+                .put("issuance_process_id", processId)
+                .put("c_nonce", nonce)
+                .put("ordered_target_spki_sha256", java.util.HexFormat.of().formatHex(orderedSpki.digest()))
+                .put("key_storage", "iso_18045_high")
+                .put("user_authentication", "iso_18045_high")
+                .put("issued_at", clock.instant().toString()),
+        )
+        val signature = Signature.getInstance("SHA256withECDSA").run {
+            initSign(adapterKey.private)
+            update(payload)
+            sign()
+        }
         return IssueCommand(
-            checkNotNull(activation.result.sessionToken), processId, kind, Canon.profileWire.issuer, nonce, publicKeys,
-            sha256Hex(canonicalBytes(request)),
+            checkNotNull(activation.result.sessionToken), processId, kind, issuer, nonce, publicKeys,
+            sha256Hex(canonicalBytes(request)), TargetKeyDeviceEvidence(payload, signature),
         )
     }
 

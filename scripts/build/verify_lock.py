@@ -15,7 +15,7 @@ import component_registry as registry
 ROOT = Path(__file__).resolve().parents[2]
 LOCK_PATH = ROOT / "scripts/build/toolchains.lock.json"
 SCHEMA_PATH = ROOT / "packages/contracts/generated/implementation-locks/toolchains.schema.json"
-SCHEMA_SHA256 = "de4109da2385cdce5161a8b65c72b5fa2335eb4ac43d9a9db5509cca44c0b87e"
+SCHEMA_SHA256 = "57853809a11ddb8556decfedb5f6db203886e968102f2d73e2313b83b4798fd3"
 EXPECTED_TOOLS = [
     {"artifact_sha256": "ca5903a236a19a54a883a8695958d8516f9e39cc333bd1e3077f92ae38271cd6", "tool_id": "ANDROID", "version": "2.4.0"},
     {"artifact_sha256": "01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060", "tool_id": "ANDROID_BUILD_TOOLS", "version": "37.0.0"},
@@ -61,6 +61,7 @@ BUILD_IMAGES = {
     "docker.io/library/golang@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b",
     "docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d",
     "docker.io/library/swift@sha256:5660a92e47b0ab41a432952c08914998c5efa22eed74bb5025c3ddd9dd7ed9de",
+    "quay.io/keycloak/keycloak@sha256:f9ba7b2af90db8dc749a57ca9aedca51e840cb9224441ab546a968da941da900",
 }
 EXPECTED_MOBSF_MANIFEST = "5707fa55cfcd20fb76ea270300741ba49116f6d5d7cbe50537eb09b4c792232a"
 # The exact root npm workspace closure. BGOW-001.130 registers the

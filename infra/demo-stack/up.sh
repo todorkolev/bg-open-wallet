@@ -26,7 +26,7 @@ if [[ -e .runtime/started ]]; then
   printf '%s\n' 'A run already exists. Execute down.sh before starting a fresh run.' >&2
   exit 1
 fi
-compose=(docker compose -f docker-compose.yml --env-file .runtime/compose.env)
+compose=(docker compose -f runtime.demo.yml --env-file .runtime/compose.env)
 random_token() { node -p 'require("node:crypto").randomBytes(Number(process.argv[1])).toString("base64url")' "$1"; }
 if [[ ! -e .runtime/prepared ]]; then
   if [[ -e .runtime/compose.env ]] && [[ -n $("${compose[@]}" ps -a --quiet) ]]; then

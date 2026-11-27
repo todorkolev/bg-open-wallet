@@ -346,7 +346,7 @@ private func decryptAuditPresentation(_ compact: Data, recipient: WalletECDSAKey
     #expect(try await reopened.sign(reviewID: next.id, authorization: enrolled.evidence(next.id)).validation == .valid)
 }
 
-@Test func cborPreservesEightByteIntegerBoundariesAndCOSEAcceptsSlicedData() throws {
+@Test func cborRetainsEightByteIntegerBoundariesAndCOSEAcceptsSlicedData() throws {
     for (integer, hex): (Int64, String) in [
         (4_294_967_295, "1affffffff"),
         (4_294_967_296, "1b0000000100000000"),

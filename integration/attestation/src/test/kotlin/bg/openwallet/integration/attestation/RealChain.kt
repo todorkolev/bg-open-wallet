@@ -16,10 +16,7 @@ import bg.openwallet.integration.onboarding.Flow
 import bg.openwallet.integration.onboarding.MutableClock
 import bg.openwallet.integration.onboarding.PidFixture
 import bg.openwallet.integration.onboarding.WalletFixture
-import bg.openwallet.integration.onboarding.canonicalBytes
 import bg.openwallet.integration.onboarding.sha256
-import bg.openwallet.integration.onboarding.sha256Hex
-import bg.openwallet.integration.onboarding.walletJwk
 import bg.openwallet.pidprovider.ExactBytes as PidBytes
 import bg.openwallet.pidprovider.PidIssuanceService
 import bg.openwallet.pidprovider.PidController
@@ -33,7 +30,6 @@ import bg.openwallet.pidprovider.WalletCleanupCounterpart
 import bg.openwallet.walletprovider.CleanupCommand
 import bg.openwallet.walletprovider.IssuanceKind
 import bg.openwallet.walletprovider.IssuanceResult
-import bg.openwallet.walletprovider.IssueCommand
 import tools.jackson.databind.node.ObjectNode
 import org.springframework.core.io.buffer.DefaultDataBufferFactory
 import org.springframework.http.HttpHeaders
@@ -259,22 +255,8 @@ internal class RealPoaChain(
         val processId = if (epochOrdinal == 1) flow.issuanceId else {
             B64.encodeToString(sha256("${flow.issuanceId}-poa-$epochOrdinal".toByteArray()).copyOf(16))
         }
-        val publicKeys = keys.map(::walletJwk)
-        val request = bg.openwallet.integration.onboarding.JSON.createObjectNode()
-            .put("c_nonce", nonce)
-            .put("credential_format", IssuanceKind.PROOF_OF_AGE.name)
-            .put("issuance_process_id", processId)
-            .set("ordered_target_public_keys", bg.openwallet.integration.onboarding.JSON.createArrayNode().also { rows ->
-                publicKeys.forEach { key ->
-                    rows.add(bg.openwallet.integration.onboarding.JSON.createObjectNode().put("crv", "P-256")
-                        .put("kty", "EC").put("x", key.x).put("y", key.y))
-                }
-            })
-            .put("profile_id", Canon.rootProfileId)
-            .put("target_issuer", Canon.issuer)
-        val command = IssueCommand(
-            checkNotNull(flow.walletActivation.result.sessionToken), processId, IssuanceKind.PROOF_OF_AGE,
-            Canon.issuer, issuerNonce.nonce, publicKeys, sha256Hex(canonicalBytes(request)),
+        val command = wallet.issueCommand(
+            flow.walletActivation, processId, IssuanceKind.PROOF_OF_AGE, issuerNonce.nonce, keys, Canon.issuer,
         )
         return wallet.currentService.issue(command)
     }
@@ -352,7 +334,7 @@ internal class RealPoaChain(
 
     private fun wireRealWalletCleanup() {
         val counterpart = WalletCleanupCounterpart { command ->
-            wallet.currentService.cleanup(CleanupCommand(
+            wallet.cleanupFromPid(CleanupCommand(
                 command.commandDigest, command.runId, command.issuanceId, command.wiaDigest, command.kaDigest,
             )).compactReceipt
         }

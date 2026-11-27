@@ -11,6 +11,7 @@ import stat
 from pathlib import Path
 
 import component_registry
+from verify_lock import dockerfile_from_references
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,6 +125,10 @@ def artifacts(image_digest: str, config_digest: str, root: Path = ROOT) -> dict[
         ],
         "disposition": "DIAGNOSTIC_ONLY_NOT_RELEASE_EVIDENCE",
     }
+    image_materials = []
+    for reference in sorted(set(dockerfile_from_references(root / "scripts/build/Dockerfile"))):
+        image, sha256 = reference.split("@sha256:", 1)
+        image_materials.append({"uri": f"oci:{image}", "digest": {"sha256": sha256}})
     provenance = {
         "_type": "https://in-toto.io/Statement/v1",
         "subject": [{"name": "bgow-build-foundation", "digest": {"sha256": image_digest.removeprefix("sha256:")}}],
@@ -134,6 +139,7 @@ def artifacts(image_digest: str, config_digest: str, root: Path = ROOT) -> dict[
                 "externalParameters": {"profile_id": lock["profile_id"], "execution_overlay": lock["execution_overlay"]},
                 "internalParameters": {},
                 "resolvedDependencies": [
+                    *image_materials,
                     {"uri": "file:scripts/build/toolchains.lock.json", "digest": {"sha256": digest((root / "scripts/build/toolchains.lock.json").read_bytes())}},
                     {"uri": "file:input-manifest.json", "digest": {"sha256": digest(manifest_raw)}},
                     {"uri": "oci:bgow-mobsf-offline", "digest": {"sha256": mobile["container_manifest_sha256"]}},

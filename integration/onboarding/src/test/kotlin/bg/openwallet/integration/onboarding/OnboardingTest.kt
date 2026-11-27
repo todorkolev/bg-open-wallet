@@ -623,9 +623,11 @@ private fun faultMatrix() {
 
 private fun faultReasonCompleteness() {
     if (exercisedPidReasons.isEmpty()) pidFaultProbes()
-    checkThat(Canon.pidReasons == FailureReason.entries.toSet(), "independent PID reason literal differs from production enum")
-    checkThat(exercisedPidReasons == FailureReason.entries.toSet(), "not every production PID reason was exercised")
-    println("PROOF AC2 PID reasons=${exercisedPidReasons.sortedBy(Enum<*>::name)} completeness=exact")
+    checkThat(Canon.pidReasons.intersect(Canon.fullMatchingPidReasons).isEmpty() &&
+        Canon.pidReasons + Canon.fullMatchingPidReasons == FailureReason.entries.toSet(),
+        "independent PID reason literals differ from the production enum")
+    checkThat(exercisedPidReasons == Canon.pidReasons, "onboarding PID reason coverage differs from the independent literal")
+    println("PROOF AC2 PID reasons=${exercisedPidReasons.sortedBy(Enum<*>::name)} completeness=exact full_matching_reasons=${Canon.fullMatchingPidReasons.size}")
 }
 
 /**

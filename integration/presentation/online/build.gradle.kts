@@ -53,8 +53,9 @@ val testSources = files(localTestSources, trustStatusHarnessSource, serviceTestS
 val serviceClasspath = files(
     androidMain,
     verifierMain,
-    pidMain, pidRuntime, pidDatabaseTestRuntime,
+    // Borrowed status fixtures use internals from the friend output directory.
     statusMain, statusResources, statusRuntime, statusDatabaseTestRuntime,
+    pidMain, pidRuntime, pidDatabaseTestRuntime,
     trustMain, trustResources, trustRuntime,
     walletProviderMain, walletProviderRuntime, walletProviderDatabaseTestRuntime,
     opsKeysMain,

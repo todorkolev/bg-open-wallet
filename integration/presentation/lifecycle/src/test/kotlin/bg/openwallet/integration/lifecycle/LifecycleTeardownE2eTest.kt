@@ -582,7 +582,11 @@ private fun finalFixture(
     val authority = StatusAuthority()
     val seal = PrivateOperationSeal()
     val publisher = StatusListPublisher(PROFILE_ID, runId, "https://status.bg-open-wallet.test", signers, authority, seal)
-    val lists = StatusListType.entries.mapIndexed { index, type ->
+    val onboardingTypes = listOf(
+        StatusListType.WIA_CLIENT_STATUS, StatusListType.KA_KEY_STORAGE_STATUS, StatusListType.PID_MDOC,
+        StatusListType.PID_SD_JWT_VC, StatusListType.PROOF_OF_AGE_MDOC,
+    )
+    val lists = onboardingTypes.mapIndexed { index, type ->
         StatusList.create("$runId-$index", type, SecureRandom()).also { list ->
             val allocatable = (0 until 16_384).first { list.stateAt(it) == bg.openwallet.statusservice.IndexState.UNUSED_ALLOCATABLE }
             list.allocate(RandomIndexSource { allocatable })

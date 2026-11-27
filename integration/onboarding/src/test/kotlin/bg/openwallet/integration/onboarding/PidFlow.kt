@@ -3,6 +3,8 @@ package bg.openwallet.integration.onboarding
 import bg.openwallet.pidprovider.ActivationChallenge
 import bg.openwallet.pidprovider.ActivationCommand
 import bg.openwallet.pidprovider.AttestationProfile
+import bg.openwallet.pidprovider.AttestationSignerRole
+import bg.openwallet.pidprovider.AttestationSignerTrust
 import bg.openwallet.pidprovider.CanonicalPidDecision
 import bg.openwallet.pidprovider.CanonicalPidRecord
 import bg.openwallet.pidprovider.CanonicalPidSource
@@ -23,6 +25,7 @@ import bg.openwallet.pidprovider.PublicJwk
 import bg.openwallet.pidprovider.ReissuanceKind
 import bg.openwallet.pidprovider.SdJwtIssuer
 import bg.openwallet.pidprovider.SdJwtSignerMaterial
+import bg.openwallet.pidprovider.SignedAttestationStatusResolver
 import bg.openwallet.pidprovider.TokenCommand
 import bg.openwallet.pidprovider.UnitInvalidationExpectation
 import bg.openwallet.pidprovider.UnitInvalidationEvidence
@@ -30,19 +33,22 @@ import bg.openwallet.pidprovider.VerifiedPoaConsentAuthority
 import bg.openwallet.pidprovider.VerifiedUnitInvalidationAuthority
 import bg.openwallet.pidprovider.WalletCleanup
 import bg.openwallet.pidprovider.WalletCleanupReceipt
-import bg.openwallet.walletprovider.IssueCommand
 import bg.openwallet.walletprovider.IssuanceKind
 import bg.openwallet.walletprovider.IssuanceResult
 import COSE.Message
 import COSE.Sign1Message
 import com.upokecenter.cbor.CBORObject
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.security.KeyPair
 import java.security.SecureRandom
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Duration
+import java.time.Instant
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.DeflaterOutputStream
 
 internal data class Flow(
     val issuanceId: String,
@@ -122,6 +128,19 @@ internal class PidFixture(
     }
     private val cleanup = WalletCleanup { command -> WalletCleanupReceipt(command.commandDigest, true) }
     private val statusRandom = SecureRandom.getInstance("SHA1PRNG").apply { setSeed(ByteArray(32) { (it + 91).toByte() }) }
+    private val attestationTrust = AttestationSignerTrust(
+        walletRootFixture.signingRoot, setOf(walletRootFixture.wiaLeaf.publicKey), setOf(walletRootFixture.kaLeaf.publicKey),
+    )
+    private val statusProjections = mutableMapOf<AttestationSignerRole, Pair<Long, String>>()
+    private val validStatusList = ByteArrayOutputStream().also { buffer ->
+        DeflaterOutputStream(buffer).use { it.write(ByteArray(2048)) }
+    }.toByteArray()
+    private val attestationStatus = SignedAttestationStatusResolver(attestationTrust) { role ->
+        val now = clock.instant().epochSecond
+        val prior = statusProjections[role]
+        if (prior?.first == now) prior.second else
+            signedStatusProjection(role, Instant.ofEpochSecond(now)).also { statusProjections[role] = now to it }
+    }
     var service: PidIssuanceService = newService()
         private set
 
@@ -141,7 +160,24 @@ internal class PidFixture(
         poaGrantKey = poaGrantKey, poaTokenKey = poaTokenKey,
         walletCleanup = cleanup, consentAuthority = consentAuthority, unitInvalidationAuthority = invalidationAuthority,
         poaReleaseDelay = Duration.ZERO,
+        attestationSignerTrust = attestationTrust, attestationStatusResolver = attestationStatus,
     )
+
+    private fun signedStatusProjection(role: AttestationSignerRole, issuedAt: Instant): String {
+        val isWia = role == AttestationSignerRole.WIA
+        val signer = if (isWia) walletRootFixture.wiaLeafKey else walletRootFixture.kaLeafKey
+        val certificate = if (isWia) walletRootFixture.wiaLeaf else walletRootFixture.kaLeaf
+        val signerId = if (isWia) "wia-status-signer" else "ka-status-signer"
+        val uri = if (isWia) walletRootFixture.config.wiaStatusUri else walletRootFixture.config.kaStatusUri
+        val header = JSON.createObjectNode().put("alg", "ES256").put("typ", "statuslist+jwt")
+            .put("kid", deriveKeyVersionId(signerId, signer.public))
+            .set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(certificate.encoded)))
+        val payload = JSON.createObjectNode().put("iss", "https://status.bg-open-wallet.test").put("sub", uri)
+            .put("iat", issuedAt.epochSecond).put("exp", issuedAt.plusSeconds(2_678_400).epochSecond).put("ttl", 900)
+            .put("run_id", Canon.runId).put("profile_id", Canon.profileId)
+            .set("status_list", JSON.createObjectNode().put("bits", 1).put("lst", B64.encodeToString(validStatusList)))
+        return signJcs(header, payload, signer)
+    }
 
     private fun pidStoreByDefault(): PidStateStore {
         val bootstrap = PidIssuanceService(
@@ -181,7 +217,7 @@ internal class PidFixture(
         redirectUri: String = Canon.profileWire.androidRedirectUri,
     ): Flow {
         val wallet = if (sequence.get() == 1 && walletRootFixture.repository.stateCounts().all { it == 0 }) walletRootFixture
-            else WalletFixture(clock, sharedRoot = walletRootFixture.sharedChain())
+            else WalletFixture(clock, sharedSigners = walletRootFixture.sharedSignerChains())
         val activation = wallet.activate()
         val pending = par(issuanceId, wallet, activation, predecessor, kind, lostStatusCommit, redirectUri)
         val flow = token(pending, authorize(pending))
@@ -203,8 +239,8 @@ internal class PidFixture(
         val firstNonce = service.nonce(Canon.runId).nonce
         val wpNonce = wallet.registerNonce(activation, IssuanceKind.PID_MDOC, firstNonce)
         val processId = B64.encodeToString(sha256(issuanceId.toByteArray()).copyOf(16))
-        val firstWalletIssue = wallet.currentService.issue(walletIssueCommand(
-            activation, processId, IssuanceKind.PID_MDOC, wpNonce.nonce, mdocKey,
+        val firstWalletIssue = wallet.currentService.issue(wallet.issueCommand(
+            activation, processId, IssuanceKind.PID_MDOC, wpNonce.nonce, listOf(mdocKey),
         ))
         val ordinary = ecKey()
         val poa = ecKey()
@@ -262,8 +298,8 @@ internal class PidFixture(
     fun finishPair(flow: Flow): Flow {
         val nonce = service.nonce(Canon.runId).nonce
         val wpNonce = flow.wallet.registerNonce(flow.walletActivation, IssuanceKind.PID_SD_JWT_VC, nonce)
-        val walletIssue = flow.wallet.currentService.issue(walletIssueCommand(
-            flow.walletActivation, flow.processId, IssuanceKind.PID_SD_JWT_VC, wpNonce.nonce, flow.sdJwtKey,
+        val walletIssue = flow.wallet.currentService.issue(flow.wallet.issueCommand(
+            flow.walletActivation, flow.processId, IssuanceKind.PID_SD_JWT_VC, wpNonce.nonce, listOf(flow.sdJwtKey),
         ))
         checkThat(walletIssue.wia.compactJwt == flow.wia, "WP did not retain one-process WIA across PID formats")
         checkThat(walletIssue.ka.targetKeys.single().publicKey == walletJwk(flow.sdJwtKey), "WP KA did not bind the SD-JWT target key")
@@ -433,22 +469,6 @@ internal class PidFixture(
             deriveKeyVersionId("pid-mdoc-document-signer", mismatchedKey.public), document.activation, document.teardown,
             mismatchedKey, document.documentSigner.encoded, document.iaca.encoded, document.crl.encoded,
         ), clock)
-    }
-
-    private fun walletIssueCommand(
-        activation: WalletActivation,
-        processId: String,
-        kind: IssuanceKind,
-        nonce: String,
-        target: KeyPair,
-    ): IssueCommand {
-        val targetJwk = walletJwk(target)
-        val request = JSON.createObjectNode().put("c_nonce", nonce).put("credential_format", kind.name)
-            .put("issuance_process_id", processId).set("ordered_target_public_keys", JSON.createArrayNode().add(
-                JSON.createObjectNode().put("crv", "P-256").put("kty", "EC").put("x", targetJwk.x).put("y", targetJwk.y),
-            )).put("profile_id", Canon.profileId).put("target_issuer", Canon.profileWire.issuer)
-        return IssueCommand(checkNotNull(activation.result.sessionToken), processId, kind, Canon.profileWire.issuer, nonce,
-            listOf(targetJwk), sha256Hex(canonicalBytes(request)))
     }
 
     private fun consentDecision(requestUri: String, ordinary: KeyPair, poa: KeyPair, proof: String): String = signJcs(

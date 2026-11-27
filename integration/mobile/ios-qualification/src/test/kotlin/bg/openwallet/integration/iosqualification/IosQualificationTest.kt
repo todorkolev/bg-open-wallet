@@ -257,7 +257,9 @@ private val regressions = listOf(
         expectFailure("CERTIFICATE_TBS_OUTER_ALGORITHM_MISMATCH", "TBS_OUTER_ALGORITHM") { AppleDerValidator.algorithms(mismatch) }
     },
     Regression("cms-content-signer-and-unique-path-validation-are-binding") {
-        val cms = Canon.resource("profile"); val content = Files.readAllBytes(Canon.root.resolve("apps/ios-wallet/BGOpenWalletApp/Info.plist"))
+        val cms = Canon.resource("profile")
+        // The signed test profile embeds the original plist as an immutable fixture.
+        val content = Files.readAllBytes(Canon.module.resolve("src/test/resources/signed-profile-content.plist"))
         val root = Canon.resource("root"); val intermediate = Canon.resource("intermediate")
         val rootCertificate = AppleDerValidator.certificate(root); val start = rootCertificate.notBefore.toInstant().plusSeconds(1)
         val end = AppleDerValidator.certificate(Canon.resource("code")).notAfter.toInstant().minusSeconds(1)

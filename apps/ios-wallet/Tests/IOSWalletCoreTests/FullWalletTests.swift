@@ -442,7 +442,7 @@ final class MemoryWalletStorage: DemoWalletStorage {
     }
 }
 
-@Test func corruptHistoryQuarantinesSeparatelyAcrossRestartAndPreservesCredentials() async throws {
+@Test func corruptHistoryIsQuarantinedAcrossRestartAndCredentialsSurvive() async throws {
     let storage = MemoryWalletStorage()
     let gateway = try demo(storage)
     try await activate(gateway)

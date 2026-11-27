@@ -1,7 +1,7 @@
 # Self-Care Portal
 
-The synthetic-full-v1 Compose profile runs the static Self-Care UI on the
-isolated FULL network. Set BGOW_FULL_NETWORK and
+The `synthetic-full-v1` Compose profile in [runtime.synthetic-full.yml](runtime.synthetic-full.yml)
+runs the static Self-Care UI on the isolated FULL network. Set BGOW_FULL_NETWORK and
 BGOW_SELFCARE_WALLET_PROVIDER_URL to the deployment's network and internal
 Kotlin Wallet Provider HTTP origin. The ingress serves the portal at
 https://selfcare.bg-open-wallet.test.

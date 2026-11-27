@@ -82,7 +82,7 @@ PARENT_COMPONENTS = (
     Component("ADP-SUPPORT", "adapters/support-reporting/COMPONENT.yaml", True, (GRADLE_LOCK,)),
     Component("APP-AND", "apps/android-wallet/COMPONENT.yaml", True, (GRADLE_LOCK,)),
     Component("APP-IOS", "apps/ios-wallet/COMPONENT.yaml", True, (GRADLE_LOCK,)),
-    Component("APP-SELFCARE", "apps/selfcare-portal/COMPONENT.yaml", True, (NPM_LOCK,)),
+    Component("APP-SELFCARE", "apps/selfcare-portal/COMPONENT.yaml", True, (GRADLE_LOCK,)),
     Component("APP-VERIFIER", "apps/verifier/COMPONENT.yaml", True, (NPM_LOCK,)),
     Component("OPS-EVIDENCE", "infra/evidence/COMPONENT.yaml", True, (GRADLE_LOCK,)),
     Component("OPS-IAM", "infra/iam/COMPONENT.yaml", True, (GRADLE_LOCK,)),
@@ -772,11 +772,13 @@ LOCK_CONSUMPTION: tuple[LockConsumption, ...] = (
         "APP-OPERATOR", NPM_LOCK, NPM_ROOT_WORKSPACE_SCRIPT, ROOT_PACKAGE_JSON, "apps/operator-portal",
     ),
     LockConsumption(
-        "APP-SELFCARE", NPM_LOCK, NPM_ROOT_WORKSPACE_SCRIPT, ROOT_PACKAGE_JSON, "apps/selfcare-portal",
+        "APP-SELFCARE", GRADLE_LOCK, GRADLE_BUILD_TREE_CONSUMER,
+        "integration/accessibility/build.gradle.kts", 'observableRepositoryRoot.resolve("apps/selfcare-portal/static")',
     ),
     LockConsumption(
         "APP-VERIFIER", GRADLE_LOCK, GRADLE_BUILD_TREE_CONSUMER,
-        "apps/verifier/android/build.gradle.kts", "apps/verifier",
+        "integration/mobile/android-qualification/src/main/kotlin/bg/openwallet/integration/androidqualification/Inputs.kt",
+        '"ANDROID_VERIFIER" to "apps/verifier"',
     ),
     LockConsumption(
         "APP-VERIFIER", NPM_LOCK, NPM_ROOT_WORKSPACE_SCRIPT, ROOT_PACKAGE_JSON, "apps/verifier",

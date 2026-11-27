@@ -96,24 +96,24 @@ val iosAccessibilityCoreTest by tasks.registering(Exec::class) {
     group = "verification"
     description = "Executes the shipped iOS shell accessibility semantics through XCTest"
     workingDir(moduleRoot)
-    val swiftHome = layout.buildDirectory.dir("swift-home")
-    val swiftCache = layout.buildDirectory.dir("swift-cache")
-    val swiftModuleCache = layout.buildDirectory.dir("swift-module-cache")
-    val swiftTmp = layout.buildDirectory.dir("swift-tmp")
-    doFirst {
-        swiftHome.get().asFile.mkdirs()
-        swiftCache.get().asFile.mkdirs()
-        swiftModuleCache.get().asFile.mkdirs()
-        swiftTmp.get().asFile.mkdirs()
+    val scratchRoot = if (observableRepositoryRoot != repositoryRoot) {
+        file("/work")
+    } else {
+        layout.buildDirectory.dir("swift-test").get().asFile
     }
-    environment("HOME", swiftHome.get().asFile.absolutePath)
-    environment("XDG_CACHE_HOME", swiftCache.get().asFile.absolutePath)
-    environment("CLANG_MODULE_CACHE_PATH", swiftModuleCache.get().asFile.absolutePath)
-    environment("SWIFTPM_MODULECACHE_OVERRIDE", swiftModuleCache.get().asFile.absolutePath)
-    environment("TMPDIR", swiftTmp.get().asFile.absolutePath)
+    val swiftHome = scratchRoot.resolve("swift-home")
+    val swiftTmp = scratchRoot.resolve("swift-tmp")
+    doFirst {
+        swiftHome.mkdirs()
+        swiftTmp.mkdirs()
+    }
+    environment("HOME", swiftHome.absolutePath)
+    environment("TMPDIR", swiftTmp.absolutePath)
     commandLine(
         "swift", "test",
         "--package-path", repositoryRoot.resolve("apps/ios-wallet").absolutePath,
+        "--scratch-path", scratchRoot.resolve("swift-build/ios-wallet").absolutePath,
+        "--jobs", "2",
         "--filter", "IOSWalletCoreTests.testAC1BilingualAccessibleShellEncryptedBoundariesAndPayloadFreeTelemetry",
     )
 }

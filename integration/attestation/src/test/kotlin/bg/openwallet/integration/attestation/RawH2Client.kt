@@ -16,7 +16,7 @@ internal data class H2Result(
     val body: ByteArray,
     val requestDataFrames: List<Int>,
     val responseDataFrames: List<Int>,
-    val elapsedMillis: Long,
+    val releaseElapsedMillis: Long,
     val tlsProtocol: String,
     val alpn: String,
 )
@@ -78,7 +78,10 @@ internal class RawH2Client(
             readFrame(input)
             readFrame(input)
             val headerFrame = readFrame(input)
-            check(headerFrame.type == 1 && headerFrame.stream == 1)
+            val releaseElapsedMillis = (System.nanoTime() - started) / 1_000_000
+            check(headerFrame.type == 1 && headerFrame.stream == 1) {
+                "Expected response HEADERS on stream 1, got frame type ${headerFrame.type} on stream ${headerFrame.stream}"
+            }
             val responseHeaders = decodeHeaders(headerFrame.payload)
             val status = responseHeaders.first { it.first == ":status" }.second.toInt()
             val data = java.io.ByteArrayOutputStream()
@@ -94,7 +97,7 @@ internal class RawH2Client(
             }
             return H2Result(
                 status, responseHeaders, data.toByteArray(), requestFrames, responseFrames,
-                (System.nanoTime() - started) / 1_000_000, socket.session.protocol, socket.applicationProtocol,
+                releaseElapsedMillis, socket.session.protocol, socket.applicationProtocol,
             )
         }
     }

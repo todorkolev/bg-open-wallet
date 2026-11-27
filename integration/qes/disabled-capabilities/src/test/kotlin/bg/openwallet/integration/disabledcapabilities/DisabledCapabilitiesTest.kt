@@ -114,8 +114,10 @@ private fun ac1DrivenDisabledRejections() {
     checkThat(validationExpected().keys == DisabledCapability.entries.toSet(), "independent outcome oracle is incomplete")
 
     val service = ValidationService()
-    val resolverField = ValidationService::class.java.getDeclaredField("keyStatusResolver").also { it.isAccessible = true }
-    checkThat(resolverField.get(service) == null, "disabled validation accidentally has a key/external collaborator")
+    for (name in listOf("statusKeyResolver", "pidSdJwtIssuerTrust")) {
+        val dependency = ValidationService::class.java.getDeclaredField(name).also { it.isAccessible = true }
+        checkThat(dependency.get(service) == null, "disabled validation unexpectedly has a $name collaborator")
+    }
     val sourceStateBefore = sourceState(
         ROOT.resolve("services/validation-service/src/main"),
         ROOT.resolve("infra/evidence/src/main"),

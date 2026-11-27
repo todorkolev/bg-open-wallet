@@ -685,12 +685,12 @@ private fun testTransportAndReleaseWindow() = Fixture("transport-window").use { 
     val headers = credentialHeaders(fixture.runId, request.accessToken, fixture.dpop(request.dpopKey, request.accessToken))
     val badFrame = fixture.client().exchange(headers, request.padded.bytes(), requestFrameSize = 8192)
     check(badFrame.status == 400 && badFrame.body.size == CanonicalAttestationProfile.credentialResponseBytes)
-    check(badFrame.elapsedMillis in CanonicalAttestationProfile.releaseMinimumMillis..CanonicalAttestationProfile.releaseMaximumMillis)
+    check(badFrame.releaseElapsedMillis in CanonicalAttestationProfile.releaseMinimumMillis..CanonicalAttestationProfile.releaseMaximumMillis)
     check(badFrame.responseHeaders.map { it.first } == listOf(":status", "content-type", "content-encoding", "content-length", "cache-control"))
     check(badFrame.responseDataFrames == List(64) { 16_384 })
     val reordered = headers.toMutableList().also { val first = it[4]; it[4] = it[5]; it[5] = first }
     val badOrder = fixture.client().exchange(reordered, request.padded.bytes())
-    check(badOrder.status == 400 && badOrder.elapsedMillis in
+    check(badOrder.status == 400 && badOrder.releaseElapsedMillis in
         CanonicalAttestationProfile.releaseMinimumMillis..CanonicalAttestationProfile.releaseMaximumMillis)
     check(runCatching { fixture.client().exchange(headers, request.padded.bytes(), headerTableSize = 1) }.isFailure)
     check(runCatching { fixture.client().exchange(headers, request.padded.bytes(), headerRepresentation = 0x00) }.isFailure)
@@ -699,7 +699,7 @@ private fun testTransportAndReleaseWindow() = Fixture("transport-window").use { 
         .exchange(headers, request.padded.bytes()) }.isFailure)
     check(runCatching { RawH2Client(fixture.port(), fixture.tls.root, applicationProtocols = arrayOf("http/1.1"))
         .exchange(headers, request.padded.bytes()) }.isFailure)
-    println("PROOF transport-and-release-window tls=1.3-only alpn=h2-only hpack=literal-never-indexed no_huffman=true table_zero=true exact_header_order=true request_bad_frame=refused response_frames=64x16384 release_ms=${badFrame.elapsedMillis}")
+    println("PROOF transport-and-release-window tls=1.3-only alpn=h2-only hpack=literal-never-indexed no_huffman=true table_zero=true exact_header_order=true request_bad_frame=refused response_frames=64x16384 release_ms=${badFrame.releaseElapsedMillis}")
 }
 
 private fun testIngressBoundsBeforeBodyRead() = Fixture("ingress-bounds").use { fixture ->
@@ -1119,7 +1119,8 @@ private fun credentialHeaders(runId: String, accessToken: String, dpop: String) 
 
 private data class H2Result(
     val status: Int, val responseHeaders: List<Pair<String, String>>, val body: ByteArray,
-    val responseDataFrames: List<Int>, val elapsedMillis: Long, val tlsProtocol: String, val alpn: String,
+    val responseDataFrames: List<Int>, val releaseElapsedMillis: Long, val elapsedMillis: Long,
+    val tlsProtocol: String, val alpn: String,
 )
 
 private class RawH2Client(
@@ -1165,14 +1166,19 @@ private class RawH2Client(
             }
             val started = System.nanoTime(); output.flush()
             readFrame(input); readFrame(input)
-            val headerFrame = readFrame(input); check(headerFrame.type == 1 && headerFrame.stream == 1)
+            val headerFrame = readFrame(input)
+            val releaseElapsedMillis = (System.nanoTime() - started) / 1_000_000
+            check(headerFrame.type == 1 && headerFrame.stream == 1) {
+                "Expected response HEADERS on stream 1, got frame type ${headerFrame.type} on stream ${headerFrame.stream}"
+            }
             val responseHeaders = decodeHeaders(headerFrame.payload); val status = responseHeaders.first { it.first == ":status" }.second.toInt()
             val data = java.io.ByteArrayOutputStream(); val sizes = mutableListOf<Int>()
             while (true) {
                 val frame = readFrame(input); if (frame.type == 7) break
                 if (frame.type == 0 && frame.stream == 1) { sizes += frame.payload.size; data.write(frame.payload); if (frame.flags and 1 != 0) break }
             }
-            return H2Result(status, responseHeaders, data.toByteArray(), sizes, (System.nanoTime() - started) / 1_000_000,
+            return H2Result(status, responseHeaders, data.toByteArray(), sizes, releaseElapsedMillis,
+                (System.nanoTime() - started) / 1_000_000,
                 socket.session.protocol, socket.applicationProtocol)
         }
     }

@@ -7,7 +7,7 @@ val compilerClasspath = files(fileTree(gradleLib) { include("*.jar") })
 val componentRoot = projectDir
 val mainClasses = layout.buildDirectory.dir("classes/main")
 val testClasses = layout.buildDirectory.dir("classes/test")
-val portalProxySource = "packages/policy-model/jvm/bg/openwallet/portal/PortalProxy.kt"
+val portalProxySource = "packages/policy-model/src/jvm/bg/openwallet/portal/PortalProxy.kt"
 val sharedPortalProxy = rootProject.file(portalProxySource).takeIf { it.isFile }
     ?: file("/workspace/$portalProxySource")
 val mainSources = files(

@@ -53,10 +53,10 @@ shape, serialized as JCS and carried as the payload of a DSSE v1 envelope signed
 only by an ephemeral nondeployable fixture key. Native fixture evidence binds
 the stored envelope bytes, not a substitute descriptor.
 
-One canonical defect remains unresolved rather than being papered over:
-
-- `ANDROID_VERIFIER` is fixed to the Node/TypeScript `apps/verifier` tree,
-  which contains no Android build source and cannot produce the required APK.
+`ANDROID_VERIFIER` binds the complete `apps/verifier` source tree, including the
+standalone Android build under `apps/verifier/android`. The source input proves
+which bytes are present. APK production and managed-device evidence are separate
+qualification steps.
 
 The hazard of accidentally publishing an apparently accepted input is removed
 by construction: this module contains no owner-instance file. Scratch-only

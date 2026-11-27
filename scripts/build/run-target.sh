@@ -5,16 +5,20 @@ readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly repository_root="$(cd -- "$script_dir/../.." && pwd)"
 readonly target="${1:-}"
 readonly required_targets="bootstrap dependency-probe web-dependency-probe npm-additivity-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
-readonly gradle_image="docker.io/library/gradle@sha256:03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6"
-readonly node_image="docker.io/library/node@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d"
-readonly go_image="docker.io/library/golang@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b"
 readonly toolchain_lock_sha256="$(sha256sum "$script_dir/toolchains.lock.json" | awk '{print $1}')"
 readonly scratch_root="${BGOW_DEPENDENCY_SCRATCH_ROOT:-$HOME/bgow-scratch}"
 readonly expected_android_toolchain_root="$scratch_root/copies/BGOW-001.82/toolchain-${toolchain_lock_sha256:0:24}"
-readonly retained_android_toolchain_root="$scratch_root/copies/BGOW-001.82/toolchain-0bd5bed71141a9769d12b999"
 android_toolchain_root="${BGOW_ANDROID_TOOLCHAIN_ROOT:-$expected_android_toolchain_root}"
-if [[ -z "${BGOW_ANDROID_TOOLCHAIN_ROOT:-}" && ! -e "$android_toolchain_root" && -d "$retained_android_toolchain_root" ]]; then
-  android_toolchain_root="$retained_android_toolchain_root"
+if [[ -z "${BGOW_ANDROID_TOOLCHAIN_ROOT:-}" && ! -e "$android_toolchain_root" ]]; then
+  # These prior locks use the same JDK tree. The container re-verifies that
+  # tree against the current lock before any workload can run it.
+  for retained_lock in 686ccb1a3425d97bd9b4a5b3 0bd5bed71141a9769d12b999; do
+    retained_root="$scratch_root/copies/BGOW-001.82/toolchain-$retained_lock"
+    if [[ -d "$retained_root" ]]; then
+      android_toolchain_root="$retained_root"
+      break
+    fi
+  done
 fi
 readonly android_toolchain_root
 
@@ -40,7 +44,13 @@ python3 -B "$script_dir/component_registry.py"
 [[ -d "$android_toolchain_root/jdk" && ! -L "$android_toolchain_root/jdk" ]] \
   || fail "accepted BGOW-001.82 JDK 21 tree absent: $android_toolchain_root/jdk"
 
-for image_reference in "$gradle_image" "$node_image" "$go_image"; do
+mapfile -t image_references < <(awk 'toupper($1) == "FROM" { print $2 }' "$script_dir/Dockerfile" | LC_ALL=C sort -u)
+[[ "${#image_references[@]}" -gt 0 ]] || fail "no build image inputs declared"
+for image_reference in "${image_references[@]}"; do
+  [[ "$image_reference" =~ ^[a-z0-9._/-]+@sha256:[0-9a-f]{64}$ ]] \
+    || fail "build image input is not pinned by digest: $image_reference"
+done
+for image_reference in "${image_references[@]}"; do
   if ! docker image inspect "$image_reference" >/dev/null 2>&1; then
     printf 'Pulling exact build input %s\n' "$image_reference"
     docker pull --platform linux/amd64 "$image_reference"

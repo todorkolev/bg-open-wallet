@@ -66,13 +66,15 @@ private val regressions = listOf(
         val androidRows = toolchainRows.filter { it["tool_id"] == "ANDROID" }
         checkThat(androidRows.size == 1, "ANDROID_TOOLCHAIN_ROW_COUNT:${androidRows.size}")
         checkThat(androidRows.single()["version"] == "2.4.0", "ANDROID_TOOLCHAIN_VERSION")
-        checkThat(Files.notExists(Canon.root.resolve("apps/verifier/build.gradle.kts")), "CANON_DEFECT_VERIFIER_ANDROID_BUILD_PRESENT")
-        checkThat(
-            Files.walk(Canon.root.resolve("apps/verifier")).use { paths ->
-                paths.filter(Files::isRegularFile).noneMatch { it.toString().endsWith(".kt") || it.toString().endsWith(".java") }
-            },
-            "CANON_DEFECT_VERIFIER_ANDROID_SOURCE_PRESENT",
-        )
+        val verifierRoot = Canon.root.resolve("apps/verifier/android")
+        for (required in listOf(
+            "build.gradle.kts",
+            "settings.gradle.kts",
+            "src/main/AndroidManifest.xml",
+            "src/main/kotlin/bg/openwallet/synthetic/verifier/MainActivity.kt",
+        )) {
+            checkThat(Files.isRegularFile(verifierRoot.resolve(required)), "VERIFIER_ANDROID_BUILD_INPUT_MISSING:$required")
+        }
     },
     Regression("owner-input-validator-covers-schema-and-prohibitions") {
         val valid = validOwnerInput()

@@ -318,7 +318,7 @@
             "qualification_lock_sha256": "1e5d366cae21f968f8a07fa6d53ac8a716f157ed77c50d01c8a96a0af15407ba",
             "run_id": "AQEBAQEBAQEBAQEBAQEBAQ",
             "schema_version": 1,
-            "toolchains_lock_sha256": "b62ebade9ad75c22051b580b4eced6ce69232cfe9627e374026fa0703f926d7c",
+            "toolchains_lock_sha256": "5c9ab29baa3d221d9b3f1e536607ce4d1f55312ee79b9d0e0086f94dea09f641",
             "trusted_time_proof_jws_sha256": "c7d0ca59b12e5761178adec4a4d4d6494dfe944333dd437f41ff34390151aab7"
           },
           "packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json": {
@@ -326,7 +326,7 @@
             "artifact_id": "android-verifier-apk",
             "artifact_sha256": "2bbdded560c80f9c37e4e1568e43537d88dde4d8c4a284f36796da8178a86def",
             "assessed_at": "2026-08-01T00:00:00Z",
-            "assessment_request_sha256": "c5b2f0e7cec5dacfd63addd6e9eeca93f47817ea4e8490564bef10882052771f",
+            "assessment_request_sha256": "f06fdaff904888b3c99fbfe05878ac0b4252ea54e9f49dbf9ff05f0df2d6da9b",
             "counts": {
               "ALLOWLISTED": 0,
               "CRITICAL": 0,
@@ -377,7 +377,7 @@
               "tool_id": "MOBSF",
               "version": "1.0"
             },
-            "toolchains_lock_sha256": "b62ebade9ad75c22051b580b4eced6ce69232cfe9627e374026fa0703f926d7c",
+            "toolchains_lock_sha256": "5c9ab29baa3d221d9b3f1e536607ce4d1f55312ee79b9d0e0086f94dea09f641",
             "trusted_time_proof_jws_sha256": "c7d0ca59b12e5761178adec4a4d4d6494dfe944333dd437f41ff34390151aab7"
           },
           "packages/contracts/generated/evidence/release-application-identity-purge-receipt-set-v1.schema.json": {
@@ -1582,8 +1582,8 @@
                     "sha256": "f65db23bc22145cc68f8513d2ef556602a3cd3f859cbe549528124d138872711"
                   }
                 ],
-                "sbom_component_count": 830,
-                "sbom_sha256": "65e0a5dff1da44f4f488c6fe8444bb205dfee34498abe1b40ca335347b0e5474",
+                "sbom_component_count": 832,
+                "sbom_sha256": "13a1de2337e49d55025050ba1b654748d44ca8175b9027e0e85375e4dc375f92",
                 "sources": [
                   {
                     "commit": "fe83ec6c4efa5f98bc2439c8b06e5eccd153aca0",
@@ -1609,9 +1609,9 @@
                 "status": "ACCEPTED_FOUNDATION_ADOPTION"
               },
               "dependency_closure": {
-                "artifacts": 1383,
-                "components": 830,
-                "metadata_sha256": "56dc6f8d54dcc366245af827204d1aecaf4da122f31cf7148c1392fbe38a7ae5"
+                "artifacts": 1387,
+                "components": 832,
+                "metadata_sha256": "20d29a3272488b653b1fb09410e24bedd8ea373c26c19418bdb1d9c9d5c7aa2b"
               },
               "executables": {
                 "adb_sha256": "a902be8f45c6c62e76c9efaf6947a0fa747c9cabd89a2ac8e0d16ecb30b3ed01",

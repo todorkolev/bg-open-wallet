@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly expected_lock_sha256="686ccb1a3425d97bd9b4a5b3cd36b469e59daf3cdb68a796da79db315390665b"
+readonly expected_lock_sha256="fe5312431045e52a2dcad649bcdb45b0bb86ceeccb9a5dbde64cf43cfc2989fb"
 readonly dependency_verification_mode="strict"
 readonly required_targets="bootstrap dependency-probe web-dependency-probe npm-additivity-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
 readonly target="${1:-}"
@@ -249,6 +249,16 @@ stage_gradle_projects() {
 }
 
 stage_gradle_projects
+
+# The BFF regressions read the shipped static files through their checkout
+# paths. These portals have no root Gradle project or npm workspace to stage.
+for portal in selfcare-portal verifier; do
+  portal_static="/workspace/apps/$portal/static"
+  [[ -f "$portal_static/index.html" ]] || fail "portal static source is missing: $portal_static"
+  mkdir -p "$work_root/apps/$portal"
+  ln -s "$portal_static" "$work_root/apps/$portal/static"
+done
+ln -s /workspace/upstream "$work_root/upstream"
 
 swift_package_dirs() {
   local manifest package_dir relative
@@ -514,7 +524,7 @@ case "$target" in
     run_go_workspace go list
     ;;
   verify)
-    run_gradle check
+    run_gradle check --continue
     run_npm_ci
     run_web_dependency_probe
     run_npm_script format:check
