@@ -13,6 +13,7 @@ internal class ErasableByteBuffer(val bytes: ByteArray, val kind: BufferKind) {
 internal class ProximitySessionEraser(
     private val erase: (ErasableByteBuffer) -> Unit = ErasableByteBuffer::erase,
 ) : AutoCloseable {
+    private val channels = mutableListOf<AutoCloseable>()
     private val buffers = mutableListOf<ErasableByteBuffer>()
 
     fun own(bytes: ByteArray, kind: BufferKind = BufferKind.TEMPORARY): ByteArray {
@@ -20,9 +21,24 @@ internal class ProximitySessionEraser(
         return bytes
     }
 
+    fun <T : AutoCloseable> own(channel: T): T {
+        channels += channel
+        return channel
+    }
+
     override fun close() {
-        buffers.asReversed().forEach(erase)
-        check(buffers.all(ErasableByteBuffer::isErased)) { "Proximity erasure failed" }
-        buffers.clear()
+        try {
+            channels.asReversed().forEach(AutoCloseable::close)
+        } finally {
+            channels.clear()
+            try {
+                buffers.asReversed().forEach(erase)
+                check(buffers.all(ErasableByteBuffer::isErased)) { "Proximity erasure failed" }
+            } finally {
+                // Complete the wipe even if an erasure hook throws or reports a failure.
+                buffers.forEach(ErasableByteBuffer::erase)
+                buffers.clear()
+            }
+        }
     }
 }

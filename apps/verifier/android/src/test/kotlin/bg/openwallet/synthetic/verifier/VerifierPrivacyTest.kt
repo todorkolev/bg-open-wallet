@@ -3,6 +3,8 @@ package bg.openwallet.synthetic.verifier
 import bg.openwallet.androidwallet.LocalDiagnosticRecord
 import bg.openwallet.androidwallet.PayloadFreeTelemetryPolicy
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -35,6 +37,26 @@ class VerifierPrivacyTest {
             assertThrows(IllegalArgumentException::class.java) {
                 PayloadFreeTelemetryPolicy.admit(control.copy(payload = canary.toByteArray()))
             }
+        }
+    }
+
+    @Test fun localizedDecisionsAndExchangeDetailsHaveMatchingResources() {
+        val xml = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        fun strings(folder: String): Map<String, String> {
+            val rows = xml.parse(sources.resolve("res/$folder/strings.xml")).getElementsByTagName("string")
+            return (0 until rows.length).associate { index ->
+                val row = rows.item(index)
+                row.attributes.getNamedItem("name").nodeValue to row.textContent
+            }
+        }
+        val bg = strings("values")
+        val en = strings("values-en")
+        assertEquals(bg.keys, en.keys)
+        assertTrue((bg.values + en.values).all(String::isNotBlank))
+        assertFalse("banner" in bg)
+        assertFalse("demo_mode" in bg)
+        for (id in listOf("adult_confirmed", "adult_unconfirmed", "refused", "show_protocol_details", "hide_protocol_details")) {
+            assertTrue(bg.getValue(id) != en.getValue(id))
         }
     }
 

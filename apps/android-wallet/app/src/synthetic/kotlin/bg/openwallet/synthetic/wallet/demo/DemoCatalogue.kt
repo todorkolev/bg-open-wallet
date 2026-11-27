@@ -11,6 +11,8 @@ import bg.openwallet.synthetic.wallet.digest
 import bg.openwallet.synthetic.wallet.gateway.*
 import bg.openwallet.synthetic.wallet.json
 import bg.openwallet.synthetic.wallet.net.CATALOGUE_MEMBERSHIP_PROFILE
+import bg.openwallet.synthetic.wallet.net.CATALOGUE_MEMBERSHIP_TYPE
+import bg.openwallet.synthetic.wallet.net.syntheticMembershipTrust
 import bg.openwallet.synthetic.wallet.net.MEMBERSHIP_ORIGIN
 import bg.openwallet.synthetic.wallet.sha
 import bg.openwallet.synthetic.wallet.zkp.LongfellowAndroidProver
@@ -19,7 +21,6 @@ import java.security.interfaces.ECPublicKey
 import java.time.Clock
 
 internal const val DEMO_CATALOGUE_RUN = "android-wallet-demo"
-internal const val CATALOGUE_MEMBERSHIP_TYPE = "urn:bg-open-wallet:synthetic:demo-membership:1"
 
 internal class DemoCatalogue(private val clock: Clock, sdk: Int = 37, abi: String = "x86_64") {
     private val key = p256()
@@ -27,7 +28,8 @@ internal class DemoCatalogue(private val clock: Clock, sdk: Int = 37, abi: Strin
         digest("android-wallet-demo".toByteArray()), sdk, abi,
         LongfellowAndroidProver.CIRCUIT_SHA256, LongfellowAndroidProver.VERSION, LongfellowAndroidProver.PARAMETERS,
     )
-    val admission = CatalogueAdmission(DEMO_CATALOGUE_RUN, key.public as ECPublicKey, clock, MemoryCatalogueCheckpoint())
+    val admission = CatalogueAdmission(DEMO_CATALOGUE_RUN, key.public as ECPublicKey, clock, MemoryCatalogueCheckpoint(),
+        membershipTrust = syntheticMembershipTrust)
 
     fun refresh() {
         envelope().inputStream().use(admission::refreshFrom)

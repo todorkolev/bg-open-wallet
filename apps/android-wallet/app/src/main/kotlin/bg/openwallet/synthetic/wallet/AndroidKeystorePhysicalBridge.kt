@@ -38,16 +38,17 @@ internal class AndroidKeystorePhysicalBridge(
     private val keys: PhysicalSigningKeys,
     private val authenticate: (Signature) -> Unit,
 ) : PhysicalAndroidKeyBridge {
-    constructor(context: Context, prompt: PlatformSigningPrompt) : this(AndroidSigningKeys(context), prompt::authenticate)
+    constructor(context: Context, prompt: PlatformSigningPrompt) : this(AndroidSigningKeys.open(context), prompt::authenticate)
 
     private data class AuthorizedOperation(val authorization: KeyAuthorization, val signature: Signature, val expires: Long)
+    private val authenticating = mutableMapOf<OpaqueKeyHandle, Any>()
     private val pending = mutableMapOf<OpaqueKeyHandle, AuthorizedOperation>()
     private val usedSequences = mutableMapOf<OpaqueKeyHandle, MutableSet<Long>>()
 
     @Synchronized
     override fun createSigningKey(keyId: String): OpaqueKeyHandle {
         require(keyId.length in 1..96 && keyId.all { it in '!'..'~' })
-        val handle = OpaqueKeyHandle("bgow.physical.sign." + digest(keyId.toByteArray(Charsets.UTF_8)))
+        val handle = OpaqueKeyHandle(SIGNING_ALIAS_PREFIX + digest(keyId.toByteArray(Charsets.UTF_8)))
         keys.create(handle.value)
         usedSequences[handle] = mutableSetOf()
         return handle
@@ -59,17 +60,27 @@ internal class AndroidKeystorePhysicalBridge(
         return keys.publicKey(handle.value)
     }
 
-    @Synchronized
     override fun freshAuthorization(handle: OpaqueKeyHandle, operation: String, sequence: Long): KeyAuthorization {
-        val sequences = requireNotNull(usedSequences[handle]) { "Unknown signing key" }
-        require(operation == "SIGN" && sequence > 0 && sequence !in sequences)
-        pending.remove(handle)
-        val signature = keys.signer(handle.value)
-        authenticate(signature)
-        val authorization = KeyAuthorization(handle, operation, sequence, reference(32))
-        sequences.add(sequence)
-        pending[handle] = AuthorizedOperation(authorization, signature, System.nanoTime() + TimeUnit.SECONDS.toNanos(30))
-        return authorization
+        val attempt = Any()
+        val signature = synchronized(this) {
+            val sequences = requireNotNull(usedSequences[handle]) { "Unknown signing key" }
+            require(operation == "SIGN" && sequence > 0 && sequence !in sequences)
+            check(handle !in authenticating) { "Signing authorization is already in progress" }
+            pending.remove(handle)
+            keys.signer(handle.value).also { authenticating[handle] = attempt }
+        }
+        try {
+            authenticate(signature)
+            return synchronized(this) {
+                check(authenticating[handle] === attempt) { "Signing key changed during authorization" }
+                val authorization = KeyAuthorization(handle, operation, sequence, reference(32))
+                usedSequences.getValue(handle).add(sequence)
+                pending[handle] = AuthorizedOperation(authorization, signature, System.nanoTime() + TimeUnit.SECONDS.toNanos(30))
+                authorization
+            }
+        } finally {
+            synchronized(this) { authenticating.remove(handle, attempt) }
+        }
     }
 
     @Synchronized
@@ -88,11 +99,14 @@ internal class AndroidKeystorePhysicalBridge(
         require(handle in usedSequences) { "Unknown signing key" }
         pending.remove(handle)
         keys.destroy(handle.value)
+        authenticating.remove(handle)
         usedSequences.remove(handle)
     }
 }
 
-private class AndroidSigningKeys(context: Context) : PhysicalSigningKeys {
+private const val SIGNING_ALIAS_PREFIX = "bgow.physical.sign."
+
+private class AndroidSigningKeys private constructor(context: Context) : PhysicalSigningKeys {
     private val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
     private val hasStrongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
 
@@ -163,13 +177,32 @@ private class AndroidSigningKeys(context: Context) : PhysicalSigningKeys {
 
     private fun privateKey(alias: String): PrivateKey = store.getKey(alias, null) as PrivateKey
 
-    private companion object { const val PROVIDER = "AndroidKeyStore" }
+    companion object {
+        private const val PROVIDER = "AndroidKeyStore"
+        private var reconciled = false
+
+        @Synchronized
+        fun open(context: Context): AndroidSigningKeys = AndroidSigningKeys(context).also { keys ->
+            if (!reconciled) {
+                // These aliases belong to in-memory signing operations only.
+                keys.store.aliases().toList().filter { it.startsWith(SIGNING_ALIAS_PREFIX) }.forEach(keys::destroy)
+                reconciled = true
+            }
+        }
+    }
 }
 
 internal class PlatformSigningPrompt(private val context: Context) {
     // Activity and signal are accessed on the main thread.
     private var activity: Activity? = null
-    private var current: CancellationSignal? = null
+    private data class PromptAttempt(val signal: CancellationSignal, val result: CompletableFuture<Unit>) {
+        fun cancel() {
+            result.completeExceptionally(SecurityException("Biometric authorization cancelled"))
+            signal.cancel()
+        }
+    }
+
+    private var current: PromptAttempt? = null
 
     fun attach(activity: Activity) {
         this.activity = activity
@@ -178,23 +211,26 @@ internal class PlatformSigningPrompt(private val context: Context) {
     fun detach(activity: Activity) {
         if (this.activity !== activity) return
         this.activity = null
-        current?.cancel()
+        val attempt = current
+        current = null
+        attempt?.cancel()
     }
 
     fun authenticate(signature: Signature) {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Biometric authorization requires a worker thread" }
         val result = CompletableFuture<Unit>()
         val signal = CancellationSignal()
+        val attempt = PromptAttempt(signal, result)
         val executor = context.mainExecutor
         executor.execute {
             try {
                 val host = checkNotNull(activity) { "Wallet is outside the foreground" }
                 check(!signal.isCanceled && current == null && !host.isFinishing && !host.isDestroyed)
-                current = signal
+                current = attempt
                 val prompt = BiometricPrompt.Builder(host)
                     .setTitle(host.getString(R.string.biometric_signing_title))
                     .setNegativeButton(host.getString(android.R.string.cancel), executor) { _, _ ->
-                        result.completeExceptionally(SecurityException("Biometric authorization cancelled"))
+                        attempt.cancel()
                     }
                 if (Build.VERSION.SDK_INT >= 30) {
                     prompt.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
@@ -221,8 +257,8 @@ internal class PlatformSigningPrompt(private val context: Context) {
             throw SecurityException("Signing authorization unavailable", failure.cause)
         } finally {
             executor.execute {
-                if (current === signal) current = null
-                signal.cancel()
+                if (current === attempt) current = null
+                attempt.cancel()
             }
         }
     }

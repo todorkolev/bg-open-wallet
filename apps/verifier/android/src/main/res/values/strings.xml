@@ -1,21 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Проверяващ BGOW</string>
-    <string name="brand" translatable="false">BG Open Wallet</string>
-    <string name="banner" translatable="false">SYNTHETIC TEST / NOT CERTIFIED</string>
-    <string name="demo_mode">Демо режим</string>
+    <string name="brand">BG Open Wallet</string>
     <string name="language_bg">Български</string>
     <string name="language_en">Английски</string>
     <string name="back">Назад</string>
     <string name="verifier_title">Проверка на място</string>
-    <string name="verifier_intro">Проверете за пълнолетие с тестов QR код от портфейл.</string>
+    <string name="verifier_intro">Проверете за пълнолетие чрез QR код от портфейл.</string>
     <string name="profile">Профил на проверката</string>
     <string name="age_check">Проверка за пълнолетие 18+</string>
-    <string name="age_attribute" translatable="false">age_over_18</string>
     <string name="demo_scenario">Тестов сценарий</string>
     <string name="scenario_adult">С потвърдено пълнолетие</string>
     <string name="scenario_underage">Без доказателство за пълнолетие</string>
-    <string name="scenario_unset">ReaderAuth не е настроен</string>
+    <string name="scenario_unset">Не е настроено удостоверяване на проверяващия</string>
     <string name="scenario_null">Липсващ сертификат</string>
     <string name="scenario_foreign">Чужд корен на доверие</string>
     <string name="scenario_expired">Изтекъл сертификат</string>
@@ -23,36 +20,37 @@
     <string name="data_limit">Резултатът показва само дали пълнолетието е потвърдено.</string>
     <string name="exchange_title">Обмен с портфейла</string>
     <string name="exchange_intro">Заявката е само за доказателство за пълнолетие.</string>
-    <string name="exchange_start">Прочети тестовия QR код</string>
+    <string name="exchange_start">Прочети QR кода</string>
     <string name="exchange_working">Проверка в ход</string>
     <string name="session_details">Данни за обмена</string>
     <string name="engagement">Свързване с QR код</string>
-    <string name="engagement_waiting">В очакване на тестовия QR код</string>
+    <string name="engagement_waiting">В очакване на QR кода</string>
     <string name="engagement_parsed">Разчетен QR код · mdoc 1.0 · BLE GATT</string>
     <string name="session">Сесия ISO 18013-5</string>
     <string name="session_waiting">Предстои установяване на сесия</string>
     <string name="session_established">Установена сесия · ECDH / AES-GCM</string>
-    <string name="reader_auth" translatable="false">ReaderAuth</string>
     <string name="reader_waiting">Предстои проверка на сертификата</string>
-    <string name="reader_verified">Проверен тестов сертификат на RP</string>
+    <string name="reader_verified">Сертификатът на проверяващия е проверен</string>
     <string name="reader_refused">Удостоверяването на проверяващия е отказано</string>
-    <string name="result_title">Резултат от проверката</string>
-    <string name="adult_confirmed">Пълнолетието е потвърдено</string>
+    <string name="adult_confirmed">Пълнолетие потвърдено (18+)</string>
     <string name="adult_confirmed_detail">Портфейлът предостави валидно доказателство за навършени 18 години.</string>
     <string name="adult_unconfirmed">Пълнолетието не е потвърдено</string>
     <string name="adult_unconfirmed_detail">Портфейлът не предостави доказателство за навършени 18 години.</string>
     <string name="refused">Проверката е отказана</string>
-    <string name="refusal_unset">ReaderAuth не е настроен за този проверяващ.</string>
-    <string name="refusal_missing">Проверяващият не предостави сертификат за ReaderAuth.</string>
+    <string name="refusal_unset">Проверяващият няма настроено удостоверяване.</string>
+    <string name="refusal_missing">Проверяващият не предостави сертификат.</string>
     <string name="refusal_foreign">Сертификатът на проверяващия е издаден от непознат корен на доверие.</string>
     <string name="refusal_expired">Срокът на сертификата на проверяващия е изтекъл.</string>
     <string name="refusal_future">Сертификатът на проверяващия още не е валиден.</string>
     <string name="refusal_unregistered">Сертификатът на проверяващия не е регистриран.</string>
-    <string name="refusal_no_key">Ключът за ReaderAuth е недостъпен.</string>
-    <string name="refusal_wrong_key">Ключът за ReaderAuth не съответства на регистрирания сертификат.</string>
-    <string name="refusal_invalid">Удостоверяването с ReaderAuth е невалидно.</string>
+    <string name="refusal_no_key">Ключът за удостоверяване е недостъпен.</string>
+    <string name="refusal_wrong_key">Ключът за удостоверяване не съответства на регистрирания сертификат.</string>
+    <string name="refusal_invalid">Удостоверяването на проверяващия е невалидно.</string>
     <string name="refusal_exchange">Обменът не завърши успешно.</string>
     <string name="erasure">Суровите данни от сесията са изтрити</string>
     <string name="erasure_failed">Изтриването на данните не е потвърдено</string>
     <string name="new_check">Нова проверка</string>
+    <string name="reader_auth">Удостоверяване на проверяващия</string>
+    <string name="show_protocol_details">Покажи подробности за обмена</string>
+    <string name="hide_protocol_details">Скрий подробностите за обмена</string>
 </resources>

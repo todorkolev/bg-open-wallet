@@ -11,7 +11,6 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -28,10 +27,11 @@ class WalletShellTest {
             val shell = ShellProjection(locale)
             assertEquals(CriticalFlow.entries.toSet(), shell.flows.keys)
             assertEquals(AccessibilityRole.HEADER, shell.title.role)
-            assertEquals(AccessibilityRole.ALERT, shell.banner.role)
             for (flow in CriticalFlow.entries) {
                 val expected = WalletShell.render(locale, flow, CertificationAssertion.SYNTHETIC_NOT_CERTIFIED)
                 assertEquals(expected, shell.flows[flow])
+                assertEquals(listOf(ShellSurface.TITLE, ShellSurface.FLOW_ACTION, ShellSurface.STATUS),
+                    expected.map { it.surface })
                 val action = shell.action(flow)
                 assertEquals(AccessibilityRole.BUTTON, action.role)
                 assertEquals(action.text, action.accessibleName)
@@ -42,7 +42,6 @@ class WalletShellTest {
             }
             assertEquals("flow_unit_activation", CriticalFlow.UNIT_ACTIVATION.testTag)
         }
-        assertNotEquals(ShellProjection(WalletLocale.BG).banner.text, ShellProjection(WalletLocale.EN).banner.text)
         assertEquals(if (SYNTHETIC_UI) "SYNTHETIC TEST / NOT CERTIFIED" else "NOT CERTIFIED", BUILD_QUALIFICATION)
     }
 

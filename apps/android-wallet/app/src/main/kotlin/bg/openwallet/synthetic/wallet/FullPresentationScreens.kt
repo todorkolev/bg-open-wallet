@@ -145,8 +145,7 @@ internal fun PredicateScreen(modifier: Modifier, actions: FullActions, mode: Con
         ScreenContent(Modifier.weight(1f)) {
             ScreenHeading(R.string.full_predicate, R.string.full_predicate_intro)
             InfoGroup {
-                InfoField(R.string.full_predicate_circuit, AGE_PREDICATE, "predicate_circuit")
-                InfoField(R.string.full_predicate_profile, "$AGE_PROFILE · 1")
+                InfoField(R.string.full_predicate_circuit, stringResource(R.string.claim_age), "predicate_circuit")
                 HorizontalDivider()
                 BodyText(R.string.full_predicate_private)
                 if (SYNTHETIC_UI && mode == ConnectionMode.DEMO) BodyText(R.string.full_predicate_fixture)
@@ -170,7 +169,7 @@ internal fun PredicateScreen(modifier: Modifier, actions: FullActions, mode: Con
                     actions.run({ request = it }) { startAgePredicate() }
                 }
             } else GroupSurface {
-                CheckRow(stringResource(R.string.claim_age), AGE_PREDICATE, checked, "predicate_checked", !actions.busy) { checked = it }
+                CheckRow(stringResource(R.string.claim_age), "", checked, "predicate_checked", !actions.busy) { checked = it }
             }
         }
         if (active != null) EqualDecision("predicate", !actions.busy, checked, { finish(false) }, { finish(true) })
@@ -214,7 +213,7 @@ internal fun PaymentScreen(modifier: Modifier, actions: FullActions) {
                 Column {
                     PaymentType.entries.forEachIndexed { index, candidate ->
                         if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
-                        CheckRow(stringResource(candidate.label()), candidate.urn, type == candidate,
+                        CheckRow(stringResource(candidate.label()), "", type == candidate,
                             "payment_type_${candidate.name.lowercase(Locale.ROOT)}", !actions.busy) {
                             if (it) type = candidate
                         }

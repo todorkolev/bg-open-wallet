@@ -66,7 +66,7 @@ private val expectedExportOutcomes = listOf(
 )
 
 private val regressions = listOf(
-    Regression("AC1 bilingual accessible shell labels every critical flow synthetic", 1) {
+    Regression("AC1 bilingual accessible shell labels every critical flow", 1) {
         check(WalletLocale.entries.toList() == expectedWalletLocales)
         check(CriticalFlow.entries.toList() == expectedCriticalFlows)
         for (locale in expectedWalletLocales) {
@@ -74,14 +74,10 @@ private val regressions = listOf(
                 val rendered = WalletShell.render(locale, flow, CertificationAssertion.ABSENT)
                 check(rendered.map { it.surface }.toSet() == setOf(
                     ShellSurface.TITLE,
-                    ShellSurface.SYNTHETIC_BANNER,
                     ShellSurface.FLOW_ACTION,
                     ShellSurface.STATUS,
                 ))
                 check(rendered.all { it.text.isNotBlank() && it.accessibleName == it.text && !it.colorOnlyMeaning })
-                check(rendered.single { it.surface == ShellSurface.SYNTHETIC_BANNER }.text.lowercase().let {
-                    "синтетичен" in it || "synthetic" in it
-                })
             }
         }
     },
@@ -375,10 +371,6 @@ private fun assertFails(block: () -> Unit) {
 
 private fun expectedShellRendering(locale: WalletLocale, flow: CriticalFlow): List<AccessibleElement> {
     val title = "BG Open Wallet"
-    val banner = when (locale) {
-        WalletLocale.BG -> "Синтетичен тестов профил — не е реален портфейл"
-        WalletLocale.EN -> "Synthetic test profile — not a real wallet"
-    }
     val action = when (flow) {
         CriticalFlow.UNIT_ACTIVATION -> if (locale == WalletLocale.BG) "Активиране на портфейл" else "Activate wallet"
         CriticalFlow.PID_ISSUANCE_ACTIVATION -> if (locale == WalletLocale.BG) "Издаване и активиране на PID" else "Issue and activate PID"
@@ -386,13 +378,12 @@ private fun expectedShellRendering(locale: WalletLocale, flow: CriticalFlow): Li
         CriticalFlow.PROXIMITY_AUTHORIZATION -> if (locale == WalletLocale.BG) "Разрешаване на споделяне наблизо" else "Authorize proximity disclosure"
         CriticalFlow.LOST_UNIT_REPLACEMENT -> if (locale == WalletLocale.BG) "Замяна на изгубено устройство" else "Replace lost device"
         CriticalFlow.SELF_CARE_RECOVERY -> if (locale == WalletLocale.BG) "Независимо възстановяване" else "Independent recovery"
-        CriticalFlow.SYNTHETIC_SIGNING_VALIDATION -> if (locale == WalletLocale.BG) "Синтетично подписване и проверка" else "Synthetic signing and validation"
+        CriticalFlow.SYNTHETIC_SIGNING_VALIDATION -> if (locale == WalletLocale.BG) "Подписване и проверка" else "Signing and validation"
         CriticalFlow.RIGHTS_SUPPORT_HANDOFF -> if (locale == WalletLocale.BG) "Права и поддръжка" else "Rights and support"
     }
     val status = if (locale == WalletLocale.BG) "Готово" else "Ready"
     return listOf(
         expectedElement(ShellSurface.TITLE, AccessibilityRole.HEADER, title),
-        expectedElement(ShellSurface.SYNTHETIC_BANNER, AccessibilityRole.ALERT, banner),
         expectedElement(ShellSurface.FLOW_ACTION, AccessibilityRole.BUTTON, action),
         expectedElement(ShellSurface.STATUS, AccessibilityRole.STATUS, status, state = "READY"),
     )

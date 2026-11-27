@@ -1,5 +1,6 @@
 package bg.openwallet.synthetic.wallet.net
 
+import bg.openwallet.androidwallet.CatalogueMembershipTrust
 import java.net.URI
 import java.io.ByteArrayInputStream
 import java.security.KeyStore
@@ -15,6 +16,11 @@ internal class SyntheticTransport(private val allowDevLoopback: Boolean) : LiveT
     override fun admits(uri: URI, host: String): Boolean =
         uri.scheme == "https" && (host == "bg-open-wallet.test" || host.endsWith(".bg-open-wallet.test")) ||
             allowDevLoopback && admitsSyntheticLoopback(uri, host)
+
+    override fun catalogueMembershipTrust(base: URI?) = syntheticMembershipTrust
+
+    override fun admitsIssuerDevelopmentProxy(base: URI) =
+        allowDevLoopback && admitsSyntheticLoopback(base, base.host)
 
     override fun socketFactory(settings: LiveSettings) =
         settings.pinnedSocketFactory() ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED)
@@ -36,6 +42,13 @@ internal fun LiveSettings.pinnedSocketFactory(): SSLSocketFactory? {
     return SSLContext.getInstance("TLS").apply { init(null, trust.trustManagers, null) }.socketFactory
 }
 
+
+internal const val MEMBERSHIP_ORIGIN = "https://membership.issuer.bg-open-wallet.test"
+internal const val CATALOGUE_MEMBERSHIP_PROFILE = "synthetic-generic-attestation-v1"
+internal const val CATALOGUE_MEMBERSHIP_TYPE = "urn:bg-open-wallet:synthetic:demo-membership:1"
+internal val syntheticMembershipTrust = CatalogueMembershipTrust { issuer, profile, credentialType ->
+    issuer == MEMBERSHIP_ORIGIN && profile == CATALOGUE_MEMBERSHIP_PROFILE && credentialType == CATALOGUE_MEMBERSHIP_TYPE
+}
 
 internal val defaultLiveBases = mapOf(
     LiveService.CATALOGUE to "https://catalogue.bg-open-wallet.test",

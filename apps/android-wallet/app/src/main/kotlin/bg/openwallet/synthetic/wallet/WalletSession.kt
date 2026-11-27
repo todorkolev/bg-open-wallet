@@ -18,6 +18,24 @@ import kotlinx.coroutines.withContext
 
 internal class WalletSession(application: Application) : AndroidViewModel(application) {
     val signingPrompt = PlatformSigningPrompt(application)
+    val navigation = WalletNavigation()
+    val migration = MigrationJourney()
+    val fullActions = FullActions(this)
+    var journey by mutableStateOf<WalletJourney>(WalletJourney.Idle)
+        private set
+
+    fun transition(next: WalletJourney) {
+        val previous = (journey as? WalletJourney.Shared)?.result
+        if (previous != null && previous !== (next as? WalletJourney.Shared)?.result) previous.compactJwe.fill(0)
+        journey = next
+    }
+
+    override fun onCleared() {
+        transition(WalletJourney.Idle)
+        migration.reset()
+        super.onCleared()
+    }
+
     private val factory = WalletGatewayFactory(application, signingPrompt)
     val physicalKeyLane = factory.physicalKeyLane
 
@@ -36,32 +54,40 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     fun selectConnection(mode: ConnectionMode) {
         if (!SYNTHETIC_UI || busy || connectionMode == mode) return
         val previous = connectionMode
-        run(onDone = {
+        execute(onDone = {
             connectionMode = mode
             livePreferences.saveMode(mode)
             liveGateway = null
             wallet = null
+            transition(WalletJourney.Idle)
+            migration.reset()
         }, after = ::open) {
-            // Clear pending consent before leaving. Never dispatch it through the new connection.
-            if (previous == ConnectionMode.DEMO) {
-                full.clearFullSession()
-                cancelPid()
-                cancelSigning()
+            if (previous == ConnectionMode.DEMO && wallet != null) {
+                withContext(Dispatchers.IO) {
+                    gateway().apply {
+                        full.clearFullSession()
+                        cancelPid()
+                        cancelSigning()
+                    }
+                }
             }
         }
     }
 
     fun saveConnection(settings: LiveSettings, onDone: () -> Unit) {
-        run(onDone = {
-            livePreferences.saveSettings(settings)
+        execute(onDone = {
             liveSettings = settings
             liveGateway = null
+            wallet = null
             onDone()
-        }) {
-            try {
-                factory.validate(liveSettings = settings)
-            } catch (_: Exception) {
-                throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
+        }, after = ::open) {
+            withContext(Dispatchers.IO) {
+                try {
+                    factory.validate(liveSettings = settings)
+                } catch (_: Exception) {
+                    throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
+                }
+                livePreferences.saveSettings(settings)
             }
         }
     }
@@ -75,7 +101,9 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
 
     init { open() }
 
-    fun open() = run(failure = R.string.vault_failed) { }
+    fun open() = execute(failure = R.string.vault_failed, onDone = { wallet = it }) {
+        withContext(Dispatchers.IO) { gateway().snapshot() }
+    }
 
     fun <T> run(
         @StringRes failure: Int = R.string.operation_failed,
@@ -84,18 +112,36 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         after: (() -> Unit)? = null,
         operation: suspend WalletFlowGateway.() -> T,
     ) {
+        execute(failure, onFailure, onDone, after, refreshOnFailure = true) {
+            val active = withContext(Dispatchers.IO) { gateway() }
+            val result = withContext(Dispatchers.IO) { active.operation() }
+            try {
+                wallet = withContext(Dispatchers.IO) { active.snapshot() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A successful gateway action may have created a pending request or consumed a token.
+                error = R.string.vault_failed
+            }
+            result
+        }
+    }
+
+    private fun <T> execute(
+        @StringRes failure: Int = R.string.operation_failed,
+        onFailure: ((Exception) -> Boolean)? = null,
+        onDone: (T) -> Unit,
+        after: (() -> Unit)? = null,
+        refreshOnFailure: Boolean = false,
+        operation: suspend () -> T,
+    ) {
         if (busy) return
         busy = true
         error = null
         viewModelScope.launch {
             var succeeded = false
             try {
-                val (result, snapshot) = withContext(Dispatchers.IO) {
-                    val active = gateway()
-                    active.operation() to active.snapshot()
-                }
-                wallet = snapshot
-                onDone(result)
+                onDone(operation())
                 succeeded = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -107,7 +153,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
                         else -> failure
                     }
                 }
-                if (wallet != null) {
+                if (refreshOnFailure && wallet != null) {
                     try {
                         wallet = withContext(Dispatchers.IO) { gateway().snapshot() }
                     } catch (cancelled: CancellationException) {
@@ -127,12 +173,11 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
 
 internal class ShellProjection(locale: WalletLocale) {
     val flows: Map<CriticalFlow, List<AccessibleElement>> = CriticalFlow.entries.associateWith { flow ->
-        WalletShell.render(locale, flow, CertificationAssertion.SYNTHETIC_NOT_CERTIFIED)
+        WalletShell.render(locale, flow, CertificationAssertion.ABSENT)
     }
     private val common = flows.getValue(CriticalFlow.UNIT_ACTIVATION)
 
     val title: AccessibleElement = common.single { it.surface == ShellSurface.TITLE }
-    val banner: AccessibleElement = common.single { it.surface == ShellSurface.SYNTHETIC_BANNER }
 
     fun action(flow: CriticalFlow): AccessibleElement =
         flows.getValue(flow).single { it.surface == ShellSurface.FLOW_ACTION }

@@ -81,14 +81,14 @@ private val regressions: List<Regression> = listOf(
                 val elements = WalletShell.render(locale, flow, CertificationAssertion.ABSENT)
                 checkThat(
                     elements.map { it.surface } == listOf(
-                        ShellSurface.TITLE, ShellSurface.SYNTHETIC_BANNER,
+                        ShellSurface.TITLE,
                         ShellSurface.FLOW_ACTION, ShellSurface.STATUS,
                     ),
                     "ANDROID_FOCUS_ORDER:$canonFlow:$localeName",
                 )
                 checkThat(
                     elements.map { it.role } == listOf(
-                        AccessibilityRole.HEADER, AccessibilityRole.ALERT,
+                        AccessibilityRole.HEADER,
                         AccessibilityRole.BUTTON, AccessibilityRole.STATUS,
                     ),
                     "ANDROID_ROLE_ORDER:$canonFlow:$localeName",

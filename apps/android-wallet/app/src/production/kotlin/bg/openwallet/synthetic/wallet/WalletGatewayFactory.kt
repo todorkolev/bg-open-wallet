@@ -2,10 +2,12 @@ package bg.openwallet.synthetic.wallet
 
 import android.app.Application
 import bg.openwallet.synthetic.wallet.gateway.FullFlowGateway
+import bg.openwallet.synthetic.wallet.gateway.FullIssuer
 import bg.openwallet.synthetic.wallet.gateway.PeerTrust
 import bg.openwallet.synthetic.wallet.gateway.WalletCredential
 import bg.openwallet.synthetic.wallet.gateway.WalletFlowGateway
 import bg.openwallet.synthetic.wallet.net.ConnectionMode
+import bg.openwallet.synthetic.wallet.net.LiveDeferredMembership
 import bg.openwallet.synthetic.wallet.net.LivePreferences
 import bg.openwallet.synthetic.wallet.net.LiveSettings
 import bg.openwallet.synthetic.wallet.net.LiveSyntheticHttpGateway
@@ -20,9 +22,13 @@ internal const val APP_PROFILE = "production"
 internal val paymentPinHint: String? get() = null
 
 internal class WalletGatewayFactory(application: Application, prompt: PlatformSigningPrompt) {
+    private val deferredMembership by lazy {
+        LiveDeferredMembership(EncryptedWalletStorage.android(application, "live-membership", "bgow.wallet.membership.v1"))
+    }
+
     val physicalKeyLane = true
-    private val signingKeys = AndroidKeystorePhysicalBridge(application, prompt)
-    private val ageProver = LongfellowAndroidProver(LongfellowAndroidProver.installedAbi(application))
+    private val signingKeys by lazy { AndroidKeystorePhysicalBridge(application, prompt) }
+    private val ageProver by lazy { LongfellowAndroidProver(LongfellowAndroidProver.installedAbi(application)) }
     private val checkpoints by lazy {
         EncryptedCatalogueCheckpoints(
             EncryptedWalletStorage.android(application, "wallet", "bgow.wallet.storage.v1"),
@@ -34,7 +40,7 @@ internal class WalletGatewayFactory(application: Application, prompt: PlatformSi
         require(mode == ConnectionMode.LIVE)
         return LiveSyntheticHttpGateway(
             settings, ProductionTransport, checkpoints.scope(settings.runId, settings.releasePin()?.encoded),
-            signingKeys = signingKeys, ageProver = ageProver,
+            signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,
         )
     }
 
@@ -55,3 +61,16 @@ internal fun disclosurePurposeLabel(value: String): Int? = null
 
 @Suppress("UNUSED_PARAMETER")
 internal fun disclosureControllerLabel(value: String): Int? = null
+
+@Suppress("UNUSED_PARAMETER")
+internal fun FullIssuer.fixtureLabel(): Int? = null
+
+
+@Suppress("UNUSED_PARAMETER")
+internal fun disclosureRequesterLabel(value: String): Int? = null
+
+@Suppress("UNUSED_PARAMETER")
+internal fun disclosureLawfulBasisLabel(value: String): Int? = null
+
+@Suppress("UNUSED_PARAMETER")
+internal fun fixtureCredentialTypeLabel(type: String?): Int? = null

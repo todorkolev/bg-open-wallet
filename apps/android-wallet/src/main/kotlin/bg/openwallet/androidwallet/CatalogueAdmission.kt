@@ -65,6 +65,11 @@ class AdmittedCatalogueSnapshot internal constructor(
         ?: throw CatalogueAdmissionFailure(CatalogueAdmissionReason.UNKNOWN)).copyOf()
 }
 
+/** Supplies the membership policy pin for the wallet's deployment. */
+fun interface CatalogueMembershipTrust {
+    fun accepts(issuer: String, profile: String, credentialType: String): Boolean
+}
+
 /** Owns only snapshot admission. Startup and the independent refresh scheduler supply the input. */
 class CatalogueAdmission(
     private val runId: String,
@@ -72,7 +77,16 @@ class CatalogueAdmission(
     private val clock: Clock,
     private val checkpoints: CatalogueCheckpointStore,
     private val minimumVersion: Long = 1,
+    private val membershipTrust: CatalogueMembershipTrust,
 ) {
+    constructor(
+        runId: String,
+        releaseKey: ECPublicKey,
+        clock: Clock,
+        checkpoints: CatalogueCheckpointStore,
+        minimumVersion: Long = 1,
+    ) : this(runId, releaseKey, clock, checkpoints, minimumVersion, CatalogueMembershipTrust { _, _, _ -> false })
+
     private val releaseKeyId = "release-manifest-signer." + Encoding.base64Url(Encoding.sha256(releaseKey.encoded))
     private var current: AdmittedCatalogueSnapshot? = null
     private var failure = CatalogueAdmissionReason.MISSING
@@ -243,10 +257,12 @@ class CatalogueAdmission(
         if (membership == JsonNull) return
         val policy = membership.objectFields().exact("issuer", "issuer_key_id", "profile_id", "vct", "rulebook",
             "schema", "standard_pin", "disclosure_claims", "modes")
-        val credentialType = "urn:bg-open-wallet:synthetic:demo-membership:1"
-        if (policy.text("profile_id") != "synthetic-generic-attestation-v1" ||
-            policy.text("issuer") != "https://membership.issuer.bg-open-wallet.test" ||
-            policy.text("vct") != credentialType || policy.text("schema") != credentialType ||
+        val issuer = policy.text("issuer")
+        val profile = policy.text("profile_id")
+        val credentialType = policy.text("vct")
+        Encoding.requireVisibleAscii(credentialType, 1, 256, "membership credential type")
+        if (!profile.matches(Regex("[A-Za-z0-9_-]{1,96}")) ||
+            !membershipTrust.accepts(issuer, profile, credentialType) || policy.text("schema") != credentialType ||
             !policy.text("issuer_key_id").matches(Regex("membership-credential-signer[.][A-Za-z0-9_-]{43}")) ||
             !isDigest(policy.text("standard_pin")) || policy.text("rulebook").isBlank() ||
             !setOf("member").containsAll(policy.tokens("disclosure_claims"))

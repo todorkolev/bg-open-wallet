@@ -102,7 +102,6 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
                         Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
-                    if (SYNTHETIC_UI && !compact) CardPill(stringResource(R.string.synthetic_chip))
                 }
                 if (pid) {
                     val holder = listOf("given_name", "family_name").mapNotNull { item.claims[it] }
@@ -210,7 +209,7 @@ internal fun ActivationScreen(
     onDocuments: () -> Unit,
 ) {
     ScreenContent(modifier) {
-        ScreenHeading(R.string.activation_title, if (SYNTHETIC_UI) R.string.demo_provider else R.string.activation_live_provider)
+        ScreenHeading(R.string.activation_title, R.string.activation_live_provider)
         StatusLabel(activation.state, "activation_state")
         if (activation.receipt != null) {
             InfoGroup(Modifier.testTag("activation_outcome").semantics { liveRegion = LiveRegionMode.Polite }) {

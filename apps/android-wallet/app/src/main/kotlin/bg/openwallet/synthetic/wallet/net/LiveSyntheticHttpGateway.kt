@@ -2,7 +2,6 @@ package bg.openwallet.synthetic.wallet.net
 
 import bg.openwallet.androidwallet.*
 import bg.openwallet.synthetic.wallet.gateway.*
-import bg.openwallet.synthetic.wallet.R
 import bg.openwallet.synthetic.wallet.json
 import bg.openwallet.synthetic.wallet.objectOf
 import bg.openwallet.synthetic.wallet.reference
@@ -15,6 +14,8 @@ import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URI
 import java.time.Clock
+import java.util.Base64
+import kotlinx.coroutines.sync.withLock
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.Dispatchers
@@ -22,9 +23,13 @@ import kotlinx.coroutines.withContext
 
 /** Verified request/credential sessions are supplied by the wallet's live authorization flow. */
 internal interface LiveMembershipAuthorization {
-    suspend fun authorize(offer: ByteArray, nonce: String, mode: MembershipMode): LiveMembershipProofs
-    suspend fun deferred(transactionId: String): LiveMembershipHeaders
+    /** Stable, opaque identifier of the authenticated wallet account. */
+    suspend fun accountBinding(): String
+    suspend fun authorize(offer: ByteArray, nonce: String, mode: MembershipMode, destination: URI): LiveMembershipProofs
+    suspend fun deferred(transactionId: String, destination: URI): LiveMembershipHeaders
     suspend fun install(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot)
+    /** Commit by issuer/account/transaction identity. Repeating a committed install must succeed without duplication. */
+    suspend fun installDeferred(pending: DeferredMembership, catalogue: AdmittedCatalogueSnapshot)
 }
 
 internal class LiveMembershipHeaders(val accessToken: String, val dpop: String)
@@ -44,7 +49,8 @@ internal class LiveSyntheticHttpGateway(
     checkpoints: CatalogueCheckpointStore,
     private val membershipAuthorization: LiveMembershipAuthorization? = null,
     private val presentationAuthorization: LivePresentationAuthorization? = null,
-    clock: Clock = Clock.systemUTC(),
+    private val clock: Clock = Clock.systemUTC(),
+    private val deferredMembership: LiveDeferredMembership? = null,
     // Local security capabilities are supplied by the live factory and retained in the APK.
     internal val signingKeys: PhysicalAndroidKeyBridge? = null,
     internal val ageProver: AgePredicateProver? = null,
@@ -53,10 +59,14 @@ internal class LiveSyntheticHttpGateway(
         else configuration { settings.endpoints(transport) }
     private val pinnedTls by lazy { configuration { transport.socketFactory(settings) } }
     private val catalogue by lazy {
-        configuration { settings.releasePin()?.let { CatalogueAdmission(settings.runId, it, clock, checkpoints) } }
+        configuration {
+            settings.releasePin()?.let { key ->
+                CatalogueAdmission(settings.runId, key, clock, checkpoints,
+                    membershipTrust = transport.catalogueMembershipTrust(endpoints[LiveService.MEMBERSHIP]))
+            }
+        }
     }
     private var activePresentation: String? = null
-    private val deferredMembership = mutableSetOf<String>()
 
     override val full: FullFlowGateway get() = this
 
@@ -75,36 +85,71 @@ internal class LiveSyntheticHttpGateway(
     }
 
     override suspend fun issuerCatalogue(): List<FullIssuer> {
-        val admission = refreshCatalogue()
-        val membership = membershipPolicy(admission) ?: return emptyList()
-        return listOf(LIVE_MEMBERSHIP_ISSUER).filter { membership["issuer"] == "https://${it.authority}" }
+        val policy = membershipPolicy(refreshCatalogue()) ?: return emptyList()
+        val issuer = policy.issuer()
+        bindMembershipOrigin(issuer)
+        return listOf(issuer.descriptor())
+    }
+
+    override suspend fun pendingMembership(issuer: FullIssuer): List<MembershipProgress> {
+        val journal = deferredMembership ?: return emptyList()
+        val authorizer = membershipAuthorization ?: return emptyList()
+        val origin = requireMembershipIssuer(membershipPolicy(refreshCatalogue()), issuer)
+        bindMembershipOrigin(origin)
+        val account = authorizer.accountBinding().opaqueId()
+        return journal.lock.withLock {
+            journal.entries().filter { it.issuer == origin.toASCIIString() && it.account == account }.map { it.progress() }
+        }
     }
 
     override suspend fun startMembership(issuer: FullIssuer, mode: MembershipMode): MembershipProgress {
         requireFull(issuer.country == "BG", FullIssue.CROSS_BORDER_ISSUANCE_BLOCKED)
         val admission = refreshCatalogue()
-        val policy = membershipPolicy(admission)
-        requireFull(issuer == LIVE_MEMBERSHIP_ISSUER && policy?.get("issuer") == MEMBERSHIP_ORIGIN,
-            FullIssue.INVALID_ISSUANCE_MODE)
+        val policy = membershipPolicy(admission) ?: throw FullRefusal(FullIssue.INVALID_ISSUANCE_MODE)
+        val origin = requireMembershipIssuer(policy, issuer)
         val wireMode = if (mode == MembershipMode.REISSUE) "USER_REISSUANCE" else mode.name
-        requireFull(wireMode in (policy?.get("modes") as? List<*>).orEmpty(), FullIssue.INVALID_ISSUANCE_MODE)
-        val offer = exchange(LiveService.MEMBERSHIP, "/credential-offer", "POST", json(mapOf("mode" to wireMode))).body
-        val authorizer = membershipAuthorization
+        requireFull(wireMode in (policy["modes"] as? List<*>).orEmpty(), FullIssue.INVALID_ISSUANCE_MODE)
+        val routes = membershipRoutes(origin, policy)
+        val authorizer = membershipAuthorization ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        if (mode != MembershipMode.DEFERRED) return requestMembership(admission, policy, routes, mode, wireMode, authorizer)
+        val journal = deferredMembership ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+        return journal.lock.withLock {
+            val account = authorizer.accountBinding().opaqueId()
+            val pending = journal.entries().firstOrNull { it.issuer == origin.toASCIIString() && it.account == account }
+            pending?.progress() ?: requestMembership(admission, policy, routes, mode, wireMode, authorizer, account)
+        }
+    }
+
+    private suspend fun requestMembership(
+        admission: CatalogueAdmission,
+        policy: Map<String, Any>,
+        routes: MembershipRoutes,
+        mode: MembershipMode,
+        wireMode: String,
+        authorizer: LiveMembershipAuthorization,
+        account: String? = null,
+    ): MembershipProgress {
+        val offer = exchangeAt(routes.offer, "POST", json(mapOf("mode" to wireMode))).body
         val proofs = try {
-            if (authorizer == null) throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
-            val nonce = exchange(LiveService.MEMBERSHIP, "/nonce", "POST", byteArrayOf()).body
-            authorizer.authorize(offer, responseObject(nonce).string("c_nonce"), mode)
+            requireRefusal(parseObject(offer).string("credential_issuer") == routes.issuer.toASCIIString())
+            val nonce = exchangeAt(routes.nonce, "POST", byteArrayOf()).body
+            authorizer.authorize(offer, responseObject(nonce).string("c_nonce"), mode, routes.credential)
         } finally { offer.fill(0) }
+        if (account != null) requireRefusal(authorizer.accountBinding() == account)
         require(proofs.jwtProofs.size in 1..2)
-        val response = exchange(LiveService.MEMBERSHIP, "/credential", "POST",
-            json(mapOf("credential_configuration_id" to CATALOGUE_MEMBERSHIP_PROFILE, "proofs" to mapOf("jwt" to proofs.jwtProofs))),
-            headers = proofs.headers.wire() + ("OAuth-Client-Attestation" to proofs.wia), expected = setOf(200, 202),
+        val response = exchangeAt(routes.credential, "POST",
+            json(mapOf("credential_configuration_id" to policy.string("profile_id"), "proofs" to mapOf("jwt" to proofs.jwtProofs))),
+            headers = proofs.headers.wire(routes.credential) + ("OAuth-Client-Attestation" to proofs.wia), expected = setOf(200, 202),
         )
         val body = responseObject(response.body)
         if (response.code == 202) {
-            val reference = body.string("transaction_id").opaqueId()
-            deferredMembership += reference
-            return MembershipProgress(reference, pending = true, count = 0)
+            val journal = deferredMembership ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            val binding = account ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            val interval = body.pollInterval()
+            val pending = DeferredMembership(body.string("transaction_id").opaqueId(), routes.issuer.toASCIIString(), binding,
+                interval, nextPoll(interval))
+            journal.put(pending)
+            return pending.progress()
         }
         val credentials = body.credentials()
         authorizer.install(credentials, admission.current())
@@ -112,15 +157,98 @@ internal class LiveSyntheticHttpGateway(
     }
 
     override suspend fun finishMembership(reference: String): MembershipProgress {
-        requireFull(reference in deferredMembership, FullIssue.REQUEST_EXPIRED)
+        val journal = deferredMembership ?: throw FullRefusal(FullIssue.REQUEST_EXPIRED)
         val authorizer = membershipAuthorization ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
-        val snapshot = refreshCatalogue().current()
-        val headers = authorizer.deferred(reference)
-        val credentials = responseObject(exchange(LiveService.MEMBERSHIP, "/deferred_credential", "POST",
-            json(mapOf("transaction_id" to reference)), headers = headers.wire()).body).credentials()
-        deferredMembership -= reference
-        authorizer.install(credentials, snapshot)
-        return MembershipProgress(reference, pending = false, count = credentials.size)
+        return journal.lock.withLock {
+            val admission = refreshCatalogue()
+            val policy = membershipPolicy(admission) ?: throw FullRefusal(FullIssue.REQUEST_EXPIRED)
+            val issuer = policy.issuer()
+            bindMembershipOrigin(issuer)
+            val account = authorizer.accountBinding().opaqueId()
+            var pending = journal.entries().singleOrNull {
+                it.reference == reference && it.issuer == issuer.toASCIIString() && it.account == account
+            } ?: throw FullRefusal(FullIssue.REQUEST_EXPIRED)
+            if (pending.credentials.isEmpty()) {
+                if (clock.millis() < pending.nextPollAt) return@withLock pending.progress()
+                val destination = membershipRoutes(issuer, policy).deferred
+                val headers = authorizer.deferred(reference, destination)
+                requireRefusal(authorizer.accountBinding() == account)
+                pending = pending.copy(nextPollAt = nextPoll(pending.intervalSeconds))
+                journal.put(pending)
+                val response = exchangeAt(destination, "POST", json(mapOf("transaction_id" to reference)),
+                    headers = headers.wire(destination), expected = setOf(200, 202))
+                val body = responseObject(response.body)
+                if (response.code == 202) {
+                    requireRefusal(body.string("transaction_id") == reference)
+                    val interval = body.pollInterval()
+                    pending = pending.copy(intervalSeconds = interval, nextPollAt = nextPoll(interval))
+                    journal.put(pending)
+                    return@withLock pending.progress()
+                }
+                pending = pending.copy(credentials = body.credentials())
+                journal.put(pending)
+            }
+            requireRefusal(authorizer.accountBinding() == account)
+            authorizer.installDeferred(pending, admission.current())
+            journal.remove(pending)
+            MembershipProgress(reference, pending = false, count = pending.credentials.size)
+        }
+    }
+
+    private fun DeferredMembership.progress() = MembershipProgress(reference, pending = true, count = 0)
+
+    private fun nextPoll(interval: Long) = clock.millis() + interval * 1_000
+
+    private fun Map<String, Any>.pollInterval() = (this["interval"] as? Long)?.takeIf { it in 1..86_400 }
+        ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+
+    private data class MembershipRoutes(val issuer: URI, val offer: URI, val nonce: URI, val credential: URI, val deferred: URI)
+
+    private suspend fun membershipRoutes(issuer: URI, policy: Map<String, Any>): MembershipRoutes {
+        val base = bindMembershipOrigin(issuer)
+        val metadata = membershipMetadata()
+        requireRefusal(metadata.string("credential_issuer") == issuer.toASCIIString())
+        val profiles = metadata["credential_configurations_supported"] as? Map<*, *>
+        val profile = profiles?.get(policy.string("profile_id")) as? Map<*, *>
+        requireRefusal(profile != null && profile["vct"] == policy.string("vct"))
+        fun route(value: String): URI {
+            val destination = admittedUri(value)
+            requireRefusal(destination.scheme == issuer.scheme && destination.rawAuthority == issuer.rawAuthority &&
+                destination.path.startsWith(issuer.path.trimEnd('/') + "/"))
+            return if (base == issuer) destination
+            else URI(base.scheme, null, base.host, base.port, base.path + destination.path.removePrefix(issuer.path), null, null)
+        }
+        val offer = metadata["credential_offer_endpoint"] as? String ?: "${issuer.toASCIIString().trimEnd('/')}/credential-offer"
+        return MembershipRoutes(issuer, route(offer), route(metadata.string("nonce_endpoint")),
+            route(metadata.string("credential_endpoint")), route(metadata.string("deferred_credential_endpoint")))
+    }
+
+    private fun requireMembershipIssuer(policy: Map<String, Any>?, selected: FullIssuer): URI {
+        val issuer = policy?.issuer() ?: throw FullRefusal(FullIssue.INVALID_ISSUANCE_MODE)
+        requireFull(selected == issuer.descriptor(), FullIssue.INVALID_ISSUANCE_MODE)
+        return issuer
+    }
+
+    private fun Map<String, Any>.issuer() = admittedUri(string("issuer")).also { requireRefusal(it.scheme == "https") }
+
+    private fun URI.descriptor() = FullIssuer("membership", host, "BG", host, uiId = "membership_live")
+
+    private fun bindMembershipOrigin(issuer: URI): URI {
+        val base = endpoints[LiveService.MEMBERSHIP] ?: throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
+        requireRefusal(base == issuer || transport.admitsIssuerDevelopmentProxy(base))
+        return base
+    }
+
+    private fun admittedUri(value: String): URI {
+        val uri = try { URI(value) } catch (_: java.net.URISyntaxException) { throw LiveRefusal(LiveIssue.REQUEST_REFUSED) }
+        requireRefusal(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null &&
+            uri.rawQuery == null && uri.rawFragment == null && (uri.port == -1 || uri.port in 1..65_535) &&
+            (uri.rawPath.isEmpty() || uri.rawPath.matches(Regex("(/[a-zA-Z0-9_-]+){1,8}"))))
+        return uri
+    }
+
+    private fun requireRefusal(allowed: Boolean) {
+        if (!allowed) throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
     }
 
     override suspend fun requestDisclosure(scenario: RequestScenario): DisclosureRequest {
@@ -189,11 +317,24 @@ internal class LiveSyntheticHttpGateway(
         expected: Set<Int> = setOf(200),
         type: String? = "application/json",
         limit: Int = 65_536,
+    ): WireResponse {
+        val base = endpoints[service] ?: throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
+        val destination = URI(base.scheme, null, base.host, base.port, base.path + path, null, null)
+        return exchangeAt(destination, method, payload, requestType, headers, expected, type, limit)
+    }
+
+    private suspend fun exchangeAt(
+        origin: URI,
+        method: String,
+        payload: ByteArray?,
+        requestType: String = "application/json",
+        headers: Map<String, String> = emptyMap(),
+        expected: Set<Int> = setOf(200),
+        type: String? = "application/json",
+        limit: Int = 65_536,
     ): WireResponse = withContext(Dispatchers.IO) {
         try {
-            val base = endpoints[service] ?: throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
-            val origin = URI(base.scheme, null, base.host, base.port, base.path + path, null, null)
-            val factory = if (base.scheme == "https") pinnedTls else null
+            val factory = if (origin.scheme == "https") pinnedTls else null
             val connection = origin.toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
             try {
                 if (connection is HttpsURLConnection && factory != null) connection.sslSocketFactory = factory
@@ -257,12 +398,26 @@ internal class LiveSyntheticHttpGateway(
         } finally { chunk.fill(0) }
     }
 
-    private fun LiveMembershipHeaders.wire() = mapOf("Authorization" to "DPoP $accessToken", "DPoP" to dpop)
+    private fun LiveMembershipHeaders.wire(destination: URI): Map<String, String> {
+        val parts = dpop.split('.')
+        requireRefusal(parts.size == 3 && dpop.length <= 32_768)
+        val claims = try {
+            responseObject(Base64.getUrlDecoder().decode(parts[1]))
+        } catch (_: IllegalArgumentException) {
+            throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        }
+        requireRefusal(claims["htu"] == destination.toASCIIString() && claims["htm"] == "POST")
+        return mapOf("Authorization" to "DPoP $accessToken", "DPoP" to dpop)
+    }
 
-    private fun responseObject(bytes: ByteArray) = try {
+    private fun parseObject(bytes: ByteArray) = try {
         objectOf(bytes)
     } catch (_: Exception) {
         throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+    }
+
+    private fun responseObject(bytes: ByteArray) = try {
+        parseObject(bytes)
     } finally {
         bytes.fill(0)
     }
@@ -351,9 +506,3 @@ internal class LiveSyntheticHttpGateway(
         const val compactCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_."
     }
 }
-internal const val MEMBERSHIP_ORIGIN = "https://membership.issuer.bg-open-wallet.test"
-internal const val CATALOGUE_MEMBERSHIP_PROFILE = "synthetic-generic-attestation-v1"
-internal val LIVE_MEMBERSHIP_ISSUER = FullIssuer(
-    "membership", URI(MEMBERSHIP_ORIGIN).host, "BG", "Membership issuer", R.string.catalogue_live_issuer,
-    uiId = "membership_a",
-)

@@ -65,7 +65,10 @@ def main():
         click(snapshot("verifier_exchange"), "verifier_exchange_confirm")
 
     def result(outcome, *texts):
-        return snapshot(outcome, "verifier_erasure_status", "verifier_banner", texts=texts)
+        nodes = snapshot(outcome, "verifier_erasure_status", "verifier_protocol_details", texts=texts)
+        assert "verifier_banner" not in nodes
+        assert not any("bgow.age-check.demo.readerauth.v1" in str(node.attrib) for node in nodes.values())
+        return nodes
 
     assert shell("getprop", "ro.build.version.sdk").strip() == "37"
     args.screenshots.mkdir(parents=True, exist_ok=True)
@@ -82,27 +85,30 @@ def main():
     assert re.search(r"\bSECURE\b", app_window), "FLAG_SECURE is absent on default launch"
     start_app("--ez", "bg.openwallet.debug.ALLOW_SYNTHETIC_CAPTURE", "true")
 
-    home = snapshot("verifier_home", "verifier_banner", texts=("Проверка за пълнолетие 18+",))
+    home = snapshot("verifier_home", texts=("Проверка за пълнолетие 18+",))
+    assert "verifier_banner" not in home
     capture("verifier-home-bg.png")
     open_check(home)
     approved = result(
         "verifier_result",
-        "Пълнолетието е потвърдено",
-        "Установена сесия",
-        "bgow.age-check.demo.readerauth.v1",
+        "Пълнолетие потвърдено (18+)",
         "Суровите данни от сесията са изтрити",
     )
+    assert not any("Установена сесия" in str(node.attrib) for node in approved.values())
     capture("verifier-result-bg.png")
-    click(approved, "verifier_new_check")
+    click(approved, "verifier_protocol_details")
+    expanded = snapshot("verifier_protocol_details", texts=("Установена сесия", "Скрий подробностите"))
+    click(expanded, "verifier_protocol_details")
+    click(snapshot("verifier_result"), "verifier_new_check")
 
-    for fixture, code in (
-        ("foreign_root", "READER_CERTIFICATE_FOREIGN_ROOT"),
-        ("reader_auth_unset", "READER_AUTH_UNSET"),
-        ("null_certificate", "READER_CERTIFICATE_MISSING"),
-        ("expired_certificate", "READER_CERTIFICATE_EXPIRED"),
+    for fixture, reason in (
+        ("foreign_root", "непознат корен на доверие"),
+        ("reader_auth_unset", "няма настроено удостоверяване"),
+        ("null_certificate", "не предостави сертификат"),
+        ("expired_certificate", "сертификата на проверяващия е изтекъл"),
     ):
         open_check(scenario=fixture)
-        refused = result("verifier_refusal", code, "Суровите данни от сесията са изтрити")
+        refused = result("verifier_refusal", "Проверката е отказана", reason, "Суровите данни от сесията са изтрити")
         if fixture == "foreign_root":
             capture("verifier-refusal-bg.png")
         click(refused, "verifier_new_check")

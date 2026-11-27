@@ -13,7 +13,7 @@ enum class CriticalFlow {
     RIGHTS_SUPPORT_HANDOFF,
 }
 
-enum class ShellSurface { TITLE, SYNTHETIC_BANNER, FLOW_ACTION, STATUS, ERROR }
+enum class ShellSurface { TITLE, FLOW_ACTION, STATUS, ERROR }
 enum class AccessibilityRole { HEADER, STATUS, BUTTON, ALERT }
 enum class CertificationAssertion { ABSENT, SYNTHETIC_NOT_CERTIFIED, SELF_ASSERTED }
 
@@ -53,7 +53,6 @@ fun interface AndroidShellPlatformBridge {
 
 object WalletShell {
     private val title = BilingualText("BG Open Wallet", "BG Open Wallet")
-    private val banner = BilingualText("Синтетичен тестов профил — не е реален портфейл", "Synthetic test profile — not a real wallet")
     private val flowLabels = mapOf(
         CriticalFlow.UNIT_ACTIVATION to BilingualText("Активиране на портфейл", "Activate wallet"),
         CriticalFlow.PID_ISSUANCE_ACTIVATION to BilingualText("Издаване и активиране на PID", "Issue and activate PID"),
@@ -61,7 +60,7 @@ object WalletShell {
         CriticalFlow.PROXIMITY_AUTHORIZATION to BilingualText("Разрешаване на споделяне наблизо", "Authorize proximity disclosure"),
         CriticalFlow.LOST_UNIT_REPLACEMENT to BilingualText("Замяна на изгубено устройство", "Replace lost device"),
         CriticalFlow.SELF_CARE_RECOVERY to BilingualText("Независимо възстановяване", "Independent recovery"),
-        CriticalFlow.SYNTHETIC_SIGNING_VALIDATION to BilingualText("Синтетично подписване и проверка", "Synthetic signing and validation"),
+        CriticalFlow.SYNTHETIC_SIGNING_VALIDATION to BilingualText("Подписване и проверка", "Signing and validation"),
         CriticalFlow.RIGHTS_SUPPORT_HANDOFF to BilingualText("Права и поддръжка", "Rights and support"),
     )
 
@@ -75,7 +74,6 @@ object WalletShell {
         require(certificationAssertion in CertificationAssertion.entries) { "unknown certification assertion" }
         val elements = listOf(
             element(ShellSurface.TITLE, AccessibilityRole.HEADER, title.inLocale(locale)),
-            element(ShellSurface.SYNTHETIC_BANNER, AccessibilityRole.ALERT, banner.inLocale(locale)),
             element(ShellSurface.FLOW_ACTION, AccessibilityRole.BUTTON, requireNotNull(flowLabels[flow]).inLocale(locale)),
             element(ShellSurface.STATUS, AccessibilityRole.STATUS, if (locale == WalletLocale.BG) "Готово" else "Ready", state = "READY"),
         )

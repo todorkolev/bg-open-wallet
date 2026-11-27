@@ -69,32 +69,33 @@ internal class DemoPeerExchange(private val now: () -> Long) {
 
     fun authorizeHolder(engagement: WalletOwnedMdocEngagement, trust: PeerTrust, consent: Boolean): Boolean {
         val sessionKey = p256()
-        val session = engagement.establish(sessionKey.public)
-        val transcript = session.sessionTranscript
-        val request = json(listOf("ReaderAuthentication", b64(transcript), DisclosureMinimizer.AGE_ATTRIBUTE))
-        val auth = CoseSign1.signDetached(reader.private, request)
-        try {
-            verifyStatus(status(trust, digest(request)), digest(request))
-            ProximitySessionBinding(engagement.walletSessionPublicKey, sessionKey.public, chain.leaf(), holder.public)
-            HolderReaderAuthVerifier.verify(
-                HolderReaderBinding("synthetic-wallet-demo", "local-ts9", digest(chain.leafDer), HolderReaderKeyPurpose.READER_AUTH_ONLY),
-                request, auth, chain.leaf(), chain.root(),
-            )
-            if (consent) {
-                val claim = json(mapOf(DisclosureMinimizer.AGE_ATTRIBUTE to "true"))
-                try {
-                    val result = session.encryptDeviceResponse(claim)
-                    result.encoded.fill(0)
-                    result.ciphertextAndTag.fill(0)
-                } finally {
-                    claim.fill(0)
+        return engagement.establish(sessionKey.public).use { session ->
+            val transcript = session.sessionTranscript
+            val request = json(listOf("ReaderAuthentication", b64(transcript), DisclosureMinimizer.AGE_ATTRIBUTE))
+            val auth = CoseSign1.signDetached(reader.private, request)
+            try {
+                verifyStatus(status(trust, digest(request)), digest(request))
+                ProximitySessionBinding(engagement.walletSessionPublicKey, sessionKey.public, chain.leaf(), holder.public)
+                HolderReaderAuthVerifier.verify(
+                    HolderReaderBinding("synthetic-wallet-demo", "local-ts9", digest(chain.leafDer), HolderReaderKeyPurpose.READER_AUTH_ONLY),
+                    request, auth, chain.leaf(), chain.root(),
+                )
+                if (consent) {
+                    val claim = json(mapOf(DisclosureMinimizer.AGE_ATTRIBUTE to "true"))
+                    try {
+                        val result = session.encryptDeviceResponse(claim)
+                        result.encoded.fill(0)
+                        result.ciphertextAndTag.fill(0)
+                    } finally {
+                        claim.fill(0)
+                    }
                 }
+                consent
+            } finally {
+                transcript.fill(0)
+                request.fill(0)
+                auth.fill(0)
             }
-            return consent
-        } finally {
-            transcript.fill(0)
-            request.fill(0)
-            auth.fill(0)
         }
     }
 

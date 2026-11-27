@@ -10,6 +10,7 @@ import java.io.InputStream
 
 internal interface FullFlowGateway {
     suspend fun issuerCatalogue(): List<FullIssuer>
+    suspend fun pendingMembership(issuer: FullIssuer): List<MembershipProgress> = emptyList()
     suspend fun startMembership(issuer: FullIssuer, mode: MembershipMode): MembershipProgress
     suspend fun finishMembership(reference: String): MembershipProgress
     suspend fun startPeerHolder(): WalletOwnedMdocEngagement
@@ -53,7 +54,6 @@ internal data class FullIssuer(
     val authority: String,
     val country: String,
     val issuerName: String,
-    val label: Int,
     val uiId: String = id,
 )
 

@@ -18,6 +18,9 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.Mac
@@ -45,6 +48,62 @@ private val canonPoolStates = setOf("AVAILABLE", "RESERVED", "CONSUMING", "CONSU
 private val proximityCanon = ProximityCanon.load()
 
 internal val presentationSigningRightsRegressions = listOf(
+    Regression("disclosure authorization snapshots claims and can be consumed once across threads", 1) {
+        val claims = linkedSetOf("family_name")
+        val policy = digestPsr("consent-policy")
+        val authorization = disclosureAuthorization(policy, claims, 1_001)
+        claims.clear()
+        claims += "given_name"
+        check(authorization.chosenAttributes == setOf("family_name"))
+        check(runCatching { (authorization.chosenAttributes as MutableSet<String>).clear() }.isFailure)
+        assertPsrFails { authorization.consume(policy, claims, 1_002) }
+
+        val start = CountDownLatch(1)
+        Executors.newFixedThreadPool(8).use { executor ->
+            val consumers = List(8) {
+                executor.submit<Boolean> {
+                    check(start.await(5, TimeUnit.SECONDS))
+                    runCatching { authorization.consume(policy, setOf("family_name"), 1_002) }.isSuccess
+                }
+            }
+            start.countDown()
+            check(consumers.count { it.get(5, TimeUnit.SECONDS) } == 1)
+        }
+    },
+    Regression("one proximity engagement creates one channel and erases both directional keys on close", 1) {
+        val engagement = WalletOwnedMdocEngagement.start()
+        val reader = p256Pair()
+        val start = CountDownLatch(1)
+        Executors.newFixedThreadPool(8).use { executor ->
+            val attempts = List(8) {
+                executor.submit<EstablishedMdocSession?> {
+                    check(start.await(5, TimeUnit.SECONDS))
+                    runCatching { engagement.establish(reader.public) }.getOrNull()
+                }
+            }
+            start.countDown()
+            val channel = attempts.mapNotNull { it.get(5, TimeUnit.SECONDS) }.single()
+            val keys = listOf("deviceKey", "readerKey").map { name ->
+                EstablishedMdocSession::class.java.getDeclaredField(name).also { it.isAccessible = true }
+                    .get(channel) as ByteArray
+            }
+            val expected = IllegalArgumentException("refused exchange")
+            check(runCatching {
+                channel.use {
+                    check(keys.all { key -> key.any { byte -> byte != 0.toByte() } })
+                    throw expected
+                }
+            }.exceptionOrNull() === expected)
+            check(keys.all { key -> key.all { byte -> byte == 0.toByte() } })
+            check(channel.sessionTranscript.all { it == 0.toByte() })
+            check(runCatching { channel.encryptReaderRequest(byteArrayOf(1)) }.isFailure)
+            check(runCatching { channel.encryptDeviceResponse(byteArrayOf(1)) }.isFailure)
+            check(runCatching { engagement.establish(reader.public) }.isFailure)
+            WalletOwnedMdocEngagement.start().establish(reader.public).use {
+                check(it.encryptDeviceResponse(byteArrayOf(1)).status == EstablishedMdocSession.FINAL_SESSION_STATUS)
+            }
+        }
+    },
     Regression("BGOW-001.30 AC1 online disclosure is fresh minimal byte-stable terminal and structurally silent", 12) {
         check(OnlinePresentationClient.REQUEST_URI_TTL_SECONDS == canonRequestUriTtlSeconds)
         check(DisclosureMinimizer.AGE_ATTRIBUTE == canonAgeAttribute)
@@ -297,104 +356,105 @@ internal val presentationSigningRightsRegressions = listOf(
             retrievalOptions[1L] == false && retrievalOptions[10L] == engagement.bleServiceUuid)
 
         val readerSession = p256Pair()
-        val channel = engagement.establish(readerSession.public)
-        val transcript = SessionCborReader(channel.sessionTranscript).readComplete() as List<*>
-        check(transcript.size == 3 && transcript[0] is SessionCborTag && transcript[1] is SessionCborTag &&
-            (transcript[0] as SessionCborTag).tag == 24L && (transcript[1] as SessionCborTag).tag == 24L &&
-            transcript[2] === SessionCborNull)
-        val shared = KeyAgreement.getInstance("ECDH").run {
-            init(readerSession.private)
-            doPhase(engagement.walletSessionPublicKey, true)
-            generateSecret()
-        }
-        val salt = MessageDigest.getInstance("SHA-256").digest(
-            byteArrayOf(0xd8.toByte(), 0x18) + CborEncoding.bytes(channel.sessionTranscript),
-        )
-        val skReader = proximityHkdf(shared, salt, "SKReader")
-        val skDevice = proximityHkdf(shared, salt, "SKDevice")
-        check(skReader.size * 8 == proximityCanon.sessionKeyBits && skDevice.size * 8 == proximityCanon.sessionKeyBits &&
-            !skReader.contentEquals(skDevice))
-
-        val requestBytes = CborEncoding.map(
-            CborEncoding.text("docType") to CborEncoding.text(proximityCanon.documentType),
-            CborEncoding.text("nameSpaces") to CborEncoding.map(
-                CborEncoding.text(proximityCanon.documentType) to CborEncoding.map(
-                    CborEncoding.text(proximityCanon.attribute) to byteArrayOf(0xf4.toByte()),
-                ),
-            ),
-        )
-        val encryptedRequest = channel.encryptReaderRequest(requestBytes)
-        check(encryptedRequest.status == null &&
-            proximityDecrypt(skReader, 0, encryptedRequest.ciphertextAndTag).contentEquals(requestBytes))
-        val requestSessionData = SessionCborReader(encryptedRequest.encoded).readComplete() as Map<*, *>
-        check(requestSessionData.keys == setOf("data") &&
-            (requestSessionData["data"] as ByteArray).contentEquals(encryptedRequest.ciphertextAndTag))
-
-        val responseBytes = CborEncoding.map(
-            CborEncoding.text("status") to CborEncoding.integer(proximityCanon.deviceResponseStatus.toLong()),
-            CborEncoding.text("docType") to CborEncoding.text(proximityCanon.documentType),
-            CborEncoding.text(proximityCanon.attribute) to byteArrayOf(0xf5.toByte()),
-        )
-        val encryptedResponse = channel.encryptDeviceResponse(responseBytes)
-        check(encryptedResponse.status == proximityCanon.finalSessionStatus &&
-            proximityDecrypt(skDevice, 1, encryptedResponse.ciphertextAndTag).contentEquals(responseBytes))
-        val responseSessionData = SessionCborReader(encryptedResponse.encoded).readComplete() as Map<*, *>
-        check(responseSessionData.keys == setOf("data", "status") &&
-            responseSessionData["status"] == proximityCanon.finalSessionStatus.toLong())
-        assertPsrFails { channel.encryptReaderRequest(requestBytes) }
-        assertPsrFails { channel.encryptDeviceResponse(responseBytes) }
-
-        val readerAuth = p256Pair()
-        val readerChain = X509Certificates.issue(readerAuth.public, SyntheticLeafOptions(SyntheticLeafPurpose.READER_AUTH))
-        val deviceAuth = p256Pair()
-        val four = ProximitySessionBinding(
-            engagement.walletSessionPublicKey, readerSession.public, readerChain.leaf(), deviceAuth.public,
-        )
-        check(setOf(
-            four.walletSessionKeyJkt, four.readerSessionKeyJkt,
-            four.readerAuthLeafSpkiSha256, four.credentialDeviceAuthKeyJkt,
-        ).size == 4)
-        val namedForbidden = mapOf(
-            "NFC" to ProximityTransport.NFC,
-            "WIFI_AWARE" to ProximityTransport.WIFI_AWARE,
-            "BLE_L2CAP" to ProximityTransport.BLE_L2CAP,
-            "REVERSE_RETRIEVAL" to ProximityTransport.REVERSE_RETRIEVAL,
-        )
-        check(proximityCanon.forbiddenSurfaces.containsAll(namedForbidden.keys + "SERVER_RETRIEVAL" + "DEVICE_MAC"))
-        val readerBinding = HolderReaderBinding(
-            "rp-syn-age-check", "rp-syn-age-check-v1", "reader-leaf-v1", HolderReaderKeyPurpose.READER_AUTH_ONLY,
-        )
-        val readerAuthentication = channel.sessionTranscript
-        val readerAuthenticationCose = CoseSign1.signDetached(readerAuth.private, readerAuthentication)
-        val deviceAuthentication = "DeviceAuthentication(SessionTranscript,DocType,DeviceNameSpaces)".toByteArray()
-        val prohibitedRequest = proximityRequest(
-            four, readerBinding, readerAuthentication, readerAuthenticationCose, readerChain.root(), deviceAuthentication,
-        )
-        val deviceKey = DeviceAuthenticationKey.fromKeyPair(deviceAuth)
-        namedForbidden.forEach { (name, transport) ->
-            assertRejectedProximity(
-                prohibitedRequest.copy(transport = transport), deviceKey, name,
-                expectedReason = "proximity transport downgrade is prohibited",
+        engagement.establish(readerSession.public).use { channel ->
+            val transcript = SessionCborReader(channel.sessionTranscript).readComplete() as List<*>
+            check(transcript.size == 3 && transcript[0] is SessionCborTag && transcript[1] is SessionCborTag &&
+                (transcript[0] as SessionCborTag).tag == 24L && (transcript[1] as SessionCborTag).tag == 24L &&
+                transcript[2] === SessionCborNull)
+            val shared = KeyAgreement.getInstance("ECDH").run {
+                init(readerSession.private)
+                doPhase(engagement.walletSessionPublicKey, true)
+                generateSecret()
+            }
+            val salt = MessageDigest.getInstance("SHA-256").digest(
+                byteArrayOf(0xd8.toByte(), 0x18) + CborEncoding.bytes(channel.sessionTranscript),
             )
+            val skReader = proximityHkdf(shared, salt, "SKReader")
+            val skDevice = proximityHkdf(shared, salt, "SKDevice")
+            check(skReader.size * 8 == proximityCanon.sessionKeyBits && skDevice.size * 8 == proximityCanon.sessionKeyBits &&
+                !skReader.contentEquals(skDevice))
+
+            val requestBytes = CborEncoding.map(
+                CborEncoding.text("docType") to CborEncoding.text(proximityCanon.documentType),
+                CborEncoding.text("nameSpaces") to CborEncoding.map(
+                    CborEncoding.text(proximityCanon.documentType) to CborEncoding.map(
+                        CborEncoding.text(proximityCanon.attribute) to byteArrayOf(0xf4.toByte()),
+                    ),
+                ),
+            )
+            val encryptedRequest = channel.encryptReaderRequest(requestBytes)
+            check(encryptedRequest.status == null &&
+                proximityDecrypt(skReader, 0, encryptedRequest.ciphertextAndTag).contentEquals(requestBytes))
+            val requestSessionData = SessionCborReader(encryptedRequest.encoded).readComplete() as Map<*, *>
+            check(requestSessionData.keys == setOf("data") &&
+                (requestSessionData["data"] as ByteArray).contentEquals(encryptedRequest.ciphertextAndTag))
+
+            val responseBytes = CborEncoding.map(
+                CborEncoding.text("status") to CborEncoding.integer(proximityCanon.deviceResponseStatus.toLong()),
+                CborEncoding.text("docType") to CborEncoding.text(proximityCanon.documentType),
+                CborEncoding.text(proximityCanon.attribute) to byteArrayOf(0xf5.toByte()),
+            )
+            val encryptedResponse = channel.encryptDeviceResponse(responseBytes)
+            check(encryptedResponse.status == proximityCanon.finalSessionStatus &&
+                proximityDecrypt(skDevice, 1, encryptedResponse.ciphertextAndTag).contentEquals(responseBytes))
+            val responseSessionData = SessionCborReader(encryptedResponse.encoded).readComplete() as Map<*, *>
+            check(responseSessionData.keys == setOf("data", "status") &&
+                responseSessionData["status"] == proximityCanon.finalSessionStatus.toLong())
+            assertPsrFails { channel.encryptReaderRequest(requestBytes) }
+            assertPsrFails { channel.encryptDeviceResponse(responseBytes) }
+
+            val readerAuth = p256Pair()
+            val readerChain = X509Certificates.issue(readerAuth.public, SyntheticLeafOptions(SyntheticLeafPurpose.READER_AUTH))
+            val deviceAuth = p256Pair()
+            val four = ProximitySessionBinding(
+                engagement.walletSessionPublicKey, readerSession.public, readerChain.leaf(), deviceAuth.public,
+            )
+            check(setOf(
+                four.walletSessionKeyJkt, four.readerSessionKeyJkt,
+                four.readerAuthLeafSpkiSha256, four.credentialDeviceAuthKeyJkt,
+            ).size == 4)
+            val namedForbidden = mapOf(
+                "NFC" to ProximityTransport.NFC,
+                "WIFI_AWARE" to ProximityTransport.WIFI_AWARE,
+                "BLE_L2CAP" to ProximityTransport.BLE_L2CAP,
+                "REVERSE_RETRIEVAL" to ProximityTransport.REVERSE_RETRIEVAL,
+            )
+            check(proximityCanon.forbiddenSurfaces.containsAll(namedForbidden.keys + "SERVER_RETRIEVAL" + "DEVICE_MAC"))
+            val readerBinding = HolderReaderBinding(
+                "rp-syn-age-check", "rp-syn-age-check-v1", "reader-leaf-v1", HolderReaderKeyPurpose.READER_AUTH_ONLY,
+            )
+            val readerAuthentication = channel.sessionTranscript
+            val readerAuthenticationCose = CoseSign1.signDetached(readerAuth.private, readerAuthentication)
+            val deviceAuthentication = "DeviceAuthentication(SessionTranscript,DocType,DeviceNameSpaces)".toByteArray()
+            val prohibitedRequest = proximityRequest(
+                four, readerBinding, readerAuthentication, readerAuthenticationCose, readerChain.root(), deviceAuthentication,
+            )
+            val deviceKey = DeviceAuthenticationKey.fromKeyPair(deviceAuth)
+            namedForbidden.forEach { (name, transport) ->
+                assertRejectedProximity(
+                    prohibitedRequest.copy(transport = transport), deviceKey, name,
+                    expectedReason = "proximity transport downgrade is prohibited",
+                )
+            }
+            assertRejectedProximity(
+                prohibitedRequest.copy(roundTrips = 2), deviceKey, "extra request",
+                expectedReason = "proximity presentation permits one request and response",
+            )
+            assertRejectedProximity(
+                prohibitedRequest.copy(requestedAttributes = setOf(proximityCanon.attribute, "family_name")),
+                deviceKey, "extra element", expectedReason = "proximity request is not minimal",
+            )
+            assertRejectedProximity(
+                prohibitedRequest.copy(intentToRetain = true), deviceKey, "intentToRetain true",
+                expectedReason = "proximity retention intent is prohibited",
+            )
+            check(ProximityTransport.entries.none { it.name in setOf("SERVER_RETRIEVAL", "DEVICE_MAC") })
+            check(listOf(WalletOwnedMdocEngagement::class.java, EstablishedMdocSession::class.java).flatMap {
+                it.declaredMethods.toList() + it.declaredConstructors.toList()
+            }.none { member -> listOf("nfc", "wifi", "l2cap", "serverretrieval", "reverse", "devicemac").any {
+                it in member.toString().replace("_", "").lowercase()
+            } })
         }
-        assertRejectedProximity(
-            prohibitedRequest.copy(roundTrips = 2), deviceKey, "extra request",
-            expectedReason = "proximity presentation permits one request and response",
-        )
-        assertRejectedProximity(
-            prohibitedRequest.copy(requestedAttributes = setOf(proximityCanon.attribute, "family_name")),
-            deviceKey, "extra element", expectedReason = "proximity request is not minimal",
-        )
-        assertRejectedProximity(
-            prohibitedRequest.copy(intentToRetain = true), deviceKey, "intentToRetain true",
-            expectedReason = "proximity retention intent is prohibited",
-        )
-        check(ProximityTransport.entries.none { it.name in setOf("SERVER_RETRIEVAL", "DEVICE_MAC") })
-        check(listOf(WalletOwnedMdocEngagement::class.java, EstablishedMdocSession::class.java).flatMap {
-            it.declaredMethods.toList() + it.declaredConstructors.toList()
-        }.none { member -> listOf("nfc", "wifi", "l2cap", "serverretrieval", "reverse", "devicemac").any {
-            it in member.toString().replace("_", "").lowercase()
-        } })
     },
     Regression("BGOW-001.30 AC3 real PAdES B-B has verified PDF ByteRange CMS attributes signature and certificate", 14) {
         check(SyntheticDeviceSigningClient.PADES_PROFILE == canonPadesProfile)

@@ -8,15 +8,24 @@ import bg.openwallet.synthetic.wallet.demo.DEMO_PIN
 import bg.openwallet.synthetic.wallet.demo.EncryptedDemoStorage
 import bg.openwallet.synthetic.wallet.demo.PID_ISSUER
 import bg.openwallet.synthetic.wallet.demo.RP_PURPOSE
+import bg.openwallet.synthetic.wallet.demo.RP_AUTHORITY
+import bg.openwallet.synthetic.wallet.demo.RP_NAME
+import bg.openwallet.synthetic.wallet.demo.RP_LAWFUL_BASIS
+import bg.openwallet.synthetic.wallet.demo.BROWSER_INTERMEDIARY
+import bg.openwallet.synthetic.wallet.demo.INTERMEDIARY_PURPOSE
+import bg.openwallet.synthetic.wallet.demo.MEMBERSHIP_TYPE
+import bg.openwallet.synthetic.wallet.gateway.CredentialKind
 import bg.openwallet.synthetic.wallet.demo.RP_CONTROLLER
 import bg.openwallet.synthetic.wallet.demo.AGE_ISSUER
 import bg.openwallet.synthetic.wallet.demo.SyntheticDemoGateway
 import bg.openwallet.synthetic.wallet.demo.makeDemoPeer
 import bg.openwallet.synthetic.wallet.gateway.FullFlowGateway
+import bg.openwallet.synthetic.wallet.gateway.FullIssuer
 import bg.openwallet.synthetic.wallet.gateway.PeerTrust
 import bg.openwallet.synthetic.wallet.gateway.WalletCredential
 import bg.openwallet.synthetic.wallet.gateway.WalletFlowGateway
 import bg.openwallet.synthetic.wallet.net.*
+import bg.openwallet.synthetic.wallet.storage.EncryptedWalletStorage
 import bg.openwallet.synthetic.wallet.zkp.LongfellowAndroidProver
 
 internal const val SYNTHETIC_UI = true
@@ -25,7 +34,14 @@ internal const val APP_PROFILE = "synthetic-full-v1"
 internal val paymentPinHint: String? get() = DEMO_PIN
 
 internal class WalletGatewayFactory(application: Application, prompt: PlatformSigningPrompt) {
+    private val deferredMembership by lazy {
+        LiveDeferredMembership(EncryptedWalletStorage.android(application, "live-membership", "bgow.wallet.membership.v1"))
+    }
+
     val physicalKeyLane = BuildConfig.PHYSICAL_KEY_LANE
+    private val signingKeys by lazy {
+        if (physicalKeyLane) AndroidKeystorePhysicalBridge(application, prompt) else null
+    }
     private val transport = SyntheticTransport(BuildConfig.DEBUG)
     private val demoGateway by lazy {
         SyntheticDemoGateway(
@@ -33,14 +49,17 @@ internal class WalletGatewayFactory(application: Application, prompt: PlatformSi
             androidSdk = Build.VERSION.SDK_INT,
             abi = LongfellowAndroidProver.installedAbi(application),
             keyLane = if (physicalKeyLane) KeyLane.PHYSICAL_ANDROID else KeyLane.SYNTHETIC_TEST,
-            physicalSigning = if (physicalKeyLane) AndroidKeystorePhysicalBridge(application, prompt) else null,
+            physicalSigning = signingKeys,
         )
     }
 
     fun gateway(mode: ConnectionMode, settings: LiveSettings, preferences: LivePreferences): WalletFlowGateway =
         when (mode) {
             ConnectionMode.DEMO -> demoGateway
-            ConnectionMode.LIVE -> LiveSyntheticHttpGateway(settings, transport, preferences.checkpoints(settings))
+            ConnectionMode.LIVE -> LiveSyntheticHttpGateway(
+                settings, transport, preferences.checkpoints(settings),
+                signingKeys = signingKeys, deferredMembership = deferredMembership,
+            )
         }
 
     fun validate(liveSettings: LiveSettings) {
@@ -54,12 +73,38 @@ internal class WalletGatewayFactory(application: Application, prompt: PlatformSi
 internal fun WalletCredential.localizedIssuerLabel(): Int? = when (issuer) {
     PID_ISSUER -> R.string.pid_issuer_display
     AGE_ISSUER -> R.string.age_issuer_display
-    else -> DemoIssuer.entries.firstOrNull { it.descriptor.id == id }?.descriptor?.label
+    else -> DemoIssuer.entries.firstOrNull { it.descriptor.id == id }?.descriptor?.localizedLabel()
 }
 
 internal suspend fun FullFlowGateway.simulatePeer(trust: PeerTrust): Boolean =
     verifyPeer(makeDemoPeer(trust))
 
-internal fun disclosurePurposeLabel(value: String): Int? = R.string.consent_purpose_value.takeIf { value == RP_PURPOSE }
+internal fun disclosurePurposeLabel(value: String): Int? = when (value) {
+    RP_PURPOSE -> R.string.consent_purpose_value
+    INTERMEDIARY_PURPOSE -> R.string.full_intermediary_purpose
+    else -> null
+}
 
 internal fun disclosureControllerLabel(value: String): Int? = R.string.consent_controller_value.takeIf { value == RP_CONTROLLER }
+
+internal fun FullIssuer.fixtureLabel(): Int? = when (this) {
+    DemoIssuer.MEMBERSHIP_A.descriptor -> R.string.full_issuer_a
+    DemoIssuer.MEMBERSHIP_B.descriptor -> R.string.full_issuer_b
+    DemoIssuer.CROSS_BORDER.descriptor -> R.string.full_issuer_foreign
+    else -> null
+}
+
+
+internal fun disclosureRequesterLabel(value: String): Int? = when (value) {
+    RP_AUTHORITY, RP_NAME -> R.string.consent_requester_value
+    BROWSER_INTERMEDIARY.name -> R.string.consent_intermediary_value
+    else -> null
+}
+
+internal fun disclosureLawfulBasisLabel(value: String): Int? =
+    R.string.consent_lawful_not_applicable.takeIf { value == RP_LAWFUL_BASIS }
+
+internal fun fixtureCredentialTypeLabel(type: String?): Int? = when (type) {
+    MEMBERSHIP_TYPE, CATALOGUE_MEMBERSHIP_TYPE -> CredentialKind.MEMBERSHIP.title()
+    else -> null
+}

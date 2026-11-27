@@ -77,10 +77,11 @@ internal fun SettingsScreen(
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             SectionHeading(R.string.profile_heading)
             Text(
-                stringResource(R.string.profile_body, APP_PROFILE, BuildConfig.VERSION_NAME),
+                stringResource(R.string.profile_body, BuildConfig.VERSION_NAME),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            BodyText(R.string.certification_status)
         }
     }
 }

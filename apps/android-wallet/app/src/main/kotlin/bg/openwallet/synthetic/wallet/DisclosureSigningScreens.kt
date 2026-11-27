@@ -1,5 +1,6 @@
 package bg.openwallet.synthetic.wallet
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -14,10 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -26,8 +24,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import bg.openwallet.androidwallet.AssuranceClaim
-import bg.openwallet.androidwallet.OpenId4VpRejection
 import bg.openwallet.androidwallet.SyntheticSigningReceipt
 import bg.openwallet.androidwallet.TypedValidationResult
 import bg.openwallet.synthetic.wallet.gateway.*
@@ -67,11 +63,12 @@ internal fun ShareRequestScreen(modifier: Modifier, browserOnly: Boolean = false
 internal fun ConsentScreen(
     modifier: Modifier,
     request: DisclosureRequest.Consent,
+    selected: Set<String>,
     busy: Boolean,
     onDeny: () -> Unit,
-    onAllow: (Set<String>) -> Unit,
+    onSelection: (Set<String>) -> Unit,
+    onAllow: () -> Unit,
 ) {
-    var selected by remember(request.id) { mutableStateOf(emptySet<String>()) }
     val policy = remember(request.id) { DisclosureSelection(request.claims.keys) }
     Column(modifier.fillMaxSize()) {
         ScreenContent(Modifier.weight(1f)) {
@@ -86,34 +83,38 @@ internal fun ConsentScreen(
                                 style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    Text(request.relyingParty, style = MaterialTheme.typography.bodyMedium)
+                    Text(admittedLabel(request.relyingParty, disclosureRequesterLabel(request.relyingParty)), style = MaterialTheme.typography.bodyMedium)
                 }
                 HorizontalDivider()
                 ConsentFields(
                     first = {
-                        InfoField(R.string.consent_purpose, disclosurePurposeLabel(request.purpose)?.let { stringResource(it) } ?: request.purpose, "disclosure_purpose")
+                        InfoField(R.string.consent_purpose, admittedLabel(request.purpose, disclosurePurposeLabel(request.purpose)), "disclosure_purpose")
                     },
                     second = {
-                        InfoField(R.string.consent_controller, disclosureControllerLabel(request.controller)?.let { stringResource(it) } ?: request.controller, "disclosure_controller")
+                        InfoField(R.string.consent_controller, admittedLabel(request.controller, disclosureControllerLabel(request.controller)), "disclosure_controller")
                     },
                 )
                 ConsentFields(
                     first = { InfoField(R.string.consent_recipients, request.recipients.joinToString(), "disclosure_recipients") },
                     second = {
-                        InfoField(R.string.consent_retention, stringResource(R.string.consent_no_retention, request.retentionSeconds),
-                            "disclosure_retention")
+                        val retention = if (request.retentionSeconds == 0L) {
+                            stringResource(R.string.consent_no_retention)
+                        } else {
+                            stringResource(R.string.consent_retention_seconds, request.retentionSeconds)
+                        }
+                        InfoField(R.string.consent_retention, retention, "disclosure_retention")
                     },
                 )
-                InfoField(R.string.consent_lawful, request.lawfulBasis, "disclosure_lawful_basis")
+                InfoField(R.string.consent_lawful, admittedLabel(request.lawfulBasis, disclosureLawfulBasisLabel(request.lawfulBasis)), "disclosure_lawful_basis")
             }
             request.browser?.let { browser ->
                 InfoGroup(Modifier.testTag("disclosure_browser_handoff")) {
                     InfoField(R.string.full_end_rp_scope, browser.relyingPartyClaims.map { claimName(it) }.joinToString())
                     HorizontalDivider()
                     SectionHeading(R.string.full_intermediary)
-                    Text(browser.intermediary.name, Modifier.testTag("disclosure_intermediary"))
+                    Text(admittedLabel(browser.intermediary.name, disclosureRequesterLabel(browser.intermediary.name)), Modifier.testTag("disclosure_intermediary"))
                     InfoField(R.string.full_browser_origin, browser.origin)
-                    InfoField(R.string.consent_purpose, stringResource(R.string.full_intermediary_purpose))
+                    InfoField(R.string.consent_purpose, admittedLabel(browser.intermediaryPurpose, disclosurePurposeLabel(browser.intermediaryPurpose)))
                     InfoField(R.string.full_intermediary_scope, browser.intermediaryClaims.map { claimName(it) }.joinToString())
                 }
             }
@@ -122,7 +123,7 @@ internal fun ConsentScreen(
                     request.claims.entries.forEachIndexed { index, (id, value) ->
                         if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
                         CheckRow(claimName(id), claimValue(value), id in selected, "disclosure_claim_$id", !busy) {
-                            selected = if (it) selected + id else selected - id
+                            onSelection(if (it) selected + id else selected - id)
                         }
                     }
                 }
@@ -134,16 +135,19 @@ internal fun ConsentScreen(
                 if (maxWidth < 230.dp || LocalDensity.current.fontScale > 1.6f) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         ActionButton(R.string.consent_deny, "disclosure_deny", !busy, onClick = onDeny)
-                        ActionButton(R.string.consent_allow, "disclosure_allow", allow) { onAllow(selected) }
+                        ActionButton(R.string.consent_allow, "disclosure_allow", allow, onClick = onAllow)
                     }
                 } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ActionButton(R.string.consent_deny, "disclosure_deny", !busy, modifier = Modifier.weight(1f), onClick = onDeny)
-                    ActionButton(R.string.consent_allow, "disclosure_allow", allow, modifier = Modifier.weight(1f)) { onAllow(selected) }
+                    ActionButton(R.string.consent_allow, "disclosure_allow", allow, modifier = Modifier.weight(1f), onClick = onAllow)
                 }
             }
         }
     }
 }
+
+@Composable
+private fun admittedLabel(value: String, @StringRes label: Int?): String = label?.let { stringResource(it) } ?: value
 
 @Composable
 private fun ConsentFields(first: @Composable () -> Unit, second: @Composable () -> Unit) {
@@ -200,15 +204,10 @@ internal fun PresentationRefusalScreen(
         DisclosureIssue.DENIED -> R.string.refusal_denied
         DisclosureIssue.INTERMEDIARY_UNVERIFIED -> R.string.full_unverified_intermediary
         DisclosureIssue.PID_REQUIRED -> R.string.refusal_pid
-        DisclosureIssue.CORE_REFUSAL -> when (refusal.core) {
-            OpenId4VpRejection.RESPONSE_ENCRYPTION_DOWNGRADE -> R.string.refusal_downgrade
-            OpenId4VpRejection.X5C_CHAIN_INVALID -> R.string.refusal_untrusted
-            else -> R.string.refusal_core
-        }
+        DisclosureIssue.CORE_REFUSAL -> refusal.core?.label() ?: R.string.refusal_core
     }
     ScreenContent(modifier) {
         ScreenHeading(R.string.refusal_title, body)
-        refusal.core?.let { Text(it.name, style = MaterialTheme.typography.labelMedium) }
         if (onReport != null && refusal.issue in setOf(
                 DisclosureIssue.OUTSIDE_REGISTRATION, DisclosureIssue.RETENTION_MISMATCH, DisclosureIssue.CORE_REFUSAL,
             )) {
@@ -235,7 +234,7 @@ internal fun SigningReviewScreen(
             }
             HorizontalDivider()
             InfoField(R.string.signing_digest, review.digest, "signing_digest")
-            InfoField(R.string.signing_profile, "${review.profile}\n${review.format}\nAssuranceClaim.${AssuranceClaim.NONE}",
+            InfoField(R.string.signing_profile, "${review.profile} · ${review.format}",
                 "signing_profile")
         }
         BodyText(R.string.signing_no_effect)
@@ -254,8 +253,7 @@ internal fun SigningResultScreen(
         ScreenHeading(if (receipt == null) R.string.signing_failed else R.string.signing_complete,
             if (receipt == null) R.string.signing_no_effect else R.string.signing_result_intro)
         InfoGroup {
-            Text(stringResource(R.string.synthetic_chip), style = MaterialTheme.typography.labelMedium)
-            Text((receipt?.validation ?: requireNotNull(failure)).name, style = MaterialTheme.typography.titleLarge,
+            Text(stringResource((receipt?.validation ?: requireNotNull(failure)).label()), style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold)
             if (receipt != null) InfoField(R.string.signed_pdf_digest, receipt.signedDocumentDigest)
         }

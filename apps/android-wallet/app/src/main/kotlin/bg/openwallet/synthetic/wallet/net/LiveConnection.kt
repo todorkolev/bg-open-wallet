@@ -1,5 +1,6 @@
 package bg.openwallet.synthetic.wallet.net
 
+import bg.openwallet.androidwallet.CatalogueMembershipTrust
 import bg.openwallet.synthetic.wallet.publicKey
 import java.net.URI
 import java.security.interfaces.ECPublicKey
@@ -49,6 +50,10 @@ internal fun decodePin(value: String): ByteArray {
 internal interface LiveTransportPolicy {
     val userAgent: String
     fun admits(uri: URI, host: String): Boolean
+    fun catalogueMembershipTrust(base: URI?): CatalogueMembershipTrust =
+        CatalogueMembershipTrust { issuer, _, _ -> base != null && issuer == base.toASCIIString() }
+
+    fun admitsIssuerDevelopmentProxy(base: URI): Boolean = false
     fun socketFactory(settings: LiveSettings): SSLSocketFactory?
 }
 

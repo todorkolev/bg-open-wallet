@@ -89,6 +89,10 @@ class SyntheticFullGatewayTest {
         assertArrayEquals(engagement.encodedDeviceEngagement, unb64(engagement.qrUri.removePrefix("mdoc:")))
         assertTrue(flow.authorizePeerHolder(engagement.qrUri, PeerTrust.CURRENT, true))
         refuse(FullIssue.PEER_REPLAY) { flow.authorizePeerHolder(engagement.qrUri, PeerTrust.CURRENT, true) }
+        assertTrue(runCatching { engagement.establish(p256().public) }.isFailure)
+        val declined = flow.startPeerHolder()
+        assertFalse(flow.authorizePeerHolder(declined.qrUri, PeerTrust.CURRENT, false))
+        assertTrue(runCatching { declined.establish(p256().public) }.isFailure)
 
         val current = flow.makeDemoPeer(PeerTrust.CURRENT)
         val replay = current.copyOf()

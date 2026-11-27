@@ -2,7 +2,6 @@ package bg.openwallet.synthetic.wallet
 
 import android.app.Activity
 import android.app.KeyguardManager
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,41 +62,39 @@ internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, action
 }
 
 @Composable
-internal fun MigrationScreen(modifier: Modifier, actions: FullActions) {
+internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: MigrationJourney) {
     val context = LocalContext.current
     val resolver = context.contentResolver
-    var documents by remember { mutableStateOf(emptyList<MigrationDocument>()) }
-    var choices by remember { mutableStateOf(emptyMap<String, MigrationChoice>()) }
-    var authorization by remember { mutableStateOf<String?>(null) }
-    var authorizing by remember { mutableStateOf<Map<String, MigrationChoice>?>(null) }
+    val step = journey.step
+    val documents = journey.documents.orEmpty()
+    val choices = journey.choices
+    val export = step as? MigrationStep.Exported
+    val incoming = step as? MigrationStep.Importing
+    val result = export?.result ?: incoming?.result
     var passphrase by remember { mutableStateOf("") }
-    var packet by remember { mutableStateOf<MigrationPacket?>(null) }
-    var selectedFile by remember { mutableStateOf<Uri?>(null) }
     var expectedDigest by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf<MigrationImportResult?>(null) }
-    var exported by remember { mutableStateOf(false) }
-    var deviceLockRequired by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { actions.run({ documents = it }) { migrationDocuments() } }
+    LaunchedEffect(Unit) {
+        if (journey.documents == null) actions.run({ journey.documents = it }) { migrationDocuments() }
+    }
 
     val authorize = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
-        val selection = authorizing
-        authorizing = null
-        if (response.resultCode == Activity.RESULT_OK && selection != null) {
-            actions.run({ authorization = it }) { authorizeMigration(selection) }
+        val confirming = journey.step as? MigrationStep.Confirming ?: return@rememberLauncherForActivityResult
+        journey.transition(MigrationStep.Selecting)
+        if (response.resultCode == Activity.RESULT_OK) {
+            actions.run({ journey.transition(MigrationStep.Authorized(it)) }) { authorizeMigration(confirming.choices) }
         }
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val bytes = packet?.compact
-        if (uri != null && bytes != null) actions.run({ exported = true }) {
-            requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+        val exported = journey.step as? MigrationStep.Exported
+        if (uri != null && exported != null) actions.run({ journey.transition(exported.copy(saved = true)) }) {
+            requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(exported.packet.compact) }
         }
     }
     val load = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            selectedFile = uri
+            journey.transition(MigrationStep.Importing(uri))
             expectedDigest = ""
             passphrase = ""
-            result = null
         }
     }
 
@@ -105,28 +102,29 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions) {
         ScreenHeading(R.string.full_migration, R.string.full_migration_intro)
         Notice(R.string.full_migration_keys, R.string.full_migration_keys_excluded, "migration_key_exclusion")
         FullProblem(actions)
-        if (deviceLockRequired) BodyText(R.string.migration_device_lock_required)
-        val token = authorization
-        val local = packet
-        val file = selectedFile
-        if (token == null && local == null && file == null) {
+        if (journey.deviceLockRequired) BodyText(R.string.migration_device_lock_required)
+        val token = (step as? MigrationStep.Authorized)?.token
+        val local = export?.packet
+        val file = incoming?.uri
+        if (step is MigrationStep.Confirming) {
+            BodyText(R.string.full_migration_reauth)
+        } else if (step is MigrationStep.Selecting) {
             InfoGroup {
                 SectionHeading(R.string.full_migration_selection)
                 if (documents.isEmpty() && !actions.busy) BodyText(R.string.migration_no_documents)
                 for (document in documents) {
                     SectionHeading(document.kind.title())
-                    if (document.kind == CredentialKind.MEMBERSHIP) Text(document.id)
                     CheckRow(stringResource(R.string.migration_metadata_reissue), "",
                         choices[document.id] == MigrationChoice.METADATA_AND_REISSUE,
                         "migration_metadata_${document.id}", !actions.busy) { enabled ->
-                        choices = if (enabled) choices + (document.id to MigrationChoice.METADATA_AND_REISSUE)
+                        journey.choices = if (enabled) choices + (document.id to MigrationChoice.METADATA_AND_REISSUE)
                         else choices - document.id
                     }
                     if (document.fullTransferAvailable) {
                         CheckRow(stringResource(R.string.migration_full_transfer), "",
                             choices[document.id] == MigrationChoice.FULL_TRANSFER,
                             "migration_full_${document.id}", !actions.busy) { enabled ->
-                            choices = if (enabled) choices + (document.id to MigrationChoice.FULL_TRANSFER)
+                            journey.choices = if (enabled) choices + (document.id to MigrationChoice.FULL_TRANSFER)
                             else choices - document.id
                         }
                     }
@@ -135,9 +133,9 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions) {
             val title = stringResource(R.string.full_migration_reauth)
             ActionButton(R.string.full_migration_reauth, "migration_reauth", !actions.busy && choices.isNotEmpty()) {
                 val prompt = migrationDevicePrompt(context.getSystemService(KeyguardManager::class.java), title)
-                deviceLockRequired = prompt == null
+                journey.deviceLockRequired = prompt == null
                 if (prompt != null) {
-                    authorizing = choices.toMap()
+                    journey.transition(MigrationStep.Confirming(choices.toMap()))
                     authorize.launch(prompt)
                 }
             }
@@ -153,7 +151,7 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions) {
                 ActionButton(R.string.full_migration_save, "migration_save", !actions.busy, secondary = true) {
                     save.launch("bgow-ts10.jwe")
                 }
-                if (exported) BodyText(R.string.full_migration_saved)
+                if (export.saved) BodyText(R.string.full_migration_saved)
             }
             if (file != null) {
                 OutlinedTextField(expectedDigest, { if (it.length <= 64) expectedDigest = it },
@@ -172,8 +170,8 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions) {
                 ActionButton(R.string.full_migration_create, "migration_create", !actions.busy && passphrase.length >= 8) {
                     val secret = passphrase.toCharArray()
                     passphrase = ""
-                    authorization = null
-                    actions.run({ packet = it }) { exportMigration(token, secret) }
+                    journey.transition(MigrationStep.Selecting)
+                    actions.run({ journey.transition(MigrationStep.Exported(it)) }) { exportMigration(token, secret) }
                 }
             } else {
                 val digest = expectedDigest.lowercase()
@@ -181,7 +179,10 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions) {
                     (file == null || digest.matches(Regex("[0-9a-f]{64}")))) {
                     val secret = passphrase.toCharArray()
                     passphrase = ""
-                    actions.run({ result = it }) {
+                    actions.run({ imported ->
+                        if (export != null) journey.transition(export.copy(result = imported))
+                        if (incoming != null) journey.transition(incoming.copy(result = imported))
+                    }) {
                         try {
                             val lock = if (file == null) requireNotNull(local).ownerLock else
                                 MigrationOwnerLock(TS10_MIGRATION_PROFILE, ts10MigrationSchemaDigest, digest)
@@ -198,10 +199,9 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions) {
                 SectionHeading(R.string.migration_result, Modifier.testTag("migration_result"))
                 BodyText(imported.disposition.label())
                 imported.items.forEach { item ->
-                    InfoField(item.disposition.label(), item.credentialType ?: stringResource(R.string.migration_unknown_type),
+                    InfoField(item.disposition.label(), credentialTypeName(item.credentialType),
                         "migration_item_${item.position}")
-                    if (item.reason == MigrationReason.REISSUANCE_REQUIRED) BodyText(R.string.migration_pending_reissue)
-                    else item.reason?.let { Text(it.name, style = androidx.compose.material3.MaterialTheme.typography.labelSmall) }
+                    item.reason?.let { BodyText(it.label()) }
                 }
             }
         }
@@ -209,15 +209,10 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions) {
             ActionButton(if (result == null) R.string.cancel else R.string.migration_done,
                 "migration_reset", !actions.busy, secondary = true) {
                 actions.run({ refreshed ->
-                    documents = refreshed
-                    authorization = null
-                    packet = null
-                    selectedFile = null
-                    result = null
+                    journey.reset()
+                    journey.documents = refreshed
                     expectedDigest = ""
                     passphrase = ""
-                    exported = false
-                    choices = emptyMap()
                 }) {
                     clearFullSession()
                     migrationDocuments()

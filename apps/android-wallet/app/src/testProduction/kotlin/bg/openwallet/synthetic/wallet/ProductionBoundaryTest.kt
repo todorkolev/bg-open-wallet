@@ -8,6 +8,7 @@ import bg.openwallet.synthetic.wallet.storage.AesGcmWalletCipher
 import bg.openwallet.synthetic.wallet.storage.EncryptedCatalogueCheckpoints
 import bg.openwallet.synthetic.wallet.storage.EncryptedWalletStorage
 import java.io.IOException
+import java.net.URI
 import java.time.Instant
 import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.*
@@ -20,6 +21,12 @@ class ProductionBoundaryTest {
         val settings = LiveSettings(bases = LiveService.entries.associateWith { "https://wallet.example.org" })
         assertTrue(settings.endpoints(ProductionTransport).values.all { it.scheme == "https" })
         assertNull(ProductionTransport.socketFactory(settings))
+        val issuer = settings.endpoints(ProductionTransport).getValue(LiveService.MEMBERSHIP)
+        val trust = ProductionTransport.catalogueMembershipTrust(issuer)
+        assertTrue(trust.accepts(issuer.toASCIIString(), "generic-membership", "urn:example:membership"))
+        assertFalse(trust.accepts("https://elsewhere.example.org", "generic-membership", "urn:example:membership"))
+        assertFalse(ProductionTransport.catalogueMembershipTrust(null)
+            .accepts(issuer.toASCIIString(), "generic-membership", "urn:example:membership"))
 
         val rejected = listOf(
             "http://catalogue.example.org",
@@ -32,6 +39,7 @@ class ProductionBoundaryTest {
         )
         for (url in rejected) {
             val changed = settings.copy(bases = settings.bases + (LiveService.CATALOGUE to url))
+            assertFalse(ProductionTransport.admitsIssuerDevelopmentProxy(URI(url)))
             assertThrows(url, IllegalArgumentException::class.java) { changed.endpoints(ProductionTransport) }
         }
         assertThrows(IllegalArgumentException::class.java) {

@@ -54,7 +54,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import bg.openwallet.synthetic.verifier.proximity.AndroidReaderAuthKeyStore
 import bg.openwallet.synthetic.verifier.proximity.CheckOutcome
 import bg.openwallet.synthetic.verifier.proximity.CompletedCheck
 import bg.openwallet.synthetic.verifier.proximity.ExchangeStage
@@ -104,25 +103,6 @@ private fun VerifierHeader(language: String, setLanguage: (String) -> Unit) {
                 Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LocaleOption("БГ", "bg", R.string.language_bg, language, setLanguage)
                     LocaleOption("EN", "en", R.string.language_en, language, setLanguage)
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    stringResource(R.string.banner),
-                    Modifier.weight(1f).testTag("verifier_banner"),
-                    color = VerifierIce,
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                Surface(shape = MaterialTheme.shapes.extraLarge, color = VerifierMint, contentColor = VerifierNavy) {
-                    Text(
-                        stringResource(R.string.demo_mode),
-                        Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
                 }
             }
         }
@@ -176,7 +156,7 @@ private fun Home(fixture: ProximityFixture, onSelect: (ProximityFixture) -> Unit
                     Glyph(Symbol.SCAN, Modifier.size(36.dp), MaterialTheme.colorScheme.onPrimaryContainer)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(R.string.age_check), style = MaterialTheme.typography.titleLarge)
-                        Text(stringResource(R.string.age_attribute), style = MaterialTheme.typography.bodyMedium)
+
                     }
                 }
             }
@@ -270,7 +250,6 @@ private fun Result(check: CompletedCheck, onReset: () -> Unit) {
             R.string.adult_unconfirmed to R.string.adult_unconfirmed_detail
         }
     }
-    ScreenHeading(R.string.result_title)
     val titleText = stringResource(title)
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -296,9 +275,6 @@ private fun Result(check: CompletedCheck, onReset: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
             )
             Text(stringResource(detail), style = MaterialTheme.typography.bodyMedium)
-            if (outcome is CheckOutcome.Refused) {
-                Text(outcome.code.name, style = MaterialTheme.typography.labelMedium)
-            }
         }
     }
     Surface(
@@ -319,12 +295,21 @@ private fun Result(check: CompletedCheck, onReset: () -> Unit) {
             )
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionHeading(R.string.session_details)
-        ExchangeFacts(check.stage, outcome as? CheckOutcome.Refused)
-    }
     Button(onReset, Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("verifier_new_check")) {
         Text(stringResource(R.string.new_check))
+    }
+    var showDetails by remember { mutableStateOf(false) }
+    TextButton(
+        onClick = { showDetails = !showDetails },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("verifier_protocol_details"),
+    ) {
+        Text(stringResource(if (showDetails) R.string.hide_protocol_details else R.string.show_protocol_details))
+    }
+    if (showDetails) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionHeading(R.string.session_details)
+            ExchangeFacts(check.stage, outcome as? CheckOutcome.Refused)
+        }
     }
 }
 
@@ -346,9 +331,6 @@ private fun ExchangeFacts(stage: ExchangeStage, refusal: CheckOutcome.Refused? =
     )
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Fact(R.string.reader_auth, readerStatus)
-    if (stage >= ExchangeStage.READER_AUTH_VERIFIED) {
-        Text(AndroidReaderAuthKeyStore.DEMO_ALIAS, style = MaterialTheme.typography.labelMedium)
-    }
 }
 
 @Composable

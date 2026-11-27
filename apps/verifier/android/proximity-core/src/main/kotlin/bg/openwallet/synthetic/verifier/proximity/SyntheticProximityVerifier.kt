@@ -94,8 +94,8 @@ class SyntheticProximityVerifier internal constructor(
 
         val readerKey = p256KeyPair()
         val transcript = wire.transcript(engagement.encoded, readerKey.public as ECPublicKey)
-        val holderChannel = wallet.establish(readerKey.public)
-        require(eraser.own(holderChannel.sessionTranscript, BufferKind.TRANSCRIPT).contentEquals(transcript))
+        val holderChannel = eraser.own(wallet.establish(readerKey.public))
+        require(holderChannel.sessionTranscript.contentEquals(transcript))
         val sessionKeys = wire.deriveKeys(readerKey, engagement.publicKey, transcript)
         progress(ExchangeStage.SESSION_ESTABLISHED)
 

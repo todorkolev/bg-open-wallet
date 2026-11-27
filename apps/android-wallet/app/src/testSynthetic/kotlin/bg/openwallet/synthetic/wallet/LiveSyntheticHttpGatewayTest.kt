@@ -1,31 +1,63 @@
 package bg.openwallet.synthetic.wallet
 
+import bg.openwallet.androidwallet.AdmittedCatalogueSnapshot
 import bg.openwallet.androidwallet.CatalogueAdmissionFailure
 import bg.openwallet.androidwallet.CatalogueAdmissionReason
 import bg.openwallet.androidwallet.RemoteAgeProofBuild
 import bg.openwallet.synthetic.wallet.demo.*
 import bg.openwallet.synthetic.wallet.gateway.*
 import bg.openwallet.synthetic.wallet.net.*
+import bg.openwallet.synthetic.wallet.storage.AesGcmWalletCipher
+import bg.openwallet.synthetic.wallet.storage.EncryptedWalletStorage
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.net.URI
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.time.ZoneId
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class LiveSyntheticHttpGatewayTest {
+    private class TestClock : Clock() {
+        var now: Instant = Instant.parse("2026-11-27T00:00:00Z")
+        override fun getZone() = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId) = fixed(now, zone)
+        override fun instant() = now
+    }
+
     private class Services : AutoCloseable {
         val key = p256()
-        val clock = Clock.fixed(Instant.parse("2026-11-27T00:00:00Z"), ZoneOffset.UTC)
+        val clock = TestClock()
         val build = RemoteAgeProofBuild("a".repeat(64), 37, "x86_64", "b".repeat(64), "local", "fixture")
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port: Int get() = server.address.port
         val requestId = "a".repeat(43)
         var catalogue = demoCatalogueEnvelope(key, RUN, build)
         val checkpoints = MemoryCatalogueCheckpoint()
+        val issuer = FullIssuer("membership", URI(MEMBERSHIP_ORIGIN).host, "BG", URI(MEMBERSHIP_ORIGIN).host,
+            uiId = "membership_live")
+        private val vaultKey = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
+        var journalBytes: ByteArray? = null
+
+        fun journal() = LiveDeferredMembership(EncryptedWalletStorage(
+            { journalBytes?.copyOf() }, { journalBytes = it.copyOf() }, AesGcmWalletCipher(vaultKey),
+        ))
+
+        fun issuerMetadata(issuer: String = MEMBERSHIP_ORIGIN, credentialEndpoint: String = "$issuer/issue") =
+            json(mapOf(
+                "credential_issuer" to issuer,
+                "nonce_endpoint" to "$issuer/fresh-proof",
+                "credential_endpoint" to credentialEndpoint,
+                "deferred_credential_endpoint" to "$issuer/collect",
+                "credential_configurations_supported" to mapOf(
+                    CATALOGUE_MEMBERSHIP_PROFILE to mapOf("vct" to CATALOGUE_MEMBERSHIP_TYPE),
+                ),
+            ))
 
         fun route(path: String, handler: (HttpExchange) -> Unit) {
             server.createContext(path) { exchange -> exchange.use { handler(it) } }
@@ -53,8 +85,9 @@ class LiveSyntheticHttpGatewayTest {
             runId = RUN, releaseSpki = b64(key.public.encoded),
         )
 
-        fun gateway(auth: LiveMembershipAuthorization? = null) =
-            LiveSyntheticHttpGateway(settings(), SyntheticTransport(true), checkpoints, membershipAuthorization = auth, clock = clock)
+        fun gateway(auth: LiveMembershipAuthorization? = null, settings: LiveSettings = settings()) =
+            LiveSyntheticHttpGateway(settings, SyntheticTransport(true), checkpoints, membershipAuthorization = auth,
+                clock = clock, deferredMembership = journal())
 
         override fun close() = server.stop(0)
 
@@ -75,10 +108,10 @@ class LiveSyntheticHttpGatewayTest {
             val gateway = runtime.gateway()
             val original = runtime.catalogue
             val reply = objectOf(original)
-            assertEquals(listOf(LIVE_MEMBERSHIP_ISSUER), gateway.full.issuerCatalogue())
+            assertEquals(listOf(runtime.issuer), gateway.full.issuerCatalogue())
             val previous = digest(unb64(reply["profile_index"] as String))
             runtime.catalogue = demoCatalogueEnvelope(runtime.key, Services.RUN, runtime.build, 2, previous)
-            assertEquals(listOf(LIVE_MEMBERSHIP_ISSUER), gateway.full.issuerCatalogue())
+            assertEquals(listOf(runtime.issuer), gateway.full.issuerCatalogue())
             runtime.catalogue = original
             assertEquals(CatalogueAdmissionReason.ROLLBACK, catalogueFailure { runtime.gateway().issuerCatalogue() })
             runtime.catalogue = demoCatalogueEnvelope(runtime.key, Services.RUN, runtime.build, expiresAt = "2026-10-01T00:00:00Z")
@@ -91,63 +124,167 @@ class LiveSyntheticHttpGatewayTest {
         }
     }
 
+    private open class MembershipAuthorization : LiveMembershipAuthorization {
+        var account = "wallet-account"
+        var authorizations = 0
+        var wrongProofTarget = false
+
+        override suspend fun accountBinding() = account
+
+        override suspend fun authorize(offer: ByteArray, nonce: String, mode: MembershipMode, destination: URI): LiveMembershipProofs {
+            authorizations++
+            assertEquals(MEMBERSHIP_ORIGIN, objectOf(offer)["credential_issuer"])
+            assertEquals("fresh-nonce", nonce)
+            val proofTarget = if (wrongProofTarget) URI("https://other.example.org/issue") else destination
+            return LiveMembershipProofs(headers(proofTarget), "wallet-attestation", listOf("holder-jwt"))
+        }
+
+        override suspend fun deferred(transactionId: String, destination: URI): LiveMembershipHeaders {
+            assertEquals("deferred-transaction", transactionId)
+            return headers(destination)
+        }
+
+        override suspend fun install(credentials: List<String>, catalogue: AdmittedCatalogueSnapshot) {
+            error("Expected deferred installation")
+        }
+
+        override suspend fun installDeferred(pending: DeferredMembership, catalogue: AdmittedCatalogueSnapshot) {
+            error("Unexpected installation")
+        }
+
+        companion object {
+            fun headers(destination: URI) = LiveMembershipHeaders("test-token",
+                "e30.${b64(json(mapOf("htu" to destination.toASCIIString(), "htm" to "POST")))}.signature")
+        }
+    }
+
     @Test
-    fun membershipUsesExactOfferProofAndDeferredEndpoints() = runBlocking {
+    fun issuerEndpointAndOfferMismatchesAreRejectedBeforeAuthorization() = runBlocking {
         Services().use { runtime ->
-            val installed = mutableListOf<String>()
-            val authorization = object : LiveMembershipAuthorization {
-                override suspend fun authorize(offer: ByteArray, nonce: String, mode: MembershipMode): LiveMembershipProofs {
-                    assertEquals(MEMBERSHIP_ORIGIN, objectOf(offer)["credential_issuer"])
-                    assertEquals("fresh-nonce", nonce)
-                    return LiveMembershipProofs(LiveMembershipHeaders("synthetic-token", "dpop-proof"), "wallet-attestation", listOf("holder-jwt"))
-                }
+            val authorization = MembershipAuthorization()
+            var metadata = runtime.issuerMetadata(issuer = "https://unexpected.example.org")
+            var offerIssuer = "https://unexpected.example.org"
+            var credentialRequests = 0
+            runtime.route("/membership/.well-known/openid-credential-issuer") { Services.respond(it, 200, metadata) }
+            runtime.route("/membership/credential-offer") {
+                Services.respond(it, 200, json(mapOf("credential_issuer" to offerIssuer)))
+            }
+            runtime.route("/membership/fresh-proof") {
+                Services.respond(it, 200, json(mapOf("c_nonce" to "fresh-nonce")))
+            }
+            runtime.route("/membership/issue") {
+                credentialRequests++
+                Services.respond(it, 200, "{}".toByteArray())
+            }
+            val gateway = runtime.gateway(authorization)
+            val mismatch = runtime.settings().copy(bases = runtime.settings().bases +
+                (LiveService.MEMBERSHIP to "https://other.bg-open-wallet.test"))
+            assertEquals(LiveIssue.REQUEST_REFUSED, liveFailure {
+                runtime.gateway(authorization, mismatch).startMembership(runtime.issuer, MembershipMode.IMMEDIATE)
+            })
+            assertEquals(LiveIssue.REQUEST_REFUSED, liveFailure {
+                gateway.startMembership(runtime.issuer, MembershipMode.IMMEDIATE)
+            })
+            metadata = runtime.issuerMetadata(credentialEndpoint = "https://other.example.org/issue")
+            assertEquals(LiveIssue.REQUEST_REFUSED, liveFailure {
+                gateway.startMembership(runtime.issuer, MembershipMode.IMMEDIATE)
+            })
+            metadata = runtime.issuerMetadata()
+            assertEquals(LiveIssue.REQUEST_REFUSED, liveFailure {
+                gateway.startMembership(runtime.issuer, MembershipMode.IMMEDIATE)
+            })
+            assertEquals(0, authorization.authorizations)
+            offerIssuer = MEMBERSHIP_ORIGIN
+            authorization.wrongProofTarget = true
+            assertEquals(LiveIssue.REQUEST_REFUSED, liveFailure {
+                gateway.startMembership(runtime.issuer, MembershipMode.IMMEDIATE)
+            })
+            assertEquals(1, authorization.authorizations)
+            assertEquals(0, credentialRequests)
+        }
+    }
 
-                override suspend fun deferred(transactionId: String): LiveMembershipHeaders {
-                    assertEquals("deferred-transaction", transactionId)
-                    return LiveMembershipHeaders("synthetic-token", "new-dpop-proof")
-                }
-
-                override suspend fun install(credentials: List<String>, catalogue: bg.openwallet.androidwallet.AdmittedCatalogueSnapshot) {
+    @Test
+    fun deferredMembershipResumesLocallyAfterInstallFailureAndClearsOnlyAfterCommit() = runBlocking {
+        Services().use { runtime ->
+            val installed = mutableMapOf<String, List<String>>()
+            var calls = 0
+            var polls = 0
+            val authorization = object : MembershipAuthorization() {
+                override suspend fun installDeferred(pending: DeferredMembership, catalogue: AdmittedCatalogueSnapshot) {
                     assertEquals(1L, catalogue.version)
-                    installed.addAll(credentials)
+                    assertEquals(account, pending.account)
+                    assertEquals(MEMBERSHIP_ORIGIN, pending.issuer)
+                    calls++
+                    if (calls == 1) throw IllegalStateException("Local commit failed")
+                    installed.putIfAbsent(pending.reference, pending.credentials)
+                    if (calls == 2) throw IllegalStateException("Interrupted after local commit")
                 }
+            }
+            runtime.route("/membership/.well-known/openid-credential-issuer") {
+                Services.respond(it, 200, runtime.issuerMetadata())
             }
             runtime.route("/membership/credential-offer") {
                 assertEquals("POST", it.requestMethod)
-                val fields = objectOf(it.requestBody.readAllBytes())
-                assertTrue(fields["mode"] in listOf("DEFERRED", "USER_REISSUANCE"))
+                assertEquals("DEFERRED", objectOf(it.requestBody.readAllBytes())["mode"])
                 Services.respond(it, 200, json(mapOf("credential_issuer" to MEMBERSHIP_ORIGIN)))
             }
-            runtime.route("/membership/nonce") {
+            runtime.route("/membership/fresh-proof") {
                 assertEquals("POST", it.requestMethod)
                 assertEquals(-1, it.requestBody.read())
                 Services.respond(it, 200, json(mapOf("c_nonce" to "fresh-nonce")))
             }
-            runtime.route("/membership/credential") {
-                assertEquals("DPoP synthetic-token", it.requestHeaders.getFirst("Authorization"))
-                assertEquals("dpop-proof", it.requestHeaders.getFirst("DPoP"))
+            runtime.route("/membership/issue") {
+                val destination = URI("http://127.0.0.1:${runtime.port}/membership/issue")
+                assertEquals("DPoP test-token", it.requestHeaders.getFirst("Authorization"))
+                assertEquals(MembershipAuthorization.headers(destination).dpop, it.requestHeaders.getFirst("DPoP"))
                 assertEquals("wallet-attestation", it.requestHeaders.getFirst("OAuth-Client-Attestation"))
                 assertEquals(mapOf("credential_configuration_id" to CATALOGUE_MEMBERSHIP_PROFILE,
                     "proofs" to mapOf("jwt" to listOf("holder-jwt"))), objectOf(it.requestBody.readAllBytes()))
                 Services.respond(it, 202, json(mapOf("transaction_id" to "deferred-transaction", "interval" to 5)))
             }
-            runtime.route("/membership/deferred_credential") {
-                assertEquals("new-dpop-proof", it.requestHeaders.getFirst("DPoP"))
+            runtime.route("/membership/collect") {
+                polls++
+                val destination = URI("http://127.0.0.1:${runtime.port}/membership/collect")
+                assertEquals(MembershipAuthorization.headers(destination).dpop, it.requestHeaders.getFirst("DPoP"))
                 assertEquals("deferred-transaction", objectOf(it.requestBody.readAllBytes())["transaction_id"])
                 Services.respond(it, 200, json(mapOf("credentials" to listOf(mapOf("credential" to "verified-by-live-session")))))
             }
             assertEquals(LiveIssue.AUTHORIZATION_REQUIRED, liveFailure {
-                runtime.gateway().startMembership(LIVE_MEMBERSHIP_ISSUER, MembershipMode.REISSUE)
+                runtime.gateway().startMembership(runtime.issuer, MembershipMode.DEFERRED)
             })
-            val gateway = runtime.gateway(authorization)
-            val pending = gateway.full.startMembership(LIVE_MEMBERSHIP_ISSUER, MembershipMode.DEFERRED)
+            val pending = runtime.gateway(authorization).startMembership(runtime.issuer, MembershipMode.DEFERRED)
             assertTrue(pending.pending)
-            val result = gateway.full.finishMembership(pending.reference)
-            assertEquals(1, result.count)
-            assertEquals(listOf("verified-by-live-session"), installed)
+            assertEquals(5L, runtime.journal().entries().single().intervalSeconds)
+            assertEquals(listOf(pending), runtime.gateway(authorization).pendingMembership(runtime.issuer))
+            assertTrue(runtime.gateway(authorization).finishMembership(pending.reference).pending)
+            assertEquals(0, polls)
+            runtime.clock.now = runtime.clock.now.plusSeconds(5)
+            authorization.account = "another-account"
+            assertTrue(runtime.gateway(authorization).pendingMembership(runtime.issuer).isEmpty())
             assertEquals(FullIssue.REQUEST_EXPIRED, (runCatching {
-                gateway.full.finishMembership(pending.reference)
+                runtime.gateway(authorization).finishMembership(pending.reference)
             }.exceptionOrNull() as FullRefusal).issue)
+            assertEquals(0, polls)
+            authorization.account = "wallet-account"
+            assertEquals("Local commit failed", runCatching {
+                runtime.gateway(authorization).finishMembership(pending.reference)
+            }.exceptionOrNull()?.message)
+            assertEquals(1, polls)
+            assertEquals(listOf("verified-by-live-session"), runtime.journal().entries().single().credentials)
+            assertFalse(String(requireNotNull(runtime.journalBytes)).contains("verified-by-live-session"))
+            assertEquals("Interrupted after local commit", runCatching {
+                runtime.gateway(authorization).finishMembership(pending.reference)
+            }.exceptionOrNull()?.message)
+            assertEquals(1, runtime.journal().entries().size)
+            assertEquals(1, installed.size)
+            val result = runtime.gateway(authorization).finishMembership(pending.reference)
+            assertFalse(result.pending)
+            assertEquals(1, result.count)
+            assertEquals(listOf("verified-by-live-session"), installed.getValue(pending.reference))
+            assertEquals(1, polls)
+            assertEquals(3, calls)
+            assertTrue(runtime.journal().entries().isEmpty())
         }
     }
 

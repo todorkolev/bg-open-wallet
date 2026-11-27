@@ -215,9 +215,9 @@ internal fun claimName(id: String): String = when (id) {
     "family_name" -> stringResource(R.string.claim_family)
     "given_name" -> stringResource(R.string.claim_given)
     "personal_administrative_number" -> stringResource(R.string.claim_number)
-    "membership_active" -> stringResource(R.string.full_membership_active)
-    "age_over_18" -> stringResource(R.string.claim_age)
-    else -> id
+    "membership_active", "member" -> stringResource(R.string.full_membership_active)
+    "age_over_18", "age_at_least_18_v1" -> stringResource(R.string.claim_age)
+    else -> stringResource(R.string.claim_other)
 }
 
 @Composable

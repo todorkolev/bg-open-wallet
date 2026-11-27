@@ -116,7 +116,7 @@ internal fun HistoryDetailScreen(modifier: Modifier, record: LocalHistoryRecord,
             InfoField(R.string.history_identifier, entry.transactionIdentifier)
             when (val payload = record.payload) {
                 is PresentationPayload -> {
-                    InfoField(R.string.consent_rp, payload.relyingParty.identifier)
+                    InfoField(R.string.consent_rp, disclosureRequesterLabel(payload.relyingParty.name)?.let { stringResource(it) } ?: payload.relyingParty.name)
                     if (payload.presentedClaimIdentifiers.isNotEmpty()) {
                         InfoField(R.string.claims_heading, payload.presentedClaimIdentifiers.map { claimName(it) }.joinToString())
                     }
@@ -124,17 +124,19 @@ internal fun HistoryDetailScreen(modifier: Modifier, record: LocalHistoryRecord,
                 is SigningSealingPayload -> {
                     payload.fileName?.let { InfoField(R.string.signing_title, it) }
                     InfoField(R.string.signing_digest, payload.dtbsrDigest)
-                    InfoField(R.string.history_result, payload.finalValidationOutcome.name)
+                    InfoField(R.string.history_result, stringResource(payload.finalValidationOutcome.label()))
                 }
-                is CredentialIssuancePayload -> InfoField(R.string.credential_type, payload.issuedCredentialTypes.joinToString())
+                is CredentialIssuancePayload -> InfoField(R.string.credential_type, payload.issuedCredentialTypes.map { credentialTypeName(it) }.distinct().joinToString())
                 is bg.openwallet.androidwallet.OtherTransactionPayload -> {
                     val event = payload.projectFields["project_event"]
                     if (event?.startsWith(bg.openwallet.androidwallet.TS10_MIGRATION_PROFILE) == true) {
                         BodyText(R.string.full_migration)
-                        payload.nonCompletionReason?.let { Text(it) }
+                        payload.nonCompletionReason?.let { reason ->
+                            MigrationReason.entries.firstOrNull { it.name == reason }?.let { BodyText(it.label()) }
+                        }
                     }
                 }
-                is CredentialDeletionPayload -> InfoField(R.string.credential_type, payload.credentialType)
+                is CredentialDeletionPayload -> InfoField(R.string.credential_type, credentialTypeName(payload.credentialType))
                 is DpaReportPayload -> InfoField(R.string.rights_authority, payload.initiationTarget)
                 else -> Unit
             }
@@ -320,11 +322,9 @@ internal fun RightsScreen(modifier: Modifier, session: WalletSession, initial: H
             }) { handoff(kind) }
         } else InfoGroup(Modifier.testTag("rights_status").semantics { liveRegion = LiveRegionMode.Polite }) {
             InfoField(R.string.rights_reference, receipts.reference)
-            InfoField(R.string.rights_transport, if (receipts.transport.transportState == HandoffTransportState.RECEIVED)
-                stringResource(R.string.rights_received) else receipts.transport.transportState.name)
+            InfoField(R.string.rights_transport, stringResource(receipts.transport.transportState.label()))
             if (receipts.controller == null) BodyText(R.string.rights_no_controller)
-            else InfoField(R.string.rights_disposition, if (receipts.controller.disposition == RightsRequestDisposition.HAND_OFF)
-                stringResource(R.string.rights_hand_off) else receipts.controller.disposition.wireValue)
+            else InfoField(R.string.rights_disposition, stringResource(receipts.controller.disposition.label()))
         }
     }
 }

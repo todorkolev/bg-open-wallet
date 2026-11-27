@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,10 +32,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -56,11 +52,9 @@ import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.CriticalFlow
 import bg.openwallet.androidwallet.WalletLocale
 import bg.openwallet.androidwallet.WalletUnitActivationState
-import bg.openwallet.androidwallet.TypedValidationResult
 import bg.openwallet.synthetic.wallet.gateway.*
-import bg.openwallet.synthetic.wallet.net.ConnectionMode
 
-private enum class WalletScreen(val tag: String, @StringRes val label: Int, @DrawableRes val icon: Int) {
+internal enum class WalletScreen(val tag: String, @StringRes val label: Int, @DrawableRes val icon: Int) {
     HOME("wallet_home", R.string.tab_home, R.drawable.ic_home),
     DOCUMENTS("wallet_documents", R.string.tab_documents, R.drawable.ic_documents),
     HISTORY("history_list", R.string.tab_history, R.drawable.ic_history),
@@ -91,27 +85,8 @@ internal fun WalletApp(
     locale: WalletLocale,
     @StringRes captureStatus: Int,
     onLocaleChange: (WalletLocale) -> Unit,
-) {
-    var screen by remember { mutableStateOf(WalletScreen.HOME) }
-    var origin by remember { mutableStateOf(WalletScreen.HOME) }
-    var detail by remember { mutableStateOf(CredentialKind.PID.name) }
-    var fullDestination by remember { mutableStateOf(FullDestination.ISSUERS) }
-    var fullReturn by remember { mutableStateOf(WalletScreen.FULL_HUB) }
-    var activationReturn by remember { mutableStateOf<WalletScreen?>(null) }
-    var migrationFromDevice by remember { mutableStateOf(false) }
-    var shareFromFull by remember { mutableStateOf(false) }
+) = with(session.navigation) {
     val sharePage = if (shareFromFull) WalletScreen.FULL_FLOW else WalletScreen.SHARE
-    var recordId by remember { mutableStateOf<String?>(null) }
-    var pid by remember { mutableStateOf<PidProgress?>(null) }
-    var age by remember { mutableStateOf<ProofOfAgeResult?>(null) }
-    var consent by remember { mutableStateOf<DisclosureRequest.Consent?>(null) }
-    var refusal by remember { mutableStateOf<DisclosureRequest.Refusal?>(null) }
-    var shared by remember { mutableStateOf<DisclosureResult?>(null) }
-    var signing by remember { mutableStateOf<SigningReview?>(null) }
-    var signed by remember { mutableStateOf<bg.openwallet.androidwallet.SyntheticSigningReceipt?>(null) }
-    var signingFailure by remember { mutableStateOf<TypedValidationResult?>(null) }
-    var blockedReportSubmitted by remember { mutableStateOf(false) }
-    var handoffKind by remember { mutableStateOf(HandoffKind.SELF_CARE) }
     val projection = remember(locale) { ShellProjection(locale) }
     val wallet = session.wallet
 
@@ -125,6 +100,7 @@ internal fun WalletApp(
         migrationFromDevice = destination == FullDestination.MIGRATION && screen == WalletScreen.FULL_FLOW
         fullReturn = from
         shareFromFull = destination == FullDestination.BROWSER
+        session.fullActions.clearIssue()
         fullDestination = destination
         open(WalletScreen.FULL_FLOW)
     }
@@ -140,12 +116,11 @@ internal fun WalletApp(
         session.run(onDone = { outcome: DisclosureRequest ->
             when (outcome) {
                 is DisclosureRequest.Consent -> {
-                    consent = outcome
+                    session.transition(WalletJourney.Consent(outcome))
                     screen = WalletScreen.CONSENT
                 }
                 is DisclosureRequest.Refusal -> {
-                    refusal = outcome
-                    blockedReportSubmitted = false
+                    session.transition(WalletJourney.Refused(outcome))
                     screen = WalletScreen.REFUSAL
                 }
             }
@@ -164,17 +139,14 @@ internal fun WalletApp(
         val from = screen
         session.run(onDone = { review: SigningReview ->
             origin = from
-            signing = review
-            signed = null
-            signingFailure = null
+            session.transition(WalletJourney.Signing(review))
             screen = WalletScreen.SIGN
         }) { reviewSigning() }
     }
     fun deny() {
-        val request = consent ?: return
+        val request = (session.journey as? WalletJourney.Consent)?.request ?: return
         session.run(onDone = {
-            consent = null
-            refusal = DisclosureRequest.Refusal(DisclosureIssue.DENIED)
+            session.transition(WalletJourney.Refused(DisclosureRequest.Refusal(DisclosureIssue.DENIED)))
             screen = WalletScreen.REFUSAL
         }) { denyDisclosure(request.id) }
     }
@@ -188,19 +160,30 @@ internal fun WalletApp(
             }
             WalletScreen.FULL_HUB -> screen = origin
             WalletScreen.FULL_FLOW -> session.run(onDone = {
+                session.migration.reset()
+                session.fullActions.clearIssue()
                 if (migrationFromDevice && fullDestination == FullDestination.MIGRATION) {
                     fullDestination = FullDestination.DEVICE
                     migrationFromDevice = false
                 } else screen = fullReturn
             }) { full.clearFullSession() }
             WalletScreen.ISSUE -> session.run(onDone = { screen = origin }) { cancelPid() }
-            WalletScreen.SIGN -> session.run(onDone = { screen = origin }) { cancelSigning() }
+            WalletScreen.SIGN -> session.run(onDone = {
+                session.transition(WalletJourney.Idle)
+                screen = origin
+            }) { cancelSigning() }
             WalletScreen.CONSENT -> deny()
-            WalletScreen.REFUSAL, WalletScreen.SHARED -> screen = sharePage
+            WalletScreen.REFUSAL, WalletScreen.SHARED -> {
+                session.transition(WalletJourney.Idle)
+                screen = sharePage
+            }
             WalletScreen.RIGHTS -> screen = if (handoffKind == HandoffKind.BLOCKED_REQUEST) WalletScreen.REFUSAL else origin
             WalletScreen.HISTORY_DETAIL, WalletScreen.EXPORT, WalletScreen.QUARANTINE -> screen = WalletScreen.HISTORY
             WalletScreen.DOCUMENT -> screen = origin
-            WalletScreen.SIGNED, WalletScreen.SHARE -> screen = origin
+            WalletScreen.SIGNED, WalletScreen.SHARE -> {
+                session.transition(WalletJourney.Idle)
+                screen = origin
+            }
             else -> screen = WalletScreen.HOME
         }
     }
@@ -215,7 +198,6 @@ internal fun WalletApp(
             topBar = {
                 WalletHeader(
                     projection = projection,
-                    connectionMode = session.connectionMode,
                     onBack = if (showTabs) null else ::back,
                 )
             },
@@ -263,10 +245,17 @@ internal fun WalletApp(
                         }
                         val tag = if (screen == WalletScreen.FULL_FLOW) fullDestination.tag else screen.tag
                         val modifier = Modifier.weight(1f).widthIn(max = 620.dp).testTag(tag)
-                        if (wallet == null) {
+                        if (screen == WalletScreen.SETTINGS) {
+                            SettingsScreen(modifier, locale, onLocaleChange, captureStatus, session)
+                        } else if (wallet == null) {
                             ScreenContent(modifier) {
                                 if (session.busy) BodyText(R.string.loading_wallet)
-                                else ActionButton(R.string.try_again, onClick = session::open)
+                                else {
+                                    ActionButton(R.string.try_again, onClick = session::open)
+                                    ActionButton(R.string.tab_settings, "open_connection_settings", secondary = true) {
+                                        screen = WalletScreen.SETTINGS
+                                    }
+                                }
                             }
                         } else androidx.compose.runtime.key(screen) {
                             when (screen) {
@@ -306,7 +295,7 @@ internal fun WalletApp(
                                 WalletScreen.SHARE -> ShareRequestScreen(modifier, onRequest = ::request)
                                 WalletScreen.FULL_HUB -> FullHub(modifier, wallet, ::showActivation) { openFull(it) }
                                 WalletScreen.FULL_FLOW -> androidx.compose.runtime.key(fullDestination) {
-                                    val actions = remember { FullActions(session) }
+                                    val actions = session.fullActions
                                     when (fullDestination) {
                                         FullDestination.ISSUERS -> IssuerPicker(modifier, wallet, actions, session.connectionMode)
                                         FullDestination.PEER -> PeerScreen(modifier, actions)
@@ -316,52 +305,71 @@ internal fun WalletApp(
                                         FullDestination.DEVICE -> SecondUnitScreen(modifier, wallet, actions) {
                                             openFull(FullDestination.MIGRATION, fullReturn)
                                         }
-                                        FullDestination.MIGRATION -> MigrationScreen(modifier, actions)
+                                        FullDestination.MIGRATION -> MigrationScreen(modifier, actions, session.migration)
                                     }
                                 }
-                                WalletScreen.CONSENT -> ConsentScreen(modifier, requireNotNull(consent), session.busy, ::deny) { selected ->
-                                    val request = requireNotNull(consent)
-                                    session.run(
-                                        onFailure = { failure ->
-                                            if (failure is DisclosureExpired) {
-                                                consent = null
-                                                refusal = DisclosureRequest.Refusal(DisclosureIssue.EXPIRED)
-                                                screen = WalletScreen.REFUSAL
-                                                true
-                                            } else false
-                                        },
-                                        onDone = { result: DisclosureResult ->
-                                            shared = result
-                                            consent = null
-                                            screen = WalletScreen.SHARED
-                                        },
-                                    ) { allowDisclosure(request.id, selected) }
+                                WalletScreen.CONSENT -> {
+                                    val pending = session.journey as WalletJourney.Consent
+                                    ConsentScreen(modifier, pending.request, pending.selected, session.busy, ::deny,
+                                        onSelection = { session.transition(pending.copy(selected = it)) },
+                                    ) {
+                                        session.run(
+                                            onFailure = { failure ->
+                                                if (failure is DisclosureExpired) {
+                                                    session.transition(WalletJourney.Refused(DisclosureRequest.Refusal(DisclosureIssue.EXPIRED)))
+                                                    screen = WalletScreen.REFUSAL
+                                                    true
+                                                } else false
+                                            },
+                                            onDone = { result ->
+                                                session.transition(WalletJourney.Shared(result))
+                                                screen = WalletScreen.SHARED
+                                            },
+                                        ) { allowDisclosure(pending.request.id, pending.selected) }
+                                    }
                                 }
-                                WalletScreen.SHARED -> PresentationResultScreen(modifier, requireNotNull(shared)) {
-                                    shared = null
+                                WalletScreen.SHARED -> PresentationResultScreen(modifier, (session.journey as WalletJourney.Shared).result) {
+                                    session.transition(WalletJourney.Idle)
                                     screen = if (shareFromFull) sharePage else origin
                                 }
-                                WalletScreen.REFUSAL -> PresentationRefusalScreen(modifier, requireNotNull(refusal),
-                                    onReport = if (blockedReportSubmitted) null else { { rights(HandoffKind.BLOCKED_REQUEST) } },
-                                    onDone = { screen = sharePage },
-                                )
-                                WalletScreen.SIGN -> SigningReviewScreen(modifier, requireNotNull(signing), session.busy, ::back) {
-                                    val review = requireNotNull(signing)
-                                    session.run(
-                                        onFailure = { failure ->
-                                            if (failure is SigningRejected) {
-                                                signingFailure = failure.result
-                                                screen = WalletScreen.SIGNED
-                                                true
-                                            } else false
+                                WalletScreen.REFUSAL -> {
+                                    val refusal = session.journey as WalletJourney.Refused
+                                    PresentationRefusalScreen(modifier, refusal.request,
+                                        onReport = if (refusal.reported) null else { { rights(HandoffKind.BLOCKED_REQUEST) } },
+                                        onDone = {
+                                            session.transition(WalletJourney.Idle)
+                                            screen = sharePage
                                         },
-                                        onDone = { receipt: bg.openwallet.androidwallet.SyntheticSigningReceipt ->
-                                            signed = receipt
-                                            screen = WalletScreen.SIGNED
-                                        },
-                                    ) { sign(review.id) }
+                                    )
                                 }
-                                WalletScreen.SIGNED -> SigningResultScreen(modifier, signed, signingFailure, ::back)
+                                WalletScreen.SIGN -> {
+                                    val review = (session.journey as WalletJourney.Signing).review
+                                    SigningReviewScreen(modifier, review, session.busy, ::back) {
+                                        session.run(
+                                            onFailure = { failure ->
+                                                if (failure is SigningRejected) {
+                                                    session.transition(WalletJourney.SigningFailed(failure.result))
+                                                    screen = WalletScreen.SIGNED
+                                                    true
+                                                } else {
+                                                    // A cancelled prompt can consume the staged review.
+                                                    session.transition(WalletJourney.Idle)
+                                                    screen = origin
+                                                    false
+                                                }
+                                            },
+                                            onDone = { receipt ->
+                                                session.transition(WalletJourney.Signed(receipt))
+                                                screen = WalletScreen.SIGNED
+                                            },
+                                        ) { sign(review.id) }
+                                    }
+                                }
+                                WalletScreen.SIGNED -> when (val result = session.journey) {
+                                    is WalletJourney.Signed -> SigningResultScreen(modifier, result.receipt, null, ::back)
+                                    is WalletJourney.SigningFailed -> SigningResultScreen(modifier, null, result.result, ::back)
+                                    else -> error("Signing result missing")
+                                }
                                 WalletScreen.HISTORY -> HistoryScreen(
                                     modifier, wallet,
                                     onEntry = { recordId = it; open(WalletScreen.HISTORY_DETAIL) },
@@ -381,9 +389,12 @@ internal fun WalletApp(
                                 WalletScreen.EXPORT -> HistoryExportScreen(modifier, wallet.history, session)
                                 WalletScreen.QUARANTINE -> HistoryQuarantineScreen(modifier, wallet, session)
                                 WalletScreen.RIGHTS -> RightsScreen(modifier, session, handoffKind) {
-                                    if (handoffKind == HandoffKind.BLOCKED_REQUEST) blockedReportSubmitted = true
+                                    val refusal = session.journey as? WalletJourney.Refused
+                                    if (handoffKind == HandoffKind.BLOCKED_REQUEST && refusal != null) {
+                                        session.transition(refusal.copy(reported = true))
+                                    }
                                 }
-                                WalletScreen.SETTINGS -> SettingsScreen(modifier, locale, onLocaleChange, captureStatus, session)
+                                WalletScreen.SETTINGS -> Unit
                             }
                         }
                     }
@@ -394,7 +405,7 @@ internal fun WalletApp(
 }
 
 @Composable
-private fun WalletHeader(projection: ShellProjection, connectionMode: ConnectionMode, onBack: (() -> Unit)?) {
+private fun WalletHeader(projection: ShellProjection, onBack: (() -> Unit)?) {
     val scheme = MaterialTheme.colorScheme
     Surface(color = scheme.surface) {
         Box(
@@ -431,45 +442,6 @@ private fun WalletHeader(projection: ShellProjection, connectionMode: Connection
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
-                    Surface(
-                        shape = CircleShape,
-                        color = scheme.secondaryContainer,
-                        contentColor = scheme.onSecondaryContainer,
-                    ) {
-                        Text(
-                            stringResource(if (connectionMode == ConnectionMode.DEMO) R.string.demo_mode else R.string.connection_live_badge),
-                            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                }
-                Surface(
-                    modifier = Modifier.fillMaxWidth().testTag(if (SYNTHETIC_UI) "synthetic_banner" else "wallet_build_status").semantics {
-                        liveRegion = LiveRegionMode.Polite
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    color = scheme.tertiaryContainer,
-                    contentColor = scheme.onTertiaryContainer,
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        WalletIcon(R.drawable.ic_shield_alert)
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                BUILD_QUALIFICATION,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            if (SYNTHETIC_UI) Text(
-                                projection.banner.text,
-                                Modifier.clearAndSetSemantics { contentDescription = projection.banner.accessibleName },
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
                 }
             }
         }

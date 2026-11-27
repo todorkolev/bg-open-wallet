@@ -18,6 +18,9 @@ import bg.openwallet.synthetic.wallet.storage.EncryptedWalletStorage
 import java.security.KeyPair
 import java.security.Signature
 import java.time.Clock
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.crypto.AEADBadTagException
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
@@ -137,6 +140,36 @@ class WalletSecurityTest {
         assertThrows(IllegalArgumentException::class.java) { bridge.sign(handle, unused, data) }
         bridge.destroy(second)
         assertEquals(3, prompts)
+    }
+
+    @Test
+    fun destroyingAKeyDoesNotWaitForBiometricsAndInvalidatesThePrompt() {
+        val prompted = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val bridge = AndroidKeystorePhysicalBridge(TestSigningKeys()) {
+            prompted.countDown()
+            check(resume.await(10, TimeUnit.SECONDS))
+        }
+        val original = bridge.createSigningKey("key")
+        val workers = Executors.newFixedThreadPool(2)
+        try {
+            val signing = workers.submit<Throwable?> {
+                runCatching { bridge.freshAuthorization(original, "SIGN", 1) }.exceptionOrNull()
+            }
+            assertTrue(prompted.await(5, TimeUnit.SECONDS))
+            val replacement = workers.submit {
+                bridge.destroy(original)
+                bridge.createSigningKey("key")
+            }
+            replacement.get(5, TimeUnit.SECONDS)
+            resume.countDown()
+            assertTrue(signing.get(5, TimeUnit.SECONDS) is IllegalStateException)
+            val fresh = bridge.freshAuthorization(original, "SIGN", 1)
+            assertTrue(bridge.sign(original, fresh, byteArrayOf(1)).isNotEmpty())
+        } finally {
+            resume.countDown()
+            workers.shutdownNow()
+        }
     }
 
     @Test

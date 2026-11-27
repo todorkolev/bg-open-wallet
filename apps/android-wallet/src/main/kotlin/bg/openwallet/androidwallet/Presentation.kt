@@ -8,6 +8,7 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import java.util.Collections
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
@@ -52,23 +53,24 @@ data class LocalDisclosureCache(
 class DisclosureAuthorization(
     val authorizationId: String,
     val policyDigest: String,
-    val chosenAttributes: Set<String>,
+    chosenAttributes: Set<String>,
     val issuedAt: Long,
     val expiresAt: Long,
     val userSelected: Boolean,
 ) {
+    val chosenAttributes: Set<String> = Collections.unmodifiableSet(LinkedHashSet(chosenAttributes))
     private var consumed = false
 
     init {
         requireId128(authorizationId, "disclosure authorization")
         requireDigest(policyDigest, "disclosure authorization policy")
-        require(chosenAttributes.isNotEmpty()) { "fresh disclosure choice is empty" }
-        require(chosenAttributes.size == chosenAttributes.toSet().size) { "duplicate disclosure choice" }
-        chosenAttributes.forEach { Encoding.requireVisibleAscii(it, 1, 128, "chosen attribute") }
+        require(this.chosenAttributes.isNotEmpty()) { "fresh disclosure choice is empty" }
+        this.chosenAttributes.forEach { Encoding.requireVisibleAscii(it, 1, 128, "chosen attribute") }
         require(issuedAt < expiresAt && expiresAt - issuedAt <= 300) { "disclosure authorization lifetime is invalid" }
         require(userSelected) { "fresh user choice is required" }
     }
 
+    @Synchronized
     internal fun consume(expectedPolicyDigest: String, requestedAttributes: Set<String>, trustedNow: Long) {
         require(!consumed) { "disclosure authorization was already used" }
         require(policyDigest == expectedPolicyDigest) { "disclosure policy changed after authorization" }
@@ -263,11 +265,16 @@ class WalletOwnedMdocEngagement private constructor(
     private val engagementBytes = encodedDeviceEngagement.copyOf()
     val encodedDeviceEngagement: ByteArray get() = engagementBytes.copyOf()
 
+    private var established = false
+
+    @Synchronized
     fun establish(readerSessionPublicKey: PublicKey): EstablishedMdocSession {
+        check(!established) { "Engagement was already used" }
         X509Certificates.requireP256(readerSessionPublicKey)
         require(!readerSessionPublicKey.encoded.contentEquals(walletSessionKey.public.encoded)) {
             "reader and wallet session keys are not distinct"
         }
+        established = true
         val readerKeyBytes = tag24(CborEncoding.bytes(coseKey(readerSessionPublicKey)))
         val transcript = CborEncoding.array(
             tag24(CborEncoding.bytes(engagementBytes)),
@@ -281,11 +288,17 @@ class WalletOwnedMdocEngagement private constructor(
         }
         return try {
             val salt = Encoding.sha256(tag24(CborEncoding.bytes(transcript)))
-            EstablishedMdocSession(
-                transcript,
-                hkdfSha256(secret, salt, "SKDevice".toByteArray(Charsets.US_ASCII)),
-                hkdfSha256(secret, salt, "SKReader".toByteArray(Charsets.US_ASCII)),
-            )
+            val deviceKey = hkdfSha256(secret, salt, "SKDevice".toByteArray(Charsets.US_ASCII))
+            try {
+                val readerKey = hkdfSha256(secret, salt, "SKReader".toByteArray(Charsets.US_ASCII))
+                try {
+                    EstablishedMdocSession(transcript, deviceKey, readerKey)
+                } finally {
+                    readerKey.fill(0)
+                }
+            } finally {
+                deviceKey.fill(0)
+            }
         } finally {
             secret.fill(0)
         }
@@ -349,7 +362,7 @@ class EstablishedMdocSession internal constructor(
     transcript: ByteArray,
     skDevice: ByteArray,
     skReader: ByteArray,
-) {
+) : AutoCloseable {
     companion object {
         const val SESSION_KEY_BITS = 256
         const val AUTHENTICATION_TAG_BITS = 128
@@ -358,19 +371,30 @@ class EstablishedMdocSession internal constructor(
     }
 
     val sessionTranscript = transcript.copyOf()
-    private val deviceKey = skDevice.copyOf()
-    private val readerKey = skReader.copyOf()
+    private var closed = false
     private var readerUsed = false
     private var deviceUsed = false
 
     init {
-        require(deviceKey.size == SESSION_KEY_BITS / 8 && readerKey.size == SESSION_KEY_BITS / 8 &&
-            !deviceKey.contentEquals(readerKey)) { "session keys are not distinct AES-256 keys" }
+        require(skDevice.size == SESSION_KEY_BITS / 8 && skReader.size == SESSION_KEY_BITS / 8 &&
+            !skDevice.contentEquals(skReader)) { "session keys are not distinct AES-256 keys" }
+    }
+
+    private val deviceKey = skDevice.copyOf()
+    private val readerKey = skReader.copyOf()
+
+    @Synchronized
+    override fun close() {
+        closed = true
+        deviceKey.fill(0)
+        readerKey.fill(0)
+        sessionTranscript.fill(0)
     }
 
     /** Synthetic reader-to-wallet SessionData for the one permitted request. */
     @Synchronized
     fun encryptReaderRequest(deviceRequest: ByteArray): MdocEncryptedSessionData {
+        check(!closed) { "Session is closed" }
         require(!readerUsed) { "reader SessionData counter was already consumed" }
         require(deviceRequest.isNotEmpty()) { "DeviceRequest is absent" }
         readerUsed = true
@@ -380,6 +404,7 @@ class EstablishedMdocSession internal constructor(
     /** Wallet-to-reader final SessionData carrying the encrypted DeviceResponse and status 20. */
     @Synchronized
     fun encryptDeviceResponse(deviceResponse: ByteArray): MdocEncryptedSessionData {
+        check(!closed) { "Session is closed" }
         require(!deviceUsed) { "device SessionData counter was already consumed" }
         require(deviceResponse.isNotEmpty()) { "DeviceResponse is absent" }
         deviceUsed = true
@@ -395,7 +420,7 @@ class EstablishedMdocSession internal constructor(
         val nonce = ByteBuffer.allocate(12).putInt(0).putInt(direction).putInt(COUNTERS_START_AT).array()
         val encrypted = Cipher.getInstance("AES/GCM/NoPadding").run {
             init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(AUTHENTICATION_TAG_BITS, nonce))
-            doFinal(plaintext.copyOf())
+            doFinal(plaintext)
         }
         val encoded = if (status == null) {
             CborEncoding.map(CborEncoding.text("data") to CborEncoding.bytes(encrypted))
