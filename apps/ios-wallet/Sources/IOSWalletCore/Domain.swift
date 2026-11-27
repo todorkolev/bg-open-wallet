@@ -11,7 +11,7 @@ public enum CriticalFlow: CaseIterable, Sendable {
     case syntheticSigningValidation
     case rightsSupportHandoff
 }
-public enum ShellSurface: CaseIterable, Sendable { case title, syntheticBanner, flowAction, status }
+public enum ShellSurface: CaseIterable, Sendable { case title, flowAction, status }
 public enum AccessibilityRole: CaseIterable, Sendable { case header, alert, button, status }
 public enum CertificationAssertion: CaseIterable, Sendable { case absent, syntheticNotCertified, selfAsserted }
 
@@ -75,9 +75,6 @@ public enum WalletShell {
         flow: CriticalFlow,
         certification _: CertificationAssertion
     ) -> [AccessibleElement] {
-        let banner = locale == .bg
-            ? "Синтетичен тестов профил — не е реален портфейл"
-            : "Synthetic test profile — not a real wallet"
         let flowLabel: String = switch (locale, flow) {
         case (.bg, .unitActivation): "Активиране на портфейл"
         case (.en, .unitActivation): "Activate wallet"
@@ -91,16 +88,15 @@ public enum WalletShell {
         case (.en, .lostUnitReplacement): "Replace lost device"
         case (.bg, .selfCareRecovery): "Независимо възстановяване"
         case (.en, .selfCareRecovery): "Independent recovery"
-        case (.bg, .syntheticSigningValidation): "Синтетично подписване и проверка"
-        case (.en, .syntheticSigningValidation): "Synthetic signing and validation"
+        case (.bg, .syntheticSigningValidation): "Подписване и проверка"
+        case (.en, .syntheticSigningValidation): "Sign and verify a document"
         case (.bg, .rightsSupportHandoff): "Права и поддръжка"
         case (.en, .rightsSupportHandoff): "Rights and support"
         }
         return [
             element(.title, .header, "BG Open Wallet"),
-            element(.syntheticBanner, .alert, banner),
             element(.flowAction, .button, flowLabel),
-            element(.status, .status, locale == .bg ? "Готово" : "Ready", value: "READY"),
+            element(.status, .status, locale == .bg ? "Готово" : "Ready", value: locale == .bg ? "Готово" : "Ready"),
         ]
     }
 

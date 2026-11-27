@@ -8,7 +8,7 @@ final class IOSWalletCoreTests: XCTestCase {
         .unitActivation, .pidIssuanceActivation, .onlineAuthorization, .proximityAuthorization,
         .lostUnitReplacement, .selfCareRecovery, .syntheticSigningValidation, .rightsSupportHandoff,
     ]
-    private let expectedSurfaces: [ShellSurface] = [.title, .syntheticBanner, .flowAction, .status]
+    private let expectedSurfaces: [ShellSurface] = [.title, .flowAction, .status]
     private let expectedCertifications: [CertificationAssertion] = [.absent, .syntheticNotCertified, .selfAsserted]
     private let expectedSensitiveClasses: [SensitiveClass] = [
         .credential, .privateKey, .history, .protocolState, .trustCache, .exportWorkingMaterial,
@@ -52,8 +52,6 @@ final class IOSWalletCoreTests: XCTestCase {
                 XCTAssertTrue(elements.allSatisfy {
                     !$0.text.isEmpty && $0.accessibilityLabel == $0.text && !$0.colorOnlyMeaning
                 })
-                let banner = try XCTUnwrap(elements.first { $0.surface == .syntheticBanner })
-                XCTAssertTrue(banner.text.localizedCaseInsensitiveContains(locale == .bg ? "синтетичен" : "synthetic"))
             }
         }
 
@@ -268,6 +266,7 @@ final class IOSWalletCoreTests: XCTestCase {
                     XCTAssertEqual(elements.map(\.surface), expectedSurfaces)
                     let combined = elements.map(\.text).joined(separator: " ").lowercased()
                     XCTAssertFalse(combined.contains("trust mark"))
+                    XCTAssertEqual(elements, WalletShell.render(locale: locale, flow: flow, certification: .absent))
                     XCTAssertFalse(combined.contains("certification"))
                     XCTAssertFalse(combined.contains("http://"))
                     XCTAssertFalse(combined.contains("https://"))
@@ -285,7 +284,8 @@ final class IOSWalletCoreTests: XCTestCase {
         XCTAssertFalse(images.isEmpty)
         XCTAssertTrue(images.allSatisfy { $0.contains("Image(systemName:") || $0.contains("Image(uiImage: image)") })
         let shell = try String(contentsOf: facade.appendingPathComponent("ContentView.swift"), encoding: .utf8)
-        XCTAssertTrue(shell.contains(".safeAreaInset(edge: .top, spacing: 0) { WalletBanner("))
+        XCTAssertFalse(shell.contains("WalletBanner"))
+        XCTAssertFalse(source.contains("history.quarantine\""))
     }
 
     func testAC6ExactDERAuthorityAllowlistAnchorsOnlyHostPolicyAndResultConsumption() throws {

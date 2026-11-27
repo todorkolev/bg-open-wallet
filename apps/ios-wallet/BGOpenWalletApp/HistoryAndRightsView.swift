@@ -27,10 +27,6 @@ struct HistoryView: View {
                     WalletField(key: "field.bytes", value: quarantine.size.formatted())
                     WalletLabel("history.quarantine.detail")
                 }
-            } else if model.state.mode == .demo, !model.state.snapshot.history.isEmpty {
-                WalletAction(key: "history.quarantine", icon: "tray", prominent: false) {
-                    Task { await model.perform { try await $0.quarantineHistory() } }
-                }
             }
             WalletProblem(model: model)
         }
@@ -70,9 +66,11 @@ struct HistoryDetailView: View {
                 WalletCard {
                     ActivitySummary(entry: entry)
                     WalletField(key: "field.reference", value: entry.id)
-                    if let reason = entry.reason { WalletField(key: "field.reason", value: reason) }
+                    if let reason = entry.reason {
+                        WalletField(key: "field.reason", value: walletText(WalletIssuePresentation.localizationKey(for: reason), language))
+                    }
                 }
-                WalletAction(key: "history.delete", icon: "trash", prominent: false, disabled: model.state.busy) { confirm = true }
+                WalletAction(key: "history.delete", icon: "trash", prominent: false, disabled: model.state.isRunning()) { confirm = true }
             }
             WalletProblem(model: model)
         }
@@ -113,7 +111,7 @@ struct HistoryExportView: View {
                 SecureField(walletText("field.passphrase", language), text: $password)
                     .textContentType(.newPassword).autocorrectionDisabled()
                 WalletAction(key: "history.export.authorize", icon: "lock.shield",
-                             disabled: scope.isEmpty || password.count < 14 || model.state.busy) { exportFile() }
+                             disabled: scope.isEmpty || password.count < 14 || model.state.isRunning()) { exportFile() }
                 if saved { WalletStatus(key: "file.saved", icon: "checkmark.circle") }
             }
             WalletProblem(model: model)
@@ -133,8 +131,10 @@ struct HistoryExportView: View {
         password = ""
         Task {
             if let bytes = await model.perform({ gateway in
+                let challenge = try await gateway.authorizationChallenge(for: .history(selection))
                 let proof = try await SecureEnclaveOperationFacade.authorize(
-                    challenge: WalletAuthorizationScope.history(selection), reason: walletText("history.export.authorize", language)
+                    challenge: challenge, reason: walletText("history.export.authorize", language),
+                    unit: model.state.snapshot.units.first
                 )
                 return try await gateway.exportHistory(scope: selection, passphrase: passphrase, authorization: proof)
             }) {
@@ -156,7 +156,7 @@ struct RightsView: View {
                 WalletSectionTitle("rights.title")
                 WalletLabel("rights.detail")
                 ForEach(WalletHandoff.allCases.filter { $0 != .blockedRequest }, id: \.self) { kind in
-                    WalletAction(key: "rights." + kind.rawValue, prominent: false, disabled: model.state.busy) {
+                    WalletAction(key: "rights." + kind.rawValue, prominent: false, disabled: model.state.isRunning()) {
                         Task { receipt = await model.perform { try await $0.handoff(kind) } }
                     }
                 }

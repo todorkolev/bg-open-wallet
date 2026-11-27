@@ -79,6 +79,13 @@ public struct MembershipProgress: Equatable, Sendable {
 public struct WalletUnitSummary: Equatable, Codable, Sendable, Identifiable {
     public let id: String
     public let keyDigest: String
+    public let keyReference: String?
+
+    init(id: String, keyDigest: String, keyReference: String? = nil) {
+        self.id = id
+        self.keyDigest = keyDigest
+        self.keyReference = keyReference
+    }
 }
 
 public struct SecondDeviceEnrollment: Equatable, Sendable {
@@ -429,6 +436,16 @@ public struct BrowserIntermediary: Equatable, Sendable {
     public let purpose: String
     public let relyingPartyClaims: Set<String>
     public let intermediaryClaims: Set<String>
+
+    public init(browserOrigin: String, name: String, authority: String, purpose: String,
+                relyingPartyClaims: Set<String>, intermediaryClaims: Set<String>) {
+        self.browserOrigin = browserOrigin
+        self.name = name
+        self.authority = authority
+        self.purpose = purpose
+        self.relyingPartyClaims = relyingPartyClaims
+        self.intermediaryClaims = intermediaryClaims
+    }
 }
 
 public struct WalletConsent: Equatable, Sendable {
@@ -438,10 +455,38 @@ public struct WalletConsent: Equatable, Sendable {
     public let controller: String
     public let recipients: [String]
     public let retentionSeconds: Int
+    public let lawfulBasis: String?
     public let claims: [String: DisclosureValue]
     public let intermediary: BrowserIntermediary?
     public let expires: Date
-    public var lawfulBasis: String { "NOT_APPLICABLE_SYNTHETIC" }
+    public let credentialExpiresAt: Date
+
+    public init(id: String, relyingParty: String, purpose: String, controller: String, recipients: [String],
+                retentionSeconds: Int, lawfulBasis: String? = nil, claims: [String: DisclosureValue],
+                intermediary: BrowserIntermediary?, expires: Date, credentialExpiresAt: Date) throws {
+        guard !id.isEmpty, !relyingParty.isEmpty, !purpose.isEmpty, !controller.isEmpty,
+              !recipients.isEmpty, recipients.allSatisfy({ !$0.isEmpty }), retentionSeconds >= 0,
+              !claims.isEmpty, claims.keys.allSatisfy({ !$0.isEmpty }),
+              expires.timeIntervalSinceReferenceDate.isFinite, credentialExpiresAt.timeIntervalSinceReferenceDate.isFinite
+        else { throw WalletIssue.invalidTransition }
+        if let intermediary {
+            guard intermediary.relyingPartyClaims == Set(claims.keys), intermediary.intermediaryClaims.isEmpty
+            else { throw WalletIssue.intermediaryUnverified }
+        }
+        self.id = id
+        self.relyingParty = relyingParty
+        self.purpose = purpose
+        self.controller = controller
+        self.recipients = recipients
+        self.retentionSeconds = retentionSeconds
+        self.lawfulBasis = lawfulBasis
+        self.claims = claims
+        self.intermediary = intermediary
+        self.expires = expires
+        self.credentialExpiresAt = credentialExpiresAt
+    }
+
+    func isCurrent(at date: Date) -> Bool { date < expires && date < credentialExpiresAt }
 }
 
 public struct DisclosureSelection: Equatable, Sendable {
@@ -473,7 +518,7 @@ enum WalletFixtureJWS {
         return Data((wire + "." + WalletEncoding.base64URL(signature)).utf8)
     }
 
-    static func verify(_ bytes: Data, type: String, key: WalletECPublicKey) throws -> [String: Any] {
+    static func verify(_ bytes: Data, type: String, key: WalletECPublicKey, kid: String? = nil) throws -> [String: Any] {
         guard (1...65_536).contains(bytes.count), let text = String(data: bytes, encoding: .ascii)
         else { throw WalletIssue.invalidSignature }
         let segments = text.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
@@ -482,7 +527,9 @@ enum WalletFixtureJWS {
               WalletECDSA.verifyRaw(signature, data: Data("\(segments[0]).\(segments[1])".utf8), publicKey: key)
         else { throw WalletIssue.invalidSignature }
         let header = try CanonicalJSON.parseObject(WalletEncoding.decodeBase64URL(segments[0], field: "protected"), field: "protected")
-        guard Set(header.keys) == ["alg", "typ"], header["alg"] as? String == "ES256", header["typ"] as? String == type
+        let fields: Set<String> = kid == nil ? ["alg", "typ"] : ["alg", "typ", "kid"]
+        guard Set(header.keys) == fields, header["alg"] as? String == "ES256", header["typ"] as? String == type,
+              header["kid"] as? String == kid
         else { throw WalletIssue.invalidSignature }
         return try CanonicalJSON.parseObject(WalletEncoding.decodeBase64URL(segments[1], field: "payload"), field: "payload")
     }

@@ -45,7 +45,9 @@ struct DocumentCard: View {
                 }
                 Divider()
                 HStack(alignment: .top) {
-                    WalletLabel(item.expires > Date() ? "credential.valid" : "credential.expired")
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        WalletLabel(item.isValid(at: context.date) ? "credential.valid" : "credential.expired")
+                    }
                     Spacer()
                     Text(item.expires.formatted(date: .abbreviated, time: .omitted))
                 }
@@ -83,33 +85,26 @@ struct IssuanceView: View {
                     WalletLabel("issuance.pid.detail")
                     if let step, step != .active {
                         WalletStatus(key: stepKey(step), icon: "clock")
-                        WalletAction(key: "issuance.advance", icon: "arrow.right", disabled: model.state.busy) {
-                            Task { if let next = await model.perform({ try await $0.advancePID() }) { self.step = next } }
+                        WalletAction(key: "issuance.advance", icon: "arrow.right", disabled: model.state.isRunning(.issuance)) {
+                            Task { if let next = await model.perform(.issuance, { try await $0.advancePID() }) { self.step = next } }
                         }
-                        WalletAction(key: "action.cancel", prominent: false, disabled: model.state.busy) {
+                        WalletAction(key: "action.cancel", prominent: false) {
                             Task {
-                                await model.perform { await $0.cancelPID() }
+                                await model.cancelIssuance()
                                 self.step = nil
                             }
                         }
-                    } else if !model.state.snapshot.documents.contains(where: { $0.kind == .pid }) {
-                        WalletAction(key: "issuance.begin", disabled: model.state.busy) { begin(.standard) }
-                        if model.state.mode == .demo {
-                            DisclosureGroup(walletText("issuance.scenarios", language)) {
-                                ForEach(PIDScenario.allCases.filter { $0 != .standard }, id: \.self) { scenario in
-                                    WalletAction(key: "pid." + scenario.rawValue, prominent: false, disabled: model.state.busy) { begin(scenario) }
-                                }
-                            }
-                        }
                     } else {
-                        WalletStatus(key: "credential.valid", icon: "checkmark.circle")
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            pidAvailability(at: context.date)
+                        }
                     }
                 }
                 WalletCard {
                     WalletSectionTitle("credential.age")
                     WalletLabel("issuance.age.detail")
-                    WalletAction(key: "issuance.age", icon: "plus.circle", disabled: model.state.busy) {
-                        Task { issued = await model.perform { try await $0.issueAge() } != nil }
+                    WalletAction(key: "issuance.age", icon: "plus.circle", disabled: model.state.isRunning(.issuance)) {
+                        Task { issued = await model.perform(.issuance) { try await $0.issueAge() } != nil }
                     }
                     if issued { WalletStatus(key: "status.issued", icon: "checkmark.circle") }
                 }
@@ -121,15 +116,34 @@ struct IssuanceView: View {
         }
         .navigationTitle(walletText("issuance.title", language))
         .navigationBarTitleDisplayMode(.inline)
-        .onDisappear {
-            if model.state.mode == .demo, let step, step != .active {
-                Task { await model.perform { await $0.cancelPID() } }
+        .onDisappear { Task { await model.cancelIssuance() } }
+    }
+
+    @ViewBuilder
+    private func pidAvailability(at now: Date) -> some View {
+        if model.state.snapshot.documents.contains(where: { $0.kind == .pid && $0.isValid(at: now) }) {
+            WalletStatus(key: "credential.valid", icon: "checkmark.circle")
+        } else if model.state.isRunning(.issuance) {
+            ProgressView(walletText("action.loading", language))
+            WalletAction(key: "action.cancel", prominent: false) {
+                Task { await model.cancelIssuance() }
+            }
+        } else {
+            WalletAction(key: "issuance.begin", disabled: model.state.isRunning(.issuance)) { begin(.standard) }
+            if model.state.mode == .demo {
+                DisclosureGroup(walletText("issuance.scenarios", language)) {
+                    ForEach(PIDScenario.allCases.filter { $0 != .standard }, id: \.self) { scenario in
+                        WalletAction(key: "pid." + scenario.rawValue, prominent: false, disabled: model.state.isRunning(.issuance)) {
+                            begin(scenario)
+                        }
+                    }
+                }
             }
         }
     }
 
     private func begin(_ scenario: PIDScenario) {
-        Task { step = await model.perform { try await $0.beginPID(scenario) } }
+        Task { step = await model.perform(.issuance) { try await $0.beginPID(scenario) } }
     }
 
     private func stepKey(_ state: PIDTransactionState) -> String {

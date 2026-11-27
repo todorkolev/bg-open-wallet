@@ -692,12 +692,14 @@ public enum CborEncoding {
         case 24...0xff: return Data([(type << 5) | 24, UInt8(truncatingIfNeeded: value)])
         case 0x100...0xffff:
             return Data([(type << 5) | 25, UInt8(truncatingIfNeeded: value >> 8), UInt8(truncatingIfNeeded: value)])
-        default:
+        case 0x1_0000...0xffff_ffff:
             return Data([
                 (type << 5) | 26, UInt8(truncatingIfNeeded: value >> 24),
                 UInt8(truncatingIfNeeded: value >> 16), UInt8(truncatingIfNeeded: value >> 8),
                 UInt8(truncatingIfNeeded: value),
             ])
+        default:
+            return Data([(type << 5) | 27]) + withUnsafeBytes(of: value.bigEndian) { Data($0) }
         }
     }
 }
@@ -733,7 +735,7 @@ public enum CoseSign1 {
 private struct CoseReader {
     let bytes: Data
     var offset = 0
-    init(_ bytes: Data) { self.bytes = bytes }
+    init(_ bytes: Data) { self.bytes = Data(bytes) }
 
     mutating func read() throws -> (protectedHeader: Data, signature: Data) {
         let itemCount = try readHead(major: 4)
@@ -750,7 +752,7 @@ private struct CoseReader {
 
     mutating func readBytes() throws -> Data {
         let count = try readHead(major: 2)
-        try requireContract(count <= UInt64(Int.max) && offset + Int(count) <= bytes.count, "truncated COSE byte string")
+        try requireContract(count <= UInt64(bytes.count - offset), "truncated COSE byte string")
         defer { offset += Int(count) }
         return Data(bytes[offset..<(offset + Int(count))])
     }
@@ -763,6 +765,10 @@ private struct CoseReader {
         case 24: return UInt64(try readByte())
         case 25: return (UInt64(try readByte()) << 8) | UInt64(try readByte())
         case 26: return (UInt64(try readByte()) << 24) | (UInt64(try readByte()) << 16) | (UInt64(try readByte()) << 8) | UInt64(try readByte())
+        case 27:
+            var length: UInt64 = 0
+            for _ in 0..<8 { length = (length << 8) | UInt64(try readByte()) }
+            return length
         default: throw WalletContractError.rejected("unsupported CBOR length")
         }
     }

@@ -24,6 +24,12 @@
 		100000000000000000000019 /* WalletPlatformStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000019 /* WalletPlatformStorage.swift */; };
 		10000000000000000000001A /* WalletTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000001A /* WalletTheme.swift */; };
 		100000000000000000000007 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000002 /* InfoPlist.strings */; };
+		100000000000000000000020 /* IssuerPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000020 /* IssuerPickerView.swift */; };
+		100000000000000000000021 /* PeerExchangeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000021 /* PeerExchangeView.swift */; };
+		100000000000000000000022 /* AgePredicateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000022 /* AgePredicateView.swift */; };
+		100000000000000000000023 /* PaymentSCAView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000023 /* PaymentSCAView.swift */; };
+		100000000000000000000024 /* SecondDeviceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000024 /* SecondDeviceView.swift */; };
+		100000000000000000000025 /* MigrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000025 /* MigrationView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -50,6 +56,12 @@
 		20000000000000000000001A /* WalletTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletTheme.swift; sourceTree = "<group>"; };
 		20000000000000000000000B /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		20000000000000000000000C /* bg */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = bg; path = bg.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		200000000000000000000020 /* IssuerPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IssuerPickerView.swift; sourceTree = "<group>"; };
+		200000000000000000000021 /* PeerExchangeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerExchangeView.swift; sourceTree = "<group>"; };
+		200000000000000000000022 /* AgePredicateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgePredicateView.swift; sourceTree = "<group>"; };
+		200000000000000000000023 /* PaymentSCAView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentSCAView.swift; sourceTree = "<group>"; };
+		200000000000000000000024 /* SecondDeviceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecondDeviceView.swift; sourceTree = "<group>"; };
+		200000000000000000000025 /* MigrationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MigrationView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -58,7 +70,7 @@
 
 /* Begin PBXGroup section */
 		500000000000000000000001 = {isa = PBXGroup; children = (500000000000000000000002 /* BGOpenWalletApp */, 500000000000000000000003 /* Config */, 500000000000000000000004 /* Products */); sourceTree = "<group>"; };
-		500000000000000000000002 /* BGOpenWalletApp */ = {isa = PBXGroup; path = BGOpenWalletApp; sourceTree = "<group>"; children = (200000000000000000000001, 200000000000000000000002, 200000000000000000000003, 200000000000000000000004, 200000000000000000000005, 200000000000000000000006, 300000000000000000000001, 300000000000000000000002, 200000000000000000000010 /* ActivationView.swift */, 200000000000000000000011 /* DisclosureConsentView.swift */, 200000000000000000000012 /* DocumentDetailView.swift */, 200000000000000000000013 /* DocumentsView.swift */, 200000000000000000000014 /* FullFeaturesViews.swift */, 200000000000000000000015 /* HistoryAndRightsView.swift */, 200000000000000000000016 /* HomeView.swift */, 200000000000000000000017 /* SettingsView.swift */, 200000000000000000000018 /* SigningView.swift */, 200000000000000000000019 /* WalletPlatformStorage.swift */, 20000000000000000000001A /* WalletTheme.swift */); };
+		500000000000000000000002 /* BGOpenWalletApp */ = {isa = PBXGroup; path = BGOpenWalletApp; sourceTree = "<group>"; children = (200000000000000000000001, 200000000000000000000002, 200000000000000000000003, 200000000000000000000004, 200000000000000000000005, 200000000000000000000006, 300000000000000000000001, 300000000000000000000002, 200000000000000000000010 /* ActivationView.swift */, 200000000000000000000011 /* DisclosureConsentView.swift */, 200000000000000000000012 /* DocumentDetailView.swift */, 200000000000000000000013 /* DocumentsView.swift */, 200000000000000000000014 /* FullFeaturesViews.swift */, 200000000000000000000015 /* HistoryAndRightsView.swift */, 200000000000000000000016 /* HomeView.swift */, 200000000000000000000017 /* SettingsView.swift */, 200000000000000000000018 /* SigningView.swift */, 200000000000000000000019 /* WalletPlatformStorage.swift */, 20000000000000000000001A /* WalletTheme.swift */, 200000000000000000000020 /* IssuerPickerView.swift */, 200000000000000000000021 /* PeerExchangeView.swift */, 200000000000000000000022 /* AgePredicateView.swift */, 200000000000000000000023 /* PaymentSCAView.swift */, 200000000000000000000024 /* SecondDeviceView.swift */, 200000000000000000000025 /* MigrationView.swift */); };
 		500000000000000000000003 /* Config */ = {isa = PBXGroup; path = Config; sourceTree = "<group>"; children = (20000000000000000000000A); };
 		500000000000000000000004 /* Products */ = {isa = PBXGroup; name = Products; sourceTree = "<group>"; children = (200000000000000000000009); };
 /* End PBXGroup section */
@@ -76,7 +88,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		800000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000001, 100000000000000000000002, 100000000000000000000003, 100000000000000000000004, 100000000000000000000010 /* ActivationView.swift in Sources */, 100000000000000000000011 /* DisclosureConsentView.swift in Sources */, 100000000000000000000012 /* DocumentDetailView.swift in Sources */, 100000000000000000000013 /* DocumentsView.swift in Sources */, 100000000000000000000014 /* FullFeaturesViews.swift in Sources */, 100000000000000000000015 /* HistoryAndRightsView.swift in Sources */, 100000000000000000000016 /* HomeView.swift in Sources */, 100000000000000000000017 /* SettingsView.swift in Sources */, 100000000000000000000018 /* SigningView.swift in Sources */, 100000000000000000000019 /* WalletPlatformStorage.swift in Sources */, 10000000000000000000001A /* WalletTheme.swift in Sources */); runOnlyForDeploymentPostprocessing = 0; };
+		800000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000001, 100000000000000000000002, 100000000000000000000003, 100000000000000000000004, 100000000000000000000010 /* ActivationView.swift in Sources */, 100000000000000000000011 /* DisclosureConsentView.swift in Sources */, 100000000000000000000012 /* DocumentDetailView.swift in Sources */, 100000000000000000000013 /* DocumentsView.swift in Sources */, 100000000000000000000014 /* FullFeaturesViews.swift in Sources */, 100000000000000000000015 /* HistoryAndRightsView.swift in Sources */, 100000000000000000000016 /* HomeView.swift in Sources */, 100000000000000000000017 /* SettingsView.swift in Sources */, 100000000000000000000018 /* SigningView.swift in Sources */, 100000000000000000000019 /* WalletPlatformStorage.swift in Sources */, 10000000000000000000001A /* WalletTheme.swift in Sources */, 100000000000000000000020 /* IssuerPickerView.swift in Sources */, 100000000000000000000021 /* PeerExchangeView.swift in Sources */, 100000000000000000000022 /* AgePredicateView.swift in Sources */, 100000000000000000000023 /* PaymentSCAView.swift in Sources */, 100000000000000000000024 /* SecondDeviceView.swift in Sources */, 100000000000000000000025 /* MigrationView.swift in Sources */); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXVariantGroup section */

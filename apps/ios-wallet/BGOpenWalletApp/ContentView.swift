@@ -22,7 +22,6 @@ struct ContentView: View {
                 .tag(tab)
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) { WalletBanner(mode: model.state.mode) }
         .tint(WalletTheme.accent(scheme))
         .environment(\.walletLanguage, model.state.locale)
         .environment(\.locale, Locale(identifier: model.state.locale == .bg ? "bg" : "en"))
@@ -65,44 +64,14 @@ struct ContentView: View {
     }
 }
 
-struct WalletBanner: View {
-    let mode: WalletMode
-    @Environment(\.dynamicTypeSize) private var size
-
-    var body: some View {
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 8))
-        layout {
-            WalletLabel("banner.synthetic")
-                .font(.caption.weight(.heavy))
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("synthetic-banner")
-            WalletLabel("mode." + mode.rawValue)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(WalletTheme.navy)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(WalletTheme.mint, in: Capsule())
-                .accessibilityIdentifier("connection-mode")
-        }
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(WalletTheme.navy)
-        .foregroundStyle(.white)
-    }
-}
-
 struct WalletProblem: View {
     let model: WalletViewModel
-    @Environment(\.walletLanguage) private var language
 
     var body: some View {
         if let code = model.state.issueCode {
             WalletCard {
                 WalletStatus(key: "status.refused", icon: "exclamationmark.shield.fill")
-                Text(walletText("error." + code, language)).font(.subheadline)
-                Text(code).font(.caption.monospaced()).textSelection(.enabled)
+                WalletLabel(WalletIssuePresentation.localizationKey(for: code)).font(.subheadline)
             }
             .accessibilityIdentifier("wallet-refusal")
         }

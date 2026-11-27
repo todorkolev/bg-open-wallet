@@ -14,8 +14,11 @@ struct DocumentDetailView: View {
             if let item = model.state.snapshot.documents.first(where: { $0.id == id }) {
                 WalletCard {
                     WalletSectionTitle("credential." + item.kind.rawValue)
-                    WalletStatus(key: item.expires > Date() ? "credential.valid" : "credential.expired",
-                                 icon: item.expires > Date() ? "checkmark.circle" : "clock")
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let valid = item.isValid(at: context.date)
+                        WalletStatus(key: valid ? "credential.valid" : "credential.expired",
+                                     icon: valid ? "checkmark.circle" : "clock")
+                    }
                     WalletField(key: "field.issuer", value: item.issuer)
                     WalletField(key: "field.issued", value: item.issuedAt.formatted(date: .abbreviated, time: .shortened))
                     WalletField(key: "field.expires", value: item.expires.formatted(date: .abbreviated, time: .shortened))
@@ -26,20 +29,24 @@ struct DocumentDetailView: View {
                         .pickerStyle(.segmented)
                         .accessibilityIdentifier("pid-format")
                         WalletField(key: "field.format", value: format)
-                        WalletField(key: "claim.given_name", value: walletText("fixture.given_name", language))
-                        WalletField(key: "claim.family_name", value: walletText("fixture.family_name", language))
-                    } else if item.kind == .age {
-                        WalletField(key: "claim.age_over_18", value: walletText("value.yes", language))
+                    }
+                    if let claims = model.state.snapshot.documentClaims[id] {
+                        ForEach(claims.keys.sorted(), id: \.self) { name in
+                            if let value = claims[name] {
+                                WalletField(key: "claim." + name, value: value.displayValue, fallbackLabel: name)
+                            }
+                        }
+                    }
+                    if item.kind == .age {
                         WalletField(key: "field.pool", value: item.count.formatted())
-                    } else {
-                        WalletField(key: "claim.member", value: walletText("value.yes", language))
+                    } else if item.kind == .membership {
                         WalletField(key: "field.issuedCount", value: item.count.formatted())
                     }
                     if let receipt = item.receipt {
                         WalletField(key: "field.receipt", value: receipt)
                     }
                 }
-                WalletAction(key: "documents.delete", icon: "trash", prominent: false, disabled: model.state.busy) { confirm = true }
+                WalletAction(key: "documents.delete", icon: "trash", prominent: false, disabled: model.state.isRunning()) { confirm = true }
             }
             WalletProblem(model: model)
         }

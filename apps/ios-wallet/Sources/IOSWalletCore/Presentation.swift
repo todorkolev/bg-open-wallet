@@ -13,6 +13,13 @@ public enum DisclosureValue: Equatable, Sendable {
         switch self { case .text: .text; case .boolean: .boolean }
     }
 
+    public var displayValue: String {
+        switch self {
+        case let .text(value): value
+        case let .boolean(value): String(value)
+        }
+    }
+
     fileprivate func canonicalValue() -> [String: Any] {
         switch self {
         case let .text(value): ["kind": "TEXT", "value": value]

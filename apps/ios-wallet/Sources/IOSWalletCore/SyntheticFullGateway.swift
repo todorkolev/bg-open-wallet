@@ -24,13 +24,17 @@ extension SyntheticDemoGateway {
     }
 
     public func finishMembership(reference: String) async throws -> MembershipProgress {
-        let admitted = try await admittedCatalogue()
         try requireActive()
+        if let installed = vault.documents.first(where: { $0.kind == .membership && $0.id == reference }) {
+            return MembershipProgress(reference: reference, pending: false, count: installed.count)
+        }
+        let admitted = try await admittedCatalogue()
         guard let deferred, deferred.reference == reference, deferred.expires > clock(),
               FullIssuer.admitted(by: admitted).contains(deferred.issuer), admitted.membershipKeyID == membershipIssuer.keyID
-        else { self.deferred = nil; throw WalletIssue.requestExpired }
+        else { throw WalletIssue.requestExpired }
+        let installed = try installMembership(issuer: deferred.issuer, count: 1, reference: reference)
         self.deferred = nil
-        return try installMembership(issuer: deferred.issuer, count: 1, reference: reference)
+        return installed
     }
 
     private func installMembership(issuer: FullIssuer, count: Int, reference: String) throws -> MembershipProgress {
@@ -39,7 +43,7 @@ extension SyntheticDemoGateway {
         let attestation = try (0..<count).map { _ in try membershipIssuer.issue(issuer: issuer, expires: expiry) }
         let document = WalletDocument(id: reference, kind: .membership, issuer: issuer.rawValue,
                                       issuedAt: now, expires: expiry, formats: ["JWT VC JSON"], receipt: nil, count: count)
-        try updateVault {
+        try updateVault(.issuance, transactionID: reference) {
             for existing in $0.documents where existing.kind == .membership && existing.issuer == issuer.rawValue {
                 $0.membership[existing.id] = nil
             }
@@ -47,17 +51,16 @@ extension SyntheticDemoGateway {
             $0.documents.append(document)
             $0.membership[reference] = attestation
         }
-        try record(.issuance, transactionID: reference)
         return MembershipProgress(reference: reference, pending: false, count: count)
     }
 
-    public func startPeer() throws -> PeerEngagement {
+    public func startPeer() async throws -> PeerEngagement {
         try requireActive()
         _ = try activeAge()
         return try peer.start(now: clock())
     }
 
-    public func authorizePeer(qrURI: String, trust: PeerTrust, consent: Bool) throws -> PeerDisclosure? {
+    public func authorizePeer(qrURI: String, trust: PeerTrust, consent: Bool) async throws -> PeerDisclosure? {
         try requireActive()
         return try recorded(.peer, denied: !consent) {
             _ = try activeAge()
@@ -65,7 +68,7 @@ extension SyntheticDemoGateway {
         }
     }
 
-    public func verifyFixturePeer(trust: PeerTrust) throws -> PeerDisclosure {
+    public func verifyFixturePeer(trust: PeerTrust) async throws -> PeerDisclosure {
         try requireActive()
         return try recorded(.peer) {
             let now = clock()
@@ -86,29 +89,34 @@ extension SyntheticDemoGateway {
         let admitted = try await admittedCatalogue()
         try DemoAgeProof.requireAdmitted(admitted, now: clock())
         try requireActive()
-        return try recorded(.predicate, denied: !consent) {
+        do {
             let credential = try activeAge()
             let remaining = credential.count - vault.ageUses
             var flow = predicate
             defer { predicate = flow }
-            return try flow.finish(id: id, consent: consent, available: remaining, now: clock()) { request in
+            let proof = try flow.finish(id: id, consent: consent, available: remaining, now: clock()) { request in
                 let ordinal = vault.ageUses
                 guard vault.ageProofs.indices.contains(ordinal), !vault.ageProofs[ordinal].key.isEmpty
                 else { throw WalletIssue.predicateReplay }
                 var secret = vault.ageProofs[ordinal].key.withUnsafeBytes { Data($0) }
                 defer { secret.eraseWalletBytes() }
                 let attestation = vault.ageProofs[ordinal].attestation
-                try updateVault {
+                try DemoAgeProof.prove(request: request, document: credential, ordinal: ordinal, key: secret,
+                                      attestation: attestation, issuer: membershipIssuer.key.publicKey)
+                try updateVault(.predicate, transactionID: request.id) {
                     $0.ageProofs[ordinal].key.eraseWalletBytes()
                     $0.ageUses += 1
                 }
-                try DemoAgeProof.prove(request: request, document: credential, ordinal: ordinal, key: secret,
-                                      attestation: attestation, issuer: membershipIssuer.key.publicKey)
             }
+            if proof == nil { try record(.predicate, .failure, reason: WalletIssue.denied.rawValue) }
+            return proof
+        } catch {
+            try record(.predicate, .failure, reason: WalletIssuePresentation.code(for: error))
+            throw error
         }
     }
 
-    public func beginPayment(type: PaymentType, scenario: PaymentScenario) throws -> PaymentReview {
+    public func beginPayment(type: PaymentType, scenario: PaymentScenario) async throws -> PaymentReview {
         try requireActive()
         do { return try payment.begin(type, scenario: scenario, now: clock()) }
         catch {
@@ -118,40 +126,44 @@ extension SyntheticDemoGateway {
     }
 
     public func authorizePayment(review: PaymentReview, possession: WalletDeviceEvidence, pin: Data,
-                                 unsignedConfirmed: Bool) throws -> PaymentAuthorization {
+                                 unsignedConfirmed: Bool) async throws -> PaymentAuthorization {
         try requireActive()
         return try recorded(.payment) {
-            try verifyUserProof(possession, challenge: review.id)
+            try verifyUserProof(possession, scope: .payment(review.id))
             var mutablePIN = pin.withUnsafeBytes { Data($0) }
             return try payment.authorize(review, hasPossession: true, pin: &mutablePIN,
                                          unsignedConfirmed: unsignedConfirmed, now: clock())
         }
     }
 
-    public func acceptPayment(_ response: PaymentAuthorization, status: PaymentStatus) throws -> PaymentOutcome {
+    public func acceptPayment(_ response: PaymentAuthorization, status: PaymentStatus) async throws -> PaymentOutcome {
         var flow = payment
         defer { payment = flow }
         return try flow.accept(response, status: status, replay: vault.paymentReplay, now: clock()) { next in
-            try updateVault { $0.paymentReplay = next }
+            try updateVault(.payment, status == .current ? .success : .failure) { $0.paymentReplay = next }
         }
     }
 
-    public func cancelPayment(reviewID: String) throws {
+    public func cancelPayment(reviewID: String) async throws {
         if payment.cancel(reviewID: reviewID) { try record(.payment, .failure, reason: WalletIssue.denied.rawValue) }
     }
 
-    public func beginSecondDevice() throws -> SecondDeviceEnrollment {
+    public func beginSecondDevice() async throws -> SecondDeviceEnrollment {
         try requireActive()
         return try secondDevice.begin(units: vault.units, now: clock())
     }
 
-    public func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) throws {
+    public func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) async throws {
         try requireActive()
         let digest = try evidence.verify(challenge: challenge)
-        let unit = try secondDevice.finish(challenge, units: vault.units, keyDigest: digest,
+        guard !vault.units.contains(where: { $0.keyReference == evidence.keyReference })
+        else { throw WalletIssue.cloningForbidden }
+        var enrollment = secondDevice
+        let result = try enrollment.finish(challenge, units: vault.units, keyDigest: digest,
                                            independentRecovery: confirmedRecovery, now: clock())
-        try updateVault { $0.units.append(unit) }
-        try record(.secondDevice)
+        let unit = WalletUnitSummary(id: result.id, keyDigest: digest, keyReference: evidence.keyReference)
+        try updateVault(.secondDevice) { $0.units.append(unit) }
+        secondDevice = enrollment
     }
 
     public func exportMigration(choices: [String: MigrationChoice], passphrase: Data,
@@ -160,7 +172,7 @@ extension SyntheticDemoGateway {
         try requireActive()
         guard !choices.isEmpty, choices.keys.allSatisfy({ key in vault.documents.contains { $0.id == key } })
         else { throw WalletIssue.invalidTransition }
-        try verifyUserProof(authorization, challenge: WalletAuthorizationScope.migration(choices))
+        try verifyUserProof(authorization, scope: .migration(choices))
         let rows = vault.documents.compactMap { document -> MigrationExportItem? in
             guard let choice = choices[document.id] else { return nil }
             let info = migrationInfo(document)
@@ -218,11 +230,10 @@ extension SyntheticDemoGateway {
                 next.membership[fields.id] = [bytes]
                 return item
             }
-            try updateVault { $0 = next }
             let committed = MigrationImportResult(items: entries)
             let reason = committed.disposition == .pending && entries.contains { $0.disposition == .success }
                 ? MigrationReason.partialImport : entries.compactMap(\.reason).first
-            try record(.migrationImport, committed.disposition, reason: reason?.rawValue, transactionID: id)
+            try updateVault(.migrationImport, committed.disposition, reason: reason?.rawValue, transactionID: id) { $0 = next }
             return committed
         } catch {
             try record(.migrationImport, .failure, reason: (error as? MigrationReason)?.rawValue, transactionID: id)
@@ -246,7 +257,7 @@ extension SyntheticDemoGateway {
         let result: T
         do { result = try run() }
         catch {
-            try record(kind, .failure, reason: (error as? WalletIssue)?.rawValue ?? WalletIssue.invalidTransition.rawValue)
+            try record(kind, .failure, reason: WalletIssuePresentation.code(for: error))
             throw error
         }
         try record(kind, denied ? .failure : .success, reason: denied ? WalletIssue.denied.rawValue : nil)

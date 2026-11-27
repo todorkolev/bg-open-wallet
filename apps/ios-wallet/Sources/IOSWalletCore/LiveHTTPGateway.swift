@@ -16,14 +16,15 @@ public protocol WalletFlowGateway: Sendable {
     func cancelPID() async
     func issueAge() async throws -> WalletDocument
     func deleteDocument(_ id: String) async throws
+    func cancelDisclosure() async
     func requestDisclosure(_ scenario: DisclosureScenario) async throws -> WalletConsent
     func decideDisclosure(id: String, selected: Set<String>, allow: Bool) async throws -> Bool
     func reviewSigning() async throws -> WalletSigningReview
     func sign(reviewID: String, authorization: WalletDeviceEvidence) async throws -> WalletSigningResult
     func cancelSigning() async
     func deleteActivity(_ id: String, warning: ConsequenceWarning) async throws
+    func authorizationChallenge(for scope: WalletAuthorizationScope) async throws -> String
     func exportHistory(scope: Set<String>, passphrase: Data, authorization: WalletDeviceEvidence) async throws -> Data
-    func quarantineHistory() async throws -> WalletQuarantine
     func handoff(_ kind: WalletHandoff) async throws -> WalletHandoffResult
     func issuers() async throws -> [FullIssuer]
     func startMembership(issuer: FullIssuer, mode: MembershipMode) async throws -> MembershipProgress
@@ -58,14 +59,15 @@ public extension WalletFlowGateway {
     func cancelPID() async {}
     func issueAge() async throws -> WalletDocument { throw WalletIssue.liveUnavailable }
     func deleteDocument(_ id: String) async throws { throw WalletIssue.liveUnavailable }
+    func cancelDisclosure() async {}
     func requestDisclosure(_ scenario: DisclosureScenario) async throws -> WalletConsent { throw WalletIssue.liveUnavailable }
     func decideDisclosure(id: String, selected: Set<String>, allow: Bool) async throws -> Bool { throw WalletIssue.liveUnavailable }
     func reviewSigning() async throws -> WalletSigningReview { throw WalletIssue.liveUnavailable }
     func sign(reviewID: String, authorization: WalletDeviceEvidence) async throws -> WalletSigningResult { throw WalletIssue.liveUnavailable }
     func cancelSigning() async {}
     func deleteActivity(_ id: String, warning: ConsequenceWarning) async throws { throw WalletIssue.liveUnavailable }
+    func authorizationChallenge(for scope: WalletAuthorizationScope) async throws -> String { throw WalletIssue.liveUnavailable }
     func exportHistory(scope: Set<String>, passphrase: Data, authorization: WalletDeviceEvidence) async throws -> Data { throw WalletIssue.liveUnavailable }
-    func quarantineHistory() async throws -> WalletQuarantine { throw WalletIssue.liveUnavailable }
     func handoff(_ kind: WalletHandoff) async throws -> WalletHandoffResult { throw WalletIssue.liveUnavailable }
     func issuers() async throws -> [FullIssuer] { throw WalletIssue.liveUnavailable }
     func startMembership(issuer: FullIssuer, mode: MembershipMode) async throws -> MembershipProgress { throw WalletIssue.liveUnavailable }
@@ -134,12 +136,14 @@ public struct LiveMembershipProofs: Sendable {
 public protocol LiveMembershipAuthorizer: Sendable {
     func authorize(offer: Data, nonce: String, mode: MembershipMode) async throws -> LiveMembershipProofs
     func authorizeDeferred(reference: String) async throws -> (accessToken: String, dpop: String)
-    func install(credentials: [String], catalogue: AdmittedCatalogueSnapshot) async throws
+    /// A retry with the same transaction ID must return success if installation already committed.
+    func install(transactionID: String, credentials: [String], catalogue: AdmittedCatalogueSnapshot) async throws
 }
 
 public protocol LivePresentationAuthorizer: Sendable {
     func requestReference() async throws -> String
     func admit(reference: String, requestObject: Data) async throws -> WalletConsent
+    /// Recheck the admitted credential's validity before using the immutable consent projection.
     func encrypt(id: String, claims: Set<String>) async throws -> Data
     func cancel(id: String) async
 }
@@ -150,23 +154,38 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
     private let catalogue: CatalogueAdmission?
     private let authorizer: (any LivePresentationAuthorizer)?
     private let membership: (any LiveMembershipAuthorizer)?
-    private var deferred: Set<String> = []
+    private let clock: @Sendable () -> Date
+    private enum DeferredMembership {
+        case awaiting
+        case received([String], AdmittedCatalogueSnapshot)
+        case installed(Int)
+    }
+
+    private var deferred: [String: DeferredMembership] = [:]
+    private var finishing: Set<String> = []
     private var active: (reference: String, consent: WalletConsent)?
     private var revision = 0
+    private var disclosureRevision = 0
 
     public init(transport: any WalletHTTPTransport, catalogue: CatalogueAdmission? = nil,
-                authorizer: (any LivePresentationAuthorizer)? = nil, membership: (any LiveMembershipAuthorizer)? = nil) {
+                authorizer: (any LivePresentationAuthorizer)? = nil, membership: (any LiveMembershipAuthorizer)? = nil,
+                clock: @escaping @Sendable () -> Date = Date.init) {
         self.transport = transport
         self.catalogue = catalogue
         self.authorizer = authorizer
         self.membership = membership
+        self.clock = clock
     }
 
     public func clearSession() async {
         revision += 1
+        await cancelDisclosure()
+    }
+
+    public func cancelDisclosure() async {
+        disclosureRevision += 1
         let id = active?.consent.id
         active = nil
-        deferred.removeAll()
         if let id { await authorizer?.cancel(id: id) }
     }
 
@@ -212,27 +231,47 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         if response.status == 202 {
             let id = try CanonicalJSON.string(fields, "transaction_id")
             guard fullyMatches(id, "[A-Za-z0-9_-]{1,128}") else { throw LiveWalletError.unexpectedResponse }
-            deferred.insert(id)
+            guard deferred[id] == nil else { throw LiveWalletError.unexpectedResponse }
+            deferred[id] = .awaiting
             return MembershipProgress(reference: id, pending: true, count: 0)
         }
         let credentials = try parseCredentials(fields)
-        try await membership.install(credentials: credentials, catalogue: snapshot)
-        return MembershipProgress(reference: try walletReference(), pending: false, count: credentials.count)
+        let id = try walletReference()
+        try await membership.install(transactionID: id, credentials: credentials, catalogue: snapshot)
+        return MembershipProgress(reference: id, pending: false, count: credentials.count)
     }
 
     public func finishMembership(reference: String) async throws -> MembershipProgress {
         guard let membership else { throw LiveWalletError.authorizationRequired }
-        guard deferred.contains(reference) else { throw WalletIssue.requestExpired }
+        guard let item = deferred[reference] else { throw WalletIssue.requestExpired }
+        if case let .installed(count) = item {
+            return MembershipProgress(reference: reference, pending: false, count: count)
+        }
+        guard finishing.insert(reference).inserted else { throw WalletIssue.invalidTransition }
+        defer { finishing.remove(reference) }
+
         let epoch = revision
-        let snapshot = try await refreshCatalogue()
-        let approved = try await membership.authorizeDeferred(reference: reference)
-        let headers = try Self.membershipHeaders(accessToken: approved.accessToken, dpop: approved.dpop)
+        let credentials: [String]
+        let snapshot: AdmittedCatalogueSnapshot
+        switch item {
+        case .awaiting:
+            snapshot = try await refreshCatalogue()
+            let approved = try await membership.authorizeDeferred(reference: reference)
+            let headers = try Self.membershipHeaders(accessToken: approved.accessToken, dpop: approved.dpop)
+            guard epoch == revision else { throw WalletIssue.requestExpired }
+            let response = try await exchange(.membership, path: "/deferred_credential",
+                                              body: CanonicalJSON.encode(["transaction_id": reference]), headers: headers)
+            credentials = try parseCredentials(parseResponse(response.body))
+            deferred[reference] = .received(credentials, snapshot)
+        case let .received(staged, admitted):
+            credentials = staged
+            snapshot = admitted
+        case .installed:
+            throw WalletIssue.invalidTransition
+        }
         guard epoch == revision else { throw WalletIssue.requestExpired }
-        let response = try await exchange(.membership, path: "/deferred_credential",
-                                          body: CanonicalJSON.encode(["transaction_id": reference]), headers: headers)
-        let credentials = try parseCredentials(parseResponse(response.body))
-        guard epoch == revision, deferred.remove(reference) != nil else { throw WalletIssue.requestExpired }
-        try await membership.install(credentials: credentials, catalogue: snapshot)
+        try await membership.install(transactionID: reference, credentials: credentials, catalogue: snapshot)
+        deferred[reference] = .installed(credentials.count)
         return MembershipProgress(reference: reference, pending: false, count: credentials.count)
     }
 
@@ -260,15 +299,16 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
 
     public func requestDisclosure(_ scenario: DisclosureScenario) async throws -> WalletConsent {
         guard scenario == .standard, let authorizer else { throw LiveWalletError.authorizationRequired }
-        await clearSession()
-        let epoch = revision
+        let epoch = disclosureRevision + 1
+        await cancelDisclosure()
+        guard disclosureRevision == epoch else { throw WalletIssue.requestExpired }
         let reference = try await authorizer.requestReference()
         guard fullyMatches(reference, "[A-Za-z0-9_-]{16,128}") else { throw LiveWalletError.authorizationRequired }
         var body = try await request(.verifier, path: "/oid4vp/request/\(reference)",
                                      accept: "application/oauth-authz-req+jwt")
         defer { body.eraseWalletBytes() }
         let consent = try await authorizer.admit(reference: reference, requestObject: body)
-        guard revision == epoch else {
+        guard disclosureRevision == epoch, !Task.isCancelled, consent.isCurrent(at: clock()) else {
             await authorizer.cancel(id: consent.id)
             throw WalletIssue.requestExpired
         }
@@ -277,15 +317,30 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
     }
 
     public func decideDisclosure(id: String, selected: Set<String>, allow: Bool) async throws -> Bool {
-        guard let authorizer, let active, active.consent.id == id, active.consent.expires > Date(),
-              !allow || (!selected.isEmpty && selected == Set(active.consent.claims.keys))
-        else { throw LiveWalletError.authorizationRequired }
+        guard let authorizer, let active, active.consent.id == id else { throw WalletIssue.requestExpired }
         self.active = nil
         guard allow else { await authorizer.cancel(id: id); return false }
-        let epoch = revision
-        var compact = try await authorizer.encrypt(id: id, claims: selected)
+        guard active.consent.isCurrent(at: clock()) else {
+            await authorizer.cancel(id: id)
+            throw WalletIssue.requestExpired
+        }
+        guard selected == Set(active.consent.claims.keys) else {
+            await authorizer.cancel(id: id)
+            throw WalletIssue.outsideRegistration
+        }
+        let epoch = disclosureRevision
+        var compact: Data
+        do {
+            compact = try await authorizer.encrypt(id: id, claims: selected)
+        } catch {
+            await authorizer.cancel(id: id)
+            throw error
+        }
         defer { compact.eraseWalletBytes() }
-        guard revision == epoch, (1...65_527).contains(compact.count),
+        guard disclosureRevision == epoch, !Task.isCancelled, active.consent.isCurrent(at: clock()) else {
+            throw WalletIssue.requestExpired
+        }
+        guard (1...65_527).contains(compact.count),
               compact.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
                   (97...122).contains($0) || [45, 46, 95].contains($0) })
         else { throw LiveWalletError.unexpectedResponse }

@@ -12,10 +12,12 @@ extension EnvironmentValues {
     }
 }
 
-func walletText(_ key: String, _ language: WalletLocale) -> String {
+func walletText(_ key: String, _ language: WalletLocale, fallback: String? = nil) -> String {
     let code = language == .bg ? "bg" : "en"
-    guard let path = Bundle.main.path(forResource: code, ofType: "lproj"), let bundle = Bundle(path: path) else { return key }
-    return bundle.localizedString(forKey: key, value: key, table: nil)
+    let fallback = fallback ?? (language == .bg ? "Няма наличен текст" : "Text unavailable")
+    guard let path = Bundle.main.path(forResource: code, ofType: "lproj"), let bundle = Bundle(path: path)
+    else { return fallback }
+    return bundle.localizedString(forKey: key, value: fallback, table: nil)
 }
 
 struct WalletLabel: View {
@@ -127,10 +129,13 @@ struct WalletRow: View {
 struct WalletField: View {
     let key: String
     let value: String
+    var fallbackLabel: String? = nil
+    @Environment(\.walletLanguage) private var language
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            WalletLabel(key).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Text(value).font(.body).fixedSize(horizontal: false, vertical: true)
+            Text(walletText(key, language, fallback: fallbackLabel)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(verbatim: value).font(.body).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
     }

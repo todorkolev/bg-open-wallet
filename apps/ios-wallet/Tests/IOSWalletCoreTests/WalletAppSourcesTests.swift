@@ -26,7 +26,9 @@ private func localized(_ language: String, table: String = "Localizable") throws
     let en = try localized("en")
     let bg = try localized("bg")
     #expect(Set(en.keys) == Set(bg.keys))
-    #expect(en["banner.synthetic"] == "SYNTHETIC TEST / NOT CERTIFIED")
+    for removed in ["banner.synthetic", "signing.test", "history.quarantine", "fixture.given_name", "fixture.family_name"] {
+        #expect(en[removed] == nil)
+    }
     #expect(bg["mode.demo"] == "Демо режим")
     #expect(bg["tab.documents"] == "Документи")
     let enPermissions = try localized("en", table: "InfoPlist")
@@ -49,7 +51,8 @@ private func localized(_ language: String, table: String = "Localizable") throws
     append("payment.status.", PaymentStatus.allCases.map(\.rawValue))
     append("payment.scenario.", PaymentScenario.allCases.map(\.rawValue))
     append("disclosure.", DisclosureScenario.allCases.map(\.rawValue))
-    append("error.", WalletIssue.allCases.map(\.rawValue))
+    append("error.", WalletIssue.allCases.map(\.rawValue) + [WalletIssuePresentation.unexpectedCode])
+    #expect(WalletIssuePresentation.localizationKey(for: "UNKNOWN") == "error." + WalletIssuePresentation.unexpectedCode)
     append("error.", MigrationReason.allCases.map(\.rawValue))
     append("error.", LiveWalletError.allCases.map(\.rawValue))
     append("error.CATALOGUE_", CatalogueAdmissionError.allCases.map(\.rawValue))
@@ -62,7 +65,7 @@ private func localized(_ language: String, table: String = "Localizable") throws
     }
     #expect(required.subtracting(en.keys).isEmpty)
     let combined = en.values.joined(separator: " ").lowercased() + bg.values.joined(separator: " ").lowercased()
-    for forbidden in ["trust mark", "знак за доверие", "cap-024", "pseudonym", "псевдоним"] {
+    for forbidden in ["trust mark", "знак за доверие", "cap-024", "pseudonym", "псевдоним", "synthetic test / not certified", "not_applicable_synthetic"] {
         #expect(!combined.contains(forbidden))
     }
 }

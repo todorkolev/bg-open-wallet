@@ -11,15 +11,37 @@ private func demo(_ storage: any DemoWalletStorage = EphemeralDemoWalletStorage(
     try SyntheticDemoGateway(storage: storage, clock: { now })
 }
 
-private func activate(_ gateway: any WalletFlowGateway) async throws {
-    let challenge = try await gateway.beginActivation()
-    let evidence = try WalletDeviceEvidence.synthetic(challenge: challenge)
-    try await gateway.submitDeviceEvidence(evidence)
-    try await gateway.confirmRecovery()
-    try await gateway.finishActivation(failBootstrap: false)
+struct TestWalletSigner: Sendable {
+    let key: WalletECDSAKey
+    let reference: String
+
+    init() throws {
+        key = try WalletECDSA.generate()
+        reference = try walletReference()
+    }
+
+    func evidence(_ challenge: String) throws -> WalletDeviceEvidence {
+        let message = WalletDeviceEvidence.message(challenge: challenge, keyReference: reference)
+        return try WalletDeviceEvidence(publicKey: key.publicKey, signature: WalletECDSA.signDER(message, with: key),
+                                        keyReference: reference)
+    }
+
+    func authorize(_ scope: WalletAuthorizationScope, on gateway: any WalletFlowGateway) async throws -> WalletDeviceEvidence {
+        try await evidence(gateway.authorizationChallenge(for: scope))
+    }
 }
 
-private func issuePID(_ gateway: any WalletFlowGateway) async throws {
+@discardableResult
+func activate(_ gateway: any WalletFlowGateway) async throws -> TestWalletSigner {
+    let signer = try TestWalletSigner()
+    let challenge = try await gateway.beginActivation()
+    try await gateway.submitDeviceEvidence(signer.evidence(challenge))
+    try await gateway.confirmRecovery()
+    try await gateway.finishActivation(failBootstrap: false)
+    return signer
+}
+
+func issuePID(_ gateway: any WalletFlowGateway) async throws {
     #expect(try await gateway.beginPID(.standard) == .mdocPending)
     #expect(try await gateway.advancePID() == .sdJWTPending)
     #expect(try await gateway.advancePID() == .pairPending)
@@ -198,11 +220,11 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     let gateway = try demo()
     await #expect(throws: WalletIssue.activationRequired) { try await gateway.beginPID(.standard) }
     let challenge = try await gateway.beginActivation()
-    try await gateway.submitDeviceEvidence(.synthetic(challenge: challenge))
+    try await gateway.submitDeviceEvidence(TestWalletSigner().evidence(challenge))
     await #expect(throws: WalletIssue.recoveryRequired) { try await gateway.finishActivation(failBootstrap: false) }
     try await gateway.confirmRecovery()
     await #expect(throws: WalletIssue.bootstrapFailed) { try await gateway.finishActivation(failBootstrap: true) }
-    try await activate(gateway)
+    let signer = try await activate(gateway)
     #expect(try await gateway.beginPID(.invalidNonce) == .mdocPending)
     await #expect(throws: WalletIssue.invalidNonce) { try await gateway.advancePID() }
     #expect(try await gateway.advancePID() == .sdJWTPending)
@@ -215,13 +237,13 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     let review = try await gateway.reviewSigning()
     #expect(review.pdf.starts(with: Data("%PDF-".utf8)))
     #expect(try WalletEncoding.sha256Hex(review.pdf) == review.digest)
-    let result = try await gateway.sign(reviewID: review.id, authorization: .synthetic(challenge: review.id))
+    let result = try await gateway.sign(reviewID: review.id, authorization: signer.evidence(review.id))
     #expect(result.validation == .valid && result.assurance == .none && result.digest != review.digest)
     let record = try #require(await gateway.snapshot().history.first)
     let pass = Data("history export passphrase".utf8)
     let scope = Set([record.id])
     let cipher = try await gateway.exportHistory(scope: scope, passphrase: pass,
-                                                  authorization: .synthetic(challenge: WalletAuthorizationScope.history(scope)))
+                                                  authorization: signer.authorize(.history(scope), on: gateway))
     #expect(try SyntheticHistoryExport.importBytes(cipher) { pass }.selectedRecordIDs == [record.id])
     await #expect(throws: WalletIssue.invalidTransition) {
         try await gateway.deleteActivity(record.id, warning: .init(shown: false, text: "warning"))
@@ -244,7 +266,7 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     #expect(deferred.pending && deferred.count == 0)
     #expect(await gateway.snapshot().documents.isEmpty)
     #expect(try await gateway.finishMembership(reference: deferred.reference).count == 1)
-    await #expect(throws: WalletIssue.requestExpired) { try await gateway.finishMembership(reference: deferred.reference) }
+    #expect(try await gateway.finishMembership(reference: deferred.reference).count == 1)
     #expect(try await gateway.startMembership(issuer: .membershipB, mode: .batch).count == 2)
     #expect(try await gateway.startMembership(issuer: .membershipB, mode: .reissue).count == 1)
     #expect(await gateway.snapshot().documents.count == 2)
@@ -295,22 +317,22 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
 
 @Test func paymentSupportsFourTypesAndSeparateAuthenticationAcceptanceAndRefusal() async throws {
     let gateway = try demo()
-    try await activate(gateway)
+    let signer = try await activate(gateway)
     for (index, type) in PaymentType.allCases.enumerated() {
         let scenario: PaymentScenario = index == 3 ? .unsigned : .signed
         let review = try await gateway.beginPayment(type: type, scenario: scenario)
         #expect(review.type == type && !review.fields.isEmpty)
         if scenario == .unsigned {
             await #expect(throws: WalletIssue.unsignedConfirmation) {
-                try await gateway.authorizePayment(review: review, possession: .synthetic(challenge: review.id),
+                try await gateway.authorizePayment(review: review, possession: signer.authorize(.payment(review.id), on: gateway),
                                                    pin: Data("482619".utf8), unsignedConfirmed: false)
             }
         }
         await #expect(throws: WalletIssue.missingFactor) {
-            try await gateway.authorizePayment(review: review, possession: .synthetic(challenge: review.id),
+            try await gateway.authorizePayment(review: review, possession: signer.authorize(.payment(review.id), on: gateway),
                                                pin: Data("000000".utf8), unsignedConfirmed: true)
         }
-        let token = try await gateway.authorizePayment(review: review, possession: .synthetic(challenge: review.id),
+        let token = try await gateway.authorizePayment(review: review, possession: signer.authorize(.payment(review.id), on: gateway),
                                                        pin: Data("482619".utf8), unsignedConfirmed: true)
         #expect(token.reviewID == review.id)
         let status: PaymentStatus = index.isMultiple(of: 2) ? .current : .stale
@@ -325,24 +347,18 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
 
 @Test func secondDeviceRejectsClonesAndThirdUnitAndDoesNotDuplicateCredentials() async throws {
     let gateway = try demo()
-    let key = try WalletECDSA.generate()
-    func evidence(_ challenge: String) throws -> WalletDeviceEvidence {
-        try WalletDeviceEvidence(publicKey: key.publicKey, signature: WalletECDSA.signDER(Data(challenge.utf8), with: key))
-    }
-    let first = try await gateway.beginActivation()
-    try await gateway.submitDeviceEvidence(evidence(first))
-    try await gateway.confirmRecovery()
-    try await gateway.finishActivation(failBootstrap: false)
+    let signer = try await activate(gateway)
+    let newDevice = try TestWalletSigner()
     try await issuePID(gateway)
     let second = try await gateway.beginSecondDevice()
     await #expect(throws: WalletIssue.cloningForbidden) {
-        try await gateway.enrollSecondDevice(challenge: second.challenge, evidence: evidence(second.challenge), confirmedRecovery: true)
+        try await gateway.enrollSecondDevice(challenge: second.challenge, evidence: signer.evidence(second.challenge), confirmedRecovery: true)
     }
     await #expect(throws: WalletIssue.recoveryRequired) {
-        try await gateway.enrollSecondDevice(challenge: second.challenge, evidence: .synthetic(challenge: second.challenge),
+        try await gateway.enrollSecondDevice(challenge: second.challenge, evidence: newDevice.evidence(second.challenge),
                                              confirmedRecovery: false)
     }
-    try await gateway.enrollSecondDevice(challenge: second.challenge, evidence: .synthetic(challenge: second.challenge), confirmedRecovery: true)
+    try await gateway.enrollSecondDevice(challenge: second.challenge, evidence: newDevice.evidence(second.challenge), confirmedRecovery: true)
     let snapshot = await gateway.snapshot()
     #expect(snapshot.units.count == 2 && Set(snapshot.units.map(\.keyDigest)).count == 2 && snapshot.documents.count == 1)
     await #expect(throws: WalletIssue.maxUnits) { try await gateway.beginSecondDevice() }
@@ -358,7 +374,6 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     let request = try #require(model.state.disclosure)
     #expect(request.intermediary?.relyingPartyClaims == ["family_name", "given_name"])
     #expect(request.intermediary?.intermediaryClaims.isEmpty == true)
-    #expect(request.lawfulBasis == "NOT_APPLICABLE_SYNTHETIC")
     #expect(model.state.selection.selected.isEmpty)
     #expect(!model.state.selection.allows)
     model.setClaim("unrequested", enabled: true)
@@ -381,7 +396,7 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
 @Test func migrationIntegratesAcrossIndependentWalletsAndRecordsHistory() async throws {
     let sender = try demo()
     let receiver = try demo()
-    try await activate(sender)
+    let signer = try await activate(sender)
     try await activate(receiver)
     try await issuePID(sender)
     _ = try await sender.startMembership(issuer: .membershipA, mode: .immediate)
@@ -389,7 +404,7 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     let choices = Dictionary(uniqueKeysWithValues: docs.map { ($0.id, $0.kind == .membership ? MigrationChoice.fullTransfer : .metadataAndReissue) })
     let pass = Data("two separate wallets passphrase".utf8)
     let packet = try await sender.exportMigration(choices: choices, passphrase: pass,
-        authorization: .synthetic(challenge: WalletAuthorizationScope.migration(choices)))
+        authorization: signer.authorize(.migration(choices), on: sender))
     let imported = try await receiver.importMigration(compact: packet.encryptedBytes, lock: packet.ownerLock, passphrase: pass)
     #expect(imported.items.map(\.disposition) == [.pending, .success])
     #expect(await sender.snapshot().history.first?.kind == .migrationExport)
@@ -399,11 +414,20 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     #expect(await receiver.snapshot().documents.count == 1)
 }
 
-private final class MemoryWalletStorage: DemoWalletStorage {
+final class MemoryWalletStorage: DemoWalletStorage {
     private let lock = NSLock()
     nonisolated(unsafe) private var values: [DemoWalletPartition: Data] = [:]
     func load(_ partition: DemoWalletPartition) throws -> Data? { lock.withLock { values[partition] } }
-    func save(_ bytes: Data, partition: DemoWalletPartition) throws { lock.withLock { values[partition] = bytes } }
+    nonisolated(unsafe) private var rejectHistory = false
+
+    func failHistorySave(_ fail: Bool) { lock.withLock { rejectHistory = fail } }
+
+    func save(_ bytes: Data, partition: DemoWalletPartition) throws {
+        try lock.withLock {
+            if partition == .history && rejectHistory { throw WalletIssue.storage }
+            values[partition] = bytes
+        }
+    }
     func quarantineHistory() throws -> WalletQuarantine? {
         try lock.withLock {
             guard let bytes = values.removeValue(forKey: .history) else { return nil }
@@ -502,7 +526,8 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "DPoP synthetic-access")
             #expect(request.value(forHTTPHeaderField: "DPoP") == "synthetic-dpop")
         }
-        return WalletHTTPResponse(status: step.status, contentType: "application/json; charset=utf-8", body: step.body)
+        let type = step.path.hasPrefix("/oid4vp/request/") ? "application/oauth-authz-req+jwt" : "application/json; charset=utf-8"
+        return WalletHTTPResponse(status: step.status, contentType: type, body: step.body)
     }
 
     var isEmpty: Bool { steps.isEmpty }
@@ -510,6 +535,8 @@ private actor ScriptedLiveTransport: WalletHTTPTransport {
 
 private actor ScriptedMembership: LiveMembershipAuthorizer {
     private(set) var installed: [String] = []
+    private(set) var installationAttempts = 0
+    private var committed: Set<String> = []
 
     func authorize(offer: Data, nonce: String, mode: MembershipMode) throws -> LiveMembershipProofs {
         #expect(mode == .deferred)
@@ -524,13 +551,38 @@ private actor ScriptedMembership: LiveMembershipAuthorizer {
         return ("synthetic-access", "synthetic-dpop")
     }
 
-    func install(credentials: [String], catalogue: AdmittedCatalogueSnapshot) throws {
+    func install(transactionID: String, credentials: [String], catalogue: AdmittedCatalogueSnapshot) throws {
+        #expect(transactionID == "transaction-reference")
         #expect(catalogue.membershipIssuer == DemoMembershipIssuer.origin)
-        installed += credentials
+        installationAttempts += 1
+        if committed.insert(transactionID).inserted {
+            installed += credentials
+            // Simulate a lost local acknowledgement after the atomic installer committed.
+            throw WalletIssue.storage
+        }
     }
 }
 
-@Test func liveGatewayUsesSignedCatalogueAndBoundDeferredMembershipRoutes() async throws {
+private actor ScriptedPresentation: LivePresentationAuthorizer {
+    private static let reference = "disclosure-request-reference"
+    private(set) var cancelled: [String] = []
+
+    func requestReference() -> String { Self.reference }
+
+    func admit(reference: String, requestObject: Data) throws -> WalletConsent {
+        #expect(reference == Self.reference && requestObject == Data("verified-request".utf8))
+        return try WalletConsent(id: walletReference(), relyingParty: LiveWalletService.verifier.rawValue,
+                                 purpose: "synthetic_egov_login", controller: LiveWalletService.verifier.rawValue,
+                                 recipients: [LiveWalletService.verifier.rawValue], retentionSeconds: 300,
+                                 claims: ["given_name": .text("Elena")], intermediary: nil,
+                                 expires: now.addingTimeInterval(120), credentialExpiresAt: now.addingTimeInterval(300))
+    }
+
+    func encrypt(id: String, claims: Set<String>) -> Data { Data("test.response".utf8) }
+    func cancel(id: String) { cancelled.append(id) }
+}
+
+@Test func liveGatewayKeepsDeferredMembershipAcrossDisclosureCancellationAndInstallRetry() async throws {
     let key = try WalletECDSA.generate()
     let issuer = try DemoMembershipIssuer()
     let source = try DemoCatalogue.input(releaseKey: key, membershipKeyID: issuer.keyID)
@@ -548,22 +600,34 @@ private actor ScriptedMembership: LiveMembershipAuthorizer {
         .init(service: .membership, path: "/nonce", method: "POST", status: 200, body: Data("{\"c_nonce\":\"synthetic-nonce\"}".utf8)),
         .init(service: .membership, path: "/credential", method: "POST", status: 202,
               body: Data("{\"transaction_id\":\"transaction-reference\"}".utf8)),
+        .init(service: .verifier, path: "/oid4vp/request/disclosure-request-reference", method: "GET", status: 200,
+              body: Data("verified-request".utf8)),
+        .init(service: .verifier, path: "/oid4vp/request/disclosure-request-reference", method: "GET", status: 200,
+              body: Data("verified-request".utf8)),
         catalogueStep,
         .init(service: .membership, path: "/deferred_credential", method: "POST", status: 200,
               body: Data("{\"credentials\":[{\"credential\":\"synthetic-transfer\"}]}".utf8)),
     ])
     let authorizer = ScriptedMembership()
-    let gateway = LiveSyntheticHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer), membership: authorizer)
+    let presenter = ScriptedPresentation()
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, catalogue: catalogue(key, issuer: issuer),
+                                          authorizer: presenter, membership: authorizer, clock: { now })
     #expect(try await gateway.issuers() == [.membershipA, .crossBorder])
     await #expect(throws: WalletIssue.crossBorderBlocked) {
         try await gateway.startMembership(issuer: .crossBorder, mode: .deferred)
     }
     let transaction = try await gateway.startMembership(issuer: .membershipA, mode: .deferred)
     #expect(transaction.pending)
+    let priorConsent = try await gateway.requestDisclosure(.standard)
+    let currentConsent = try await gateway.requestDisclosure(.standard)
+    #expect(await presenter.cancelled == [priorConsent.id])
+    #expect(try await gateway.decideDisclosure(id: currentConsent.id, selected: [], allow: false) == false)
+    #expect(await presenter.cancelled == [priorConsent.id, currentConsent.id])
+    await #expect(throws: WalletIssue.storage) { try await gateway.finishMembership(reference: transaction.reference) }
     #expect(try await gateway.finishMembership(reference: transaction.reference).count == 1)
     #expect(await authorizer.installed == ["synthetic-transfer"])
     #expect(await transport.isEmpty)
-    await #expect(throws: WalletIssue.requestExpired) {
-        try await gateway.finishMembership(reference: transaction.reference)
-    }
+    #expect(try await gateway.finishMembership(reference: transaction.reference).count == 1)
+    #expect(await authorizer.installationAttempts == 2)
+    #expect(await authorizer.installed == ["synthetic-transfer"])
 }

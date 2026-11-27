@@ -1,6 +1,7 @@
 import IOSWalletCore
 import PDFKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SigningView: View {
     let model: WalletViewModel
@@ -8,16 +9,16 @@ struct SigningView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var review: WalletSigningReview?
     @State private var result: WalletSigningResult?
+    @State private var exporting = false
 
     var body: some View {
         WalletPage {
             if let result {
                 WalletCard {
                     WalletStatus(key: "signing.valid", icon: "checkmark.shield")
-                    WalletLabel("signing.test")
                     WalletField(key: "field.digest", value: result.digest)
-                    WalletField(key: "field.assurance", value: result.assurance.rawValue)
                     WalletLabel("signing.effect")
+                    WalletAction(key: "signing.save", icon: "square.and.arrow.down") { exporting = true }
                     WalletAction(key: "action.done") { dismiss() }
                 }
             } else if let review {
@@ -27,43 +28,64 @@ struct SigningView: View {
                         .frame(height: 320)
                         .accessibilityLabel(walletText("signing.pdf", language))
                     WalletField(key: "field.digest", value: review.digest)
-                    WalletField(key: "field.profile", value: review.profile)
-                    WalletField(key: "field.assurance", value: AssuranceClaim.none.rawValue)
+                    WalletField(key: "field.signingCertificate", value: walletText("signing.sampleCertificate", language))
                     WalletLabel("signing.effect")
-                    WalletAction(key: "signing.authorize", icon: "signature", disabled: model.state.busy) {
+                    WalletAction(key: "signing.authorize", icon: "signature", disabled: model.state.isRunning(.signing)) {
                         Task {
-                            result = await model.perform { gateway in
+                            result = await model.perform(.signing) { gateway in
                                 let proof = try await SecureEnclaveOperationFacade.authorize(
-                                    challenge: review.id, reason: walletText("signing.authorize", language)
+                                    challenge: review.id, reason: walletText("signing.authorize", language),
+                                    unit: model.state.snapshot.units.first
                                 )
+                                try Task.checkCancellation()
                                 return try await gateway.sign(reviewID: review.id, authorization: proof)
                             }
                         }
                     }
-                    WalletAction(key: "action.cancel", prominent: false, disabled: model.state.busy) {
-                        Task {
-                            await model.perform { await $0.cancelSigning() }
-                            dismiss()
-                        }
+                    WalletAction(key: "action.cancel", prominent: false) {
+                        Task { await model.cancelSigning(); dismiss() }
                     }
                 }
+            } else if model.state.isRunning(.signing) {
+                ProgressView(walletText("action.loading", language))
+                WalletAction(key: "action.cancel", prominent: false) {
+                    Task { await model.cancelSigning(); dismiss() }
+                }
             } else {
-                WalletAction(key: "signing.prepare", icon: "doc", disabled: model.state.busy) { prepare() }
+                WalletAction(key: "signing.prepare", icon: "doc", disabled: model.state.isRunning(.signing)) {
+                    Task { await prepare() }
+                }
             }
             WalletProblem(model: model)
         }
         .navigationTitle(walletText("signing.title", language))
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            if review == nil { review = await model.perform { try await $0.reviewSigning() } }
-        }
-        .onDisappear {
-            if review != nil && result == nil { Task { await model.perform { await $0.cancelSigning() } } }
+        .task { if review == nil { await prepare() } }
+        .onDisappear { if result == nil { Task { await model.cancelSigning() } } }
+        .fileExporter(isPresented: $exporting, document: result.map { SignedPDF(bytes: $0.pdf) },
+                      contentType: .pdf, defaultFilename: "signed-wallet-document.pdf") { outcome in
+            if case let .failure(error) = outcome { model.reportIssue(error) }
         }
     }
 
-    private func prepare() {
-        Task { review = await model.perform { try await $0.reviewSigning() } }
+    private func prepare() async {
+        review = await model.perform(.signing) { try await $0.reviewSigning() }
+    }
+}
+
+private struct SignedPDF: FileDocument {
+    static let readableContentTypes: [UTType] = [.pdf]
+    let bytes: Data
+
+    init(bytes: Data) { self.bytes = bytes }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents else { throw WalletIssue.storage }
+        self.bytes = bytes
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: bytes)
     }
 }
 

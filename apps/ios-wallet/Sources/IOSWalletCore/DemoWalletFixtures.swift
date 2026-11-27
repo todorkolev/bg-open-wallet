@@ -40,6 +40,7 @@ final class DemoPIDTransaction {
     private var formats: [String: Data] = [:]
     private var exchanges: [PIDCredentialExchange] = []
     private var simulateNonce: Bool
+    private var sdJWTExpiry: Int64?
 
     init(now: Date, simulateNonce: Bool) throws {
         let time = Int64(now.timeIntervalSince1970)
@@ -57,21 +58,22 @@ final class DemoPIDTransaction {
         self.simulateNonce = simulateNonce
     }
 
-    func advance(now: Date) throws -> (document: WalletDocument, formats: [String: Data])? {
+    func advance(now: Date) throws -> (document: WalletDocument, formats: [String: Data], issuerSPKI: Data)? {
         let time = Int64(now.timeIntervalSince1970)
         guard time < transaction.expiresAt else { throw WalletIssue.expiredAttestation }
         if client.state == .pairPending {
             let first = exchanges[0]
             let second = exchanges[1]
             let binding = try WalletEncoding.sha256Hex(Data((first.credentialDigest + second.credentialDigest).utf8))
+            guard let expiry = sdJWTExpiry else { throw WalletIssue.invalidTransition }
             let receipt = try client.activate(receipt: .init(issuanceTransactionID: transaction.issuanceTransactionID,
                 runID: transaction.runID, mdocCredentialDigest: first.credentialDigest, sdJWTCredentialDigest: second.credentialDigest,
                 mdocTargetKeyJKT: first.targetKeyJKT, sdJWTTargetKeyJKT: second.targetKeyJKT,
                 pairBindingDigest: binding, receiptDigest: WalletEncoding.sha256Hex(Data(("pid:" + binding).utf8)),
                 activatedAt: time, expiresAt: time + 86_400, gateLiftCount: 1), trustedNow: time)
             return (WalletDocument(id: transaction.issuanceTransactionID, kind: .pid, issuer: "pid.bg-open-wallet.test",
-                                   issuedAt: now, expires: Date(timeIntervalSince1970: Double(receipt.expiresAt)),
-                                   formats: ["mDoc", "SD-JWT VC"], receipt: receipt.receiptDigest, count: 2), formats)
+                                   issuedAt: now, expires: Date(timeIntervalSince1970: Double(min(receipt.expiresAt, expiry))),
+                                   formats: ["mDoc", "SD-JWT VC"], receipt: receipt.receiptDigest, count: 2), formats, issuer.publicKey.spkiDER)
         }
         let ordinal = exchanges.count
         guard ordinal < 2 else { throw WalletIssue.invalidTransition }
@@ -96,6 +98,7 @@ final class DemoPIDTransaction {
         try client.submit(exchange, outcome: .success)
         exchanges.append(exchange)
         formats[configuration] = offer
+        if format == .sdJWTVC { sdJWTExpiry = time + 86_400 }
         return nil
     }
 
@@ -122,37 +125,9 @@ final class DemoPIDTransaction {
     }
 }
 
-enum DemoPresentation {
-    static func consume(_ consent: WalletConsent, selected: Set<String>) throws {
-        let key = try WalletECDSA.generate()
-        var random = OSRandomOctets()
-        let values = selected.sorted().compactMap { name -> [String: Any]? in
-            switch consent.claims[name] {
-            case let .text(value): [name: value]
-            case let .boolean(value): [name: value]
-            case nil: nil
-            }
-        }
-        var response = try WalletFixtureJWS.sign(type: "synthetic-disclosure+jwt", claims: [
-            "aud": consent.relyingParty, "jti": consent.id, "claims": values,
-        ], key: key)
-        defer { response.eraseWalletBytes() }
-        let recipient = try WalletECDSA.generate().publicKey
-        let request = try ValidatedOpenID4VPRequest(
-            issuedAt: Int64(consent.expires.timeIntervalSince1970) - 120, expiresAt: Int64(consent.expires.timeIntervalSince1970),
-            clientID: consent.relyingParty, nonce: demoChallenge(), state: consent.id,
-            responseURI: "https://" + consent.relyingParty + "/oid4vp/response/" + consent.id,
-            responseKeyID: recipient.rfc7638Thumbprint, responsePublicKey: recipient, requestedClaims: selected
-        )
-        var wire = try OpenID4VPResponseEncryptor.encrypt(request: request,
-            pidPresentation: String(decoding: response, as: UTF8.self), random: &random)
-        wire.eraseWalletBytes()
-    }
-}
-
 enum DemoSigning {
     static func pdf() -> Data {
-        let text = "BT /F1 24 Tf 68 710 Td (SYNTHETIC TEST) Tj 0 -40 Td /F1 15 Tf (BG Open Wallet - Civic Services Demo) Tj 0 -28 Td (Generated signing sample. No legal effect.) Tj ET"
+        let text = "BT /F1 24 Tf 68 710 Td (BG Open Wallet) Tj 0 -40 Td /F1 15 Tf (Sample document for signing) Tj 0 -28 Td (This sample has no legal effect.) Tj ET"
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -189,10 +164,9 @@ enum DemoSigning {
         let chain = try X509SyntheticIssuer.issue(publicKey: publicKey, options: .init(purpose: .documentSigning), now: now)
         try client.acceptCertificate(chain)
         let policy = try adapter.freshAuthorization(for: staged.handle, operation: "SIGN", sequence: 2)
-        var signed = try client.signPDF(handle: staged.handle, freshAuthorization: policy, pdfBytes: pdf)
-        defer { signed.eraseWalletBytes() }
-        let receipt = try client.finalize(.valid)
-        return WalletSigningResult(digest: receipt.signedDocumentDigest, validation: receipt.validation, assurance: .none)
+        let signed = try client.signPDF(handle: staged.handle, freshAuthorization: policy, pdfBytes: pdf)
+        let receipt = try client.finalize()
+        return WalletSigningResult(pdf: signed, digest: receipt.signedDocumentDigest, validation: receipt.validation, assurance: .none)
     }
 }
 
@@ -221,6 +195,17 @@ struct DemoMembershipIssuer: MigrationTrustView {
             "iss": url(for: issuer), "jti": walletReference(), "exp": Int(expires.timeIntervalSince1970),
             "vc": ["type": ["VerifiableCredential", Self.type], "credentialSubject": ["member": true]],
         ], key: key, kid: keyID)
+    }
+
+    func projection(_ token: Data, document: WalletDocument) throws -> DemoCredentialProjection {
+        let claims = try WalletFixtureJWS.verify(token, type: "JWT", key: key.publicKey, kid: keyID)
+        guard let provider = FullIssuer(rawValue: document.issuer), self.url(for: provider) == claims["iss"] as? String
+        else { throw WalletIssue.invalidSignature }
+        guard let credential = claims["vc"] as? [String: Any],
+              let subject = credential["credentialSubject"] as? [String: Any],
+              let member = subject["member"] as? Bool else { throw WalletIssue.invalidSignature }
+        let expiry = try CanonicalJSON.integer(claims, "exp")
+        return DemoCredentialProjection(claims: ["member": .boolean(member)], expires: Date(timeIntervalSince1970: Double(expiry)))
     }
 
     func issuer(for url: String) -> FullIssuer? {

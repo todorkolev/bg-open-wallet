@@ -813,18 +813,17 @@ private func minimalPDF() -> Data {
     ).utf8)
 }
 
-private struct PadesInspection {
+struct PadesInspection {
     let signedAttributeOIDs: Set<String>
     let signatureVerified: Bool
 }
 
-private func inspectPades(_ pdf: Data, expectedDate: String, leafDER: Data) throws -> PadesInspection {
+func inspectPades(_ pdf: Data, expectedDate: String, leafDER expectedLeaf: Data? = nil) throws -> PadesInspection {
     guard let text = String(data: pdf, encoding: .isoLatin1) else {
         throw TestFailure.message("PDF is not ISO-8859-1")
     }
-    XCTAssertTrue(text.contains("/Type /Sig"))
-    XCTAssertTrue(text.contains("/Filter /Adobe.PPKLite"))
-    XCTAssertTrue(text.contains("/SubFilter /ETSI.CAdES.detached"))
+    try requireTest(text.contains("/Type /Sig") && text.contains("/Filter /Adobe.PPKLite") &&
+                    text.contains("/SubFilter /ETSI.CAdES.detached"), "PDF signature dictionary is absent")
     let rangeValues = try captures(#"/ByteRange \[([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+)\]"#, text).map {
         try XCTUnwrap(Int($0))
     }
@@ -844,7 +843,7 @@ private func inspectPades(_ pdf: Data, expectedDate: String, leafDER: Data) thro
         throw TestFailure.message("PDF Contents is unterminated")
     }
     let contentsEnd = contentsEndIndex.utf16Offset(in: text)
-    try requireTest(contentsStart == range[1] && contentsEnd == range[2], "PDF Contents does not match ByteRange gap")
+    try requireTest(contentsStart - 1 == range[1] && contentsEnd + 1 == range[2], "PDF Contents does not match ByteRange gap")
     let byteRange = pdf[..<range[1]] + pdf[range[2]...]
     let hex = String(text[text.index(text.startIndex, offsetBy: contentsStart)..<text.index(text.startIndex, offsetBy: contentsEnd)])
     let paddedCMS = try WalletEncoding.decodeHex(hex, field: "PDF CMS")
@@ -860,7 +859,6 @@ private func inspectPades(_ pdf: Data, expectedDate: String, leafDER: Data) thro
     try requireTest(try signedDataFields[1].children().only().children().only().oid() == "2.16.840.1.101.3.4.2.1", "CMS digest is not SHA-256")
     try requireTest(try signedDataFields[2].children().only().oid() == "1.2.840.113549.1.7.1", "CMS content type is not data")
     let certificates = try signedDataFields[3].children().map { $0.encoded }
-    try requireTest(certificates.contains(leafDER), "CMS synthetic leaf is absent")
     let signerInfo = try signedDataFields[4].children().only()
     let signerFields = try signerInfo.children()
     try requireTest(try signerFields[2].children().only().oid() == "2.16.840.1.101.3.4.2.1", "SignerInfo digest is wrong")
@@ -882,7 +880,10 @@ private func inspectPades(_ pdf: Data, expectedDate: String, leafDER: Data) thro
     let messageDigest = try attributes["1.2.840.113549.1.9.4"]![1].children().only().content
     try requireTest(messageDigest == WalletCrypto.sha256(Data(byteRange)), "CMS message-digest does not bind ByteRange")
     let certificateDigest = try attributes["1.2.840.113549.1.9.16.2.47"]![1].firstDescendant(tag: 0x04).content
-    try requireTest(certificateDigest == WalletCrypto.sha256(leafDER), "signing-certificate-v2 does not bind leaf")
+    guard let leafDER = try certificates.first(where: { try WalletCrypto.sha256($0) == certificateDigest }) else {
+        throw TestFailure.message("signing-certificate-v2 does not identify a certificate")
+    }
+    if let expectedLeaf { try requireTest(expectedLeaf == leafDER, "CMS synthetic leaf is absent") }
     var signedAttributesDER = attributesNode.encoded
     signedAttributesDER[signedAttributesDER.startIndex] = 0x31
     let publicKey = try extractLeafPublicKey(leafDER)

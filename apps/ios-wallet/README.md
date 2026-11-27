@@ -1,8 +1,8 @@
 # BG Open Wallet for iOS
 
-The native SwiftUI wallet targets iOS 17 and later. The app starts in Demo Mode and
-shows the synthetic profile banner throughout the wallet. The language picker
-switches between Bulgarian and English without relaunching. `IOSWalletCore`
+The native SwiftUI wallet targets iOS 17 and later. The app starts in Demo Mode.
+Settings let you change the connection mode and switch between Bulgarian and
+English without relaunching. `IOSWalletCore`
 builds in Swift 6 with zero external Swift package dependencies.
 
 ## Build and run in Simulator
@@ -32,10 +32,13 @@ xcodebuild -project apps/ios-wallet/BGOpenWallet.xcodeproj \
 
 A physical build uses an Apple development team and provisioning profile with
 the target's associated-domain entitlement. Set `BGOW_RUN_HEX` to the
-run-scoped value for that build. A Simulator run uses opaque synthetic key
-evidence. The device build requests biometric or passcode authorization and
-exercises an authorization-bound Secure Enclave key operation. The generated
-PDF follows the synthetic PAdES signing lane and displays `AssuranceClaim.NONE`.
+run-scoped value for that build. The Simulator stores its enrolled key in the
+simulator Keychain.
+A physical device uses its enrolled Secure Enclave key and requests biometric
+or passcode authorization. A wallet created before enrollment references were
+stored must complete device setup again to authorize new operations. Existing
+documents and history remain available after setup. The app verifies the
+detached CMS signature and lets the user save the resulting sample PDF.
 The app hides sensitive content while inactive or when iOS reports an active
 screen capture session.
 
@@ -59,8 +62,9 @@ boundary.
 
 The Demo vault and history use separate authenticated-encrypted partitions. The
 device-only Keychain key and backup exclusion apply to those files. Corrupt
-history is quarantined separately from credentials. History export contains
-the selected record identifiers. TS10 exports contain metadata for device-bound
+history is quarantined separately from credentials. If a history write fails
+after a vault mutation commits, the next open retries the activity receipt.
+History export contains the selected record identifiers. TS10 exports contain metadata for device-bound
 credentials, with full transfer available for a single eligible synthetic
 membership credential. The destination verifies the owner fingerprint and
 reports each item as pending, successful, or failed.

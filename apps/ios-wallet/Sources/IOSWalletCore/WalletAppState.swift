@@ -21,6 +21,8 @@ public struct WalletDocument: Identifiable, Equatable, Codable, Sendable {
     public let formats: [String]
     public let receipt: String?
     public let count: Int
+
+    public func isValid(at now: Date) -> Bool { issuedAt <= now && now < expires }
 }
 
 public enum ActivityKind: String, Codable, Sendable {
@@ -52,6 +54,18 @@ public struct WalletSnapshot: Equatable, Sendable {
     public let history: [WalletActivity]
     public let units: [WalletUnitSummary]
     public let quarantine: WalletQuarantine?
+    public let documentClaims: [String: [String: DisclosureValue]]
+
+    public init(activation: WalletActivationStep, documents: [WalletDocument], history: [WalletActivity],
+                units: [WalletUnitSummary], quarantine: WalletQuarantine?,
+                documentClaims: [String: [String: DisclosureValue]] = [:]) {
+        self.activation = activation
+        self.documents = documents
+        self.history = history
+        self.units = units
+        self.quarantine = quarantine
+        self.documentClaims = documentClaims
+    }
 
     public static let empty = WalletSnapshot(activation: .device, documents: [], history: [], units: [], quarantine: nil)
     public var isActive: Bool { activation == .active }
@@ -65,6 +79,7 @@ public struct WalletSigningReview: Equatable, Sendable {
 }
 
 public struct WalletSigningResult: Sendable {
+    public let pdf: Data
     public let digest: String
     public let validation: TypedValidationResult
     public let assurance: AssuranceClaim
@@ -82,21 +97,23 @@ public struct WalletHandoffResult: Sendable {
 public struct WalletDeviceEvidence: Sendable {
     public let publicKey: WalletECPublicKey
     public let signature: Data
+    public let keyReference: String
 
-    public init(publicKey: WalletECPublicKey, signature: Data) {
+    public init(publicKey: WalletECPublicKey, signature: Data, keyReference: String) {
         self.publicKey = publicKey
         self.signature = signature
-    }
-
-    public static func synthetic(challenge: String) throws -> Self {
-        let key = try WalletECDSA.generate()
-        return try Self(publicKey: key.publicKey, signature: WalletECDSA.signDER(Data(challenge.utf8), with: key))
+        self.keyReference = keyReference
     }
 
     func verify(challenge: String) throws -> String {
-        guard WalletECDSA.verifyDER(signature, data: Data(challenge.utf8), publicKey: publicKey)
+        guard fullyMatches(keyReference, "[A-Za-z0-9_-]{1,128}"),
+              WalletECDSA.verifyDER(signature, data: Self.message(challenge: challenge, keyReference: keyReference), publicKey: publicKey)
         else { throw WalletIssue.reauthentication }
         return try WalletEncoding.sha256Hex(publicKey.spkiDER)
+    }
+
+    public static func message(challenge: String, keyReference: String) -> Data {
+        Data(("bgow-user-authorization-v1\n" + keyReference + "\n" + challenge).utf8)
     }
 }
 
@@ -109,7 +126,8 @@ public struct WalletAppState {
     public internal(set) var disclosure: WalletConsent?
     public internal(set) var selection = DisclosureSelection(required: [])
     public internal(set) var issueCode: String?
-    public internal(set) var busy = false
+    public internal(set) var runningOperations: Set<WalletOperation> = []
+    public func isRunning(_ operation: WalletOperation = .general) -> Bool { runningOperations.contains(operation) }
 
     public init(locale: WalletLocale = .en, mode: WalletMode = .demo) {
         self.locale = locale
@@ -117,12 +135,15 @@ public struct WalletAppState {
     }
 }
 
+public enum WalletOperation: Hashable, Sendable { case general, refresh, disclosure, issuance, signing }
+
 @MainActor @Observable
 public final class WalletViewModel {
     public var state: WalletAppState
     @ObservationIgnored private let demo: any WalletFlowGateway
     @ObservationIgnored private let live: any WalletFlowGateway
     @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var operations: [WalletOperation: (id: UUID, cancel: () -> Void)] = [:]
 
     public init(demo: any WalletFlowGateway, live: any WalletFlowGateway, locale: WalletLocale = .en) {
         self.demo = demo
@@ -131,7 +152,7 @@ public final class WalletViewModel {
     }
 
     public func refresh() async {
-        await perform { _ in true }
+        await perform(.refresh) { _ in true }
     }
 
     public func open(_ route: WalletRoute) {
@@ -151,16 +172,17 @@ public final class WalletViewModel {
         state.mode = mode
         state.routes = [:]
         state.snapshot = .empty
-        state.busy = false
+        cancelAll()
         clearConsent()
         await previous.clearSession()
         await refresh()
     }
 
     public func beginDisclosure(_ scenario: DisclosureScenario) async {
+        guard !state.isRunning(.disclosure) else { return }
         clearConsent()
         let epoch = revision
-        if let request = await perform({ try await $0.requestDisclosure(scenario) }), epoch == revision {
+        if let request = await perform(.disclosure, { try await $0.requestDisclosure(scenario) }), epoch == revision {
             state.disclosure = request
             state.selection = DisclosureSelection(required: Set(request.claims.keys))
         }
@@ -172,46 +194,89 @@ public final class WalletViewModel {
 
     public func decideDisclosure(allow: Bool) async -> Bool {
         guard let request = state.disclosure, !allow || state.selection.allows else { return false }
-        let chosen = allow ? state.selection.selected : []
-        let result = await perform { try await $0.decideDisclosure(id: request.id, selected: chosen, allow: allow) }
-        if result != nil || !allow || state.issueCode == WalletIssue.requestExpired.rawValue {
-            clearConsent(keepIssue: true)
+        let wasRunning = state.isRunning(.disclosure)
+        if wasRunning, !allow {
+            await cancelDisclosure()
+            return false
         }
+        guard !wasRunning else { return false }
+        let chosen = allow ? state.selection.selected : []
+        let result = await perform(.disclosure) {
+            try await $0.decideDisclosure(id: request.id, selected: chosen, allow: allow)
+        }
+        if state.disclosure?.id == request.id { clearConsent(keepIssue: true) }
         return result == true
+    }
+
+    public func cancelDisclosure() async {
+        cancel(.disclosure)
+        clearConsent(keepIssue: true)
+        await gateway.cancelDisclosure()
+    }
+
+    public func cancelIssuance() async {
+        cancel(.issuance)
+        await gateway.cancelPID()
+    }
+
+    public func cancelSigning() async {
+        cancel(.signing)
+        await gateway.cancelSigning()
     }
 
     public func clearSession() async {
         revision += 1
-        state.busy = false
+        cancelAll()
         state.routes.removeAll()
         clearConsent()
         await gateway.clearSession()
     }
 
     public func clearIssue() { state.issueCode = nil }
-    public func reportIssue(_ error: any Error) { state.issueCode = Self.code(error) }
+    public func reportIssue(_ error: any Error) { state.issueCode = WalletIssuePresentation.code(for: error) }
 
     @discardableResult
-    public func perform<T: Sendable>(_ operation: (any WalletFlowGateway) async throws -> T) async -> T? {
-        guard !state.busy else { return nil }
+    public func perform<T: Sendable>(_ kind: WalletOperation = .general,
+                                     _ operation: @escaping @MainActor (any WalletFlowGateway) async throws -> T) async -> T? {
+        guard operations[kind] == nil else { return nil }
         let epoch = revision
         let active = gateway
-        state.busy = true
-        state.issueCode = nil
-        defer { if revision == epoch { state.busy = false } }
-        do {
-            let result = try await operation(active)
-            let projection = await active.snapshot()
-            guard revision == epoch else { return nil }
-            state.snapshot = projection
-            return result
-        } catch {
-            let projection = await active.snapshot()
-            guard revision == epoch else { return nil }
-            state.snapshot = projection
-            state.issueCode = Self.code(error)
+        let id = UUID()
+        let task = Task {
+            try Task.checkCancellation()
+            return try await operation(active)
+        }
+        operations[kind] = (id, { task.cancel() })
+        state.runningOperations.insert(kind)
+        if kind != .refresh { state.issueCode = nil }
+        defer {
+            if operations[kind]?.id == id {
+                operations[kind] = nil
+                state.runningOperations.remove(kind)
+            }
+        }
+
+        let result = await withTaskCancellationHandler { await task.result } onCancel: { task.cancel() }
+        let projection = await active.snapshot()
+        guard revision == epoch, operations[kind]?.id == id, !Task.isCancelled else { return nil }
+        state.snapshot = projection
+        switch result {
+        case let .success(value): return value
+        case let .failure(error):
+            if !(error is CancellationError) { reportIssue(error) }
             return nil
         }
+    }
+
+    private func cancel(_ kind: WalletOperation) {
+        operations.removeValue(forKey: kind)?.cancel()
+        state.runningOperations.remove(kind)
+    }
+
+    private func cancelAll() {
+        for operation in operations.values { operation.cancel() }
+        operations.removeAll()
+        state.runningOperations.removeAll()
     }
 
     private var gateway: any WalletFlowGateway { state.mode == .demo ? demo : live }
@@ -222,11 +287,4 @@ public final class WalletViewModel {
         if !keepIssue { state.issueCode = nil }
     }
 
-    private static func code(_ error: any Error) -> String {
-        if let typed = error as? WalletIssue { return typed.rawValue }
-        if let typed = error as? MigrationReason { return typed.rawValue }
-        if let typed = error as? LiveWalletError { return typed.rawValue }
-        if let typed = error as? CatalogueAdmissionError { return "CATALOGUE_" + typed.rawValue }
-        return WalletIssue.invalidTransition.rawValue
-    }
 }
