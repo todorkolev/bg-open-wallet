@@ -94,6 +94,7 @@ class StatusTrustTimeRequest(
     val priorAcceptedCompactSha256: String? = null,
     val expectedListUri: String?,
     val expectedCredentialFormat: PidCredentialFormat? = null,
+    statusSignerSpki: ByteArray? = null,
 ) : ValidationRequest {
     constructor(
         context: ValidationContext,
@@ -123,6 +124,7 @@ class StatusTrustTimeRequest(
     internal val trustedRootDer = trustedRootDer.copyOf()
     internal val pidSnapshotJws = pidSnapshotJws?.copyOf()
     internal val snapshotSignerSpki = snapshotSignerSpki?.copyOf()
+    internal val statusSignerSpki = statusSignerSpki?.copyOf()
 }
 
 class WiaKaRequest(
@@ -137,6 +139,7 @@ class WiaKaRequest(
     val statusRootNotAfter: Instant,
     val expectedKeyCount: Int,
     val useState: OneUseState,
+    internal val signerTrust: WalletAttestationSignerTrust? = null,
 ) : ValidationRequest {
     internal val wiaJwt = wiaJwt.copyOf()
     internal val kaJwt = kaJwt.copyOf()
@@ -152,10 +155,25 @@ class PoaRequest(
     val expectedNonce: String,
     val expectedKeyCount: Int,
     val useState: OneUseState,
+    internal val signerTrust: WalletAttestationSignerTrust? = null,
 ) : ValidationRequest {
     internal val proofJwt = proofJwt.copyOf()
     internal val kaJwt = kaJwt.copyOf()
     internal val trustedRootDer = trustedRootDer.copyOf()
+}
+
+/** Admitted leaf SPKIs for the two wallet attestation roles. */
+class WalletAttestationSignerTrust(wiaSignerSpkis: Collection<ByteArray>, kaSignerSpkis: Collection<ByteArray>) {
+    internal val wiaSpkis = wiaSignerSpkis.map(ByteArray::copyOf)
+    internal val kaSpkis = kaSignerSpkis.map(ByteArray::copyOf)
+
+    init {
+        require(wiaSpkis.isNotEmpty() && kaSpkis.isNotEmpty())
+        require((wiaSpkis + kaSpkis).none { it.isEmpty() })
+        require(wiaSpkis.none { wia -> kaSpkis.any(wia::contentEquals) }) {
+            "WIA and KA must have disjoint admitted signer keys"
+        }
+    }
 }
 
 class MdocRequest(
@@ -200,6 +218,10 @@ class SdJwtRequest(
 /** Issuer and signing keys from the admitted PID trust configuration. */
 class PidSdJwtIssuerTrust(val expectedIssuer: String, admittedSignerSpkis: Collection<ByteArray>) {
     internal val signerSpkis = admittedSignerSpkis.map { it.copyOf() }
+    private val signerPins = signerSpkis.map(Encoding::b64Url).toSet()
+
+    internal fun matches(other: PidSdJwtIssuerTrust): Boolean =
+        expectedIssuer == other.expectedIssuer && signerPins == other.signerPins
 
     init {
         require(expectedIssuer.isNotBlank())

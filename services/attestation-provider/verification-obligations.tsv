@@ -20,3 +20,6 @@ FAULT_DEFECT_CLASS_AUDIT	defect-class-guards
 FAULT_INGRESS_PREALLOCATION_BOUNDS	ingress-bounds-before-body-read
 FAULT_STALLED_HANDSHAKE_SHUTDOWN	shutdown-closes-stalled-handshake
 FAULT_STATE_PERSISTENCE_FAILURE	commit-and-replay-persistence-failure
+EXPIRED_NONCES_PURGED_ON_INSERTION	nonce-expiry-on-insertion
+EXPIRED_NONCES_PURGED_ON_RESTART	nonce-expiry-on-restart
+LIVE_NONCE_CAPACITY	live-nonce-capacity

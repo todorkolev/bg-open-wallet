@@ -224,7 +224,11 @@ internal class CanonicalH2Server(
             FailureReason.INVALID_NONCE -> "invalid_nonce"
             else -> reason.name.lowercase()
         }))
-        val status = if (reason in setOf(FailureReason.WRONG_ATH, FailureReason.WRONG_KEY)) 401 else 400
+        val status = when (reason) {
+            FailureReason.WRONG_ATH, FailureReason.WRONG_KEY -> 401
+            FailureReason.NONCE_CAPACITY -> 429
+            else -> 400
+        }
         return padded(status, BgowPad.encode(inner, size, random), size)
     }
     private fun generic(status: Int): WireResponse = WireResponse(status, listOf(Header("content-type", "application/json"),

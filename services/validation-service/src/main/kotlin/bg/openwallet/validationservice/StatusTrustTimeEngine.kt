@@ -19,9 +19,20 @@ internal object StatusTrustTimeEngine {
             ValidationObservation.SIGNATURE_INVALID, "status list requires ES256")
         requireRule(jws.header.string("typ") == "statuslist+jwt", FindingDimension.POLICY, FindingCode.WRONG_TYPE,
             ValidationObservation.POLICY_INVALID, "status list typ mismatch")
-        requireRule(jws.header.string("kid") == request.expectedKid, FindingDimension.SIGNATURE, FindingCode.WRONG_KEY_ID,
-            ValidationObservation.SIGNATURE_INVALID, "status signer key version mismatch")
+        val listUri = request.expectedListUri?.takeIf(String::isNotBlank)
+            ?: refuse(FindingDimension.STATUS, FindingCode.STATUS_UNKNOWN, ValidationObservation.STATUS_UNKNOWN,
+                "status validation requires a requested list URI")
+
+        val signerSpki = request.statusSignerSpki ?: refuse(FindingDimension.CHAIN, FindingCode.WRONG_KEY,
+            ValidationObservation.TRUST_UNKNOWN, "admitted status signer unavailable")
         val leaf = x5c(jws.header, root, request.trustedNow, exactlyOne = true).single()
+        requireRule(leaf.publicKey.encoded.contentEquals(signerSpki), FindingDimension.CHAIN, FindingCode.WRONG_KEY,
+            ValidationObservation.CHAIN_INVALID, "status leaf is not the admitted signer")
+        val logicalKeyId = request.signerLogicalKeyId ?: request.expectedKid.substringBeforeLast('.', "")
+        val derivedKid = "$logicalKeyId.${Encoding.b64Url(Digests.sha256(signerSpki))}"
+        requireRule(logicalKeyId.isNotBlank() && request.expectedKid == derivedKid && jws.header.string("kid") == derivedKid,
+            FindingDimension.SIGNATURE, FindingCode.WRONG_KEY_ID,
+            ValidationObservation.SIGNATURE_INVALID, "status signer key version mismatch")
         verifyEs256(jws, leaf.publicKey)
         requireRule(signerStatus == KeyStatus.CURRENT || signerStatus == KeyStatus.RETIRED_VALIDATION_ONLY,
             FindingDimension.STATUS, FindingCode.WRONG_KEY, ValidationObservation.STATUS_INVALID,
@@ -40,10 +51,9 @@ internal object StatusTrustTimeEngine {
             FindingDimension.BINDING, FindingCode.BINDING_FAILED, ValidationObservation.BINDING_INVALID,
             "status issuer/profile/run binding mismatch")
         val subject = jws.payload.string("sub")
-        val listUri = request.expectedListUri
-        requireRule(subject.isNotEmpty() && (listUri == null || subject == listUri),
-            FindingDimension.BINDING, FindingCode.BINDING_FAILED, ValidationObservation.BINDING_INVALID,
-            "status list subject does not match the requested URI")
+        requireRule(subject == listUri, FindingDimension.BINDING, FindingCode.BINDING_FAILED,
+            ValidationObservation.BINDING_INVALID, "status list subject does not match the requested URI")
+
         requireRule(jws.payload.integer("ttl") == 900L && expiresAt == issuedAt.plusSeconds(2_678_400),
             FindingDimension.POLICY, FindingCode.STATUS_LIST_PROFILE, ValidationObservation.POLICY_INVALID,
             "status TTL or hard expiry mismatch")
@@ -63,9 +73,9 @@ internal object StatusTrustTimeEngine {
             FindingDimension.STATUS, FindingCode.STATUS_LIST_PROFILE, ValidationObservation.STATUS_INVALID,
             "status list epoch does not match the requested list profile")
         if (hasEpoch) {
-            if (listUri == null || credentialFormat == null) {
+            if (credentialFormat == null) {
                 refuse(FindingDimension.STATUS, FindingCode.STATUS_UNKNOWN, ValidationObservation.STATUS_UNKNOWN,
-                    "PID status validation requires a requested list URI and credential format")
+                    "PID status validation requires a requested credential format")
             }
             validateSnapshot(request, jws, listUri, credentialFormat, budget)
         }

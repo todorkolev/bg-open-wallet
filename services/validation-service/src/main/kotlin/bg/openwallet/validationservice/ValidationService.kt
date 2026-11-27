@@ -40,7 +40,7 @@ class ValidationService private constructor(
                 is WiaKaRequest -> WalletAttestationEngine.validate(request, budget)
                 is PoaRequest -> PoaEngine.validate(request, budget)
                 is MdocRequest -> MdocEngine.validate(request, budget)
-                is SdJwtRequest -> SdJwtEngine.validate(request, budget, request.issuerTrust ?: pidSdJwtIssuerTrust)
+                is SdJwtRequest -> SdJwtEngine.validate(request, budget, resolvePidIssuerTrust(request.issuerTrust))
                 is PadesRequest -> PadesEngine.validate(request, budget)
                 is ReleaseRequest -> ReleaseEngine.validate(request, budget)
                 is UnsupportedRequest -> listOf(unsupported(request))
@@ -57,6 +57,14 @@ class ValidationService private constructor(
                 ValidationObservation.SYNTAX_INVALID, "bounded engine rejected malformed input",
             ))
         }
+    }
+
+    private fun resolvePidIssuerTrust(requestTrust: PidSdJwtIssuerTrust?): PidSdJwtIssuerTrust? {
+        val configuredTrust = pidSdJwtIssuerTrust ?: return requestTrust
+        requireRule(requestTrust == null || configuredTrust.matches(requestTrust),
+            FindingDimension.CHAIN, FindingCode.WRONG_KEY, ValidationObservation.CHAIN_INVALID,
+            "request PID issuer trust conflicts with service configuration")
+        return configuredTrust
     }
 
     private fun resolveSignerStatus(request: StatusTrustTimeRequest): KeyStatus {
@@ -133,12 +141,12 @@ class ValidationService private constructor(
 
     private fun requestBytes(request: ValidationRequest): List<ByteArray> = when (request) {
         is StatusTrustTimeRequest -> listOfNotNull(request.statusListJwt, request.trustedRootDer,
-            request.pidSnapshotJws, request.snapshotSignerSpki)
+            request.pidSnapshotJws, request.snapshotSignerSpki, request.statusSignerSpki)
         is WiaKaRequest -> listOf(request.wiaJwt, request.kaJwt, request.trustedRootDer)
         is PoaRequest -> listOf(request.proofJwt, request.kaJwt, request.trustedRootDer)
         is MdocRequest -> listOf(request.issuerSigned, request.iacaDer, request.crlDer)
         is SdJwtRequest -> listOf(request.presentation, request.trustedRootDer) +
-            (request.issuerTrust ?: pidSdJwtIssuerTrust)?.signerSpkis.orEmpty()
+            request.issuerTrust?.signerSpkis.orEmpty() + pidSdJwtIssuerTrust?.signerSpkis.orEmpty()
         is PadesRequest -> listOf(request.pdf, request.trustedRootDer, request.crlDer)
         is ReleaseRequest -> listOf(request.manifestJws, request.capsule, request.transparencyBundle,
             request.candidateCutRecord, request.candidateCutTimeProofJws, request.implementationLockIndex,

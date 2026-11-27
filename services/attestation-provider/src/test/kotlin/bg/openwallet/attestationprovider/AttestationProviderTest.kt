@@ -305,7 +305,7 @@ private class Fixture(
     val wallet = walletCerts(initial); val mdoc = mdocCerts(initial, runId, trustProjectionKey); val tls = tlsCerts(initial)
     val status = ScriptedStatusPort(statusKey, clock); val terminalizer = SyntheticTerminalizer(pidTerminalKey, walletTerminalKey, clock)
     private val root = Path.of("services/attestation-provider/build/test-state/$label")
-    private val statePath = root.resolve("state.jcs").also { deleteTree(root); Files.createDirectories(root) }
+    val statePath = root.resolve("state.jcs").also { deleteTree(root); Files.createDirectories(root) }
     init { status.allocationIntentProbe = { Files.exists(statePath) && "\"association_id\"" in Files.readString(statePath) } }
     private var application = newApplication()
     val service: AttestationService get() = application.service
@@ -930,6 +930,67 @@ private fun testDefectClassGuards() = Fixture("defect-classes").use { fixture ->
     println("PROOF defect-class-guards premises_before_commit=true canon_output_binding=true single_contract_path=true route_bypass=tls-raw-ingress byte_copies=true unattributed=connection-close signer_activation=authenticated-trust-projection-key-history")
 }
 
+private fun testNonceExpiryOnInsertion() {
+    val directory = Files.createTempDirectory("attestation-nonce-insert")
+    try {
+        val clock = MutableClock(Instant.parse("2026-01-01T00:00:00Z"))
+        val path = directory.resolve("state.jcs")
+        val store = AttestationStateStore(path, clock, maxLiveNonces = 1)
+        val issued = clock.instant()
+        store.createNonce(NonceState("old-nonce", issued, issued.plusSeconds(300)))
+        clock.advance(Duration.ofSeconds(300))
+        val now = clock.instant()
+        store.createNonce(NonceState("fresh-nonce", now, now.plusSeconds(300)))
+
+        check(store.nonce("old-nonce") == null && store.nonce("fresh-nonce") != null)
+        val persisted = JSON.readTree(Files.readAllBytes(path))["nonces"]
+        check(persisted.iterator().asSequence().map { it["value"].asString() }.toList() == listOf("fresh-nonce"))
+    } finally {
+        deleteTree(directory)
+    }
+}
+
+private fun testNonceExpiryOnRestart() {
+    Fixture("nonce-expiry-on-restart").use { fixture ->
+        val oldNonce = fixture.nonce()
+        fixture.clock.advance(Duration.ofSeconds(1))
+        val liveNonce = fixture.nonce()
+        fixture.clock.advance(Duration.ofSeconds(299))
+        fixture.restart()
+
+        check(fixture.service.nonceCount() == 1)
+        val persisted = JSON.readTree(Files.readAllBytes(fixture.statePath))["nonces"]
+        check(oldNonce != liveNonce && persisted.iterator().asSequence().map { it["value"].asString() }.toList() == listOf(liveNonce))
+    }
+}
+
+private fun testLiveNonceCapacity() {
+    val directory = Files.createTempDirectory("attestation-nonce-capacity")
+    try {
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val clock = MutableClock(now)
+        val path = directory.resolve("state.jcs")
+        val store = AttestationStateStore(path, clock, maxLiveNonces = 2)
+        store.createNonce(NonceState("first", now, now.plusSeconds(300)))
+        store.createNonce(NonceState("second", now, now.plusSeconds(300)))
+        val before = Files.readAllBytes(path)
+        Files.setLastModifiedTime(path, java.nio.file.attribute.FileTime.from(now))
+        val stamp = Files.getLastModifiedTime(path)
+
+        repeat(3) {
+            val rejected = runCatching {
+                store.createNonce(NonceState("excess-$it", now, now.plusSeconds(300)))
+            }.exceptionOrNull() as? ProtocolFailure
+            check(rejected?.reason == FailureReason.NONCE_CAPACITY)
+            check(store.nonceCount() == 2 && store.nonce("excess-$it") == null)
+        }
+        check(Files.readAllBytes(path).contentEquals(before))
+        check(Files.getLastModifiedTime(path) == stamp)
+    } finally {
+        deleteTree(directory)
+    }
+}
+
 private fun testObligationMap() {
     val rows = Files.readAllLines(Path.of("services/attestation-provider/verification-obligations.tsv")).drop(1)
     val mapped = rows.map { it.substringAfter('\t') }.toSet()
@@ -960,6 +1021,9 @@ private val TESTS = linkedMapOf<String, () -> Unit>(
     "durable-allocation-intent" to ::testDurableAllocationIntent,
     "status-counterpart-fail-closed" to ::testStatusCounterpartFailClosed,
     "defect-class-guards" to ::testDefectClassGuards,
+    "nonce-expiry-on-insertion" to ::testNonceExpiryOnInsertion,
+    "nonce-expiry-on-restart" to ::testNonceExpiryOnRestart,
+    "live-nonce-capacity" to ::testLiveNonceCapacity,
     "obligation-map" to ::testObligationMap,
 )
 

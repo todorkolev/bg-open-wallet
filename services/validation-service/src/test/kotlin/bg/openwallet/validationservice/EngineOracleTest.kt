@@ -25,23 +25,40 @@ internal fun statusTrustTimeEngineKat() {
         "ttl" to 900,
     )
     val valid = Oracle.jws(header, payload, chain.leafPair)
-    val control = ValidationService().validate(StatusTrustTimeRequest(
+    val admittedSpki = chain.leafPair.public.encoded
+    val validation = ValidationService()
+    fun request(compact: ByteArray = valid, uri: String? = listUri, expectedKid: String = kid,
+        signerSpki: ByteArray? = admittedSpki, priorAt: Instant? = null, priorDigest: String? = null,
+    ) = StatusTrustTimeRequest(
+        context("statuslist+jwt"), compact, chain.root.encoded, expectedKid, "https://status.bg-open-wallet.test",
+        "RUN-ORACLE-STATUS", 1, 17, KeyStatus.CURRENT, NOW.minusSeconds(200), NOW.plusSeconds(3600), NOW,
+        priorAcceptedIssuedAt = priorAt, priorAcceptedCompactSha256 = priorDigest,
+        expectedListUri = uri, statusSignerSpki = signerSpki,
+    )
+
+    expect(validation.validate(request()), ValidationOutcome.VALID)
+    val siblingKey = Oracle.p256()
+    val siblingLeaf = Oracle.certificate("other-status-leaf", "status-root", siblingKey, chain.rootPair, null, chain.root)
+    val siblingList = Oracle.jws(header + ("x5c" to Oracle.x5c(siblingLeaf)), payload, siblingKey)
+    expect(validation.validate(request(siblingList)), ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
+    val forgedKid = "wia-status-signer.${"A".repeat(43)}"
+    val wrongVersion = Oracle.jws(header + ("kid" to forgedKid), payload, chain.leafPair)
+    expect(validation.validate(request(wrongVersion, expectedKid = forgedKid)), ValidationOutcome.INVALID, FindingCode.WRONG_KEY_ID)
+    expect(validation.validate(request(wrongVersion)), ValidationOutcome.INVALID, FindingCode.WRONG_KEY_ID)
+    expect(validation.validate(request(signerSpki = null)), ValidationOutcome.INDETERMINATE, FindingCode.WRONG_KEY)
+    expect(validation.validate(request(uri = null)), ValidationOutcome.INDETERMINATE, FindingCode.STATUS_UNKNOWN)
+    expect(validation.validate(request(uri = "")), ValidationOutcome.INDETERMINATE, FindingCode.STATUS_UNKNOWN)
+    expect(validation.validate(request(uri = "$listUri/other")), ValidationOutcome.INVALID, FindingCode.BINDING_FAILED)
+    val compatibility = StatusTrustTimeRequest(
         context("statuslist+jwt"), valid, chain.root.encoded, kid, "https://status.bg-open-wallet.test",
         "RUN-ORACLE-STATUS", 1, 17, KeyStatus.CURRENT, NOW.minusSeconds(200), NOW.plusSeconds(3600), NOW,
-        expectedListUri = listUri,
-    ))
-    expect(control, ValidationOutcome.VALID)
+    )
+    expect(validation.validate(compatibility), ValidationOutcome.INDETERMINATE, FindingCode.STATUS_UNKNOWN)
+
     val attacked = Oracle.jws(header + ("jku" to "http://127.0.0.1/steal"), payload, chain.leafPair)
-    val red = ValidationService().validate(StatusTrustTimeRequest(
-        context("statuslist+jwt"), attacked, chain.root.encoded, kid, "https://status.bg-open-wallet.test",
-        "RUN-ORACLE-STATUS", 1, 17, KeyStatus.CURRENT, NOW.minusSeconds(200), NOW.plusSeconds(3600), NOW,
-    ))
+    val red = validation.validate(request(attacked))
     expect(red, ValidationOutcome.INVALID, FindingCode.HEADER_NOT_EXACT)
-    val rollback = ValidationService().validate(StatusTrustTimeRequest(
-        context("statuslist+jwt"), valid, chain.root.encoded, kid, "https://status.bg-open-wallet.test",
-        "RUN-ORACLE-STATUS", 1, 17, KeyStatus.CURRENT, NOW.minusSeconds(200), NOW.plusSeconds(3600), NOW,
-        priorAcceptedIssuedAt = NOW.minusSeconds(50), priorAcceptedCompactSha256 = Oracle.shaHex(valid),
-    ))
+    val rollback = validation.validate(request(priorAt = NOW.minusSeconds(50), priorDigest = Oracle.shaHex(valid)))
     expect(rollback, ValidationOutcome.INVALID, FindingCode.STATUS_ROLLBACK)
     println("ATTACKED status/trust/time red=${red.findings.single().code} " +
         "rollback=${rollback.findings.single().code} caller_jku_never_fetched=true")
@@ -96,7 +113,7 @@ internal fun pidStatusListBindingKat() {
         context("statuslist+jwt"), list, chain.root.encoded, kid,
         "https://status.bg-open-wallet.test", "RUN-ORACLE-STATUS", 2, 17, KeyStatus.CURRENT,
         NOW.minusSeconds(200), NOW.plusSeconds(3_600), NOW, snapshotJws, snapshotSigner.public.encoded, pidEpoch,
-        expectedListUri = uri, expectedCredentialFormat = format,
+        expectedListUri = uri, expectedCredentialFormat = format, statusSignerSpki = chain.leafPair.public.encoded,
     )
     val validation = ValidationService()
     expect(validation.validate(pidRequest()), ValidationOutcome.VALID)
@@ -123,21 +140,40 @@ internal fun pidStatusListBindingKat() {
 
 internal fun wiaKaEngineKat() {
     val fixture = walletFixture(1)
-    val request = WiaKaRequest(context("wia-ka-v1"), fixture.wia, fixture.ka, fixture.chain.root.encoded,
-        CLIENT, NONCE, NOW.plusSeconds(86_400), fixture.teardown, fixture.statusRootNotAfter, 1, OneUseState.FRESH)
-    expect(ValidationService().validate(request), ValidationOutcome.VALID)
-    val unavailableReplayState = ValidationService().validate(WiaKaRequest(context("wia-ka-v1"),
-        fixture.wia, fixture.ka, fixture.chain.root.encoded, CLIENT, NONCE, NOW.plusSeconds(86_400),
-        fixture.teardown, fixture.statusRootNotAfter, 1, OneUseState.UNKNOWN))
+    val validation = ValidationService()
+    fun validate(wia: ByteArray = fixture.wia, ka: ByteArray = fixture.ka, useState: OneUseState = OneUseState.FRESH,
+        trust: WalletAttestationSignerTrust? = fixture.signerTrust,
+    ) = validation.validate(WiaKaRequest(
+        context("wia-ka-v1"), wia, ka, fixture.chain.root.encoded, CLIENT, NONCE,
+        NOW.plusSeconds(86_400), fixture.teardown, fixture.statusRootNotAfter, 1, useState, trust,
+    ))
+    fun sign(typ: String, payload: Map<String, Any?>, signer: KeyPair, leaf: X509Certificate) =
+        Oracle.jws(mapOf("alg" to "ES256", "typ" to typ, "x5c" to Oracle.x5c(leaf)), payload, signer)
+
+    expect(validate(), ValidationOutcome.VALID)
+    expect(validate(trust = null), ValidationOutcome.INDETERMINATE, FindingCode.WRONG_KEY)
+    val unavailableReplayState = validate(useState = OneUseState.UNKNOWN)
     expect(unavailableReplayState, ValidationOutcome.INDETERMINATE, FindingCode.REPLAYED)
-    val noHyphen = Oracle.jws(
-        mapOf("alg" to "ES256", "typ" to "keyattestation+jwt", "x5c" to Oracle.x5c(fixture.kaLeaf)),
-        fixture.kaPayload, fixture.kaPair,
-    )
-    val red = ValidationService().validate(WiaKaRequest(context("wia-ka-v1"), fixture.wia, noHyphen,
-        fixture.chain.root.encoded, CLIENT, NONCE, NOW.plusSeconds(86_400), fixture.teardown,
-        fixture.statusRootNotAfter, 1, OneUseState.FRESH))
+    val noHyphen = sign("keyattestation+jwt", fixture.kaPayload, fixture.kaPair, fixture.kaLeaf)
+    val red = validate(ka = noHyphen)
     expect(red, ValidationOutcome.INVALID, FindingCode.WRONG_TYPE)
+
+    val chain = fixture.chain
+    val unrelatedKey = Oracle.p256()
+    val unrelatedLeaf = Oracle.certificate("wallet-unrelated-leaf", "wallet-attestation-root",
+        unrelatedKey, chain.rootPair, null, chain.root)
+    val unrelatedWia = sign("oauth-client-attestation+jwt", fixture.wiaPayload, unrelatedKey, unrelatedLeaf)
+    val unrelatedKa = sign("key-attestation+jwt", fixture.kaPayload, unrelatedKey, unrelatedLeaf)
+    expect(validate(wia = unrelatedWia), ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
+    expect(validate(ka = unrelatedKa), ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
+
+    val swappedWia = sign("oauth-client-attestation+jwt", fixture.wiaPayload, fixture.kaPair, fixture.kaLeaf)
+    val swappedKa = sign("key-attestation+jwt", fixture.kaPayload, chain.leafPair, chain.leaf)
+    expect(validate(wia = swappedWia, ka = swappedKa), ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
+    expect(validate(ka = swappedKa), ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
+    check(runCatching {
+        WalletAttestationSignerTrust(listOf(chain.leafPair.public.encoded), listOf(chain.leafPair.public.encoded))
+    }.exceptionOrNull() is IllegalArgumentException)
     println("ATTACKED WIA/KA red=${red.findings.single().code} no_hyphen_ts3_erratum=true " +
         "indeterminate=${unavailableReplayState.findings.single().observation}")
 }
@@ -152,10 +188,10 @@ internal fun poaEngineKat() {
     val proofPayload = mapOf("aud" to AUDIENCE, "iat" to NOW.epochSecond, "nonce" to NONCE)
     val proof = Oracle.jws(proofHeader, proofPayload, fixture.targetPairs.first())
     expect(ValidationService().validate(PoaRequest(context("openid4vci-proof+jwt"), proof, fixture.ka,
-        fixture.chain.root.encoded, AUDIENCE, NONCE, 30, OneUseState.FRESH)), ValidationOutcome.VALID)
+        fixture.chain.root.encoded, AUDIENCE, NONCE, 30, OneUseState.FRESH, fixture.signerTrust)), ValidationOutcome.VALID)
     val forged = Oracle.jws(proofHeader, proofPayload + ("nonce" to "wrong-nonce"), fixture.targetPairs.first())
     val red = ValidationService().validate(PoaRequest(context("openid4vci-proof+jwt"), forged, fixture.ka,
-        fixture.chain.root.encoded, AUDIENCE, NONCE, 30, OneUseState.FRESH))
+        fixture.chain.root.encoded, AUDIENCE, NONCE, 30, OneUseState.FRESH, fixture.signerTrust))
     expect(red, ValidationOutcome.INVALID, FindingCode.NONCE_MISMATCH)
     println("ATTACKED PoA red=${red.findings.single().code} proof_ka_c_nonce_binding=true")
 }
@@ -181,11 +217,22 @@ internal fun pidSdJwtSignerAndPathKat() {
     signerPin.fill(0)
     val configuredValidator = ValidationService(trust)
     val genuinePresentation = pidSdJwtPresentation(trusted.leafPair, trusted.leaf)
-    fun request(presentation: ByteArray, root: X509Certificate = trusted.root) = SdJwtRequest(
-        context("dc+sd-jwt"), presentation, root.encoded, AUDIENCE, NONCE, NOW, LocalStatus.VALID,
-    )
+    fun request(presentation: ByteArray, root: X509Certificate = trusted.root, requestTrust: PidSdJwtIssuerTrust? = null) =
+        SdJwtRequest(context("dc+sd-jwt"), presentation, root.encoded, AUDIENCE, NONCE, NOW, LocalStatus.VALID, requestTrust)
 
     expect(configuredValidator.validate(request(genuinePresentation)), ValidationOutcome.VALID)
+    val equivalent = PidSdJwtIssuerTrust(PID_ISSUER, listOf(trusted.leafPair.public.encoded, unusedPin))
+    expect(configuredValidator.validate(request(genuinePresentation, requestTrust = equivalent)), ValidationOutcome.VALID)
+    val broader = PidSdJwtIssuerTrust(PID_ISSUER, listOf(unusedPin, siblingKey.public.encoded, trusted.leafPair.public.encoded))
+    val siblingPresentation = pidSdJwtPresentation(siblingKey, sibling)
+    expect(ValidationService().validate(request(siblingPresentation, requestTrust = broader)), ValidationOutcome.VALID)
+    expect(configuredValidator.validate(request(siblingPresentation, requestTrust = broader)),
+        ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
+    expect(configuredValidator.validate(request(genuinePresentation, requestTrust = broader)),
+        ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
+    val wrongIssuer = PidSdJwtIssuerTrust("https://other-issuer.bg-open-wallet.test", listOf(unusedPin, trusted.leafPair.public.encoded))
+    expect(configuredValidator.validate(request(genuinePresentation, requestTrust = wrongIssuer)),
+        ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
     expect(ValidationService().validate(request(genuinePresentation)), ValidationOutcome.INDETERMINATE, FindingCode.WRONG_KEY)
     expect(configuredValidator.validate(request(pidSdJwtPresentation(siblingKey, sibling))),
         ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
@@ -255,6 +302,7 @@ private data class WalletFixture(
     val chain: OracleChain,
     val wia: ByteArray,
     val ka: ByteArray,
+    val wiaPayload: Map<String, Any?>,
     val kaPayload: Map<String, Any?>,
     val kaLeaf: java.security.cert.X509Certificate,
     val kaPair: java.security.KeyPair,
@@ -262,7 +310,9 @@ private data class WalletFixture(
     val keys: List<Map<String, Any?>>,
     val teardown: Instant,
     val statusRootNotAfter: Instant,
-)
+) {
+    val signerTrust = WalletAttestationSignerTrust(listOf(chain.leafPair.public.encoded), listOf(kaPair.public.encoded))
+}
 
 private fun walletFixture(keyCount: Int): WalletFixture {
     val chain = Oracle.chain("wallet-attestation-root", "wallet-attestation-leaf")
@@ -292,7 +342,7 @@ private fun walletFixture(keyCount: Int): WalletFixture {
     )
     val kaHeader = mapOf("alg" to "ES256", "typ" to "key-attestation+jwt", "x5c" to Oracle.x5c(kaLeaf))
     return WalletFixture(chain, Oracle.jws(wiaHeader, wiaPayload, chain.leafPair),
-        Oracle.jws(kaHeader, kaPayload, kaPair), kaPayload, kaLeaf, kaPair,
+        Oracle.jws(kaHeader, kaPayload, kaPair), wiaPayload, kaPayload, kaLeaf, kaPair,
         targets, keys, teardown, statusRoot)
 }
 

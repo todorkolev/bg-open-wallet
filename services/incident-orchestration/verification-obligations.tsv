@@ -9,3 +9,4 @@ AC5	ac5-delivery-status-not-decision	protocol RECEIVED cannot enter the authorit
 FULL	full-incident-four-eyes-authority-and-safe-audit	FULL proposals require a signed command binding and distinct role principal and key before execution
 FULL	full-incident-partial-dispatch-replay-and-deadline	FULL dispatch reconciles timeout and restart using a hop-local id without resetting the deadline
 JOURNAL-ROOT-EXCLUSIVITY	journal-root-contention-and-recovery	One writer owns the journal root and reopening recovers the committed lineage.
+AC3	journal-entry-retention-and-lineage	Individual expiry preserves live case metadata and payload, restarts with original evidence hashes, and rejects corrupt boundaries.

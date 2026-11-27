@@ -149,6 +149,50 @@ private fun ac3AuditLineageRetentionAndTamper() = fixture().use { f ->
     check(rejected != null) { "tampered snapshot was accepted" }
 }
 
+private fun journalPrunesIndividualEntriesAndPreservesLineage() = fixture().use { f ->
+    val oldTime = f.clock.now
+    val purgeTime = oldTime.plus(Duration.ofDays(30))
+    val old = IncidentAlert("expired-case", "expired scope", "expired narrative")
+    val live = IncidentAlert("live-case", "current scope", "current narrative")
+    check(f.service.intake("old-intake", old) is CommandResult.Accepted)
+    val expiredPrefixHash = f.service.journal().last().contentHash
+
+    f.clock.now = purgeTime.minus(Duration.ofHours(1))
+    check(f.service.intake("live-intake", live) is CommandResult.Accepted)
+    val assessment = IncidentAssessment(ReliabilityImpact.UNDETERMINED, "solution", NamedRole("reviewer", "ASSESSOR"), false)
+    f.clock.now = oldTime
+    check(f.service.assess("old-assessment", old.caseId, assessment) is CommandResult.Accepted)
+    f.clock.now = purgeTime.minusSeconds(1)
+    check(f.service.assess("live-assessment", live.caseId, assessment) is CommandResult.Accepted)
+
+    val retained = f.service.journal().filter { it.caseId == live.caseId }
+    f.clock.now = purgeTime
+    f.service.purgeExpiredData()
+    check(f.service.journal().map { it.sequence to it.contentHash } == retained.map { it.sequence to it.contentHash })
+    check(f.service.payloadPresent(live.caseId) && !f.service.payloadPresent(old.caseId))
+    check(f.service.state(live.caseId) == WorkflowState.MONITORING)
+    check(f.service.verifyEvidenceLineage())
+    check(old.caseId !in Files.readAllBytes(f.statePath).toString(Charsets.ISO_8859_1))
+
+    f.service.close()
+    SyntheticIncidentOrchestration(f.statePath, f.clock::read).use { restored ->
+        check(restored.verifyEvidenceLineage())
+        check(restored.journal().map { it.contentHash } == retained.map { it.contentHash })
+        check(restored.intake("live-intake", live) is CommandResult.Replayed)
+        val appended = restored.assess("next-assessment", live.caseId, assessment) as CommandResult.Accepted
+        check(appended.entry.sequence == retained.last().sequence + 1)
+        check(appended.entry.previousHash == retained.last().contentHash)
+        check(restored.verifyEvidenceLineage())
+    }
+
+    val bytes = Files.readAllBytes(f.statePath)
+    val anchorHashOffset = bytes.toString(Charsets.ISO_8859_1).indexOf(expiredPrefixHash)
+    check(anchorHashOffset >= 0)
+    bytes[anchorHashOffset] = if (bytes[anchorHashOffset] == 'a'.code.toByte()) 'b'.code.toByte() else 'a'.code.toByte()
+    Files.write(f.statePath, bytes, StandardOpenOption.TRUNCATE_EXISTING)
+    check(runCatching { SyntheticIncidentOrchestration(f.statePath, f.clock::read).use { } }.isFailure)
+}
+
 private fun ac4SyntheticOnlyNoExternalAuthority() = fixture().use { f ->
     seedDecisionPending(f)
     check(SyntheticDecisionValue.entries.all { it.name.startsWith("SYNTHETIC_ONLY_") })
@@ -248,6 +292,7 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "full-incident-four-eyes-authority-and-safe-audit" to ::fullIncidentFourEyesAndAuthority,
     "full-incident-partial-dispatch-replay-and-deadline" to ::fullIncidentPartialDispatchReplayAndDeadline,
     "journal-root-contention-and-recovery" to ::journalRootContentionAndRecovery,
+    "journal-entry-retention-and-lineage" to ::journalPrunesIndividualEntriesAndPreservesLineage,
     "ac1-immutable-timeline-alert-never-breach" to ::ac1ImmutableTimelineAlertNeverBreach,
     "ac2-named-distinct-four-eyes" to ::ac2NamedDistinctFourEyes,
     "ac3-drill-restart-replay-escalation" to ::ac3DrillRestartReplayEscalation,

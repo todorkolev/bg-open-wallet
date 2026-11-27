@@ -44,7 +44,8 @@ internal class AttestationApplication private constructor(
             val service = AttestationService(runId, configuration.clock, configuration.teardown,
                 configuration.grantSigner, configuration.accessTokenSigner, configuration.walletAuthority,
                 configuration.statusEvidenceKey, configuration.pidTerminalizationKey, configuration.walletTerminalizationKey,
-                ProofOfAgeMdocIssuer(configuration.documentSigner, configuration.clock), AttestationStateStore(configuration.statePath),
+                ProofOfAgeMdocIssuer(configuration.documentSigner, configuration.clock),
+                AttestationStateStore(configuration.statePath, configuration.clock),
                 configuration.statusLifecycle, configuration.terminalizer)
             return AttestationApplication(service, tlsMaterial, bindAddress, port)
         }

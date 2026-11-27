@@ -2,7 +2,6 @@ package bg.openwallet.validationservice
 
 import bg.openwallet.infra.keys.JsonObject
 import java.nio.charset.StandardCharsets
-import java.security.PublicKey
 import java.security.cert.X509Certificate
 import java.time.Instant
 
@@ -10,11 +9,11 @@ internal object WalletAttestationEngine {
     fun validate(request: WiaKaRequest, budget: Budget): List<ValidationFinding> {
         budget.check()
         requireUse(request.useState)
+        val signerTrust = requireSignerTrust(request.signerTrust)
         val root = parseCertificate(request.trustedRootDer)
         val now = request.context.validatedAt
         val wia = decodeJws(request.wiaJwt)
-        val wiaLeaf = exactAttestationHeader(wia, "oauth-client-attestation+jwt", root, now)
-        verifyEcJose(wia, wiaLeaf.publicKey, ATTESTATION_ALGORITHMS)
+        verifyAttestation(wia, "oauth-client-attestation+jwt", root, now, signerTrust.wiaSpkis)
         wia.payload.exact("client_status", "cnf", "exp", "sub", "wallet_link", "wallet_name",
             "wallet_solution_certification_information", "wallet_version")
         requireRule(wia.payload.string("sub") == request.expectedClientId, FindingDimension.BINDING,
@@ -25,10 +24,7 @@ internal object WalletAttestationEngine {
             FindingCode.EXPIRED, ValidationObservation.TIME_INVALID, "WIA expired")
         val wiaStatusExpiry = statusExpiry(wia.payload.obj("client_status"))
 
-        val ka = validateKa(request.kaJwt, root, request.expectedNonce, request.expectedKeyCount, now)
-        requireRule(!wiaLeaf.publicKey.encoded.contentEquals(ka.leaf.publicKey.encoded), FindingDimension.CHAIN,
-            FindingCode.WRONG_KEY, ValidationObservation.CHAIN_INVALID,
-            "WIA and KA must use distinct accepted signer rows")
+        val ka = validateKa(request.kaJwt, root, request.expectedNonce, request.expectedKeyCount, now, signerTrust)
         val kaStatusExpiry = statusExpiry(ka.payload.obj("key_storage_status"))
         val exactStatusExpiry = minOf(request.teardown.plusSeconds(31L * 86_400), request.statusRootNotAfter)
         requireRule(wiaStatusExpiry == exactStatusExpiry && kaStatusExpiry == exactStatusExpiry,
@@ -41,10 +37,8 @@ internal object WalletAttestationEngine {
     }
 
     internal data class KaValidation(
-        val compact: CompactJws,
         val payload: JsonObject,
         val keys: List<JsonObject>,
-        val leaf: X509Certificate,
     )
 
     internal fun validateKa(
@@ -53,10 +47,10 @@ internal object WalletAttestationEngine {
         nonce: String,
         expectedKeyCount: Int,
         now: Instant,
+        signerTrust: WalletAttestationSignerTrust,
     ): KaValidation {
         val ka = decodeJws(compact)
-        val leaf = exactAttestationHeader(ka, "key-attestation+jwt", root, now)
-        verifyEcJose(ka, leaf.publicKey, ATTESTATION_ALGORITHMS)
+        verifyAttestation(ka, "key-attestation+jwt", root, now, signerTrust.kaSpkis)
         ka.payload.exact("attested_keys", "certification", "exp", "iat", "key_storage",
             "key_storage_status", "nonce", "user_authentication")
         val issued = epoch(ka.payload.integer("iat"), "KA iat")
@@ -76,15 +70,16 @@ internal object WalletAttestationEngine {
             "KA attested keys are not distinct")
         exactStringArray(ka.payload, "key_storage", "iso_18045_high")
         exactStringArray(ka.payload, "user_authentication", "iso_18045_high")
-        return KaValidation(ka, ka.payload, keys, leaf)
+        return KaValidation(ka.payload, keys)
     }
 
-    private fun exactAttestationHeader(
+    private fun verifyAttestation(
         jws: CompactJws,
         typ: String,
         root: X509Certificate,
         now: Instant,
-    ): X509Certificate {
+        admittedSpkis: List<ByteArray>,
+    ) {
         jws.header.exact("alg", "typ", "x5c")
         requireRule(jws.header.string("alg") in ATTESTATION_ALGORITHMS, FindingDimension.SIGNATURE,
             FindingCode.WRONG_ALGORITHM, ValidationObservation.SIGNATURE_INVALID,
@@ -92,7 +87,11 @@ internal object WalletAttestationEngine {
         requireRule(jws.header.string("typ") == typ, FindingDimension.POLICY, FindingCode.WRONG_TYPE,
             ValidationObservation.POLICY_INVALID,
             if (jws.header.string("typ") == "keyattestation+jwt") "no-hyphen TS3 erratum value rejects" else "$typ mismatch")
-        return x5c(jws.header, root, now).first()
+        val key = x5c(jws.header, root, now).first().publicKey
+        val spki = key.encoded
+        requireRule(admittedSpkis.any(spki::contentEquals), FindingDimension.CHAIN, FindingCode.WRONG_KEY,
+            ValidationObservation.CHAIN_INVALID, "$typ leaf is not an admitted signer for this role")
+        verifyEcJose(jws, key, ATTESTATION_ALGORITHMS)
     }
 
     private fun statusExpiry(node: JsonObject): Instant {
@@ -121,6 +120,10 @@ internal object WalletAttestationEngine {
     private val ATTESTATION_ALGORITHMS = setOf("ES256", "ES384", "ES512")
 }
 
+private fun requireSignerTrust(trust: WalletAttestationSignerTrust?): WalletAttestationSignerTrust =
+    trust ?: refuse(FindingDimension.CHAIN, FindingCode.WRONG_KEY, ValidationObservation.TRUST_UNKNOWN,
+        "admitted wallet attestation signers unavailable")
+
 internal object PoaEngine {
     fun validate(request: PoaRequest, budget: Budget): List<ValidationFinding> {
         budget.check()
@@ -133,7 +136,7 @@ internal object PoaEngine {
         }
         val root = parseCertificate(request.trustedRootDer)
         val ka = WalletAttestationEngine.validateKa(request.kaJwt, root, request.expectedNonce,
-            request.expectedKeyCount, request.context.validatedAt)
+            request.expectedKeyCount, request.context.validatedAt, requireSignerTrust(request.signerTrust))
         val proof = decodeJws(request.proofJwt)
         proof.header.exact("alg", "jwk", "key_attestation", "typ")
         requireRule(proof.header.string("alg") == "ES256", FindingDimension.SIGNATURE, FindingCode.WRONG_ALGORITHM,

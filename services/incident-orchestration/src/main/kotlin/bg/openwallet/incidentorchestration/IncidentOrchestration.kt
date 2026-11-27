@@ -22,7 +22,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 const val INCIDENT_PROFILE_ID: String = "SYNTHETIC_E2E_V1"
 internal const val JOURNAL_LOCK_FILE = ".incident-journal.lock"
-private const val STORE_MAGIC = "BGOW_INCIDENT_STATE_V1"
+private const val LEGACY_STORE_MAGIC = "BGOW_INCIDENT_STATE_V1"
+private const val STORE_MAGIC = "BGOW_INCIDENT_STATE_V2"
+private val HASH_PATTERN = Regex("[0-9a-f]{64}")
 private const val ZERO_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
 private val PAYLOAD_RETENTION: Duration = Duration.ofHours(24)
 private val METADATA_RETENTION: Duration = Duration.ofDays(30)
@@ -154,12 +156,34 @@ internal data class PayloadRecord(
     val expiresAt: Instant,
 )
 
+private sealed interface JournalSegment {
+    val firstSequence: Long
+    val lastSequence: Long
+    val previousHash: String
+    val contentHash: String
+}
+
+private data class RetainedEntry(val entry: JournalEntry) : JournalSegment {
+    override val firstSequence get() = entry.sequence
+    override val lastSequence get() = entry.sequence
+    override val previousHash get() = entry.previousHash
+    override val contentHash get() = entry.contentHash
+}
+
+/** Hash boundaries for a contiguous run of expired entries, without their case or event metadata. */
+private data class PrunedRange(
+    override val firstSequence: Long,
+    override val lastSequence: Long,
+    override val previousHash: String,
+    override val contentHash: String,
+) : JournalSegment
+
 /** Atomic path snapshot of an in-memory append-only journal. There is no backup or replica surface. */
 internal class IncidentStateStore(statePath: Path) : AutoCloseable {
     private val path = statePath.toAbsolutePath().normalize()
     private val parent: Path
     private val temporaryPrefix = ".${path.fileName}.stage-"
-    private val journal = mutableListOf<JournalEntry>()
+    private val journal = mutableListOf<JournalSegment>()
     private val payloads = linkedMapOf<String, PayloadRecord>()
     private val lockChannel: FileChannel
 
@@ -214,16 +238,17 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
     fun append(caseId: String, commandId: String, kind: String, occurredAt: Instant, metadata: Map<String, String>): CommandResult {
         requireOpen()
         val commandDigest = digestStrings("command", caseId, kind, canonicalMetadata(metadata))
-        journal.firstOrNull { it.commandId == commandId }?.let { existing ->
+        journal.asSequence().filterIsInstance<RetainedEntry>().map { it.entry }.firstOrNull { it.commandId == commandId }?.let { existing ->
             return if (existing.commandDigest == commandDigest) CommandResult.Replayed(existing)
             else CommandResult.Refused(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT)
         }
         val prior = journal.lastOrNull()?.contentHash ?: ZERO_HASH
-        val sequence = journal.size.toLong()
+        val sequence = journal.lastOrNull()?.let { Math.incrementExact(it.lastSequence) } ?: 0L
         val hash = entryHash(sequence, caseId, commandId, commandDigest, kind, occurredAt, prior, metadata)
         val entry = JournalEntry(sequence, caseId, commandId, commandDigest, kind, occurredAt, prior, hash, metadata)
-        persist(journal + entry, payloads.values.toList())
-        journal += entry
+        val retained = RetainedEntry(entry)
+        persist(journal + retained, payloads.values.toList())
+        journal += retained
         return CommandResult.Accepted(entry)
     }
 
@@ -239,19 +264,33 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
     fun purge(now: Instant) {
         requireOpen()
         val nextPayloads = payloads.filterValues { now.isBefore(it.expiresAt) }
-        val metadataExpired = journal.firstOrNull()?.occurredAt?.plus(METADATA_RETENTION)?.let { !now.isBefore(it) } == true
-        if (nextPayloads.size == payloads.size && !metadataExpired) return
-        val nextJournal = if (metadataExpired) emptyList() else journal.toList()
-        val retainedPayloads = if (metadataExpired) emptyList() else nextPayloads.values.toList()
-        persist(nextJournal, retainedPayloads)
+        var metadataExpired = false
+        val nextJournal = buildList<JournalSegment> {
+            journal.forEach { segment ->
+                val retained = segment as? RetainedEntry
+                val next = if (retained != null && !now.isBefore(retained.entry.occurredAt.plus(METADATA_RETENTION))) {
+                    metadataExpired = true
+                    PrunedRange(segment.firstSequence, segment.lastSequence, segment.previousHash, segment.contentHash)
+                } else segment
+                val prior = lastOrNull()
+                if (prior is PrunedRange && next is PrunedRange) {
+                    this[lastIndex] = prior.copy(lastSequence = next.lastSequence, contentHash = next.contentHash)
+                } else {
+                    add(next)
+                }
+            }
+        }
+        if (!metadataExpired && nextPayloads.size == payloads.size) return
+        persist(nextJournal, nextPayloads.values.toList())
         payloads.clear()
-        retainedPayloads.forEach { payloads[it.caseId] = it }
-        if (metadataExpired) journal.clear()
+        payloads.putAll(nextPayloads)
+        journal.clear()
+        journal.addAll(nextJournal)
     }
 
     @Synchronized fun entries(): List<JournalEntry> {
         requireOpen()
-        return journal.toList()
+        return journal.filterIsInstance<RetainedEntry>().map { it.entry }
     }
 
     @Synchronized fun payloadPresent(caseId: String): Boolean {
@@ -263,36 +302,47 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
     fun verifyLineage(): Boolean {
         requireOpen()
         var previous = ZERO_HASH
-        journal.forEachIndexed { index, entry ->
-            if (entry.sequence != index.toLong() || entry.previousHash != previous) return false
-            val expected = entryHash(
-                entry.sequence, entry.caseId, entry.commandId, entry.commandDigest, entry.kind,
-                entry.occurredAt, entry.previousHash, entry.metadata,
-            )
-            if (entry.contentHash != expected) return false
-            previous = entry.contentHash
+        var sequence = 0L
+        for (segment in journal) {
+            if (segment.firstSequence != sequence || segment.previousHash != previous ||
+                segment.lastSequence < sequence || segment.lastSequence == Long.MAX_VALUE) return false
+            when (segment) {
+                is PrunedRange -> if (!HASH_PATTERN.matches(segment.contentHash)) return false
+                is RetainedEntry -> {
+                    val entry = segment.entry
+                    val expected = entryHash(
+                        entry.sequence, entry.caseId, entry.commandId, entry.commandDigest, entry.kind,
+                        entry.occurredAt, entry.previousHash, entry.metadata,
+                    )
+                    if (entry.contentHash != expected) return false
+                }
+            }
+            sequence = segment.lastSequence + 1
+            previous = segment.contentHash
         }
         return true
     }
 
-    private fun persist(entries: List<JournalEntry>, records: List<PayloadRecord>) {
+    private fun persist(entries: List<JournalSegment>, records: List<PayloadRecord>) {
         val temporary = Files.createTempFile(parent, temporaryPrefix, ".new")
         try {
             DataOutputStream(BufferedOutputStream(Files.newOutputStream(temporary))).use { output ->
                 output.writeString(STORE_MAGIC)
                 output.writeInt(entries.size)
-                entries.forEach { entry ->
-                    output.writeLong(entry.sequence)
-                    output.writeString(entry.caseId)
-                    output.writeString(entry.commandId)
-                    output.writeString(entry.commandDigest)
-                    output.writeString(entry.kind)
-                    output.writeLong(entry.occurredAt.epochSecond)
-                    output.writeInt(entry.occurredAt.nano)
-                    output.writeString(entry.previousHash)
-                    output.writeString(entry.contentHash)
-                    output.writeInt(entry.metadata.size)
-                    entry.metadata.toSortedMap().forEach { (key, value) -> output.writeString(key); output.writeString(value) }
+                entries.forEach { segment ->
+                    when (segment) {
+                        is RetainedEntry -> {
+                            output.writeByte(0)
+                            output.writeJournalEntry(segment.entry)
+                        }
+                        is PrunedRange -> {
+                            output.writeByte(1)
+                            output.writeLong(segment.firstSequence)
+                            output.writeLong(segment.lastSequence)
+                            output.writeString(segment.previousHash)
+                            output.writeString(segment.contentHash)
+                        }
+                    }
                 }
                 output.writeInt(records.size)
                 records.sortedBy { it.caseId }.forEach { record ->
@@ -316,20 +366,15 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
     private fun load() {
         if (!Files.exists(path)) return
         DataInputStream(BufferedInputStream(Files.newInputStream(path))).use { input ->
-            check(input.readString() == STORE_MAGIC) { "invalid incident state snapshot" }
-            val count = input.readBoundedCount()
-            repeat(count) {
-                val sequence = input.readLong()
-                val caseId = input.readString()
-                val commandId = input.readString()
-                val commandDigest = input.readString()
-                val kind = input.readString()
-                val occurredAt = Instant.ofEpochSecond(input.readLong(), input.readInt().toLong())
-                val previousHash = input.readString()
-                val contentHash = input.readString()
-                val metadataCount = input.readBoundedCount()
-                val metadata = buildMap { repeat(metadataCount) { put(input.readString(), input.readString()) } }
-                journal += JournalEntry(sequence, caseId, commandId, commandDigest, kind, occurredAt, previousHash, contentHash, metadata)
+            val version = input.readString()
+            check(version == STORE_MAGIC || version == LEGACY_STORE_MAGIC) { "invalid incident state snapshot" }
+            repeat(input.readBoundedCount()) {
+                val tag = if (version == STORE_MAGIC) input.readUnsignedByte() else 0
+                journal += when (tag) {
+                    0 -> RetainedEntry(input.readJournalEntry())
+                    1 -> PrunedRange(input.readLong(), input.readLong(), input.readString(), input.readString())
+                    else -> error("invalid incident journal segment")
+                }
             }
             val payloadCount = input.readBoundedCount()
             repeat(payloadCount) {
@@ -343,6 +388,36 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
         }
         check(verifyLineage()) { "incident evidence lineage verification failed" }
     }
+}
+
+private fun DataOutputStream.writeJournalEntry(entry: JournalEntry) {
+    writeLong(entry.sequence)
+    writeString(entry.caseId)
+    writeString(entry.commandId)
+    writeString(entry.commandDigest)
+    writeString(entry.kind)
+    writeLong(entry.occurredAt.epochSecond)
+    writeInt(entry.occurredAt.nano)
+    writeString(entry.previousHash)
+    writeString(entry.contentHash)
+    writeInt(entry.metadata.size)
+    entry.metadata.toSortedMap().forEach { (key, value) ->
+        writeString(key)
+        writeString(value)
+    }
+}
+
+private fun DataInputStream.readJournalEntry(): JournalEntry {
+    val sequence = readLong()
+    val caseId = readString()
+    val commandId = readString()
+    val commandDigest = readString()
+    val kind = readString()
+    val occurredAt = Instant.ofEpochSecond(readLong(), readInt().toLong())
+    val previousHash = readString()
+    val contentHash = readString()
+    val metadata = buildMap { repeat(readBoundedCount()) { put(readString(), readString()) } }
+    return JournalEntry(sequence, caseId, commandId, commandDigest, kind, occurredAt, previousHash, contentHash, metadata)
 }
 
 class SyntheticIncidentOrchestration(statePath: Path, private val clock: () -> Instant) : AutoCloseable {

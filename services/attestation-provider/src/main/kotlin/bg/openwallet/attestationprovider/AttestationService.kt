@@ -55,7 +55,8 @@ internal class AttestationService(
     fun nonce(padded: ExactBytes): ExactBytes {
         requireLive()
         if (BgowPad.decode(padded, CanonicalAttestationProfile.nonceRequestBytes).isNotEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val now = clock.instant(); val nonce = randomB64(32, random)
+        val now = clock.instant()
+        val nonce = randomB64(32, random)
         store.createNonce(NonceState(nonce, now, now.plusSeconds(300)))
         return BgowPad.encode(Jcs.encode(JSON.createObjectNode().put("c_nonce", nonce)), CanonicalAttestationProfile.nonceResponseBytes, random)
     }

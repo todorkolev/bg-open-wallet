@@ -23,7 +23,10 @@ fun main() {
         if (category == "PubEAA") check(refusal.promotionGate == "REGULATION_2025_1569_ARTICLE_5_ANNEX_III_REAL_ACTOR")
         println("PASS TS2 ineligible $category")
     }
-    val tests = listOf(::retryAndAmbiguous, ::rejectionAndStaleEtag, ::reconcileDrift, ::unapprovedAndExpired, ::slowDeliveryDoesNotBlockOtherAttempts)
+    val tests = listOf(
+        ::retryAndAmbiguous, ::rejectionAndStaleEtag, ::reconcileDrift, ::unapprovedAndExpired,
+        ::slowDeliveryDoesNotBlockOtherAttempts, ::slowReconciliationDoesNotBlockAndDiscardsStaleReply,
+    )
     tests.forEach { it(); println("PASS TS2 ${it.name}") }
 }
 
@@ -163,6 +166,52 @@ private fun slowDeliveryDoesNotBlockOtherAttempts() {
             check(pending.get(2, TimeUnit.SECONDS).state == DeliveryState.SIMULATED_PUBLISHED)
         } finally {
             release.countDown()
+        }
+    }
+}
+
+private fun slowReconciliationDoesNotBlockAndDiscardsStaleReply() {
+    val registry = RegistryFixture()
+    val slow = registry.approved(ProviderRole.PID_PROVIDER)
+    val fast = registry.approved(ProviderRole.WRP_REGISTRAR)
+    val slowId = slow.projection.providerId
+    val enteredCurrent = CountDownLatch(1)
+    val releaseCurrent = CountDownLatch(1)
+    val slowAttempts = AtomicInteger()
+    val receiver = object : SyntheticTs2Receiver {
+        override fun submit(endpoint: URI, value: Ts2Package, expectedEtag: String): Ts2Reply {
+            if (value.providerId == slowId && slowAttempts.incrementAndGet() == 1) return Ts2Reply.Timeout
+            return Ts2Reply.Accepted(Ts2Receipt("r".repeat(22), value.providerId, value.version, value.digest, "\"accepted\"", false))
+        }
+
+        override fun current(endpoint: URI, providerId: String): Ts2Receipt {
+            check(providerId == slowId)
+            enteredCurrent.countDown()
+            check(releaseCurrent.await(5, TimeUnit.SECONDS))
+            return Ts2Receipt("r".repeat(22), providerId, slow.projection.version + 1, "0".repeat(64), "\"observed\"", true)
+        }
+    }
+    val adapter = ProviderNotifications(registry.registry, receiver, registry.fixture.clock, registry.fixture.teardown)
+    val version = adapter.queue(slow, "\"initial\"").version
+    check(adapter.attempt(slowId, version).state == DeliveryState.SUBMITTED)
+
+    Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+        try {
+            val pending = executor.submit<Delivery> { adapter.reconcile(slowId, version) }
+            check(enteredCurrent.await(2, TimeUnit.SECONDS))
+            val completed = executor.submit<Delivery> {
+                val fastVersion = adapter.queue(fast, "\"initial\"").version
+                adapter.purge()
+                check(adapter.attempt(fast.projection.providerId, fastVersion).state == DeliveryState.ACCEPTED)
+                adapter.attempt(slowId, version)
+            }.get(2, TimeUnit.SECONDS)
+            check(completed.state == DeliveryState.ACCEPTED && completed.attempts == 2)
+
+            releaseCurrent.countDown()
+            check(pending.get(2, TimeUnit.SECONDS) == completed)
+            check(adapter.queue(slow, "\"initial\"") == completed)
+        } finally {
+            releaseCurrent.countDown()
         }
     }
 }

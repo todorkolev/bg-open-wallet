@@ -151,31 +151,44 @@ class ProviderNotifications(
         }
     }
 
-    @Synchronized
     fun reconcile(providerId: String, version: Long): Delivery {
-        purge()
-        val row = requireEntry(providerId, version)
-        if (row.delivery.state !in setOf(DeliveryState.SUBMITTED, DeliveryState.AMBIGUOUS, DeliveryState.ACCEPTED,
-                DeliveryState.SIMULATED_PUBLISHED, DeliveryState.WITHDRAWN)) return row.delivery
+        val (row, snapshot) = synchronized(this) {
+            purge()
+            val row = requireEntry(providerId, version)
+            val delivery = row.delivery
+            if (delivery.state !in setOf(DeliveryState.SUBMITTED, DeliveryState.AMBIGUOUS, DeliveryState.ACCEPTED,
+                    DeliveryState.SIMULATED_PUBLISHED, DeliveryState.WITHDRAWN)) return delivery
+            row to delivery
+        }
+
         val observed = try {
             receiver.current(SYNTHETIC_TS2_RECEIVER, providerId)
         } catch (_: java.io.IOException) {
-            return row.delivery
-        } ?: return row.delivery
-        val state = when {
-            observed.providerId != providerId -> DeliveryState.DRIFT
-            observed.version > version -> DeliveryState.SUPERSEDED
-            !matches(row, observed) || row.delivery.receipt?.id?.let { it != observed.id } == true -> DeliveryState.DRIFT
-            observed.published && row.action == RegistryAction.WITHDRAW -> DeliveryState.WITHDRAWN
-            observed.published -> DeliveryState.SIMULATED_PUBLISHED
-            row.delivery.state in setOf(DeliveryState.SIMULATED_PUBLISHED, DeliveryState.WITHDRAWN) -> DeliveryState.DRIFT
-            else -> DeliveryState.ACCEPTED
+            null
         }
-        row.clearPayload()
-        row.delivery = row.delivery.copy(state = state,
-            receipt = if (state in setOf(DeliveryState.ACCEPTED, DeliveryState.SIMULATED_PUBLISHED, DeliveryState.WITHDRAWN)) observed
-                else row.delivery.receipt)
-        return row.delivery
+
+        return synchronized(this) {
+            purge()
+            val current = requireEntry(providerId, version)
+            if (current !== row || current.delivery !== snapshot || observed == null) {
+                return@synchronized current.delivery
+            }
+            val state = when {
+                observed.providerId != providerId -> DeliveryState.DRIFT
+                observed.version > version -> DeliveryState.SUPERSEDED
+                !matches(row, observed) || snapshot.receipt?.id?.let { it != observed.id } == true -> DeliveryState.DRIFT
+                observed.published && row.action == RegistryAction.WITHDRAW -> DeliveryState.WITHDRAWN
+                observed.published -> DeliveryState.SIMULATED_PUBLISHED
+                snapshot.state in setOf(DeliveryState.SIMULATED_PUBLISHED, DeliveryState.WITHDRAWN) -> DeliveryState.DRIFT
+                else -> DeliveryState.ACCEPTED
+            }
+            row.clearPayload()
+            row.delivery = snapshot.copy(state = state, receipt = when (state) {
+                DeliveryState.ACCEPTED, DeliveryState.SIMULATED_PUBLISHED, DeliveryState.WITHDRAWN -> observed
+                else -> snapshot.receipt
+            })
+            row.delivery
+        }
     }
 
     @Synchronized

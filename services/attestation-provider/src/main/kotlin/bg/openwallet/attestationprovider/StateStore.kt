@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.time.Clock
 import java.time.Instant
 
 internal enum class BatchPhase { PREPARED, ASSOCIATED, COMMITTED, TERMINAL }
@@ -47,16 +48,33 @@ internal data class BatchRecord(
         association = association.copy(references = association.references.toList()))
 }
 
-internal class AttestationStateStore(private val path: Path) {
+private const val MAX_LIVE_NONCES = 4096
+
+internal class AttestationStateStore(
+    private val path: Path,
+    private val clock: Clock = Clock.systemUTC(),
+    private val maxLiveNonces: Int = MAX_LIVE_NONCES,
+) {
     private val nonces = linkedMapOf<String, NonceState>()
     private val batches = linkedMapOf<String, BatchRecord>()
     private val allocationIntents = linkedMapOf<String, AllocationIntent>()
     private val dpopReplay = linkedMapOf<String, Instant>()
     private val invalidNonceEpochs = linkedMapOf<String, Int>()
-    init { load() }
+    init {
+        require(maxLiveNonces in 1..MAX_LIVE_NONCES)
+        load()
+    }
 
     @Synchronized fun createNonce(nonce: NonceState) {
-        nonces[nonce.value] = nonce.copy(); persist()
+        val now = clock.instant()
+        val live = nonces.filterTo(linkedMapOf()) { now.isBefore(it.value.expiresAt) }
+        if (!now.isBefore(nonce.expiresAt) || nonce.value in live) throw ProtocolFailure(FailureReason.INVALID_NONCE)
+        if (live.size >= maxLiveNonces) throw ProtocolFailure(FailureReason.NONCE_CAPACITY)
+
+        live[nonce.value] = nonce.copy()
+        persist(nonceRows = live.values)
+        nonces.clear()
+        nonces.putAll(live)
     }
 
     @Synchronized fun nonce(value: String): NonceState? = nonces[value]?.copy()
@@ -144,9 +162,9 @@ internal class AttestationStateStore(private val path: Path) {
         invalidNonceEpochs[epochId] = 1; persist()
     }
 
-    private fun persist(replacement: BatchRecord? = null) {
+    private fun persist(replacement: BatchRecord? = null, nonceRows: Collection<NonceState> = nonces.values) {
         val parent = Files.createDirectories(path.toAbsolutePath().parent)
-        val bytes = Jcs.encode(toNode(replacement))
+        val bytes = Jcs.encode(toNode(replacement, nonceRows))
         val temporary = Files.createTempFile(parent, ".attestation-", ".new")
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { file ->
@@ -202,11 +220,13 @@ internal class AttestationStateStore(private val path: Path) {
                 row["replayed"].asBoolean(), time(row, "cutover_at"), time(row, "retired_at"))
             batches[record.grantJti] = record
         }
+        val now = clock.instant()
+        if (nonces.values.removeIf { !now.isBefore(it.expiresAt) }) persist()
     }
 
-    private fun toNode(replacement: BatchRecord?): ObjectNode {
+    private fun toNode(replacement: BatchRecord?, storedNonces: Collection<NonceState>): ObjectNode {
         val root = JSON.createObjectNode(); val nonceRows = JSON.createArrayNode()
-        nonces.values.forEach { nonceRows.add(JSON.createObjectNode().put("expires_at", it.expiresAt.epochSecond).put("issued_at", it.issuedAt.epochSecond)
+        storedNonces.forEach { nonceRows.add(JSON.createObjectNode().put("expires_at", it.expiresAt.epochSecond).put("issued_at", it.issuedAt.epochSecond)
             .put("request_digest", it.requestDigest).put("value", it.value)) }
         root.set("nonces", nonceRows)
         val replayRows = JSON.createArrayNode(); dpopReplay.forEach { (key, expiry) -> replayRows.add(JSON.createObjectNode().put("expires_at", expiry.epochSecond).put("key", key)) }
