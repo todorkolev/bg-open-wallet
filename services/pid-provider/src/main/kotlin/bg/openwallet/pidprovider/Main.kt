@@ -78,7 +78,7 @@ class PidProviderApplication {
         )
         val statusExpiry = Instant.parse(required("BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT"))
         val lineage = configuredCanonicalLineage(System.getenv())
-        val (attestationTrust, attestationStatus) = configuredAttestationVerification()
+        val (attestationTrust, attestationStatus) = configuredAttestationVerification(DatabaseClient.create(connectionFactory))
         return composePidIssuanceService(
             clock, runId, walletRoot, receiptKey, poaGrantKey, poaAccessTokenKey, MdocIssuer(material, clock), SdJwtIssuer(sdMaterial),
             store, AttestationProfile(required("BGOW_WALLET_VERSION"), CanonicalPidProfile.walletCertificationUri,
@@ -168,7 +168,7 @@ class PidProviderApplication {
     private fun required(name: String): String = System.getenv(name)?.takeIf(String::isNotBlank)
         ?: error("required environment variable is missing: $name")
 
-    private fun configuredAttestationVerification(): Pair<AttestationSignerTrust?, AttestationStatusResolver> {
+    private fun configuredAttestationVerification(database: DatabaseClient): Pair<AttestationSignerTrust?, AttestationStatusResolver> {
         val settings = listOf(
             "WALLET_ROOT_CERTIFICATE_DER", "WIA_SIGNER_SPKIS", "KA_SIGNER_SPKIS", "STATUS_ROOT_CERTIFICATE_DER",
             "WIA_STATUS_SIGNER_SPKIS", "KA_STATUS_SIGNER_SPKIS", "WIA_STATUS_PROJECTION_FILE", "KA_STATUS_PROJECTION_FILE",
@@ -189,7 +189,7 @@ class PidProviderApplication {
             AttestationSignerRole.WIA to Path.of(required("BGOW_PID_WIA_STATUS_PROJECTION_FILE")),
             AttestationSignerRole.KA to Path.of(required("BGOW_PID_KA_STATUS_PROJECTION_FILE")),
         )
-        return attestationTrust to SignedAttestationStatusResolver(statusTrust) { role ->
+        return attestationTrust to SignedAttestationStatusResolver(statusTrust, R2dbcAttestationStatusHeadStore(database)) { role ->
             try {
                 Files.newInputStream(paths.getValue(role)).use { stream ->
                     val bytes = stream.readNBytes(MAX_ATTESTATION_STATUS_JWT_BYTES + 1)

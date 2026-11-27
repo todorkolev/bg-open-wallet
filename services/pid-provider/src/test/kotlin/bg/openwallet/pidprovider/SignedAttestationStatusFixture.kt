@@ -12,6 +12,7 @@ internal fun signedAttestationStatusProjection(
     uri: String,
     issuedAt: Instant,
     invalidIndices: Set<Int> = emptySet(),
+    expiresAt: Instant = issuedAt.plusSeconds(2_678_400),
 ): String {
     val logicalKeyId = when (role) {
         AttestationSignerRole.WIA -> "wia-status-signer"
@@ -28,7 +29,7 @@ internal fun signedAttestationStatusProjection(
     DeflaterOutputStream(compressed).use { it.write(packed) }
     val status = JSON.createObjectNode().put("bits", 1).put("lst", B64.encodeToString(compressed.toByteArray()))
     val payload = JSON.createObjectNode().put("iss", "https://status.bg-open-wallet.test").put("sub", uri)
-        .put("iat", issuedAt.epochSecond).put("exp", issuedAt.plusSeconds(2_678_400).epochSecond).put("ttl", 900)
+        .put("iat", issuedAt.epochSecond).put("exp", expiresAt.epochSecond).put("ttl", 900)
         .put("run_id", runId).put("profile_id", BaselineOracle.profileId).set("status_list", status)
     return Jose.sign(header, payload, signer.leafKey, logicalKeyId)
 }

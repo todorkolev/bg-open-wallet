@@ -8,6 +8,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
+private const val MAX_STATUS_ALLOCATION_ATTEMPTS = 8
+
 data class ParCommand(
     val runId: String,
     val issuanceId: String,
@@ -156,7 +158,36 @@ class PidIssuanceService(
         return response
     }
 
-    @Synchronized fun token(command: TokenCommand): TokenResult {
+    fun token(command: TokenCommand): TokenResult {
+        val source = pidSource
+        if (source !is CrossBorderPidSource) return synchronized(this) {
+            val admission = admitToken(command)
+            issueToken(admission, source.exactDecision(admission.transaction.issuanceId))
+        }
+
+        val admission = synchronized(this) { admitToken(command) }
+        val transaction = admission.transaction
+        val matched = source.exactDecision(transaction, clock)
+        return synchronized(this) {
+            val current = store.load(transaction.issuanceId)
+            if (current?.revision != transaction.revision || current.state != PairState.SOURCE_PENDING) {
+                throw ProtocolFailure(FailureReason.CONFLICT)
+            }
+            if (!clock.instant().isBefore(matched.validUntil)) throw ProtocolFailure(FailureReason.MATCHING_STALE)
+            val wia = certificateVerifier.verifyWia(transaction.wia, transaction.runId)
+            issueToken(admission.copy(wiaValidUntil = minOf(admission.wiaValidUntil, wia.validUntil)),
+                matched.decision, matched.validUntil)
+        }
+    }
+
+    private data class TokenAdmission(
+        val transaction: Transaction,
+        val replayReservations: List<ReplayReservation>,
+        val wiaValidUntil: Instant,
+        val admittedAt: Instant,
+    )
+
+    private fun admitToken(command: TokenCommand): TokenAdmission {
         requireRun(command.runId)
         if (command.endpoint != oauthEndpoint(command.runId, "token")) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         val transaction = store.findByCode(command.code) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
@@ -172,13 +203,18 @@ class PidIssuanceService(
         if (transaction.poaParProofDigest.isEmpty()) throw ProtocolFailure(FailureReason.CONFLICT)
         val poaDpopReservation = certificateVerifier.verifyPoaDpop(command.poaDpopProof, command.endpoint, transaction.dpopJkt,
             transaction.poaDpopJkt, transaction.runId, transaction.clientId).reservation
-        val issuanceInstant = clock.instant()
-        val (sourceDecision, matchingValidUntil) = when (pidSource) {
-            is CrossBorderPidSource -> pidSource.exactDecision(transaction, clock).let { it.decision to it.validUntil }
-            else -> pidSource.exactDecision(transaction.issuanceId) to null
-        }
+        return TokenAdmission(transaction, listOf(popReservation, dpopReservation, poaDpopReservation),
+            wia.validUntil, clock.instant())
+    }
+
+    private fun issueToken(
+        admission: TokenAdmission,
+        sourceDecision: CanonicalPidDecision,
+        matchingValidUntil: Instant? = null,
+    ): TokenResult {
+        val transaction = admission.transaction
         validateRecord(sourceDecision.record)
-        val ageOver18 = deriveAgeOver18(sourceDecision.record, issuanceInstant)
+        val ageOver18 = deriveAgeOver18(sourceDecision.record, admission.admittedAt)
         if ((sourceDecision.predecessorPairReference == null) != (sourceDecision.reissuanceKind == ReissuanceKind.INITIAL)) {
             throw ProtocolFailure(FailureReason.WRONG_BODY)
         }
@@ -223,8 +259,8 @@ class PidIssuanceService(
         transaction.state = PairState.READY_TO_ISSUE
         transaction.authorizationCode = null
         store.save(transaction, listOfNotNull(predecessorGuard),
-            commitPremises(listOf(popReservation, dpopReservation, poaDpopReservation),
-                listOfNotNull(wia.validUntil, lostUnitEvidence?.validUntil, matchingValidUntil)))
+            commitPremises(admission.replayReservations,
+                listOfNotNull(admission.wiaValidUntil, sourceDecision.record.validUntil, lostUnitEvidence?.validUntil, matchingValidUntil)))
         metrics = metrics.copy(token = metrics.token + 1)
         return TokenResult(token, expiry, refreshToken)
     }
@@ -240,26 +276,24 @@ class PidIssuanceService(
 
     @Synchronized fun credential(command: CredentialCommand): IssuedCredential {
         val transaction = store.findByAccessToken(command.accessToken) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        val hadCompletedFirstSubflow = transaction.issued.isNotEmpty()
-        return try {
+        if (transaction.state != PairState.READY_TO_ISSUE) throw ProtocolFailure(FailureReason.PENDING)
+        val dpopReservation = authenticateCredentialCaller(transaction, command.endpoint, "POST", command.accessToken, command.dpop)
+        val issued = try {
             requireRun(command.runId)
             if (command.endpoint != credentialEndpoint(command.runId)) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
             if (transaction.issuanceId != command.issuanceId) throw ProtocolFailure(FailureReason.WRONG_BODY)
-            if (transaction.state != PairState.READY_TO_ISSUE) throw ProtocolFailure(FailureReason.PENDING)
-            val token = transaction.accessToken ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-            if (command.accessToken != token) throw ProtocolFailure(FailureReason.WRONG_ATH)
-            if (!clock.instant().isBefore(transaction.accessTokenExpiresAt)) return compensate(transaction, FailureReason.WRONG_TIME)
-            val wia = certificateVerifier.verifyWia(transaction.wia, transaction.runId)
-            issueCredential(command, transaction, token, wia)
-        } catch (failure: Exception) {
-            if (hadCompletedFirstSubflow) {
-                val current = store.load(transaction.issuanceId) ?: transaction
-                val permittedRestart = failure is ProtocolFailure && failure.reason == FailureReason.INVALID_NONCE &&
-                    current.state == PairState.READY_TO_ISSUE && current.invalidNonceCount == 1 && current.issued.isNotEmpty()
-                if (!permittedRestart && current.state != PairState.REJECTED) rejectPartial(current)
+            if (!clock.instant().isBefore(transaction.accessTokenExpiresAt)) {
+                rejectUnissued(transaction)
+                throw ProtocolFailure(FailureReason.WRONG_TIME)
             }
+            val wia = certificateVerifier.verifyWia(transaction.wia, transaction.runId)
+            issueCredential(command, transaction, dpopReservation, wia)
+        } catch (failure: Exception) {
+            // The first invalid nonce already committed its restart against this revision.
+            if (failure !is ProtocolFailure || failure.reason != FailureReason.INVALID_NONCE) store.rejectPartial(transaction)
             throw failure
         }
+        return issued ?: throw ProtocolFailure(FailureReason.PENDING)
     }
 
     @Synchronized fun refreshPoa(command: PoaRefreshCommand): PoaTokenResult {
@@ -504,32 +538,38 @@ class PidIssuanceService(
         reason: FailureReason,
     ): Nothing {
         val transaction = store.findByAccessToken(accessToken) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        authenticateCredentialCaller(transaction, endpoint, method, accessToken, dpop)
+        store.rejectPartial(transaction)
+        runId?.let(::requireRun)
+        if (endpoint != credentialEndpoint(transaction.runId)) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
+        if (!clock.instant().isBefore(transaction.accessTokenExpiresAt)) throw ProtocolFailure(FailureReason.WRONG_TIME)
+        throw ProtocolFailure(reason)
+    }
+
+    private fun authenticateCredentialCaller(
+        transaction: Transaction,
+        endpoint: String,
+        method: String,
+        accessToken: String,
+        dpop: String,
+    ): ReplayReservation {
+        if (accessToken != transaction.accessToken) throw ProtocolFailure(FailureReason.WRONG_ATH)
+        val now = clock.instant()
         val canonicalEndpoint = credentialEndpoint(transaction.runId)
-        try {
-            Jose.verifyDpop(dpop, method, endpoint, clock.instant(), transaction.dpopJkt, accessToken, store::replaySeen)
+        return try {
+            Jose.verifyDpop(dpop, method, endpoint, now, transaction.dpopJkt, accessToken, store::replaySeen)
         } catch (failure: ProtocolFailure) {
             if (failure.reason != FailureReason.WRONG_ENDPOINT || endpoint == canonicalEndpoint) throw failure
-            Jose.verifyDpop(dpop, method, canonicalEndpoint, clock.instant(), transaction.dpopJkt, accessToken, store::replaySeen)
+            Jose.verifyDpop(dpop, method, canonicalEndpoint, now, transaction.dpopJkt, accessToken, store::replaySeen)
         }
-        val failure = try {
-            runId?.let(::requireRun)
-            if (endpoint != canonicalEndpoint) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
-            if (!clock.instant().isBefore(transaction.accessTokenExpiresAt)) throw ProtocolFailure(FailureReason.WRONG_TIME)
-            ProtocolFailure(reason)
-        } catch (protocol: ProtocolFailure) {
-            protocol
-        }
-        if (transaction.issued.isNotEmpty() && transaction.state != PairState.REJECTED) rejectPartial(transaction)
-        throw failure
     }
 
     private fun issueCredential(
         command: CredentialCommand,
         transaction: Transaction,
-        token: String,
+        dpopReservation: ReplayReservation,
         wia: PidCertificateVerifier.VerifiedWia,
-    ): IssuedCredential {
-        val dpopReservation = Jose.verifyDpop(command.dpop, "POST", command.endpoint, clock.instant(), transaction.dpopJkt, token, store::replaySeen)
+    ): IssuedCredential? {
         if (command.configurations.size != 1) throw ProtocolFailure(FailureReason.MIXED_BATCH)
         val configuration = configuration(command.configurations.single())
         val expected = if (transaction.issued.isEmpty()) PidConfiguration.MDOC else PidConfiguration.SD_JWT
@@ -539,52 +579,66 @@ class PidIssuanceService(
         if (transaction.restartTargetJkt != null && transaction.restartTargetJkt != targetJkt) throw ProtocolFailure(FailureReason.WRONG_KEY)
         if (targetJkt in transaction.usedTargetKeys ||
             targetJkt == transaction.wiaJkt || targetJkt == transaction.dpopJkt || targetJkt == transaction.poaDpopJkt) {
-            return compensate(transaction, FailureReason.KEY_REUSE)
+            rejectUnissued(transaction)
+            throw ProtocolFailure(FailureReason.KEY_REUSE)
         }
         val artifactDigests = setOf(proof.kaDigest, proof.proofDigest, "KEY:$targetJkt")
         val nonceState = try {
             store.requireCredentialReady(proof.nonce, artifactDigests)
         } catch (failure: ProtocolFailure) {
-            if (failure.reason == FailureReason.KEY_REUSE) return compensate(transaction, failure.reason)
-            return invalidNonce(transaction, targetJkt, proof.nonce, artifactDigests, dpopReservation)
+            when (failure.reason) {
+                FailureReason.INVALID_NONCE -> invalidNonce(transaction.deepCopy(), targetJkt, proof.nonce, artifactDigests, dpopReservation)
+                FailureReason.KEY_REUSE -> rejectUnissued(transaction)
+                else -> Unit
+            }
+            throw failure
         }
-        if (!clock.instant().isBefore(nonceState.expiresAt)) return invalidNonce(transaction, targetJkt, proof.nonce, artifactDigests, dpopReservation)
-        val preCommit = transaction.deepCopy()
-        val statusTemplate = if (configuration == PidConfiguration.MDOC) CanonicalPidProfile.mdocStatusTemplate else CanonicalPidProfile.sdJwtStatusTemplate
-        var issued: IssuedCredential
-        while (true) {
-            val statusRef = StatusReference(statusIndexRandom.nextInt(CanonicalPidProfile.statusAllocatableCardinality),
-                CanonicalPidProfile.statusUri(statusTemplate, command.runId, "list-1"))
+        if (!clock.instant().isBefore(nonceState.expiresAt)) {
+            invalidNonce(transaction.deepCopy(), targetJkt, proof.nonce, artifactDigests, dpopReservation)
+        }
+        val record = transaction.record ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        repeat(MAX_STATUS_ALLOCATION_ATTEMPTS) {
+            val allocation = store.statusSlots(transaction.runId, configuration)
+                .choose(transaction, configuration, statusIndexRandom)
+            val statusRef = StatusReference(allocation.index, allocation.listUri)
+            val issuedAt = clock.instant()
             val encoded = when (configuration) {
-                PidConfiguration.MDOC -> mdocIssuer.issue(transaction.record ?: throw ProtocolFailure(FailureReason.WRONG_BODY), proof.key, statusRef, clock.instant())
-                PidConfiguration.SD_JWT -> sdJwtIssuer.issue(transaction.record ?: throw ProtocolFailure(FailureReason.WRONG_BODY), proof.key, statusRef, clock.instant())
+                PidConfiguration.MDOC -> mdocIssuer.issue(record, proof.key, statusRef, issuedAt)
+                PidConfiguration.SD_JWT -> sdJwtIssuer.issue(record, proof.key, statusRef, issuedAt)
             }
-            issued = IssuedCredential(configuration, targetJkt, statusRef, CredentialBytes(encoded.bytes()))
-            transaction.issued[configuration] = issued
-            transaction.targetKeys[configuration] = proof.key
-            transaction.usedTargetKeys.add(targetJkt)
-            transaction.credentialKaDigests.add(proof.kaDigest)
-            transaction.restartTargetJkt = null
-            if (transaction.issued.size == 2) {
-                transaction.state = PairState.ISSUED_PENDING_ACTIVATION
-                transaction.activation = ActivationChallenge(randomB64(16), randomB64(32), orderedPairDigest(transaction), clock.instant().plusSeconds(300))
-            }
-            try {
-                if (store.commitCredential(transaction, proof.nonce, artifactDigests,
-                        commitPremises(listOf(dpopReservation), listOfNotNull(transaction.accessTokenExpiresAt, wia.validUntil, proof.validUntil)),
-                        StatusIndexAllocation(transaction.runId, transaction.issuanceId, configuration, statusRef.idx))) break
-                restoreCredentialAttempt(transaction, preCommit)
-            } catch (failure: ProtocolFailure) {
-                when (failure.reason) {
-                    FailureReason.INVALID_NONCE -> return invalidNonce(preCommit, targetJkt, proof.nonce, artifactDigests, dpopReservation)
-                    FailureReason.KEY_REUSE, FailureReason.WRONG_TIME -> return compensate(preCommit, failure.reason)
-                    else -> throw failure
+            val issued = IssuedCredential(configuration, targetJkt, statusRef, encoded)
+            val next = transaction.deepCopy().apply {
+                this.issued[configuration] = issued
+                targetKeys[configuration] = proof.key
+                usedTargetKeys.add(targetJkt)
+                credentialKaDigests.add(proof.kaDigest)
+                restartTargetJkt = null
+                if (this.issued.size == 2) {
+                    state = PairState.ISSUED_PENDING_ACTIVATION
+                    activation = ActivationChallenge(randomB64(16), randomB64(32), orderedPairDigest(this), clock.instant().plusSeconds(300))
                 }
             }
+            val committed = try {
+                store.commitCredential(next, proof.nonce, artifactDigests,
+                    commitPremises(listOf(dpopReservation), listOfNotNull(next.accessTokenExpiresAt, wia.validUntil, proof.validUntil)),
+                    allocation)
+            } catch (failure: ProtocolFailure) {
+                when (failure.reason) {
+                    FailureReason.INVALID_NONCE -> invalidNonce(transaction.deepCopy(), targetJkt, proof.nonce, artifactDigests, dpopReservation)
+                    FailureReason.KEY_REUSE, FailureReason.WRONG_TIME -> rejectUnissued(transaction)
+                    else -> Unit
+                }
+                throw failure
+            }
+            if (committed) {
+                metrics = when (configuration) {
+                    PidConfiguration.MDOC -> metrics.copy(mdocCredential = metrics.mdocCredential + 1)
+                    PidConfiguration.SD_JWT -> metrics.copy(sdJwtCredential = metrics.sdJwtCredential + 1)
+                }
+                return copyCredential(issued)
+            }
         }
-        metrics = if (configuration == PidConfiguration.MDOC) metrics.copy(mdocCredential = metrics.mdocCredential + 1)
-        else metrics.copy(sdJwtCredential = metrics.sdJwtCredential + 1)
-        return copyCredential(issued)
+        return null // Every allocation raced another writer; the same request can be retried.
     }
 
     @Synchronized fun activationChallenge(issuanceId: String): ActivationChallenge =
@@ -687,7 +741,12 @@ class PidIssuanceService(
         return result
     }
 
-    @Synchronized fun ambiguousFailure(issuanceId: String): Nothing = compensate(get(issuanceId), FailureReason.AMBIGUOUS_FAILURE)
+    @Synchronized fun ambiguousFailure(issuanceId: String): Nothing {
+        val transaction = get(issuanceId)
+        store.rejectPartial(transaction)
+        rejectUnissued(transaction)
+        throw ProtocolFailure(FailureReason.AMBIGUOUS_FAILURE)
+    }
 
     @Synchronized fun view(issuanceId: String): PairView {
         val transaction = get(issuanceId)
@@ -794,41 +853,16 @@ class PidIssuanceService(
                 invalidNoncePremise = InvalidNoncePremise(nonce, artifactDigests))
             throw ProtocolFailure(FailureReason.INVALID_NONCE)
         }
-        transaction.issued.clear()
-        transaction.targetKeys.clear()
-        transaction.usedTargetKeys.clear()
-        transaction.credentialKaDigests.clear()
-        transaction.restartTargetJkt = null
-        transaction.state = PairState.REJECTED
+        transaction.rejectIssuance()
         store.save(transaction, premises = commitPremises(listOf(replayReservation)),
             invalidNoncePremise = InvalidNoncePremise(nonce, artifactDigests))
         throw ProtocolFailure(FailureReason.SECOND_INVALID_NONCE)
     }
 
-    private fun compensate(transaction: Transaction, reason: FailureReason): Nothing {
-        rejectPartial(transaction)
-        throw ProtocolFailure(reason)
-    }
-
-    private fun rejectPartial(transaction: Transaction) {
-        transaction.issued.clear()
-        transaction.targetKeys.clear()
-        transaction.usedTargetKeys.clear()
-        transaction.credentialKaDigests.clear()
-        transaction.restartTargetJkt = null
-        transaction.state = PairState.REJECTED
-        store.save(transaction)
-    }
-
-    private fun restoreCredentialAttempt(transaction: Transaction, snapshot: Transaction) {
-        transaction.issued.clear(); transaction.issued.putAll(snapshot.issued)
-        transaction.targetKeys.clear(); transaction.targetKeys.putAll(snapshot.targetKeys)
-        transaction.usedTargetKeys.clear(); transaction.usedTargetKeys.addAll(snapshot.usedTargetKeys)
-        transaction.credentialKaDigests.clear(); transaction.credentialKaDigests.addAll(snapshot.credentialKaDigests)
-        transaction.restartTargetJkt = snapshot.restartTargetJkt
-        transaction.activation = snapshot.activation
-        transaction.state = snapshot.state
-        transaction.revision = snapshot.revision
+    private fun rejectUnissued(transaction: Transaction) {
+        if (transaction.state == PairState.READY_TO_ISSUE && transaction.issued.isEmpty()) {
+            store.save(transaction.deepCopy().apply { rejectIssuance() })
+        }
     }
 
     private fun configuration(value: String): PidConfiguration = PidConfiguration.entries.find { it.wireId == value }

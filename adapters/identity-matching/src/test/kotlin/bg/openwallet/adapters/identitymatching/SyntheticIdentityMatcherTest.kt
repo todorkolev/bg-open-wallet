@@ -2,6 +2,7 @@ package bg.openwallet.adapters.identitymatching
 
 import java.net.URI
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -31,6 +32,7 @@ fun main() {
         "pinned-source-allowlist" to ::wrongSource,
         "stale-request-and-provenance" to ::staleInputs,
         "source-outage-is-typed" to ::sourceOutage,
+        "source-timeout-interrupts-lookup" to ::sourceTimeout,
         "duplicate-request-race" to ::duplicateRequestRace,
     )
     tests.forEach { (name, test) -> test(); println("PASS $name") }
@@ -169,6 +171,38 @@ private fun sourceOutage() {
     val matcher = matcher(source = MatchingFixtureSource { _, _ -> throw IllegalStateException("source response secret") })
     refusal(MatchingRefusalReason.SOURCE_UNAVAILABLE) { matcher.match(MatchingActor.SVC_PID, binding, request()) }
     refusal(MatchingRefusalReason.MATCHING_REPLAY_MARKER_CONFLICT) { matcher.match(MatchingActor.SVC_PID, binding, request()) }
+}
+
+private fun sourceTimeout() {
+    val interrupted = CountDownLatch(1)
+    val reading = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val source = MatchingFixtureSource { _, _ ->
+        reading.countDown()
+        try {
+            release.await()
+            evidence()
+        } catch (failure: InterruptedException) {
+            interrupted.countDown()
+            throw failure
+        }
+    }
+    val matcher = SyntheticIdentityMatcher(MatchingOverlay.SYNTHETIC_FULL_V1, binding.runId, source,
+        MutableClock(), Duration.ofMillis(500))
+    Executors.newSingleThreadExecutor().use { executor ->
+        val result = executor.submit {
+            refusal(MatchingRefusalReason.SOURCE_UNAVAILABLE) {
+                matcher.match(MatchingActor.SVC_PID, binding, request())
+            }
+        }
+        try {
+            check(reading.await(3, TimeUnit.SECONDS))
+            result.get(3, TimeUnit.SECONDS)
+            check(interrupted.await(3, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+        }
+    }
 }
 
 private fun duplicateRequestRace() {

@@ -5,6 +5,8 @@ import bg.openwallet.adapters.identitymatching.GeneratedCountryPairSource
 import bg.openwallet.adapters.identitymatching.MATCHING_COUNTRY_PAIR
 import bg.openwallet.adapters.identitymatching.MATCHING_SOURCE_ENDPOINT
 import bg.openwallet.adapters.identitymatching.MatchingAttributes
+import bg.openwallet.adapters.identitymatching.MatchingBinding
+import bg.openwallet.adapters.identitymatching.MatchingFixtureSource
 import bg.openwallet.adapters.identitymatching.MatchingOverlay
 import bg.openwallet.adapters.identitymatching.MatchingProfile
 import bg.openwallet.adapters.identitymatching.MatchingPurpose
@@ -47,6 +49,7 @@ import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
+import java.sql.DriverManager
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -55,8 +58,11 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.Date
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 internal object BaselineOracle {
     private val canonicalProfile = listOf(
@@ -367,6 +373,7 @@ private class Fixture(
     initialNow: Instant = Instant.now().truncatedTo(ChronoUnit.SECONDS),
     private val deployedComposition: Boolean = false,
     matchingFixture: CountryPairFixture? = null,
+    beforeMatchingRead: (MatchingBinding) -> Unit = {},
 ) {
     val now: Instant = initialNow
     val clock = MutableClock(now)
@@ -381,17 +388,20 @@ private class Fixture(
     private val signedStatusByRole = mutableMapOf<AttestationSignerRole, Pair<Instant, String>>()
     val statusOverrides = mutableMapOf<AttestationSignerRole, String?>()
     var onStatusRead: (AttestationSignerRole) -> Unit = {}
-    private val statusResolver = SignedAttestationStatusResolver(AttestationSignerTrust(wiaStatusCertificates.root,
-        setOf(wiaStatusCertificates.leafKey.public), setOf(kaStatusCertificates.leafKey.public))) { role ->
-        val projection = if (statusOverrides.containsKey(role)) statusOverrides[role] else {
-            val at = clock.instant().truncatedTo(ChronoUnit.SECONDS)
-            val published = signedStatusByRole[role]
-            if (published != null && at.isBefore(published.first.plusSeconds(900))) published.second
-            else statusProjection(role, at).also { signedStatusByRole[role] = at to it }
+    private val statusResolver = newStatusResolver()
+
+    fun newStatusResolver(heads: AttestationStatusHeadStore = MemoryAttestationStatusHeadStore()) =
+        SignedAttestationStatusResolver(AttestationSignerTrust(wiaStatusCertificates.root,
+            setOf(wiaStatusCertificates.leafKey.public), setOf(kaStatusCertificates.leafKey.public)), heads) { role ->
+            val projection = if (statusOverrides.containsKey(role)) statusOverrides[role] else {
+                val at = clock.instant().truncatedTo(ChronoUnit.SECONDS)
+                val published = signedStatusByRole[role]
+                if (published != null && at.isBefore(published.first.plusSeconds(900))) published.second
+                else statusProjection(role, at).also { signedStatusByRole[role] = at to it }
+            }
+            onStatusRead(role)
+            projection
         }
-        onStatusRead(role)
-        projection
-    }
     val sdIssuerCertificates = attestationCertificates(now)
     val sdIssuerKey = sdIssuerCertificates.leafKey
     val sdIssuerKeyVersion = deriveKeyVersionId(BaselineOracle.sdJwtSignerLogicalKeyId, sdIssuerKey.public)
@@ -421,15 +431,20 @@ private class Fixture(
             reissuanceKinds[issuanceId] ?: if (predecessors[issuanceId] == null) ReissuanceKind.INITIAL else ReissuanceKind.ORDINARY_REISSUANCE,
             lostStatusCommits[issuanceId], lostInvalidationProofs[issuanceId])
     }
-    private val issuanceSource = if (matchingFixture == null) canonicalSource else CrossBorderPidSource(
-        canonicalSource,
-        SyntheticIdentityMatcher(MatchingOverlay.SYNTHETIC_FULL_V1, runId, GeneratedCountryPairSource(clock) { matchingFixture }, clock),
-    ) { binding ->
-        matchingReference = binding.transactionReference
-        MatchingRequest(binding, MatchingPurpose.PID_ISSUANCE, MatchingProfile.FULL, MATCHING_COUNTRY_PAIR,
-            MATCHING_SOURCE_ENDPOINT, clock.instant(),
-            MatchingAttributes("Élitsa Mariya", "Stoyanova", LocalDate.of(1990, 2, 3), "Sofiya"))
+    private val issuanceSource = if (matchingFixture == null) canonicalSource else {
+        val generated = GeneratedCountryPairSource(clock) { matchingFixture }
+        val source = MatchingFixtureSource { endpoint, binding ->
+            beforeMatchingRead(binding)
+            generated.read(endpoint, binding)
+        }
+        CrossBorderPidSource(canonicalSource, SyntheticIdentityMatcher(MatchingOverlay.SYNTHETIC_FULL_V1, runId, source, clock)) { binding ->
+            matchingReference = binding.transactionReference
+            MatchingRequest(binding, MatchingPurpose.PID_ISSUANCE, MatchingProfile.FULL, MATCHING_COUNTRY_PAIR,
+                MATCHING_SOURCE_ENDPOINT, clock.instant(),
+                MatchingAttributes("Élitsa Mariya", "Stoyanova", LocalDate.of(1990, 2, 3), "Sofiya"))
+        }
     }
+
     val service = if (deployedComposition) {
         PidProviderApplication().composePidIssuanceService(
             clock, runId, walletAuthority.public, receiptKey, poaGrantKey, poaTokenKey,
@@ -506,11 +521,15 @@ private class Fixture(
         val proof = credentialProof(target, nonce)
         expectedKaDigests.getOrPut(flow.issuanceId, ::mutableSetOf)
             .add(oracleSha256Hex(Jose.decode(proof).header["key_attestation"].asString().toByteArray(StandardCharsets.US_ASCII)))
-        return http.credential(CredentialCommand(
+        return submitCredential(CredentialCommand(
             runId, flow.issuanceId, endpoint, flow.token.accessToken,
             dpop(flow.ordinaryDpop, endpoint, flow.token.accessToken), listOf(configuration.wireId),
             proof,
-        )).also { issuedCredentials.getOrPut(flow.issuanceId, ::linkedMapOf)[configuration] = it }
+        ))
+    }
+
+    fun submitCredential(command: CredentialCommand): IssuedCredential = http.credential(command).also {
+        issuedCredentials.getOrPut(command.issuanceId, ::linkedMapOf)[it.configuration] = it
     }
 
     fun issuePair(flow: Flow = begin()): Triple<Flow, KeyPair, KeyPair> {
@@ -750,9 +769,10 @@ private class Fixture(
         issuedAt: Instant = clock.instant(),
         uri: String = statusUri(role),
         invalidIndices: Set<Int> = emptySet(),
+        expiresAt: Instant = issuedAt.plusSeconds(2_678_400),
     ): String = signedAttestationStatusProjection(
         role, if (role == AttestationSignerRole.WIA) wiaStatusCertificates else kaStatusCertificates,
-        runId, uri, issuedAt, invalidIndices,
+        runId, uri, issuedAt, invalidIndices, expiresAt,
     )
 }
 
@@ -1050,7 +1070,7 @@ private val PERSISTENCE_CONDITION_TABLE = listOf(
         check(persistence.commitCredential(first, "status-index-first-nonce", setOf("status-index-first-artifact"),
             persistencePremises(), allocation) == PersistenceOutcome.APPLIED)
         persistence.commitCredential(second, "status-index-second-nonce", setOf("status-index-second-artifact"),
-            persistencePremises(), allocation.copy(issuanceId = second.issuanceId, configuration = PidConfiguration.SD_JWT))
+            persistencePremises(), allocation.copy(issuanceId = second.issuanceId))
     },
     PersistenceConditionCase("replay-exists-at-commit", PersistenceOutcome.REPLAY_EXISTS) { persistence ->
         val replay = ReplayReservation("replay-jkt", "replay-jti", persistenceResult.expiresAt, persistenceResult.expiresAt.plusSeconds(5))
@@ -1507,9 +1527,8 @@ private fun testProofOfAgeAuthorizationProof() {
 }
 
 private fun testUniqueStatusIndices() {
-    val values = ArrayDeque(listOf(42, 42, 43, 44, 45))
     val statusRandom = object : SecureRandom() {
-        override fun nextInt(bound: Int): Int = values.removeFirst().also { check(it in 0 until bound) }
+        override fun nextInt(bound: Int): Int = 42.also { check(it in 0 until bound) }
     }
     val f = Fixture(statusRandom = statusRandom)
     val first = f.begin("status-first")
@@ -1519,8 +1538,8 @@ private fun testUniqueStatusIndices() {
     val secondMdoc = f.issue(second, PidConfiguration.MDOC, ecKey())
     val secondSd = f.issue(second, PidConfiguration.SD_JWT, ecKey())
     val issued = listOf(firstMdoc, firstSd, secondMdoc, secondSd)
-    check(issued.map { it.status.idx } == listOf(42, 43, 44, 45))
-    check(issued.map { it.status.idx }.toSet().size == issued.size)
+    check(issued.map { it.status.idx } == listOf(42, 42, 43, 43))
+    check(issued.map { it.status }.toSet().size == issued.size)
     check(issued.all { it.status.idx in 0 until BaselineOracle.statusAllocatableCardinality })
     issued.forEach { credential ->
         when (credential.configuration) {
@@ -1531,7 +1550,64 @@ private fun testUniqueStatusIndices() {
             }
         }
     }
-    println("PROOF unique-status-indices csprng=true allocatable=${BaselineOracle.statusAllocatableCardinality} collision_retry=42_to_43 no_reuse=true canonical_record_round_trip=true ctr010_handshake=out_of_scope")
+    println("PROOF unique-status-indices csprng=true allocatable=${BaselineOracle.statusAllocatableCardinality} free_slot_selection=42_to_43 type_separated=true no_reuse=true canonical_record_round_trip=true ctr010_handshake=out_of_scope")
+}
+
+private const val STATUS_LIST_ASSIGNMENT_LIMIT = 9_216
+
+private fun testStatusListRollover() {
+    val persistence = MemoryPidPersistence()
+    val f = Fixture(PidStateStore(persistence), statusRandom = object : SecureRandom() {
+        override fun nextInt(bound: Int): Int = 0
+    })
+    val seed = persistenceTransaction("status-list-seed").copy(runId = f.runId)
+    check(persistence.create(seed) == PersistenceOutcome.APPLIED)
+    repeat(STATUS_LIST_ASSIGNMENT_LIMIT - 1) { index ->
+        val nonce = "status-list-nonce-$index"
+        check(persistence.createNonce(NonceState(nonce, persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+        val allocation = StatusIndexAllocation(f.runId, seed.issuanceId, PidConfiguration.MDOC, index)
+        check(persistence.commitCredential(seed, nonce, emptySet(), persistencePremises(), allocation) == PersistenceOutcome.APPLIED)
+    }
+    assertStatusListRollover(f)
+}
+
+private fun assertStatusListRollover(f: Fixture) {
+    val last = f.issue(f.begin("status-last"), PidConfiguration.MDOC, ecKey())
+    check(last.status.idx == STATUS_LIST_ASSIGNMENT_LIMIT - 1 && last.status.uri.endsWith("/list-1"))
+
+    val next = f.begin("status-next")
+    val successor = f.issue(next, PidConfiguration.MDOC, ecKey())
+    val sd = f.issue(next, PidConfiguration.SD_JWT, ecKey())
+    check(successor.status.idx == 0 && successor.status.uri.contains("/pid-mdoc/") && successor.status.uri.endsWith("/list-2"))
+    check(sd.status.idx == 0 && sd.status.uri.contains("/pid-sd-jwt/") && sd.status.uri.endsWith("/list-1"))
+    val signedStatus = decodeMdoc(successor.encoded.bytes()).mso["status"]["status_list"]
+    check(signedStatus["uri"].AsString() == successor.status.uri && signedStatus["idx"].AsInt32() == successor.status.idx)
+}
+
+private fun testStatusContentionIsBounded() {
+    val memory = MemoryPidPersistence()
+    var simulateContention = false
+    var collisions = 0
+    val persistence = object : PidPersistence by memory {
+        override fun commitCredential(
+            transaction: Transaction, nonce: String, artifactDigests: Set<String>,
+            premises: CommitPremises, statusIndex: StatusIndexAllocation?,
+        ): PersistenceOutcome {
+            if (!simulateContention) return memory.commitCredential(transaction, nonce, artifactDigests, premises, statusIndex)
+            collisions += 1
+            return PersistenceOutcome.STATUS_INDEX_EXISTS
+        }
+    }
+    val f = Fixture(PidStateStore(persistence))
+    val flow = f.begin("status-contended")
+    f.issue(flow, PidConfiguration.MDOC, ecKey())
+    val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey())
+    val issuedBefore = f.service.storeView(flow.issuanceId).toNode()
+    simulateContention = true
+    expectReason(FailureReason.PENDING) { f.service.credential(command) }
+    check(collisions == 8 && f.service.storeView(flow.issuanceId).toNode() == issuedBefore)
+    simulateContention = false
+    check(f.service.credential(command).configuration == PidConfiguration.SD_JWT)
 }
 
 private fun testAttestationProfilesAndSingleProcess() {
@@ -1618,7 +1694,7 @@ private fun testAttestationStatusProjectionValidation() {
     val cases = listOf(
         Triple("missing", null, FailureReason.PENDING),
         Triple("expired", f.statusProjection(role, f.now.minusSeconds(2_678_400)), FailureReason.WRONG_TIME),
-        Triple("stale", f.statusProjection(role, f.now.minusSeconds(900)), FailureReason.WRONG_TIME),
+        Triple("overlong", f.statusProjection(role, expiresAt = f.now.plusSeconds(2_678_401)), FailureReason.WRONG_TIME),
         Triple("future", f.statusProjection(role, f.now.plusSeconds(1)), FailureReason.WRONG_TIME),
         Triple("tampered", tampered, FailureReason.WRONG_KEY),
         Triple("wrong-subject", f.statusProjection(role, uri = f.statusUri(role) + "-other"), FailureReason.WRONG_BODY),
@@ -1632,11 +1708,32 @@ private fun testAttestationStatusProjectionValidation() {
     f.begin("status-valid-after-refusals")
 }
 
+private fun testAttestationStatusRefreshHealth() {
+    val f = Fixture()
+    val role = AttestationSignerRole.WIA
+    val reference = StatusReference(7, f.statusUri(role))
+    val resolver = f.newStatusResolver()
+    val expiry = f.now.plusSeconds(1200)
+    f.statusOverrides[role] = f.statusProjection(role, expiresAt = expiry)
+
+    check(resolver.refreshHealth(role, reference.uri, f.runId, f.now) == StatusRefreshHealth.UNKNOWN)
+    val justBeforeRefresh = f.now.plusSeconds(899)
+    check(resolver.requireValid(role, reference, f.runId, justBeforeRefresh) == expiry)
+    check(resolver.refreshHealth(role, reference.uri, f.runId, justBeforeRefresh) == StatusRefreshHealth.CURRENT)
+
+    val refreshDue = f.now.plusSeconds(900)
+    check(resolver.refreshHealth(role, reference.uri, f.runId, refreshDue) == StatusRefreshHealth.REFRESH_DUE)
+    check(resolver.requireValid(role, reference, f.runId, refreshDue) == expiry)
+    check(resolver.requireValid(role, reference, f.runId, expiry.minusSeconds(1)) == expiry)
+    check(resolver.refreshHealth(role, reference.uri, f.runId, expiry) == StatusRefreshHealth.EXPIRED)
+    expectReason(FailureReason.WRONG_TIME) { resolver.requireValid(role, reference, f.runId, expiry) }
+}
+
 private fun testAttestationStatusFreshnessAtCommit() {
     val f = Fixture()
     val role = AttestationSignerRole.KA
-    f.statusOverrides[role] = f.statusProjection(role)
-    f.clock.advance(Duration.ofSeconds(899))
+    f.statusOverrides[role] = f.statusProjection(role, expiresAt = f.now.plusSeconds(1200))
+    f.clock.advance(Duration.ofSeconds(1199))
     val flow = f.begin("ka-status-expires-before-commit")
     f.onStatusRead = { if (it == role) f.clock.advance(Duration.ofSeconds(1)) }
     expectReason(FailureReason.WRONG_TIME) { f.issue(flow, PidConfiguration.MDOC, ecKey()) }
@@ -1682,6 +1779,149 @@ private fun postgresStore(migrate: Boolean): PidStateStore {
     val connections = ConnectionFactories.get(r2dbcUrl)
     return PidStateStore(R2dbcPidPersistence(DatabaseClient.create(connections),
         TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC()))
+}
+
+private fun tokenLookupTransaction(): Transaction = persistenceTransaction("indexed-token-saga").apply {
+    accessToken = "pid-access"
+    poaAccessToken = "poa-access"
+    poaAccessTokenSha256 = sha256Hex("poa-access".toByteArray())
+    poaCurrentRefreshTokenSha256 = "refresh-current"
+    poaPreviousRefreshTokenSha256 = "refresh-previous"
+}
+
+private fun assertTargetedTokenLookup(persistence: PidPersistence) {
+    val id = "indexed-token-saga"
+    check(persistence.findByAccessToken("pid-access")?.issuanceId == id)
+    check(persistence.findByPoaAccessToken("poa-access")?.issuanceId == id)
+    check(persistence.findByPoaRefreshTokenDigest("refresh-current")?.issuanceId == id)
+    check(persistence.findByPoaRefreshTokenDigest("refresh-previous")?.issuanceId == id)
+    check(persistence.findByAccessToken("unknown") == null && persistence.findByPoaAccessToken("unknown") == null)
+    check(persistence.findByPoaRefreshTokenDigest("unknown") == null)
+
+    val rotated = checkNotNull(persistence.load(id)).apply {
+        accessToken = null
+        poaAccessToken = "poa-access-next"
+        poaAccessTokenSha256 = sha256Hex("poa-access-next".toByteArray())
+        poaPreviousRefreshTokenSha256 = poaCurrentRefreshTokenSha256
+        poaCurrentRefreshTokenSha256 = "refresh-next"
+    }
+    check(persistence.save(rotated) == PersistenceOutcome.APPLIED)
+    check(persistence.findByAccessToken("pid-access") == null && persistence.findByPoaAccessToken("poa-access") == null)
+    check(persistence.findByPoaAccessToken("poa-access-next")?.issuanceId == id)
+    check(persistence.findByPoaRefreshTokenDigest("refresh-previous") == null)
+    check(persistence.findByPoaRefreshTokenDigest("refresh-current")?.issuanceId == id)
+    check(persistence.findByPoaRefreshTokenDigest("refresh-next")?.issuanceId == id)
+}
+
+private fun testMemoryIndexedTokenLookup() {
+    val persistence = MemoryPidPersistence()
+    check(persistence.create(tokenLookupTransaction()) == PersistenceOutcome.APPLIED)
+    check(persistence.create(persistenceTransaction("unrelated-token-saga")) == PersistenceOutcome.APPLIED)
+    assertTargetedTokenLookup(persistence)
+    check(persistence.purgeIdentityMaterial() == 2)
+    check(persistence.findByPoaRefreshTokenDigest("refresh-next") == null)
+}
+
+private fun testPostgresIndexedTokenLookup() {
+    val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL"))
+    val user = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER"))
+    val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD"))
+    val schema = "pid_indexed_token_regression"
+    fun migration() = Flyway.configure().dataSource(jdbcUrl, user, password)
+        .schemas(schema).locations("classpath:db/migration")
+    migration().target("1").load().migrate()
+
+    val transaction = tokenLookupTransaction()
+    val uri = URI.create(jdbcUrl.removePrefix("jdbc:"))
+    val connections = PostgresqlConnectionFactory(PostgresqlConnectionConfiguration.builder().host(uri.host)
+        .port(uri.port).database(uri.path.removePrefix("/")).username(user).password(password).schema(schema).build())
+    val database = DatabaseClient.create(connections)
+    fun seedSaga(value: Transaction) {
+        check(database.sql("""
+            INSERT INTO pid_issuance_saga(issuance_id,profile_id,run_id,state,canonical_request_digest,encrypted_saga,updated_at)
+            VALUES(:id,:profile,:run,:state,:wia,:saga,clock_timestamp())
+        """.trimIndent()).bind("id", value.issuanceId).bind("profile", CanonicalPidProfile.profileId)
+            .bind("run", value.runId).bind("state", value.state.name).bind("wia", value.wiaDigest)
+            .bind("saga", JSON.writeValueAsBytes(value.toNode())).fetch().rowsUpdated().block() == 1L)
+    }
+    try {
+        seedSaga(transaction)
+        seedSaga(persistenceTransaction("unrelated-token-saga"))
+        check(database.sql("""
+            INSERT INTO pid_status_index_allocation(run_id,status_index,issuance_id,configuration,assigned_at)
+            VALUES(:run,12,:id,'MDOC',clock_timestamp())
+        """.trimIndent()).bind("run", transaction.runId).bind("id", transaction.issuanceId).fetch().rowsUpdated().block() == 1L)
+        migration().load().migrate()
+
+        val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
+        check(persistence.statusSlots(transaction.runId, PidConfiguration.MDOC) == StatusListSlots(1, setOf(12)))
+        check(database.sql("UPDATE pid_issuance_saga SET encrypted_saga=convert_to('invalid','UTF8') WHERE issuance_id='unrelated-token-saga'")
+            .fetch().rowsUpdated().block() == 1L)
+        check(runCatching { persistence.allTransactions() }.isFailure)
+        assertTargetedTokenLookup(persistence)
+    } finally {
+        DriverManager.getConnection(jdbcUrl, user, password).use { connection ->
+            connection.createStatement().use { it.executeUpdate("DROP SCHEMA $schema CASCADE") }
+        }
+    }
+}
+
+private fun testPostgresStatusListRollover() {
+    val connections = ConnectionFactories.get(checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL")))
+    val database = DatabaseClient.create(connections)
+    val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
+    val f = Fixture(PidStateStore(persistence), statusRandom = object : SecureRandom() {
+        override fun nextInt(bound: Int): Int = 0
+    })
+    val seed = persistenceTransaction("postgres-status-list-seed").copy(runId = f.runId)
+    persistence.purgeIdentityMaterial()
+    try {
+        check(persistence.create(seed) == PersistenceOutcome.APPLIED)
+        val allocation = StatusIndexAllocation(f.runId, seed.issuanceId, PidConfiguration.MDOC, 0)
+        check(database.sql("""
+            INSERT INTO pid_status_index_allocation(run_id,list_id,list_number,status_index,issuance_id,configuration,assigned_at)
+            SELECT :run,:list,1,idx,:id,'MDOC',clock_timestamp() FROM generate_series(0, :last) AS slot(idx)
+        """.trimIndent()).bind("run", f.runId).bind("list", allocation.listUri).bind("id", seed.issuanceId)
+            .bind("last", STATUS_LIST_ASSIGNMENT_LIMIT - 2).fetch().rowsUpdated().block() == (STATUS_LIST_ASSIGNMENT_LIMIT - 1).toLong())
+        assertStatusListRollover(f)
+
+        // A candidate selected before rollover cannot assign an unused slot in the sealed list.
+        val nonce = "sealed-list-nonce"
+        check(persistence.createNonce(NonceState(nonce, persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+        check(persistence.commitCredential(seed, nonce, emptySet(), persistencePremises(),
+            allocation.copy(index = STATUS_LIST_ASSIGNMENT_LIMIT)) == PersistenceOutcome.STATUS_INDEX_EXISTS)
+        check(persistence.loadNonce(nonce)?.used == false)
+    } finally {
+        persistence.purgeIdentityMaterial()
+    }
+}
+
+private fun testPostgresAttestationStatusRollbackAfterRestart() {
+    val url = checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL"))
+    fun restartedResolver(fixture: Fixture) =
+        fixture.newStatusResolver(R2dbcAttestationStatusHeadStore(DatabaseClient.create(ConnectionFactories.get(url))))
+
+    val f = Fixture()
+    val role = AttestationSignerRole.WIA
+    val reference = StatusReference(7, f.statusUri(role))
+    val original = f.statusProjection(role)
+    val resolver = restartedResolver(f)
+    f.statusOverrides[role] = original
+    resolver.requireValid(role, reference, f.runId, f.now)
+
+    val newer = f.now.plusSeconds(1)
+    val revoked = f.statusProjection(role, issuedAt = newer, invalidIndices = setOf(7))
+    f.statusOverrides[role] = revoked
+    expectReason(FailureReason.WRONG_KEY) { resolver.requireValid(role, reference, f.runId, newer) }
+
+    val afterRestart = restartedResolver(f)
+    check(afterRestart.refreshHealth(role, reference.uri, f.runId, newer) == StatusRefreshHealth.CURRENT)
+    f.statusOverrides[role] = original
+    expectReason(FailureReason.WRONG_TIME) { afterRestart.requireValid(role, reference, f.runId, newer) }
+    f.statusOverrides[role] = f.statusProjection(role, issuedAt = newer)
+    expectReason(FailureReason.WRONG_TIME) { afterRestart.requireValid(role, reference, f.runId, newer) }
+    f.statusOverrides[role] = revoked
+    expectReason(FailureReason.WRONG_KEY) { afterRestart.requireValid(role, reference, f.runId, newer) }
 }
 
 private fun testR2dbcPersistenceOutcomeEquivalence() {
@@ -1803,17 +2043,16 @@ private fun testSecondSubflowCompensation() {
         val proofEndpoint = if (shape in setOf("scheme", "host", "port", "query")) canonicalEndpoint else endpoint
         val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey()).copy(
             endpoint = endpoint, dpop = f.dpop(flow.ordinaryDpop, proofEndpoint, flow.token.accessToken))
+        val before = f.service.storeView(flow.issuanceId).toNode()
         expectReason(FailureReason.WRONG_ENDPOINT) { f.http.credential(command) }
-        rejected(f, flow)
+        if (shape == "fragment") {
+            // The HTTP client omits the fragment from the request target; it remains only in the proof.
+            check(f.service.storeView(flow.issuanceId).toNode() == before)
+        } else {
+            rejected(f, flow)
+        }
     }
 
-    run {
-        val f = Fixture(); val flow = partial("partial-dpop", f); val target = ecKey()
-        val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, target).copy(
-            dpop = f.dpop(flow.ordinaryDpop, f.service.credentialEndpoint(f.runId), flow.token.accessToken, extraHeader = true))
-        expectReason(FailureReason.WRONG_HEADER) { f.http.credential(command) }
-        rejected(f, flow)
-    }
     run {
         val f = Fixture(); val flow = partial("partial-mixed", f)
         val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, ecKey()).copy(
@@ -1874,7 +2113,46 @@ private fun testSecondSubflowCompensation() {
         expectReason(FailureReason.WRONG_HEADER) { f.http.credentialRaw(command, body, contentType = "text/plain") }
         rejected(f, flow)
     }
-    println("PROOF second-subflow-compensation transport=http run=complete endpoint_shapes=${endpointShapes.keys.joinToString(",")} endpoint_compensation=complete redirect=absent content_type=complete dpop=complete mixed_batch=complete missing_proofs=complete malformed_proof_array=complete ordering=complete credential_proof=complete restart_target=complete issuer_failure=complete infrastructure_failure=unattributed transaction_id=derived_from_authenticated_access_token")
+    println("PROOF second-subflow-compensation transport=http run=complete endpoint_shapes=${endpointShapes.keys.joinToString(",")} authenticated_endpoint_compensation=complete fragment_bound_dpop=refused_without_compensation redirect=absent content_type=complete mixed_batch=complete missing_proofs=complete malformed_proof_array=complete ordering=complete credential_proof=complete restart_target=complete issuer_failure=complete infrastructure_failure=unattributed transaction_id=derived_from_authenticated_access_token")
+}
+
+private fun testCredentialRetryPreservesCompletePair() {
+    val f = Fixture()
+    val flow = f.begin("complete-pair-retry")
+    val mdoc = ecKey()
+    val sd = ecKey()
+    f.issue(flow, PidConfiguration.MDOC, mdoc)
+    val second = f.credentialCommand(flow, PidConfiguration.SD_JWT, sd)
+    f.submitCredential(second)
+    val before = f.service.storeView(flow.issuanceId)
+    check(before.state == PairState.ISSUED_PENDING_ACTIVATION)
+    expectReason(FailureReason.PENDING) { f.http.credential(second) }
+    expectReason(FailureReason.PENDING) { f.http.credential(f.credentialCommand(flow, PidConfiguration.SD_JWT, sd)) }
+    val malformed = f.credentialCommand(flow, PidConfiguration.SD_JWT, sd)
+    expectReason(FailureReason.WRONG_BODY) { f.http.credentialRaw(malformed, "{}".toByteArray()) }
+    check(f.service.storeView(flow.issuanceId).toNode() == before.toNode())
+
+    val activation = f.activationCommand(flow, mdoc, sd, "complete-pair-retry-activation")
+    f.http.activate(activation)
+    val active = f.service.storeView(flow.issuanceId)
+    check(active.state == PairState.ACTIVE && active.issued.size == 2)
+    expectReason(FailureReason.PENDING) { f.http.credential(second) }
+    check(f.service.storeView(flow.issuanceId).toNode() == active.toNode())
+}
+
+private fun testUnauthenticatedCredentialPreservesPartialPair() {
+    val f = Fixture()
+    val flow = f.begin("partial-pair-dpop")
+    f.issue(flow, PidConfiguration.MDOC, ecKey())
+    val target = ecKey()
+    val command = f.credentialCommand(flow, PidConfiguration.SD_JWT, target)
+    val before = f.service.storeView(flow.issuanceId).toNode()
+    val badProof = command.copy(dpop = f.dpop(ecKey(), command.endpoint, flow.token.accessToken))
+    expectReason(FailureReason.WRONG_JKT) { f.http.credential(badProof) }
+    expectReason(FailureReason.WRONG_JKT) { f.http.credentialRaw(badProof, "{}".toByteArray()) }
+    check(f.service.storeView(flow.issuanceId).toNode() == before)
+    f.http.credential(command)
+    check(f.service.view(flow.issuanceId).state == PairState.ISSUED_PENDING_ACTIVATION)
 }
 
 private fun testCredentialFrameworkCompensation() {
@@ -2976,6 +3254,9 @@ private fun testObligationMap() {
         "durability-verify",
         "persistence-outcome-equivalence-r2dbc",
         "teardown-r2dbc-readback",
+        "postgres-indexed-token-lookup",
+        "postgres-status-list-rollover",
+        "postgres-attestation-status-rollback-after-restart",
     )) { "database-backed declared-gate tests or their required order changed: ${SPECIAL_TESTS.keys}" }
     println("PROOF obligation-map rows=${rows.size} executable=true")
 }
@@ -2998,8 +3279,44 @@ private fun matchingBlocksIssuance(fixtureCase: CountryPairFixture, expected: Fa
     check(state.accessToken == null && state.issued.isEmpty() && state.record == null)
 }
 
+private fun matchingSourceDoesNotBlockOtherPidRequests() {
+    val reading = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val slowIssuanceId = AtomicReference<String>()
+    val memory = MemoryPidPersistence()
+    val f = Fixture(PidStateStore(memory), matchingFixture = CountryPairFixture.TRANSLITERATION,
+        beforeMatchingRead = { binding ->
+            if (slowIssuanceId.compareAndSet(null, binding.transactionReference)) {
+                reading.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+        })
+    Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+        val slow = executor.submit<Flow> { f.begin("slow-matching") }
+        try {
+            check(reading.await(3, TimeUnit.SECONDS))
+            val unrelated = executor.submit<IssuedCredential> {
+                val nonce = f.http.nonce(f.runId).nonce
+                val flow = f.begin("unrelated-matching")
+                f.issue(flow, PidConfiguration.MDOC, ecKey(), nonce)
+            }
+            check(unrelated.get(3, TimeUnit.SECONDS).configuration == PidConfiguration.MDOC)
+            check(!slow.isDone)
+            val changed = checkNotNull(memory.load(checkNotNull(slowIssuanceId.get())))
+            check(memory.save(changed) == PersistenceOutcome.APPLIED)
+        } finally {
+            release.countDown()
+        }
+        val failure = runCatching { slow.get(3, TimeUnit.SECONDS) }.exceptionOrNull()?.cause
+        check(failure is ProtocolFailure && failure.reason == FailureReason.CONFLICT)
+        val slowState = f.service.storeView(checkNotNull(slowIssuanceId.get()))
+        check(slowState.state == PairState.SOURCE_PENDING && slowState.accessToken == null)
+    }
+}
+
 private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "matching-exact-continues-issuance" to ::matchingAllowsIssuance,
+    "matching-source-does-not-block-unrelated-pid-requests" to ::matchingSourceDoesNotBlockOtherPidRequests,
     "matching-no-match-blocks-issuance" to { matchingBlocksIssuance(CountryPairFixture.DATE_VARIATION, FailureReason.MATCHING_NO_MATCH) },
     "matching-ambiguity-blocks-issuance" to { matchingBlocksIssuance(CountryPairFixture.HOMONYMS, FailureReason.MATCHING_AMBIGUOUS) },
     "matching-insufficient-blocks-issuance" to { matchingBlocksIssuance(CountryPairFixture.MISSING_FIELDS, FailureReason.MATCHING_INSUFFICIENT) },
@@ -3008,6 +3325,8 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "typed-rejections" to ::testTypedRejections,
     "proof-of-age-authorization-proof" to ::testProofOfAgeAuthorizationProof,
     "unique-status-indices" to ::testUniqueStatusIndices,
+    "status-list-rollover" to ::testStatusListRollover,
+    "status-contention-is-bounded" to ::testStatusContentionIsBounded,
     "pid-reissuance-status-lineage" to ::testPidReissuanceStatusLineage,
     "configured-canonical-lineage" to ::testConfiguredCanonicalLineage,
     "poa-age-derivation-and-deployed-issuance-composition" to ::testPoaAgeDerivationAndDeployedIssuanceComposition,
@@ -3021,9 +3340,11 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "revoked-wia-status" to ::testRevokedWiaStatus,
     "revoked-ka-status" to ::testRevokedKaStatus,
     "attestation-status-projection-validation" to ::testAttestationStatusProjectionValidation,
+    "attestation-status-refresh-health" to ::testAttestationStatusRefreshHealth,
     "attestation-status-freshness-at-commit" to ::testAttestationStatusFreshnessAtCommit,
     "artifact-reuse" to ::testArtifactReuseCompensates,
     "state-outcome-semantics" to ::testStateOutcomeSemantics,
+    "memory-indexed-token-lookup" to ::testMemoryIndexedTokenLookup,
     "persistence-outcome-equivalence" to ::testMemoryPersistenceOutcomeEquivalence,
     "snapshot-cas" to ::testSnapshotCompareAndSet,
     "atomic-commit-premises" to ::testAtomicCommitPremises,
@@ -3033,6 +3354,8 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "negative-premise-reservations" to ::testNegativePremiseReservations,
     "invalid-nonce-compensation" to ::testInvalidNonceCompensation,
     "second-subflow-compensation" to ::testSecondSubflowCompensation,
+    "credential-retry-preserves-complete-pair" to ::testCredentialRetryPreservesCompletePair,
+    "unauthenticated-credential-preserves-partial-pair" to ::testUnauthenticatedCredentialPreservesPartialPair,
     "credential-framework-compensation" to ::testCredentialFrameworkCompensation,
     "credential-request-member-handling" to ::testCredentialRequestMemberHandling,
     "metadata-jcs" to ::testMetadataJcs,
@@ -3058,6 +3381,9 @@ private val SPECIAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "durability-verify" to ::testDurabilityVerify,
     "persistence-outcome-equivalence-r2dbc" to ::testR2dbcPersistenceOutcomeEquivalence,
     "teardown-r2dbc-readback" to ::testTeardownR2dbcReadback,
+    "postgres-indexed-token-lookup" to ::testPostgresIndexedTokenLookup,
+    "postgres-status-list-rollover" to ::testPostgresStatusListRollover,
+    "postgres-attestation-status-rollback-after-restart" to ::testPostgresAttestationStatusRollbackAfterRestart,
 )
 
 private fun runDatabaseChild(database: EmbeddedPostgres, name: String, marker: Path, scratch: Path): Pair<Int, String> {

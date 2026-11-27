@@ -1,5 +1,6 @@
 package bg.openwallet.pidprovider
 
+import io.r2dbc.spi.Row
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
 import reactor.core.publisher.Mono
@@ -10,13 +11,6 @@ data class StoredReceipt(
     val issuanceId: String,
     val requestDigest: String,
     val result: ActivationResult,
-)
-
-internal data class StatusIndexAllocation(
-    val runId: String,
-    val issuanceId: String,
-    val configuration: PidConfiguration,
-    val index: Int,
 )
 
 internal enum class PersistenceOutcome {
@@ -81,6 +75,8 @@ internal interface PidPersistence {
     fun findByAccessToken(accessToken: String): Transaction?
     fun findByPoaRefreshTokenDigest(digest: String): Transaction?
     fun findByPoaAccessToken(accessToken: String): Transaction?
+    fun statusSlots(runId: String, configuration: PidConfiguration): StatusListSlots
+    fun rejectPartial(expected: Transaction): PersistenceOutcome
     fun save(
         transaction: Transaction,
         guards: List<Transaction> = emptyList(),
@@ -131,6 +127,17 @@ class PidStateStore internal constructor(private val persistence: PidPersistence
     fun findByAccessToken(accessToken: String): Transaction? = persistence.findByAccessToken(accessToken)
     fun findByPoaRefreshTokenDigest(digest: String): Transaction? = persistence.findByPoaRefreshTokenDigest(digest)
     fun findByPoaAccessToken(accessToken: String): Transaction? = persistence.findByPoaAccessToken(accessToken)
+    internal fun statusSlots(runId: String, configuration: PidConfiguration): StatusListSlots =
+        persistence.statusSlots(runId, configuration)
+
+    internal fun rejectPartial(expected: Transaction) {
+        if (!expected.hasFirstPidLegOnly()) return
+        when (val outcome = persistence.rejectPartial(expected)) {
+            PersistenceOutcome.APPLIED, PersistenceOutcome.ISSUANCE_MISSING, PersistenceOutcome.SNAPSHOT_CHANGED -> Unit
+            else -> refuse(outcome)
+        }
+    }
+
     internal fun save(
         transaction: Transaction,
         guards: List<Transaction> = emptyList(),
@@ -207,11 +214,14 @@ internal class MemoryPidPersistence : PidPersistence {
     private val replayAdmissions = linkedSetOf<String>()
     private val receipts = linkedMapOf<String, StoredReceipt>()
     private val statusOutbox = linkedSetOf<String>()
-    private val statusIndices = linkedSetOf<Pair<String, Int>>()
+    private data class AssignedStatusList(val number: Int, val indices: MutableSet<Int> = mutableSetOf())
+
+    private val statusLists = mutableMapOf<Pair<String, PidConfiguration>, AssignedStatusList>()
+    private val tokenIndex = mutableMapOf<TokenLookup, MutableSet<String>>()
 
     @Synchronized override fun create(transaction: Transaction): PersistenceOutcome {
         if (transactions.containsKey(transaction.issuanceId)) return PersistenceOutcome.ISSUANCE_EXISTS
-        transactions[transaction.issuanceId] = transaction.deepCopy()
+        persist(transaction.deepCopy())
         return PersistenceOutcome.APPLIED
     }
 
@@ -219,7 +229,7 @@ internal class MemoryPidPersistence : PidPersistence {
         if (transactions.containsKey(transaction.issuanceId)) return PersistenceOutcome.ISSUANCE_EXISTS
         if (wias.containsKey(transaction.wiaDigest)) return PersistenceOutcome.WIA_EXISTS
         checkPremises(premises)?.let { return it }
-        transactions[transaction.issuanceId] = transaction.deepCopy()
+        persist(transaction.deepCopy())
         wias[transaction.wiaDigest] = transaction.issuanceId
         commitReplays(premises.replayReservations)
         return PersistenceOutcome.APPLIED
@@ -229,14 +239,30 @@ internal class MemoryPidPersistence : PidPersistence {
     @Synchronized override fun allTransactions(): List<Transaction> = transactions.values.map(Transaction::deepCopy)
     @Synchronized override fun findByRequestUri(requestUri: String): Transaction? = transactions.values.singleOrNull { it.requestUri == requestUri }?.deepCopy()
     @Synchronized override fun findByCode(code: String): Transaction? = transactions.values.singleOrNull { it.authorizationCode == code }?.deepCopy()
-    @Synchronized override fun findByAccessToken(accessToken: String): Transaction? = transactions.values.singleOrNull { it.accessToken == accessToken }?.deepCopy()
-    @Synchronized override fun findByPoaRefreshTokenDigest(digest: String): Transaction? = transactions.values.singleOrNull {
-        it.poaCurrentRefreshTokenSha256 == digest || it.poaPreviousRefreshTokenSha256 == digest
-    }?.deepCopy()
+    @Synchronized override fun findByAccessToken(accessToken: String): Transaction? =
+        findByToken(TokenLookup(TokenKind.ACCESS, tokenDigest(accessToken)))
+
+    @Synchronized override fun findByPoaRefreshTokenDigest(digest: String): Transaction? =
+        findByToken(TokenLookup(TokenKind.POA_REFRESH, digest))
+
     @Synchronized override fun findByPoaAccessToken(accessToken: String): Transaction? =
-        sha256Hex(accessToken.toByteArray(Charsets.US_ASCII)).let { digest ->
-            transactions.values.singleOrNull { it.poaAccessTokenSha256 == digest }?.deepCopy()
-        }
+        findByToken(TokenLookup(TokenKind.POA_ACCESS, tokenDigest(accessToken)))
+
+    private fun findByToken(key: TokenLookup): Transaction? =
+        tokenIndex[key]?.singleOrNull()?.let { transactions.getValue(it).deepCopy() }
+
+    @Synchronized override fun statusSlots(runId: String, configuration: PidConfiguration): StatusListSlots {
+        val current = statusLists[runId to configuration] ?: return StatusListSlots(1, emptySet())
+        val openList = openStatusList(current.number, current.indices.size)
+        return StatusListSlots(openList, if (openList == current.number) current.indices.toSet() else emptySet())
+    }
+
+    @Synchronized override fun rejectPartial(expected: Transaction): PersistenceOutcome {
+        val current = transactions[expected.issuanceId] ?: return PersistenceOutcome.ISSUANCE_MISSING
+        if (current.revision != expected.revision || !current.hasFirstPidLegOnly()) return PersistenceOutcome.SNAPSHOT_CHANGED
+        persistNext(current.deepCopy().apply { rejectIssuance() })
+        return PersistenceOutcome.APPLIED
+    }
 
     @Synchronized override fun save(
         transaction: Transaction,
@@ -280,7 +306,15 @@ internal class MemoryPidPersistence : PidPersistence {
         premises: CommitPremises,
         statusIndex: StatusIndexAllocation?,
     ): PersistenceOutcome {
-        if (statusIndex != null && statusIndex.runId to statusIndex.index in statusIndices) return PersistenceOutcome.STATUS_INDEX_EXISTS
+        val namespace = statusIndex?.let { it.runId to it.configuration }
+        val currentList = statusLists[namespace]
+        if (statusIndex != null) {
+            val openList = openStatusList(currentList?.number ?: 1, currentList?.indices?.size ?: 0)
+            if (statusIndex.listNumber != openList ||
+                currentList?.let { it.number == openList && statusIndex.index in it.indices } == true) {
+                return PersistenceOutcome.STATUS_INDEX_EXISTS
+            }
+        }
         if (artifactDigests.any(artifacts::contains)) return PersistenceOutcome.ARTIFACT_EXISTS
         val nonceState = nonces[nonce] ?: return PersistenceOutcome.NONCE_MISSING
         if (nonceState.used) return PersistenceOutcome.NONCE_USED
@@ -289,7 +323,11 @@ internal class MemoryPidPersistence : PidPersistence {
         if (current.revision != transaction.revision) return PersistenceOutcome.SNAPSHOT_CHANGED
         checkPremises(premises)?.let { return it }
         artifacts.addAll(artifactDigests)
-        statusIndex?.let { statusIndices.add(it.runId to it.index) }
+        if (statusIndex != null && namespace != null) {
+            val assigned = currentList?.takeIf { it.number == statusIndex.listNumber }
+                ?: AssignedStatusList(statusIndex.listNumber).also { statusLists[namespace] = it }
+            assigned.indices.add(statusIndex.index)
+        }
         nonces[nonce] = nonceState.copy(used = true)
         persistNext(transaction)
         commitReplays(premises.replayReservations)
@@ -356,14 +394,27 @@ internal class MemoryPidPersistence : PidPersistence {
         replayAdmissions.clear()
         receipts.clear()
         statusOutbox.clear()
-        statusIndices.clear()
+        statusLists.clear()
+        tokenIndex.clear()
         return purged
     }
 
     private fun persistNext(transaction: Transaction) {
         val nextRevision = transaction.revision + 1
-        transactions[transaction.issuanceId] = transaction.deepCopy().also { it.revision = nextRevision }
+        persist(transaction.deepCopy().also { it.revision = nextRevision })
         transaction.revision = nextRevision
+    }
+
+    private fun persist(transaction: Transaction) {
+        val id = transaction.issuanceId
+        val previousKeys = transactions.put(id, transaction)?.tokenLookups().orEmpty()
+        val keys = transaction.tokenLookups()
+        for (key in previousKeys - keys) {
+            val ids = tokenIndex.getValue(key)
+            ids.remove(id)
+            if (ids.isEmpty()) tokenIndex.remove(key)
+        }
+        for (key in keys - previousKeys) tokenIndex.getOrPut(key, ::mutableSetOf).add(id)
     }
 
     private fun checkPremises(premises: CommitPremises): PersistenceOutcome? {
@@ -400,28 +451,54 @@ internal class R2dbcPidPersistence(
         ).then(guardPremises(premises)).then(insertReplays(premises.replayReservations)).then(guardCurrentTime(premises))
     }
 
-    override fun load(issuanceId: String): Transaction? = database.sql("SELECT revision,encrypted_saga FROM pid_issuance_saga WHERE issuance_id=:id")
-        .bind("id", issuanceId).map { row, _ -> SagaCodec.decode(row.get("encrypted_saga", ByteArray::class.java)!!.copyOf()).also {
-            it.revision = (row.get("revision") as Number).toLong()
-        } }.one().block()
+    override fun load(issuanceId: String): Transaction? =
+        database.sql("SELECT revision,encrypted_saga FROM pid_issuance_saga WHERE issuance_id=:id")
+            .bind("id", issuanceId).map { row, _ -> decodeSaga(row) }.one().block()
 
-    override fun allTransactions(): List<Transaction> = findAll()
+    override fun allTransactions(): List<Transaction> =
+        database.sql("SELECT revision,encrypted_saga FROM pid_issuance_saga")
+            .map { row, _ -> decodeSaga(row) }.all().collectList().block().orEmpty()
 
-    override fun findByRequestUri(requestUri: String): Transaction? = findAll().singleOrNull { it.requestUri == requestUri }
-    override fun findByCode(code: String): Transaction? = findAll().singleOrNull { it.authorizationCode == code }
-    override fun findByAccessToken(accessToken: String): Transaction? = findAll().singleOrNull { it.accessToken == accessToken }
-    override fun findByPoaRefreshTokenDigest(digest: String): Transaction? = findAll().singleOrNull {
-        it.poaCurrentRefreshTokenSha256 == digest || it.poaPreviousRefreshTokenSha256 == digest
-    }
+    override fun findByRequestUri(requestUri: String): Transaction? = allTransactions().singleOrNull { it.requestUri == requestUri }
+    override fun findByCode(code: String): Transaction? = allTransactions().singleOrNull { it.authorizationCode == code }
+    override fun findByAccessToken(accessToken: String): Transaction? =
+        findByToken("access_token_digest=:digest", tokenDigest(accessToken))
+
+    override fun findByPoaRefreshTokenDigest(digest: String): Transaction? =
+        findByToken("poa_current_refresh_digest=:digest OR poa_previous_refresh_digest=:digest", digest)
+
     override fun findByPoaAccessToken(accessToken: String): Transaction? =
-        sha256Hex(accessToken.toByteArray(Charsets.US_ASCII)).let { digest ->
-            findAll().singleOrNull { it.poaAccessTokenSha256 == digest }
-        }
+        findByToken("poa_access_token_digest=:digest", tokenDigest(accessToken))
 
-    private fun findAll(): List<Transaction> = database.sql("SELECT revision,encrypted_saga FROM pid_issuance_saga")
-        .map { row, _ -> SagaCodec.decode(row.get("encrypted_saga", ByteArray::class.java)!!.copyOf()).also {
-            it.revision = (row.get("revision") as Number).toLong()
-        } }.all().collectList().block() ?: emptyList()
+    private fun findByToken(predicate: String, digest: String): Transaction? =
+        database.sql("SELECT revision,encrypted_saga FROM pid_issuance_saga WHERE $predicate LIMIT 2")
+            .bind("digest", digest).map { row, _ -> decodeSaga(row) }.all().collectList().block()?.singleOrNull()
+
+    override fun statusSlots(runId: String, configuration: PidConfiguration): StatusListSlots {
+        val rows = database.sql("""
+            SELECT list_number,status_index FROM pid_status_index_allocation
+            WHERE run_id=:run AND configuration=:configuration AND list_number=($latestListNumber)
+        """.trimIndent()).bind("run", runId).bind("configuration", configuration.name)
+            .map { row, _ -> (row.get("list_number") as Number).toInt() to (row.get("status_index") as Number).toInt() }
+            .all().collectList().block().orEmpty()
+        val latest = rows.firstOrNull()?.first ?: 1
+        val openList = openStatusList(latest, rows.size)
+        return StatusListSlots(openList, if (openList == latest) rows.mapTo(mutableSetOf()) { it.second } else emptySet())
+    }
+
+    override fun rejectPartial(expected: Transaction): PersistenceOutcome = identifiedTransaction {
+        database.sql("""
+            SELECT revision,encrypted_saga FROM pid_issuance_saga
+            WHERE issuance_id=:id AND revision=:expected AND state='READY_TO_ISSUE' FOR UPDATE
+        """.trimIndent()).bind("id", expected.issuanceId).bind("expected", expected.revision)
+            .map { row, _ -> decodeSaga(row) }.one()
+            .filter(Transaction::hasFirstPidLegOnly)
+            .switchIfEmpty(Mono.error(IdentifiedConstraint(PersistenceOutcome.SNAPSHOT_CHANGED)))
+            .flatMap { current ->
+                current.rejectIssuance()
+                updateSaga(current).requireOne(PersistenceOutcome.SNAPSHOT_CHANGED)
+            }
+    }
 
     override fun save(
         transaction: Transaction,
@@ -469,42 +546,62 @@ internal class R2dbcPidPersistence(
         statusIndex: StatusIndexAllocation?,
     ): PersistenceOutcome {
         val outcome = identifiedTransaction {
-        val artifactsAbsent = artifactDigests.sorted().fold(Mono.empty<Void>()) { chain, digest ->
-            chain.then(database.sql("SELECT EXISTS(SELECT 1 FROM pid_used_issuance_artifact WHERE artifact_digest=:digest)")
-                .bind("digest", digest).map { row, _ -> row.get(0) as? Boolean ?: false }.one()
-                .flatMap { exists -> if (exists) Mono.error(IdentifiedConstraint(PersistenceOutcome.ARTIFACT_EXISTS)) else Mono.empty() })
-        }
-        val lockNonce = database.sql("SELECT used,expires_at FROM pid_issuer_nonce WHERE nonce=:nonce FOR UPDATE")
-            .bind("nonce", nonce).map { row, _ ->
-                (row.get("used") as Boolean) to row.get("expires_at", Instant::class.java)!!
-            }.one()
-            .switchIfEmpty(Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_MISSING)))
-            .flatMap { (used, expiresAt) -> when {
-                used -> Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_USED))
-                !premises.evaluatedAt.isBefore(expiresAt) -> Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_EXPIRED))
-                else -> Mono.empty()
-            } }
-        val inserts = artifactDigests.sorted().fold(Mono.empty<Void>()) { chain, digest ->
-            chain.then(database.sql("INSERT INTO pid_used_issuance_artifact(artifact_digest,issuance_id,committed_at) VALUES(:digest,:id,:at) ON CONFLICT (artifact_digest) DO NOTHING")
-                .bind("digest", digest).bind("id", transaction.issuanceId).bind("at", clock.instant())
-                .fetch().rowsUpdated().requireOne(PersistenceOutcome.ARTIFACT_EXISTS))
-        }
-        lockSnapshot(transaction, PersistenceOutcome.ISSUANCE_MISSING)
-            .then(reserve(NegativePremiseReservations.credential(nonce, artifactDigests)))
-            .then(artifactsAbsent).then(lockNonce)
-            .then(guardPremises(premises))
-            .let { chain -> if (statusIndex == null) chain else chain.then(database.sql("INSERT INTO pid_status_index_allocation(run_id,status_index,issuance_id,configuration,assigned_at) VALUES(:run,:index,:id,:configuration,:at) ON CONFLICT (run_id,status_index) DO NOTHING")
-                .bind("run", statusIndex.runId).bind("index", statusIndex.index).bind("id", statusIndex.issuanceId)
-                .bind("configuration", statusIndex.configuration.name).bind("at", clock.instant()).fetch().rowsUpdated()
-                .requireOne(PersistenceOutcome.STATUS_INDEX_EXISTS)) }
-            .then(insertReplays(premises.replayReservations)).then(inserts)
-            .then(database.sql("UPDATE pid_issuer_nonce SET used=true WHERE nonce=:nonce AND used=false AND expires_at > clock_timestamp()")
-            .bind("nonce", nonce).fetch().rowsUpdated().requireOne(PersistenceOutcome.NONCE_EXPIRED))
-            .then(updateSaga(transaction, premises).requireOne(premises.expiryOutcome))
+            val artifactsAbsent = artifactDigests.sorted().fold(Mono.empty<Void>()) { chain, digest ->
+                chain.then(database.sql("SELECT EXISTS(SELECT 1 FROM pid_used_issuance_artifact WHERE artifact_digest=:digest)")
+                    .bind("digest", digest).map { row, _ -> row.get(0) as? Boolean ?: false }.one()
+                    .flatMap { exists -> if (exists) Mono.error(IdentifiedConstraint(PersistenceOutcome.ARTIFACT_EXISTS)) else Mono.empty() })
+            }
+            val lockNonce = database.sql("SELECT used,expires_at FROM pid_issuer_nonce WHERE nonce=:nonce FOR UPDATE")
+                .bind("nonce", nonce).map { row, _ ->
+                    (row.get("used") as Boolean) to row.get("expires_at", Instant::class.java)!!
+                }.one()
+                .switchIfEmpty(Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_MISSING)))
+                .flatMap { (used, expiresAt) -> when {
+                    used -> Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_USED))
+                    !premises.evaluatedAt.isBefore(expiresAt) -> Mono.error(IdentifiedConstraint(PersistenceOutcome.NONCE_EXPIRED))
+                    else -> Mono.empty()
+                } }
+            val inserts = artifactDigests.sorted().fold(Mono.empty<Void>()) { chain, digest ->
+                chain.then(database.sql("INSERT INTO pid_used_issuance_artifact(artifact_digest,issuance_id,committed_at) VALUES(:digest,:id,:at) ON CONFLICT (artifact_digest) DO NOTHING")
+                    .bind("digest", digest).bind("id", transaction.issuanceId).bind("at", clock.instant())
+                    .fetch().rowsUpdated().requireOne(PersistenceOutcome.ARTIFACT_EXISTS))
+            }
+            lockSnapshot(transaction, PersistenceOutcome.ISSUANCE_MISSING)
+                .then(reserve(NegativePremiseReservations.credential(nonce, artifactDigests)))
+                .then(artifactsAbsent).then(lockNonce)
+                .then(guardPremises(premises))
+                .then(statusIndex?.let(::insertStatusAllocation) ?: Mono.empty())
+                .then(insertReplays(premises.replayReservations)).then(inserts)
+                .then(database.sql("UPDATE pid_issuer_nonce SET used=true WHERE nonce=:nonce AND used=false AND expires_at > clock_timestamp()")
+                .bind("nonce", nonce).fetch().rowsUpdated().requireOne(PersistenceOutcome.NONCE_EXPIRED))
+                .then(updateSaga(transaction, premises).requireOne(premises.expiryOutcome))
         }
         if (outcome == PersistenceOutcome.APPLIED) transaction.revision += 1
         return outcome
     }
+
+    private val latestListNumber = """
+        SELECT max(list_number) FROM pid_status_index_allocation WHERE run_id=:run AND configuration=:configuration
+    """.trimIndent()
+
+    private fun insertStatusAllocation(allocation: StatusIndexAllocation): Mono<Void> =
+        reserve(listOf(NegativePremiseReservation("status-list", "${allocation.runId}:${allocation.configuration.name}")))
+            .then(database.sql("""
+                SELECT coalesce(max(list_number),1) AS list_number,count(*) AS assigned
+                FROM pid_status_index_allocation
+                WHERE run_id=:run AND configuration=:configuration AND list_number=($latestListNumber)
+            """.trimIndent()).bind("run", allocation.runId).bind("configuration", allocation.configuration.name)
+                .map { row, _ -> openStatusList((row.get("list_number") as Number).toInt(), (row.get("assigned") as Number).toInt()) }
+                .one())
+            .flatMap { openList ->
+                if (allocation.listNumber != openList) return@flatMap Mono.error(IdentifiedConstraint(PersistenceOutcome.STATUS_INDEX_EXISTS))
+                database.sql("""
+                    INSERT INTO pid_status_index_allocation(run_id,list_id,list_number,status_index,issuance_id,configuration,assigned_at)
+                    VALUES(:run,:list,:number,:index,:id,:configuration,:at) ON CONFLICT (run_id,list_id,status_index) DO NOTHING
+                """.trimIndent()).bind("run", allocation.runId).bind("list", allocation.listUri).bind("number", allocation.listNumber)
+                    .bind("index", allocation.index).bind("id", allocation.issuanceId).bind("configuration", allocation.configuration.name)
+                    .bind("at", clock.instant()).fetch().rowsUpdated().requireOne(PersistenceOutcome.STATUS_INDEX_EXISTS)
+            }
 
     override fun receipt(idempotencyKey: String): StoredReceipt? = database.sql("SELECT issuance_id,canonical_request_digest,exact_compact_jws,activated_at,expires_at FROM pid_activation_receipt WHERE idempotency_key=:key")
         .bind("key", idempotencyKey).map { row, _ -> StoredReceipt(
@@ -597,22 +694,43 @@ internal class R2dbcPidPersistence(
             }
     }.single().block() ?: 0
 
-    private fun insertSaga(transaction: Transaction) = database.sql(
-        "INSERT INTO pid_issuance_saga(issuance_id,profile_id,run_id,state,revision,canonical_request_digest,encrypted_saga,updated_at) VALUES(:id,:profile,:run,:state,:revision,:digest,:saga,:updated) ON CONFLICT (issuance_id) DO NOTHING",
-    ).bind("id", transaction.issuanceId).bind("profile", CanonicalPidProfile.profileId).bind("run", transaction.runId)
-        .bind("state", transaction.state.name).bind("revision", transaction.revision).bind("digest", transaction.wiaDigest).bind("saga", SagaCodec.encode(transaction))
-        .bind("updated", clock.instant()).fetch().rowsUpdated()
+    private fun insertSaga(transaction: Transaction) = database.sql("""
+        INSERT INTO pid_issuance_saga(issuance_id,profile_id,run_id,state,revision,canonical_request_digest,encrypted_saga,updated_at,
+            access_token_digest,poa_access_token_digest,poa_current_refresh_digest,poa_previous_refresh_digest)
+        VALUES(:id,:profile,:run,:state,:revision,:digest,:saga,:updated,:access,:poaAccess,:refresh,:previousRefresh)
+        ON CONFLICT (issuance_id) DO NOTHING
+    """.trimIndent()).bind("id", transaction.issuanceId).bind("profile", CanonicalPidProfile.profileId).bind("run", transaction.runId)
+        .bind("state", transaction.state.name).bind("revision", transaction.revision).bind("digest", transaction.wiaDigest)
+        .bind("saga", SagaCodec.encode(transaction)).bind("updated", clock.instant())
+        .bindTokenDigests(transaction).fetch().rowsUpdated()
 
     private fun updateSaga(transaction: Transaction, premises: CommitPremises? = null): Mono<Long> {
         val expiryPredicate = if (premises?.validUntil == null) "" else " AND clock_timestamp() < :validUntil"
-        var statement = database.sql(
-            "UPDATE pid_issuance_saga SET state=:state,revision=:next,encrypted_saga=:saga,updated_at=:updated WHERE issuance_id=:id AND revision=:expected$expiryPredicate",
-        ).bind("state", transaction.state.name).bind("next", transaction.revision + 1)
+        var statement = database.sql("""
+            UPDATE pid_issuance_saga SET state=:state,revision=:next,encrypted_saga=:saga,updated_at=:updated,
+                access_token_digest=:access,poa_access_token_digest=:poaAccess,
+                poa_current_refresh_digest=:refresh,poa_previous_refresh_digest=:previousRefresh
+            WHERE issuance_id=:id AND revision=:expected$expiryPredicate
+        """.trimIndent()).bind("state", transaction.state.name).bind("next", transaction.revision + 1)
             .bind("saga", SagaCodec.encode(transaction.deepCopy().also { it.revision = transaction.revision + 1 })).bind("updated", clock.instant())
             .bind("id", transaction.issuanceId).bind("expected", transaction.revision)
         if (premises?.validUntil != null) statement = statement.bind("validUntil", premises.validUntil)
-        return statement.fetch().rowsUpdated()
+        return statement.bindTokenDigests(transaction).fetch().rowsUpdated()
     }
+
+    private fun DatabaseClient.GenericExecuteSpec.bindTokenDigests(transaction: Transaction): DatabaseClient.GenericExecuteSpec =
+        bindDigest("access", transaction.accessToken?.let(::tokenDigest))
+            .bindDigest("poaAccess", transaction.poaAccessTokenSha256)
+            .bindDigest("refresh", transaction.poaCurrentRefreshTokenSha256)
+            .bindDigest("previousRefresh", transaction.poaPreviousRefreshTokenSha256)
+
+    private fun DatabaseClient.GenericExecuteSpec.bindDigest(name: String, digest: String?): DatabaseClient.GenericExecuteSpec =
+        if (digest == null) bindNull(name, String::class.java) else bind(name, digest)
+
+    private fun decodeSaga(row: Row): Transaction =
+        SagaCodec.decode(row.get("encrypted_saga", ByteArray::class.java)!!).also {
+            it.revision = (row.get("revision") as Number).toLong()
+        }
 
     private fun lockSnapshot(transaction: Transaction, missing: PersistenceOutcome): Mono<Void> =
         database.sql("SELECT revision FROM pid_issuance_saga WHERE issuance_id=:id FOR UPDATE")
@@ -718,6 +836,22 @@ internal class R2dbcPidPersistence(
             identified?.outcome ?: throw failure
         }
     }
+}
+
+private fun Transaction.hasFirstPidLegOnly(): Boolean =
+    state == PairState.READY_TO_ISSUE && issued.size == 1 && PidConfiguration.MDOC in issued
+
+private enum class TokenKind { ACCESS, POA_ACCESS, POA_REFRESH }
+
+private data class TokenLookup(val kind: TokenKind, val digest: String)
+
+private fun tokenDigest(accessToken: String): String = sha256Hex(accessToken.toByteArray(Charsets.US_ASCII))
+
+private fun Transaction.tokenLookups(): Set<TokenLookup> = buildSet {
+    accessToken?.let { add(TokenLookup(TokenKind.ACCESS, tokenDigest(it))) }
+    poaAccessTokenSha256?.let { add(TokenLookup(TokenKind.POA_ACCESS, it)) }
+    poaCurrentRefreshTokenSha256?.let { add(TokenLookup(TokenKind.POA_REFRESH, it)) }
+    poaPreviousRefreshTokenSha256?.let { add(TokenLookup(TokenKind.POA_REFRESH, it)) }
 }
 
 private object SagaCodec {

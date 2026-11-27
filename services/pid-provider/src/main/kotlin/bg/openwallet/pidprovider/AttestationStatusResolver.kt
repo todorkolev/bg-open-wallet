@@ -9,7 +9,7 @@ import java.util.zip.Inflater
 import tools.jackson.databind.node.ObjectNode
 
 fun interface AttestationStatusResolver {
-    /** Require a VALID entry and return the exclusive freshness deadline of that evidence. */
+    /** Require a VALID entry and return the exclusive hard validity deadline. */
     fun requireValid(role: AttestationSignerRole, reference: StatusReference, runId: String, now: Instant): Instant
 }
 
@@ -17,14 +17,26 @@ internal val unavailableAttestationStatus = AttestationStatusResolver { _, _, _,
     throw ProtocolFailure(FailureReason.PENDING)
 }
 
+enum class StatusRefreshHealth { UNKNOWN, CURRENT, REFRESH_DUE, EXPIRED }
+
 /** Verifies the latest signed projection from a deployment-controlled local source for each role. */
-class SignedAttestationStatusResolver(
+class SignedAttestationStatusResolver internal constructor(
     private val signerTrust: AttestationSignerTrust,
+    private val observedHeads: AttestationStatusHeadStore,
     private val latestProjection: (AttestationSignerRole) -> String?,
 ) : AttestationStatusResolver {
-    private data class ProjectionHead(val issuedAt: Instant, val digest: String)
+    constructor(signerTrust: AttestationSignerTrust, latestProjection: (AttestationSignerRole) -> String?) :
+        this(signerTrust, MemoryAttestationStatusHeadStore(), latestProjection)
 
-    private val observedHeads = mutableMapOf<Pair<AttestationSignerRole, String>, ProjectionHead>()
+    /** Reports the last admitted projection without reading its source or checking a credential. */
+    fun refreshHealth(role: AttestationSignerRole, uri: String, runId: String, now: Instant): StatusRefreshHealth {
+        val head = observedHeads.load(AttestationStatusList(runId, role, uri)) ?: return StatusRefreshHealth.UNKNOWN
+        return when {
+            !now.isBefore(head.validUntil) -> StatusRefreshHealth.EXPIRED
+            !now.isBefore(head.issuedAt.plusSeconds(CanonicalPidProfile.statusTtlSeconds)) -> StatusRefreshHealth.REFRESH_DUE
+            else -> StatusRefreshHealth.CURRENT
+        }
+    }
 
     @Synchronized
     override fun requireValid(role: AttestationSignerRole, reference: StatusReference, runId: String, now: Instant): Instant {
@@ -58,11 +70,11 @@ class SignedAttestationStatusResolver(
         }
         val issuedAt = statusTime(payload, "iat")
         val expiresAt = statusTime(payload, "exp")
-        if (issuedAt.isAfter(now) || !now.isBefore(expiresAt) ||
-            expiresAt.epochSecond - issuedAt.epochSecond != CanonicalPidProfile.statusTokenExpirySeconds) {
+        if (issuedAt.isAfter(now) || !now.isBefore(expiresAt) || expiresAt <= issuedAt ||
+            expiresAt.epochSecond - issuedAt.epochSecond > CanonicalPidProfile.statusTokenExpirySeconds) {
             throw ProtocolFailure(FailureReason.WRONG_TIME)
         }
-        val validUntil = minOf(expiresAt, issuedAt.plusSeconds(ttl), signerTrust.validUntil(leaf))
+        val validUntil = minOf(expiresAt, signerTrust.validUntil(leaf))
         if (!now.isBefore(validUntil)) throw ProtocolFailure(FailureReason.WRONG_TIME)
         try {
             leaf.checkValidity(Date.from(issuedAt))
@@ -76,14 +88,10 @@ class SignedAttestationStatusResolver(
         if (bits?.isIntegralNumber != true || bits.asString() != "1" || encoded?.isString != true ||
             reference.idx !in 0 until CanonicalPidProfile.statusEntriesPerList) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val packed = inflateOneBitList(encoded.asString())
-        val key = role to reference.uri
-        val head = ProjectionHead(issuedAt, sha256B64(compact))
-        val prior = observedHeads[key]
-        if (prior != null && (head.issuedAt < prior.issuedAt || (head.issuedAt == prior.issuedAt && head.digest != prior.digest))) {
-            throw ProtocolFailure(FailureReason.WRONG_TIME)
-        }
-        // Remember authentic invalid lists too, so an earlier VALID value cannot be replayed.
-        observedHeads[key] = head
+        val list = AttestationStatusList(runId, role, reference.uri)
+        val head = AttestationStatusHead(issuedAt, sha256B64(compact), validUntil)
+        // Record authentic revocations before consulting the referenced entry.
+        if (!observedHeads.accept(list, head)) throw ProtocolFailure(FailureReason.WRONG_TIME)
         val value = (packed[reference.idx / 8].toInt() ushr (reference.idx % 8)) and 1
         if (value != 0) throw ProtocolFailure(FailureReason.WRONG_KEY)
         return validUntil

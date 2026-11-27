@@ -19,17 +19,26 @@ const val MATCHING_COUNTRY_PAIR = "ctr_032_country_pair_fixture"
 val MATCHING_SOURCE_ENDPOINT: URI = URI.create("https://contracts.bg-open-wallet.test/ctr-032/source_provenance")
 internal const val MATCH_INPUT_TTL_SECONDS = 15L * 60
 internal const val MATCH_REPLAY_TTL_SECONDS = 24L * 60 * 60
+private val DEFAULT_SOURCE_TIMEOUT = Duration.ofSeconds(5)
 
 private val replayExpiry = ScheduledThreadPoolExecutor(1) { task ->
     Thread.ofPlatform().daemon().name("matching-replay-expiry").unstarted(task)
 }.apply { removeOnCancelPolicy = true }
 
-class SyntheticIdentityMatcher(
+class SyntheticIdentityMatcher internal constructor(
     val overlay: MatchingOverlay,
     private val activeRunId: String,
     private val source: MatchingFixtureSource,
     private val clock: Clock,
+    private val sourceTimeout: Duration,
 ) {
+    constructor(overlay: MatchingOverlay, activeRunId: String, source: MatchingFixtureSource, clock: Clock) :
+        this(overlay, activeRunId, source, clock, DEFAULT_SOURCE_TIMEOUT)
+
+    init {
+        require(!sourceTimeout.isNegative && !sourceTimeout.isZero)
+    }
+
     // Only digests of one-time references are retained, in memory, with no raw inputs or backups.
     private val replayMarkers = mutableMapOf<String, Instant>()
 
@@ -69,11 +78,13 @@ class SyntheticIdentityMatcher(
     private fun readEvidence(binding: MatchingBinding, remaining: Duration): MatchingSourceEvidence {
         // The source task receives only the reference, so a stalled source cannot retain the submitted attributes.
         val lookup = FutureTask { source.read(MATCHING_SOURCE_ENDPOINT, binding) }
+        val inputExpiresFirst = remaining <= sourceTimeout
+        val timeout = minOf(remaining, sourceTimeout)
         Thread.startVirtualThread(lookup)
         return try {
-            lookup.get(remaining.toNanos(), TimeUnit.NANOSECONDS)
+            lookup.get(timeout.toNanos(), TimeUnit.NANOSECONDS)
         } catch (_: TimeoutException) {
-            refuse(MatchingRefusalReason.STALE_REQUEST)
+            refuse(if (inputExpiresFirst) MatchingRefusalReason.STALE_REQUEST else MatchingRefusalReason.SOURCE_UNAVAILABLE)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             refuse(MatchingRefusalReason.SOURCE_UNAVAILABLE)

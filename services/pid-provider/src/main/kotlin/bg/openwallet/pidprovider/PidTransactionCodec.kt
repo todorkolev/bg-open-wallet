@@ -71,6 +71,15 @@ data class Transaction(
 ) {
     fun deepCopy(): Transaction = fromNode(toNode())
 
+    internal fun rejectIssuance() {
+        issued.clear()
+        targetKeys.clear()
+        usedTargetKeys.clear()
+        credentialKaDigests.clear()
+        restartTargetJkt = null
+        state = PairState.REJECTED
+    }
+
     fun toNode(): ObjectNode {
         val node = JSON.createObjectNode().put("runId", runId).put("issuanceId", issuanceId).put("wia", wia)
             .put("wiaDigest", wiaDigest).put("wiaJkt", wiaJkt).put("dpopJkt", dpopJkt).put("poaDpopJkt", poaDpopJkt)
