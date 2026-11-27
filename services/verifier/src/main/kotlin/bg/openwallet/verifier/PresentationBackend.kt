@@ -46,6 +46,7 @@ class PresentationBackend(
     )
     private data class Terminal(val code: RefusalCode, val expiresAt: Instant)
 
+    internal val portalSessions = PortalSessions()
     private val sessions = mutableMapOf<String, Active>()
     private val terminated = mutableMapOf<String, Terminal>()
 

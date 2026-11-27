@@ -21,12 +21,26 @@
   <main class="shell" id="main">
     <nav class="page-nav" aria-label="Раздели" data-label="navigation">
       <a id="home-link" href="/" data-copy="home">Управление на портфейла</a>
+      <a id="status-link" href="/status" data-copy="statusTitle">Състояние на устройството</a>
+      <a id="recovery-link" href="/recovery" data-copy="recoveryTitle">Възстановяване и замяна</a>
+      <a id="notices-link" href="/notices" data-copy="noticesTitle">Известия</a>
+      <a id="support-link" href="/support" data-copy="supportTitle">Техническа помощ</a>
       <a id="rights-link" href="/rights" data-copy="rights">Права върху личните данни</a>
     </nav>
     <section id="rights-view" aria-labelledby="rights-heading" hidden>
       <h1 id="rights-heading" data-copy="rights">Права върху личните данни</h1>
       <p data-copy="rightsIntro">За достъп, поправка или изтриване на личните ви данни се обърнете към администратора, който ги обработва.</p>
       <p data-copy="rightsNext">Използвайте контакта в уведомлението за поверителност на доставчика или на услугата, при която сте представили данните.</p>
+    </section>
+    <section id="notices-view" aria-labelledby="notices-heading" hidden>
+      <h1 id="notices-heading" data-copy="noticesTitle">Известия</h1>
+      <p data-copy="noticesIntro">За да прочетете известие за прекратен достъп, отворете пощенската кутия с еднократния код.</p>
+      <a id="notices-mailbox-link" href="https://mailbox.bg-open-wallet.test/" data-copy="mailbox">Отвори пощенската кутия</a>
+    </section>
+    <section id="support-view" aria-labelledby="support-heading" hidden>
+      <h1 id="support-heading" data-copy="supportTitle">Техническа помощ</h1>
+      <p data-copy="supportIntro">За техническа помощ или сигнал за сигурност използвайте контакта, публикуван от доставчика на портфейла.</p>
+      <p data-copy="supportPrivacy">Споделете само необходимото за случая. Пазете ключовете за достъп и кодовете за свързване в тайна.</p>
     </section>
     <div id="wallet-view">
     <h1 data-copy="title">Управление на портфейла</h1>
@@ -38,6 +52,7 @@
         <div class="actions">
           <button type="submit" data-copy="prepareLogin">Подготви вход</button>
           <button id="confirm-login" type="button" data-copy="confirmLogin" disabled>Потвърди с ключ за достъп</button>
+          <button id="cancel-login" type="button" class="secondary" data-copy="cancel" disabled>Отмени</button>
         </div>
       </form>
     </section>
@@ -84,6 +99,7 @@
           <dl>
             <dt data-copy="operationAction">Действие</dt><dd id="operation-action"></dd>
             <dt data-copy="operationOutcome">Резултат</dt><dd id="operation-outcome"></dd>
+            <dt data-copy="operationReceipt">Номер на действието</dt><dd><code id="operation-receipt"></code></dd>
             <dt data-copy="operationNext">Следваща стъпка</dt><dd id="operation-next"></dd>
           </dl>
           <a id="mailbox-link" href="https://mailbox.bg-open-wallet.test/" data-copy="mailbox" hidden>Отвори пощенската кутия</a>

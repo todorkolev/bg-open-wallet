@@ -290,12 +290,9 @@ private fun ac7RevocationNotice() {
 }
 
 private fun ac8IntakeExportDeletion() {
-    val intake = AccountIndependentIntake()
-    check(intake.states.containsAll(setOf("intake", "verification", "partial", "retained", "completed")))
-    AccountIndependentIntakeSourceOracle.requireBound(
-        Files.readString(root.resolve("apps/selfcare-portal/src/server.ts")),
-        Files.readString(root.resolve("apps/selfcare-portal/src/application.ts")),
-        Files.readString(root.resolve("apps/selfcare-portal/src/profile.ts")),
+    val contact = registryLookup("RIGHTS_TS7", "rights-ac8")
+    AccountIndependentIntake.requireBound(
+        contact["outcome"].asString(), contact["uri"].asString(), "rights.egov-login.rp.bg-open-wallet.test",
     )
     SelfcareRightsRepresentation.requireBound(
         setOf(
@@ -331,8 +328,8 @@ private fun ac8IntakeExportDeletion() {
     NonIdentityTombstone("a".repeat(64), "STATUS_REFERENCE_EXPIRED", now.plus(Duration.ofDays(1)))
         .validate(now, now.plus(Duration.ofDays(1)))
     check(IosDrive.ABSENT_SWIFT_BOUNDARY_REPRESENTED_ONLY.name.startsWith("ABSENT"))
-    println("PROOF AC8 DRIVEN-REAL HistoryExport+MobileBoundary restore input BUILT-IN-MODULE rebuild-non-resurrection+propagation+tombstone HONEST-REPRESENTATION Node intake+proportionate-verification+source-correction+optional-contact+account-closure+iOS")
-    println("ATTACKED-RED AC8 account-required/missing-action/disproportionate-verification/missed-store-queue-cache/restore-or-rebuild-resurrection/identity-or-overlong-tombstone rejected")
+    println("PROOF AC8 DRIVEN-REAL rights contact lookup+HistoryExport+MobileBoundary restore input BUILT-IN-MODULE rebuild-non-resurrection+propagation+tombstone HONEST-REPRESENTATION proportionate-verification+source-correction+optional-contact+account-closure+iOS")
+    println("ATTACKED-RED AC8 cross-controller/account-bound/missing-action/disproportionate-verification/missed-store-queue-cache/restore-or-rebuild-resurrection/identity-or-overlong-tombstone rejected")
 }
 
 private fun evidenceOracle() {
@@ -584,12 +581,15 @@ private fun mutationLoadBearing() {
         )
     }
     expectRed("AC7 delivery-dependent lifecycle") { requireLifecycleIndependent(false, false) }
-    expectRed("AC8 account-required intake") { AccountIndependentIntake(accountRequired = true) }
-    expectRed("AC8 account-bound Node source") {
-        AccountIndependentIntakeSourceOracle.requireBound(
-            "url.pathname === \"/api/rights\"; bearer(request); json(response, 404",
-            "rights(controller: string, state: RightsState = \"intake\") { }",
-            AccountIndependentIntake().states.joinToString { "\"$it\"" },
+    expectRed("AC8 cross-controller rights handoff") {
+        AccountIndependentIntake.requireBound(
+            "CONTACT_RESOLVED_NOT_DELIVERED", "https://rights.other.rp.bg-open-wallet.test", "rights.egov-login.rp.bg-open-wallet.test",
+        )
+    }
+    expectRed("AC8 rights handoff with an account identifier") {
+        AccountIndependentIntake.requireBound(
+            "CONTACT_RESOLVED_NOT_DELIVERED", "https://rights.egov-login.rp.bg-open-wallet.test/?account=correlation",
+            "rights.egov-login.rp.bg-open-wallet.test",
         )
     }
     RepresentedRightsAction.entries.forEach { missing ->

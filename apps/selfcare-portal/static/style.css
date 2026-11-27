@@ -55,7 +55,7 @@ code { overflow-wrap: anywhere; }
 
 .page-nav { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; margin-bottom: 1rem; }
 .page-nav [aria-current="page"] { font-weight: 700; }
-#sign-in, #enroll-section, #rights-view, #protected > section {
+#sign-in, #enroll-section, #rights-view, #notices-view, #support-view, #protected > section {
   padding: clamp(1rem, 3vw, 1.4rem); margin-block: .85rem;
   background: #fff; border: 1px solid var(--edge); border-radius: .65rem;
   box-shadow: 0 6px 18px #15392d0d;

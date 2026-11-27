@@ -78,6 +78,7 @@ private class Fixture : AutoCloseable {
     @Volatile var unavailable = false
     @Volatile var lastCommand: CommandCall? = null
     @Volatile var lastFilter: String? = null
+    @Volatile var commandReply: ((JsonObject) -> Pair<Int, JsonObject>)? = null
 
     val origin = "https://127.0.0.1:${remote.address.port}"
     val issuer = "$origin/realms/operator"
@@ -112,7 +113,12 @@ private class Fixture : AutoCloseable {
                     path.endsWith("/changes") && exchange.requestMethod == "POST" && token?.startsWith("Bearer ") == true -> {
                         val command = parseJson(exchange.requestBody.readAllBytes())
                         lastCommand = CommandCall(token.removePrefix("Bearer "), command)
+                        val overridden = commandReply?.invoke(command)
                         when {
+                            overridden != null -> {
+                                status = overridden.first
+                                response = overridden.second
+                            }
                             unavailable -> {
                                 status = 503
                                 response = mapOf("secret" to "must not be relayed")
@@ -141,7 +147,18 @@ private class Fixture : AutoCloseable {
                         response = when (path.substringAfterLast('/')) {
                             "audit" -> mapOf("events" to listOf(audit))
                             "rp-registrar" -> mapOf("relyingParties" to listOf(rp), "changes" to emptyList<Any>())
-                            "provider-registrar" -> mapOf("providers" to emptyList<Any>(), "catalogue" to emptyList<Any>(), "changes" to emptyList<Any>())
+                            "provider-registrar" -> mapOf(
+                                "providers" to listOf(mapOf(
+                                    "reference" to "provider-example", "version" to 1, "category" to "DEMO_ISSUER",
+                                    "status" to "REGISTERED", "transport" to "NOT_ELIGIBLE", "publication" to "PUBLISHED",
+                                )),
+                                "catalogue" to listOf(mapOf(
+                                    "reference" to "snapshot-example", "version" to 1, "releaseDigest" to "a".repeat(64),
+                                    "snapshotDigest" to "b".repeat(64), "provenance" to "RELEASE_BOUND_PINNED_SYNTHETIC_FIXTURE",
+                                    "trust" to "SYNTHETIC_ALLOWLISTED", "qualification" to "NOT_QUALIFIED",
+                                )),
+                                "changes" to emptyList<Any>(),
+                            )
                             "incident" -> mapOf("incidents" to emptyList<Any>(), "changes" to emptyList<Any>())
                             else -> mapOf("changes" to emptyList<Any>())
                         }
@@ -468,11 +485,21 @@ private fun csrfAndOrigin() = Fixture().use { fixture ->
         app.call(route, listOf(cookie), command + ("csrf" to csrf), headers = mapOf("Origin" to "https://other.test"))
             .expect(403, "ORIGIN_REFUSED")
         app.call(app.config.auth + "/logout", listOf(cookie), emptyList()).expect(403, "CSRF_REFUSED")
+        val checked = command + ("csrf" to csrf)
+        val wrongModule = checked.map { if (it.first == "action") "action" to "CONTAIN" else it }
+        app.call(route, listOf(cookie), wrongModule).expect(403, "ACTION_REFUSED")
+        for (invalid in listOf(checked + ("extra" to "unexpected"), checked.filterNot { it.first == "version" },
+            checked.map { if (it.first == "version") "version" to "9007199254740992" else it },
+        )) {
+            app.call(route, listOf(cookie), invalid).expect(400, "INVALID_INPUT")
+        }
         check(fixture.lastCommand == null)
-        app.call(route, listOf(cookie), command + ("csrf" to csrf)).expect(202)
+        app.call(route, listOf(cookie), checked).expect(202)
         val sent = fixture.lastCommand!!
         check(sent.token.count { it == '.' } == 2)
-        check(sent.json["approval"] == "abba.bbab.baba" && "csrf" !in sent.json)
+        check(sent.json.keys == setOf("action", "reference", "version", "approval"))
+        check(sent.json["action"] == "SUSPEND_RP" && sent.json["reference"] == "rp-example")
+        check(jsonInteger(sent.json["version"]) == 1L && sent.json["approval"] == "abba.bbab.baba")
 
         app.call(route, listOf(cookie), command.map { if (it.first == "reference") "reference" to "stale-record" else it } +
             ("csrf" to csrf)).expect(409).json().also {
@@ -493,6 +520,50 @@ private fun approvalRoleAndReceipt() = Fixture().use { fixture ->
         app.call(app.config.api + "/changes", listOf(readOnly), action + ("csrf" to app.csrf(readOnly))).expect(403, "ACTION_REFUSED")
         val reply = app.call(app.config.api + "/changes", listOf(checker), action + ("csrf" to app.csrf(checker))).expect(200).json()
         check(reply == mapOf("state" to "COMMITTED", "reference" to "priv-200", "auditReference" to hop))
+    }
+}
+
+private fun scopedProjectionAndReceipts() = Fixture().use { fixture ->
+    fixture.app(PROVIDER).use { app ->
+        val maker = fixture.signIn(app, Alg.ES256, listOf(REGISTRAR, MAKER))
+        val checker = fixture.signIn(app, Alg.ES256, listOf(REGISTRAR, CHECKER))
+        val path = app.config.api + "/changes"
+        val tables = app.view(maker).expect(200).json().getValue("tables") as List<*>
+        fun row(kind: String): Map<*, *> {
+            val table = tables.map { it as Map<*, *> }.single { it["kind"] == kind }
+            return (table["rows"] as List<*>).single() as Map<*, *>
+        }
+        check(row("providers")["transport"] == "NOT_ELIGIBLE" && row("providers")["publication"] == "PUBLISHED")
+        val snapshot = row("catalogue")
+        check(snapshot["releaseDigest"] == "a".repeat(64) && snapshot["snapshotDigest"] == "b".repeat(64))
+        check(snapshot["trust"] == "SYNTHETIC_ALLOWLISTED" && snapshot["qualification"] == "NOT_QUALIFIED")
+
+        fun command(cookie: String, action: String, extra: List<Pair<String, String>> = emptyList()) =
+            app.call(path, listOf(cookie), listOf(
+                "csrf" to app.csrf(cookie), "action" to action, "reference" to "provider-example",
+                "version" to "1", "approval" to "a.b.c",
+            ) + extra)
+
+        val registration = listOf("category" to "DEMO_ISSUER")
+        command(checker, "REGISTER_PROVIDER", registration).expect(403, "ACTION_REFUSED")
+        command(maker, "APPROVE_CHANGE").expect(403, "ACTION_REFUSED")
+        command(maker, "REGISTER_PROVIDER", registration).expect(202)
+        check(fixture.lastCommand?.json?.get("category") == "DEMO_ISSUER")
+        command(maker, "PUBLISH_SNAPSHOT", listOf(
+            "digest" to "b".repeat(64), "purpose" to "CATALOGUE_UPDATE", "expiresAt" to "2026-12-01T10:00:00Z",
+        )).expect(202)
+        for (reason in listOf("CATEGORY_NOT_ELIGIBLE", "AUTHORITY_REQUIRED", "SAME_PRINCIPAL", "SAME_KEY",
+            "APPROVAL_REPLAYED", "BREAK_GLASS_EXPIRED",
+        )) {
+            fixture.commandReply = { 409 to mapOf("reason" to reason, "privatePayload" to "peer details") }
+            check(command(checker, "APPROVE_CHANGE").expect(409).json() == mapOf("state" to "FAILED", "reason" to reason))
+        }
+        fixture.commandReply = { 200 to mapOf("state" to "COMMITTED", "reference" to "provider-example") }
+        check(command(checker, "APPROVE_CHANGE").expect(202).json()["reason"] == "RECEIVER_OUTCOME_UNKNOWN")
+        fixture.commandReply = { 200 to mapOf(
+            "state" to "COMMITTED", "reference" to "provider-example", "auditReference" to hop, "reason" to "LOCAL_DISCOVERY_ONLY",
+        ) }
+        check(command(checker, "APPROVE_CHANGE").expect(200).json()["reason"] == "LOCAL_DISCOVERY_ONLY")
     }
 }
 
@@ -610,6 +681,7 @@ fun main() {
         "read-only peer advertises and enforces no writes" to ::readOnlyPeer,
         "CSRF, origin and signed command forwarding" to ::csrfAndOrigin,
         "approval role and authoritative receipt" to ::approvalRoleAndReceipt,
+        "provider projections and strict authority receipts" to ::scopedProjectionAndReceipts,
         "MFA TTL, logout and pending login purge" to ::expiryAndLogout,
         "token and login transaction expiry" to ::tokenAndTransactionExpiry,
         "trusted proxy, direct TLS and spoofing refusal" to ::trustedProxy,

@@ -43,6 +43,9 @@ private val regressions: List<Regression> = listOf(
     Regression("obligations-are-total-and-executable") {
         val browserRunner = Files.readString(Canon.module.resolve("browser-suite.mjs"))
         val gradleRunner = Files.readString(Canon.module.resolve("build.gradle.kts"))
+        checkThat("startPortalFixture" in browserRunner &&
+            "portalHttp" in browserRunner &&
+            "writePortalFixtureClasspath" in gradleRunner, "WEB_BFF_FIXTURES_NOT_REGISTERED")
         Canon.externalTestNames.forEach { test ->
             val registered = if (test.startsWith("web-")) {
                 "[\"$test\"," in browserRunner

@@ -234,11 +234,11 @@ await check("Production portals run on read-only Nginx static mounts and hardene
     const [service, image, user, readOnly, capDrop, security, command, mounts] = line.split("\t");
     return [service, { image, user, readOnly, capDrop, security, command: JSON.parse(command), mounts: JSON.parse(mounts) }];
   }));
-  const fixtures = ["mailbox-viewer", "operator-reads", "psp-demo"];
+  const fixtures = ["mailbox-viewer", "psp-demo"];
   assert.deepEqual([...services].filter(([, peer]) => peer.image === "bgow-demo-stack-web").map(([name]) => name).sort(), fixtures);
   for (const fixture of fixtures) assert.equal(services.get(fixture).command[0], "node");
   assert.ok(!services.has("verifier-portal") && !services.has("selfcare-portal"));
-  const bffs = { "svc-verifier": "verifier", "svc-wp": "wallet",
+  const bffs = { "svc-verifier": "verifier", "svc-wp": "wallet", "operator-reads": "operator-reads",
     ...Object.fromEntries(Object.values(operators).map(({ service }) => [service, "operator"])) };
   for (const [service, workload] of Object.entries(bffs)) {
     const peer = services.get(service);
@@ -269,7 +269,9 @@ await check("PostgreSQL 18 and exact Wallet Provider, ABCA and PID Flyway migrat
     "3:V3__multi_unit_entitlement.sql", "4:V4__verifier_wallet_provisioning.sql",
   ].join("\n"));
   assert.equal(query("abca", history), "1:V1__abca.sql");
-  assert.equal(query("pid", history), "1:V1__pid_provider.sql");
+  assert.equal(query("pid", history), ["1:V1__pid_provider.sql", "2:V2__pid_lookup_and_status_lists.sql"].join("\n"));
+  assert.equal(query("pid", `SELECT count(*) FROM information_schema.columns WHERE table_schema='public'
+    AND table_name='pid_status_index_allocation' AND column_name IN ('list_number', 'list_id');`), "2");
   assert.equal(query("wallet", `SELECT count(*) FROM information_schema.tables WHERE table_schema='public'
     AND table_name IN ('wp_bootstrap','wp_unit','wp_issuer_nonce','wp_status_index','wp_issuance_process',
     'wp_issuance_leg','wp_target_key','wp_cleanup','wp_lifecycle_state','wp_lifecycle_outbox',
@@ -604,6 +606,27 @@ async function signIn(module) {
   return { cookie, csrf: view.csrf };
 }
 
+await check("Kotlin Operator reads require Authorization and permit only known GET routes", () => {
+  const peer = "http://127.0.0.1:8080";
+  const wget = (...args) => compose("exec", "-T", "operator-reads", "wget", ...args);
+  assert.equal(wget("-qO-", peer + "/").trim(), "{}");
+  assert.equal(wget("-qO-", "--header=Authorization: smoke", peer + "/v1/operator/audit").trim(), '{"events":[]}');
+  for (const [path, options] of [
+    ["/v1/operator/audit", []],
+    ["/v1/operator/unknown", ["--header=Authorization: smoke"]],
+    ["/", ["--post-data=ignored"]],
+  ]) {
+    assert.throws(() => wget("-SO", "/dev/null", ...options, peer + path), error => /403 Forbidden/.test(error.stderr));
+  }
+});
+
+const operatorTables = {
+  audit: ["events"],
+  "rp-registrar": ["relyingParties", "changes"],
+  "provider-registrar": ["providers", "catalogue", "changes"],
+  incident: ["incidents", "changes"],
+  approval: ["changes"],
+};
 const operatorSessions = new Map();
 for (const [module, { hostLabel = module }] of Object.entries(operators)) {
   await check(`Operator ${hostLabel} serves static assets and enforces an isolated Keycloak WebAuthn session`, async () => {
@@ -611,7 +634,8 @@ for (const [module, { hostLabel = module }] of Object.entries(operators)) {
     const { cookie, csrf } = await signIn(module);
     operatorSessions.set(module, { cookie, csrf });
     const view = json(await call(operatorUrl(module, operatorApi(module) + "/view"), { headers: { cookie } }));
-    assert.ok(view.tables.length > 0 && view.tables.every((table) => Array.isArray(table.rows)));
+    assert.deepEqual(view.tables.map(table => table.kind), operatorTables[module]);
+    assert.ok(view.tables.every(table => table.fields.length > 0 && Array.isArray(table.rows) && table.rows.length === 0));
     const foreign = module === "audit" ? "incident" : "audit";
     status(await call(operatorUrl(module, `/modules/${foreign}`)), 404);
     const foreignSession = operatorApi(foreign) + "/session";
@@ -630,7 +654,9 @@ await check("Authenticated AUDITOR write is refused by the real Operator Portal"
 });
 
 await check("Self-Care serves static assets and enforces Wallet Provider BFF origin and sessions", async () => {
-  await staticPortal("selfcare", "selfcare-portal", "/rights");
+  for (const path of ["/", "/status", "/recovery", "/notices", "/support", "/rights"]) {
+    await staticPortal("selfcare", "selfcare-portal", path);
+  }
   status(await call(url("verifier", "/rights")), 404);
   const origin = url("selfcare").origin;
   for (const path of ["/auth/selfcare/start", "/api/full/auth/start"]) {

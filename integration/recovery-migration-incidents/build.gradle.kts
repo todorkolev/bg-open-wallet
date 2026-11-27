@@ -55,8 +55,10 @@ val testSources = files(localTestSources, borrowedTestSupport)
 
 val serviceClasspath = files(
     walletProviderMain, walletProviderRuntime, walletProviderDatabaseRuntime,
-    attestationMain, attestationRuntime,
+    // The borrowed status tests use internal declarations. Keep the friend
+    // output ahead of the status publication JAR in the attestation runtime.
     statusMain, statusResources, statusRuntime, statusDatabaseRuntime,
+    attestationMain, attestationRuntime,
     pidMain, pidRuntime,
     rpRegistryMain, rpRegistryResources, rpRegistryRuntime, accessCaMain, opsKeysMain,
     androidMain, supportMain, incidentMain, incidentNotificationMain,

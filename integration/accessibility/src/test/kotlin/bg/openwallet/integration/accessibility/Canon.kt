@@ -43,6 +43,7 @@ internal object Canon {
         "web-axe-pin-and-rules",
         "web-keyboard-reflow-zoom-contrast-ax",
         "web-dynamic-state-error-timeout-no-colour",
+        "web-verifier-handoff",
         "ios-core-bilingual-deterministic-semantics",
     )
 

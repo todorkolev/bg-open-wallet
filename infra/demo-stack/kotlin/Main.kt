@@ -137,6 +137,7 @@ fun main(args: Array<String>) {
         "device-signing" -> deviceSigning()
         "pid-material" -> pidMaterial()
         "wallet" -> wallet()
+        "operator-reads" -> operatorReads()
         else -> error("Unknown demo workload")
     }
 }

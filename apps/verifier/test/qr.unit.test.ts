@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { walletQrSvg } from "../static/app.js";
-import { renderWaiting } from "../src/render.ts";
-import { ENGAGEMENT, REQUEST_ID } from "./portal-fixture.ts";
+
+const REQUEST_ID = "B".repeat(43);
+const ENGAGEMENT = `openid4vp://?client_id=x509_hash%3A${"C".repeat(43)}&request_uri=https%3A%2F%2Fegov-login.rp.bg-open-wallet.test%2Foid4vp%2Frequest%2F${REQUEST_ID}`;
 
 const formatsL = [0x77c4, 0x72f3, 0x7daa, 0x789d, 0x662f, 0x6318, 0x6c41, 0x6976];
 const formatCoordinates = [
@@ -94,11 +95,9 @@ function decodeSvg(svg: string): Buffer {
   return Buffer.from(Array.from({ length }, (_, i) => parseInt(data.slice(header + 8 * i, header + 8 * (i + 1)), 2)));
 }
 
-test("an independent matrix decoder recovers the original OpenID4VP bytes from both QR render paths", () => {
+test("an independent matrix decoder recovers the original OpenID4VP bytes from the shipped portal QR", () => {
   for (const engagement of [ENGAGEMENT, ENGAGEMENT + "&state=" + "Ab_-2".repeat(69)]) {
     const expected = Buffer.from(engagement, "utf8");
     assert.deepEqual(decodeSvg(walletQrSvg(engagement, "Wallet QR code")), expected);
-    const waiting = renderWaiting({ reference: REQUEST_ID, expiresAt: Date.now() + 30_000, engagement }, "bg");
-    assert.deepEqual(decodeSvg(waiting), expected);
   }
 });

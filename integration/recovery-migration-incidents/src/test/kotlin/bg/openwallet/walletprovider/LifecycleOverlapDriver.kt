@@ -153,10 +153,15 @@ internal fun driveLifecycleOverlapAttack(): LifecycleRejection {
     val successorAttestations = setOf(AccountApprovedAttestation("fresh-attestation", oldApprovedKey.handle))
     val wia = StatusIndexRef(StatusIndexKind.WIA_CLIENT_STATUS, "https://status.bg-open-wallet.test/wia-successor", 91, expiry)
     val kas = listOf(StatusIndexRef(StatusIndexKind.KA_KEY_STORAGE_STATUS, "https://status.bg-open-wallet.test/ka-successor", 92, expiry))
+    val command = ReplacementBootstrap(
+        "replacement-overlap", "replacement-receipt-overlap", "unit-overlap", "successor-overlap", "successor-device",
+        "account-overlap", WebAuthnCredential("fresh-recovery", freshRecovery.public.toOverlapJwk(), 0),
+        successorKeys, successorAttestations, assertion("replacement-overlap"),
+    )
     val unsignedEvidence = AuthenticatedReplacementReceipt(
-        "replacement-receipt-overlap", "account-overlap", "unit-overlap", "successor-overlap",
+        command.bootstrapReceiptId, command.accountHandle, command.predecessorUnitHandle, command.successorUnitHandle,
         WalletLifecycleService.PID_ISSUER, "pid-reissuance-overlap", wia, kas, successorKeys,
-        successorAttestations, clock.instant(), byteArrayOf(),
+        successorAttestations, clock.instant(), byteArrayOf(), command.recoveryBinding(),
     )
     service.recordReplacementReceipt(
         AuthenticatedReplacementReceipt(
@@ -164,13 +169,8 @@ internal fun driveLifecycleOverlapAttack(): LifecycleRejection {
             unsignedEvidence.successorUnitHandle, unsignedEvidence.issuer, unsignedEvidence.pidReissuanceReference,
             unsignedEvidence.wia, unsignedEvidence.kas, unsignedEvidence.approvedKeys,
             unsignedEvidence.approvedAttestations, unsignedEvidence.observedAt,
-            overlapHmac(secret, unsignedEvidence.authenticatedBytes()),
+            overlapHmac(secret, unsignedEvidence.authenticatedBytes()), unsignedEvidence.replacementBinding,
         ),
-    )
-    val command = ReplacementBootstrap(
-        "replacement-overlap", unsignedEvidence.receiptId, "unit-overlap", "successor-overlap", "successor-device",
-        "account-overlap", WebAuthnCredential("fresh-recovery", freshRecovery.public.toOverlapJwk(), 0),
-        successorKeys, successorAttestations, assertion("replacement-overlap"),
     )
     return try {
         service.admitSuccessor(command)

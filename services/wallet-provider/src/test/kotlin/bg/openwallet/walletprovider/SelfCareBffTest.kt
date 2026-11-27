@@ -19,7 +19,8 @@ internal class SelfCareBffClient(
     private val server = embeddedServer(CIO, port = 0, host = "127.0.0.1") {
         walletProviderApi(service, lifecycle, trustedProxyCidrs = trustedProxyCidrs)
     }.start(wait = false)
-    private val endpoint = "http://127.0.0.1:${runBlocking { server.engine.resolvedConnectors().single().port }}"
+    val port = runBlocking { server.engine.resolvedConnectors().single().port }
+    private val endpoint = "http://127.0.0.1:$port"
     private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
         .version(HttpClient.Version.HTTP_1_1).build()
 

@@ -60,8 +60,9 @@ private class TestContext(
     withLifecycle: Boolean = false,
     executionOverlay: String? = null,
     verifierWalletProvisioning: VerifierWalletProvisioning? = null,
+    now: Instant = Instant.parse("2026-08-24T12:00:00Z"),
 ) {
-    val clock = MutableClock(Instant.parse("2026-08-24T12:00:00Z"))
+    val clock = MutableClock(now)
     private val lifecycleStore = InMemoryLifecycleStore(clock)
     val repository = InMemoryWalletRepository(lifecycleStore.takeIf { withLifecycle })
     val keyOperations = FakeKeyOperations()
@@ -1951,8 +1952,11 @@ private fun testTerminalLifecycleRefusesIssuanceBeforeAnyIssuanceMutation() {
     }
 }
 
-private class SelfCareFixture(private val browserGrease: Boolean = false) : AutoCloseable {
-    val context = TestContext(withLifecycle = true, executionOverlay = "SYNTHETIC_FULL_V1")
+private class SelfCareFixture(
+    private val browserGrease: Boolean = false,
+    now: Instant = Instant.parse("2026-08-24T12:00:00Z"),
+) : AutoCloseable {
+    val context = TestContext(withLifecycle = true, executionOverlay = "SYNTHETIC_FULL_V1", now = now)
     val routes = RunningRoutes(context.service, context.lifecycle)
     val lifecycle = checkNotNull(context.lifecycle)
     val bootstrap = context.service.startBootstrap(StartBootstrapCommand())
@@ -2361,6 +2365,12 @@ private fun testSelfCareBffFullWorkflow() = SelfCareFixture(browserGrease = true
         check(fixture.lifecycle.queuedNotificationCommandIds().isEmpty())
         val first = fixture.bootstrap.unitHandle
         check(fixture.activate().status == 200)
+        val cancelledLogin = client.request("$auth/start", account).json().string("challenge")
+        val cancelLogin = mapOf("challenge" to cancelledLogin)
+        check(client.request("$auth/cancel", cancelLogin, source = "192.0.2.98").statusCode() == 400)
+        check(client.request("$auth/cancel", cancelLogin).json().string("state") == "CANCELLED")
+        check(client.request("$auth/complete", fixture.assertion(cancelledLogin, 2)).json()
+            .string("error") == "ASSERTION_REJECTED")
         var session = login(count = 2)
         check(inventory(session) == mapOf(first to "OPERATIONAL"))
         check(client.request(unitsPath, csrf = session.csrf, bearer = session.cookie.substringAfter('=')).statusCode() == 401)
@@ -2590,7 +2600,25 @@ private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
     }
 }
 
+private fun serveSelfCareFixture() = SelfCareFixture(now = Instant.now()).use { fixture ->
+    SelfCareBffClient(fixture.context.service, fixture.lifecycle).use { client ->
+        println("PORTAL_FIXTURE ${client.port} ${fixture.bootstrap.accountHandle} " +
+            "${fixture.bootstrap.attemptId} ${fixture.bootstrap.bindingSecret} ${fixture.bootstrap.unitHandle}")
+        // The test driver uses the same activation path as the simulated wallet.
+        for (command in generateSequence(::readlnOrNull)) {
+            when (command) {
+                "activate" -> check(fixture.activate().status == 200)
+                "expire" -> fixture.context.clock.advance(Duration.ofMinutes(15))
+                else -> error("Unexpected fixture command")
+            }
+            println("PORTAL_FIXTURE_OK $command")
+        }
+    }
+}
+
 fun main(args: Array<String>) {
+    if (args.contentEquals(arrayOf("--serve-selfcare"))) return serveSelfCareFixture()
+
     val tests = linkedMapOf<String, () -> Unit>(
         "activation-idempotency" to ::testActivationAndIdempotency,
         "activation-prerequisite-refusals" to ::testActivationPrerequisitesRefuseIndependently,

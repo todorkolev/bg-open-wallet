@@ -37,29 +37,20 @@ the trusted PID root and the run's verified local PID status projection. The
 HTTP listener binds to loopback. Route the wallet's `GET /oid4vp/request/{id}`
 and `POST /oid4vp/response/{id}` at the registered e-government RP host to that
 listener. Protect `/v1/presentations` and its child paths at the verifier API
-origin. Keep the run-specific control bearer at the portal BFF and verifier.
+origin. The RP SDK uses the run-specific control bearer on that protected API.
 
-The legacy development portal still runs with `npm --prefix apps/verifier start`.
-`BGOW_VERIFIER_BACKEND_URL` is the verifier API origin, served over HTTPS
-outside loopback. `BGOW_VERIFIER_RUN_ID` is the canonical 16-byte run ID in
-unpadded base64url. `BGOW_VERIFIER_BACKEND_TOKEN` is the server-to-server bearer.
-`BGOW_VERIFIER_SESSION_DIR` is an absolute, disposable no-backup volume which
-survives BFF restarts within the run. `PORT` defaults to 8080 and
-`BGOW_VERIFIER_LISTEN_HOST` defaults to `127.0.0.1`.
+The Kotlin browser BFF keeps session ownership and request bindings in memory
+with the running presentation backend. Replacing the portal HTTP listener
+preserves those bindings. Restarting the backend ends outstanding online
+requests. The wallet posts its encrypted response directly to the verifier.
+The browser receives only the typed, minimized result.
 
-The legacy BFF persists only the backend request ID, registered purpose and expiration
-under a hash of the browser's private reference. It receives only the typed,
-minimized result. The wallet posts the encrypted response directly to the
-verifier, which decrypts it for one parse, checks the signed request state,
-validates the PID and holder binding through SVC-VAL, and erases the response
-and key. A service restart ends outstanding online requests. The proximity
-option directs the user to the device-local reader, where the age result stays.
-
-`./gradlew :svc-verifier:verifierTest` includes a loopback smoke that runs the
-portal, the SDK HTTP transport, the Kotlin verifier and SVC-VAL. The wallet test
-driver signs and encrypts a PID presentation for the request served by the
-backend. The smoke also drives a mismatched holder nonce, unknown status,
-registry suspension, expiration and replay.
+`./gradlew :svc-verifier:verifierTest` drives the protected SDK transport and
+the browser BFF over HTTP. It closes and replaces the HTTP listener, resumes
+the signed request with the original cookie and CSRF token, and verifies that
+concurrent polls deliver the result once. The wallet driver signs and encrypts
+a PID presentation. The suite also checks cancellation, a mismatched holder
+nonce, unknown status, registry suspension, expiration and replay.
 
 ## Static portal and Kotlin browser API
 

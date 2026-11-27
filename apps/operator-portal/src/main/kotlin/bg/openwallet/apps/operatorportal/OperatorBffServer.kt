@@ -402,7 +402,7 @@ fun main(args: Array<String>) {
     val module = OperatorModule.entries.singleOrNull { it.id == env["OPERATOR_MODULE"] }
         ?: error("OPERATOR_MODULE must be one of: ${OperatorModule.entries.joinToString { it.id }}")
     val config = env["OPERATOR_ORIGIN"]?.let { OperatorConfig(module, it) } ?: OperatorConfig(module)
-    val port = (env["OPERATOR_PORT"] ?: "8080").toInt().also { require(it in 1..65535) }
+    val port = (env["OPERATOR_PORT"] ?: "8080").toInt().also { require(it in 0..65535) }
     val clock = Clock.systemUTC()
     val peer = OperatorPeer()
     val server = OperatorBffServer(
@@ -421,4 +421,5 @@ fun main(args: Array<String>) {
         if (flags["--tls"] == true) SSLContext.getDefault() else null,
     )
     Runtime.getRuntime().addShutdownHook(Thread(server::close, "operator-shutdown"))
+    if (port == 0) println("OPERATOR_PORT ${server.port}")
 }

@@ -2,31 +2,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { request } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
-import { moduleConfig } from "../../apps/operator-portal/src/profile.ts";
-import { SCREEN_PATHS } from "../../apps/selfcare-portal/src/profile.ts";
-import { REGISTERED_USE_CASES } from "../../apps/verifier/src/profile.ts";
 import { READ_ACTION, SINK, TEMPLATE } from "../../packages/testkit/demo/mailbox.mjs";
 import { fixtureRequest, PROFILE, TRANSACTIONS } from "../../packages/testkit/demo/payment.mjs";
 import { canonicalize } from "../../packages/testkit/onboarding/oracle/evaluator/jcs.mjs";
-import { HOST, MODULE_IDS, opaque, operatorOrigin } from "./local-peers.mjs";
+import { selfcarePages } from "../../integration/accessibility/portal-http.mjs";
+import { HOST, moduleConfig, MODULE_IDS, opaque, operatorOrigin } from "./local-peers.mjs";
 
 const LANGUAGES = ["bg", "en"];
-const MODULE_TITLES = {
-  audit: ["Одитен преглед", "Audit viewer"],
-  "rp-registrar": ["Регистър на доверяващите се страни", "Relying party registrar"],
-  "provider-registrar": ["Регистър на доставчиците", "Provider registrar"],
-  incident: ["Управление на инциденти", "Incident review"],
-  approval: ["Одобрения на привилегировани операции", "Privileged approvals"],
-};
-const SELFCARE_TITLES = {
-  "/": ["Защитен достъп без изгубеното устройство", "Secure access without the lost device"],
-  "/status": ["Състояние на устройството", "Device status"],
-  "/recovery": ["Възстановяване и замяна", "Recovery and replacement"],
-  "/notices": ["Известие за прекратен достъп", "Notice of revoked access"],
-  "/support": ["Техническа помощ и сигнал за сигурност", "Technical support and security report"],
-  "/rights": ["Права при конкретен администратор", "Rights with a specific controller"],
-};
-
 function exchange(url, { method = "GET", headers = {}, body, signal }) {
   // The real Host header selects the virtual host while the connection stays on 127.0.0.1.
   assert.ok(url.protocol === "http:" && (url.hostname === HOST || url.hostname.endsWith(".localhost")));
@@ -47,7 +29,7 @@ function exchange(url, { method = "GET", headers = {}, body, signal }) {
 
 function status(response, expected) {
   assert.equal(response.status, expected, `HTTP ${response.status}, expected ${expected}`);
-  assert.equal(response.headers["cache-control"], "no-store");
+  assert.match(response.headers["cache-control"], /^no-store(?:, private)?$/);
 }
 
 function json(response, expected) {
@@ -129,25 +111,16 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
   const moduleURL = (id) => operatorOrigin(id, operatorPort);
 
   for (const [index, lang] of LANGUAGES.entries()) {
-    await run("Verifier", `${lang.toUpperCase()} pages, no trust mark, CSP and cache`, async () => {
-      const heading = index === 0 ? "Проверка с портфейл" : "Verify with a wallet";
-      for (const id of Object.keys(REGISTERED_USE_CASES)) {
-        const response = await call(origins.verifier, `/?lang=${lang}&use_case=${id}`);
-        page(response, lang, heading);
-        assert.ok(response.text.includes(REGISTERED_USE_CASES[id][lang].legalName));
-      }
+    await run("Verifier", `${lang.toUpperCase()} static shell and safety headers`, async () => {
+      await staticPage(origins.verifier, `/?lang=${lang}`, "auth/portal/session");
     });
-    await run("Operator", `${lang.toUpperCase()} all five module pages and safety headers`, async () => {
+    await run("Operator", `${lang.toUpperCase()} all five module shells and safety headers`, async () => {
       for (const id of MODULE_IDS) {
-        const response = await call(moduleURL(id), `${moduleConfig(id).path}?lang=${lang}`);
-        page(response, lang, MODULE_TITLES[id][index]);
+        await staticPage(moduleURL(id), `${moduleConfig(id).path}?lang=${lang}`, "sign-in-button");
       }
     });
     await run("Self-care", `${lang.toUpperCase()} all six screens and safety headers`, async () => {
-      for (const path of SCREEN_PATHS) {
-        const response = await call(origins.selfcare, `${path}?lang=${lang}`);
-        page(response, lang, SELFCARE_TITLES[path][index]);
-      }
+      for (const path of selfcarePages) await staticPage(origins.selfcare, `${path}?lang=${lang}`, "/auth/selfcare/");
     });
     await run("Mailbox", `${lang.toUpperCase()} viewer page and safety headers`, async () => {
       page(await call(origins.mailbox, `/?lang=${lang}`), lang, ["Пощенска кутия", "Mailbox"][index]);
@@ -158,38 +131,53 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
     });
   }
 
-  const useCase = REGISTERED_USE_CASES["RP-SYN-EGOV-LOGIN"];
-  await run("Verifier", "Create, retrieve, poll and cancel a presentation", async () => {
-    const { useCaseId, channel, requestedClaims } = useCase;
-    const waiting = json(await postJson(origins.verifier, "/api/presentations?lang=en", { useCaseId, channel, requestedClaims }), 201);
-    const { reference } = waiting;
-    assert.match(reference, /^[A-Za-z0-9_-]{43}$/);
+  async function staticPage(base, path, marker) {
+    const document = await call(base, path);
+    status(document, 200);
+    assert.match(document.headers["content-type"], /^text\/html/);
+    assert.match(document.headers["content-security-policy"], /script-src 'self'/);
+    assert.match(document.headers["content-security-policy"], /frame-ancestors 'none'/);
+    assert.match(document.text, /<main(?: |>|\n)/);
+    assert.doesNotMatch(document.text, /SYNTHETIC TEST \/ NOT CERTIFIED|trust[-_ ]*mark/i);
+    const script = await call(base, "/app.js");
+    assert.equal(script.status, 200);
+    assert.ok(script.text.includes(marker));
+    assert.ok(script.text.includes("Български") || script.text.includes("Сесията"));
+  }
+
+  const requests = "/api/portal/requests";
+  const intent = { useCaseId: "RP-SYN-EGOV-LOGIN" };
+  async function verifierSession() {
+    const origin = origins.verifier;
+    const response = await call(origin, "/auth/portal/session", { method: "POST", headers: { origin } });
+    const name = cookie(response, "__Host-bgow-verifier");
+    return { origin, cookie: name, "x-csrf-token": json(response, 200).csrfToken };
+  }
+
+  await run("Verifier", "Create, poll and cancel a signed presentation", async () => {
+    const headers = await verifierSession();
+    const origin = origins.verifier;
+    const waiting = json(await postJson(origin, requests, intent, headers), 201);
+    assert.match(waiting.requestId, /^[A-Za-z0-9_-]{43}$/);
     assert.match(waiting.engagement, /^openid4vp:\/\/\?/);
-    assert.ok(waiting.expiresAt > Date.now());
-    assert.ok(waiting.rendered.includes("Waiting for the wallet"));
-    const session = json(await postJson(origins.verifier, "/api/presentation-session", { reference, useCaseId }), 200);
-    assert.equal(session.engagement, waiting.engagement);
-    assert.equal(session.expiresAt, waiting.expiresAt);
-    const result = "/api/presentation-results";
-    assert.deepEqual(json(await postJson(origins.verifier, result, { reference }), 202), { error: "RESULT_PENDING" });
-    assert.deepEqual(json(await postJson(origins.verifier, "/api/presentation-cancellations", { reference }), 200), { state: "CANCELLED" });
-    assert.equal(json(await postJson(origins.verifier, result, { reference }), 404).error, "REQUEST_NOT_FOUND");
+    assert.ok(Date.parse(waiting.expiresAt) > Date.now());
+    const owned = requests + "/" + waiting.requestId;
+    assert.deepEqual(json(await call(origin, owned, { headers }), 200), { requestId: waiting.requestId, state: "PENDING" });
+    status(await call(origin, owned + "/cancel", { method: "POST", headers }), 204);
+    assert.equal(json(await call(origin, owned, { headers }), 409).error, "REQUEST_TERMINAL");
   });
   await run("Verifier", "Reject client-submitted verdict and claim injection", async () => {
-    const { useCaseId, channel, requestedClaims } = useCase;
-    const injected = await postJson(origins.verifier, "/api/presentations", { useCaseId, channel, requestedClaims, verdict: "VALID" });
-    assert.equal(json(injected, 400).error, "REQUEST_SHAPE_REJECTED");
-    const extraClaim = await postJson(origins.verifier, "/api/presentations", { useCaseId, channel,
-      requestedClaims: [...requestedClaims, "date_of_birth"] });
-    assert.equal(json(extraClaim, 400).error, "REQUEST_CLAIMS_REJECTED");
-    const verdict = await postJson(origins.verifier, "/api/presentation-results", { reference: opaque(), verdict: "VALID" });
-    assert.equal(json(verdict, 400).error, "MALFORMED_INPUT_REJECTED");
+    const headers = await verifierSession();
+    for (const fields of [{ verdict: "VALID" }, { requestedClaims: ["date_of_birth"] }]) {
+      const response = await postJson(origins.verifier, requests, { ...intent, ...fields }, headers);
+      assert.equal(json(response, 400).error, "REQUEST_REJECTED");
+    }
   });
 
   async function signIn(id, account, fixture = "ES256") {
     const origin = moduleURL(id);
     const config = moduleConfig(id);
-    const begin = await call(origin, `${config.path}/login?lang=en`);
+    const begin = await call(origin, `${config.auth}/login?lang=en`);
     status(begin, 303);
     const login = cookie(begin, config.cookie + "-login");
     const oidc = new URL(begin.headers.location);
@@ -204,7 +192,7 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
     status(grant, 303);
     const callback = new URL(grant.headers.location);
     assert.equal(callback.origin, origin);
-    assert.equal(callback.pathname, config.path + "/callback");
+    assert.equal(callback.pathname, config.auth + "/callback");
     return call(origin, callback.pathname + callback.search, { headers: { cookie: login, accept: "application/json" } });
   }
 
@@ -212,10 +200,12 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
     const loggedIn = await signIn(id, account, fixture);
     status(loggedIn, 303);
     const auth = cookie(loggedIn, moduleConfig(id).cookie);
-    const response = await call(moduleURL(id), loggedIn.headers.location, { headers: { cookie: auth } });
-    page(response, "en", MODULE_TITLES[id][1]);
-    assert.match(response.text, /<tbody><tr>/, "Missing authenticated fixture projection");
-    return { auth, csrf: field(response.text, "csrf") };
+    const headers = { cookie: auth };
+    const api = moduleConfig(id).api;
+    const { csrf } = json(await call(moduleURL(id), api + "/session", { headers }), 200);
+    const data = json(await call(moduleURL(id), api + "/view", { headers }), 200);
+    assert.ok(data.tables.some(table => table.rows.length > 0), "Missing authenticated fixture projection");
+    return { auth, csrf };
   }
 
   await run("Operator", "Loopback index links to each isolated module", async () => {
@@ -238,7 +228,7 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
         if (!allowed.includes(id)) assert.equal(json(await signIn(id, account), 403).error, "ROLE_REFUSED");
         for (const [index, allowedId] of allowed.entries()) {
           if (id === allowedId) continue;
-          const foreign = await call(moduleURL(id), moduleConfig(id).path, {
+          const foreign = await call(moduleURL(id), moduleConfig(id).api + "/session", {
             headers: { cookie: sessions[index].auth, accept: "application/json" },
           });
           assert.equal(json(foreign, 403).error, "MODULE_BINDING_REJECTED");
@@ -252,7 +242,7 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
   });
   await run("Operator", "AUDITOR cannot write with a valid session and CSRF token", async () => {
     const { auth, csrf } = await session("audit", "auditor");
-    const response = await postForm(moduleURL("audit"), "/modules/audit/actions",
+    const response = await postForm(moduleURL("audit"), "/api/modules/audit/changes",
       { csrf, action: "TRIAGE" }, { cookie: auth, accept: "application/json" });
     assert.equal(json(response, 403).error, "AUDITOR_WRITE_DENIED");
   });
@@ -268,14 +258,15 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
   });
 
   await run("Self-care", "WebAuthn challenge and unauthenticated unit refusal", async () => {
-    const challenge = json(await postJson(origins.selfcare, "/api/auth/challenges", { accountReference: "demo-account" }), 201);
+    const origin = origins.selfcare;
+    const challenge = json(await postJson(origin, "/auth/selfcare/start", { accountReference: opaque(16) }, { origin }), 200);
     assert.match(challenge.challenge, /^[A-Za-z0-9_-]{43}$/);
-    assert.equal(challenge.publicKey.challenge, challenge.challenge);
-    assert.equal(challenge.publicKey.userVerification, "required");
-    assert.deepEqual(challenge.publicKey.allowCredentials, []);
-    assert.equal(json(await call(origins.selfcare, "/api/units"), 400).error, "SESSION_REJECTED");
-    assert.deepEqual(json(await postJson(origins.selfcare, "/api/auth/cancellations",
-      { challenge: challenge.challenge }), 200), { state: "CANCELLED" });
+    assert.ok(challenge.expiresAt > Date.now());
+    assert.deepEqual(json(await postJson(origin, "/auth/selfcare/cancel", { challenge: challenge.challenge }, { origin }), 200),
+      { state: "CANCELLED" });
+    assert.equal(json(await call(origin, "/api/selfcare/units"), 401).error, "SESSION_REJECTED");
+    assert.equal(json(await postJson(origin, "/auth/selfcare/start", { accountReference: opaque(16) },
+      { origin: origins.verifier }), 403).error, "ORIGIN_REJECTED");
   });
 
   const browser = async (origin) => {

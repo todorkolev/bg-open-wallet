@@ -1,4 +1,4 @@
-package bg.openwallet.walletprovider
+package bg.openwallet.portal
 
 import java.net.InetAddress
 

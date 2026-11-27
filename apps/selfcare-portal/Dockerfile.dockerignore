@@ -1,0 +1,10 @@
+**
+!apps/
+!apps/selfcare-portal/
+!apps/selfcare-portal/entrypoint.sh
+!apps/selfcare-portal/nginx.conf
+!apps/selfcare-portal/static/
+!apps/selfcare-portal/static/**
+!services/
+!services/wallet-provider/
+!services/wallet-provider/portal-nginx.conf

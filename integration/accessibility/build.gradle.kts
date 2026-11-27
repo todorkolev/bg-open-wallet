@@ -14,8 +14,8 @@ val moduleRoot = projectDir
 val repositoryRoot = rootProject.projectDir
 val observableRepositoryRoot = file("/workspace").takeIf {
     it.resolve("package-lock.json").isFile &&
-        it.resolve("apps/selfcare-portal/src/server.ts").isFile &&
-        it.resolve("apps/verifier/src/server.ts").isFile
+        it.resolve("apps/selfcare-portal/static/index.html").isFile &&
+        it.resolve("apps/verifier/static/index.html").isFile
 } ?: repositoryRoot
 val mainClasses = layout.buildDirectory.dir("classes/main")
 val testClasses = layout.buildDirectory.dir("classes/test")
@@ -74,6 +74,9 @@ val accessibilityCoreTest by tasks.registering(JavaExec::class) {
 }
 
 val webAccessibilityTest by tasks.registering(Exec::class) {
+    dependsOn(":svc-verifier:writePortalFixtureClasspath", ":svc-wp:writePortalFixtureClasspath")
+    environment("BGOW_PORTAL_FIXTURES_PREPARED", "1")
+    environment("BGOW_PORTAL_FIXTURE_BUILD_ROOT", repositoryRoot.absolutePath)
     group = "verification"
     description = "Runs exact axe and deterministic CDP accessibility checks over both web applications"
     workingDir(moduleRoot)
@@ -81,11 +84,11 @@ val webAccessibilityTest by tasks.registering(Exec::class) {
     args(moduleRoot.resolve("browser-suite.mjs").absolutePath, observableRepositoryRoot.absolutePath)
     providers.gradleProperty("webAccessibilityTestName").orNull?.let { args("--test", it) }
     inputs.files(
-        moduleRoot.resolve("browser-suite.mjs"),
+        fileTree(moduleRoot) { include("*.mjs") },
         repositoryRoot.resolve("package-lock.json"),
         repositoryRoot.resolve("baseline/test-profiles/onboarding-synthetic-v1.yaml"),
-        repositoryRoot.resolve("apps/selfcare-portal/src"),
-        repositoryRoot.resolve("apps/verifier/src"),
+        observableRepositoryRoot.resolve("apps/selfcare-portal/static"),
+        observableRepositoryRoot.resolve("apps/verifier/static"),
     )
 }
 

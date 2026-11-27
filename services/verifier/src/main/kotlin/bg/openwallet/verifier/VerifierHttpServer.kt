@@ -41,7 +41,7 @@ class VerifierHttpServer(
         server.start()
         cleanup.scheduleWithFixedDelay({
             backend.purgeExpired()
-            portal.purgeExpired()
+            backend.portalSessions.purgeExpired(backend.clock.instant())
         }, 1, 1, TimeUnit.SECONDS)
     }
 

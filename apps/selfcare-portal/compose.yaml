@@ -3,19 +3,19 @@ services:
   selfcare-service:
     image: oci-selfcare-service
     build:
-      context: "."
-      dockerfile: "Dockerfile"
+      context: "../.."
+      dockerfile: "apps/selfcare-portal/Dockerfile"
     profiles:
       - "synthetic-full-v1"
     environment:
-      BGOW_EXECUTION_OVERLAY: "SYNTHETIC_FULL_V1"
       BGOW_SELFCARE_WALLET_PROVIDER_URL: "${BGOW_SELFCARE_WALLET_PROVIDER_URL:?Set the isolated Wallet Provider URL}"
     expose:
       - "8080"
     networks:
       - full
     read_only: true
-    user: "1000:1000"
+    user: "101:101"
+    tmpfs: ["/tmp:uid=101,gid=101,mode=0700"]
     cap_drop:
       - "ALL"
     security_opt:

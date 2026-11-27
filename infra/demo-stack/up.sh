@@ -116,7 +116,6 @@ test -s .runtime/material/pid-sd-jwt.pub
 chmod 0644 .runtime/material/pid-iaca.der .runtime/material/pid-sd-jwt.pub
 
 mkdir -p .runtime/web/packages/testkit
-cp operator-reads.mjs .runtime/web/
 cp -R "$repo/packages/testkit/demo" .runtime/web/packages/testkit/
 mkdir -p .runtime/web/packages/testkit/onboarding/oracle/evaluator
 cp "$repo/packages/testkit/onboarding/oracle/evaluator/jcs.mjs" .runtime/web/packages/testkit/onboarding/oracle/evaluator/

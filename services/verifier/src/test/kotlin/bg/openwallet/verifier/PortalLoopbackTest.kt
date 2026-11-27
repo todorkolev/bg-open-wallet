@@ -1,5 +1,6 @@
 package bg.openwallet.verifier
 
+import bg.openwallet.portal.PortalProxy
 import bg.openwallet.validationservice.LocalStatus
 import bg.openwallet.validationservice.PidSdJwtIssuerTrust
 import bg.openwallet.validationservice.ValidationService
@@ -12,6 +13,7 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.math.BigInteger
 import java.net.InetSocketAddress
+import java.time.Clock
 import java.nio.charset.StandardCharsets.US_ASCII
 import java.nio.file.Files
 import java.nio.file.Path
@@ -29,19 +31,20 @@ private val START = Instant.parse("2026-08-22T22:40:00Z")
 private val CLAIMS = mapOf("family_name" to "Synthetic", "given_name" to "Person", "personal_administrative_number" to "SYN-0001")
 
 /** The wallet fixture signs a genuine issuer SD-JWT and holder KB-JWT, then encrypts direct_post.jwt. */
-internal fun portalLoopbackSmoke() {
-    val clock = MutableClock(START)
+private class LoopbackFixture(val clock: MutableClock) {
     val entropy = SystemEntropy()
-    val access = verifierCredentials()
+    val access = if (clock.instant() == START) verifierCredentials() else demoVerifierCredentials(clock.instant(), entropy)
     val issuerRoot = entropy.p256KeyPair()
     val issuer = entropy.p256KeyPair()
-    val rootCert = certificate("PID test root", "PID test root", issuerRoot, issuerRoot, true, 1)
-    val issuerCert = certificate("PID test root", "PID test issuer", issuer, issuerRoot, false, 2)
+    val rootCert = certificate("PID test root", "PID test root", issuerRoot, issuerRoot, true, 1, clock.instant())
+    val issuerCert = certificate("PID test root", "PID test issuer", issuer, issuerRoot, false, 2, clock.instant())
     val registryKey = entropy.p256KeyPair()
     val registry = SignedRpRegistryProjection(RUN, clock, registryKey.public)
-    val genesis = registryProjection(access.projection, registryKey, START, "REGISTERED")
-    registry.accept(listOf(genesis))
-    check(registry.registeredBinding(RUN, access.projection.rpId) == access.projection)
+    val genesis = registryProjection(access.projection, registryKey, clock.instant(), "REGISTERED")
+    init {
+        registry.accept(listOf(genesis))
+        check(registry.registeredBinding(RUN, access.projection.rpId) == access.projection)
+    }
     val validator = ValidatedPidPresentation(
         clock,
         rootCert.encoded,
@@ -54,9 +57,11 @@ internal fun portalLoopbackSmoke() {
     val address = InetSocketAddress("127.0.0.1", 0)
     val builder = OnlineRequestBuilder(clock, entropy, access, ByteArray(20) { 1 })
     val backend = PresentationBackend(RUN, clock, builder, registry, validator)
-    VerifierHttpServer(address, backend, token).use { service ->
+    private fun server() = VerifierHttpServer(address, backend, token, listOf("127.0.0.1/32")).also { it.start() }
+
+    fun runNodeSuite() {
+        var portal = server()
         val driver = HttpServer.create(address, 4)
-        val suspended = registryProjection(access.projection, registryKey, START, "SUSPENDED", 1, sha256Hex(genesis))
         driver.createContext("/") { exchange ->
             exchange.use {
                 try {
@@ -64,15 +69,21 @@ internal fun portalLoopbackSmoke() {
                     val value = when (exchange.requestURI.path) {
                         "/wallet" -> {
                             val body = StrictJson.objectValue(exchange.requestBody.readNBytes(65_536))
-                            val jar = (body["jar"] as String).toByteArray(US_ASCII)
-                            val mode = body["mode"] as String
-                            walletResponse(jar, mode, clock.instant(), issuer, issuerCert)
+                            walletResponse((body["jar"] as String).toByteArray(US_ASCII), body["mode"] as String,
+                                clock.instant(), issuer, issuerCert)
                         }
                         "/advance" -> { clock.advance(301); "{}".toByteArray(US_ASCII) }
                         "/suspend" -> {
+                            val suspended = registryProjection(access.projection, registryKey, clock.instant(),
+                                "SUSPENDED", 1, sha256Hex(genesis))
                             registry.accept(listOf(suspended))
                             check(runCatching { registry.accept(listOf(genesis)) }.isFailure)
                             "{}".toByteArray(US_ASCII)
+                        }
+                        "/restart" -> {
+                            portal.close()
+                            portal = server()
+                            CanonicalJson.bytes(mapOf("port" to portal.port))
                         }
                         else -> error("unexpected test driver route")
                     }
@@ -83,16 +94,15 @@ internal fun portalLoopbackSmoke() {
                 }
             }
         }
-        service.start()
         driver.start()
         try {
             val local = Path.of("apps/verifier/test/backend.smoke.ts")
             val script = if (Files.isRegularFile(local)) local else Path.of("/workspace").resolve(local)
             val process = ProcessBuilder("node", "--test", script.toString()).inheritIO().apply {
-                environment()["BGOW_VERIFIER_SMOKE_SERVICE"] = "http://127.0.0.1:${service.port}"
+                environment()["BGOW_VERIFIER_SMOKE_SERVICE"] = "http://127.0.0.1:${portal.port}"
                 environment()["BGOW_VERIFIER_SMOKE_DRIVER"] = "http://127.0.0.1:${driver.address.port}"
                 environment()["BGOW_VERIFIER_SMOKE_TOKEN"] = token
-                environment()["BGOW_VERIFIER_SMOKE_NOW"] = START.toString()
+                environment()["BGOW_VERIFIER_SMOKE_NOW"] = clock.instant().toString()
             }.start()
             try {
                 check(process.waitFor(30, TimeUnit.SECONDS)) { "portal smoke exceeded its test budget" }
@@ -100,8 +110,43 @@ internal fun portalLoopbackSmoke() {
             } finally {
                 if (process.isAlive) process.destroyForcibly()
             }
-        } finally { driver.stop(0) }
+        } finally {
+            driver.stop(0)
+            portal.close()
+        }
     }
+
+    fun serve() {
+        server().use { portal ->
+            println("PORTAL_FIXTURE ${portal.port}")
+            for (command in generateSequence(::readlnOrNull)) {
+                val (operation, id, mode) = command.split(' ')
+                check(operation == "result")
+                val artifact = backend.fetch(id)
+                check(artifact.status == 200)
+                backend.submit(id, walletResponse(artifact.body, mode, clock.instant(), issuer, issuerCert))
+                println("PORTAL_FIXTURE_OK $command")
+            }
+        }
+    }
+}
+
+internal fun portalLoopbackSmoke() = LoopbackFixture(MutableClock(START)).runNodeSuite()
+
+fun main() {
+    LoopbackFixture(MutableClock(Clock.systemUTC().instant())).serve()
+}
+
+private fun demoVerifierCredentials(at: Instant, entropy: Entropy): OnlineRequestCredentials {
+    val root = entropy.p256KeyPair()
+    val leaf = entropy.p256KeyPair()
+    val trustRoot = certificate("Synthetic RP CA", "Synthetic RP CA", root, root, true, 3, at).encoded
+    val accessLeaf = certificate("Synthetic RP CA", "Synthetic RP", leaf, root, false, 4, at).encoded
+    val projection = verifierCredentials().projection.copy(
+        leafDerSha256 = sha256Hex(accessLeaf), leafSpkiSha256 = sha256Hex(leaf.public.encoded),
+    )
+    return OnlineRequestCredentials(accessLeaf, listOf(accessLeaf), trustRoot,
+        LocalEs256Signer.fromPkcs8(leaf.private.encoded, leaf.public), projection)
 }
 
 internal fun verifierBffPid() {
@@ -203,9 +248,9 @@ internal fun verifierBffPid() {
     check(proxy.client(java.net.InetAddress.ofLiteral("192.0.2.128"), fields::get).host == "internal")
 }
 
-internal fun certificate(issuer: String, subject: String, public: KeyPair, signing: KeyPair, ca: Boolean, serial: Long): X509Certificate {
+internal fun certificate(issuer: String, subject: String, public: KeyPair, signing: KeyPair, ca: Boolean, serial: Long, at: Instant = START): X509Certificate {
     val builder = JcaX509v3CertificateBuilder(X500Name("CN=$issuer"), BigInteger.valueOf(serial),
-        Date.from(START.minusSeconds(86_400)), Date.from(START.plusSeconds(86_400)), X500Name("CN=$subject"), public.public)
+        Date.from(at.minusSeconds(86_400)), Date.from(at.plusSeconds(86_400)), X500Name("CN=$subject"), public.public)
         .addExtension(Extension.basicConstraints, true, BasicConstraints(ca))
         .addExtension(Extension.keyUsage, true, org.bouncycastle.asn1.x509.KeyUsage(
             if (ca) org.bouncycastle.asn1.x509.KeyUsage.keyCertSign else org.bouncycastle.asn1.x509.KeyUsage.digitalSignature,

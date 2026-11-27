@@ -38,12 +38,13 @@ read-only mounts and sends HSTS, CSP, `nosniff`, `no-referrer` and
 `X-Frame-Options: DENY`. Each portal's browser API and health paths go to a
 non-root Java 25 container with a read-only filesystem, all capabilities
 dropped, and privilege escalation disabled. The Node.js image runs the
-synthetic Mailbox Viewer, TS12 PSP and Operator read-model fixtures.
+synthetic Mailbox Viewer and TS12 PSP fixtures. A Kotlin workload serves the
+Operator read projections on the private network.
 
 | Portal | Static page | Browser routes |
 | --- | --- | --- |
 | Verifier | `/` | `/auth/portal/*`, `/api/portal/*` on `svc-verifier` |
-| Self-Care | `/` | `/auth/selfcare/*`, `/api/selfcare/*` on `svc-wp` |
+| Self-Care | `/`, `/status`, `/recovery`, `/notices`, `/support`, `/rights` | `/auth/selfcare/*`, `/api/selfcare/*` on `svc-wp` |
 | Operator | `/modules/<module>` | `/auth/<module>/*`, `/api/modules/<module>/*` on each module's BFF |
 
 All portal hosts expose `/health`. The Self-Care demo path

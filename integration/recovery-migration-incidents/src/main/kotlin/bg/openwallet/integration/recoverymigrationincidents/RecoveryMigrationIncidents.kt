@@ -347,32 +347,13 @@ enum class ExternalDispatch { ABSENT_NO_BROWSER_EMAIL_OR_PHONE_ROUTE }
 enum class ErasureCompletion { NOT_CLAIMED_WITHOUT_BOUND_CONTROLLER_EVIDENCE }
 enum class IosDrive { ABSENT_SWIFT_BOUNDARY_REPRESENTED_ONLY }
 
-data class AccountIndependentIntake(
-    val route: String = "/api/rights",
-    val accountRequired: Boolean = false,
-    val jvmDriven: Boolean = false,
-    val states: Set<String> = setOf("intake", "verification", "scoped", "store", "processor", "backup", "partial", "retained", "completed"),
-) {
-    init {
-        require(!accountRequired) { "rights intake must be account-independent" }
-        require(route == "/api/rights" && !jvmDriven) { "Node intake must be represented honestly, not as a JVM drive" }
-    }
-}
-
-object AccountIndependentIntakeSourceOracle {
-    fun requireBound(serverSource: String, applicationSource: String, profileSource: String) {
-        val start = serverSource.indexOf("url.pathname === \"/api/rights\"")
-        require(start >= 0) { "Node rights intake route is absent" }
-        val end = serverSource.indexOf("json(response, 404", start).let { if (it < 0) serverSource.length else it }
-        val route = serverSource.substring(start, end)
-        require("bearer(request)" !in route && "SESSION_REJECTED" !in route) {
-            "Node rights intake requires an account session"
-        }
-        require("application.rights(value.controller" in route &&
-            Regex("rights\\(controller: string, state: RightsState = \\\"intake\\\"\\)\\s*\\{").containsMatchIn(applicationSource)
-        ) { "Node rights intake is not bound to the account-independent application call" }
-        val requiredStates = AccountIndependentIntake().states
-        require(requiredStates.all { "\"$it\"" in profileSource }) { "Node rights state machine is incomplete" }
+object AccountIndependentIntake {
+    fun requireBound(outcome: String, contact: String, requiredController: String) {
+        require(outcome == "CONTACT_RESOLVED_NOT_DELIVERED") { "rights contact is unavailable" }
+        val destination = java.net.URI(contact)
+        require(destination.scheme == "https" && destination.host == requiredController &&
+            destination.rawUserInfo == null && destination.rawQuery == null && destination.rawFragment == null
+        ) { "rights contact is outside the selected controller" }
     }
 }
 

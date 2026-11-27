@@ -21,7 +21,13 @@ val validatorDependencies = files(
 val validatorCompile = validator.tasks.named("compileKotlin")
 val mainClasses = layout.buildDirectory.dir("classes/main")
 val testClasses = layout.buildDirectory.dir("classes/test")
-val mainSources = fileTree(componentRoot.resolve("src/main/kotlin")) { include("**/*.kt") }
+val portalProxySource = "packages/policy-model/jvm/bg/openwallet/portal/PortalProxy.kt"
+val sharedPortalProxy = rootProject.file(portalProxySource).takeIf { it.isFile }
+    ?: file("/workspace/$portalProxySource")
+val mainSources = files(
+    fileTree(componentRoot.resolve("src/main/kotlin")) { include("**/*.kt") },
+    sharedPortalProxy,
+)
 val testSources = fileTree(componentRoot.resolve("src/test/kotlin")) { include("**/*.kt") }
 
 val compileKotlin by tasks.registering(JavaExec::class) {
@@ -73,3 +79,12 @@ val verifierTest by tasks.registering(JavaExec::class) {
 
 val verifierCheck = tasks.named("check") { dependsOn(verifierTest) }
 rootProject.tasks.named("check") { dependsOn(verifierCheck) }
+
+tasks.register("writePortalFixtureClasspath") {
+    dependsOn(compileTestKotlin)
+    val runtime = files(testClasses, mainClasses, validatorDependencies)
+    val destination = layout.buildDirectory.file("portal-fixture-classpath.txt")
+    inputs.files(runtime)
+    outputs.file(destination)
+    doLast { destination.get().asFile.writeText(runtime.asPath + "\n") }
+}

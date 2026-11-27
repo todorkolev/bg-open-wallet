@@ -4,7 +4,7 @@
 
 ## Стартиране / Start
 
-От корена на хранилището с Node.js **24.18.0**. From the repository root with the pinned Node.js version.
+От корена на хранилището с Node.js **24.18.0** и JDK **25**. Run from the repository root with the pinned Node.js version and JDK 25. Set JAVA_HOME before starting.
 
 ```sh
 node scripts/demo/run-synthetic-stack.mjs
@@ -21,7 +21,7 @@ The first command prints the links. Open a surface in Chromium and stop with Ctr
 
 | Повърхност / Surface | Адрес по подразбиране / Default | Данни и потоци / Data and flows |
 | --- | --- | --- |
-| Проверител / Verifier portal | [4101](http://127.0.0.1:4101/) | E-government login and age-check pages, presentation creation, waiting, cancellation and assisted test UI. The default request fixture leaves results pending. |
+| Проверител / Verifier portal | [4101](http://127.0.0.1:4101/) | E-government login, signed presentation handoff, cancellation and assisted access. The synthetic verifier keeps the request pending until a wallet responds. |
 | Оператор / Operator portal | [4102](http://127.0.0.1:4102/) | Five isolated module hosts, signed fixture accounts and read-only projections. See the account table. |
 | Самообслужване / Self-care portal | [4103](http://127.0.0.1:4103/) | Six bilingual screens and WebAuthn challenge API. Passkey completion needs the canonical HTTPS RP origin and enrolled test credentials. Holder lifecycle actions need the Wallet Provider authority. |
 | Тестова пощенска кутия / Synthetic mailbox | [4104](http://127.0.0.1:4104/) | CTR-015 notice, delivery receipt and single-use 256-bit read challenge. |
@@ -53,12 +53,12 @@ The first command prints the links. Open a surface in Chromium and stop with Ctr
 
 ### Връзка към Kotlin услугата / Connect the Kotlin verifier service
 
-The default Node fixture exercises the real portal and RP SDK through their HTTP interface. It does not issue a signed wallet request object or validate a wallet response. For a provisioned Kotlin `VerifierHttpServer`, set all three variables before launching either command.
+The default Kotlin verifier fixture uses a synthetic registry and signing material. To use a separately provisioned Kotlin `VerifierHttpServer`, set all three variables before launching either command. Its loopback listener needs the Verifier BFF enabled and must trust the local edge.
 
 - `BGOW_VERIFIER_BACKEND_URL` is the service's bare loopback origin, for example `http://127.0.0.1:4110`.
 - `BGOW_VERIFIER_RUN_ID` and `BGOW_VERIFIER_BACKEND_TOKEN` must match the service's synthetic run and bearer configuration.
 
-Стартирайте услугата с нейните подписани синтетични зависимости и допустима RP проекция. The runner uses an isolated temporary Verifier portal session directory in both modes. Catalogue snapshot publication, membership issuance and the CTR-044 device-signing CA require their signed run material and workload listeners. The loopback command has no launch configuration for these services, the Keycloak deployment or the Self-care authority. The default smoke covers the Node web surfaces and their stated fixtures.
+Стартирайте услугата с нейните подписани синтетични зависимости и допустима RP проекция. Catalogue snapshot publication, membership issuance and the CTR-044 device-signing CA require their signed run material and workload listeners. The loopback command has no launch configuration for these services, the Keycloak deployment. The default smoke covers the three Kotlin portal BFFs and the mailbox and payment fixtures.
 
 ## Android APK
 

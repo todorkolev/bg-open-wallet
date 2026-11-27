@@ -1,18 +1,32 @@
-import { createHash, generateKeyPairSync, randomBytes, sign, timingSafeEqual, verify } from "node:crypto";
-import { createServer } from "node:http";
-import { moduleIdentity } from "../../apps/operator-portal/src/oidc.ts";
-import { MODULES, MFA_ACR, moduleConfig } from "../../apps/operator-portal/src/profile.ts";
-import { requireExactStartRequest } from "../../packages/rp-sdk/src/index.ts";
+import { createHash, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
+import { createServer } from "node:https";
 
 export const HOST = "127.0.0.1";
-export const MODULE_IDS = Object.keys(MODULES);
-export const ISSUER = "https://demo-identity.bg-open-wallet.test/realms/operators";
-const OIDC_PATH = new URL(ISSUER).pathname + "/protocol/openid-connect";
+const modules = {
+  audit: ["audit", "audit.read"],
+  "rp-registrar": ["rp-registrar", "rp.lifecycle"],
+  "provider-registrar": ["provider-registrar", "provider.lifecycle"],
+  incident: ["incident-review", "incident.review"],
+  approval: ["approval", "privileged.approval"],
+};
+export const MODULE_IDS = Object.keys(modules);
+const MFA_ACR = "urn:bg-open-wallet:synthetic:phishing-resistant";
+const REALM = "/realms/operators";
+const OIDC_PATH = REALM + "/protocol/openid-connect";
+
+export function moduleConfig(id) {
+  const [hostLabel, permission] = modules[id];
+  return {
+    id, origin: `https://${hostLabel}.operator.bg-open-wallet.test`,
+    path: `/modules/${id}`, api: `/api/modules/${id}`, auth: `/auth/${id}`,
+    audience: `app-operator-${id}`, scope: `operator:${id}`, permission, cookie: `__Host-operator-${id}`,
+  };
+}
+
 export const SYNTHETIC = "SYNTHETIC TEST / NOT CERTIFIED";
 export const opaque = (bytes = 32) => randomBytes(bytes).toString("base64url");
 export const seconds = () => Math.floor(Date.now() / 1000);
 export const operatorOrigin = (id, port) => `http://${id}.localhost:${port}`;
-export const backendOrigin = (id) => `https://${id}.demo-operator.bg-open-wallet.test`;
 
 export const ACCOUNTS = Object.freeze({
   maker: ["MAKER"],
@@ -85,7 +99,10 @@ function signingKey(alg, pair) {
   };
 }
 
-export function createOperatorPeers({ smoke }) {
+export function createOperatorPeers({ smoke, tls, writable = false }) {
+  const state = { empty: false, outage: false, ttl: 240, submitted: null };
+  const origin = () => `https://${HOST}:${server.address().port}`;
+  const issuer = () => origin() + REALM;
   const keys = {
     ES256: signingKey("ES256", generateKeyPairSync("ec", { namedCurve: "prime256v1" })),
     RS256: signingKey("RS256", generateKeyPairSync("rsa", { modulusLength: 2048 })),
@@ -97,7 +114,7 @@ export function createOperatorPeers({ smoke }) {
     const params = url.searchParams;
     const config = Object.hasOwn(configs, params.get("client_id")) ? configs[params.get("client_id")] : undefined;
     const validOpaque = (name) => /^[\w-]{43}$/.test(params.get(name) ?? "");
-    if (!config || params.get("redirect_uri") !== `${config.origin}${config.path}/callback` ||
+    if (!config || params.get("redirect_uri") !== `${config.origin}${config.auth}/callback` ||
         params.get("scope") !== `openid ${config.scope}` || params.get("response_type") !== "code" ||
         params.get("code_challenge_method") !== "S256" || params.get("acr_values") !== MFA_ACR ||
         !validOpaque("code_challenge") || !validOpaque("state") || !validOpaque("nonce")) {
@@ -130,7 +147,7 @@ export function createOperatorPeers({ smoke }) {
     codes.set(code, { config, account, variant, challenge: params.get("code_challenge"),
       nonce: params.get("nonce"), exp: now + 120 });
     const query = new URLSearchParams({ state: params.get("state"), code });
-    reply(response, 303, undefined, { location: `${operatorOrigin(config.id, port)}${config.path}/callback?${query}` });
+    reply(response, 303, undefined, { location: `${operatorOrigin(config.id, port)}${config.auth}/callback?${query}` });
   }
 
   async function token(request, response) {
@@ -140,18 +157,18 @@ export function createOperatorPeers({ smoke }) {
     const now = seconds();
     if (!entry || entry.exp <= now || input.get("grant_type") !== "authorization_code" ||
         input.get("client_id") !== entry.config.audience ||
-        input.get("redirect_uri") !== `${entry.config.origin}${entry.config.path}/callback` ||
+        input.get("redirect_uri") !== `${entry.config.origin}${entry.config.auth}/callback` ||
         createHash("sha256").update(input.get("code_verifier") ?? "").digest("base64url") !== entry.challenge) {
       return refuse(response, 400, "INVALID_FIXTURE_GRANT");
     }
     codes.delete(code);
     const { config, account, nonce, variant } = entry;
-    const common = { iss: ISSUER, sub: `demo-${account}`, iat: now, exp: now + 300,
+    const common = { iss: issuer(), sub: `demo-${account}`, iat: now, exp: now + 300,
       aud: config.audience, azp: config.audience };
     const access = { ...common, typ: "Bearer", jti: opaque(), auth_time: now, acr: MFA_ACR,
       scope: `openid ${config.scope}`, operator_permission: config.permission, operator_roles: ACCOUNTS[account],
       operator_mfa: { result: "VERIFIED", scope: config.scope, audience: config.audience,
-        verified_at: now, expires_at: now + 240 } };
+        verified_at: now, expires_at: now + state.ttl } };
     const alg = variant === "RS256" ? "RS256" : "ES256";
     const signer = keys[alg];
     const id = { ...common, nonce, typ: "ID", aud: variant === "wrong-audience" ? "wrong-module" : common.aud };
@@ -161,18 +178,31 @@ export function createOperatorPeers({ smoke }) {
     });
   }
 
-  function operatorBackend(request, response, id, params) {
+  async function operatorBackend(request, response, id, params) {
     const access = /^Bearer ([^.]+\.[^.]+\.[^.]+)$/.exec(request.headers.authorization ?? "")?.[1];
     try {
       const alg = decode(access.split(".")[0]).alg;
       if (!Object.hasOwn(keys, alg)) throw new Error("Invalid fixture algorithm");
       const claims = keys[alg].claims(access);
-      if (claims.iss !== ISSUER || claims.typ !== "Bearer") throw new Error("Invalid fixture claims");
-      moduleIdentity(claims, access, moduleConfig(id), seconds());
+      if (claims.iss !== issuer() || claims.typ !== "Bearer") throw new Error("Invalid fixture claims");
+      const config = moduleConfig(id);
+      if (claims.aud !== config.audience || claims.scope !== `openid ${config.scope}` ||
+          claims.operator_permission !== config.permission || seconds() >= claims.exp ||
+          seconds() >= claims.operator_mfa.expires_at) throw new Error("Invalid fixture binding");
     } catch {
       return refuse(response, 403, "FIXTURE_ACCESS_REFUSED");
     }
-    if (request.method !== "GET") return refuse(response, 503, "FIXTURE_READ_ONLY");
+    if (state.outage) return refuse(response, 503, "FIXTURE_UNAVAILABLE");
+    if (request.method !== "GET") {
+      if (!writable || id !== "rp-registrar" || request.method !== "POST") return refuse(response, 503, "FIXTURE_READ_ONLY");
+      state.submitted = JSON.parse(await read(request));
+      return reply(response, 202, { state: "PENDING", reference: "CHANGE-SECOND", reason: "UNRECOGNIZED_RECEIPT_REASON" });
+    }
+    if (state.empty) return reply(response, 200, Object.fromEntries(Object.keys(READ_MODELS[id]).map(key => [key, []])));
+    if (writable && id === "rp-registrar") return reply(response, 200, { relyingParties: [
+      { reference: "RP-FIRST", version: 4, status: "REGISTERED", admission: "ADMITTED" },
+      { reference: "RP-SECOND", version: 7, status: "REGISTERED", admission: "ADMITTED" },
+    ], changes: [] });
     const projection = id === "audit"
       ? { events: READ_MODELS.audit.events.filter((event) =>
         ["event", "outcome"].every((key) => !params.has(key) || params.get(key) === event[key])) }
@@ -180,7 +210,7 @@ export function createOperatorPeers({ smoke }) {
     reply(response, 200, projection);
   }
 
-  const server = createServer(async (request, response) => {
+  const server = createServer(tls, async (request, response) => {
     try {
       const url = new URL(request.url, "http://localhost");
       if (request.method === "POST" && url.pathname === OIDC_PATH + "/token") return await token(request, response);
@@ -188,62 +218,12 @@ export function createOperatorPeers({ smoke }) {
         return reply(response, 200, { keys: Object.values(keys).map((key) => key.jwk) });
       }
       const id = /^\/v1\/operator\/([a-z-]+)(?:\/changes)?$/.exec(url.pathname)?.[1];
-      if (MODULE_IDS.includes(id)) return operatorBackend(request, response, id, url.searchParams);
+      if (MODULE_IDS.includes(id)) return await operatorBackend(request, response, id, url.searchParams);
       return refuse(response, 404, "ROUTE_NOT_FOUND");
     } catch {
       refuse(response, 400, "INVALID_FIXTURE_REQUEST");
     }
   });
 
-  function transport(origin, loopback) {
-    return (input, options) => {
-      const url = new URL(input);
-      if (url.origin !== origin) throw new Error("Demo peer origin refused");
-      return fetch(loopback + url.pathname + url.search, options);
-    };
-  }
-
-  return { server, transport, authorize, oidcPath: OIDC_PATH + "/auth" };
-}
-
-// A transport fixture for the real portal and RP SDK. It never validates a credential or emits a verdict.
-export function createVerifierPeer({ runId, token }) {
-  const sessions = new Map();
-  const authorization = Buffer.from(`Bearer ${token}`);
-  return createServer(async (request, response) => {
-    const bearer = Buffer.from(request.headers.authorization ?? "");
-    if (bearer.length !== authorization.length || !timingSafeEqual(bearer, authorization) ||
-        request.headers["x-bgow-run"] !== runId) return refuse(response, 403, "RP_REVOKED");
-    const path = /^\/v1\/presentations(?:\/([\w-]{43})(\/result)?)?$/.exec(request.url);
-    if (!path) return refuse(response, 404, "ROUTE_NOT_FOUND");
-    const [, id, result] = path;
-    const now = Date.now();
-    for (const [key, session] of sessions) if (Date.parse(session.expiresAt) <= now) sessions.delete(key);
-    if (!id && request.method === "POST") {
-      try {
-        const input = JSON.parse(await read(request));
-        requireExactStartRequest(input);
-        if (sessions.size >= 1_000) return refuse(response, 503, "BACKEND_UNAVAILABLE");
-        const requestId = opaque();
-        const { channel } = input;
-        const query = new URLSearchParams({ client_id: `x509_hash:${opaque()}`,
-          request_uri: `https://egov-login.rp.bg-open-wallet.test/oid4vp/request/${requestId}` });
-        const session = { requestId, channel, expiresAt: new Date(now + 300_000).toISOString(),
-          engagement: channel === "ONLINE_OPENID4VP" ? `openid4vp://?${query}` : "" };
-        sessions.set(requestId, session);
-        return reply(response, 201, session);
-      } catch {
-        return refuse(response, 400, "MALFORMED_INPUT_REJECTED");
-      }
-    }
-    const session = sessions.get(id);
-    if (!session) return refuse(response, 404, "REQUEST_NOT_FOUND");
-    if (result && request.method === "POST") return reply(response, 202);
-    if (!result && request.method === "GET") return reply(response, 200, session);
-    if (!result && request.method === "DELETE") {
-      sessions.delete(id);
-      return reply(response, 204);
-    }
-    refuse(response, 405, "METHOD_NOT_ALLOWED");
-  });
+  return { server, state, origin, issuer, authorize, oidcPath: OIDC_PATH + "/auth" };
 }

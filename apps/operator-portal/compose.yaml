@@ -3,11 +3,13 @@ name: bgow-app-operator
 x-portal: &portal
   image: bgow/operator-portal:synthetic-full-v1
   build:
-    context: .
-    dockerfile: Dockerfile
+    context: ./build/operator-bff
+    dockerfile: ../../Dockerfile.kotlin-bff
+  command: ["--serve-static=true"]
   profiles: ["synthetic-full-v1"]
   read_only: true
-  user: "1000:1000"
+  user: "10001:10001"
+  tmpfs: [/tmp]
   cap_drop: ["ALL"]
   security_opt: ["no-new-privileges:true"]
   pids_limit: 64
@@ -15,28 +17,21 @@ x-portal: &portal
   cpus: 0.5
   expose: ["8080"]
   healthcheck:
-    test:
-      - CMD
-      - node
-      - --input-type=module
-      - -e
-      - >-
-        import { request } from 'node:http';
-        import { moduleConfig } from './src/profile.ts';
-        const host = new URL(moduleConfig(process.env.OPERATOR_MODULE).origin).host;
-        request({ host: '127.0.0.1', port: 8080, path: '/health', headers: { host }, timeout: 2000 },
-        response => { response.resume(); if (response.statusCode !== 200) process.exitCode = 1; })
-        .on('timeout', function () { this.destroy(); }).on('error', () => { process.exitCode = 1; }).end();
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz"]
     interval: 15s
     timeout: 3s
     retries: 3
+
+x-operator-env: &operator-env
+  OPERATOR_ISSUER: "${OPERATOR_ISSUER:-}"
+  OPERATOR_TRUSTED_PROXY_CIDRS: "${OPERATOR_TRUSTED_PROXY_CIDRS:-}"
 
 services:
   app-operator:
     <<: *portal
     environment:
+      <<: *operator-env
       OPERATOR_MODULE: audit
-      OPERATOR_ISSUER: "${OPERATOR_ISSUER:-}"
       OPERATOR_BACKEND_ORIGIN: "${OPERATOR_AUDIT_BACKEND:-}"
     labels:
       org.bg-open-wallet.https-authority: audit.operator.bg-open-wallet.test
@@ -44,8 +39,8 @@ services:
   rp-registrar:
     <<: *portal
     environment:
+      <<: *operator-env
       OPERATOR_MODULE: rp-registrar
-      OPERATOR_ISSUER: "${OPERATOR_ISSUER:-}"
       OPERATOR_BACKEND_ORIGIN: "${OPERATOR_RP_BACKEND:-}"
     labels:
       org.bg-open-wallet.https-authority: rp-registrar.operator.bg-open-wallet.test
@@ -53,8 +48,8 @@ services:
   provider-registrar:
     <<: *portal
     environment:
+      <<: *operator-env
       OPERATOR_MODULE: provider-registrar
-      OPERATOR_ISSUER: "${OPERATOR_ISSUER:-}"
       OPERATOR_BACKEND_ORIGIN: "${OPERATOR_PROVIDER_BACKEND:-}"
     labels:
       org.bg-open-wallet.https-authority: provider-registrar.operator.bg-open-wallet.test
@@ -62,8 +57,8 @@ services:
   incident-review:
     <<: *portal
     environment:
+      <<: *operator-env
       OPERATOR_MODULE: incident
-      OPERATOR_ISSUER: "${OPERATOR_ISSUER:-}"
       OPERATOR_BACKEND_ORIGIN: "${OPERATOR_INCIDENT_BACKEND:-}"
     labels:
       org.bg-open-wallet.https-authority: incident-review.operator.bg-open-wallet.test
@@ -71,8 +66,8 @@ services:
   approval:
     <<: *portal
     environment:
+      <<: *operator-env
       OPERATOR_MODULE: approval
-      OPERATOR_ISSUER: "${OPERATOR_ISSUER:-}"
       OPERATOR_BACKEND_ORIGIN: "${OPERATOR_APPROVAL_BACKEND:-}"
     labels:
       org.bg-open-wallet.https-authority: approval.operator.bg-open-wallet.test

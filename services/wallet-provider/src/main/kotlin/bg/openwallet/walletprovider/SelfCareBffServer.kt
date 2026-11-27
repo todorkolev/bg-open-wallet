@@ -1,5 +1,6 @@
 package bg.openwallet.walletprovider
 
+import bg.openwallet.portal.PortalProxy
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -39,6 +40,7 @@ internal class SelfCareBffServer(
         }
         get("$API_PATH/units") { handle(call, "$API_PATH/units", "units") }
         post("$API_PATH/migration/guidance") { handle(call, "$API_PATH/migration/guidance", "migration/guidance") }
+        post("$AUTH_PATH/cancel") { handle(call, "$AUTH_PATH/cancel", "auth/cancel") }
         post("$AUTH_PATH/logout") { handle(call, "$AUTH_PATH/logout", "logout") }
     }
 
@@ -97,6 +99,7 @@ internal class SelfCareBffServer(
         } else {
             val fields = when (operation) {
                 "migration/guidance" -> setOf("scope", "transferMode")
+                "auth/cancel" -> setOf("challenge")
                 "logout" -> emptySet()
                 else -> SELFCARE_REQUEST_FIELDS.getValue(operation)
             }

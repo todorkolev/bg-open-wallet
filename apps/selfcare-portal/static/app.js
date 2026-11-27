@@ -1,5 +1,10 @@
 const copy = {
   bg: {
+    statusTitle: "Състояние на устройството", recoveryTitle: "Възстановяване и замяна",
+    noticesTitle: "Известия", supportTitle: "Техническа помощ", operationReceipt: "Номер на действието",
+    noticesIntro: "За да прочетете известие за прекратен достъп, отворете пощенската кутия с еднократния код.",
+    supportIntro: "За техническа помощ или сигнал за сигурност използвайте контакта, публикуван от доставчика на портфейла.",
+    supportPrivacy: "Споделете само необходимото за случая. Пазете ключовете за достъп и кодовете за свързване в тайна.",
     skip: "Към съдържанието", brand: "Български цифров портфейл", language: "Език", title: "Управление на портфейла", signIn: "Вход с ключ за достъп", account: "Код на профила",
     prepareLogin: "Подготви вход", confirmLogin: "Потвърди с ключ за достъп", enroll: "Настройте независим ключ за възстановяване",
     enrollDetails: "Използвайте данните от започнатото активиране. Изберете ключ за достъп, който ще остане достъпен, ако загубите устройството с портфейла.",
@@ -44,6 +49,11 @@ const copy = {
     passkeyUnavailable: "За тази стъпка е необходим браузър с поддръжка на ключове за достъп.",
   },
   en: {
+    statusTitle: "Device status", recoveryTitle: "Recovery and replacement",
+    noticesTitle: "Notices", supportTitle: "Technical support", operationReceipt: "Action reference",
+    noticesIntro: "To read a notice of revoked access, open the mailbox with the one-time code.",
+    supportIntro: "For technical help or to report a security issue, use the contact published by your wallet provider.",
+    supportPrivacy: "Share only the details needed for the case. Keep passkeys and linking codes private.",
     skip: "Skip to content", brand: "BG Open Wallet", language: "Language", title: "Manage your wallet", signIn: "Sign in with a passkey", account: "Account reference",
     prepareLogin: "Prepare sign-in", confirmLogin: "Confirm with a passkey", enroll: "Set up an independent recovery passkey",
     enrollDetails: "Use the details from your pending activation. Choose a passkey you can still access if you lose the device that holds your wallet.",
@@ -109,17 +119,28 @@ let notice;
 let failure;
 let busy = false;
 let operation;
-const rightsView = location.pathname === "/rights";
-$("wallet-view").hidden = rightsView;
-$("rights-view").hidden = !rightsView;
-$(rightsView ? "rights-link" : "home-link").setAttribute("aria-current", "page");
+const pages = {
+  "/": ["home", "title"],
+  "/status": ["status", "statusTitle"],
+  "/recovery": ["recovery", "recoveryTitle"],
+  "/notices": ["notices", "noticesTitle"],
+  "/support": ["support", "supportTitle"],
+  "/rights": ["rights", "rights"],
+};
+const [page, title] = pages[location.pathname] ?? pages["/"];
+const publicViews = ["rights", "notices", "support"];
+$("wallet-view").hidden = publicViews.includes(page);
+for (const view of publicViews) $(view + "-view").hidden = view !== page;
+if (!publicViews.includes(page)) $("wallet-view").querySelector("h1").dataset.copy = title;
+$(page + "-link").setAttribute("aria-current", "page");
 
 function translate() {
   document.documentElement.lang = locale;
-  document.title = copy[locale][rightsView ? "rights" : "title"];
-  $("home-link").href = "/?lang=" + locale;
-  $("rights-link").href = "/rights?lang=" + locale;
-  $("mailbox-link").href = "https://mailbox.bg-open-wallet.test/?lang=" + locale;
+  document.title = copy[locale][title];
+  for (const [path, [view]] of Object.entries(pages)) $(view + "-link").href = path + "?lang=" + locale;
+  const mailbox = "https://mailbox.bg-open-wallet.test/?lang=" + locale;
+  $("mailbox-link").href = mailbox;
+  $("notices-mailbox-link").href = mailbox;
   document.querySelectorAll("[data-label]").forEach((node) => node.setAttribute("aria-label", copy[locale][node.dataset.label]));
   $("language").lang = locale === "bg" ? "en" : "bg";
   $("language").textContent = locale === "bg" ? "English" : "Български";
@@ -298,19 +319,29 @@ $("login").addEventListener("submit", (event) => {
   void perform(async () => {
     requirePasskeys();
     login = undefined;
-    $("confirm-login").disabled = true;
+    $("confirm-login").disabled = $("cancel-login").disabled = true;
     login = await send(auth + "start", { accountReference: $("login-account").value });
-    $("confirm-login").disabled = false;
+    $("confirm-login").disabled = $("cancel-login").disabled = false;
     setMessage("authReady");
     $("confirm-login").focus();
   });
 });
 
+$("cancel-login").addEventListener("click", () => void perform(async () => {
+  const issued = login;
+  if (!issued) return;
+  login = undefined;
+  $("confirm-login").disabled = $("cancel-login").disabled = true;
+  await send(auth + "cancel", { challenge: issued.challenge });
+  setMessage("cancelled");
+  $("login-account").focus();
+}));
+
 $("confirm-login").addEventListener("click", () => void perform(async () => {
   const issued = login;
   if (!issued) return;
   login = undefined;
-  $("confirm-login").disabled = true;
+  $("confirm-login").disabled = $("cancel-login").disabled = true;
   session = await send(auth + "complete", await assertion(issued));
   $("login").reset();
   $("sign-in").hidden = true;
@@ -376,6 +407,7 @@ function renderOperation() {
   $("operation").hidden = !operation;
   $("mailbox-link").hidden = operation?.state !== "REVOKED";
   $("operation-action").textContent = operation ? actionLabel(operation.action) + " · " + operation.unitReference : "";
+  $("operation-receipt").textContent = operation?.receipt ?? "";
   $("operation-outcome").textContent = operation ? deviceStatus(operation.state) : "";
   $("operation-next").textContent = operation ? copy[locale][operation.state === "REVOKED" ? "readNotice" : "checkStatus"] : "";
 }
@@ -417,7 +449,7 @@ $("lifecycle").addEventListener("submit", (event) => {
     $("unit").disabled = $("action").disabled = $("confirm-action").disabled = true;
     try {
       const outcome = await authorize("lifecycle", { unitReference, action });
-      operation = { unitReference, action, state: outcome.state };
+      operation = { unitReference, action, state: outcome.state, receipt: outcome.receipt };
       renderOperation();
       setMessage(deviceStates.has(outcome.state) ? outcome.state : "unknownStatus");
       await loadUnits(session);
@@ -481,7 +513,7 @@ window.addEventListener("pagehide", () => {
   clearSession();
   clearEnrollment();
   login = undefined;
-  $("confirm-login").disabled = true;
+  $("confirm-login").disabled = $("cancel-login").disabled = true;
   $("login").reset();
   $("enroll").reset();
   setMessage();

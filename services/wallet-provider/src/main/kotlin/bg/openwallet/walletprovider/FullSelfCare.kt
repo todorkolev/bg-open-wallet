@@ -51,6 +51,10 @@ internal class FullSelfCare(
             "enrollment/start" -> beginEnrollment(request, source)
             "enrollment/complete", "enrollment/cancel" -> finishEnrollment(request, source, csrf, path.endsWith("/cancel"))
             "auth/start" -> beginLogin(request, source)
+            "auth/cancel" -> {
+                consumeLogin(request, source)
+                """{"state":"CANCELLED"}"""
+            }
             "auth/complete" -> finishLogin(request, source, authorization)
             "units" -> units(requireSession(authorization, csrf))
             "migration/guidance" -> {
@@ -157,11 +161,16 @@ internal class FullSelfCare(
         return challenge.json()
     }
 
-    private fun finishLogin(request: JsonValue.Object, source: String, authorization: String?): String {
+    private fun consumeLogin(request: JsonValue.Object, source: String): Login {
         val challenge = request.string("challenge")
         val login = logins[challenge]?.takeIf { it.source == source } ?: throw SelfCareRejected("ASSERTION_REJECTED")
         logins.remove(challenge)
         requireFresh(login.challenge)
+        return login
+    }
+
+    private fun finishLogin(request: JsonValue.Object, source: String, authorization: String?): String {
+        val login = consumeLogin(request, source)
         val assertion = assertion(request, login.target, login.challenge, source)
         authenticate { lifecycle.confirmSelfCareAssertion(assertion) }
         sessions.remove(authorization?.takeIf { it.startsWith("Bearer ") }?.substringAfter("Bearer "))
