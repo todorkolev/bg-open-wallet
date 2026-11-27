@@ -5,7 +5,7 @@ import android.os.Build
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.activity.ComponentActivity
 
-/** This app's demo shell only renders synthetic copy and empty views. Keep task previews protected. */
+/** This demo distribution only processes synthetic fixtures. Keep task previews protected. */
 internal fun ComponentActivity.enableSyntheticCaptureIfRequested(): Boolean {
     val allowed = allowsSyntheticCapture(
         supportsProtectedRecents = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,

@@ -1,59 +1,71 @@
 package bg.openwallet.synthetic.wallet
 
-import android.os.Build
+import android.app.Application
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.ViewModel
-import bg.openwallet.androidwallet.AccessibleElement
-import bg.openwallet.androidwallet.CertificationAssertion
-import bg.openwallet.androidwallet.CriticalFlow
-import bg.openwallet.androidwallet.LocalHistoryStore
-import bg.openwallet.androidwallet.MinimumRetentionPolicy
-import bg.openwallet.androidwallet.ShellSurface
-import bg.openwallet.androidwallet.WalletLocale
-import bg.openwallet.androidwallet.WalletShell
-import bg.openwallet.androidwallet.WalletUnitActivationClient
-import bg.openwallet.androidwallet.WalletUnitActivationState
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import bg.openwallet.androidwallet.*
+import bg.openwallet.synthetic.wallet.demo.*
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-internal class WalletSession : ViewModel() {
-    private val diagnostics = WalletDiagnostics(
-        Build.VERSION.SDK_INT,
-        if (Build.HARDWARE == "ranchu") WalletDiagnostics.DeviceClass.EMULATOR
-        else WalletDiagnostics.DeviceClass.ANDROID_DEVICE,
-    )
-    private var activationClient = WalletUnitActivationClient()
+internal class WalletSession(application: Application) : AndroidViewModel(application) {
+    private val gateway: WalletFlowGateway by lazy {
+        SyntheticDemoGateway(EncryptedDemoStorage.android(application))
+    }
 
-    var awaitingActivationEvidence by mutableStateOf(false)
+    var wallet by mutableStateOf<WalletSnapshot?>(null)
         private set
-    var activationState by mutableStateOf(activationClient.state)
+    var busy by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<Int?>(null)
         private set
 
-    val minimumRetention: MinimumRetentionPolicy = MinimumRetentionPolicy.Unknown
-    val history = LocalHistoryStore(minimumRetention)
+    init { open() }
 
-    fun startActivation() {
-        if (activationState == WalletUnitActivationState.CANCELLED_NON_OPERATIONAL ||
-            activationState == WalletUnitActivationState.FAILED_NON_OPERATIONAL
-        ) {
-            activationClient = WalletUnitActivationClient()
-            activationState = activationClient.state
+    fun open() = run(failure = R.string.vault_failed) { }
+
+    fun <T> run(
+        @StringRes failure: Int = R.string.operation_failed,
+        onFailure: ((Exception) -> Boolean)? = null,
+        onDone: (T) -> Unit = {},
+        operation: suspend WalletFlowGateway.() -> T,
+    ) {
+        if (busy) return
+        busy = true
+        error = null
+        viewModelScope.launch {
+            try {
+                val (result, snapshot) = withContext(Dispatchers.IO) {
+                    gateway.operation() to gateway.snapshot()
+                }
+                wallet = snapshot
+                onDone(result)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (exception: Exception) {
+                if (onFailure?.invoke(exception) != true) error = failure
+                if (wallet != null) {
+                    try {
+                        wallet = withContext(Dispatchers.IO) { gateway.snapshot() }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        error = R.string.vault_failed
+                    }
+                }
+            } finally {
+                busy = false
+            }
         }
-        if (activationState != WalletUnitActivationState.INSTALLED || awaitingActivationEvidence) return
-
-        // The entry screen cannot produce an authenticated request or a receipt.
-        awaitingActivationEvidence = true
-        diagnostics.admit(WalletDiagnostics.HealthCode.ACTIVATION_AWAITING_EVIDENCE)
     }
 
-    fun cancelActivation() {
-        if (activationState == WalletUnitActivationState.OPERATIONAL) return
-        activationClient.cancel()
-        activationState = activationClient.state
-        awaitingActivationEvidence = false
-        diagnostics.admit(WalletDiagnostics.HealthCode.ACTIVATION_CANCELLED)
-    }
 }
 
 internal class ShellProjection(locale: WalletLocale) {

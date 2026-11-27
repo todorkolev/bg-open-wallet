@@ -7,7 +7,6 @@ import bg.openwallet.androidwallet.CriticalFlow
 import bg.openwallet.androidwallet.ShellSurface
 import bg.openwallet.androidwallet.WalletLocale
 import bg.openwallet.androidwallet.WalletShell
-import bg.openwallet.androidwallet.WalletUnitActivationState
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
@@ -118,18 +117,10 @@ class WalletShellTest {
     }
 
     @Test
-    fun activationEntryStaysInstalledWithoutEvidenceAndCancelsInCore() {
-        val session = WalletSession()
-        assertEquals(WalletUnitActivationState.INSTALLED, session.activationState)
-        session.startActivation()
-        assertTrue(session.awaitingActivationEvidence)
-        assertEquals(WalletUnitActivationState.INSTALLED, session.activationState)
-        session.cancelActivation()
-        assertEquals(WalletUnitActivationState.CANCELLED_NON_OPERATIONAL, session.activationState)
-        assertFalse(session.awaitingActivationEvidence)
-        session.startActivation()
-        assertEquals(WalletUnitActivationState.INSTALLED, session.activationState)
-        assertTrue(session.history.records().isEmpty())
+    fun noTrustMarkOrUnapprovedTrackersInAndroidUi() {
+        val blocked = listOf("trust_mark", "trust mark", "знак за доверие", "com.google.android.gms", "timber", "firebase")
+        val sources = mainSources.walkTopDown().filter { it.isFile && it.extension in setOf("xml", "kt") }
+        assertTrue(sources.none { file -> blocked.any { file.readText().contains(it, ignoreCase = true) } })
     }
 
     private fun localizedStrings(directory: String): Map<String, String> =

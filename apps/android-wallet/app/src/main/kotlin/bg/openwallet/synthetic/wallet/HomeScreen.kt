@@ -42,18 +42,41 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.CriticalFlow
 import bg.openwallet.androidwallet.WalletUnitActivationState
+import bg.openwallet.synthetic.wallet.demo.CredentialKind
+import bg.openwallet.synthetic.wallet.demo.WalletSnapshot
 
 @Composable
 internal fun HomeScreen(
     modifier: Modifier,
     projection: ShellProjection,
-    state: WalletUnitActivationState,
+    wallet: WalletSnapshot,
     onActivation: () -> Unit,
+    onIssue: () -> Unit,
+    onShare: () -> Unit,
+    onSign: () -> Unit,
+    onDocument: (CredentialKind) -> Unit,
+    onFlow: (CriticalFlow) -> Unit,
 ) {
-    val activationEntry = onActivation.takeUnless { state == WalletUnitActivationState.OPERATIONAL }
+    val state = wallet.activation.state
+    val active = state == WalletUnitActivationState.OPERATIONAL
+    val actions = if (active) mapOf(
+        PreviewService.ISSUANCE to onIssue,
+        PreviewService.DISCLOSURE to onShare,
+        PreviewService.SIGNING to onSign,
+    ) else emptyMap()
     ScreenContent(modifier) {
         ScreenHeading(R.string.home_title, R.string.home_intro)
-        WalletSetupCard(state, activationEntry)
+        if (active) {
+            StatusLabel(state, "wallet_status")
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                SectionHeading(R.string.active_documents)
+                if (wallet.credentials.isEmpty()) {
+                    ActionButton(R.string.add_first_document, onClick = onIssue)
+                } else wallet.credentials.forEach { item ->
+                    CredentialCard(item, compact = true) { onDocument(item.kind) }
+                }
+            }
+        } else WalletSetupCard(state, onActivation)
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             SectionHeading(R.string.quick_actions)
             BoxWithConstraints {
@@ -61,7 +84,7 @@ internal fun HomeScreen(
                     GroupSurface {
                         Column {
                             PreviewService.entries.forEach { service ->
-                                ServicePreview(service, horizontal = true)
+                                ServicePreview(service, actions[service], horizontal = true)
                             }
                         }
                     }
@@ -69,14 +92,14 @@ internal fun HomeScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PreviewService.entries.forEach { service ->
                             GroupSurface(Modifier.weight(1f)) {
-                                ServicePreview(service)
+                                ServicePreview(service, actions[service])
                             }
                         }
                     }
                 }
             }
         }
-        FlowOverview(projection, activationEntry)
+        FlowOverview(projection, active, onFlow)
     }
 }
 
@@ -174,25 +197,29 @@ private fun WalletIllustration(modifier: Modifier) {
 }
 
 private enum class PreviewService(@StringRes val label: Int, @DrawableRes val icon: Int, val tag: String) {
-    ISSUANCE(R.string.quick_issuance, R.drawable.ic_documents, "preview_issuance"),
-    DISCLOSURE(R.string.quick_disclosure, R.drawable.ic_share, "preview_disclosure"),
-    SIGNING(R.string.quick_signing, R.drawable.ic_sign, "preview_signing"),
+    ISSUANCE(R.string.quick_issuance, R.drawable.ic_documents, "quick_issue"),
+    DISCLOSURE(R.string.quick_disclosure, R.drawable.ic_share, "quick_share"),
+    SIGNING(R.string.quick_signing, R.drawable.ic_sign, "quick_sign"),
 }
 
 @Composable
-private fun ServicePreview(service: PreviewService, horizontal: Boolean = false) {
+private fun ServicePreview(service: PreviewService, onClick: (() -> Unit)?, horizontal: Boolean = false) {
     val content: @Composable () -> Unit = {
         IconTile(service.icon)
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(stringResource(service.label), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-            Text(
+            if (onClick == null) Text(
                 stringResource(R.string.coming_later),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
-    val modifier = Modifier.testTag(service.tag).semantics(mergeDescendants = true) { disabled() }.padding(11.dp)
+    val tagged = Modifier.fillMaxWidth().testTag(service.tag)
+    val action = if (onClick != null) tagged.clickable(role = Role.Button, onClick = onClick)
+        else tagged.semantics(mergeDescendants = true) { disabled()
+        role = Role.Button }
+    val modifier = action.heightIn(min = 48.dp).padding(11.dp)
     if (horizontal) {
         Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             content()
@@ -203,7 +230,7 @@ private fun ServicePreview(service: PreviewService, horizontal: Boolean = false)
 }
 
 @Composable
-private fun FlowOverview(projection: ShellProjection, onActivation: (() -> Unit)?) {
+private fun FlowOverview(projection: ShellProjection, active: Boolean, onFlow: (CriticalFlow) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         SectionHeading(R.string.flow_overview)
         GroupSurface {
@@ -211,11 +238,16 @@ private fun FlowOverview(projection: ShellProjection, onActivation: (() -> Unit)
                 CriticalFlow.entries.forEachIndexed { index, flow ->
                     if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp))
                     val action = projection.action(flow)
-                    val activate = onActivation.takeIf { flow == CriticalFlow.UNIT_ACTIVATION }
+                    val enabled = when (flow) {
+                        CriticalFlow.PROXIMITY_AUTHORIZATION -> false
+                        CriticalFlow.PID_ISSUANCE_ACTIVATION, CriticalFlow.ONLINE_AUTHORIZATION,
+                        CriticalFlow.SYNTHETIC_SIGNING_VALIDATION -> active
+                        else -> true
+                    }
                     val modifier = Modifier.fillMaxWidth().testTag(flow.testTag)
                     Row(
-                        if (activate != null) {
-                            modifier.clickable(role = Role.Button, onClick = activate)
+                        if (enabled) {
+                            modifier.clickable(role = Role.Button, onClick = { onFlow(flow) })
                         } else {
                             modifier.semantics {
                                 role = Role.Button
@@ -226,7 +258,7 @@ private fun FlowOverview(projection: ShellProjection, onActivation: (() -> Unit)
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         WalletIcon(
-                            if (activate == null) R.drawable.ic_lock else R.drawable.ic_key,
+                            if (!enabled) R.drawable.ic_lock else R.drawable.ic_key,
                             modifier = Modifier.size(17.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -235,9 +267,9 @@ private fun FlowOverview(projection: ShellProjection, onActivation: (() -> Unit)
                             Modifier.weight(1f).clearAndSetSemantics { contentDescription = action.accessibleName },
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        if (activate == null) {
+                        if (!enabled) {
                             Text(
-                                stringResource(R.string.coming_later),
+                                stringResource(if (flow == CriticalFlow.PROXIMITY_AUTHORIZATION) R.string.coming_later else R.string.state_installed),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -248,5 +280,6 @@ private fun FlowOverview(projection: ShellProjection, onActivation: (() -> Unit)
                 }
             }
         }
+        BodyText(R.string.second_device_upcoming)
     }
 }

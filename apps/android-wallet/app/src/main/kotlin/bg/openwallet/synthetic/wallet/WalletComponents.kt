@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +27,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.WalletUnitActivationState
@@ -126,4 +128,105 @@ internal fun StatusLabel(state: WalletUnitActivationState, tag: String, onDarkPa
             Text(stringResource(state.label()), style = MaterialTheme.typography.labelMedium)
         }
     }
+}
+
+@Composable
+internal fun ActionButton(
+    @StringRes text: Int,
+    tag: String? = null,
+    enabled: Boolean = true,
+    secondary: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val action = modifier.fillMaxWidth().then(if (tag == null) Modifier else Modifier.testTag(tag))
+        .then(Modifier.minimumTouch())
+    if (secondary) {
+        androidx.compose.material3.OutlinedButton(onClick, action, enabled) { Text(stringResource(text)) }
+    } else {
+        androidx.compose.material3.Button(onClick, action, enabled) { Text(stringResource(text)) }
+    }
+}
+
+internal fun Modifier.minimumTouch(): Modifier = heightIn(min = 48.dp)
+
+@Composable
+internal fun InfoField(@StringRes label: Int, value: String, tag: String? = null) {
+    Column(
+        Modifier.fillMaxWidth().then(if (tag == null) Modifier else Modifier.testTag(tag))
+            .semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(stringResource(label), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+internal fun InfoGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    GroupSurface(modifier) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
+@Composable
+internal fun Notice(@StringRes title: Int, @StringRes body: Int, tag: String) {
+    InfoGroup(Modifier.testTag(tag).semantics { liveRegion = LiveRegionMode.Polite }) {
+        SectionHeading(title)
+        BodyText(body)
+    }
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+internal fun Confirmation(
+    @StringRes title: Int,
+    @StringRes body: Int,
+    @StringRes action: Int,
+    tag: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val warning = stringResource(body)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
+        title = { Text(stringResource(title)) },
+        text = { Text(warning) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = { onDismiss(); onConfirm(warning) }, modifier = Modifier.testTag(tag),
+            ) { Text(stringResource(action)) }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+@Composable
+internal fun claimName(id: String): String = when (id) {
+    "family_name" -> stringResource(R.string.claim_family)
+    "given_name" -> stringResource(R.string.claim_given)
+    "personal_administrative_number" -> stringResource(R.string.claim_number)
+    "age_over_18" -> stringResource(R.string.claim_age)
+    else -> id
+}
+
+@Composable
+internal fun claimValue(value: bg.openwallet.androidwallet.DisclosureValue): String = when (value) {
+    is bg.openwallet.androidwallet.TextDisclosureValue -> value.value
+    is bg.openwallet.androidwallet.BooleanDisclosureValue ->
+        stringResource(if (value.value) R.string.boolean_true else R.string.boolean_false)
+}
+
+@Composable
+internal fun instantLabel(seconds: Long, dateOnly: Boolean = false): String {
+    val language = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val instant = java.time.Instant.ofEpochSecond(seconds).atZone(java.time.ZoneId.systemDefault())
+    val style = java.time.format.FormatStyle.MEDIUM
+    val format = if (dateOnly) java.time.format.DateTimeFormatter.ofLocalizedDate(style)
+        else java.time.format.DateTimeFormatter.ofLocalizedDateTime(style, java.time.format.FormatStyle.SHORT)
+    return format.withLocale(language).format(instant)
 }

@@ -2,6 +2,7 @@ package bg.openwallet.synthetic.wallet
 
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import android.view.View
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.activity.ComponentActivity
 import bg.openwallet.androidwallet.AndroidShellPlatformBridge
@@ -17,6 +18,7 @@ internal class WalletWindowProtection(private val activity: ComponentActivity) :
 
     override fun apply(contract: ShellPlatformContract) {
         activity.window.addFlags(WALLET_WINDOW_FLAGS)
+        activity.window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             activity.setRecentsScreenshotEnabled(false)
         }
@@ -35,7 +37,6 @@ internal fun shellPlatformContract(backupDisabled: Boolean) = ShellPlatformContr
     genericShareDisabled = true,
     sensitiveNotificationsDisabled = true,
     platformIndexingDisabled = true,
-    // The shell has no persistent wallet data. Language is the only disk preference.
     encryptedStoreContract = EncryptedStoreContract(
         encryptedAtRest = true,
         integrityProtected = true,
