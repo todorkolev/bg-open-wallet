@@ -1,39 +1,40 @@
 const copy = {
   bg: {
-    skip: "Към съдържанието", title: "Грижа за портфейла", signIn: "Вход с ключ за достъп", account: "Препратка към профила",
+    skip: "Към съдържанието", brand: "Български цифров портфейл", language: "Език", title: "Управление на портфейла", signIn: "Вход с ключ за достъп", account: "Код на профила",
     prepareLogin: "Подготви вход", confirmLogin: "Потвърди с ключ за достъп", enroll: "Настройте независим ключ за възстановяване",
     enrollDetails: "Използвайте данните от започнатото активиране. Изберете ключ за достъп, който ще остане достъпен, ако загубите устройството с портфейла.",
-    attempt: "Идентификатор на активирането", secret: "Код за свързване от портфейла", prepareEnroll: "Подготви записване",
-    confirmEnroll: "Създай ключ за достъп", cancel: "Отмени", units: "Устройства на портфейла", logout: "Излез",
+    attempt: "Номер на активирането", secret: "Код за свързване от портфейла", prepareEnroll: "Подготви записване",
+    confirmEnroll: "Създай ключ за достъп", cancel: "Отмени", units: "Устройства", logout: "Излез",
     refresh: "Обнови устройствата", selectUnit: "Устройство за действието", selectPlaceholder: "Изберете устройство",
-    action: "Действие при загубено устройство", hold: "Временно блокиране", revoke: "Окончателно прекратяване",
+    action: "Действие при загубено устройство", hold: "Блокирай достъпа временно", revoke: "Спри достъпа от това устройство",
     revokeDetails: "Действието засяга само избраното устройство. Окончателното прекратяване е необратимо.",
     confirmAction: "Потвърди действието с ключ за достъп", migration: "Прехвърляне към ново устройство",
-    migrationDetails: "Изберете вид запис за указания. Изборът на конкретните записи и шифроването на TS10 файла се извършват в стария портфейл.",
+    migrationDetails: "Изберете вид запис за указания. Изборът на конкретните записи и криптирането на файла за прехвърляне се извършват в стария портфейл.",
     scope: "Записи за прехвърляне", log: "Дневник на действията", deviceBound: "Удостоверение, обвързано с устройство",
     transferable: "Прехвърляемо удостоверение", mode: "Начин на прехвърляне", guidance: "Покажи указания",
     SELECTED_ENTRIES: "Избрани записи", METADATA_FOR_REISSUANCE: "Данни за преиздаване", FULL_TRANSFER: "Пълно прехвърляне",
     SELECT_LOG_ENTRIES_IN_SOURCE: "Изберете записи от дневника в стария портфейл.",
     SELECT_METADATA_FOR_ISSUER_REISSUANCE: "Изберете данните, нужни на издателя за преиздаване на удостоверението на новото устройство.",
     SELECT_ELIGIBLE_CREDENTIAL_FOR_FULL_TRANSFER: "Изберете допустимо удостоверение за пълно прехвърляне.",
-    EXPORT_ENCRYPTED_TS10_ON_SOURCE: "Създайте шифрован TS10 файл в стария портфейл. Частните ключове остават на устройството, което ги е създало.",
+    EXPORT_ENCRYPTED_TS10_ON_SOURCE: "Създайте криптиран файл за прехвърляне в стария портфейл. Частните ключове остават на устройството, което ги е създало.",
     APPROVE_FRESH_UNIT_WITH_PASSKEY: "Потвърдете активирането на новото устройство с независимия ключ за достъп.",
-    IMPORT_AND_CHECK_PER_ITEM_RESULTS_ON_DESTINATION: "Отворете шифрования файл в новия портфейл и проверете резултата за всеки запис.",
+    IMPORT_AND_CHECK_PER_ITEM_RESULTS_ON_DESTINATION: "Отворете криптирания файл за прехвърляне в новия портфейл и проверете резултата за всеки запис.",
     activation: "Потвърдете активирането на ново устройство", confirmActivation: "Потвърди активирането с ключ за достъп",
     authReady: "Входът е подготвен. Потвърдете с ключа си.", signedIn: "Влязохте с независимия си ключ.", signedOut: "Излязохте от защитената сесия.",
     enrollmentReady: "Записването е подготвено. Създайте ключ за достъп.", cancelled: "Действието е отменено.",
     enrolled: "Ключът е записан. Завършете активирането в портфейла и влезте тук с ключа си.",
     loaded: "Състоянията на устройствата са обновени.", empty: "Няма устройства за този профил.",
+    unknownStatus: "Неизвестно състояние",
     INSTALLED: "Инсталирано", OPERATIONAL: "Активно", VALID: "Валидно", HELD: "Временно блокирано", REVOKED: "Окончателно прекратено",
     PENDING: "Действието се обработва.", ACTIVATION_APPROVED: "Активирането е потвърдено. Довършете го в новия портфейл.",
-    home: "Грижа за портфейла", rights: "Права върху личните данни", navigation: "Раздели",
+    home: "Управление на портфейла", rights: "Права върху личните данни", navigation: "Раздели",
     rightsIntro: "За достъп, поправка или изтриване на личните ви данни се обърнете към администратора, който ги обработва.",
     rightsNext: "Използвайте контакта в уведомлението за поверителност на доставчика или на услугата, при която сте представили данните.",
     operation: "Резултат от действието", operationAction: "Действие", operationOutcome: "Резултат", operationNext: "Следваща стъпка",
     mailbox: "Отвори пощенската кутия", readNotice: "Използвайте еднократния код от известието, за да го прочетете в пощенската кутия.",
     checkStatus: "Можете да обновите списъка, за да проверите състоянието на устройството.",
     confirmTarget: (action, unit) => `Потвърждавате „${action}“ за устройство ${unit}.`,
-    PROFILE_DISABLED: "Грижата за портфейла в момента е недостъпна.",
+    PROFILE_DISABLED: "Управлението на портфейла в момента е недостъпно.",
     ASSERTION_REJECTED: "Потвърждението е отказано. Подгответе ново потвърждение.",
     ENROLLMENT_REFUSED: "Записването е отказано. Проверете данните за активиране.",
     ENROLLMENT_EXPIRED: "Срокът за записване изтече. Подгответе го отново.",
@@ -43,49 +44,51 @@ const copy = {
     passkeyUnavailable: "За тази стъпка е необходим браузър с поддръжка на ключове за достъп.",
   },
   en: {
-    skip: "Skip to content", title: "Wallet self-care", signIn: "Sign in with a passkey", account: "Account reference",
+    skip: "Skip to content", brand: "BG Open Wallet", language: "Language", title: "Manage your wallet", signIn: "Sign in with a passkey", account: "Account reference",
     prepareLogin: "Prepare sign-in", confirmLogin: "Confirm with a passkey", enroll: "Set up an independent recovery passkey",
     enrollDetails: "Use the details from your pending activation. Choose a passkey you can still access if you lose the device that holds your wallet.",
-    attempt: "Activation identifier", secret: "Binding code from your wallet", prepareEnroll: "Prepare enrollment",
-    confirmEnroll: "Create passkey", cancel: "Cancel", units: "Wallet Units", logout: "Sign out",
-    refresh: "Refresh Wallet Units", selectUnit: "Wallet Unit for this action", selectPlaceholder: "Choose a Wallet Unit",
-    action: "Action for a lost device", hold: "Temporarily hold the unit", revoke: "Permanently revoke the unit",
-    revokeDetails: "This action applies to the selected Wallet Unit only. Permanent revocation cannot be undone.",
-    confirmAction: "Confirm the action with a passkey", migration: "Move to a new Wallet Unit",
-    migrationDetails: "Choose a record type for guidance. Select individual records and encrypt the TS10 file in your old wallet.",
+    attempt: "Activation reference", secret: "Linking code from your wallet", prepareEnroll: "Prepare enrollment",
+    confirmEnroll: "Create passkey", cancel: "Cancel", units: "Devices", logout: "Sign out",
+    refresh: "Refresh devices", selectUnit: "Device for this action", selectPlaceholder: "Choose a device",
+    action: "Action for a lost device", hold: "Temporarily block access from this device", revoke: "Revoke access from this device",
+    revokeDetails: "This action applies to the selected device only. Permanent revocation cannot be undone.",
+    confirmAction: "Confirm the action with a passkey", migration: "Move to a new device",
+    migrationDetails: "Choose a record type for guidance. Select individual records and encrypt the transfer file in your old wallet.",
     scope: "Records to move", log: "Transaction log", deviceBound: "Device-bound credential", transferable: "Transferable credential",
     mode: "Transfer choice", guidance: "Show guidance", SELECTED_ENTRIES: "Selected entries",
     METADATA_FOR_REISSUANCE: "Metadata for reissuance", FULL_TRANSFER: "Full transfer",
     SELECT_LOG_ENTRIES_IN_SOURCE: "Select transaction log entries in your old wallet.",
-    SELECT_METADATA_FOR_ISSUER_REISSUANCE: "Select the metadata the issuer needs to reissue the credential to your new Wallet Unit.",
+    SELECT_METADATA_FOR_ISSUER_REISSUANCE: "Select the metadata the issuer needs to reissue the credential to your new device.",
     SELECT_ELIGIBLE_CREDENTIAL_FOR_FULL_TRANSFER: "Select an eligible credential for full transfer.",
-    EXPORT_ENCRYPTED_TS10_ON_SOURCE: "Create an encrypted TS10 file in your old wallet. Private keys stay on the device that created them.",
-    APPROVE_FRESH_UNIT_WITH_PASSKEY: "Use your independent recovery passkey to approve activation of the new Wallet Unit.",
-    IMPORT_AND_CHECK_PER_ITEM_RESULTS_ON_DESTINATION: "Open the encrypted file in your new wallet and check the result for each item.",
-    activation: "Approve activation of a new Wallet Unit", confirmActivation: "Approve activation with a passkey",
+    EXPORT_ENCRYPTED_TS10_ON_SOURCE: "Create an encrypted transfer file in your old wallet. Private keys stay on the device that created them.",
+    APPROVE_FRESH_UNIT_WITH_PASSKEY: "Use your independent recovery passkey to approve activation of the new device.",
+    IMPORT_AND_CHECK_PER_ITEM_RESULTS_ON_DESTINATION: "Open the encrypted transfer file in your new wallet and check the result for each item.",
+    activation: "Approve activation of a new device", confirmActivation: "Approve activation with a passkey",
     authReady: "Sign-in is ready. Confirm with your passkey.", signedIn: "You signed in with your independent passkey.",
     signedOut: "You signed out of your protected session.", enrollmentReady: "Enrollment is ready. Create your passkey.",
     cancelled: "Action cancelled.", enrolled: "Your passkey is saved. Finish activation in the wallet, then sign in here.",
-    loaded: "Wallet Unit statuses are up to date.", empty: "There are no Wallet Units for this account.",
+    loaded: "Device statuses are up to date.", empty: "There are no devices for this account.",
+    unknownStatus: "Unknown status",
     INSTALLED: "Installed", OPERATIONAL: "Operational", VALID: "Valid", HELD: "Temporarily held", REVOKED: "Permanently revoked",
     PENDING: "The action is still processing.", ACTIVATION_APPROVED: "Activation approved. Finish activating in the new wallet.",
-    home: "Wallet self-care", rights: "Personal data rights", navigation: "Sections",
+    home: "Manage your wallet", rights: "Personal data rights", navigation: "Sections",
     rightsIntro: "To access, correct or delete your personal data, contact the controller that processes it.",
     rightsNext: "Use the contact details in the privacy notice from your provider or the service you shared the data with.",
     operation: "Action result", operationAction: "Action", operationOutcome: "Outcome", operationNext: "Next step",
     mailbox: "Open the mailbox", readNotice: "Use the one-time code from the sender to read the notice in the mailbox.",
     checkStatus: "Refresh the device list to check the device status.",
     confirmTarget: (action, unit) => `Confirm “${action}” for device ${unit}.`,
-    PROFILE_DISABLED: "Wallet self-care is currently unavailable.",
+    PROFILE_DISABLED: "Wallet management is currently unavailable.",
     ASSERTION_REJECTED: "The confirmation was refused. Prepare a new confirmation.",
     ENROLLMENT_REFUSED: "Enrollment was refused. Check your activation details.", ENROLLMENT_EXPIRED: "Enrollment expired. Prepare it again.",
     SESSION_EXPIRED: "Your protected session expired. Sign in again.", SOURCE_RATE_LIMITED: "Too many attempts. Try again later.",
-    UNIT_REFERENCE_REJECTED: "Refresh the list and choose a Wallet Unit.", UNIT_TERMINAL: "The Wallet Unit has already been permanently revoked.",
+    UNIT_REFERENCE_REJECTED: "Refresh the list and choose a Wallet Unit.", UNIT_TERMINAL: "This device has already been permanently revoked.",
     error: "The action could not be completed. Check the status before trying again.",
     passkeyUnavailable: "This step requires a browser that supports passkeys.",
   },
 };
 
+const deviceStates = new Set(["INSTALLED", "OPERATIONAL", "VALID", "HELD", "REVOKED", "PENDING"]);
 const rpId = "selfcare.bg-open-wallet.test";
 const api = "/api/selfcare/";
 const auth = "/auth/selfcare/";
@@ -331,6 +334,11 @@ async function loadUnits(current) {
   renderUnits();
 }
 
+function deviceStatus(state) {
+  const words = copy[locale];
+  return deviceStates.has(state) ? words[state] : words.unknownStatus;
+}
+
 function renderUnits() {
   const unitSelect = $("unit");
   const selection = unitSelect.value;
@@ -340,7 +348,8 @@ function renderUnits() {
     const item = document.createElement("li");
     const reference = document.createElement("code");
     reference.textContent = unitReference;
-    item.append(reference, copy[locale][state] ?? state);
+    item.dataset.state = state;
+    item.append(reference, deviceStatus(state));
     $("units-list").append(item);
     if (state !== "REVOKED") unitSelect.add(new Option(unitReference, unitReference));
   }
@@ -367,7 +376,7 @@ function renderOperation() {
   $("operation").hidden = !operation;
   $("mailbox-link").hidden = operation?.state !== "REVOKED";
   $("operation-action").textContent = operation ? actionLabel(operation.action) + " · " + operation.unitReference : "";
-  $("operation-outcome").textContent = operation ? copy[locale][operation.state] ?? copy[locale].error : "";
+  $("operation-outcome").textContent = operation ? deviceStatus(operation.state) : "";
   $("operation-next").textContent = operation ? copy[locale][operation.state === "REVOKED" ? "readNotice" : "checkStatus"] : "";
 }
 
@@ -410,7 +419,7 @@ $("lifecycle").addEventListener("submit", (event) => {
       const outcome = await authorize("lifecycle", { unitReference, action });
       operation = { unitReference, action, state: outcome.state };
       renderOperation();
-      setMessage(outcome.state);
+      setMessage(deviceStates.has(outcome.state) ? outcome.state : "unknownStatus");
       await loadUnits(session);
     } finally {
       $("unit").disabled = $("action").disabled = false;

@@ -87,8 +87,15 @@ test("wallet validity leaves acknowledgement pending and settlement untouched un
   assertOutcomes(await authentication.text(), "VALID", "PENDING", "NOT_STARTED");
   assert.equal((await action("wallet", "CANCELLED")).status, 409);
   assert.equal((await action("payment", "SETTLED")).status, 409);
-  assertOutcomes(await (await action("psp", "ACK")).text(), "VALID", "ACK", "NOT_STARTED");
-  assertOutcomes(await (await action("payment", "SETTLED")).text(), "VALID", "ACK", "SETTLED");
+  const acknowledged = await (await action("psp", "ACK")).text();
+  assertOutcomes(acknowledged, "VALID", "ACK", "NOT_STARTED");
+  assert.match(acknowledged, />Mark as settled<\/button>/);
+  assert.match(acknowledged, />Отбележи като окончателно изпълнено<\/button>/);
+  const settled = await (await action("payment", "SETTLED")).text();
+  assertOutcomes(settled, "VALID", "ACK", "SETTLED");
+  assert.match(settled, /data-outcome="SETTLED">Payment settled<\/dd>/);
+  assert.match(settled, /data-outcome="SETTLED">Плащането е окончателно изпълнено<\/dd>/);
+  assert.doesNotMatch(settled, /Mark as settled|Отбележи като окончателно изпълнено/);
   assert.equal((await action("payment", "DECLINED")).status, 409);
 });
 
@@ -119,7 +126,10 @@ test("non-payment requests never become settlement requests even after PSP ackno
     const { common } = await start(browser, type);
     await browser.post("/outcome", { ...common, stage: "wallet", outcome: "VALID" });
     const ack = await browser.post("/outcome", { ...common, stage: "psp", outcome: "ACK" });
-    assertOutcomes(await ack.text(), "VALID", "ACK", "NOT_STARTED");
+    const html = await ack.text();
+    assertOutcomes(html, "VALID", "ACK", "NOT_STARTED");
+    assert.match(html, /data-outcome="NOT_STARTED">No payment is made<\/dd>/);
+    assert.match(html, /data-outcome="NOT_STARTED">Не се извършва плащане<\/dd>/);
     assert.equal((await browser.post("/outcome", { ...common, stage: "payment", outcome: "SETTLED" })).status, 409);
   }
 });
@@ -136,4 +146,11 @@ test("expired payment sessions lose their payload and foreign browser sessions c
   const expiry = await browser.post("/outcome", input);
   assert.equal(expiry.status, 410);
   assert.doesNotMatch(await expiry.text(), /authorized-payload|Synthetic Demo Merchant/);
+  app.advance(10 * 60_000);
+  const expiredSession = await browser.post("/outcome", input);
+  assert.equal(expiredSession.status, 403);
+  const html = await expiredSession.text();
+  assert.match(html, /<a class="recovery" href="\/\?lang=bg">Към началната страница<\/a>/);
+  assert.match(html, /<a class="recovery" href="\/\?lang=en">Return to the start page<\/a>/);
+  assert.doesNotMatch(html, /<form|name="csrf"|authorized-payload|Synthetic Demo Merchant|Примерен търговец/);
 });

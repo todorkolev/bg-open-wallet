@@ -149,14 +149,13 @@ const COPY = {
     error: "Заявката не може да бъде обработена.", expired: "Срокът на операцията изтече. Започнете нова.",
     refused: "Тази операция е отказана.", start: "Започни операция",
     review: "Данни за потвърждение", transaction: "Идентификатор на операцията",
-    another: "Започни друга операция", stage: "Текущ етап", next: "Следващо действие", done: "Операцията приключи",
+    another: "Започни друга операция", home: "Към началната страница", stage: "Текущ етап", next: "Следващо действие", done: "Операцията приключи",
     nextWallet: "Изберете резултат в портфейла.", nextPsp: "Отбележете отговора на доставчика.",
-    nextPayment: "Отбележете дали плащането е уредено.", nextDone: "Можете да започнете друга операция.",
-    pending: "Изчаква", notStarted: "Не е започнало",
+    nextPayment: "Отбележете дали плащането е окончателно изпълнено.", nextDone: "Можете да започнете друга операция.",
     exact: "Технически данни на операцията", hash: "SHA-256 на кодираните данни",
-    wallet: "Резултат от автентикацията в портфейла", psp: "Потвърждение от доставчика",
-    payment: "Приемане или сетълмент на плащането", amount: "Сума", payee: "Получател",
-    reference: "Референция", scope: "Обхват", noPayment: "Тази операция не нарежда плащане.",
+    wallet: "Потвърждение в портфейла", psp: "Отговор от доставчика",
+    payment: "Изпълнение на плащането", amount: "Сума", payee: "Получател", merchant: "Примерен търговец",
+    reference: "Справочен номер", scope: "Обхват", noPayment: "Не се извършва плащане",
     types: {
       PAYMENT: "Потвърждение на плащане", LOGIN_RISK_TRANSACTION: "Вход с оценка на риска",
       ACCOUNT_ACCESS: "Достъп до сметка", E_MANDATE: "Електронен мандат",
@@ -165,8 +164,12 @@ const COPY = {
       LOGIN_RISK_TRANSACTION: "Вход в тестовата сметка", ACCOUNT_ACCESS: "Само преглед на салдото на тестовата сметка",
       E_MANDATE: "Разрешаване на тестов мандат за периодичен директен дебит",
     },
-    actions: { VALID: "Успешна автентикация", REFUSED: "Отказ на портфейла", CANCELLED: "Отмяна от потребителя",
-      ACK: "Потвърждение от доставчика", OUTAGE: "Недостъпен доставчик", SETTLED: "Сетълмент", DECLINED: "Отказ на плащането" },
+    actions: { VALID: "Потвърди в портфейла", REFUSED: "Откажи в портфейла", CANCELLED: "Отмени заявката",
+      ACK: "Отбележи потвърждение от доставчика", OUTAGE: "Отбележи недостъпен доставчик",
+      SETTLED: "Отбележи като окончателно изпълнено", DECLINED: "Отбележи отказано плащане" },
+    outcomes: { PENDING: "Изчаква", NOT_STARTED: "Плащането още не е започнало", VALID: "Потвърдено в портфейла",
+      REFUSED: "Отказано в портфейла", CANCELLED: "Заявката е отменена", ACK: "Потвърдено от доставчика",
+      OUTAGE: "Доставчикът е недостъпен", SETTLED: "Плащането е окончателно изпълнено", DECLINED: "Плащането е отказано" },
   },
   en: {
     title: "Payment authorization", empty: "Choose the operation type.",
@@ -174,14 +177,13 @@ const COPY = {
     error: "The request could not be processed.", expired: "This operation has expired. Start a new one.",
     refused: "The operation was refused.", start: "Start operation",
     review: "Data to authorize", transaction: "Transaction identifier", exact: "Technical transaction details",
-    another: "Start another operation", stage: "Current stage", next: "Next action", done: "Operation ended",
+    another: "Start another operation", home: "Return to the start page", stage: "Current stage", next: "Next action", done: "Operation ended",
     nextWallet: "Choose the wallet outcome.", nextPsp: "Record the provider response.",
     nextPayment: "Record whether the payment settled.", nextDone: "You can start another operation.",
-    pending: "Awaiting response", notStarted: "Not started",
     hash: "SHA-256 of the encoded transaction data",
-    wallet: "Wallet authentication result", psp: "PSP acknowledgement", payment: "Payment acceptance or settlement",
-    amount: "Amount", payee: "Payee", reference: "Reference", scope: "Scope",
-    noPayment: "This operation does not initiate a payment.",
+    wallet: "Wallet confirmation", psp: "Provider response", payment: "Payment status",
+    amount: "Amount", payee: "Payee", merchant: "Demo Merchant", reference: "Reference", scope: "Scope",
+    noPayment: "No payment is made",
     types: {
       PAYMENT: "Payment confirmation", LOGIN_RISK_TRANSACTION: "Risk-based login",
       ACCOUNT_ACCESS: "Account access", E_MANDATE: "Electronic mandate",
@@ -190,8 +192,11 @@ const COPY = {
       LOGIN_RISK_TRANSACTION: "Sign in to the demo account", ACCOUNT_ACCESS: "Read the demo account balance only",
       E_MANDATE: "Authorize a synthetic recurring debit mandate",
     },
-    actions: { VALID: "Successful authentication", REFUSED: "Wallet refusal", CANCELLED: "User cancellation",
-      ACK: "PSP acknowledgement", OUTAGE: "PSP outage", SETTLED: "Settle payment", DECLINED: "Decline payment" },
+    actions: { VALID: "Confirm in the wallet", REFUSED: "Refuse in the wallet", CANCELLED: "Cancel request",
+      ACK: "Record provider acknowledgement", OUTAGE: "Record provider outage", SETTLED: "Mark as settled", DECLINED: "Mark as declined" },
+    outcomes: { PENDING: "Awaiting response", NOT_STARTED: "Payment has not started", VALID: "Confirmed in the wallet",
+      REFUSED: "Refused in the wallet", CANCELLED: "Request cancelled", ACK: "Acknowledged by the provider",
+      OUTAGE: "Provider is unavailable", SETTLED: "Payment settled", DECLINED: "Payment declined" },
   },
 };
 
@@ -211,7 +216,7 @@ function transactionDetails(copy, lang, transaction, stage) {
   const next = { wallet: copy.nextWallet, psp: copy.nextPsp, payment: copy.nextPayment, done: copy.nextDone };
   return `<section aria-labelledby="details"><h2 id="details">${copy.types[transaction.type]}</h2>
 <dl class="key-facts">
-${payment ? `<div>${field(copy.amount, amount)}</div><div>${field(copy.payee, payment.payee.name)}</div>` : ""}
+${payment ? `<div>${field(copy.amount, amount)}</div><div>${field(copy.payee, copy.merchant)}</div>` : ""}
 <div>${field(copy.stage, copy[stage])}</div><div>${field(copy.next, next[stage])}</div></dl>
 ${copy.scopes[transaction.type] ? `<p>${copy.scopes[transaction.type]}</p>` : ""}
 </section>`;
@@ -236,14 +241,13 @@ ${hidden("csrf", csrf)}${hidden("id", id)}${hidden("binding", binding)}${hidden(
 <fieldset><legend>${label}</legend>
 <div class="actions">${choices.map((choice) => `<button name="outcome" value="${choice}">${copy.actions[choice]}</button>`).join("")}</div>
 </fieldset></form>`;
-  const result = (name, value, label) => `<div><dt>${label}</dt>
-<dd id="${name}-outcome" data-outcome="${value}">${copy.actions[value] ?? (value === "PENDING" ? copy.pending : copy.notStarted)}</dd></div>`;
+  const result = (name, value, label, description = copy.outcomes[value]) => `<div><dt>${label}</dt>
+<dd id="${name}-outcome" data-outcome="${value}">${description}</dd></div>`;
   return `<div role="status"><dl class="results">
 ${result("wallet", wallet, copy.wallet)}
 ${result("psp", psp, copy.psp)}
-${result("payment", payment, copy.payment)}
+${result("payment", payment, copy.payment, type === "PAYMENT" ? copy.outcomes[payment] : copy.noPayment)}
 </dl></div>
-${type === "PAYMENT" ? "" : `<p>${copy.noPayment}</p>`}
 ${controls("wallet", copy.wallet, stage === "wallet" ? ["VALID", "REFUSED", "CANCELLED"] : [])}
 ${controls("psp", copy.psp, stage === "psp" ? ["ACK", "OUTAGE"] : [])}
 ${controls("payment", copy.payment, stage === "payment" ? ["SETTLED", "DECLINED"] : [])}
@@ -253,16 +257,16 @@ ${stage === "done" ? `<a class="recovery" href="/?lang=${lang}">${copy.another}<
 function render(lang, state, csrf, transaction) {
   const view = (lang) => {
     const copy = COPY[lang];
-  const start = csrf && `<form method="post" action="/start?lang=${lang}">
+    const start = csrf ? `<form method="post" action="/start?lang=${lang}">
 ${hidden("csrf", csrf)}${hidden("profile", PROFILE)}
 <label for="transaction-type">${copy.empty}</label>
 <select id="transaction-type" name="transaction_type" required>
 ${Object.entries(copy.types).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}
-</select> <button>${copy.start}</button></form>`;
+</select> <button>${copy.start}</button></form>` : `<a class="recovery" href="/?lang=${lang}">${copy.home}</a>`;
     const stage = transaction ? actionStage(transaction) : undefined;
     const content = transaction
       ? transactionDetails(copy, lang, transaction, stage) + outcomes(copy, lang, csrf, transaction, stage) + technicalDetails(copy, transaction)
-      : start || "";
+      : start;
     return { title: copy.title, message: copy[state], content };
   };
   return page({ lang, state, view });

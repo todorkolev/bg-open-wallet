@@ -54,6 +54,7 @@ export function fixture(now: () => number = Date.now, runId = RUN_ID, profile: V
   const starts: StartRequest[] = [];
   let startFailure: Error | undefined;
   let resultFailure: Error | undefined;
+  let cancellation: Promise<void> | undefined;
   const backend: PortalVerifierTransport = {
     async start(request) {
       starts.push(request);
@@ -65,12 +66,13 @@ export function fixture(now: () => number = Date.now, runId = RUN_ID, profile: V
     },
     async session() { return session; },
     async takeResult() { resultCalls++; if (resultFailure) throw resultFailure; return result; },
-    async cancel() { cancelCalls++; session = undefined; },
+    async cancel() { cancelCalls++; await cancellation; session = undefined; },
   };
   const application = new ReferenceVerifierApplication({ backend, requestStore: persistence.store, now, runId, profile });
   return { application, backend, ...persistence, starts, calls: () => starts.length, resultCalls: () => resultCalls,
     cancelCalls: () => cancelCalls, respond(value: unknown) { result = value; resultFailure = undefined; },
-    refuseStart(error?: Error) { startFailure = error; }, refuseResult(error: Error) { resultFailure = error; } };
+    refuseStart(error?: Error) { startFailure = error; }, refuseResult(error: Error) { resultFailure = error; },
+    deferCancellation(pending: Promise<void>) { cancellation = pending; } };
 }
 
 export async function listen(application: ReferenceVerifierApplication) {

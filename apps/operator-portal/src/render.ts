@@ -16,7 +16,7 @@ type Page = {
 };
 
 export function text(locale: Locale, key: string): string {
-  return copy[key as keyof typeof copy]?.[locale === "bg" ? 0 : 1] ?? key;
+  return Object.hasOwn(copy, key) ? copy[key as keyof typeof copy][locale === "bg" ? 0 : 1] : key;
 }
 
 function escape(value: unknown): string {
@@ -70,10 +70,12 @@ export function renderPage(page: Page): string {
       ? field(action, "digest", "changeDigest", 'minlength="64" maxlength="64"') +
         select(`${action}-purpose`, "purpose", PURPOSES) + field(action, "expiresAt", "expiryExample", 'maxlength="24"') : ""}
     ${field(action, "approval", "approvalSignature", 'maxlength="8192" spellcheck="false"')}
-    <button type="submit">${t("submit")}</button></form></details>`).join("")}</div></section>` : "";
+    <button type="submit">${t(`submit.${action}`)}</button></form></details>`).join("")}</div></section>` : "";
 
+  const reason = receipt?.reason;
+  const receiptReason = reason ? t(Object.hasOwn(copy, reason) ? reason : "receiptReasonUnknown") : "";
   const notice = receipt ? `<section class="notice" aria-labelledby="receipt-title" role="status" aria-live="polite">
-    <h2 id="receipt-title">${t("receipt")}</h2><p>${phase(receipt.state)} ${receipt.reason ? t(receipt.reason) : ""}</p>
+    <h2 id="receipt-title">${t("receipt")}</h2><p>${phase(receipt.state)} ${receiptReason}</p>
     ${receipt.reference ? `<p>${t("reference")} <code>${escape(receipt.reference)}</code></p>` : ""}
     ${receipt.auditReference ? `<p>${t("auditReference")} <code>${escape(receipt.auditReference)}</code></p>` : ""}
     <a href="${localized}">${t(config.id)}</a></section>`
@@ -87,7 +89,7 @@ export function renderPage(page: Page): string {
   `<script src="${path}/session.js" defer></script>` : ""}</head>
 <body${session ? ` data-expiry="${session.remaining}"` : ""}>
 <a class="skip" href="#main">${t("skip")}</a>
-<header><div class="utility"><span>BG Open Wallet / ${t("portal")}</span>
+<header><div class="utility"><span>${t("brand")} / ${t("portal")}</span>
 <nav aria-label="${t("language")}"><a href="${path}?lang=bg" lang="bg" hreflang="bg"${locale === "bg" ? ' aria-current="true"' : ""}>Български</a>
 <a href="${path}?lang=en" lang="en" hreflang="en"${locale === "en" ? ' aria-current="true"' : ""}>English</a></nav></div></header>
 <main id="main" tabindex="-1">

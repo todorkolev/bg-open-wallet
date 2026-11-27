@@ -387,6 +387,67 @@ test("pinned axe covers legacy and FULL verifier screens in BG and EN", async (t
   t.diagnostic(`axe scans: ${scans}, violations: 0`);
 });
 
+test("Node Verifier preserves the handoff across poll failures and expires it during a stalled cancel", async (t) => {
+  const subject = fixture();
+  const portal = await listen(subject.application);
+  const chrome = await launchChrome();
+  t.after(async () => {
+    await portal.close();
+    subject.close();
+    chrome.cdp.close();
+    const stopped = new Promise((resolve) => chrome.process.once("exit", resolve));
+    chrome.process.kill("SIGTERM");
+    await stopped;
+    await rm(chrome.profile, { recursive: true, force: true });
+  });
+  const { cdp, sessionId } = chrome;
+  const run = (expression: string) => evaluate(cdp, sessionId, expression, true);
+  const wait = (expression: string) => waitFor(cdp, sessionId, expression);
+  await navigate(cdp, sessionId, `${portal.base}/?lang=en`);
+  subject.refuseResult(new VerifierBackendError("BACKEND_UNAVAILABLE", 503));
+  await run("document.querySelector('#start').click()");
+  await wait("document.querySelector('#retry')?.hidden === false");
+  assert.equal(subject.resultCalls(), 1);
+  const handoff = `document.querySelector('svg.wallet-qr') !== null &&
+    !document.querySelector('#qr-payload').closest('details').open && !document.querySelector('#cancel').disabled`;
+  assert.equal(await run(handoff), true);
+  const reference = await run(`sessionStorage.getItem('verifier:${LOGIN.useCaseId}')`);
+  assert.match(reference, /^[A-Za-z0-9_-]{43}$/);
+
+  await run(`{
+    const original = window.fetch;
+    window.fetch = (path, options) => {
+      if (path.startsWith('/api/presentation-results?')) {
+        window.fetch = original;
+        window.pollNetworkFailure = true;
+        return Promise.reject(new TypeError('Network unavailable'));
+      }
+      return original(path, options);
+    };
+    document.querySelector('#retry').click();
+  }`);
+  await wait("window.pollNetworkFailure && document.querySelector('#retry')?.hidden === false");
+  assert.equal(await run(handoff), true);
+  assert.equal(await run(`sessionStorage.getItem('verifier:${LOGIN.useCaseId}')`), reference);
+  subject.respond(null);
+  await run("document.querySelector('#retry').click()");
+  await wait("document.querySelector('#retry').hidden && document.querySelector('#status').textContent === ''");
+  assert.equal(subject.resultCalls(), 2);
+
+  const cancellation = Promise.withResolvers<void>();
+  subject.deferCancellation(cancellation.promise);
+  try {
+    await run("document.querySelector('#cancel').click()");
+    assert.equal(await run("document.querySelector('#cancel').disabled && !!document.querySelector('svg.wallet-qr')"), true);
+    await run("{ const now = Date.now(); Date.now = () => now + 300001; }");
+    await wait("document.querySelector('#failure-heading')?.textContent === 'The request has expired'");
+    assert.equal(subject.cancelCalls(), 1);
+    assert.equal(await run(`document.querySelector('svg.wallet-qr, a[href^="openid4vp:"]') === null && sessionStorage.length === 0`), true);
+  } finally {
+    cancellation.resolve();
+  }
+});
+
 test("static Verifier keeps a scannable handoff after a failed poll and clears it at every terminal boundary", async (t) => {
   const { createServer } = await import("node:http");
   const assets = new Map(await Promise.all([
@@ -413,7 +474,7 @@ test("static Verifier keeps a scannable handoff after a failed poll and clears i
     }
     const reply = (value: unknown, status = 200) =>
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
-    if (path === "/api/portal/capabilities") return reply({ useCases: [LOGIN.useCaseId], assisted: true });
+    if (path === "/api/portal/capabilities") return reply({ useCases: [LOGIN.useCaseId, AGE_PROOF.useCaseId, MEMBERSHIP.useCaseId], assisted: true });
     if (path === "/auth/portal/session") return reply({ csrfToken: "fixture" });
     if (path === "/api/portal/assisted/start") return reply({ reference: REQUEST_ID }, 201);
     if (path === "/api/portal/assisted/complete") {
@@ -456,22 +517,50 @@ test("static Verifier keeps a scannable handoff after a failed poll and clears i
   await size(1280, 860);
   await navigate(cdp, sessionId, `http://127.0.0.1:${address.port}/`);
   await wait("!document.getElementById('start').disabled");
-  assert.deepEqual(await run("Array.from(document.querySelector('#use-case').options, option => option.value)"), [LOGIN.useCaseId]);
+  assert.deepEqual(await run("Array.from(document.querySelector('#use-case').options, option => option.value)"),
+    [LOGIN.useCaseId, AGE_PROOF.useCaseId, MEMBERSHIP.useCaseId]);
+  assert.equal(await run("document.querySelector('#use-case option').textContent"), "Вход с данни за самоличност");
+  assert.equal(await run("document.querySelector('#language-nav').getAttribute('aria-label')"), "Език");
   assert.equal(await run("['start', 'decline'].every(id => document.getElementById(id).getBoundingClientRect().bottom <= innerHeight)"), true);
   assert.deepEqual(await axeViolations(cdp, sessionId, source), []);
   await size(360, 800);
   assert.equal(await run("document.documentElement.scrollWidth <= innerWidth"), true);
   await size(1280, 860);
 
-  await click("decline");
-  await wait("!document.getElementById('assisted').hidden");
-  await click("complete-assisted");
-  await wait("document.getElementById('assisted').hidden");
-  assert.equal(alternativeCompletions, 1);
+  const select = (id: string) => run(`{
+    const useCase = document.getElementById('use-case');
+    useCase.value = ${JSON.stringify(id)};
+    useCase.dispatchEvent(new Event('change'));
+  }`);
+  const getDisclosure = () => run("['controller', 'recipient', 'basis'].map(id => document.getElementById(id).textContent)");
+  await select(AGE_PROOF.useCaseId);
+  assert.deepEqual(await getDisclosure(), ["Услуга за членство Б", "Услуга за членство Б", "За тази демонстрация не е декларирано законово основание."]);
+  await select(MEMBERSHIP.useCaseId);
+  assert.deepEqual(await getDisclosure(), ["Услуга за членство А", "Услуга за членство А", "За тази демонстрация не е декларирано законово основание."]);
+  assert.equal(await run("document.getElementById('intermediary').textContent"), "Електронна услуга за вход");
+  for (const locale of ["bg", "en"]) {
+    if (locale === "en") await click("language");
+    const before = await getDisclosure();
+    await click("decline");
+    await wait("!document.getElementById('assisted').hidden");
+    assert.equal(await run("document.querySelector('#assisted #disclosure').getBoundingClientRect().height > 0"), true);
+    assert.deepEqual(await getDisclosure(), before);
+    assert.equal(await run("document.getElementById('complete-assisted').textContent"),
+      locale === "bg" ? "Продължи без портфейл" : "Continue without a wallet");
+    assert.deepEqual(await axeViolations(cdp, sessionId, source), [], `${locale}/assisted`);
+    await click("complete-assisted");
+    await wait("document.getElementById('assisted').hidden");
+  }
+  assert.deepEqual(await getDisclosure(), ["Membership service A", "Membership service A", "No statutory basis is declared for this demonstration."]);
+  assert.equal(await run("document.querySelector('#language-nav').getAttribute('aria-label')"), "Language");
+  assert.equal(alternativeCompletions, 2);
+  await select(LOGIN.useCaseId);
+  await click("language");
 
   await click("start");
   await wait(qr);
   assert.equal(await run("document.getElementById('wallet').getAttribute('href')"), ENGAGEMENT);
+  assert.equal(await run("document.getElementById('wallet-payload').open"), false);
   assert.equal(await run(`${qr}.getAttribute('role')`), "img");
   assert.deepEqual(await axeViolations(cdp, sessionId, source), []);
   await wait("!document.getElementById('retry').hidden");
@@ -480,6 +569,7 @@ test("static Verifier keeps a scannable handoff after a failed poll and clears i
   assert.match(await run(`${qr}.getAttribute('aria-label')`), /^QR code/);
   await click("retry");
   await wait("document.getElementById('result').dataset.state === 'INDETERMINATE'");
+  assert.match(await run("document.getElementById('findings').textContent"), /The result could not be confirmed/);
   assert.equal(await run(`${qr} === null`), true);
   assert.equal(pollCalls, 2);
 
@@ -500,7 +590,7 @@ test("static Verifier keeps a scannable handoff after a failed poll and clears i
   await wait(qr);
   await run("window.dispatchEvent(new PageTransitionEvent('pagehide'))");
   assert.equal(await run(`${qr} === null && !document.getElementById('wallet').hasAttribute('href')`), true);
-  t.diagnostic("static axe scans: 2, violations: 0");
+  t.diagnostic("static axe scans: 4, violations: 0");
 });
 
 test("the portal has no result without a reachable backend and rejects client-supplied verdicts", async (t) => {
@@ -562,9 +652,9 @@ test("FULL portal HTML and HTTP expose only the scoped actors, claims and typed 
   t.after(close);
   for (const [locale, ageName, memberName, endActor, intermediary] of [
     ["bg", "Доказателство за навършени 18 години",
-      "Проверка на членство през браузъра", "Крайна доверяваща се страна (RP)", "Посредник"],
-    ["en", "Proof of age 18 or over",
-      "Browser membership verification", "End relying party (RP)", "Intermediary"],
+      "Проверка на членство през браузъра", "Услуга, която ще получи данните", "Посредник"],
+    ["en", "Proof of age: 18 or older",
+      "Browser membership verification", "Service receiving your data", "Intermediary"],
   ] as const) {
     const home = await fetch(`${base}/?lang=${locale}`);
     const homeHtml = await home.text();

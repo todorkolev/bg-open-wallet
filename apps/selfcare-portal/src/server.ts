@@ -106,8 +106,14 @@ function recoveryRequest(value: Record<string, unknown>): RecoveryRequest {
 
 export function createSelfCareServer(application = new SelfCareApplication(), provider?: FullProvider) {
   return createServer(async (request, response) => {
-    const url = new URL(request.url ?? "/", "http://127.0.0.1");
     try {
+      let url: URL;
+      try {
+        url = new URL(request.url ?? "/", "http://127.0.0.1");
+      } catch {
+        json(response, 400, { error: "MALFORMED_INPUT_REJECTED" });
+        return;
+      }
       if (provider !== undefined) {
         if (request.method === "GET" && ["/", "/enroll", "/status", "/multi-unit", "/migration"].includes(url.pathname)) {
           html(response, renderFullScreen(locale(url), url.pathname));

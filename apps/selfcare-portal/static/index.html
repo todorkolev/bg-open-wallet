@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>Грижа за портфейла</title>
+  <title>Управление на портфейла</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -12,15 +12,15 @@
   <a class="skip" href="#main" data-copy="skip">Към съдържанието</a>
   <header>
     <div class="shell masthead">
-      <p class="wordmark">BG Open Wallet</p>
-      <nav aria-label="Language">
+      <p class="wordmark" data-copy="brand">Български цифров портфейл</p>
+      <nav aria-label="Език" data-label="language">
         <button id="language" type="button" lang="en">English</button>
       </nav>
     </div>
   </header>
   <main class="shell" id="main">
     <nav class="page-nav" aria-label="Раздели" data-label="navigation">
-      <a id="home-link" href="/" data-copy="home">Грижа за портфейла</a>
+      <a id="home-link" href="/" data-copy="home">Управление на портфейла</a>
       <a id="rights-link" href="/rights" data-copy="rights">Права върху личните данни</a>
     </nav>
     <section id="rights-view" aria-labelledby="rights-heading" hidden>
@@ -29,11 +29,11 @@
       <p data-copy="rightsNext">Използвайте контакта в уведомлението за поверителност на доставчика или на услугата, при която сте представили данните.</p>
     </section>
     <div id="wallet-view">
-    <h1 data-copy="title">Грижа за портфейла</h1>
+    <h1 data-copy="title">Управление на портфейла</h1>
     <section aria-labelledby="login-heading" id="sign-in">
       <h2 id="login-heading" data-copy="signIn">Вход с ключ за достъп</h2>
       <form id="login">
-        <label for="login-account" data-copy="account">Препратка към профила</label>
+        <label for="login-account" data-copy="account">Код на профила</label>
         <input id="login-account" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="username" spellcheck="false">
         <div class="actions">
           <button type="submit" data-copy="prepareLogin">Подготви вход</button>
@@ -45,9 +45,9 @@
       <h2 id="enroll-heading" data-copy="enroll">Настройте независим ключ за възстановяване</h2>
       <p class="description" data-copy="enrollDetails">Използвайте данните от започнатото активиране. Изберете ключ за достъп, който ще остане достъпен, ако загубите устройството с портфейла.</p>
       <form id="enroll">
-        <label for="enroll-account" data-copy="account">Препратка към профила</label>
+        <label for="enroll-account" data-copy="account">Код на профила</label>
         <input id="enroll-account" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false">
-        <label for="enroll-attempt" data-copy="attempt">Идентификатор на активирането</label>
+        <label for="enroll-attempt" data-copy="attempt">Номер на активирането</label>
         <input id="enroll-attempt" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false">
         <label for="enroll-secret" data-copy="secret">Код за свързване от портфейла</label>
         <input id="enroll-secret" type="password" required pattern="[A-Za-z0-9_\-]{43}" maxlength="43" autocomplete="off">
@@ -61,7 +61,7 @@
     <div id="protected" hidden>
       <section aria-labelledby="units-heading">
         <div class="section-title">
-          <h2 id="units-heading" data-copy="units">Устройства на портфейла</h2>
+          <h2 id="units-heading" data-copy="units">Устройства</h2>
           <button id="logout" type="button" class="secondary" data-copy="logout">Излез</button>
         </div>
         <button id="load-units" type="button" class="secondary" data-copy="refresh">Обнови устройствата</button>
@@ -72,8 +72,8 @@
           <select id="unit" required></select>
           <label for="action" data-copy="action">Действие при загубено устройство</label>
           <select id="action">
-            <option value="HOLD" data-copy="hold">Временно блокиране</option>
-            <option value="REVOKE" data-copy="revoke">Окончателно прекратяване</option>
+            <option value="HOLD" data-copy="hold">Блокирай достъпа временно</option>
+            <option value="REVOKE" data-copy="revoke">Спри достъпа от това устройство</option>
           </select>
           <p class="description" data-copy="revokeDetails">Действието засяга само избраното устройство. Окончателното прекратяване е необратимо.</p>
           <p id="action-summary" aria-live="polite" hidden></p>
@@ -91,7 +91,7 @@
       </section>
       <section aria-labelledby="migration-heading">
         <h2 id="migration-heading" data-copy="migration">Прехвърляне към ново устройство</h2>
-        <p class="description" data-copy="migrationDetails">Изберете вид запис за указания. Изборът на конкретните записи и шифроването на TS10 файла се извършват в стария портфейл.</p>
+        <p class="description" data-copy="migrationDetails">Изберете вид запис за указания. Изборът на конкретните записи и криптирането на файла за прехвърляне се извършват в стария портфейл.</p>
         <form id="migration">
           <label for="scope" data-copy="scope">Записи за прехвърляне</label>
           <select id="scope">
@@ -106,7 +106,7 @@
         <ol id="migration-steps" hidden></ol>
         <h3 data-copy="activation">Потвърдете активирането на ново устройство</h3>
         <form id="activation">
-          <label for="activation-attempt" data-copy="attempt">Идентификатор на активирането</label>
+          <label for="activation-attempt" data-copy="attempt">Номер на активирането</label>
           <input id="activation-attempt" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false">
           <label for="activation-secret" data-copy="secret">Код за свързване от портфейла</label>
           <input id="activation-secret" type="password" required pattern="[A-Za-z0-9_\-]{43}" maxlength="43" autocomplete="off">

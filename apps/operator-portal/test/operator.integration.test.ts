@@ -3,6 +3,7 @@ import { generateKeyPairSync, sign, verify } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { MODULES, moduleConfig, type Module, type Role } from "../src/profile.ts";
+import { renderPage } from "../src/render.ts";
 import { AUDIT_EVENT, DIGEST, EPOCH, HOP_ID, POPULATED, STAMP, claims, command, csrf, harness, jwt } from "./support.ts";
 
 const fixtures = [
@@ -13,6 +14,24 @@ const fixtures = [
   ["approval", ["KEY_CUSTODIAN"]],
   ["approval", ["MAKER"]],
 ] as const satisfies readonly (readonly [Module, readonly Role[]])[];
+
+test("operator receipts localize refusals and unknown reasons in both languages", () => {
+  for (const [locale, refused, fallback, submit] of [
+    ["bg", "Нямате разрешение за това действие.", "Подробности за резултата липсват.", "Изпрати за одобрение"],
+    ["en", "You are not authorized to perform this action.", "No further details are available.", "Submit for approval"],
+  ] as const) {
+    const render = (reason: string) => renderPage({
+      config: moduleConfig("approval"), locale, state: "populated",
+      session: { csrf: "fixture", roles: ["MAKER"], remaining: 60 },
+      receipt: { state: "FAILED", reason },
+    });
+    assert.ok(render("ACTION_REFUSED").includes(refused));
+    assert.ok(render("ACTION_REFUSED").includes(`<button type="submit">${submit}</button>`));
+    const unknown = render("UNRECOGNIZED_RECEIPT_REASON");
+    assert.ok(unknown.includes(fallback));
+    assert.doesNotMatch(unknown, /UNRECOGNIZED_RECEIPT_REASON/);
+  }
+});
 
 for (const [id, roles] of fixtures) {
   test(`Keycloak signs in ${roles.join("+")} to ${id} with an isolated module cookie`, async t => {
@@ -248,7 +267,7 @@ test("provider registration and release-bound catalogue separate TS2 receipt, pu
   const checker = (await app.login(["CHECKER", "REGISTRAR"])).cookie!;
   const view = await app.data(maker);
   const makerCsrf = csrf(view.text);
-  assert.match(view.text, /TS2 receipt/);
+  assert.match(view.text, /Delivery receipt/);
   assert.match(view.text, /Simulated publication/);
   assert.match(view.text, /Common catalogue/);
   assert.match(view.text, /Unqualified/);

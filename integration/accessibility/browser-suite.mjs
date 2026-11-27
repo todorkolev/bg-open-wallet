@@ -10,9 +10,13 @@ if (repositoryRoot === undefined) throw new Error("REPOSITORY_ROOT_MISSING");
 const selectedIndex = process.argv.indexOf("--test");
 const selected = selectedIndex < 0 ? undefined : process.argv[selectedIndex + 1];
 
-const CHROME_PATH = "/work/web-dependencies/browser/chrome-headless-shell-linux64/chrome-headless-shell";
-const CHROME_LIBRARY_PATH = "/work/web-dependencies/runtime/usr/lib/x86_64-linux-gnu:/work/web-dependencies/browser/chrome-headless-shell-linux64";
-const AXE_ARCHIVE = "/dependencies/web/npm/axe-core-4.10.3.tgz";
+const WORK_ROOT = process.env.BGOW_ACCESSIBILITY_WORK_ROOT ?? "/work";
+const WEB_RUNTIME = join(WORK_ROOT, "web-dependencies");
+const CHROME_DIRECTORY = join(WEB_RUNTIME, "browser/chrome-headless-shell-linux64");
+const CHROME_PATH = join(CHROME_DIRECTORY, "chrome-headless-shell");
+const CHROME_LIBRARY_PATH = `${join(WEB_RUNTIME, "runtime/usr/lib/x86_64-linux-gnu")}:${CHROME_DIRECTORY}`;
+const WEB_DEPENDENCIES = process.env.BGOW_ACCESSIBILITY_WEB_DEPENDENCIES ?? "/dependencies/web";
+const AXE_ARCHIVE = join(WEB_DEPENDENCIES, "npm/axe-core-4.10.3.tgz");
 const EXPECTED_AXE_VERSION = "4.10.3";
 const EXPECTED_AXE_INTEGRITY = "sha512-Xm7bpRXnDSX2YE2YFfBk2FnF0ep6tmG7xPh8iHee8MIcrgq762Nkce856dYtJYLkuIoYZvGfTs/PbZhideTcEg==";
 const SELFCARE_PATHS = ["/", "/status", "/recovery", "/notices", "/support", "/rights"];
@@ -36,9 +40,9 @@ const { createVerifierServer } = await import(moduleUrl("apps/verifier/src/serve
 
 async function exactAxeSource() {
   try {
-    await stat("/dependencies/web");
+    await stat(WEB_DEPENDENCIES);
   } catch {
-    throw new Error("WEB_DEPENDENCY_MOUNT_MISSING:/dependencies/web");
+    throw new Error(`WEB_DEPENDENCY_MOUNT_MISSING:${WEB_DEPENDENCIES}`);
   }
   const lock = JSON.parse(await readFile(join(repositoryRoot, "package-lock.json"), "utf8"));
   const entry = lock.packages?.["node_modules/axe-core"];
@@ -69,6 +73,7 @@ class Cdp {
       const pending = this.#pending.get(message.id);
       if (pending === undefined) return;
       this.#pending.delete(message.id);
+      clearTimeout(pending.timeout);
       if (message.error !== undefined) pending.reject(new Error(JSON.stringify(message.error)));
       else pending.resolve(message.result);
     });
@@ -86,26 +91,35 @@ class Cdp {
   send(method, params = {}, sessionId) {
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
+      const timeout = setTimeout(() => {
+        this.#pending.delete(id);
+        reject(new Error(`CDP_TIMEOUT:${method}`));
+      }, 10_000);
+      this.#pending.set(id, { resolve, reject, timeout });
       this.#socket.send(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }));
     });
   }
 
-  close() { this.#socket.close(); }
+  close() {
+    for (const pending of this.#pending.values()) {
+      clearTimeout(pending.timeout);
+      pending.reject(new Error("CDP_CLOSED"));
+    }
+    this.#pending.clear();
+    this.#socket.close();
+  }
 }
 
 async function launchChrome() {
-  const profile = mkdtempSync("/work/accessibility-browser-");
+  const env = { ...process.env, HOME: join(WEB_RUNTIME, "home"), LD_LIBRARY_PATH: CHROME_LIBRARY_PATH };
+  const manifest = JSON.parse(await readFile(join(repositoryRoot, "scripts/build/web-dependencies.manifest.json"), "utf8"));
+  const version = execFileSync(CHROME_PATH, ["--version"], { env, encoding: "utf8" }).trim();
+  assert(version === `Google Chrome for Testing ${manifest.browser.version}`, `CHROME_VERSION_MISMATCH:${version}`);
+  const profile = mkdtempSync(join(WORK_ROOT, "accessibility-browser-"));
   const browser = spawn(CHROME_PATH, [
     "--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-proxy-server",
-    "--remote-debugging-port=0", "--remote-allow-origins=*", `--user-data-dir=${profile}`, "about:blank",
-  ], {
-    env: {
-      ...process.env,
-      HOME: "/work/web-dependencies/home",
-      LD_LIBRARY_PATH: CHROME_LIBRARY_PATH,
-    },
-  });
+    "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank",
+  ], { env: { ...env, TMPDIR: profile } });
   const webSocketUrl = await new Promise((resolve, reject) => {
     let output = "";
     const timeout = setTimeout(() => reject(new Error(`CHROME_START_TIMEOUT:${output}`)), 15_000);
@@ -126,8 +140,6 @@ async function launchChrome() {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   await cdp.send("Page.enable", {}, sessionId);
-  await cdp.send("Runtime.enable", {}, sessionId);
-  await cdp.send("Accessibility.enable", {}, sessionId);
   return { browser, cdp, profile, sessionId };
 }
 
@@ -149,8 +161,9 @@ async function listen(server) {
 }
 
 async function navigate(chrome, url) {
-  await chrome.cdp.send("Page.navigate", { url }, chrome.sessionId);
-  await waitFor(chrome, "document.readyState==='complete'", "PAGE_LOAD_TIMEOUT");
+  const navigation = await chrome.cdp.send("Page.navigate", { url }, chrome.sessionId);
+  assert(!navigation.errorText, `PAGE_NAVIGATION_FAILED:${navigation.errorText}`);
+  await waitFor(chrome, `location.href===${JSON.stringify(url)} && document.readyState==='complete'`, "PAGE_LOAD_TIMEOUT");
 }
 
 async function evaluate(chrome, expression) {
@@ -192,7 +205,8 @@ async function pressEnter(chrome, selector) {
 }
 
 async function axeAudit(chrome, axeSource, label) {
-  await evaluate(chrome, axeSource);
+  const evaluated = await chrome.cdp.send("Runtime.evaluate", { expression: axeSource }, chrome.sessionId);
+  assert(!evaluated.exceptionDetails, `AXE_SOURCE_EVALUATION_FAILED:${label}`);
   const violations = await evaluate(chrome,
     "axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21aa','wcag22aa']}})" +
     ".then(r=>r.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>n.target)})))",
@@ -373,25 +387,32 @@ async function runAxePinAndRules() {
 }
 
 async function operatePageByKeyboard(chrome, page) {
+  const url = new URL(page.url);
+  const bg = url.searchParams.get("lang") === "bg";
   if (page.kind === "selfcare") {
     await evaluate(chrome, "document.querySelector('#account-reference').value='synthetic-accessibility-account'");
     await pressEnter(chrome, "#prepare-authentication");
     await waitFor(chrome, "!document.querySelector('#cancel-authentication').disabled", `SELFCARE_DYNAMIC_STATUS:${page.label}`);
     await pressEnter(chrome, "#cancel-authentication");
     await waitFor(chrome, "document.querySelector('#cancel-authentication').disabled", `SELFCARE_KEYBOARD_CANCEL:${page.label}`);
-    if (new URL(page.url).pathname === "/rights") {
+    if (url.pathname === "/status") {
+      assert(await evaluate(chrome, "!document.querySelector('option[value=HOLD], option[value=REVOKE]')"),
+        `SELFCARE_UNTARGETED_DEVICE_ACTION:${page.label}`);
+    }
+    if (url.pathname === "/rights") {
       await pressEnter(chrome, "#rights-form button");
       await waitFor(chrome, "!document.querySelector('#outcome-panel').hidden", `SELFCARE_KEYBOARD_RIGHTS:${page.label}`);
     }
   } else if (page.kind === "verifier") {
     await pressEnter(chrome, "#start");
-    await waitFor(chrome, "document.querySelector('#result [role=status]')!==null", `VERIFIER_KEYBOARD_START:${page.label}`);
+    await waitFor(chrome, "document.querySelector('#result #failure-heading')!==null", `VERIFIER_KEYBOARD_START:${page.label}`);
     await navigate(chrome, page.url);
     await pressEnter(chrome, "#decline");
     await waitFor(chrome, "location.pathname.startsWith('/assisted/')", `VERIFIER_KEYBOARD_DECLINE:${page.label}`);
   } else {
     await pressEnter(chrome, "#complete-assisted");
-    await waitFor(chrome, "document.querySelector('#status').textContent.includes('TEST_ONLY_ALTERNATIVE_COMPLETED')", `ASSISTED_KEYBOARD_COMPLETE:${page.label}`);
+    const completed = bg ? "Завършихте алтернативата." : "You completed the alternative.";
+    await waitFor(chrome, `document.querySelector('#status').textContent === ${JSON.stringify(completed)}`, `ASSISTED_KEYBOARD_COMPLETE:${page.label}`);
   }
 }
 
@@ -445,10 +466,11 @@ async function runDynamicStateErrorTimeoutNoColour() {
       assert(initial.status.length > 0 && initial.disabled && initial.ariaLive === "polite", `STATE_SEMANTICS:${locale}`);
       await evaluate(chrome, "document.querySelector('#support-form button').disabled=false");
       await pressEnter(chrome, "#support-form button");
-      await waitFor(chrome, "document.querySelector('#status').textContent.includes('SESSION_REJECTED')", `ERROR_DYNAMIC_TEXT:${locale}`);
+      const expired = locale === "bg" ? "Защитената сесия изтече." : "The protected session expired.";
+      await waitFor(chrome, `document.querySelector('#status').textContent === ${JSON.stringify(expired)}`, `ERROR_DYNAMIC_TEXT:${locale}`);
       const tree = await chrome.cdp.send("Accessibility.getFullAXTree", {}, chrome.sessionId);
       const hasStatus = tree.nodes.some((node) => node.role?.value === "status" && !node.ignored);
-      const hasErrorText = tree.nodes.some((node) => String(node.name?.value).includes("SESSION_REJECTED"));
+      const hasErrorText = tree.nodes.some((node) => String(node.name?.value).includes(expired));
       const exposed = hasStatus && hasErrorText;
       assert(exposed, `AX_DYNAMIC_ERROR_NOT_EXPOSED:${locale}`);
       await noColourOnlyAudit(chrome, `dynamic:${locale}`);

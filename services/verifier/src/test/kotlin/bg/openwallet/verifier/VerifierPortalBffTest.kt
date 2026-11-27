@@ -85,9 +85,10 @@ internal fun verifierBffStaticAssets() {
 internal fun withVerifierBff(
     backend: PresentationBackend,
     trustedProxyCidrs: List<String> = listOf("127.0.0.1/32"),
+    useCases: Set<String> = setOf("RP-SYN-EGOV-LOGIN"),
     test: (VerifierBffClient) -> Unit,
 ) {
-    VerifierHttpServer(InetSocketAddress("127.0.0.1", 0), backend, "A".repeat(32), trustedProxyCidrs).use { server ->
+    VerifierHttpServer(InetSocketAddress("127.0.0.1", 0), backend, "A".repeat(32), trustedProxyCidrs, useCases).use { server ->
         server.start()
         VerifierBffClient(server.port).use(test)
     }

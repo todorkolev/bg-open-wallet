@@ -131,6 +131,7 @@ services:
       - ./.runtime/material/rp-root.key:/run/material/rp-root.key:ro
       - ./.runtime/material/rp-root.pub:/run/material/rp-root.pub:ro
       - ./.runtime/material/pid-iaca.der:/run/material/pid-iaca.der:ro
+      - ./.runtime/material/pid-sd-jwt.pub:/run/material/pid-sd-jwt.pub:ro
     healthcheck:
       <<: *jvm-health
       test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8082/health']

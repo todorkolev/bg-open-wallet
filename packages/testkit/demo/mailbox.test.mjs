@@ -7,7 +7,7 @@ import { delivered, noticeInput, subject } from "./test-fixture.mjs";
 const DAY = 86_400_000;
 const start = Date.parse("2026-08-20T09:00:00Z");
 const flush = () => new Promise(setImmediate);
-const content = /notice-body|synthetic wallet unit has been revoked|Тестовата инстанция на портфейла е отменена/;
+const content = /notice-body|This device's access to the wallet has been permanently revoked|Достъпът до портфейла от това устройство е окончателно прекратен/;
 const bindingFor = ({ run_id, destination }) => ({ run_id, destination, read_action: READ_ACTION });
 
 test("CTR-015 rejects private fields, content injection, malformed destinations and wrong profiles", async (t) => {
@@ -119,6 +119,7 @@ async function assertRefusal(response, state, status, original) {
   assert.doesNotMatch(html, content);
   assert.ok(!html.includes(original));
   assert.equal(response.headers.get("set-cookie"), null);
+  return html;
 }
 
 test("consumed challenge reveals zero content", async (t) => {
@@ -141,7 +142,20 @@ test("expired challenge reveals zero content", async (t) => {
   const access = await delivered(app);
   const browser = await app.browser();
   app.advance(300_000);
-  await assertRefusal(await browser.post("/read", access), "expired", 410, access.challenge);
+  const html = await assertRefusal(await browser.post("/read", access), "expired", 410, access.challenge);
+  assert.match(html, /Ask the sender for a new code\./);
+  assert.match(html, /Поискайте нов код от подателя на известието\./);
+});
+
+test("an expired Mailbox session offers a localized return link without a form or hidden data", async (t) => {
+  const app = await subject(t, "mailbox");
+  const access = await delivered(app);
+  const browser = await app.browser("bg");
+  app.advance(15 * 60_000);
+  const html = await assertRefusal(await browser.post("/read", access), "refused", 403, access.challenge);
+  assert.match(html, /<a class="recovery" href="\/\?lang=bg">Към началната страница<\/a>/);
+  assert.match(html, /<a class="recovery" href="\/\?lang=en">Return to the start page<\/a>/);
+  assert.doesNotMatch(html, /<form|name="csrf"/);
 });
 
 test("wrong run reveals zero content", async (t) => {

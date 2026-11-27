@@ -21,9 +21,10 @@ class VerifierHttpServer(
     token: String,
     trustedProxyCidrs: List<String> = System.getenv("BGOW_VERIFIER_TRUSTED_PROXY_CIDRS").orEmpty()
         .split(',').map(String::trim).filter(String::isNotEmpty),
+    portalUseCases: Set<String> = configuredPortalUseCases(),
 ) : AutoCloseable {
     private val bearer = "Bearer ${token.also { require(it.matches(Regex("[A-Za-z0-9_-]{32,256}"))) }}".toByteArray(UTF_8)
-    private val portal = VerifierPortalBff(backend, trustedProxyCidrs)
+    private val portal = VerifierPortalBff(backend, trustedProxyCidrs, portalUseCases)
     private val server = HttpServer.create(address.also {
         require(it.address?.isLoopbackAddress == true) { "terminate TLS at the local ingress" }
     }, 16)

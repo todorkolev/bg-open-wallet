@@ -39,7 +39,7 @@ header { background: #fff; border-bottom: 1px solid var(--line); }
 }
 .utility { min-height: 4rem; padding-block: .65rem; }
 .brand { margin: 0; font-weight: 720; color: var(--ink); }
-.brand span { margin-inline-start: .6rem; padding-inline-start: .6rem; border-inline-start: 1px solid var(--line); }
+.brand [data-copy="portal"] { margin-inline-start: .6rem; padding-inline-start: .6rem; border-inline-start: 1px solid var(--line); }
 nav { display: flex; flex-wrap: wrap; gap: 1.1rem; }
 nav a { display: inline-flex; align-items: center; min-height: 2.75rem; padding-inline: .15rem; }
 nav [aria-current] { color: var(--ink); text-decoration-thickness: .16em; font-weight: 720; }
@@ -111,7 +111,7 @@ code { overflow-wrap: anywhere; }
   .shell { width: calc(100% - 2rem); }
   main { padding-top: 1.5rem; }
   h1 { font-size: 1.75rem; }
-  .brand span { display: block; margin: 0; padding: 0; border: 0; }
+  .brand [data-copy="portal"] { display: block; margin: 0; padding: 0; border: 0; }
   .filters > div { flex-basis: 100%; }
 }
 

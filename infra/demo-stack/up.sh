@@ -110,8 +110,10 @@ if [[ ! -s .runtime/pid.env ]]; then
   mv -- .runtime/pid.env.new .runtime/pid.env
 fi
 sed -n 's/^BGOW_PID_IACA_CERTIFICATE_DER=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-iaca.der
+sed -n 's/^BGOW_PID_SD_JWT_PUBLIC_KEY_X509=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-sd-jwt.pub
 test -s .runtime/material/pid-iaca.der
-chmod 0644 .runtime/material/pid-iaca.der
+test -s .runtime/material/pid-sd-jwt.pub
+chmod 0644 .runtime/material/pid-iaca.der .runtime/material/pid-sd-jwt.pub
 
 mkdir -p .runtime/web/packages/testkit
 cp operator-reads.mjs .runtime/web/

@@ -24,9 +24,13 @@ private val PORTAL_INTENTS = mapOf(
     "RP-SYN-DEMO-MEMBERSHIP-A" to PresentationIntent(BROWSER_INTERMEDIARY_ROUTE, setOf("given_name", "member")),
 )
 
+internal fun configuredPortalUseCases(): Set<String> =
+    System.getenv("BGOW_VERIFIER_PORTAL_USE_CASES")?.split(',')?.toSet() ?: setOf(PID_USE_CASE_ID)
+
 internal class VerifierPortalBff(
     private val backend: PresentationBackend,
     trustedProxyCidrs: List<String>,
+    private val useCases: Set<String>,
 ) {
     private class Rejected(val status: Int, val code: String) : RuntimeException(code)
     private data class Session(
@@ -41,9 +45,6 @@ internal class VerifierPortalBff(
     private val proxy = PortalProxy(trustedProxyCidrs)
     private val entropy = SystemEntropy()
     private val sessions = mutableMapOf<String, Session>()
-    // Only advertise lanes explicitly composed by the deployment.
-    private val useCases = System.getenv("BGOW_VERIFIER_PORTAL_USE_CASES")?.split(',')?.toSet() ?: setOf(PID_USE_CASE_ID)
-
     init { require(useCases.isNotEmpty() && PORTAL_INTENTS.keys.containsAll(useCases)) }
 
     fun handles(path: String) = path.startsWith("/api/portal/") || path.startsWith("/auth/portal/")
@@ -160,7 +161,8 @@ internal class VerifierPortalBff(
         val input = input(exchange)
         require(input.keys == setOf("useCaseId"))
         val useCaseId = input["useCaseId"] as? String ?: reject(400, "REQUEST_REJECTED")
-        val intent = PORTAL_INTENTS[useCaseId] ?: throw VerifierRefusal(RefusalCode.UNSUPPORTED_ROUTE)
+        if (useCaseId !in useCases) throw VerifierRefusal(RefusalCode.UNSUPPORTED_ROUTE)
+        val intent = PORTAL_INTENTS.getValue(useCaseId)
         if (intent.routeId == BROWSER_INTERMEDIARY_ROUTE && session.origin != "https://$MEMBERSHIP_HOST") {
             reject(403, "BROWSER_ORIGIN_MISMATCH")
         }

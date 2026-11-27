@@ -145,9 +145,13 @@ private fun migrate() {
     val password = env("BGOW_DEMO_MIGRATION_PASSWORD")
     for (database in listOf("wallet", "abca", "pid")) {
         val jdbcUrl = "jdbc:postgresql://postgres:5432/$database"
-        val runtimeRole = if (database == "wallet") "wallet_runtime" else "pid_runtime"
         val location = if (database == "pid") "classpath:db/migration" else "filesystem:/migrations/$database"
         Flyway.configure().dataSource(jdbcUrl, "demo_migration", password).locations(location).load().migrate()
+        val runtimeRole = when (database) {
+            "wallet" -> "wallet_runtime"
+            "pid" -> "pid_runtime"
+            else -> continue
+        }
         DriverManager.getConnection(jdbcUrl, "demo_migration", password).use { connection ->
             connection.autoCommit = false
             connection.createStatement().use { statement ->

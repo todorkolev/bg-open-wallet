@@ -22,10 +22,11 @@ const messages = {
     readNotice: "Използвайте еднократния код от известието в пощенската кутия.",
     unitRejected: "Изберете устройство от актуалния списък.",
     activationApproved: "Активирането е потвърдено. Довършете го в новия портфейл.",
+    unknownStatus: "Неизвестно състояние",
     states: {
       INSTALLED: "Инсталирано", OPERATIONAL: "Активно", VALID: "Валидно",
       HELD: "Устройството е временно блокирано.",
-      REVOKED: "Устройството е окончателно прекратено.",
+      REVOKED: "Достъпът до портфейла от това устройство е окончателно прекратен.",
       PENDING: "Действието още се обработва.",
     },
   },
@@ -42,18 +43,19 @@ const messages = {
     unavailable: "The provider connection was interrupted. Check the status before trying the action again.",
     error: "The action could not be completed.",
     rateLimited: "Too many attempts. Try again later.",
-    unitsEmpty: "There are no Wallet Units for this account.",
-    unitsLoaded: "Wallet Unit statuses are up to date.",
-    unit: "Wallet Unit",
+    unitsEmpty: "There are no devices for this account.",
+    unitsLoaded: "Device statuses are up to date.",
+    unit: "Device",
     target: "Confirm this action for device",
     checkStatus: "Refresh the device list to check the status.",
     readNotice: "Use the one-time code from the sender to read the notice in the mailbox.",
-    unitRejected: "Choose a Wallet Unit from the current list.",
+    unitRejected: "Choose a device from the current list.",
     activationApproved: "Activation approved. Finish activating in the new wallet.",
+    unknownStatus: "Unknown status",
     states: {
       INSTALLED: "Installed", OPERATIONAL: "Operational", VALID: "Valid",
-      HELD: "The Wallet Unit is temporarily held.",
-      REVOKED: "The Wallet Unit is permanently revoked.",
+      HELD: "This device is temporarily held.",
+      REVOKED: "This device's access to the wallet has been permanently revoked.",
       PENDING: "The action is still being processed.",
     },
   },
@@ -61,6 +63,7 @@ const messages = {
 
 export const FULL_CLIENT_SCRIPT = `
 const copy = ${JSON.stringify(messages)}[document.documentElement.lang];
+const deviceStatus = (state) => Object.hasOwn(copy.states, state) ? copy.states[state] : copy.unknownStatus;
 const profile = ${JSON.stringify(WEBAUTHN_PROFILE)};
 const element = (id) => document.getElementById(id);
 const enrollmentForm = element("enrollment-form");
@@ -339,7 +342,7 @@ unitSelect?.addEventListener("change", updateTarget);
 element("full-action")?.addEventListener("change", updateTarget);
 
 function showOutcome(result, action, unitReference) {
-  const label = copy.states[result.state] ?? copy.error;
+  const label = deviceStatus(result.state);
   element("unit-action").textContent = action + " · " + unitReference;
   element("unit-result").textContent = label;
   element("unit-next").textContent = result.state === "REVOKED" ? copy.readNotice : copy.checkStatus;
@@ -359,7 +362,8 @@ async function loadUnits(current) {
     const reference = document.createElement("code");
     reference.className = "unit-reference";
     reference.textContent = unit.unitReference;
-    item.append(label + " · " + (copy.states[unit.state] ?? copy.error), reference);
+    item.dataset.state = unit.state;
+    item.append(label + " · " + deviceStatus(unit.state), reference);
     inventory.append(item);
     if (unit.state !== "REVOKED") {
       const option = new Option(label + " · " + unit.unitReference, unit.unitReference);

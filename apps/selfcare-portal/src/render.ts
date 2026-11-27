@@ -45,47 +45,41 @@ const pathLabels = Object.freeze({
 
 const controls = Object.freeze({
   bg: Object.freeze({
-    account: "Непрозрачна препратка към профил",
-    action: "Действие с устройството",
+    account: "Код на профила",
+    action: "Устройства",
     activation: "Вид активиране",
     authenticate: "Потвърди с независим ключ за достъп",
     authentication: "Защитена сесия",
     cancel: "Отмени започнатото потвърждение",
     controller: "Идентификатор на администратора",
     factors: "Допълнителни фактори",
-    hold: "Постави в изчакване",
     lostOverlap: "Изгубеното устройство все още е активно",
     notice: "Изпрати известие за прекратяване",
     outcome: "Резултат от действието",
     prepare: "Започни потвърждение",
     recovery: "Поискай възстановяване",
-    revoke: "Прекрати устройството",
     rights: "Подай искане към администратора",
-    runScope: "Обхват на синтетичното изпълнение",
-    sendAction: "Изпрати действието",
+    runScope: "Код на тестовата сесия",
     state: "Етап на искането",
     support: "Създай заявка за помощ",
     units: "Зареди състоянието на устройството",
   }),
   en: Object.freeze({
-    account: "Opaque account reference",
-    action: "Device action",
+    account: "Account reference",
+    action: "Devices",
     activation: "Activation kind",
     authenticate: "Confirm with an independent passkey",
     authentication: "Protected session",
     cancel: "Cancel the pending confirmation",
     controller: "Controller identifier",
     factors: "Additional factors",
-    hold: "Place on hold",
     lostOverlap: "The lost device is still active",
     notice: "Queue the revocation notice",
     outcome: "Action result",
     prepare: "Start confirmation",
     recovery: "Request recovery",
-    revoke: "Revoke the device",
     rights: "Submit the controller request",
-    runScope: "Synthetic run scope",
-    sendAction: "Send device action",
+    runScope: "Test session code",
     state: "Request stage",
     support: "Create support request",
     units: "Load device status",
@@ -110,10 +104,7 @@ function authenticationControls(locale: Locale): string {
 function statusControls(locale: Locale): string {
   const copy = controls[locale];
   return `<section class="card" aria-labelledby="device-actions-heading"><h2 id="device-actions-heading">${copy.action}</h2>
-    <div class="actions"><button id="load-units" type="button" data-session-required disabled>${copy.units}</button></div>
-    <form id="lifecycle-form" aria-describedby="status"><label for="lifecycle-action">${copy.action}</label>
-      <select id="lifecycle-action" name="action"><option value="HOLD">${copy.hold}</option><option value="REVOKE">${copy.revoke}</option></select>
-      <button type="submit" data-session-required disabled>${copy.sendAction}</button></form></section>`;
+    <div class="actions"><button id="load-units" type="button" data-session-required disabled>${copy.units}</button></div></section>`;
 }
 
 function recoveryControls(locale: Locale): string {
@@ -175,7 +166,7 @@ export function renderScreen(input: ScreenRenderInput): string {
   const navigation = SCREEN_PATHS.map((item, index) =>
     `<li><a${item === path ? ' aria-current="page"' : ""} href="${item}?lang=${locale}">${pathLabels[locale][index]}</a></li>`).join("");
   return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escape(heading)} — ${copy.title}</title><style>${style}</style></head>
-  <body><header><div><h1>${copy.title}</h1><a hreflang="${other}" href="${path}?lang=${other}">${copy.language}</a></div></header>
+  <body><header><div><h1>${copy.title}</h1><a lang="${other}" hreflang="${other}" href="${path}?lang=${other}">${copy.language}</a></div></header>
   <main id="main"><nav aria-label="${copy.navigation}"><ul>${navigation}</ul></nav>
   <section class="card" aria-labelledby="screen-heading"><h2 id="screen-heading">${escape(heading)}</h2><p>${escape(body)}</p></section>
   ${authenticationControls(locale)}${pageControls(path, locale)}
@@ -195,21 +186,22 @@ const sensitivePaths=new Set(['/status','/recovery','/notices','/support']);
 function base64urlBytes(value){const normalized=value.replaceAll('-','+').replaceAll('_','/');const binary=atob(normalized+'==='.slice((normalized.length+3)%4));return Uint8Array.from(binary,character=>character.charCodeAt(0));}
 function base64url(value){let binary='';for(const byte of new Uint8Array(value))binary+=String.fromCharCode(byte);return btoa(binary).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');}
 const vocabulary = {
-  bg: {action:'Действие',result:'Резултат',next:'Следваща стъпка',reference:'Номер на искането',empty:'Няма устройства за този профил.',status:'Проверка на състоянието',
-    HOLD:'Временно блокиране',REVOKE:'Окончателно прекратяване',recovery:'Възстановяване',notice:'Известие',support:'Поддръжка',rights:'Права върху данните',
+  bg: {action:'Действие',result:'Резултат',next:'Следваща стъпка',reference:'Номер на искането',unknownStatus:'Неизвестно състояние',empty:'Няма устройства за този профил.',status:'Проверка на състоянието',
+    recovery:'Възстановяване',notice:'Известие',support:'Поддръжка',rights:'Права върху данните',
     INSTALLED:'Инсталирано',OPERATIONAL:'Активно',VALID:'Валидно',HELD:'Временно блокирано',REVOKED:'Окончателно прекратено',
     QUEUED:'Заявката е на опашка.',PENDING:'Заявката се обработва.',ACCEPTED:'Заявката е приета.',intake:'Искането е регистрирано.',
     verification:'Искането се проверява.',scoped:'Обхватът е определен.',store:'Проверява се хранилището.',processor:'Искането е при обработващия данните.',backup:'Проверяват се резервните копия.',partial:'Искането е изпълнено частично.',retained:'Данните се запазват.',completed:'Искането е изпълнено.',
     AUTHORIZED:'Възстановяването е разрешено.',continueRecovery:'Продължете активирането в портфейла.',
     follow:'Запазете номера на искането, ако ви е нужен за справка.'},
-  en: {action:'Action',result:'Outcome',next:'Next step',reference:'Request reference',empty:'There are no Wallet Units for this account.',status:'Check status',
-    HOLD:'Temporary hold',REVOKE:'Permanent revocation',recovery:'Recovery',notice:'Notice',support:'Support',rights:'Personal data rights',
+  en: {action:'Action',result:'Outcome',next:'Next step',reference:'Request reference',unknownStatus:'Unknown status',empty:'There are no devices for this account.',status:'Check status',
+    recovery:'Recovery',notice:'Notice',support:'Support',rights:'Personal data rights',
     INSTALLED:'Installed',OPERATIONAL:'Operational',VALID:'Valid',HELD:'Temporarily held',REVOKED:'Permanently revoked',
     QUEUED:'The request is queued.',PENDING:'The request is processing.',ACCEPTED:'The request was accepted.',intake:'The request was registered.',
     verification:'The request is being verified.',scoped:'The scope was defined.',store:'The data store is being checked.',processor:'The processor is reviewing the request.',backup:'Backups are being checked.',partial:'The request was partially fulfilled.',retained:'The data was retained.',completed:'The request was completed.',
     AUTHORIZED:'Recovery was authorized.',continueRecovery:'Continue activation in the wallet.',
     follow:'Keep the request reference if you need to follow up.'}
 }[locale];
+const deviceStates=new Set(['INSTALLED','OPERATIONAL','VALID','HELD','REVOKED','PENDING']);
 function show(action,value){
   outcomePanel.hidden=false;
   unitList.hidden=true;
@@ -237,8 +229,7 @@ async function perform(action){try{await action();}catch(error){status.textConte
 authenticationForm?.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{const body=await send('/api/auth/challenges',jsonOptions({accountReference:account.value}));challengeState={accountReference:account.value,challenge:body.challenge,publicKey:body.publicKey};completeButton.disabled=false;cancelButton.disabled=false;status.textContent=text.challenge;});});
 cancelButton?.addEventListener('click',()=>perform(async()=>{await send('/api/auth/cancellations',jsonOptions({challenge:challengeState.challenge}));challengeState=null;completeButton.disabled=true;cancelButton.disabled=true;status.textContent=text.cancelled;}));
 completeButton?.addEventListener('click',()=>perform(async()=>{if(challengeState===null)throw new Error('CHALLENGE_NOT_ACTIVE');const publicKey={...challengeState.publicKey,challenge:base64urlBytes(challengeState.publicKey.challenge),allowCredentials:challengeState.publicKey.allowCredentials.map(item=>({...item,id:base64urlBytes(item.id)}))};const credential=await navigator.credentials.get({publicKey});if(credential===null)throw new Error('ASSERTION_REJECTED');const assertion={authenticatorData:base64url(credential.response.authenticatorData),clientDataJSON:base64url(credential.response.clientDataJSON),credentialId:base64url(credential.rawId),signature:base64url(credential.response.signature)};const body=await send('/api/auth/assertions',jsonOptions({accountReference:challengeState.accountReference,assertion}));challengeState=null;completeButton.disabled=true;cancelButton.disabled=true;setSession(body);status.textContent=text.ready;}));
-document.querySelector('#load-units')?.addEventListener('click',()=>perform(async()=>{clearProtected();if(session===null)throw new Error('SESSION_REJECTED');const body=await send('/api/units',{headers:{authorization:'Bearer '+session.sessionId}});unitList.replaceChildren(...body.units.map(unit=>{const item=document.createElement('li');item.textContent=unit.unitReference+' — '+(vocabulary[unit.state]??text.success);return item;}));outcomePanel.hidden=false;unitList.hidden=false;outcome.textContent='';status.textContent=body.units.length?text.success:vocabulary.empty;}));
-document.querySelector('#lifecycle-form')?.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{clearProtected();const action=document.querySelector('#lifecycle-action').value;show(action,await send('/api/lifecycle-actions',jsonOptions({action},true)));});});
+document.querySelector('#load-units')?.addEventListener('click',()=>perform(async()=>{clearProtected();if(session===null)throw new Error('SESSION_REJECTED');const body=await send('/api/units',{headers:{authorization:'Bearer '+session.sessionId}});unitList.replaceChildren(...body.units.map(unit=>{const item=document.createElement('li');item.dataset.state=unit.state;item.textContent=unit.unitReference+' — '+(deviceStates.has(unit.state)?vocabulary[unit.state]:vocabulary.unknownStatus);return item;}));outcomePanel.hidden=false;unitList.hidden=false;outcome.textContent='';status.textContent=body.units.length?text.success:vocabulary.empty;}));
 document.querySelector('#recovery-form')?.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{clearProtected();const activationKind=document.querySelector('#activation-kind').value;const request={activationKind,factors:[...document.querySelectorAll('input[name="factor"]:checked')].map(input=>input.value),lostUnitOverlap:document.querySelector('#lost-unit-overlap').checked};if(activationKind==='LOST_UNIT_REPLACEMENT')request.lostUnitPrerequisite='COMPLETE_UNIT_TERMINAL_WIA_KA_INVALID_OUTBOX_COMMIT';show('recovery',await send('/api/recovery',jsonOptions(request,true)));});});
 document.querySelector('#send-notice')?.addEventListener('click',()=>perform(async()=>{clearProtected();show('notice',await send('/api/notices',jsonOptions({},true)));}));
 document.querySelector('#support-form')?.addEventListener('submit',event=>{event.preventDefault();perform(async()=>{clearProtected();show('support',await send('/api/support',jsonOptions({runScope:document.querySelector('#run-scope').value},true)));});});
@@ -250,54 +241,54 @@ export function renderFullScreen(locale: Locale, path = "/enroll"): string {
   const migration = path === "/migration";
   const inventory = path === "/multi-unit" || path === "/status";
   const copy = locale === "bg" ? {
-    language: "English", title: "Грижа за портфейла",
+    language: "English", title: "Управление на портфейла",
     heading: "Настройте независим ключ за възстановяване",
     details: "Използвайте данните от започнатото активиране. Изберете ключ за достъп, който ще остане достъпен, ако загубите устройството с портфейла. След създаването потвърдете с новия ключ.",
     activate: "След записването на ключа завършете активирането в портфейла. После влезте тук с ключа си.",
-    account: "Препратка към профила", attempt: "Идентификатор на активирането", secret: "Код за свързване от портфейла",
+    account: "Код на профила", attempt: "Номер на активирането", secret: "Код за свързване от портфейла",
     prepare: "Подготви записване", create: "Създай ключ за достъп", cancel: "Отмени",
     signIn: "Вход с ключ за достъп",
     startSignIn: "Подготви вход", confirmSignIn: "Потвърди входа",
-    device: "Устройства на портфейла", load: "Провери устройствата",
+    device: "Устройства", load: "Провери устройствата",
     selectUnit: "Устройство за действието", unitPlaceholder: "Изберете устройство",
     activateUnit: "Потвърдете активиране на ново устройство",
-    activationDetails: "Започнете активиране в новия портфейл. Въведете идентификатора и кода от него, след което потвърдете с независимия си ключ за достъп.",
+    activationDetails: "Започнете активиране в новия портфейл. Въведете номера на активирането и кода за свързване от портфейла, след което потвърдете с независимия си ключ за достъп.",
     activationConfirm: "Потвърди с ключ за достъп",
     activationReceipt: "Потвърждение за активиране",
     migration: "Прехвърляне към ново устройство",
     scopeHeading: "Изберете какво да прехвърлите",
     scopeSteps: [
-      "В стария портфейл изберете кои записи да включите в шифрования TS10 файл. За допустимите удостоверения изберете само данни за преиздаване или пълно прехвърляне.",
+      "В стария портфейл изберете кои записи да включите в криптирания файл за прехвърляне. За допустимите удостоверения изберете само данни за преиздаване или пълно прехвърляне.",
       "Новият портфейл създава свои ключове. Частните ключове остават на устройството, което ги е създало. Издателят преиздава удостоверенията, обвързани с устройство.",
-      "Потвърдете активирането тук с независимия си ключ за достъп. Довършете активирането и отворете шифрования файл в новия портфейл. Там ще видите резултата за всеки запис.",
+      "Потвърдете активирането тук с независимия си ключ за достъп. Довършете активирането и отворете криптирания файл за прехвърляне в новия портфейл. Там ще видите резултата за всеки запис.",
     ],
-    action: "Действие при загубено устройство", hold: "Временно блокиране",
-    revoke: "Окончателно прекратяване", confirmAction: "Потвърди действието с ключа",
+    action: "Действие при загубено устройство", hold: "Блокирай достъпа временно",
+    revoke: "Спри достъпа от това устройство", confirmAction: "Потвърди действието с ключа",
     mailbox: "Отвори пощенската кутия",
   } : {
-    language: "Български", title: "Wallet self-care",
+    language: "Български", title: "Manage your wallet",
     heading: "Set up an independent recovery passkey",
     details: "Use the details from your pending activation. Choose a passkey you can still access if you lose the device that holds your wallet. After creating it, confirm with your new passkey.",
     activate: "After saving the passkey, finish activation in the wallet. Then sign in here with your passkey.",
-    account: "Account reference", attempt: "Activation identifier", secret: "Binding code from your wallet",
+    account: "Account reference", attempt: "Activation reference", secret: "Linking code from your wallet",
     prepare: "Prepare enrollment", create: "Create passkey", cancel: "Cancel",
     signIn: "Sign in with a passkey",
     startSignIn: "Prepare sign-in", confirmSignIn: "Confirm sign-in",
-    device: "Wallet Units", load: "Check Wallet Units",
-    selectUnit: "Wallet Unit for this action", unitPlaceholder: "Select a Wallet Unit",
-    activateUnit: "Approve activation of a fresh Wallet Unit",
-    activationDetails: "Start activation in the new wallet. Enter its activation identifier and binding code, then confirm with your independent recovery passkey.",
+    device: "Devices", load: "Check devices",
+    selectUnit: "Device for this action", unitPlaceholder: "Select a device",
+    activateUnit: "Approve activation of a new device",
+    activationDetails: "Start activation in the new wallet. Enter the activation reference and linking code from the wallet, then confirm with your independent recovery passkey.",
     activationConfirm: "Confirm with your passkey",
     activationReceipt: "Activation confirmation",
-    migration: "Move to a new Wallet Unit",
+    migration: "Move to a new device",
     scopeHeading: "Choose what to move",
     scopeSteps: [
-      "In the old wallet, choose the items to include in the encrypted TS10 file. For eligible credentials, choose either metadata for reissuance or full transfer.",
+      "In the old wallet, choose the items to include in the encrypted transfer file. For eligible credentials, choose either metadata for reissuance or full transfer.",
       "The new wallet creates its own keys. Private keys stay on the device that created them. The issuer reissues device-bound credentials.",
-      "Use your independent recovery passkey here to approve activation. Finish activating the new wallet and open the encrypted file there. The new wallet shows the result for each item.",
+      "Use your independent recovery passkey here to approve activation. Finish activating the new wallet and open the encrypted transfer file there. The new wallet shows the result for each item.",
     ],
-    action: "Action for a lost device", hold: "Temporarily hold the unit",
-    revoke: "Permanently revoke the unit", confirmAction: "Confirm the action with your passkey",
+    action: "Action for a lost device", hold: "Temporarily block access from this device",
+    revoke: "Revoke access from this device", confirmAction: "Confirm the action with your passkey",
     mailbox: "Open the mailbox",
   };
   const title = migration ? copy.migration : inventory ? copy.device : copy.title;

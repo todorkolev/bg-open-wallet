@@ -1,20 +1,21 @@
 const copy = {
   portal: ["Операторски портал", "Operator portal"],
+  brand: ["Български цифров портфейл", "BG Open Wallet"],
   skip: ["Към основното съдържание", "Skip to main content"],
   language: ["Език", "Language"],
-  login: ["Вход чрез Keycloak", "Sign in with Keycloak"],
+  login: ["Вход в модула", "Sign in to the module"],
   logout: ["Изход", "Sign out"],
   signedOut: ["Излязохте от модула.", "You signed out of the module."],
   signIn: ["Влезте с разрешение за този модул и потвърдете самоличността си с устойчив на фишинг метод.",
     "Sign in with access to this module and verify your identity with a phishing-resistant method."],
   audit: ["Одитен преглед", "Audit viewer"],
-  "audit.help": ["Събития с идентификатори, валидни само в рамките на един преход между услуги.", "Events use identifiers scoped to a single hop."],
+  "audit.help": ["Номерата на събитията са валидни само в услугата, която ги е издала.", "Event references are valid only in the service that issued them."],
   "rp-registrar": ["Регистър на доверяващите се страни", "Relying party registrar"],
   "rp-registrar.help": ["Прегледайте статуса в регистъра и решението за допускане от проверяващата услуга.",
     "Inspect registry status and the admission decision from the verifier service."],
   "provider-registrar": ["Регистър на доставчиците", "Provider registrar"],
-  "provider-registrar.help": ["Прегледайте регистрацията, разписката TS2 и публикуването поотделно.",
-    "Inspect registration, the TS2 receipt and publication separately."],
+  "provider-registrar.help": ["Прегледайте регистрацията, разписката за предаване и публикуването.",
+    "Review the registration, delivery receipt and publication."],
   incident: ["Управление на инциденти", "Incident review"],
   "incident.help": ["Проследете констатациите, решенията, изпълнението и изпращането на уведомления.",
     "Track findings, decisions, execution and dispatch."],
@@ -36,7 +37,7 @@ const copy = {
   providers: ["Доставчици", "Providers"],
   catalogue: ["Общ каталог", "Common catalogue"],
   incidents: ["Инциденти", "Incidents"],
-  hopId: ["Локален идентификатор", "Hop-local ID"],
+  hopId: ["Номер на събитието в тази услуга", "Event reference in this service"],
   occurredAt: ["Време (UTC)", "Time (UTC)"],
   event: ["Събитие", "Event"],
   outcome: ["Резултат", "Outcome"],
@@ -45,7 +46,7 @@ const copy = {
   status: ["Статус", "Status"],
   admission: ["Допускане от проверяващата услуга", "Verifier admission"],
   category: ["Категория", "Category"],
-  transport: ["Разписка TS2", "TS2 receipt"],
+  transport: ["Разписка за предаване", "Delivery receipt"],
   publication: ["Симулирано публикуване", "Simulated publication"],
   releaseDigest: ["Отпечатък на изданието", "Release digest"],
   snapshotDigest: ["Отпечатък на версията", "Snapshot digest"],
@@ -69,9 +70,21 @@ const copy = {
   command: ["Действия", "Actions"],
   commandHelp: ["Въведете подписаното от вас одобрение за точната промяна. Нов запис започва с версия 0.",
     "Enter your signed approval for the exact change. Use version 0 for a new record."],
-  submit: ["Изпрати", "Submit"],
+  "submit.REGISTER_RP": ["Подай заявка за регистрация", "Submit registration request"],
+  "submit.SUSPEND_RP": ["Поискай спиране на регистрацията", "Request suspension"],
+  "submit.REINSTATE_RP": ["Поискай възстановяване на регистрацията", "Request reinstatement"],
+  "submit.REGISTER_PROVIDER": ["Подай заявка за регистрация на доставчик", "Submit provider registration request"],
+  "submit.PUBLISH_SNAPSHOT": ["Поискай публикуване на версията", "Request publication"],
+  "submit.APPROVE_CHANGE": ["Одобри промяната", "Approve change"],
+  "submit.TRIAGE": ["Изпрати оценката за одобрение", "Submit assessment for approval"],
+  "submit.CONTAIN": ["Поискай ограничаване на инцидента", "Request incident containment"],
+  "submit.REQUEST_REVOCATION_NOTICE": ["Поискай уведомление за отнемане", "Request a revocation notice"],
+  "submit.REQUEST_RELEASE": ["Изпрати за одобрение", "Submit for approval"],
+  "submit.REQUEST_CATALOGUE_CHANGE": ["Изпрати промяната за одобрение", "Submit catalogue change for approval"],
+  "submit.REQUEST_KEY_ACTION": ["Изпрати операцията с ключ за одобрение", "Submit key operation for approval"],
   receipt: ["Резултат от изпращането", "Submission result"],
-  auditReference: ["Локален одитен идентификатор", "Hop-local audit reference"],
+  receiptReasonUnknown: ["Подробности за резултата липсват.", "No further details are available."],
+  auditReference: ["Номер на одитното събитие в тази услуга", "Audit event reference in this service"],
   denied: ["Достъпът е отказан.", "Access was refused."],
   expired: ["Сесията е изтекла. Влезте отново.", "Your session expired. Sign in again."],
   error: ["Услугата временно е недостъпна.", "The service is temporarily unavailable."],
@@ -378,7 +391,7 @@ function renderReceipt(result) {
   receipt.dataset.state = result.state;
   const heading = element("h3", text("receipt"));
   receipt.replaceChildren(heading, phase);
-  if (result.reason) receipt.append(element("p", text(result.reason)));
+  if (result.reason) receipt.append(element("p", text(Object.hasOwn(copy, result.reason) ? result.reason : "receiptReasonUnknown")));
   for (const key of ["reference", "auditReference"]) {
     if (result[key]) {
       const line = element("p", `${text(key)} `);
@@ -430,7 +443,7 @@ function renderCommand(command, active, views) {
   for (const name of ["reference", "version", ...command.fields, "approval"]) {
     form.append(active.options[name] ? selectField(name, active.options[name]) : inputField(name));
   }
-  const submit = element("button", text("submit"));
+  const submit = element("button", text(`submit.${command.action}`));
   form.append(submit);
   const kind = recordTables[command.action];
   const target = kind ? bindRecord(form, command.action, views.find((view) => view.kind === kind)?.rows ?? [], submit) : undefined;

@@ -17,7 +17,7 @@ const labels = Object.freeze({
     scan: "Сканирайте кода с портфейла си.",
     assistedHelp: "Можете да завършите демонстрацията без портфейл и без да предоставяте лични данни.",
     assistedDone: "Завършихте алтернативата.",
-    complete: "Завърши алтернативата",
+    complete: "Продължи без портфейл",
     controller: "Деклариран администратор",
     disclosure: "Поискана информация",
     language: "English",
@@ -25,8 +25,8 @@ const labels = Object.freeze({
     recipient: "Получател",
     retention: "Срок за изтриване",
     start: "Продължи с портфейл",
-    decline: "Откажи портфейла и използвай алтернатива",
-    title: "Референтен проверител",
+    decline: "Избери вариант без портфейл",
+    title: "Проверка с портфейл",
     cases: "Услуги",
     busy: "Създаваме заявката…",
     waiting: "Изчакваме портфейла",
@@ -39,16 +39,18 @@ const labels = Object.freeze({
     refused: "Заявката е отказана",
     error: "Проверката не е достъпна",
     retry: "Създай нова заявка от тази страница.",
+    checkAgain: "Провери отново",
+    pollingError: "Връзката прекъсна. Заявката остава активна до изтичането на срока.",
     yes: "Да",
     no: "Не",
     cancel: "Отмени заявката",
     cancelled: "Заявката е отменена.",
     ageStart: "Поискай доказателство за навършени 18 години",
-    browserStart: "Създай заявка за представяне през браузъра",
+    browserStart: "Подготви проверка в браузъра",
     browserContinue: "Избери цифрово удостоверение в браузъра",
     browserUnavailable: "Браузърът не поддържа представяне на цифрови удостоверения.",
     intermediary: "Посредник",
-    relyingParty: "Крайна доверяваща се страна (RP)",
+    relyingParty: "Услуга, която ще получи данните",
     credentialType: "Вид удостоверение за членство",
     ageResult: "Този тестов резултат не може да се използва за одобряване на операция.",
     forwarding: "Изчакваме избора на удостоверение и изпращането на шифрования отговор…",
@@ -63,7 +65,7 @@ const labels = Object.freeze({
     scan: "Scan this code with your wallet.",
     assistedHelp: "You can complete this demonstration without a wallet or sharing personal data.",
     assistedDone: "You completed the alternative.",
-    complete: "Complete the alternative",
+    complete: "Continue without a wallet",
     controller: "Declared controller",
     disclosure: "Requested information",
     language: "Български",
@@ -71,8 +73,8 @@ const labels = Object.freeze({
     recipient: "Recipient",
     retention: "Deletion deadline",
     start: "Continue with wallet",
-    decline: "Decline the wallet and use an alternative",
-    title: "Reference verifier",
+    decline: "Choose an option without a wallet",
+    title: "Verify with a wallet",
     cases: "Services",
     busy: "Creating the request…",
     waiting: "Waiting for the wallet",
@@ -85,16 +87,18 @@ const labels = Object.freeze({
     refused: "The request was refused",
     error: "Verification is unavailable",
     retry: "Create a new request from this page.",
+    checkAgain: "Check again",
+    pollingError: "The connection was interrupted. The request remains active until it expires.",
     yes: "Yes",
     no: "No",
     cancel: "Cancel request",
     cancelled: "The request was cancelled.",
-    ageStart: "Request an over-18 predicate proof",
-    browserStart: "Create a browser presentation request",
+    ageStart: "Request proof of age: 18 or older",
+    browserStart: "Prepare browser verification",
     browserContinue: "Choose a digital credential in the browser",
     browserUnavailable: "This browser does not support digital credential presentation.",
     intermediary: "Intermediary",
-    relyingParty: "End relying party (RP)",
+    relyingParty: "Service receiving your data",
     credentialType: "Membership credential type",
     ageResult: "This test result cannot be used to approve a transaction.",
     forwarding: "Waiting for credential selection and encrypted forwarding…",
@@ -162,7 +166,7 @@ export function renderHome(useCaseId: string, locale: Locale, profile: VerifierE
     <template id="expired-error">${renderFailure("REQUEST_EXPIRED", 410, locale)}</template>
     ${useCase.channel === BROWSER_CHANNEL ? `<template id="browser-unavailable">${renderFailure("BROWSER_API_UNAVAILABLE", 400, locale)}</template>
     <template id="browser-terminal">${renderFailure("BROWSER_PRESENTATION_TERMINAL", 400, locale)}</template>` : ""}</main>`,
-  `<script type="module" src="/app.js" data-use-case="${useCase.useCaseId}" data-channel="${useCase.channel}" data-claims="${useCase.requestedClaims.join(",")}" data-locale="${locale}" data-busy="${copy.busy}" data-cancelled="${copy.cancelled}" data-forwarding="${copy.forwarding}"></script>`, useCaseId);
+  `<script type="module" src="/app.js" data-use-case="${useCase.useCaseId}" data-channel="${useCase.channel}" data-claims="${useCase.requestedClaims.join(",")}" data-locale="${locale}" data-busy="${copy.busy}" data-cancelled="${copy.cancelled}" data-forwarding="${copy.forwarding}" data-polling-error="${copy.pollingError}"></script>`, useCaseId);
 }
 
 export function renderAssisted(useCaseId: string, reference: string, locale: Locale, profile: VerifierExecutionProfile = E2E_PROFILE): string {
@@ -184,13 +188,13 @@ export function renderWaiting(waiting: PortalWaiting, locale: Locale): string {
   return `<section class="card" aria-labelledby="waiting-heading" data-expires="${waiting.expiresAt}">
     <h2 id="waiting-heading" tabindex="-1">${copy.waiting}</h2><p>${copy.lifetime}</p>
     <p>${copy.remaining} <time id="countdown" role="timer" aria-live="off">05:00</time></p>
-    ${engagement}<div class="actions"><button id="cancel" class="secondary" type="button">${copy.cancel}</button></div></section>`;
+    ${engagement}<div class="actions"><button id="retry" class="secondary" type="button" hidden>${copy.checkAgain}</button><button id="cancel" class="secondary" type="button">${copy.cancel}</button></div></section>`;
 }
 
 const resultCopy: Record<Locale, Record<string, string>> = {
   bg: {
     fallback: "Проверката приключи.", VALID: "Валидно представяне", INVALID: "Невалидно представяне",
-    INDETERMINATE: "Проверката е с неопределен резултат", UNSUPPORTED: "Проверката не се поддържа",
+    INDETERMINATE: "Резултатът не може да бъде потвърден", UNSUPPORTED: "Проверката не се поддържа",
     EXPIRED: "Срокът на заявката изтече", RP_REVOKED: "Регистрацията на проверителя е оттеглена",
     COMBINED_VALIDATED: "Името и членството са потвърдени.", POLICY_INVALID: "Представянето не отговаря на изискванията.",
     NONCE_MISMATCH: "Отговорът не съответства на тази заявка.", STATUS_UNKNOWN: "Статусът на удостоверението не е потвърден.",
@@ -201,11 +205,11 @@ const resultCopy: Record<Locale, Record<string, string>> = {
   },
   en: {
     fallback: "Verification ended.", VALID: "Valid presentation", INVALID: "Invalid presentation",
-    INDETERMINATE: "Verification result is indeterminate", UNSUPPORTED: "Verification is unsupported",
+    INDETERMINATE: "The result could not be confirmed", UNSUPPORTED: "Verification is unsupported",
     EXPIRED: "The request expired", RP_REVOKED: "Verifier registration revoked",
     COMBINED_VALIDATED: "The given name and membership were verified.", POLICY_INVALID: "The presentation did not meet the requirements.",
     NONCE_MISMATCH: "The response does not match this request.", STATUS_UNKNOWN: "Credential status could not be confirmed.",
-    age_at_least_18: "Age 18 or over", proof_cryptography: "Cryptographic proof",
+    age_at_least_18: "18 or older", proof_cryptography: "Cryptographic proof",
     holder_binding: "Holder binding", status: "Credential status", overall: "Overall assessment",
     true: "Yes", false: "No", EXPERIMENTAL_NOT_APPROVED: "Experimental and unapproved",
     NOT_EVALUATED_SYNTHETIC_ONLY: "Status not checked", NON_PRODUCTION: "Demonstration result",
@@ -270,15 +274,17 @@ const status = document.querySelector('#status');
 const result = document.querySelector('#result');
 const start = document.querySelector('#start');
 const decline = document.querySelector('#decline');
-const { useCase, channel, claims, locale, busy, cancelled, forwarding } = script.dataset;
+const { useCase, channel, claims, locale, busy, cancelled, forwarding, pollingError } = script.dataset;
 const browser = channel === '${BROWSER_CHANNEL}';
 const browserAdapter = browser ? import('/rp-sdk/browser.ts').catch(() => null) : null;
 const key = 'verifier:' + useCase;
 let reference, deadline, timer, pollTimer, browserAbort;
+let cancelling = false;
 let pageActive = true;
 
 function stopWaiting() {
   reference = undefined;
+  cancelling = false;
   if (!browser) sessionStorage.removeItem(key);
   browserAbort?.abort();
   browserAbort = undefined;
@@ -312,12 +318,22 @@ function finishWithTemplate(id) {
   finish({ rendered: document.querySelector('#' + id).innerHTML });
 }
 
+function retryWaiting() {
+  status.textContent = pollingError;
+  document.querySelector('#retry').hidden = false;
+}
+
 async function poll(active) {
+  if (reference !== active || cancelling) return;
+  if (Date.now() >= deadline) return finishWithTemplate('expired-error');
+  document.querySelector('#retry').hidden = true;
   const response = await post('/api/presentation-results', { reference: active });
-  if (reference !== active) return;
+  if (reference !== active || cancelling) return;
+  if (Date.now() >= deadline) return finishWithTemplate('expired-error');
+  if (response.status === 503) return retryWaiting();
   if (response.status === 202) {
-    if (Date.now() >= deadline) finishWithTemplate('expired-error');
-    else pollTimer = setTimeout(() => poll(active), 1000);
+    status.textContent = '';
+    pollTimer = setTimeout(() => poll(active), 1000);
     return;
   }
   finish(response.body);
@@ -326,14 +342,14 @@ async function poll(active) {
 async function presentInBrowser(session, active, button) {
   button.disabled = true;
   const adapter = await browserAdapter;
-  if (reference !== active) return;
+  if (reference !== active || cancelling) return;
   let termination;
-  const terminate = () => reference === active
+  const terminate = () => reference === active && !cancelling
     ? (termination ??= post('/api/presentation-cancellations', { reference: active }))
     : Promise.resolve();
   if (!adapter || !globalThis.DigitalCredential || !navigator.credentials?.get) {
     await terminate();
-    if (reference === active) finishWithTemplate(adapter ? 'browser-unavailable' : 'network-error');
+    if (reference === active && !cancelling) finishWithTemplate(adapter ? 'browser-unavailable' : 'network-error');
     return;
   }
   browserAbort = new AbortController();
@@ -344,7 +360,7 @@ async function presentInBrowser(session, active, button) {
     });
   } catch {
     await terminate();
-    if (reference === active) finishWithTemplate('browser-terminal');
+    if (reference === active && !cancelling) finishWithTemplate('browser-terminal');
     return;
   }
   if (reference === active) await poll(active);
@@ -370,15 +386,26 @@ function wait(body) {
   document.querySelector('#browser-continue')?.addEventListener('click', (event) => {
     void presentInBrowser(body.browserSession, active, event.currentTarget);
   });
+  const retry = document.querySelector('#retry');
+  retry.addEventListener('click', () => void poll(active));
   document.querySelector('#cancel').addEventListener('click', async (event) => {
-    event.currentTarget.disabled = true;
+    const button = event.currentTarget;
+    button.disabled = true;
+    retry.hidden = true;
+    cancelling = true;
     const browserButton = document.querySelector('#browser-continue');
     if (browserButton) browserButton.disabled = true;
     clearTimeout(pollTimer);
-    clearInterval(timer);
-    reference = undefined;
     browserAbort?.abort();
     const response = await post('/api/presentation-cancellations', { reference: active });
+    if (reference !== active) return;
+    if (Date.now() >= deadline) return finishWithTemplate('expired-error');
+    if (response.status === 503) {
+      cancelling = false;
+      button.disabled = false;
+      retryWaiting();
+      return;
+    }
     if (response.status !== 200) return finish(response.body);
     stopWaiting();
     result.replaceChildren();
@@ -411,6 +438,7 @@ window.addEventListener('pagehide', () => {
   clearInterval(timer);
   browserAbort?.abort();
   reference = undefined;
+  cancelling = false;
   status.textContent = '';
   result.replaceChildren();
   start.disabled = false;

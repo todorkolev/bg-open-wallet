@@ -29,13 +29,13 @@ const EXPECTED_PRESENTATION_TEXT = Object.freeze({
   "RP-SYN-EGOV-LOGIN": Object.freeze({
     bg: Object.freeze({
       purpose: "Вход в електронната услуга",
-      disclosureLabels: Object.freeze(["Фамилно име", "Собствено име", "Синтетичен административен номер"]),
+      disclosureLabels: Object.freeze(["Фамилно име", "Собствено име", "Личен административен номер"]),
       controller: "Администратор на услугата за вход",
       recipient: "Електронна услуга за вход",
     }),
     en: Object.freeze({
       purpose: "Sign in to the e-government service",
-      disclosureLabels: Object.freeze(["Family name", "Given name", "Synthetic administrative number"]),
+      disclosureLabels: Object.freeze(["Family name", "Given name", "Personal administrative number"]),
       controller: "Sign-in service controller",
       recipient: "e-Government Sign-In Service",
     }),
@@ -49,7 +49,7 @@ const EXPECTED_PRESENTATION_TEXT = Object.freeze({
     }),
     en: Object.freeze({
       purpose: "Verify only whether the person is at least 18 years old",
-      disclosureLabels: Object.freeze(["Over 18 — yes or no"]),
+      disclosureLabels: Object.freeze(["18 or older — yes or no"]),
       controller: "Proof-of-age check controller",
       recipient: "Proof-of-age terminal",
     }),

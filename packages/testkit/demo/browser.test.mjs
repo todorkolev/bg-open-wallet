@@ -167,6 +167,9 @@ test("pinned axe and browser smoke cover 16 payment and 10 mailbox states across
     const history = (await browser.command("Page.getNavigationHistory")).entries.length;
     await read(notice);
     await scan("mailbox", lang, "populated");
+    assert.equal(await evaluate("document.querySelector('#notice-body').textContent"), lang === "bg"
+      ? "Достъпът до портфейла от това устройство е окончателно прекратен."
+      : "This device's access to the wallet has been permanently revoked.");
     await switchTo(other);
     assert.equal(await evaluate("!!document.querySelector('#notice-body')"), true);
     await switchTo(lang);
@@ -180,8 +183,11 @@ test("pinned axe and browser smoke cover 16 payment and 10 mailbox states across
     mailbox.advance(300_000);
     await read(expired);
     await scan("mailbox", lang, "expired");
+    assert.match(await evaluate("document.querySelector('main [role=status]').textContent"),
+      lang === "bg" ? /Поискайте нов код/ : /Ask the sender for a new code/);
     await browser.go(`${mailbox.origin}/missing?lang=${lang}`);
     await scan("mailbox", lang, "error");
+    assert.equal(await evaluate("document.querySelector('main .recovery').getAttribute('href')"), `/?lang=${lang}`);
 
     const storage = await evaluate(`Promise.all([
       Promise.resolve({local: {...localStorage}, session: {...sessionStorage}, cookie: document.cookie}),
@@ -198,6 +204,10 @@ test("pinned axe and browser smoke cover 16 payment and 10 mailbox states across
         document.querySelector("main button").click(); true`);
       await scan("payment", lang, "populated", type);
       assert.equal(await evaluate("document.querySelectorAll('#wallet-outcome,#psp-outcome,#payment-outcome').length"), 3);
+      if (type === "PAYMENT") {
+        assert.ok((await evaluate("document.querySelector('.key-facts').textContent")).includes(
+          lang === "bg" ? "Примерен търговец" : "Demo Merchant"));
+      }
       const details = await evaluate("document.querySelector('#authorized-payload').textContent");
       await switchTo(other);
       assert.equal(await evaluate("document.querySelector('#authorized-payload').textContent"), details);
@@ -210,6 +220,9 @@ test("pinned axe and browser smoke cover 16 payment and 10 mailbox states across
     assert.equal(await evaluate("document.querySelector('#payment-outcome').dataset.outcome"), "NOT_STARTED");
     await evaluate(`document.querySelector('button[value="ACK"]').click(); true`);
     await until(() => evaluate("document.querySelector('#psp-outcome')?.dataset.outcome === 'ACK'"));
+    assert.deepEqual(await evaluate(`['wallet', 'psp', 'payment'].map((id) => document.getElementById(id + '-outcome').textContent)`),
+      lang === "bg" ? ["Потвърдено в портфейла", "Потвърдено от доставчика", "Не се извършва плащане"]
+        : ["Confirmed in the wallet", "Acknowledged by the provider", "No payment is made"]);
     await switchTo(other);
     assert.match(await evaluate("document.querySelector('main a').textContent"), /Започни друга операция|Start another operation/);
     await browser.go(paymentUrl);
@@ -223,6 +236,7 @@ test("pinned axe and browser smoke cover 16 payment and 10 mailbox states across
     await scan("payment", lang, "refused");
     await browser.go(`${payment.origin}/missing?lang=${lang}`);
     await scan("payment", lang, "error");
+    assert.equal(await evaluate("document.querySelector('main .recovery').getAttribute('href')"), `/?lang=${lang}`);
   }
 
   assert.equal(scans.length, 26);

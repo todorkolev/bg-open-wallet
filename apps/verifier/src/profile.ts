@@ -49,14 +49,14 @@ export const REGISTERED_USE_CASES: Readonly<Record<string, RegisteredUseCase>> =
       purpose: "Вход в електронната услуга",
       controller: "Администратор на услугата за вход",
       recipient: "Електронна услуга за вход",
-      disclosureLabels: Object.freeze(["Фамилно име", "Собствено име", "Синтетичен административен номер"]),
+      disclosureLabels: Object.freeze(["Фамилно име", "Собствено име", "Личен административен номер"]),
     }),
     en: Object.freeze({
       legalName: "e-Government Sign-In Service",
       purpose: "Sign in to the e-government service",
       controller: "Sign-in service controller",
       recipient: "e-Government Sign-In Service",
-      disclosureLabels: Object.freeze(["Family name", "Given name", "Synthetic administrative number"]),
+      disclosureLabels: Object.freeze(["Family name", "Given name", "Personal administrative number"]),
     }),
   }),
   "RP-SYN-AGE-CHECK": Object.freeze({
@@ -80,7 +80,7 @@ export const REGISTERED_USE_CASES: Readonly<Record<string, RegisteredUseCase>> =
       purpose: "Verify only whether the person is at least 18 years old",
       controller: "Proof-of-age check controller",
       recipient: "Proof-of-age terminal",
-      disclosureLabels: Object.freeze(["Over 18 — yes or no"]),
+      disclosureLabels: Object.freeze(["18 or older — yes or no"]),
     }),
   }),
 });
@@ -100,16 +100,16 @@ const fullUseCases: Readonly<Record<string, RegisteredUseCase>> = Object.freeze(
     bg: Object.freeze({
       legalName: "Доказателство за навършени 18 години",
       purpose: "Провери само дали лицето е навършило 18 години",
-      controller: "Услуга за членство B",
-      recipient: "Услуга за членство B",
+      controller: "Услуга за членство Б",
+      recipient: "Услуга за членство Б",
       disclosureLabels: Object.freeze(["Навършени 18 години"]),
     }),
     en: Object.freeze({
-      legalName: "Proof of age 18 or over",
+      legalName: "Proof of age: 18 or older",
       purpose: "Verify only whether the person is at least 18 years old",
       controller: "Membership service B",
       recipient: "Membership service B",
-      disclosureLabels: Object.freeze(["At least 18 years old"]),
+      disclosureLabels: Object.freeze(["18 or older"]),
     }),
   }),
   "RP-SYN-DEMO-MEMBERSHIP-A": Object.freeze({
@@ -124,8 +124,8 @@ const fullUseCases: Readonly<Record<string, RegisteredUseCase>> = Object.freeze(
     bg: Object.freeze({
       legalName: "Проверка на членство през браузъра",
       purpose: "Провери членство чрез комбинирано представяне на собствено име и потвърждение за членство",
-      controller: "Услуга за членство A",
-      recipient: "Услуга за членство A",
+      controller: "Услуга за членство А",
+      recipient: "Услуга за членство А",
       disclosureLabels: Object.freeze(["Собствено име", "Членство"]),
     }),
     en: Object.freeze({

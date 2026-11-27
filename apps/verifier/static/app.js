@@ -239,13 +239,15 @@ if (typeof document !== "undefined") await initializePortal();
 async function initializePortal() {
   const copy = {
     bg: {
-      skip: "Към съдържанието", title: "Проверка с портфейл", choose: "Изберете проверка", useCase: "Вид проверка",
-      pid: "Вход с PID", age: "Доказателство за навършени 18 години", membership: "Членство чрез браузър и посредник",
+      skip: "Към съдържанието", brand: "Български цифров портфейл", language: "Език", title: "Проверка с портфейл", choose: "Изберете проверка", useCase: "Вид проверка",
+      pid: "Вход с данни за самоличност", age: "Доказателство за навършени 18 години", membership: "Членство чрез браузър и посредник",
       membershipSite: "Към сайта за проверка на членство", start: "Продължи с портфейл", waiting: "Изчакваме портфейла",
-      decline: "Откажи портфейла и използвай алтернатива", assisted: "Достъпна алтернатива",
+      decline: "Избери вариант без портфейл", assisted: "Достъпна алтернатива",
       assistedHelp: "Можете да завършите демонстрацията без портфейл и без да предоставяте лични данни.",
-      completeAssisted: "Завърши алтернативата", assistedDone: "Завършихте алтернативата.", back: "Назад",
-      purpose: "Цел", controller: "Деклариран администратор", recipient: "Получател", attributes: "Поискани данни",
+      completeAssisted: "Продължи без портфейл", assistedDone: "Завършихте алтернативата.", back: "Назад",
+      purpose: "Цел", controller: "Деклариран администратор", recipient: "Услуга, която ще получи данните",
+      intermediary: "Посредник", attributes: "Поискани данни",
+      basis: "Законово основание за електронна идентификация", basisText: "За тази демонстрация не е декларирано законово основание.",
       retention: "Срок за изтриване", retentionText: "Резултатът се предоставя веднъж и се изтрива до 15 минути без резервно копие.",
       scan: "Сканирайте кода с портфейла си.", qr: "QR код за отваряне на заявката в портфейла",
       retry: "Провери отново", pollingError: "Връзката прекъсна. Заявката остава активна до посочения час.",
@@ -253,23 +255,25 @@ async function initializePortal() {
       payload: "Данни за QR код", cancel: "Отмени заявката", cancelled: "Заявката е отменена.", result: "Резултат", state: "Състояние",
       unavailable: "Връзката прекъсна. Опитайте отново.", browserUnavailable: "Браузърът не поддържа представяне на цифрови удостоверения.",
       terminal: "Заявката приключи. Създайте нова за повторна проверка.",
-      PENDING: "Изчаква отговор", VALID: "Валидна", INVALID: "Невалидна", INDETERMINATE: "Неопределена",
+      PENDING: "Изчаква отговор", VALID: "Валидна", INVALID: "Невалидна", INDETERMINATE: "Резултатът не може да бъде потвърден",
       UNSUPPORTED: "Проверката не се поддържа", EXPIRED: "Срокът на заявката изтече", RP_REVOKED: "Регистрацията на проверителя е оттеглена",
       age_at_least_18: "Навършени 18 години", STATUS_UNKNOWN: "Статусът на удостоверението не е потвърден.",
       proof_cryptography: "Криптографско доказателство", holder_binding: "Обвързване с притежателя",
       status: "Проверка на статуса", overall: "Обща оценка", family_name: "Фамилно име", given_name: "Собствено име",
-      personal_administrative_number: "Синтетичен административен номер", member: "Членство", yes: "Да", no: "Не",
+      personal_administrative_number: "Личен административен номер", member: "Членство", yes: "Да", no: "Не",
       EXPERIMENTAL_NOT_APPROVED: "Експериментално, без одобрение",
       NOT_EVALUATED_SYNTHETIC_ONLY: "Без оценка на статуса в синтетичния тест", NON_PRODUCTION: "Само за тестова среда",
     },
     en: {
-      skip: "Skip to content", title: "Verify with a wallet", choose: "Choose a verification", useCase: "Verification type",
-      pid: "PID sign-in", age: "Proof of age 18 or over", membership: "Browser membership via an intermediary",
+      skip: "Skip to content", brand: "BG Open Wallet", language: "Language", title: "Verify with a wallet", choose: "Choose a verification", useCase: "Verification type",
+      pid: "Sign in with identity details", age: "Proof of age: 18 or older", membership: "Browser membership via an intermediary",
       membershipSite: "Go to the membership verification site", start: "Continue with wallet", waiting: "Waiting for the wallet",
-      decline: "Decline the wallet and use an alternative", assisted: "Accessible alternative",
+      decline: "Choose an option without a wallet", assisted: "Accessible alternative",
       assistedHelp: "You can complete this demonstration without a wallet or sharing personal data.",
-      completeAssisted: "Complete the alternative", assistedDone: "You completed the alternative.", back: "Back",
-      purpose: "Purpose", controller: "Declared controller", recipient: "Recipient", attributes: "Requested information",
+      completeAssisted: "Continue without a wallet", assistedDone: "You completed the alternative.", back: "Back",
+      purpose: "Purpose", controller: "Declared controller", recipient: "Service receiving your data",
+      intermediary: "Intermediary", attributes: "Requested information",
+      basis: "Statutory basis for electronic identification", basisText: "No statutory basis is declared for this demonstration.",
       retention: "Deletion deadline", retentionText: "Delivered once and deleted within 15 minutes with no backup.",
       scan: "Scan this code with your wallet.", qr: "QR code for opening this request in a wallet",
       retry: "Check again", pollingError: "The connection was interrupted. The request is active until the indicated time.",
@@ -277,12 +281,12 @@ async function initializePortal() {
       payload: "QR payload", cancel: "Cancel request", cancelled: "Request cancelled.", result: "Result", state: "Status",
       unavailable: "The connection was interrupted. Try again.", browserUnavailable: "This browser does not support digital credential presentation.",
       terminal: "The request has ended. Create a new request to check again.",
-      PENDING: "Awaiting a response", VALID: "Valid", INVALID: "Invalid", INDETERMINATE: "Indeterminate",
+      PENDING: "Awaiting a response", VALID: "Valid", INVALID: "Invalid", INDETERMINATE: "The result could not be confirmed",
       UNSUPPORTED: "Verification unavailable", EXPIRED: "The request expired", RP_REVOKED: "Verifier registration revoked",
-      age_at_least_18: "Age 18 or over", STATUS_UNKNOWN: "Credential status could not be confirmed.",
+      age_at_least_18: "18 or older", STATUS_UNKNOWN: "Credential status could not be confirmed.",
       proof_cryptography: "Proof cryptography", holder_binding: "Holder binding",
       status: "Status evaluation", overall: "Overall assessment", family_name: "Family name", given_name: "Given name",
-      personal_administrative_number: "Synthetic administrative number", member: "Membership", yes: "Yes", no: "No",
+      personal_administrative_number: "Personal administrative number", member: "Membership", yes: "Yes", no: "No",
       EXPERIMENTAL_NOT_APPROVED: "Experimental, unapproved",
       NOT_EVALUATED_SYNTHETIC_ONLY: "Status unevaluated in the synthetic test", NON_PRODUCTION: "Test environment only",
     },
@@ -290,14 +294,14 @@ async function initializePortal() {
 
   const disclosure = {
     bg: {
-      pid: ["Електронна услуга за вход", "Вход в електронната услуга.", "Администратор на услугата за вход", "Електронна услуга за вход", "Фамилно име, собствено име и синтетичен административен номер"],
-      age: ["Проверка за навършени 18 години", "Проверка на пълнолетие.", "Администратор на проверката за възраст", "Услуга за членство", "Потвърждение за навършени 18 години"],
-      membership: ["Проверка на членство", "Проверка на членство чрез услугата за вход като посредник.", "Администратор на членството", "Услуга за членство", "Собствено име и потвърждение за членство"],
+      pid: ["Електронна услуга за вход", "Вход в електронната услуга.", "Администратор на услугата за вход", "Електронна услуга за вход", "Фамилно име, собствено име и личен административен номер"],
+      age: ["Доказателство за навършени 18 години", "Проверка само дали лицето е навършило 18 години.", "Услуга за членство Б", "Услуга за членство Б", "Навършени 18 години"],
+      membership: ["Проверка на членство през браузъра", "Проверка на членството чрез собствено име и потвърждение за членство.", "Услуга за членство А", "Услуга за членство А", "Собствено име и потвърждение за членство"],
     },
     en: {
-      pid: ["e-Government Sign-In Service", "Sign in to the e-government service.", "Sign-in service controller", "e-Government Sign-In Service", "Family name, given name and synthetic administrative number"],
-      age: ["Proof of age 18 or over", "Verify that the person is 18 or over.", "Age verification controller", "Membership service", "Confirmation of age 18 or over"],
-      membership: ["Membership verification", "Verify membership using the sign-in service as intermediary.", "Membership service controller", "Membership service", "Given name and confirmation of membership"],
+      pid: ["e-Government Sign-In Service", "Sign in to the e-government service.", "Sign-in service controller", "e-Government Sign-In Service", "Family name, given name and personal administrative number"],
+      age: ["Proof of age: 18 or older", "Verify only whether the person is 18 or older.", "Membership service B", "Membership service B", "18 or older"],
+      membership: ["Browser membership verification", "Verify membership using the person's given name and membership status.", "Membership service A", "Membership service A", "Given name and confirmation of membership"],
     },
   };
 
@@ -333,6 +337,7 @@ async function initializePortal() {
     const language = copy[locale];
     document.documentElement.lang = locale;
     document.title = language.title;
+    $("language-nav").setAttribute("aria-label", language.language);
     $("language").lang = locale === "bg" ? "en" : "bg";
     $("language").textContent = locale === "bg" ? "English" : "Български";
     document.querySelectorAll("[data-copy]").forEach((node) => { node.textContent = language[node.dataset.copy]; });
@@ -350,8 +355,20 @@ async function initializePortal() {
     const kind = selected === membership ? "membership" : selected === age ? "age" : "pid";
     const fields = ["service-name", "purpose", "controller", "recipient", "attributes"];
     fields.forEach((id, index) => { $(id).textContent = disclosure[locale][kind][index]; });
+    $("basis").textContent = copy[locale].basisText;
     $("retention").textContent = copy[locale].retentionText;
-    $("disclosure").hidden = !selected;
+    $("recipient").dataset.rp = {
+      pid: "rp-syn-egov-login", age: "rp-syn-demo-membership-b", membership: "rp-syn-demo-membership-a",
+    }[kind];
+    $("intermediary-label").hidden = $("intermediary").hidden = selected !== membership;
+    $("intermediary").textContent = disclosure[locale].pid[0];
+    const disclosurePanel = $("disclosure");
+    disclosurePanel.hidden = !selected;
+    const disclosureParent = assisted ? $("assisted") : $("request");
+    if (disclosurePanel.parentElement !== disclosureParent) {
+      if (assisted) $("assisted-heading").after(disclosurePanel);
+      else $("request-actions").before(disclosurePanel);
+    }
     $("membership-site").hidden = !otherOrigin;
     $("membership-site").href = membershipOrigin + "/?lang=" + locale + "#membership";
     $("start").hidden = otherOrigin;
@@ -395,8 +412,10 @@ async function initializePortal() {
       if (!Object.hasOwn(labels, key)) continue;
       term.textContent = labels[key];
       const isClaim = value.claims && Object.hasOwn(value.claims, key);
-      const display = isClaim ? detail : labels[detail] ?? labels.unavailable;
+      const display = isClaim ? detail : Object.hasOwn(labels, detail) ? labels[detail] : labels.unavailable;
       definition.textContent = typeof detail === "boolean" ? labels[detail ? "yes" : "no"] : display;
+      term.dataset.field = key;
+      if (!isClaim || typeof detail === "boolean") definition.dataset.value = detail;
       $("findings").append(term, definition);
     }
     $("result").dataset.state = value.state;

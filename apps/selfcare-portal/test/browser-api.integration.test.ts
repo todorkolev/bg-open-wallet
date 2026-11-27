@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
+import { request } from "node:http";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
@@ -175,7 +176,25 @@ async function authenticate(base: string, authenticator: VirtualAuthenticator) {
   });
 }
 
-test("AC4 sealed browser runs exact root axe pin over every Bulgarian and English self-care screen", async () => {
+test("malformed request targets return a generic 400 and leave Self-Care available", async (t) => {
+  const server = createSelfCareServer();
+  t.after(() => server.close());
+  const base = await listen(server);
+  const result = await new Promise<{ status?: number; cache?: string; body: string }>((resolve, reject) => {
+    const call = request(base, { path: "//[invalid" }, (response) => {
+      let body = "";
+      response.setEncoding("utf8").on("data", (chunk) => { body += chunk; });
+      response.on("error", reject);
+      response.on("end", () => resolve({ status: response.statusCode, cache: response.headers["cache-control"], body }));
+    });
+    call.on("error", reject);
+    call.end();
+  });
+  assert.deepEqual(result, { status: 400, cache: "no-store", body: '{"error":"MALFORMED_INPUT_REJECTED"}' });
+  assert.equal((await fetch(base)).status, 200);
+});
+
+test("AC4 sealed browser runs exact root axe pin over every Bulgarian and English self-care screen", async (t) => {
   const pin = await verifyRootAxePin(process.env.BGOW_AXE_CORE_VERSION);
   assert.equal(pin.version, EXPECTED_AXE_VERSION);
   assert.equal(pin.integrity, EXPECTED_AXE_INTEGRITY);
@@ -190,6 +209,11 @@ test("AC4 sealed browser runs exact root axe pin over every Bulgarian and Englis
     for (const path of SCREEN_PATHS) {
       for (const locale of ["bg", "en"] as const) {
         await navigate(chrome.cdp, chrome.sessionId, `${base}${path}?lang=${locale}`);
+        if (path === "/status") {
+          assert.equal(await evaluate(chrome, "document.querySelector('option[value=HOLD], option[value=REVOKE]')"), null);
+          assert.equal(await evaluate(chrome, "document.getElementById('device-actions-heading').textContent"),
+            locale === "bg" ? "Устройства" : "Devices");
+        }
         assert.deepEqual(await axeViolations(chrome.cdp, chrome.sessionId, axeSource), [], `${path}?lang=${locale}`);
       }
     }
@@ -198,6 +222,7 @@ test("AC4 sealed browser runs exact root axe pin over every Bulgarian and Englis
     chrome.process.kill("SIGTERM");
     subject.server.close();
   }
+  t.diagnostic(`baseline axe scans: ${SCREEN_PATHS.length * 2}, violations: 0`);
 });
 
 test("AC4 absent migration and simultaneous multi-unit routes return 404 without state", async () => {
@@ -510,7 +535,7 @@ test("FULL Bulgarian and English enrollment, multi-unit and migration states pas
   assert.equal(rootRequire("axe-core/package.json").version, EXPECTED_AXE_VERSION);
   const axeSource = await readFile(rootRequire.resolve("axe-core/axe.min.js"), "utf8");
   let scenario: "ready" | "expired" | "refused" | "error" = "ready";
-  let unitScenario: "ready" | "empty" | "replacement" | "error" | "expired" = "ready";
+  let unitScenario: "ready" | "empty" | "unknown" | "replacement" | "error" | "expired" = "ready";
   let activationScenario: "ready" | "error" | "expired" | "refused" = "ready";
   const firstUnit = Buffer.alloc(16, 7).toString("base64url");
   const secondUnit = Buffer.alloc(16, 8).toString("base64url");
@@ -578,7 +603,7 @@ test("FULL Bulgarian and English enrollment, multi-unit and migration states pas
         if (unitScenario === "expired") return { status: 400, value: { error: "SESSION_EXPIRED" } };
         return { status: 200, value: { units: unitScenario === "empty" ? [] : [
           ...(unitScenario === "replacement" ? [] : [{ unitReference: firstUnit, state: "OPERATIONAL" }]),
-          { unitReference: secondUnit, state: revoked ? "REVOKED" : "OPERATIONAL" },
+          { unitReference: secondUnit, state: unitScenario === "unknown" ? "UNRECOGNIZED" : revoked ? "REVOKED" : "OPERATIONAL" },
         ] } };
       }
       if (operation === "activation/start") {
@@ -647,7 +672,7 @@ test("FULL Bulgarian and English enrollment, multi-unit and migration states pas
         enrolled: "Ключът за възстановяване е записан.",
         authReady: "Входът е подготвен. Потвърдете с ключа си.",
         signedIn: "Влязохте с независимия си ключ за достъп.",
-        revoked: "Устройството е окончателно прекратено.",
+        revoked: "Достъпът до портфейла от това устройство е окончателно прекратен.",
         expired: "Записването изтече. Подгответе го отново.",
         refused: "Записването е отказано. Проверете данните за активиране.",
         error: "Връзката с доставчика прекъсна. Проверете състоянието, преди да повторите действието.",
@@ -661,13 +686,13 @@ test("FULL Bulgarian and English enrollment, multi-unit and migration states pas
         enrolled: "Your recovery passkey is saved.",
         authReady: "Sign-in is ready. Confirm with your passkey.",
         signedIn: "You signed in with your independent passkey.",
-        revoked: "The Wallet Unit is permanently revoked.",
+        revoked: "This device's access to the wallet has been permanently revoked.",
         expired: "Enrollment expired. Prepare it again.",
         refused: "Enrollment was refused. Check your activation details.",
         error: "The provider connection was interrupted. Check the status before trying the action again.",
-        emptyUnits: "There are no Wallet Units for this account.",
-        unitsLoaded: "Wallet Unit statuses are up to date.",
-        unitRefused: "Choose a Wallet Unit from the current list.",
+        emptyUnits: "There are no devices for this account.",
+        unitsLoaded: "Device statuses are up to date.",
+        unitRefused: "Choose a device from the current list.",
         sessionExpired: "Your protected session expired. Sign in again.",
         approved: "Activation approved. Finish activating in the new wallet.",
       };
@@ -743,6 +768,14 @@ test("FULL Bulgarian and English enrollment, multi-unit and migration states pas
       assert.deepEqual(await evaluate(chrome,
         "Array.from(document.querySelector('#full-unit-reference').options, node => node.value)"), ["", firstUnit, secondUnit]);
       await audit("multi-unit/populated");
+
+      unitScenario = "unknown";
+      await load();
+      await expectText(chrome, "status", expected.unitsLoaded);
+      const unknown = await evaluate(chrome, "document.querySelector('#full-unit-list [data-state=UNRECOGNIZED]').textContent");
+      assert.ok(unknown.includes(locale === "bg" ? "Неизвестно състояние" : "Unknown status"));
+      assert.doesNotMatch(unknown, /UNRECOGNIZED/);
+      unitScenario = "ready";
 
       const selected = () => evaluate(chrome, "document.querySelector('#full-unit-reference').value");
       assert.equal(await selected(), "");

@@ -294,9 +294,11 @@ await check("PostgreSQL 18 isolates Wallet Provider and PID runtime database pri
   `, "psql-runtime", role, database, sql);
   for (const [role, database, table] of [
     ["wallet_runtime", "wallet", "wp_unit"],
-    ["pid_runtime", "abca", "bgow_abca_challenge"],
     ["pid_runtime", "pid", "pid_issuance_saga"],
   ]) {
+    assert.equal(compose("exec", "-T", "postgres", "psql", "-U", "demo_admin", "-d", database, "-At",
+      "-v", "ON_ERROR_STOP=1", "-c", `SELECT datname FROM pg_database
+        WHERE datallowconn AND has_database_privilege('${role}', oid, 'CONNECT')`), database);
     assert.equal(asRuntime(role, database, `SELECT current_user FROM (SELECT count(*) FROM public.${table}) t`), role);
     assert.equal(asRuntime(role, database, "SELECT has_schema_privilege(current_user, 'public', 'CREATE')"), "f");
     assert.throws(() => asRuntime(role, database, "CREATE TABLE public.runtime_ddl_probe (id int)"),
@@ -306,11 +308,12 @@ await check("PostgreSQL 18 isolates Wallet Provider and PID runtime database pri
     ["wallet_runtime", "abca", "bgow_abca_challenge"],
     ["wallet_runtime", "pid", "pid_issuance_saga"],
     ["pid_runtime", "wallet", "wp_unit"],
+    ["pid_runtime", "abca", "bgow_abca_challenge"],
   ]) {
     assert.throws(() => asRuntime(role, database, `SELECT * FROM public.${table} LIMIT 0`),
       (error) => /permission denied for database/.test(error.stderr));
     assert.equal(compose("exec", "-T", "postgres", "psql", "-U", "demo_admin", "-d", database, "-At",
-      "-v", "ON_ERROR_STOP=1", "-c", `SELECT has_table_privilege('${role}', 'public.${table}', 'SELECT')`), "f");
+      "-v", "ON_ERROR_STOP=1", "-c", `SELECT has_table_privilege('${role}', 'public.${table}', 'SELECT, INSERT, UPDATE, DELETE')`), "f");
   }
 });
 
@@ -369,7 +372,7 @@ await check("Verifier serves the advertised PID lane through signed request, enc
   const result = json(await call(url("verifier", ownedPath), { headers }));
   assert.equal(result.state, "INDETERMINATE");
   assert.deepEqual(result.claims, {});
-  assert.ok(result.findingCodes.includes("STATUS_UNKNOWN"));
+  assert.ok(result.findingCodes.includes("STATUS_UNKNOWN"), `Unexpected PID findings: ${result.findingCodes.join(", ")}`);
   assert.equal(json(await call(url("verifier", ownedPath), { headers }), 409).error, "RESULT_ALREADY_DELIVERED");
 
   const cancelled = json(await post(url("verifier", requestsPath), intent, headers), 201);
@@ -383,7 +386,8 @@ await check("Verifier isolates the membership host and offers a session-bound on
   assert.match((await call(url("verifier"))).headers["content-security-policy"], /connect-src 'self';/);
   const headers = await verifierSession();
   const memberHeaders = await verifierSession("membership.rp");
-  assert.equal(json(await post(url("verifier", requestsPath), { useCaseId: "RP-SYN-DEMO-MEMBERSHIP-A" }, headers), 403).error, "BROWSER_ORIGIN_MISMATCH");
+  assert.equal(json(await post(url("verifier", requestsPath), intent, { ...memberHeaders, origin: headers.origin }), 401).error, "SESSION_REJECTED");
+  assert.equal(json(await post(url("verifier", requestsPath), { useCaseId: "RP-SYN-DEMO-MEMBERSHIP-A" }, headers), 422).state, "UNSUPPORTED");
   assert.equal(json(await post(url("membership.rp", requestsPath), { useCaseId: "RP-SYN-DEMO-MEMBERSHIP-A" }, memberHeaders), 422).state, "UNSUPPORTED");
   assert.equal(json(await post(url("verifier", requestsPath), { useCaseId: "RP-SYN-DEMO-MEMBERSHIP-B" }, headers), 422).state, "UNSUPPORTED");
 
@@ -508,6 +512,7 @@ await check("CTR-044 Device Signing serves a 256-bit challenge and a CA-signed C
   assert.equal(crl.headers["content-type"], "application/pkix-crl");
   const result = spawnSync("openssl", ["crl", "-inform", "DER", "-noout", "-verify",
     "-CAfile", ".runtime/material/device-root.pem"], { cwd: directory, input: crl.bytes, encoding: "utf8" });
+  assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /verify OK/);
 });

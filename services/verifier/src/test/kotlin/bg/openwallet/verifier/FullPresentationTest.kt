@@ -199,8 +199,19 @@ internal val fullPresentationTests = linkedMapOf<String, () -> Unit>(
         val result = checkNotNull(it.backend.takeResult(active.requestId))
         check(result.outcome != ValidationOutcome.VALID && result.findingCodes == setOf("PSP_OUTAGE"))
     } },
-    "portal-kotlin-bff-full-membership-and-four-age-findings" to { FullFixture().use { fixture ->
+    "portal-kotlin-bff-rejects-unconfigured-use-cases" to { FullFixture().use { fixture ->
         withVerifierBff(fixture.backend) { client ->
+            val portal = client.session()
+            val capabilities = client.request("/api/portal/capabilities", "GET")
+            check(capabilities.json()["useCases"] == listOf("RP-SYN-EGOV-LOGIN"))
+            for (path in listOf(PORTAL_REQUESTS, "/api/portal/assisted/start")) {
+                val response = client.request(path, "POST", AGE_USE_CASE, portal)
+                check(response.statusCode() == 422 && response.json() == mapOf("state" to "UNSUPPORTED"))
+            }
+        }
+    } },
+    "portal-kotlin-bff-full-membership-and-four-age-findings" to { FullFixture().use { fixture ->
+        withVerifierBff(fixture.backend, useCases = setOf("RP-SYN-DEMO-MEMBERSHIP-A", "RP-SYN-DEMO-MEMBERSHIP-B")) { client ->
             val portal = client.session()
             check(client.request(PORTAL_REQUESTS, "POST", MEMBERSHIP_USE_CASE, portal).statusCode() == 403)
             val membership = client.session(MEMBERSHIP_ORIGIN)

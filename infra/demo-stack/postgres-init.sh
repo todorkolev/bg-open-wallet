@@ -11,16 +11,15 @@ CREATE DATABASE keycloak OWNER keycloak;
 CREATE DATABASE wallet OWNER demo_migration;
 CREATE DATABASE abca OWNER demo_migration;
 CREATE DATABASE pid OWNER demo_migration;
-REVOKE ALL ON DATABASE demo_admin, keycloak, wallet, abca, pid, postgres FROM PUBLIC;
+REVOKE ALL ON DATABASE demo_admin, keycloak, wallet, abca, pid, postgres, template1 FROM PUBLIC;
 GRANT CONNECT ON DATABASE wallet TO wallet_runtime;
-GRANT CONNECT ON DATABASE abca, pid TO pid_runtime;
+GRANT CONNECT ON DATABASE pid TO pid_runtime;
 
 \connect wallet
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO wallet_runtime;
 \connect abca
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO pid_runtime;
 \connect pid
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO pid_runtime;

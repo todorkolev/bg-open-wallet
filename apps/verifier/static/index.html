@@ -12,8 +12,8 @@
   <a class="skip" href="#main" data-copy="skip">Към съдържанието</a>
   <header>
     <div class="shell masthead">
-      <p class="wordmark">BG Open Wallet</p>
-      <nav aria-label="Language">
+      <p class="wordmark" data-copy="brand">Български цифров портфейл</p>
+      <nav id="language-nav" aria-label="Език">
         <button id="language" type="button" lang="en">English</button>
       </nav>
     </div>
@@ -30,15 +30,17 @@
           <dl>
             <dt data-copy="purpose">Цел</dt><dd id="purpose"></dd>
             <dt data-copy="controller">Деклариран администратор</dt><dd id="controller"></dd>
-            <dt data-copy="recipient">Получател</dt><dd id="recipient"></dd>
+            <dt data-copy="basis">Законово основание за електронна идентификация</dt><dd id="basis"></dd>
+            <dt data-copy="recipient">Услуга, която ще получи данните</dt><dd id="recipient"></dd>
+            <dt id="intermediary-label" data-copy="intermediary" hidden>Посредник</dt><dd id="intermediary" data-rp="rp-syn-browser-intermediary" hidden></dd>
             <dt data-copy="attributes">Поискани данни</dt><dd id="attributes"></dd>
             <dt data-copy="retention">Срок за изтриване</dt><dd id="retention"></dd>
           </dl>
         </div>
-        <div class="actions">
+        <div id="request-actions" class="actions">
           <button type="submit" id="start" data-copy="start" disabled>Продължи с портфейл</button>
           <a id="membership-site" href="https://membership.rp.bg-open-wallet.test/#membership" data-copy="membershipSite" hidden>Към сайта за проверка на членство</a>
-          <button type="button" class="secondary" id="decline" data-copy="decline" disabled>Откажи портфейла и използвай алтернатива</button>
+          <button type="button" class="secondary" id="decline" data-copy="decline" disabled>Избери вариант без портфейл</button>
         </div>
       </form>
     </section>
@@ -46,7 +48,7 @@
       <h2 id="assisted-heading" data-copy="assisted">Достъпна алтернатива</h2>
       <p data-copy="assistedHelp">Можете да завършите демонстрацията без портфейл и без да предоставяте лични данни.</p>
       <div class="actions">
-        <button id="complete-assisted" type="button" data-copy="completeAssisted">Завърши алтернативата</button>
+        <button id="complete-assisted" type="button" data-copy="completeAssisted">Продължи без портфейл</button>
         <button id="leave-assisted" type="button" class="secondary" data-copy="back">Назад</button>
       </div>
     </section>

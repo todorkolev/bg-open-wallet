@@ -214,7 +214,7 @@ test("static Operator hides writes for a read-only peer and binds writable comma
       const bytes = [];
       for await (const chunk of request) bytes.push(chunk);
       submitted = Object.fromEntries(new URLSearchParams(Buffer.concat(bytes).toString()));
-      return json(202, { state: "PENDING", reference: "CHANGE-SECOND" });
+      return json(202, { state: "PENDING", reference: "CHANGE-SECOND", reason: "UNRECOGNIZED_RECEIPT_REASON" });
     }
     json(404, { error: "ROUTE_REFUSED" });
   });
@@ -239,6 +239,7 @@ test("static Operator hides writes for a read-only peer and binds writable comma
   assert.equal(await chrome.run("document.getElementById('read-only').hidden"), true);
   await chrome.run("document.querySelector('#command-forms details').open = true");
   assert.equal(await chrome.run("document.querySelector('#command-forms button').disabled"), true);
+  assert.equal(await chrome.run("document.querySelector('#command-forms button').textContent"), "Request suspension");
   await chrome.run(`{
     const select = document.querySelector("#command-forms select");
     select.value = "RP-SECOND";
@@ -261,6 +262,9 @@ test("static Operator hides writes for a read-only peer and binds writable comma
     document.querySelector("#command-forms button").click();
   }`);
   await wait("document.querySelector('#receipt').dataset.state === 'PENDING'");
+  const receipt = await chrome.run("document.querySelector('#receipt').textContent");
+  assert.match(receipt, /No further details are available\./);
+  assert.doesNotMatch(receipt, /UNRECOGNIZED_RECEIPT_REASON/);
   assert.deepEqual(submitted, {
     action: "SUSPEND_RP", reference: "RP-SECOND", version: "7", csrf: "fixture", approval: "fixture-approval",
   });

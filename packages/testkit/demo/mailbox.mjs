@@ -149,21 +149,23 @@ const COPY = {
   bg: {
     title: "Пощенска кутия", empty: "Въведете данните за еднократен прочит, които сте получили от подателя.",
     populated: "Известието е доставено.",
-    refused: "Достъпът до известието е отказан.", expired: "Срокът на еднократния код изтече.",
+    refused: "Достъпът до известието е отказан.",
+    expired: "Срокът на еднократния код изтече. Поискайте нов код от подателя на известието.",
     error: "Заявката не може да бъде обработена.", run: "Код на сесията",
     destination: "Адрес на пощенската кутия", challenge: "Еднократен код", read: "Прочети известието",
-    heading: "Известие за прекратяване", notice: "Устройството на портфейла е окончателно прекратено.",
-    another: "Прочети друго известие",
+    heading: "Известие за прекратен достъп", notice: "Достъпът до портфейла от това устройство е окончателно прекратен.",
+    another: "Прочети друго известие", home: "Към началната страница",
     effect: "Прочитането на известието не възстановява портфейла.",
   },
   en: {
     title: "Mailbox", empty: "Enter the one-time reading details you received from the sender.",
     populated: "The notice was delivered.",
-    refused: "Access to the notice was refused.", expired: "The one-time code has expired.",
+    refused: "Access to the notice was refused.",
+    expired: "The one-time code has expired. Ask the sender for a new code.",
     error: "The request could not be processed.", run: "Session code", destination: "Mailbox address",
     challenge: "One-time code", read: "Read notice", heading: "Revocation notice",
-    notice: "The wallet device was permanently revoked.",
-    another: "Read another notice",
+    notice: "This device's access to the wallet has been permanently revoked.",
+    another: "Read another notice", home: "Return to the start page",
     effect: "Reading this notice does not restore the wallet.",
   },
 };
@@ -225,7 +227,7 @@ ${hidden("csrf", csrf)}${hidden("read_action", READ_ACTION)}
 <input id="challenge" name="challenge" type="password" required minlength="43" maxlength="43" autocomplete="off" spellcheck="false">
 <div><button disabled>${copy.read}</button></div></form>
 <noscript>${lang === "bg" ? "Еднократният прочит изисква JavaScript." : "One-time reading requires JavaScript."}</noscript>`;
-    return { title: copy.title, message: copy[state], content: content || "" };
+    return { title: copy.title, message: copy[state], content: content || `<a class="recovery" href="/?lang=${lang}">${copy.home}</a>` };
   };
   return page({ lang, state, view, script: READ_SCRIPT });
 }

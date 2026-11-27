@@ -22,7 +22,7 @@ const SELFCARE_TITLES = {
   "/": ["Защитен достъп без изгубеното устройство", "Secure access without the lost device"],
   "/status": ["Състояние на устройството", "Device status"],
   "/recovery": ["Възстановяване и замяна", "Recovery and replacement"],
-  "/notices": ["Известие за прекратено устройство", "Terminal device notice"],
+  "/notices": ["Известие за прекратен достъп", "Notice of revoked access"],
   "/support": ["Техническа помощ и сигнал за сигурност", "Technical support and security report"],
   "/rights": ["Права при конкретен администратор", "Rights with a specific controller"],
 };
@@ -130,7 +130,7 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
 
   for (const [index, lang] of LANGUAGES.entries()) {
     await run("Verifier", `${lang.toUpperCase()} pages, no trust mark, CSP and cache`, async () => {
-      const heading = index === 0 ? "Референтен проверител" : "Reference verifier";
+      const heading = index === 0 ? "Проверка с портфейл" : "Verify with a wallet";
       for (const id of Object.keys(REGISTERED_USE_CASES)) {
         const response = await call(origins.verifier, `/?lang=${lang}&use_case=${id}`);
         page(response, lang, heading);
@@ -311,7 +311,7 @@ export async function smokeStack({ origins, operatorPort, mailboxKey, signal }) 
     const read = await browser(origins.mailbox);
     const access = { ...binding, challenge };
     const notice = await read("/read", access);
-    page(notice, "en", "The wallet device was permanently revoked.");
+    page(notice, "en", "This device's access to the wallet has been permanently revoked.");
     assert.ok(!notice.text.includes(challenge));
     assert.equal(notice.headers.location, undefined);
     const replay = await read("/read", access);
