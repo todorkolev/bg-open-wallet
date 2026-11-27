@@ -5,6 +5,8 @@ import com.sun.net.httpserver.HttpExchange
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
 import java.time.Instant
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 private const val VERIFIER_HOST = "verifier.bg-open-wallet.test"
 private const val MEMBERSHIP_HOST = "membership.rp.bg-open-wallet.test"
@@ -29,10 +31,10 @@ internal fun configuredPortalUseCases(): Set<String> =
     System.getenv("BGOW_VERIFIER_PORTAL_USE_CASES")?.split(',')?.toSet() ?: setOf(PID_USE_CASE_ID)
 
 /** The backend lock protects browser bindings and their matching verifier requests. */
-internal class PortalSessions {
+internal class PortalSessions(key: ByteArray) {
     data class Session(
         val origin: String,
-        val source: String?,
+        val sourceDigest: String?,
         val csrf: String,
         val expiresAt: Instant,
         val requests: MutableMap<String, Instant> = mutableMapOf(),
@@ -40,28 +42,35 @@ internal class PortalSessions {
     )
 
     val sessions = mutableMapOf<String, Session>()
+    private val sourceKey = SecretKeySpec(key, "HmacSHA256")
+
+    fun sourceDigest(source: String): String = Mac.getInstance("HmacSHA256").run {
+        init(sourceKey)
+        b64Url(doFinal(source.toByteArray(UTF_8)))
+    }
 
     fun purgeExpired(now: Instant): Boolean = sessions.values.removeIf { !now.isBefore(it.expiresAt) }
 
     fun snapshot() = sessions.mapValues { (_, session) ->
         mapOf(
-            "origin" to session.origin, "csrf" to session.csrf,
+            "origin" to session.origin, "sourceDigest" to session.sourceDigest, "csrf" to session.csrf,
             "expiresAt" to session.expiresAt.toString(),
             "requests" to session.requests.mapValues { it.value.toString() },
             "assisted" to session.assisted.mapValues { it.value.toString() },
         )
     }
 
-    fun restore(saved: Map<String, Any?>, now: Instant) {
+    fun restore(saved: Map<String, Any?>, legacy: Boolean) {
         for (tokenDigest in saved.keys) {
             val data = saved.obj(tokenDigest)
             val expiry = data.instant("expiresAt")
-            if (!now.isBefore(expiry)) continue
             require(Regex("[a-f0-9]{64}").matches(tokenDigest) && TOKEN.matches(data.text("csrf")))
             val origin = data.text("origin")
             require(origin == "https://$VERIFIER_HOST" || origin == "https://$MEMBERSHIP_HOST")
+            val sourceDigest = if (legacy) null else data.getValue("sourceDigest") as String?
+            require(sourceDigest == null || TOKEN.matches(sourceDigest))
             fun expiries(key: String) = data.obj(key).mapValues { Instant.parse(it.value as String) }.toMutableMap()
-            sessions[tokenDigest] = Session(origin, null, data.text("csrf"), expiry, expiries("requests"), expiries("assisted"))
+            sessions[tokenDigest] = Session(origin, sourceDigest, data.text("csrf"), expiry, expiries("requests"), expiries("assisted"))
         }
     }
 }
@@ -227,9 +236,13 @@ internal class VerifierPortalBff(
             return token to existing
         }
         if (!create) reject(401, "SESSION_REJECTED")
-        if (state.sessions.size >= 4096 || state.sessions.values.count { it.source == source } >= 64) reject(429, "SESSION_LIMIT_REACHED")
+        val sourceDigest = state.sourceDigest(source)
+        // Legacy snapshots did not record a source. Count those sessions against every source until expiry.
+        if (state.sessions.size >= 4096 || state.sessions.values.count { it.sourceDigest == null || it.sourceDigest == sourceDigest } >= 64) {
+            reject(429, "SESSION_LIMIT_REACHED")
+        }
         val newToken = b64Url(entropy.bytes(32))
-        val newSession = PortalSessions.Session(origin, source, b64Url(entropy.bytes(32)), now.plusSeconds(SESSION_SECONDS))
+        val newSession = PortalSessions.Session(origin, sourceDigest, b64Url(entropy.bytes(32)), now.plusSeconds(SESSION_SECONDS))
         check(state.sessions.putIfAbsent(requestKey(newToken), newSession) == null)
         backend.persistPortalState()
         return newToken to newSession

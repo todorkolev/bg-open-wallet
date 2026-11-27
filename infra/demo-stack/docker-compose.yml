@@ -128,10 +128,16 @@ services:
     <<: *jvm
     command: [verifier]
     volumes:
-      - ./.runtime/material/rp-root.key:/run/material/rp-root.key:ro
-      - ./.runtime/material/rp-root.pub:/run/material/rp-root.pub:ro
+      - ./.runtime/material/rp-access.p12:/run/material/rp-access.p12:ro
       - ./.runtime/material/pid-iaca.der:/run/material/pid-iaca.der:ro
       - ./.runtime/material/pid-sd-jwt.pub:/run/material/pid-sd-jwt.pub:ro
+      - &verifier-state
+        type: volume
+        source: verifier-state
+        target: /run/verifier-state
+        volume: {nocopy: true}
+    depends_on:
+      verifier-state-expiry: {condition: service_started}
     healthcheck:
       <<: *jvm-health
       test: [CMD-SHELL, 'wget -q -O /dev/null http://127.0.0.1:8082/health']
@@ -140,6 +146,19 @@ services:
       BGOW_VERIFIER_BACKEND_TOKEN: ${BGOW_VERIFIER_BACKEND_TOKEN:-}
       BGOW_VERIFIER_PORTAL_USE_CASES: RP-SYN-EGOV-LOGIN
       BGOW_VERIFIER_EDGE_ADDRESS: &edge-address 172.30.44.2
+      BGOW_VERIFIER_PORTAL_STATE_DIR: &verifier-state-dir /run/verifier-state
+
+  verifier-state-expiry:
+    <<: *jvm
+    command: [verifier-state-expiry]
+    network_mode: none
+    networks: []
+    restart: unless-stopped
+    volumes: [*verifier-state]
+    healthcheck: {disable: true}
+    environment:
+      BGOW_RUN_ID: ${BGOW_RUN_ID:-}
+      BGOW_VERIFIER_PORTAL_STATE_DIR: *verifier-state-dir
 
   svc-catalogue:
     <<: *jvm
@@ -317,3 +336,9 @@ networks:
 
 volumes:
   postgres-data: {}
+  verifier-state:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=1000,gid=1000,mode=0700,size=160m,nosuid,nodev,noexec

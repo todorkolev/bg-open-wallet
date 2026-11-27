@@ -42,14 +42,20 @@ origin. The RP SDK uses the run-specific control bearer on that protected API.
 The Kotlin browser BFF keeps session ownership and request bindings in memory
 with the running presentation backend. Replacing the portal HTTP listener
 preserves those bindings. Set `BGOW_VERIFIER_PORTAL_STATE_DIR` to an
-isolated, disposable directory (mode `0700`) to resume browser-owned PID
-requests after backend restart. Keep it out of backups and remove it at run
-teardown. Resume with the same run ID and registered RP binding. Only the
-PID request and its temporary response key or undelivered minimized result
-are kept with the browser bindings. The files are owner-only and a run has
-one writer. If the verifier stops during validation, the request becomes
-terminal on restart. The wallet posts its encrypted response directly to
-the verifier, and the browser receives only the typed, minimized result.
+isolated tmpfs directory (mode `0700`) to resume browser-owned PID
+requests after backend restart. Use the same run ID and RP access credential
+for every verifier process in the run. Run `bg.openwallet.verifier.PortalStateExpiryKt`
+with that directory and run ID in a separate supervised process on the same
+runtime classpath. It sweeps every second and removes expired state while
+the verifier is stopped. Unmount the state directory at run teardown and
+exclude it from backups. The Docker demo configures both processes and teardown.
+
+The owner-only snapshot uses explicit deadlines for browser sessions,
+requests and results. It stores an HMAC of the proxy-normalized source under
+a per-run key, so session limits survive restart. The wallet posts its
+encrypted response directly to the verifier. If the verifier exits during
+validation, the request becomes terminal on restart. The browser receives the
+typed, minimized result once.
 
 A loopback demo with an external verifier checks `GET /v1/presentations/ready`
 using the run ID and control bearer before it serves the portal.
@@ -58,10 +64,12 @@ using the run ID and control bearer before it serves the portal.
 the browser BFF over HTTP. It reconstructs the presentation backend and BFF
 from the run directory before wallet submission, before browser polling and
 after delivery. The signed request resumes with the original cookie and CSRF
-token. Concurrent polls deliver the result once, and later polls receive the
-same terminal disposition after restart. The wallet driver signs and encrypts
-a PID presentation. The suite also checks cancellation, a mismatched holder
-nonce, unknown status, registry suspension, expiration and replay.
+token. It also launches separate verifier JVMs with the same RP access
+credential and exercises the source limit after restart. An independent
+process removes expired keys and claims after the verifier is killed. The
+wallet driver signs and encrypts a PID presentation. The suite also checks
+concurrent polling, cancellation, a mismatched holder nonce, unknown status,
+registry suspension and refresh, expiration and replay.
 
 ## Static portal and Kotlin browser API
 

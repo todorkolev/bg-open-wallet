@@ -1,5 +1,6 @@
 package bg.openwallet.demostack
 
+import bg.openwallet.verifier.watchPortalStateExpiry
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.bouncycastle.asn1.x500.X500Name
@@ -131,6 +132,7 @@ fun main(args: Array<String>) {
     when (args.single()) {
         "migrate" -> migrate()
         "verifier" -> verifier()
+        "verifier-state-expiry" -> watchPortalStateExpiry(Path.of(env("BGOW_VERIFIER_PORTAL_STATE_DIR")), run)
         "catalogue" -> catalogue()
         "attest" -> attest()
         "trust" -> trust()

@@ -56,15 +56,29 @@ ENV
     -file .runtime/tls/root-ca.pem -keystore .runtime/tls/operator-truststore.p12 \
     -storetype PKCS12 -storepass changeit
   chmod 0644 .runtime/tls/operator-truststore.p12
-  for key in rp-root release-manifest-signer membership-credential-signer device-root trust-projection trusted-time; do
+  for key in release-manifest-signer membership-credential-signer device-root trust-projection trusted-time; do
     openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 |
       openssl pkcs8 -topk8 -nocrypt -outform DER -out ".runtime/material/$key.key"
     openssl pkey -inform DER -in ".runtime/material/$key.key" -pubout -outform DER -out ".runtime/material/$key.pub"
   done
+  rp_access=$(mktemp -d .runtime/material/rp-access.XXXXXX)
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$rp_access/root.key"
+  openssl pkey -in "$rp_access/root.key" -pubout -outform DER -out .runtime/material/rp-root.pub
+  openssl req -new -x509 -key "$rp_access/root.key" -sha256 -days 2 -set_serial 10 \
+    -subj '/CN=Demo RP access CA' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
+    -addext 'keyUsage=critical,keyCertSign,cRLSign' -out "$rp_access/root.pem"
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$rp_access/leaf.key"
+  openssl req -new -key "$rp_access/leaf.key" -subj '/CN=Demo e-government RP' |
+    openssl x509 -req -CA "$rp_access/root.pem" -CAkey "$rp_access/root.key" \
+      -sha256 -days 2 -set_serial 11 -out "$rp_access/leaf.pem" \
+      -extfile <(printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n')
+  openssl pkcs12 -export -name rp-access -in "$rp_access/leaf.pem" -inkey "$rp_access/leaf.key" \
+    -certfile "$rp_access/root.pem" -passout pass: -out .runtime/material/rp-access.p12
+  rm -rf -- "$rp_access"
   openssl req -new -x509 -key .runtime/material/device-root.key -keyform DER -sha256 -days 2 \
     -subj '/CN=synthetic-signing-ca-v1' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
     -addext 'keyUsage=critical,keyCertSign,cRLSign' -out .runtime/material/device-root.pem
-  chmod 0644 .runtime/material/*.pub .runtime/material/*.key
+  chmod 0644 .runtime/material/*.pub .runtime/material/*.key .runtime/material/rp-access.p12
   ./membership-material.sh
 
   PYTHONPATH="$repo/infra/iam" PYTHONDONTWRITEBYTECODE=1 python3 -m fixture_contract.workforce \

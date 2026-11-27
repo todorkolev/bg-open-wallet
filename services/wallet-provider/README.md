@@ -254,6 +254,12 @@ git diff --check
 
 ## Static Self-Care portal
 
+Signed-out `POST /api/selfcare/rights` enqueues the validated request in the
+selected synthetic controller's inbox before returning its `202` receipt.
+`WalletProviderService.rightsIntakeQueues` gives in-process controller fixtures
+a read seam for their own inbox. Entries expire after 24 hours and carry no
+account reference or client address.
+
 Include `portal-nginx.conf` in the TLS virtual host for
 `selfcare.bg-open-wallet.test` and mount `apps/selfcare-portal/static` at
 `/srv/bgow/selfcare` read-only. The JVM serves the browser API in FULL under

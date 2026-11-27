@@ -3,16 +3,14 @@ package bg.openwallet.demostack
 import bg.openwallet.validationservice.LocalStatus
 import bg.openwallet.validationservice.PidSdJwtIssuerTrust
 import bg.openwallet.validationservice.ValidationService
-import bg.openwallet.verifier.LocalEs256Signer
 import bg.openwallet.verifier.OnlineRequestBuilder
-import bg.openwallet.verifier.OnlineRequestCredentials
 import bg.openwallet.verifier.PidStatusProjection
 import bg.openwallet.verifier.PresentationBackend
-import bg.openwallet.verifier.ProjectionBinding
 import bg.openwallet.verifier.SignedRpRegistryProjection
 import bg.openwallet.verifier.SystemEntropy
 import bg.openwallet.verifier.ValidatedPidPresentation
 import bg.openwallet.verifier.VerifierHttpServer
+import bg.openwallet.verifier.loadSyntheticPidRpAccess
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -23,19 +21,12 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 
 internal fun verifier() {
-    val rootKey = keyPair("rp-root")
-    val leafKey = p256()
-    val root = certificate("Demo RP access CA", "Demo RP access CA", rootKey, rootKey, 10, true)
-    val leaf = certificate("Demo e-government RP", "Demo RP access CA", leafKey, rootKey, 11, false)
+    val credentials = loadSyntheticPidRpAccess(material.resolve("rp-access.p12"))
+    val binding = credentials.projection
+    val claims = binding.allowedClaims.sorted()
     val issuerRoot = Files.newInputStream(Path.of("/run/material/pid-iaca.der")).use {
         CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
     }
-    val rpId = "rp-syn-egov-login"
-    val claims = sortedSetOf("family_name", "given_name", "personal_administrative_number")
-    val binding = ProjectionBinding(rpId, "urn:bgow:synthetic:service:egov-login", "$rpId-v1",
-        "SYNTHETIC_EGOV_ACCOUNT_LOGIN", "$rpId-policy-v1", claims, digest(leaf.encoded), digest(leafKey.public.encoded))
-    val credentials = OnlineRequestCredentials(leaf.encoded, listOf(leaf.encoded), root.encoded,
-        LocalEs256Signer.fromPkcs8(leafKey.private.encoded, leafKey.public), binding)
     val registryKey = p256()
     val registry = SignedRpRegistryProjection(run, clock, registryKey.public)
     val fields = mapOf("rp_id" to binding.rpId, "service_id" to binding.serviceId, "service_instance_id" to binding.serviceInstanceId,
@@ -44,7 +35,7 @@ internal fun verifier() {
         "leaf_der_sha256" to binding.leafDerSha256, "leaf_spki_sha256" to binding.leafSpkiSha256,
         "leaf_key_id" to "verifier-request-signer", "issuer_key_id" to "rp-access-ca",
         "crl_distribution_point" to "https://trust.bg-open-wallet.test/rp-access/$run/crl.crl",
-        "crl_sha256" to digest(root.encoded), "status" to "VALID", "not_before" to now.minusSeconds(60).toString(),
+        "crl_sha256" to digest(credentials.trustRootDer), "status" to "VALID", "not_before" to now.minusSeconds(60).toString(),
         "not_after" to teardown.toString(), "crl_this_update" to now.toString(), "crl_next_update" to teardown.toString(),
         "binding" to fields + ("allowed_attributes_sha256" to digest(canonical(
             mapOf("domain" to "BGOW_RP_ALLOWED_ATTRIBUTES_V1", "allowed_attributes" to claims),
@@ -74,9 +65,13 @@ internal fun verifier() {
     val health = server(8082).apply { health(); start() }
     val ingress = ServerSocket(8080)
     Runtime.getRuntime().addShutdownHook(Thread {
-        ingress.close()
-        health.stop(0)
-        service.close()
+        try {
+            ingress.close()
+            health.stop(0)
+            service.close()
+        } finally {
+            backend.close()
+        }
     })
     // Only the edge may forward client identity through the loopback bridge.
     while (!ingress.isClosed) {

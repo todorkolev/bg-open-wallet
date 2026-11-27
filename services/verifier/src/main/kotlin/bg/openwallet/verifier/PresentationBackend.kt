@@ -48,7 +48,7 @@ class PresentationBackend(
     )
     private data class Terminal(val code: RefusalCode, val expiresAt: Instant)
 
-    internal val portalSessions = PortalSessions()
+    internal val portalSessions: PortalSessions
     private val sessions = mutableMapOf<String, Active>()
     private val terminated = mutableMapOf<String, Terminal>()
 
@@ -59,8 +59,16 @@ class PresentationBackend(
         require(runId.matches(Regex("[A-Za-z0-9_-]{21}[AQgw]")))
         stateFile = stateDirectory?.let { PortalStateFile(it, runId) }
         try {
-            stateFile?.read()?.let {
-                restorePortalState(it)
+            val saved = stateFile?.read()
+            val sourceKey = stateFile?.sourceKey(saved) ?: SystemEntropy().bytes(32)
+            try {
+                portalSessions = PortalSessions(sourceKey)
+            } finally {
+                sourceKey.fill(0)
+            }
+            if (stateFile != null && saved != null) {
+                val now = clock.instant()
+                restorePortalState(stateFile.purgeExpired(saved, now))
                 persistPortalState()
             }
         } catch (failure: Exception) {
@@ -71,8 +79,12 @@ class PresentationBackend(
 
     @Synchronized
     override fun close() {
-        stateWriteFailed = true
-        stateFile?.close()
+        try {
+            if (stateFile != null && !stateWriteFailed) purgeExpired()
+        } finally {
+            stateWriteFailed = true
+            stateFile?.close()
+        }
     }
 
     @Synchronized
@@ -108,18 +120,23 @@ class PresentationBackend(
             ))
         } catch (failure: Exception) {
             stateWriteFailed = true
+            // The independent worker must be able to expire the last readable snapshot.
+            try {
+                file.close()
+            } catch (closeFailure: Exception) {
+                failure.addSuppressed(closeFailure)
+            }
             throw failure
         }
     }
 
     private fun restorePortalState(snapshot: Map<String, Any?>) {
-        val now = clock.instant()
-        portalSessions.restore(snapshot.obj("sessions"), now)
+        portalSessions.restore(snapshot.obj("sessions"), snapshot["version"] == 1L)
         val owned = portalSessions.sessions.values.flatMap { it.requests.keys }.toSet()
         for (key in snapshot.obj("terminal").keys.intersect(owned)) {
             val saved = snapshot.obj("terminal").obj(key)
             val expiresAt = saved.instant("expiresAt")
-            if (now.isBefore(expiresAt)) terminated[key] = Terminal(RefusalCode.valueOf(saved.text("code")), expiresAt)
+            terminated[key] = Terminal(RefusalCode.valueOf(saved.text("code")), expiresAt)
         }
         val requests = snapshot.obj("requests")
         for (id in requests.keys) {
@@ -128,11 +145,6 @@ class PresentationBackend(
             require(Regex("[A-Za-z0-9_-]{43}").matches(id) && key !in terminated)
             val saved = requests.obj(id)
             val expiry = saved.instant("expiresAt")
-            if (!now.isBefore(expiry)) {
-                val replayExpiry = expiry.plusSeconds(REPLAY_TTL_SECONDS)
-                if (now.isBefore(replayExpiry)) terminated[key] = Terminal(RefusalCode.REQUEST_EXPIRED, replayExpiry)
-                continue
-            }
             val binding = requestBuilder.projection
             if (saved.text("binding") != bindingDigest(binding) || registry.registeredBinding(runId, binding.rpId) != binding) {
                 terminated[key] = Terminal(RefusalCode.RP_REVOKED, expiry.plusSeconds(REPLAY_TTL_SECONDS))
@@ -147,12 +159,11 @@ class PresentationBackend(
                     artifact.clientId == saved.text("audience") && artifact.nonce == saved.text("nonce") &&
                     artifact.state == saved.text("state") && nativeEngagement(artifact) == saved.text("engagement"))
                 store.createSession(artifact)
-            } else if (ready && now.isBefore(saved.obj("result").instant("expiresAt"))) {
+            } else if (ready) {
                 store.restoreResult(restorePortalResult(id, saved.obj("result")))
             } else {
                 // A crash during response validation cannot make that response admissible again.
-                val reason = if (ready) RefusalCode.RESULT_EXPIRED else RefusalCode.REQUEST_TERMINAL
-                terminated[key] = Terminal(reason, expiry.plusSeconds(REPLAY_TTL_SECONDS))
+                terminated[key] = Terminal(RefusalCode.REQUEST_TERMINAL, expiry.plusSeconds(REPLAY_TTL_SECONDS))
                 continue
             }
             val context = OnlineResponseContext(saved.text("audience"), saved.text("nonce"), binding.allowedClaims)
@@ -317,9 +328,9 @@ class PresentationBackend(
             session.online != null && store.pendingResult(id)?.let { !now.isBefore(it.expiresAt) } == true && portalOwns(id)
         }
         expiredResults.forEach { terminalize(it, RefusalCode.RESULT_EXPIRED) }
-        terminated.entries.removeIf { !now.isBefore(it.value.expiresAt) }
+        val terminalExpired = terminated.entries.removeIf { !now.isBefore(it.value.expiresAt) }
         store.purgeExpired()
-        if (sessionExpired) persistPortalState()
+        if (sessionExpired || terminalExpired) persistPortalState()
         fullLanes?.purgeExpired()
     }
 

@@ -13,38 +13,48 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.math.BigInteger
 import java.net.InetSocketAddress
-import java.time.Clock
 import java.nio.charset.StandardCharsets.US_ASCII
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.KeyPair
+import java.security.KeyStore
 import java.security.Signature
 import java.security.cert.X509Certificate
+import java.time.Clock
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-private const val RUN = "AAAAAAAAAAAAAAAAAAAAAA"
+internal const val LOOPBACK_RUN = "AAAAAAAAAAAAAAAAAAAAAA"
+private const val RUN = LOOPBACK_RUN
 private const val LIST_URI = "https://status.bg-open-wallet.test/pid-sd/loopback"
+private const val CRL_SECONDS = 3_600L
+private const val REFRESH_LEAD_SECONDS = 300L
 private val START = Instant.parse("2026-08-22T22:40:00Z")
 private val CLAIMS = mapOf("family_name" to "Synthetic", "given_name" to "Person", "personal_administrative_number" to "SYN-0001")
 
 /** The wallet fixture signs a genuine issuer SD-JWT and holder KB-JWT, then encrypts direct_post.jwt. */
-private class LoopbackFixture(val clock: Clock) {
+private class LoopbackFixture(
+    val clock: Clock,
+    private val progressing: Boolean = false,
+    private val stateDirectory: Path? = null,
+) {
     val entropy = SystemEntropy()
-    val access = if (clock.instant() == START) verifierCredentials() else demoVerifierCredentials(clock.instant(), entropy)
+    val access = when {
+        stateDirectory != null -> fixtureRpAccess(stateDirectory, clock.instant(), entropy)
+        clock.instant() == START && !progressing -> verifierCredentials()
+        else -> syntheticPidRpAccess(fixtureRpEntry(clock.instant(), entropy))
+    }
     val issuerRoot = entropy.p256KeyPair()
     val issuer = entropy.p256KeyPair()
     val rootCert = certificate("PID test root", "PID test root", issuerRoot, issuerRoot, true, 1, clock.instant())
     val issuerCert = certificate("PID test root", "PID test issuer", issuer, issuerRoot, false, 2, clock.instant())
-    val registryKey = entropy.p256KeyPair()
-    val registry = SignedRpRegistryProjection(RUN, clock, registryKey.public)
-    val genesis = registryProjection(access.projection, registryKey, clock.instant(), "REGISTERED")
-    init {
-        registry.accept(listOf(genesis))
-        check(registry.registeredBinding(RUN, access.projection.rpId) == access.projection)
-    }
+    val registry = LoopbackRegistry(clock, access.projection, entropy.p256KeyPair(), progressing)
     val validator = ValidatedPidPresentation(
         clock,
         rootCert.encoded,
@@ -77,13 +87,7 @@ private class LoopbackFixture(val clock: Clock) {
                                 clock.instant(), issuer, issuerCert)
                         }
                         "/advance" -> { (clock as MutableClock).advance(301); "{}".toByteArray(US_ASCII) }
-                        "/suspend" -> {
-                            val suspended = registryProjection(access.projection, registryKey, clock.instant(),
-                                "SUSPENDED", 1, sha256Hex(genesis))
-                            registry.accept(listOf(suspended))
-                            check(runCatching { registry.accept(listOf(genesis)) }.isFailure)
-                            "{}".toByteArray(US_ASCII)
-                        }
+                        "/suspend" -> { registry.suspend(); "{}".toByteArray(US_ASCII) }
                         "/restart" -> {
                             portal.close()
                             backend.close()
@@ -125,41 +129,156 @@ private class LoopbackFixture(val clock: Clock) {
         }
     }
 
+    fun backend() = PresentationBackend(RUN, clock, builder, registry, validator, stateDirectory = stateDirectory)
+
     fun serve() {
-        PresentationBackend(RUN, clock, builder, registry, validator).use { backend ->
-            server(backend).use { portal ->
-                println("PORTAL_FIXTURE ${portal.port}")
-                for (command in generateSequence(::readlnOrNull)) {
-                    val (operation, id, mode) = command.split(' ')
-                    check(operation == "result")
-                    val artifact = backend.fetch(id)
-                    check(artifact.status == 200)
-                    backend.submit(id, walletResponse(artifact.body, mode, clock.instant(), issuer, issuerCert))
-                    println("PORTAL_FIXTURE_OK $command")
+        Executors.newSingleThreadScheduledExecutor().use { publisher ->
+            if (progressing) publisher.scheduleWithFixedDelay(registry::refreshIfDue, 60, 60, TimeUnit.SECONDS)
+            backend().use { backend ->
+                server(backend).use { portal ->
+                    val shutdown = Thread { try { portal.close() } finally { backend.close() } }
+                    Runtime.getRuntime().addShutdownHook(shutdown)
+                    try {
+                        println("PORTAL_FIXTURE ${portal.port}")
+                        for (command in generateSequence(::readlnOrNull)) {
+                            val (operation, id, mode) = command.split(' ')
+                            check(operation == "result")
+                            val artifact = backend.fetch(id)
+                            check(artifact.status == 200)
+                            backend.submit(id, walletResponse(artifact.body, mode, clock.instant(), issuer, issuerCert))
+                            println("PORTAL_FIXTURE_OK $command")
+                        }
+                    } finally {
+                        runCatching { Runtime.getRuntime().removeShutdownHook(shutdown) }
+                    }
                 }
             }
+            publisher.shutdownNow()
         }
+    }
+}
+
+private class LoopbackRegistry(
+    private val clock: Clock,
+    private val binding: ProjectionBinding,
+    private val signer: KeyPair,
+    private val progressing: Boolean,
+) : RpRegistryProjection {
+    private val reader = SignedRpRegistryProjection(RUN, clock, signer.public)
+    private var status = "REGISTERED"
+    private var sequence = -1L
+    private var digest = "0".repeat(64)
+    private var nextRefresh = Instant.MIN
+    private val genesis = publish(clock.instant())
+
+    private fun publish(now: Instant): ByteArray {
+        val projection = registryProjection(binding, signer, now, status, sequence + 1, digest)
+        reader.accept(listOf(projection))
+        sequence++
+        digest = sha256Hex(projection)
+        nextRefresh = now.plusSeconds(CRL_SECONDS - REFRESH_LEAD_SECONDS)
+        return projection
+    }
+
+    @Synchronized
+    fun refreshIfDue() {
+        val now = clock.instant()
+        if (progressing && !now.isBefore(nextRefresh)) publish(now)
+    }
+
+    @Synchronized
+    override fun registeredBinding(runId: String, rpId: String): ProjectionBinding? {
+        refreshIfDue()
+        return reader.registeredBinding(runId, rpId)
+    }
+
+    @Synchronized
+    fun suspend() {
+        status = "SUSPENDED"
+        publish(clock.instant())
+        check(runCatching { reader.accept(listOf(genesis)) }.isFailure)
     }
 }
 
 internal fun portalLoopbackSmoke() = LoopbackFixture(MutableClock(START)).runNodeSuite()
 
-fun main(args: Array<String>) {
-    require(args.isEmpty() || args.contentEquals(arrayOf("--interactive")))
-    val clock = if (args.isEmpty()) MutableClock(Clock.systemUTC().instant()) else Clock.systemUTC()
-    LoopbackFixture(clock).serve()
+internal fun portalLoopbackRefreshesRegistry() {
+    val clock = MutableClock(START)
+    val fixture = LoopbackFixture(clock, progressing = true)
+    fixture.backend().use { backend ->
+        withVerifierBff(backend) { client ->
+            clock.advance(CRL_SECONDS + 1)
+            val session = client.session()
+            val started = client.request(PORTAL_REQUESTS, "POST", PID_USE_CASE, session)
+            check(started.statusCode() == 201)
+            val id = started.json().text("requestId")
+            val jar = client.request("/oid4vp/request/$id", "GET")
+            check(jar.statusCode() == 200)
+            val response = walletResponse(jar.body(), "valid", clock.instant(), fixture.issuer, fixture.issuerCert)
+            val posted = client.request("/oid4vp/response/$id", "POST", "response=${response.toString(US_ASCII)}",
+                contentType = "application/x-www-form-urlencoded")
+            check(posted.statusCode() == 200)
+            val result = client.request("$PORTAL_REQUESTS/$id", "GET", session = session).json()
+            check(result["state"] == "VALID" && result["claims"] == CLAIMS)
+            fixture.registry.suspend()
+            clock.advance(CRL_SECONDS + 1)
+            val rejected = client.request(PORTAL_REQUESTS, "POST", PID_USE_CASE, client.session())
+            check(rejected.statusCode() == 403 && rejected.json()["state"] == "RP_REVOKED")
+        }
+    }
 }
 
-private fun demoVerifierCredentials(at: Instant, entropy: Entropy): OnlineRequestCredentials {
+fun main(args: Array<String>) {
+    if (args.size == 3) {
+        val directory = Path.of(args[1])
+        val now = Instant.parse(args[2])
+        return when (args[0]) {
+            "--restart-fixture" -> LoopbackFixture(MutableClock(now), stateDirectory = directory).serve()
+            "--sweep-once" -> PortalStateFile.sweepExpired(directory, RUN, now)
+            else -> error("Unexpected fixture operation")
+        }
+    }
+    val progressing = args.contentEquals(arrayOf("--interactive"))
+    require(args.isEmpty() || progressing)
+    val clock = if (progressing) Clock.systemUTC() else MutableClock(Clock.systemUTC().instant())
+    val directory = System.getenv("BGOW_VERIFIER_PORTAL_STATE_DIR")?.let(Path::of)
+    LoopbackFixture(clock, progressing, directory).serve()
+}
+
+private fun fixtureRpEntry(at: Instant, entropy: Entropy): KeyStore.PrivateKeyEntry {
     val root = entropy.p256KeyPair()
     val leaf = entropy.p256KeyPair()
-    val trustRoot = certificate("Synthetic RP CA", "Synthetic RP CA", root, root, true, 3, at).encoded
-    val accessLeaf = certificate("Synthetic RP CA", "Synthetic RP", leaf, root, false, 4, at).encoded
-    val projection = verifierCredentials().projection.copy(
-        leafDerSha256 = sha256Hex(accessLeaf), leafSpkiSha256 = sha256Hex(leaf.public.encoded),
-    )
-    return OnlineRequestCredentials(accessLeaf, listOf(accessLeaf), trustRoot,
-        LocalEs256Signer.fromPkcs8(leaf.private.encoded, leaf.public), projection)
+    val trustRoot = certificate("Synthetic RP CA", "Synthetic RP CA", root, root, true, 3, at)
+    val accessLeaf = certificate("Synthetic RP CA", "Synthetic RP", leaf, root, false, 4, at)
+    return KeyStore.PrivateKeyEntry(leaf.private, arrayOf(accessLeaf, trustRoot))
+}
+
+private fun fixtureRpAccess(directory: Path, at: Instant, entropy: Entropy): OnlineRequestCredentials {
+    val permissions = PosixFilePermissions.fromString("rwx------")
+    Files.createDirectories(directory, PosixFilePermissions.asFileAttribute(permissions))
+    require(Files.isDirectory(directory, NOFOLLOW_LINKS) && Files.getPosixFilePermissions(directory, NOFOLLOW_LINKS) == permissions)
+    val file = directory.resolve("rp-access-$RUN.p12")
+    val filePermissions = PosixFilePermissions.fromString("rw-------")
+    if (Files.notExists(file, NOFOLLOW_LINKS)) {
+        val password = charArrayOf()
+        val store = KeyStore.getInstance("PKCS12").apply {
+            load(null, password)
+            setEntry("rp-access", fixtureRpEntry(at, entropy), KeyStore.PasswordProtection(password))
+        }
+        val temp = Files.createTempFile(directory, "rp-access-", ".tmp", PosixFilePermissions.asFileAttribute(filePermissions))
+        try {
+            Files.newOutputStream(temp).use { store.store(it, password) }
+            try {
+                Files.createLink(file, temp)
+            } catch (_: FileAlreadyExistsException) {
+                // A concurrent startup already published the run credential.
+            }
+        } finally {
+            Files.deleteIfExists(temp)
+        }
+    }
+    require(Files.isRegularFile(file, NOFOLLOW_LINKS) && Files.getPosixFilePermissions(file, NOFOLLOW_LINKS) == filePermissions)
+    return loadSyntheticPidRpAccess(file)
 }
 
 internal fun verifierBffPid() {
@@ -311,7 +430,7 @@ private fun registryProjection(
         "crl_distribution_point" to "https://trust.bg-open-wallet.test/rp-access/$RUN/crl.crl",
         "crl_sha256" to "a".repeat(64), "status" to "VALID", "not_before" to now.minusSeconds(60).toString(),
         "not_after" to now.plusSeconds(86_400).toString(), "crl_this_update" to now.toString(),
-        "crl_next_update" to now.plusSeconds(3_600).toString(), "binding" to fields + ("allowed_attributes_sha256" to
+        "crl_next_update" to now.plusSeconds(CRL_SECONDS).toString(), "binding" to fields + ("allowed_attributes_sha256" to
             sha256Hex(CanonicalJson.bytes(mapOf("domain" to "BGOW_RP_ALLOWED_ATTRIBUTES_V1", "allowed_attributes" to claims)))),
     )
     val decision = mapOf("registry_profile" to "synthetic-rp-registry-v1", "registration_certificate" to "DISABLED",

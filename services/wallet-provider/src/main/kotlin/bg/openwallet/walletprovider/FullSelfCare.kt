@@ -16,6 +16,7 @@ internal class FullSelfCare(
     private val lifecycle: WalletLifecycleService,
     private val clock: Clock,
     private val secureValues: SecureValues,
+    private val rightsIntake: RightsIntakeQueues,
 ) {
     private data class Target(val account: String, val unit: String)
     private data class Enrollment(
@@ -40,8 +41,6 @@ internal class FullSelfCare(
 
     private val enrollments = mutableMapOf<String, Enrollment>()
     private val enrollmentSourceAttempts = mutableMapOf<String, List<Instant>>()
-    private val rightsReceipts = listOf("wallet-provider", "pid-issuer", "egov-service")
-        .associateWith { mutableMapOf<String, Instant>() }
     private val rightsSourceAttempts = mutableMapOf<String, List<Instant>>()
     private val logins = mutableMapOf<String, Login>()
     private val sessions = mutableMapOf<String, Session>()
@@ -78,15 +77,14 @@ internal class FullSelfCare(
         }
 
     private fun acceptRights(controller: String, source: String): String {
-        val receipts = rightsReceipts[controller] ?: throw SelfCareRejected("RIGHTS_CONTROLLER_REJECTED")
+        if (!rightsIntake.accepts(controller)) throw SelfCareRejected("RIGHTS_CONTROLLER_REJECTED")
         val now = clock.instant()
         val windowStart = now.minus(Duration.ofMinutes(15))
         rightsSourceAttempts.entries.removeIf { !it.value.last().isAfter(windowStart) }
         val attempts = rightsSourceAttempts[source].orEmpty().filter { it.isAfter(windowStart) }
-        receipts.values.removeIf { !now.isBefore(it) }
-        if (attempts.size >= 20 || receipts.size >= 4096) throw SelfCareRejected("SOURCE_RATE_LIMITED")
+        if (attempts.size >= 20) throw SelfCareRejected("SOURCE_RATE_LIMITED")
         val receipt = secureValues.sessionToken()
-        check(receipts.putIfAbsent(receipt, now.plus(Duration.ofHours(24))) == null)
+        rightsIntake.enqueue(controller, receipt, now)
         rightsSourceAttempts[source] = attempts + now
         return Json.objectOf(
             "controller" to Json.quote(controller),

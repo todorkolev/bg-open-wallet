@@ -39,6 +39,9 @@ private val TESTS: Map<String, () -> Unit> = linkedMapOf(
     "ac4-ac5-route-and-pseudonym-absence" to ::routeAndPseudonymAbsence,
     "obligation-map-completeness" to ::obligationMapCompleteness,
     "portal-loopback-smoke" to ::portalLoopbackSmoke,
+    "portal-jvm-restart-resumes-pid-handoff-and-source-cap" to ::portalJvmRestart,
+    "portal-offline-sweep-erases-expired-private-keys-and-claims" to ::portalOfflineExpiry,
+    "portal-interactive-registry-refreshes-before-crl-expiry" to ::portalLoopbackRefreshesRegistry,
     "portal-kotlin-bff-pid-session-csrf-and-typed-results" to ::verifierBffPid,
     "portal-kotlin-bff-static-assets" to ::verifierBffStaticAssets,
 ) + fullPresentationTests

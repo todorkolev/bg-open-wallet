@@ -56,6 +56,12 @@ and issues a host-only session cookie. The smoke verifies the deployed images
 and mount options, compares served assets with the repository, and exercises
 the public BFF routes over TLS.
 
+The demo provisions one RP access credential per run. The verifier and an
+independent expiry worker share a tmpfs volume for browser handoffs. Restarting
+the verifier preserves unexpired handoffs and the run's source limits. The
+smoke restarts the verifier during an encrypted PID handoff and checks one-time
+delivery. The expiry worker removes overdue state while the verifier is stopped.
+
 ## Browser or emulator
 
 Resolve the following names to the machine running Docker. On the same machine,
@@ -77,9 +83,9 @@ host address, such as `10.0.2.2` with the standard Android emulator. Use
 flows use port 443 because the repository's canonical OIDC callbacks and
 wallet URIs omit a port.
 
-`down.sh` removes the project's containers, networks, database volumes and
-`.runtime/` secrets. Docker retains the built images as a local cache. Remove
-the run CA from the test trust store after use.
+`down.sh` removes the project's containers, networks, database volumes,
+verifier state volume and `.runtime/` secrets. Docker retains the built images
+as a local cache. Remove the run CA from the test trust store after use.
 
 ## Synthetic dependencies
 

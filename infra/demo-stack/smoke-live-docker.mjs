@@ -251,6 +251,13 @@ await check("Production portals run on read-only Nginx static mounts and hardene
     assert.deepEqual(peer.command, [workload]);
   }
   assert.match(compose("exec", "-T", "svc-verifier", "sh", "-c", "java -version 2>&1"), /version "25\b/);
+  const stateMount = (name) => services.get(name).mounts.find((entry) => entry.Destination === "/run/verifier-state");
+  const state = stateMount("svc-verifier");
+  assert.equal(state.Type, "volume");
+  assert.equal(stateMount("verifier-state-expiry").Name, state.Name);
+  const driver = execFileSync("docker", ["volume", "inspect", "--format", "{{json .Options}}", state.Name],
+    { encoding: "utf8", timeout: 10_000 });
+  assert.equal(JSON.parse(driver).type, "tmpfs");
   const edge = services.get("edge-nginx");
   for (const [portal, source] of Object.entries({ verifier: "verifier", selfcare: "selfcare-portal", operator: "operator-portal" })) {
     const mount = edge.mounts.find((entry) => entry.Destination === `/srv/bgow/${portal}`);
@@ -270,9 +277,11 @@ await check("PostgreSQL 18 and exact Wallet Provider, ABCA and PID Flyway migrat
     "3:V3__multi_unit_entitlement.sql", "4:V4__verifier_wallet_provisioning.sql",
   ].join("\n"));
   assert.equal(query("abca", history), "1:V1__abca.sql");
-  assert.equal(query("pid", history), ["1:V1__pid_provider.sql", "2:V2__pid_lookup_and_status_lists.sql"].join("\n"));
+  assert.equal(query("pid", history), [
+    "1:V1__pid_provider.sql", "2:V2__pid_lookup_and_status_lists.sql", "3:V3__pid_status_reservation.sql",
+  ].join("\n"));
   assert.equal(query("pid", `SELECT count(*) FROM information_schema.columns WHERE table_schema='public'
-    AND table_name='pid_status_index_allocation' AND column_name IN ('list_number', 'list_id');`), "2");
+    AND table_name='pid_status_index_allocation' AND column_name IN ('list_number', 'list_id', 'credential_committed');`), "3");
   assert.equal(query("wallet", `SELECT count(*) FROM information_schema.tables WHERE table_schema='public'
     AND table_name IN ('wp_bootstrap','wp_unit','wp_issuer_nonce','wp_status_index','wp_issuance_process',
     'wp_issuance_leg','wp_target_key','wp_cleanup','wp_lifecycle_state','wp_lifecycle_outbox',
@@ -346,7 +355,7 @@ async function verifierSession(label = "verifier") {
   return { cookie, origin, "X-CSRF-Token": csrfToken };
 }
 
-await check("Verifier serves the advertised PID lane through signed request, encrypted reply and one-time result", async () => {
+await check("Verifier resumes a signed PID handoff across a JVM restart and delivers the result once", async () => {
   await staticPortal("verifier", "verifier");
   const readiness = json(await call(url("verifier", "/api/portal/capabilities")));
   assert.deepEqual(readiness, { useCases: [intent.useCaseId], assisted: true });
@@ -371,6 +380,20 @@ await check("Verifier serves the advertised PID lane through signed request, enc
   const response = encryptWalletResponse(payload, {
     state: payload.state, vp_token: { pid: [fixturePid(payload)] },
   });
+  const verifier = compose("ps", "-q", "svc-verifier");
+  const startedAt = () => execFileSync("docker", ["inspect", "--format", "{{.State.StartedAt}}", verifier],
+    { encoding: "utf8", timeout: 10_000 }).trim();
+  const previousStart = startedAt();
+  compose("restart", "svc-verifier");
+  assert.notEqual(startedAt(), previousStart);
+  let healthy = false;
+  for (let attempt = 0; attempt < 40 && !healthy; attempt++) {
+    healthy = (await call(url("verifier", "/api/portal/capabilities"))).status === 200;
+    if (!healthy) await delay(250);
+  }
+  assert.ok(healthy, "Verifier did not return after restart");
+  assert.equal(status(await call(requestUri), 200).text, requestObject.text);
+  assert.equal(json(await call(url("verifier", ownedPath), { headers })).state, "PENDING");
   status(await form(new URL(payload.response_uri), { response }), 200);
   const result = json(await call(url("verifier", ownedPath), { headers }));
   assert.equal(result.state, "INDETERMINATE");

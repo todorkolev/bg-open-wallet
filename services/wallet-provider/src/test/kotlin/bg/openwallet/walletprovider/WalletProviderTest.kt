@@ -2464,22 +2464,34 @@ private fun testSelfCareBffProxyAndProfile() {
 
 private fun testPublicSelfCareIntake() {
     val full = TestContext(withLifecycle = true, executionOverlay = FULL_EXECUTION_OVERLAY)
+    val queues = checkNotNull(full.service.rightsIntakeQueues)
     val mailboxUrl = "http://127.0.0.1:49317/"
     SelfCareBffClient(full.service, full.lifecycle, mailboxUrl = mailboxUrl).use { client ->
         val rights = "/api/selfcare/rights"
         val request = mapOf("controller" to "wallet-provider")
-        val accepted = client.request(rights, request)
-        check(accepted.statusCode() == 202 && accepted.headers().firstValue("Set-Cookie").isEmpty)
-        val receipt = accepted.json()
-        check(receipt.fields.keys == setOf("controller", "receipt", "state"))
-        check(receipt.string("controller") == "wallet-provider" && receipt.string("state") == "intake")
-        check(Regex("[A-Za-z0-9_-]{43}").matches(receipt.string("receipt")))
+        val controllers = listOf("wallet-provider", "pid-issuer", "egov-service")
+        val expected = controllers.associateWith { emptyList<RightsIntake>() }.toMutableMap()
+        for (controller in controllers) {
+            val accepted = client.request(rights, mapOf("controller" to controller))
+            check(accepted.statusCode() == 202 && accepted.headers().firstValue("Set-Cookie").isEmpty)
+            val receipt = accepted.json()
+            check(receipt.fields.keys == setOf("controller", "receipt", "state"))
+            check(receipt.string("controller") == controller && receipt.string("state") == "intake")
+            val receiptId = receipt.string("receipt")
+            check(Regex("[A-Za-z0-9_-]{43}").matches(receiptId))
+            val now = full.testClock.instant()
+            expected[controller] = listOf(RightsIntake(controller, receiptId, now, now.plus(Duration.ofHours(24))))
+            check(controllers.associateWith(queues::pending) == expected)
+        }
         val spoofed = client.request(rights, request + ("state" to "completed"))
         check(spoofed.statusCode() == 400 && spoofed.json().string("error") == "REQUEST_REJECTED")
         val unknown = client.request(rights, mapOf("controller" to "unknown"))
         check(unknown.statusCode() == 400 && unknown.json().string("error") == "RIGHTS_CONTROLLER_REJECTED")
         check(client.request(rights, request, origin = null).statusCode() == 403)
         check(client.request("/api/selfcare/config", origin = null).json().string("mailboxUrl") == mailboxUrl)
+        check(controllers.associateWith(queues::pending) == expected)
+        full.testClock.advance(Duration.ofHours(24))
+        check(controllers.all { queues.pending(it).isEmpty() })
     }
     check(runCatching {
         SelfCareBffServer(full.service.selfCare, emptyList(), "javascript:alert(1)")

@@ -68,8 +68,9 @@ class WalletProviderService(
     private val lifecycle: WalletLifecycleService? = null,
 ) {
     val fullSelfCareEnabled: Boolean get() = config.executionOverlay == FULL_EXECUTION_OVERLAY
+    val rightsIntakeQueues = if (fullSelfCareEnabled) RightsIntakeQueues(clock) else null
     internal val selfCare by lazy {
-        if (fullSelfCareEnabled) FullSelfCare(repository, checkNotNull(lifecycle), clock, secureValues) else null
+        rightsIntakeQueues?.let { FullSelfCare(repository, checkNotNull(lifecycle), clock, secureValues, it) }
     }
     internal val verifierStatusPublisher = config.verifierWalletProvisioning?.let { VerifierStatusPublisher(::signVerifierStatus) }
 
