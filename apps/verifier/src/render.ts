@@ -1,6 +1,9 @@
-import type { RpResult } from "../../../packages/rp-sdk/src/index.ts";
+import type { AgeProofPresentation, RpResult, VerifierExecutionProfile } from "../../../packages/rp-sdk/src/index.ts";
 import type { PortalWaiting } from "./application.ts";
-import { REGISTERED_USE_CASE_IDS, registeredUseCase, type Locale, type RegisteredUseCase } from "./profile.ts";
+import {
+  AGE_PROOF_CHANNEL, BROWSER_CHANNEL, BROWSER_INTERMEDIARY, E2E_PROFILE, MEMBERSHIP_TYPE,
+  availableUseCaseIds, registeredUseCase, type Locale, type RegisteredUseCase,
+} from "./profile.ts";
 
 const labels = Object.freeze({
   bg: Object.freeze({
@@ -33,6 +36,15 @@ const labels = Object.freeze({
     no: "Не",
     cancel: "Отмени заявката",
     cancelled: "Заявката е отменена.",
+    ageStart: "Поискай доказателство за навършени 18 години",
+    browserStart: "Създай заявка за представяне през браузъра",
+    browserContinue: "Избери цифрово удостоверение в браузъра",
+    browserUnavailable: "Браузърът не поддържа представяне на цифрови удостоверения.",
+    intermediary: "Посредник",
+    relyingParty: "Крайна доверяваща се страна (RP)",
+    credentialType: "Вид удостоверение за членство",
+    ageResult: "Този тестов резултат не може да се използва за одобряване на операция.",
+    forwarding: "Изчакваме избора на удостоверение и изпращането на шифрования отговор…",
   }),
   en: Object.freeze({
     alternative: "Accessible test alternative",
@@ -64,6 +76,15 @@ const labels = Object.freeze({
     no: "No",
     cancel: "Cancel request",
     cancelled: "The request was cancelled.",
+    ageStart: "Request an over-18 predicate proof",
+    browserStart: "Create a browser presentation request",
+    browserContinue: "Choose a digital credential in the browser",
+    browserUnavailable: "This browser does not support digital credential presentation.",
+    intermediary: "Intermediary",
+    relyingParty: "End relying party (RP)",
+    credentialType: "Membership credential type",
+    ageResult: "This test result cannot be used to approve a transaction.",
+    forwarding: "Waiting for credential selection and encrypted forwarding…",
   }),
 });
 
@@ -91,6 +112,11 @@ function escape(value: string): string {
 function details(useCase: RegisteredUseCase, locale: Locale): string {
   const text = useCase[locale];
   const copy = labels[locale];
+  const actors = useCase.channel === BROWSER_CHANNEL ? `
+      <dt>${copy.relyingParty}</dt><dd>${escape(text.recipient)} (<code>${useCase.rpId}</code>)</dd>
+      <dt>${copy.intermediary}</dt><dd><code>${BROWSER_INTERMEDIARY.rpId}</code></dd>
+      <dt>${copy.credentialType}</dt><dd><code>${MEMBERSHIP_TYPE}</code></dd>` :
+    `<dt>${copy.recipient}</dt><dd>${escape(text.recipient)}</dd>`;
   return `<section class="card" aria-labelledby="request-heading">
     <h2 id="request-heading">${escape(text.legalName)}</h2>
     <dl>
@@ -98,7 +124,7 @@ function details(useCase: RegisteredUseCase, locale: Locale): string {
       <dt>${copy.disclosure}</dt><dd><ul>${text.disclosureLabels.map((item) => `<li>${escape(item)}</li>`).join("")}</ul></dd>
       <dt>${copy.controller}</dt><dd>${escape(text.controller)}</dd>
       <dt>${copy.basis}</dt><dd><code>${useCase.lawfulBasis}</code> — <code>${useCase.lawfulBasisSource}</code></dd>
-      <dt>${copy.recipient}</dt><dd>${escape(text.recipient)}</dd>
+      ${actors}
       <dt>${copy.retention}</dt><dd><code>${useCase.retention}</code></dd>
     </dl>
   </section>`;
@@ -115,21 +141,25 @@ function notice(locale: Locale): string {
   return `<p class="notice" role="note"><strong lang="en">SYNTHETIC TEST / NOT CERTIFIED</strong>${labels[locale].synthetic}</p>`;
 }
 
-export function renderHome(useCaseId: string, locale: Locale): string {
-  const useCase = registeredUseCase(useCaseId);
+export function renderHome(useCaseId: string, locale: Locale, profile: VerifierExecutionProfile = E2E_PROFILE): string {
+  const useCase = registeredUseCase(useCaseId, profile);
   const copy = labels[locale];
-  const services = REGISTERED_USE_CASE_IDS.map((id) => `<li><a href="?lang=${locale}&amp;use_case=${id}"${id === useCaseId ? ' aria-current="page"' : ""}>${escape(registeredUseCase(id)[locale].legalName)}</a></li>`).join("");
+  const start = useCase.channel === AGE_PROOF_CHANNEL ? copy.ageStart :
+    useCase.channel === BROWSER_CHANNEL ? copy.browserStart : copy.start;
+  const services = availableUseCaseIds(profile).map((id) => `<li><a href="?lang=${locale}&amp;use_case=${id}"${id === useCaseId ? ' aria-current="page"' : ""}>${escape(registeredUseCase(id, profile)[locale].legalName)}</a></li>`).join("");
   return document(locale, useCase[locale].legalName, `<main id="main">${notice(locale)}
     <nav aria-label="${copy.cases}"><ul>${services}</ul></nav>${details(useCase, locale)}
-    <div class="actions" aria-label="${copy.title}"><button id="start" type="button">${copy.start}</button><button id="decline" class="secondary" type="button">${copy.decline}</button></div>
+    <div class="actions"><button id="start" type="button">${start}</button><button id="decline" class="secondary" type="button">${copy.decline}</button></div>
     <p id="status" role="status" aria-live="polite"></p><div id="result" aria-live="polite"></div>
     <template id="network-error">${renderFailure("BACKEND_UNAVAILABLE", 503, locale)}</template>
-    <template id="expired-error">${renderFailure("REQUEST_EXPIRED", 410, locale)}</template></main>`,
-  `<script type="module" src="/app.js" data-use-case="${useCase.useCaseId}" data-channel="${useCase.channel}" data-claims="${useCase.requestedClaims.join(",")}" data-locale="${locale}" data-busy="${copy.busy}" data-cancelled="${copy.cancelled}"></script>`, useCaseId);
+    <template id="expired-error">${renderFailure("REQUEST_EXPIRED", 410, locale)}</template>
+    ${useCase.channel === BROWSER_CHANNEL ? `<template id="browser-unavailable">${renderFailure("BROWSER_API_UNAVAILABLE", 400, locale)}</template>
+    <template id="browser-terminal">${renderFailure("BROWSER_PRESENTATION_TERMINAL", 400, locale)}</template>` : ""}</main>`,
+  `<script type="module" src="/app.js" data-use-case="${useCase.useCaseId}" data-channel="${useCase.channel}" data-claims="${useCase.requestedClaims.join(",")}" data-locale="${locale}" data-busy="${copy.busy}" data-cancelled="${copy.cancelled}" data-forwarding="${copy.forwarding}"></script>`, useCaseId);
 }
 
-export function renderAssisted(useCaseId: string, reference: string, locale: Locale): string {
-  const useCase = registeredUseCase(useCaseId);
+export function renderAssisted(useCaseId: string, reference: string, locale: Locale, profile: VerifierExecutionProfile = E2E_PROFILE): string {
+  const useCase = registeredUseCase(useCaseId, profile);
   const copy = labels[locale];
   return document(locale, `${copy.alternative} — ${useCase[locale].legalName}`, `<main id="main">${notice(locale)}
     <h2>${copy.alternative}</h2>${details(useCase, locale)}
@@ -141,7 +171,8 @@ export function renderAssisted(useCaseId: string, reference: string, locale: Loc
 
 export function renderWaiting(waiting: PortalWaiting, locale: Locale): string {
   const copy = labels[locale];
-  const engagement = waiting.engagement ? `<div class="actions"><a class="button" href="${escape(waiting.engagement)}">${copy.open}</a></div>
+  const engagement = waiting.browserSession ? `<div class="actions"><button id="browser-continue" type="button">${copy.browserContinue}</button></div>` :
+    waiting.engagement ? `<div class="actions"><a class="button" href="${escape(waiting.engagement)}">${copy.open}</a></div>
     <details><summary>${copy.qr}</summary><code id="qr-payload">${escape(waiting.engagement)}</code></details>` : `<p>${copy.localReader}</p>`;
   return `<section class="card" aria-labelledby="waiting-heading" data-expires="${waiting.expiresAt}">
     <h2 id="waiting-heading" tabindex="-1">${copy.waiting}</h2><p>${copy.lifetime}</p>
@@ -149,17 +180,41 @@ export function renderWaiting(waiting: PortalWaiting, locale: Locale): string {
     ${engagement}<div class="actions"><button id="cancel" class="secondary" type="button">${copy.cancel}</button></div></section>`;
 }
 
-export function renderTypedResult(result: RpResult, useCaseId: string, locale: Locale): string {
+function ageProofDetails(proof: AgeProofPresentation, locale: Locale): string {
+  const fields = [
+    ["age_at_least_18", String(proof.age_at_least_18)],
+    ["proof_cryptography", proof.findings.proof_cryptography],
+    ["holder_binding", proof.findings.holder_binding],
+    ["status", proof.findings.status],
+    ["overall", proof.findings.overall],
+  ];
+  return `<p>${labels[locale].ageResult}</p><dl>${fields.map(([name, value]) =>
+    `<dt><code lang="en">${name}</code></dt><dd><code lang="en">${escape(value)}</code></dd>`).join("")}</dl>`;
+}
+
+export function renderTypedResult(result: RpResult, useCaseId: string, locale: Locale, profile: VerifierExecutionProfile = E2E_PROFILE): string {
   const description = locale === "bg" ? `Типизиран резултат: ${result.outcome}` : `Typed result: ${result.outcome}`;
-  const useCase = registeredUseCase(useCaseId);
+  const useCase = registeredUseCase(useCaseId, profile);
+  const heading = `<h2 id="result-heading" tabindex="-1">${escape(description)}</h2>`;
+  if (result.ageProof) {
+    if (useCase.channel !== AGE_PROOF_CHANNEL || result.outcome !== "INDETERMINATE") throw new Error("AGE_PROOF_OUTCOME_REJECTED");
+    return `<section class="card" aria-labelledby="result-heading">${heading}${ageProofDetails(result.ageProof, locale)}</section>`;
+  }
+  if (useCase.channel === AGE_PROOF_CHANNEL && (result.outcome === "VALID" || result.outcome === "INDETERMINATE")) {
+    throw new Error("AGE_PROOF_OUTCOME_REJECTED");
+  }
   const fields = useCase.requestedClaims.map((claim, index) => {
     const value = result.claims?.[claim];
     if (value === undefined) return "";
+    const label = escape(useCase[locale].disclosureLabels[index]);
+    if (useCase.channel === BROWSER_CHANNEL && claim === "member" && value === true) {
+      return `<dt>${label} (<code lang="en">member</code>)</dt><dd><code lang="en">true</code></dd>`;
+    }
     const text = typeof value === "boolean" ? (value ? labels[locale].yes : labels[locale].no) : value;
-    return `<dt>${escape(useCase[locale].disclosureLabels[index])}</dt><dd>${escape(text)}</dd>`;
+    return `<dt>${label}</dt><dd>${escape(text)}</dd>`;
   }).join("");
   const findings = result.findingCodes.map((code) => `<li><code>${escape(code)}</code></li>`).join("");
-  return `<section class="card" aria-labelledby="result-heading"><h2 id="result-heading" tabindex="-1">${escape(description)}</h2>${fields ? `<dl>${fields}</dl>` : ""}${findings ? `<ul>${findings}</ul>` : ""}</section>`;
+  return `<section class="card" aria-labelledby="result-heading">${heading}${fields ? `<dl>${fields}</dl>` : ""}${findings ? `<ul>${findings}</ul>` : ""}</section>`;
 }
 
 const refusalMessages: Readonly<Record<string, Readonly<Record<Locale, string>>>> = {
@@ -167,6 +222,8 @@ const refusalMessages: Readonly<Record<string, Readonly<Record<Locale, string>>>
   RESPONSE_REPLAY: { bg: "Отговорът вече е използван.", en: "This response has already been used." },
   RESULT_ALREADY_DELIVERED: { bg: "Резултатът вече е получен.", en: "The result has already been retrieved." },
   REQUEST_NOT_FOUND: { bg: "Заявката вече не е достъпна.", en: "This request is no longer available." },
+  BROWSER_API_UNAVAILABLE: { bg: labels.bg.browserUnavailable, en: labels.en.browserUnavailable },
+  BROWSER_PRESENTATION_TERMINAL: { bg: "Представянето през браузъра приключи без резултат.", en: "The browser presentation ended without a result." },
 };
 
 export function renderFailure(reason: string, status: number, locale: Locale): string {
@@ -183,13 +240,17 @@ const status = document.querySelector('#status');
 const result = document.querySelector('#result');
 const start = document.querySelector('#start');
 const decline = document.querySelector('#decline');
-const { useCase, channel, claims, locale, busy, cancelled } = script.dataset;
+const { useCase, channel, claims, locale, busy, cancelled, forwarding } = script.dataset;
+const browser = channel === '${BROWSER_CHANNEL}';
+const browserAdapter = browser ? import('/rp-sdk/browser.ts').catch(() => null) : null;
 const key = 'verifier:' + useCase;
-let reference, deadline, timer, pollTimer;
+let reference, deadline, timer, pollTimer, browserAbort;
 
 function stopWaiting() {
   reference = undefined;
-  sessionStorage.removeItem(key);
+  if (!browser) sessionStorage.removeItem(key);
+  browserAbort?.abort();
+  browserAbort = undefined;
   clearTimeout(pollTimer);
   clearInterval(timer);
   start.disabled = false;
@@ -216,21 +277,52 @@ function finish(body) {
   show(body.rendered, true);
 }
 
+function finishWithTemplate(id) {
+  finish({ rendered: document.querySelector('#' + id).innerHTML });
+}
+
 async function poll(active) {
   const response = await post('/api/presentation-results', { reference: active });
   if (reference !== active) return;
   if (response.status === 202) {
-    if (Date.now() >= deadline) finish({ rendered: document.querySelector('#expired-error').innerHTML });
+    if (Date.now() >= deadline) finishWithTemplate('expired-error');
     else pollTimer = setTimeout(() => poll(active), 1000);
     return;
   }
   finish(response.body);
 }
 
+async function presentInBrowser(session, active, button) {
+  button.disabled = true;
+  const adapter = await browserAdapter;
+  if (reference !== active) return;
+  let termination;
+  const terminate = () => reference === active
+    ? (termination ??= post('/api/presentation-cancellations', { reference: active }))
+    : Promise.resolve();
+  if (!adapter || !globalThis.DigitalCredential || !navigator.credentials?.get) {
+    await terminate();
+    if (reference === active) finishWithTemplate(adapter ? 'browser-unavailable' : 'network-error');
+    return;
+  }
+  browserAbort = new AbortController();
+  status.textContent = forwarding;
+  try {
+    await adapter.forwardBrowserPresentation(session, navigator.credentials, terminate, {
+      origin: location.origin, fetch: globalThis.fetch.bind(globalThis), signal: browserAbort.signal,
+    });
+  } catch {
+    await terminate();
+    if (reference === active) finishWithTemplate('browser-terminal');
+    return;
+  }
+  if (reference === active) await poll(active);
+}
+
 function wait(body) {
   reference = body.reference;
   deadline = body.expiresAt;
-  sessionStorage.setItem(key, reference);
+  if (!browser) sessionStorage.setItem(key, reference);
   status.textContent = '';
   show(body.rendered, true);
   const active = reference;
@@ -238,17 +330,23 @@ function wait(body) {
   const tick = () => {
     const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
     countdown.textContent = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
-    if (seconds === 0) finish({ rendered: document.querySelector('#expired-error').innerHTML });
+    if (seconds === 0) finishWithTemplate('expired-error');
   };
   timer = setInterval(tick, 250);
   tick();
   if (reference !== active) return;
   if (body.engagement) pollTimer = setTimeout(() => poll(active), 1000);
+  document.querySelector('#browser-continue')?.addEventListener('click', (event) => {
+    void presentInBrowser(body.browserSession, active, event.currentTarget);
+  });
   document.querySelector('#cancel').addEventListener('click', async (event) => {
     event.currentTarget.disabled = true;
+    const browserButton = document.querySelector('#browser-continue');
+    if (browserButton) browserButton.disabled = true;
     clearTimeout(pollTimer);
     clearInterval(timer);
     reference = undefined;
+    browserAbort?.abort();
     const response = await post('/api/presentation-cancellations', { reference: active });
     if (response.status !== 200) return finish(response.body);
     stopWaiting();
@@ -274,7 +372,7 @@ decline.addEventListener('click', async () => {
   else finish(response.body);
 });
 
-const savedReference = sessionStorage.getItem(key);
+const savedReference = browser ? undefined : sessionStorage.getItem(key);
 if (savedReference) {
   start.disabled = true;
   decline.disabled = true;

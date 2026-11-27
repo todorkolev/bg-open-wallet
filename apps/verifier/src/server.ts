@@ -1,11 +1,16 @@
+import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { stripTypeScriptTypes } from "node:module";
 import { VerifierBackendError } from "../../../packages/rp-sdk/src/index.ts";
 
 import { configuredVerifierApplication, exactRecord, type PortalWaiting } from "./application.ts";
 import { ASSISTED_CLIENT_SCRIPT, CLIENT_SCRIPT, renderAssisted, renderFailure, renderHome, renderTypedResult, renderWaiting } from "./render.ts";
-import type { Locale } from "./profile.ts";
+import { AGE_PROOF_CHANNEL, BROWSER_CHANNEL, BROWSER_INTERMEDIARY, FULL_PROFILE, registeredUseCase, type Locale } from "./profile.ts";
 
 const MAXIMUM_BODY_BYTES = 16_384;
+const BROWSER_MODULES = new Map(["browser.ts", "portal.ts", "index.ts"].map((file) => [
+  `/rp-sdk/${file}`, new URL(`../../../packages/rp-sdk/src/${file}`, import.meta.url),
+]));
 
 async function body(request: IncomingMessage): Promise<unknown> {
   if (request.headers["content-type"]?.split(";", 1)[0] !== "application/json") throw new Error("MALFORMED_INPUT_REJECTED");
@@ -24,10 +29,11 @@ async function body(request: IncomingMessage): Promise<unknown> {
   }
 }
 
-function send(response: ServerResponse, status: number, type: string, value: string): void {
+function send(response: ServerResponse, status: number, type: string, value: string, browser = false): void {
+  const connect = browser ? `'self' ${BROWSER_INTERMEDIARY.origin}` : "'self'";
   response.writeHead(status, {
     "cache-control": "no-store",
-    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    "content-security-policy": `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src ${connect}; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`,
     "content-type": `${type}; charset=utf-8`,
     "referrer-policy": "no-referrer",
     "x-content-type-options": "nosniff",
@@ -62,14 +68,19 @@ export function createVerifierServer(application = configuredVerifierApplication
       language = url.searchParams.get("lang") === "en" ? "en" : "bg";
       if (request.method === "GET") {
         if (url.pathname === "/") {
-          return send(response, 200, "text/html", renderHome(url.searchParams.get("use_case") ?? "RP-SYN-EGOV-LOGIN", language));
+          const useCase = registeredUseCase(url.searchParams.get("use_case") ?? "RP-SYN-EGOV-LOGIN", application.profile);
+          return send(response, 200, "text/html", renderHome(useCase.useCaseId, language, application.profile), useCase.channel === BROWSER_CHANNEL);
         }
         if (url.pathname.startsWith("/assisted/")) {
           const reference = decodeURIComponent(url.pathname.slice("/assisted/".length));
-          return send(response, 200, "text/html", renderAssisted(application.assistedUseCase(reference).useCaseId, reference, language));
+          return send(response, 200, "text/html", renderAssisted(application.assistedUseCase(reference).useCaseId, reference, language, application.profile));
         }
         if (url.pathname === "/app.js" || url.pathname === "/assisted.js") {
           return send(response, 200, "text/javascript", url.pathname === "/app.js" ? CLIENT_SCRIPT : ASSISTED_CLIENT_SCRIPT);
+        }
+        const module = BROWSER_MODULES.get(url.pathname);
+        if (module && application.profile === FULL_PROFILE) {
+          return send(response, 200, "text/javascript", stripTypeScriptTypes(await readFile(module, "utf8")));
         }
       }
       if (request.method === "POST" && url.pathname.startsWith("/api/")) {
@@ -86,7 +97,12 @@ export function createVerifierServer(application = configuredVerifierApplication
           case "/api/presentation-results": {
             const { reference } = exactRecord(input, ["reference"]);
             const { result, useCaseId } = await application.takeResult(string(reference));
-            return json(response, 200, { result, rendered: renderTypedResult(result, useCaseId, language) });
+            const rendered = renderTypedResult(result, useCaseId, language, application.profile);
+            const { channel } = registeredUseCase(useCaseId, application.profile);
+            const { requestId, ...findings } = result;
+            const publicResult = result.ageProof ? { outcome: result.outcome, ageProof: result.ageProof } :
+              channel === BROWSER_CHANNEL || channel === AGE_PROOF_CHANNEL ? findings : result;
+            return json(response, 200, { result: publicResult, rendered });
           }
           case "/api/presentation-cancellations": {
             const { reference } = exactRecord(input, ["reference"]);

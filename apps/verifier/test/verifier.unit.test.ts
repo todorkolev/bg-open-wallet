@@ -5,14 +5,18 @@ import test from "node:test";
 
 import {
   ACTIVE_CHANNELS,
+  configuredVerifierApplication,
   ReferenceVerifierApplication,
   RESULT_STATES,
 } from "../src/application.ts";
 import { AXE_CORE_PIN, assertExactAxePin, verifyRootAxePin } from "../src/axe-pin.ts";
-import { REGISTERED_USE_CASES, REGISTERED_USE_CASE_IDS } from "../src/profile.ts";
+import { FULL_PROFILE, REGISTERED_USE_CASES, REGISTERED_USE_CASE_IDS } from "../src/profile.ts";
 import { CLIENT_SCRIPT, renderAssisted, renderFailure, renderHome, renderTypedResult, renderWaiting } from "../src/render.ts";
 import { FilePortalRequests } from "../src/session-store.ts";
-import { AGE, ENGAGEMENT, fixture, LOGIN, REQUEST_ID, RUN_ID } from "./portal-fixture.ts";
+import {
+  AGE, AGE_PROOF, AGE_PROOF_DATA, AGE_PROOF_RESULT, BROWSER_ENGAGEMENT, ENGAGEMENT,
+  fixture, LOGIN, MEMBERSHIP, REQUEST_ID, RUN_ID,
+} from "./portal-fixture.ts";
 
 const EXPECTED_USE_CASE_IDS = ["RP-SYN-EGOV-LOGIN", "RP-SYN-AGE-CHECK"] as const;
 const EXPECTED_CHANNELS = ["ONLINE_OPENID4VP", "PROXIMITY_ISO_18013_5"] as const;
@@ -223,4 +227,62 @@ test("AC4 expiry, cancellation, malformed input and one-time portal delivery fai
   subject.respond({ requestId: REQUEST_ID, state: "VALID", findingCodes: [], claims: { age_over_18: true } });
   await subject.application.takeResult(active.reference);
   await assert.rejects(subject.application.takeResult(active.reference), /REQUEST_NOT_FOUND/);
+});
+
+test("FULL profile admits only the registered age and combined membership claims", async (t) => {
+  const e2e = fixture();
+  const full = fixture(Date.now, RUN_ID, FULL_PROFILE);
+  t.after(e2e.close);
+  t.after(full.close);
+  assert.equal(configuredVerifierApplication({ BGOW_VERIFIER_PROFILE: FULL_PROFILE }).profile, FULL_PROFILE);
+  assert.throws(() => configuredVerifierApplication({ BGOW_VERIFIER_PROFILE: "FULL" }), /BACKEND_CONFIGURATION_REJECTED/);
+  for (const request of [AGE_PROOF, MEMBERSHIP]) {
+    await assert.rejects(e2e.application.start(request), /UNREGISTERED_USE_CASE_REJECTED/);
+    assert.throws(() => renderHome(request.useCaseId, "en"), /UNREGISTERED_USE_CASE_REJECTED/);
+    await assert.rejects(full.application.start({ ...request, channel: LOGIN.channel }), /CHANNEL_DOWNGRADE_REJECTED/);
+    await assert.rejects(full.application.start({ ...request, requestedClaims: [...request.requestedClaims, "birth_date"] }), /REQUEST_CLAIMS_REJECTED/);
+  }
+  await assert.rejects(full.application.start({ ...MEMBERSHIP, requestedClaims: ["member"] }), /REQUEST_CLAIMS_REJECTED/);
+  await assert.rejects(full.application.start({ ...MEMBERSHIP, useCaseId: "RP-SYN-BROWSER-INTERMEDIARY" }), /UNREGISTERED_USE_CASE_REJECTED/);
+  assert.equal(e2e.calls(), 0);
+  assert.equal(full.calls(), 0);
+
+  const waiting = await full.application.start(MEMBERSHIP);
+  assert.deepEqual(full.starts, [{ channel: "BROWSER_INTERMEDIARY", requestedClaims: ["given_name", "member"] }]);
+  assert.equal(waiting.engagement, "");
+  assert.equal(waiting.browserSession?.engagement, BROWSER_ENGAGEMENT);
+  assert.deepEqual(await full.application.waiting(waiting.reference, MEMBERSHIP.useCaseId), waiting);
+  await assert.rejects(full.application.waiting(waiting.reference, AGE_PROOF.useCaseId), /RESULT_BINDING_REJECTED/);
+  await full.application.cancel(waiting.reference);
+});
+
+test("the age proof stays INDETERMINATE and rejects acceptance and extra disclosure", async (t) => {
+  const subject = fixture(Date.now, RUN_ID, FULL_PROFILE);
+  t.after(subject.close);
+  const started = await subject.application.start(AGE_PROOF);
+  assert.deepEqual(subject.starts, [{ channel: "AGE_AT_LEAST_18_V1", requestedClaims: ["age_at_least_18"] }]);
+  for (const [wire, expected] of [
+    [{ ...AGE_PROOF_RESULT, state: "VALID" }, /AGE_PROOF_OUTCOME_REJECTED/],
+    [{ requestId: REQUEST_ID, state: "VALID", findingCodes: [], claims: { age_at_least_18: true } }, /AGE_PROOF_OUTCOME_REJECTED/],
+    [{ requestId: REQUEST_ID, state: "INDETERMINATE", findingCodes: [], claims: {} }, /AGE_PROOF_OUTCOME_REJECTED/],
+    [{ ...AGE_PROOF_RESULT, birth_date: "2000-01-01" }, /RESULT_PRIVACY_ALLOWLIST_REJECTED/],
+    [{ ...AGE_PROOF_RESULT, age_at_least_18: false }, /RESULT_PRIVACY_ALLOWLIST_REJECTED/],
+    [{ ...AGE_PROOF_RESULT, findings: { ...AGE_PROOF_DATA.findings, holder_key: "stable" } }, /RESULT_PRIVACY_ALLOWLIST_REJECTED/],
+    [{ ...AGE_PROOF_RESULT, findings: { ...AGE_PROOF_DATA.findings, overall: "APPROVED" } }, /RESULT_PRIVACY_ALLOWLIST_REJECTED/],
+  ] as const) {
+    subject.respond(wire);
+    await assert.rejects(subject.application.takeResult(started.reference), expected);
+  }
+  subject.respond(AGE_PROOF_RESULT);
+  const { result } = await subject.application.takeResult(started.reference);
+  assert.equal(result.outcome, "INDETERMINATE");
+  assert.deepEqual(result.ageProof, AGE_PROOF_DATA);
+  assert.equal(Object.hasOwn(result, "claims"), false);
+  assert.throws(() => renderTypedResult({ ...result, outcome: "VALID" }, AGE_PROOF.useCaseId, "en", FULL_PROFILE), /AGE_PROOF_OUTCOME_REJECTED/);
+  for (const locale of ["bg", "en"] as const) {
+    const html = renderTypedResult(result, AGE_PROOF.useCaseId, locale, FULL_PROFILE);
+    assert.match(html, /INDETERMINATE<\/h2>/);
+    assert.equal((html.match(/<dt>/g) ?? []).length, 5);
+    assert.doesNotMatch(html, new RegExp(`result: VALID|резултат: VALID|AGE_PROOF_NON_PRODUCTION|profile_id|birth_date|holder_key|${REQUEST_ID}`));
+  }
 });

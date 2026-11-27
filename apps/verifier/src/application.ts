@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import {
   ACTIVE_ROUTE_IDS, HttpVerifierTransport, PortalVerifierClient, VERIFIER_OUTCOMES, VerifierBackendError,
-  requireRequestId, type PortalSession, type PortalVerifierTransport, type RpResult,
+  requireRequestId, type PortalSession, type PortalVerifierTransport, type RpResult, type VerifierExecutionProfile,
 } from "../../../packages/rp-sdk/src/index.ts";
 
-import { registeredUseCase, type RegisteredUseCase } from "./profile.ts";
+import { AGE_PROOF_CHANNEL, BROWSER_CHANNEL, E2E_PROFILE, FULL_PROFILE, registeredUseCase, type RegisteredUseCase } from "./profile.ts";
 import { FilePortalRequests, type PortalRequestStore } from "./session-store.ts";
 
 export const ACTIVE_CHANNELS = ACTIVE_ROUTE_IDS;
@@ -21,6 +21,7 @@ export interface PortalWaiting {
   readonly reference: string;
   readonly expiresAt: number;
   readonly engagement: string;
+  readonly browserSession?: PortalSession;
 }
 
 interface AssistedReference {
@@ -39,6 +40,7 @@ interface ApplicationOptions {
   readonly entropy?: VerifierEntropy;
   readonly now?: () => number;
   readonly runId?: string;
+  readonly profile?: VerifierExecutionProfile;
 }
 
 export function exactRecord(value: unknown, keys: readonly string[], error = "MALFORMED_INPUT_REJECTED"): Record<string, unknown> {
@@ -49,15 +51,20 @@ export function exactRecord(value: unknown, keys: readonly string[], error = "MA
 
 export function configuredVerifierApplication(env = process.env): ReferenceVerifierApplication {
   const { BGOW_VERIFIER_BACKEND_URL: url, BGOW_VERIFIER_RUN_ID: runId,
-    BGOW_VERIFIER_BACKEND_TOKEN: token, BGOW_VERIFIER_SESSION_DIR: directory } = env;
-  if (url === undefined && runId === undefined && token === undefined && directory === undefined) return new ReferenceVerifierApplication();
+    BGOW_VERIFIER_BACKEND_TOKEN: token, BGOW_VERIFIER_SESSION_DIR: directory,
+    BGOW_VERIFIER_PROFILE: profile = E2E_PROFILE } = env;
+  if (profile !== E2E_PROFILE && profile !== FULL_PROFILE) throw new Error("BACKEND_CONFIGURATION_REJECTED");
+  if (url === undefined && runId === undefined && token === undefined && directory === undefined) {
+    return new ReferenceVerifierApplication({ profile });
+  }
   if (!url || !runId || !token || !directory) throw new Error("BACKEND_CONFIGURATION_REJECTED");
   return new ReferenceVerifierApplication({
-    backend: new HttpVerifierTransport(url, runId, token), requestStore: new FilePortalRequests(directory, runId), runId,
+    backend: new HttpVerifierTransport(url, runId, token), requestStore: new FilePortalRequests(directory, runId), runId, profile,
   });
 }
 
 export class ReferenceVerifierApplication {
+  readonly profile: VerifierExecutionProfile;
   readonly #assistedReferences = new Map<string, AssistedReference>();
   readonly #entropy: VerifierEntropy;
   readonly #now: () => number;
@@ -65,20 +72,25 @@ export class ReferenceVerifierApplication {
   readonly #store?: PortalRequestStore;
   readonly #runId: string;
 
-  constructor({ backend, requestStore, entropy = systemEntropy, now = Date.now, runId = "run-verifierdemo" }: ApplicationOptions = {}) {
+  constructor({ backend, requestStore, entropy = systemEntropy, now = Date.now, runId = "run-verifierdemo",
+    profile = E2E_PROFILE }: ApplicationOptions = {}) {
     if (backend && !requestStore) throw new Error("PORTAL_STORE_CONFIGURATION_REJECTED");
     this.#entropy = entropy;
     this.#now = now;
     this.#runId = runId;
-    this.#backend = backend && new PortalVerifierClient(backend, now);
+    this.profile = profile;
+    this.#backend = backend && new PortalVerifierClient(backend, now, profile);
     this.#store = requestStore;
   }
 
   async start(input: unknown): Promise<PortalWaiting> {
     const { useCaseId, channel, requestedClaims } = exactRecord(input, ["useCaseId", "channel", "requestedClaims"], "REQUEST_SHAPE_REJECTED");
     if (typeof useCaseId !== "string") throw new Error("UNREGISTERED_USE_CASE_REJECTED");
-    const useCase = registeredUseCase(useCaseId);
-    if (typeof channel !== "string" || !ACTIVE_CHANNELS.includes(channel)) throw new Error("UNSUPPORTED_CHANNEL_BEFORE_REQUEST_OR_STATE");
+    const useCase = registeredUseCase(useCaseId, this.profile);
+    const fullChannel = this.profile === FULL_PROFILE && (channel === BROWSER_CHANNEL || channel === AGE_PROOF_CHANNEL);
+    if (typeof channel !== "string" || (!ACTIVE_CHANNELS.includes(channel) && !fullChannel)) {
+      throw new Error("UNSUPPORTED_CHANNEL_BEFORE_REQUEST_OR_STATE");
+    }
     if (channel !== useCase.channel) throw new Error("CHANNEL_DOWNGRADE_REJECTED");
     if (!Array.isArray(requestedClaims) || requestedClaims.some((claim) => typeof claim !== "string")) throw new Error("REQUEST_CLAIMS_SHAPE_REJECTED");
     const unique = new Set(requestedClaims);
@@ -102,7 +114,7 @@ export class ReferenceVerifierApplication {
     const { backend, request } = this.#active(reference);
     if (request.useCaseId !== useCaseId) throw new Error("RESULT_BINDING_REJECTED");
     const session = await backend.session(request.requestId);
-    if (session.channel !== registeredUseCase(useCaseId).channel || Date.parse(session.expiresAt) !== request.expiresAt) {
+    if (session.channel !== registeredUseCase(useCaseId, this.profile).channel || Date.parse(session.expiresAt) !== request.expiresAt) {
       throw new Error("RESULT_BINDING_REJECTED");
     }
     return this.#waiting(reference, session);
@@ -110,7 +122,7 @@ export class ReferenceVerifierApplication {
 
   async takeResult(reference: string): Promise<{ result: RpResult; useCaseId: string }> {
     const { backend, store, request } = this.#active(reference);
-    const useCase = registeredUseCase(request.useCaseId);
+    const useCase = registeredUseCase(request.useCaseId, this.profile);
     try {
       const result = await backend.takeResult(request.requestId, { channel: useCase.channel, requestedClaims: useCase.requestedClaims });
       store.delete(reference);
@@ -145,11 +157,13 @@ export class ReferenceVerifierApplication {
   }
 
   #waiting(reference: string, session: PortalSession): PortalWaiting {
-    return { reference, expiresAt: Date.parse(session.expiresAt), engagement: session.engagement };
+    const expiresAt = Date.parse(session.expiresAt);
+    if (session.channel === BROWSER_CHANNEL) return { reference, expiresAt, engagement: "", browserSession: session };
+    return { reference, expiresAt, engagement: session.engagement };
   }
 
   issueAssistedReference(useCaseId: string, runScope = this.#runId): AssistedReference {
-    registeredUseCase(useCaseId);
+    registeredUseCase(useCaseId, this.profile);
     if (!/^run-[a-z0-9]{8,64}$/.test(runScope) && !/^[A-Za-z0-9_-]{21}[AQgw]$/.test(runScope)) throw new Error("ASSISTED_RUN_SCOPE_REJECTED");
     const reference = this.#entropy.opaque(16);
     if (this.#assistedReferences.has(reference)) throw new Error("ENTROPY_COLLISION_REJECTED");
@@ -164,7 +178,7 @@ export class ReferenceVerifierApplication {
       this.#assistedReferences.delete(reference);
       throw new Error("ASSISTED_REFERENCE_GONE");
     }
-    return registeredUseCase(state.useCaseId);
+    return registeredUseCase(state.useCaseId, this.profile);
   }
 
   completeAssisted(reference: string): "TEST_ONLY_ALTERNATIVE_COMPLETED" {

@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type PortalVerifierTransport } from "../../../packages/rp-sdk/src/index.ts";
+import type { PortalVerifierTransport, StartRequest, VerifierExecutionProfile } from "../../../packages/rp-sdk/src/index.ts";
 import { ReferenceVerifierApplication } from "../src/application.ts";
+import { E2E_PROFILE } from "../src/profile.ts";
 import { FilePortalRequests } from "../src/session-store.ts";
 import { createVerifierServer } from "../src/server.ts";
 
@@ -13,6 +14,29 @@ export const AGE = { useCaseId: "RP-SYN-AGE-CHECK", channel: "PROXIMITY_ISO_1801
 export const LOGIN = { useCaseId: "RP-SYN-EGOV-LOGIN", channel: "ONLINE_OPENID4VP",
   requestedClaims: ["family_name", "given_name", "personal_administrative_number"] };
 export const ENGAGEMENT = `openid4vp://?client_id=x509_hash%3A${"C".repeat(43)}&request_uri=https%3A%2F%2Fegov-login.rp.bg-open-wallet.test%2Foid4vp%2Frequest%2F${REQUEST_ID}`;
+export const AGE_PROOF = { useCaseId: "RP-SYN-DEMO-MEMBERSHIP-B", channel: "AGE_AT_LEAST_18_V1", requestedClaims: ["age_at_least_18"] };
+export const MEMBERSHIP = { useCaseId: "RP-SYN-DEMO-MEMBERSHIP-A", channel: "BROWSER_INTERMEDIARY", requestedClaims: ["given_name", "member"] };
+export const RP_ORIGIN = "https://membership.rp.bg-open-wallet.test";
+export const INTERMEDIARY_ORIGIN = "https://egov-login.rp.bg-open-wallet.test";
+export const BROWSER_ENGAGEMENT = `${INTERMEDIARY_ORIGIN}/oid4vp/request/${REQUEST_ID}`;
+export const AGE_PROOF_DATA = {
+  age_at_least_18: true,
+  profile_id: "bg.openwallet.zkp.age-over-18.mdoc",
+  profile_version: 1,
+  findings: {
+    proof_cryptography: "VALID",
+    holder_binding: "EXPERIMENTAL_NOT_APPROVED",
+    status: "NOT_EVALUATED_SYNTHETIC_ONLY",
+    overall: "NON_PRODUCTION",
+  },
+} as const;
+export const AGE_PROOF_RESULT = { requestId: REQUEST_ID, state: "INDETERMINATE", ...AGE_PROOF_DATA } as const;
+
+const ENGAGEMENTS: Readonly<Record<string, string>> = {
+  [LOGIN.channel]: ENGAGEMENT,
+  [AGE_PROOF.channel]: ENGAGEMENT.replace("egov-login.", "membership."),
+  [MEMBERSHIP.channel]: BROWSER_ENGAGEMENT,
+};
 
 export function temporaryStore(runId = RUN_ID) {
   const root = process.env.BGOW_VERIFIER_TEST_TMP ?? tmpdir();
@@ -21,27 +45,31 @@ export function temporaryStore(runId = RUN_ID) {
   return { directory, store: new FilePortalRequests(directory, runId), close: () => rmSync(directory, { recursive: true, force: true }) };
 }
 
-export function fixture(now: () => number = Date.now, runId = RUN_ID) {
+export function fixture(now: () => number = Date.now, runId = RUN_ID, profile: VerifierExecutionProfile = E2E_PROFILE) {
   const persistence = temporaryStore(runId);
   let session: unknown;
   let result: unknown = null;
-  let startCalls = 0;
+  let resultCalls = 0;
+  let cancelCalls = 0;
+  const starts: StartRequest[] = [];
   let startFailure: Error | undefined;
   let resultFailure: Error | undefined;
   const backend: PortalVerifierTransport = {
-    async start({ channel }) {
-      startCalls += 1;
+    async start(request) {
+      starts.push(request);
       if (startFailure) throw startFailure;
+      const { channel } = request;
       session = { requestId: REQUEST_ID, channel, expiresAt: new Date(now() + 300_000).toISOString(),
-        engagement: channel === LOGIN.channel ? ENGAGEMENT : "" };
+        engagement: ENGAGEMENTS[channel] ?? "" };
       return session;
     },
     async session() { return session; },
-    async takeResult() { if (resultFailure) throw resultFailure; return result; },
-    async cancel() { session = undefined; },
+    async takeResult() { resultCalls++; if (resultFailure) throw resultFailure; return result; },
+    async cancel() { cancelCalls++; session = undefined; },
   };
-  const application = new ReferenceVerifierApplication({ backend, requestStore: persistence.store, now, runId });
-  return { application, backend, ...persistence, calls: () => startCalls, respond(value: unknown) { result = value; resultFailure = undefined; },
+  const application = new ReferenceVerifierApplication({ backend, requestStore: persistence.store, now, runId, profile });
+  return { application, backend, ...persistence, starts, calls: () => starts.length, resultCalls: () => resultCalls,
+    cancelCalls: () => cancelCalls, respond(value: unknown) { result = value; resultFailure = undefined; },
     refuseStart(error?: Error) { startFailure = error; }, refuseResult(error: Error) { resultFailure = error; } };
 }
 
