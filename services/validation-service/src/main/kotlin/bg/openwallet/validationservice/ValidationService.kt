@@ -3,15 +3,13 @@ package bg.openwallet.validationservice
 import bg.openwallet.infra.keys.KeyStatus
 import bg.openwallet.infra.keys.TypedKeyBroker
 
-/**
- * Stateless CTR-011 facade.  It has no transport client, repository, cache,
- * report signer or mutable request state; caller-provided octets are consumed
- * only from the defensive snapshots held by the request types.
- */
+/** CTR-011 facade with a local CRL high-water mark. No artefacts or reports are retained. */
 class ValidationService private constructor(
     private val statusKeyResolver: ((String, String) -> StatusVerificationKey?)?,
     private val pidSdJwtIssuerTrust: PidSdJwtIssuerTrust?,
 ) {
+    private val crlHeads = CrlHeads()
+
     constructor() : this(null, null)
 
     /** Read-only OPS-KEYS adapter for the broker's immutable signing key versions. */
@@ -27,37 +25,37 @@ class ValidationService private constructor(
     fun validate(request: ValidationRequest): ValidationReport {
         val context = request.context
         val artefactType = artefactType(request)
-        val refusal = preflight(request)
-        if (refusal != null) return report(context, artefactType, refusal)
-        if (context.profileId != ACTIVE_PROFILE) {
-            return report(context, artefactType, ValidationFinding(
-                FindingDimension.POLICY, FindingCode.UNKNOWN_LOCAL_PROFILE,
-                ValidationObservation.UNSUPPORTED_PROFILE,
-                "unknown local release-bound validation profile; no catalogue resolution or external fetch exists",
-            ))
-        }
+        val policy = policies[PolicyId(context.profileId, context.profileVersion, context.policyId, context.policyVersion)]
+            ?.takeIf { it.requestType == null || it.requestType == request.javaClass }
         return try {
             val budget = Budget()
+            preflight(request, budget)
+            if (policy == null) {
+                val unknownProfile = context.profileId != ACTIVE_PROFILE
+                refuse(FindingDimension.POLICY,
+                    if (unknownProfile) FindingCode.UNKNOWN_LOCAL_PROFILE else FindingCode.WRONG_PROFILE,
+                    ValidationObservation.UNSUPPORTED_PROFILE, "no admitted validation policy matches this profile, version and artefact")
+            }
             val findings = when (request) {
                 is StatusTrustTimeRequest -> StatusTrustTimeEngine.validate(
                     request, budget, statusKeyResolver,
                 )
                 is WiaKaRequest -> WalletAttestationEngine.validate(request, budget)
                 is PoaRequest -> PoaEngine.validate(request, budget)
-                is MdocRequest -> MdocEngine.validate(request, budget)
+                is MdocRequest -> MdocEngine.validate(request, budget, crlHeads, statusKeyResolver)
                 is SdJwtRequest -> SdJwtEngine.validate(request, budget, resolvePidIssuerTrust(request.issuerTrust))
-                is PadesRequest -> PadesEngine.validate(request, budget)
+                is PadesRequest -> PadesEngine.validate(request, budget, crlHeads)
                 is ReleaseRequest -> ReleaseEngine.validate(request, budget)
                 is UnsupportedRequest -> listOf(unsupported(request))
             }
-            report(context, artefactType, findings)
+            report(context, policy, artefactType, findings)
         } catch (failure: Refusal) {
-            report(context, artefactType, ValidationFinding(
+            report(context, policy, artefactType, ValidationFinding(
                 failure.dimension, failure.code, failure.observation,
                 failure.message ?: failure.code.name,
             ))
         } catch (_: Exception) {
-            report(context, artefactType, ValidationFinding(
+            report(context, policy, artefactType, ValidationFinding(
                 FindingDimension.SYNTAX, FindingCode.MALFORMED_ENCODING,
                 ValidationObservation.SYNTAX_INVALID, "bounded engine rejected malformed input",
             ))
@@ -72,14 +70,15 @@ class ValidationService private constructor(
         return configuredTrust
     }
 
-    private fun preflight(request: ValidationRequest): ValidationFinding? {
-        val context = request.context
-        if (listOf(context.artefactVersion, context.profileId, context.profileVersion,
-                context.policyId, context.policyVersion).any(String::isBlank)
-        ) return ValidationFinding(FindingDimension.POLICY, FindingCode.WRONG_PROFILE,
-            ValidationObservation.POLICY_INVALID, "report version fields must be exact and non-empty")
-        return requestBytes(request).firstOrNull(::containsD4)?.let {
-            ValidationFinding(FindingDimension.POLICY, FindingCode.D4_SECRET_PROHIBITED,
+    private fun preflight(request: ValidationRequest, budget: Budget) {
+        if (request is PadesRequest && request.pdf.size > Limits.PDF) {
+            refuse(FindingDimension.POLICY, FindingCode.INPUT_OVERSIZE,
+                ValidationObservation.POLICY_INVALID, "PDF exceeds the 8 MiB size limit")
+        }
+        requireRule(request.context.artefactVersion.isNotBlank(), FindingDimension.POLICY, FindingCode.WRONG_PROFILE,
+            ValidationObservation.POLICY_INVALID, "artefact version must be non-empty")
+        if (requestBytes(request).any { containsD4(it, budget) }) {
+            refuse(FindingDimension.POLICY, FindingCode.D4_SECRET_PROHIBITED,
                 ValidationObservation.POLICY_INVALID, "D4 secret-bearing payload rejected before parsing")
         }
     }
@@ -100,19 +99,21 @@ class ValidationService private constructor(
 
     private fun report(
         context: ValidationContext,
+        policy: ValidationPolicy?,
         artefactType: String,
         finding: ValidationFinding,
-    ): ValidationReport = report(context, artefactType, listOf(finding))
+    ): ValidationReport = report(context, policy, artefactType, listOf(finding))
 
     private fun report(
         context: ValidationContext,
+        policy: ValidationPolicy?,
         artefactType: String,
         findings: List<ValidationFinding>,
     ): ValidationReport {
         val result = findings.map { mapValidation(it.observation) }.maxBy(::rank)
         return ValidationReport(
-            result, artefactType, context.artefactVersion, context.profileId, context.profileVersion,
-            context.policyId, context.policyVersion, context.validatedAt,
+            result, artefactType, context.artefactVersion, policy?.id?.profile, policy?.id?.profileVersion,
+            policy?.id?.policy, policy?.id?.policyVersion, context.validatedAt,
             java.util.List.copyOf(findings),
         )
     }
@@ -140,7 +141,8 @@ class ValidationService private constructor(
             request.pidSnapshotJws, request.snapshotSignerSpki, request.statusSignerSpki)
         is WiaKaRequest -> listOf(request.wiaJwt, request.kaJwt, request.trustedRootDer)
         is PoaRequest -> listOf(request.proofJwt, request.kaJwt, request.trustedRootDer)
-        is MdocRequest -> listOf(request.issuerSigned, request.iacaDer, request.crlDer)
+        is MdocRequest -> listOf(request.issuerSigned, request.iacaDer, request.crlDer) +
+            request.statusEvidence?.let(::requestBytes).orEmpty()
         is SdJwtRequest -> listOf(request.presentation, request.trustedRootDer) +
             request.issuerTrust?.signerSpkis.orEmpty() + pidSdJwtIssuerTrust?.signerSpkis.orEmpty()
         is PadesRequest -> listOf(request.pdf, request.trustedRootDer, request.crlDer)
@@ -153,5 +155,22 @@ class ValidationService private constructor(
         is UnsupportedRequest -> emptyList()
     }
 
-    companion object { private const val ACTIVE_PROFILE = "onboarding-synthetic-v1" }
+    private data class PolicyId(val profile: String, val profileVersion: String, val policy: String, val policyVersion: String)
+
+    private data class ValidationPolicy(val id: PolicyId, val requestType: Class<out ValidationRequest>? = null)
+
+    companion object {
+        private const val ACTIVE_PROFILE = "onboarding-synthetic-v1"
+
+        // Exact tuples supported by the compiled onboarding release and its in-process consumers.
+        private val policies = listOf(
+            ValidationPolicy(PolicyId(ACTIVE_PROFILE, "2026-08-29", "svc-val-active-policy", "1.0.0")),
+            ValidationPolicy(PolicyId(ACTIVE_PROFILE, "1", "rp-syn-egov-login", "rp-syn-egov-login-policy-v1"),
+                SdJwtRequest::class.java),
+            ValidationPolicy(PolicyId(ACTIVE_PROFILE, "1", "synthetic-device-signing-policy-v1", "1"),
+                PadesRequest::class.java),
+            ValidationPolicy(PolicyId(ACTIVE_PROFILE, "1", "disabled-capabilities-v1", "1"),
+                UnsupportedRequest::class.java),
+        ).associateBy(ValidationPolicy::id)
+    }
 }

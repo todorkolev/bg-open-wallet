@@ -32,7 +32,7 @@ import javax.net.ssl.TrustManagerFactory
 
 fun main() {
     val cases = listOf(::offerAndImmediate, ::deferredCompletion, ::deferredCancellationAndExpiry, ::batchKeys,
-        ::userReissuance, ::issuerReissuance, ::invalidProofs, ::catalogueRefusal, ::deferredStatusRefusal, ::credentialOverHttps)
+        ::userReissuance, ::issuerReissuance, ::invalidProofs, ::crossedAttestationSigners, ::catalogueRefusal, ::deferredStatusRefusal, ::credentialOverHttps)
     cases.forEach { it(); println("PASS membership issuer ${it.name}") }
 }
 
@@ -43,7 +43,8 @@ private class MembershipFixture(embeddedClaims: Set<String> = setOf("member")) {
     val signerKey = catalogue.credentialSigner
     val authorizationKey = CatalogueFixture.keyPair()
     val walletAuthority = CatalogueFixture.keyPair()
-    val walletAttester = CatalogueFixture.keyPair()
+    val wiaAttester = CatalogueFixture.keyPair()
+    val kaAttester = CatalogueFixture.keyPair()
     val dpopKey = CatalogueFixture.keyPair()
     val walletJwk = PublicJwk.fromKey(dpopKey.public)
     val clock = catalogue.clock
@@ -59,11 +60,14 @@ private class MembershipFixture(embeddedClaims: Set<String> = setOf("member")) {
             override val expiresAt = this@MembershipFixture.expiresAt
             override fun sign(input: ByteArray): ByteArray = signLow(signerKey, input)
         }, cipher, status, AUTHORIZATION_SERVER, authorizationKey.public, walletAuthority.public,
+        MembershipAttestationSigners(listOf(wiaAttester.public.encoded), listOf(kaAttester.public.encoded)),
         { _, _, _ -> check(walletStatusValid) }, catalogue.rulebook, catalogue.pin, embeddedClaims)
     private val rng = SecureRandom()
-    private val walletCertificate = JcaX509v3CertificateBuilder(X500Name("CN=MembershipFixture Root"), BigInteger.ONE,
-        Date.from(clock.instant().minusSeconds(3600)), Date.from(teardown), X500Name("CN=MembershipFixture Leaf"), walletAttester.public)
-        .build(JcaContentSignerBuilder("SHA256withECDSA").build(walletAuthority.private)).encoded
+    private val walletCertificates = listOf(wiaAttester, kaAttester).mapIndexed { index, attester ->
+        attester to JcaX509v3CertificateBuilder(X500Name("CN=MembershipFixture Root"), BigInteger.valueOf(index + 1L),
+            Date.from(clock.instant().minusSeconds(3600)), Date.from(teardown), X500Name("CN=MembershipFixture Leaf"), attester.public)
+            .build(JcaContentSignerBuilder("SHA256withECDSA").build(walletAuthority.private)).encoded
+    }.toMap()
 
     fun refresh() = issuer.refreshCatalogue(catalogue.envelope())
 
@@ -75,9 +79,10 @@ private class MembershipFixture(embeddedClaims: Set<String> = setOf("member")) {
         mode: MembershipMode, trigger: ReissuanceTrigger? = null, offerState: String = issuer.offer(mode).issuerState,
         keys: List<KeyPair> = List(if (trigger == ReissuanceTrigger.BATCH_POLICY) 2 else mode.cardinality) { CatalogueFixture.keyPair() },
         proofNonce: String = issuer.nonce(), kaNonce: String = proofNonce,
+        wiaSigner: KeyPair = wiaAttester, kaSigner: KeyPair = kaAttester,
     ): Bundle {
         val now = clock.instant()
-        val wia = attested("oauth-client-attestation+jwt", JSON.createObjectNode()
+        val wia = attested("oauth-client-attestation+jwt", wiaSigner, JSON.createObjectNode()
             .set("cnf", JSON.createObjectNode().set("jwk", walletJwk.node()))
             .put("exp", now.plusSeconds(900).epochSecond)
             .set("client_status", reference(CanonicalAttestationProfile.wiaStatusUriTemplate)))
@@ -90,7 +95,7 @@ private class MembershipFixture(embeddedClaims: Set<String> = setOf("member")) {
                 .set("key_storage", JSON.createArrayNode().add("iso_18045_high"))
                 .set("user_authentication", JSON.createArrayNode().add("iso_18045_high"))
                 .set("key_storage_status", reference(CanonicalAttestationProfile.kaStatusUriTemplate))
-            val ka = attested("key-attestation+jwt", wire)
+            val ka = attested("key-attestation+jwt", kaSigner, wire)
             kas.add(sha256Hex(ka.toByteArray(Charsets.US_ASCII)))
             val header = header("openid4vci-proof+jwt").put("key_attestation", ka).set("jwk", public.node())
             Jose.sign(header, JSON.createObjectNode().put("aud", MEMBERSHIP_ISSUER).put("nonce", proofNonce)
@@ -141,9 +146,9 @@ private class MembershipFixture(embeddedClaims: Set<String> = setOf("member")) {
             .put("uri", template.replace("{run_id}", catalogue.runId).replace("{list_id}", "b".repeat(22)))
             .put("idx", 55)))
 
-    private fun attested(type: String, payload: ObjectNode): String = Jose.sign(
-        header(type).set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(walletCertificate))), payload,
-        walletAttester,
+    private fun attested(type: String, signer: KeyPair, payload: ObjectNode): String = Jose.sign(
+        header(type).set("x5c", JSON.createArrayNode().add(Base64.getEncoder().encodeToString(walletCertificates.getValue(signer)))),
+        payload, signer,
     )
 
     private fun header(type: String) = JSON.createObjectNode().put("alg", "ES256").put("typ", type)
@@ -280,6 +285,22 @@ private fun issuerReissuance() {
         check(result.credentials.size == if (trigger == ReissuanceTrigger.BATCH_POLICY) 2 else 1)
         result.credentials.zip(bundle.holderKeys) { credential, key -> f.verify(credential, key) }
     }
+}
+
+private fun crossedAttestationSigners() {
+    val fixture = MembershipFixture()
+    fixture.refresh()
+    check(runCatching {
+        MembershipAttestationSigners(listOf(fixture.wiaAttester.public.encoded), listOf(fixture.wiaAttester.public.encoded))
+    }.exceptionOrNull() is IllegalArgumentException)
+
+    val wiaCrossed = fixture.request(MembershipMode.IMMEDIATE, wiaSigner = fixture.kaAttester)
+    val kaCrossed = fixture.request(MembershipMode.IMMEDIATE, kaSigner = fixture.wiaAttester)
+    listOf(wiaCrossed, kaCrossed).forEach { bundle ->
+        val failure = runCatching { fixture.issuer.credential(bundle.request) }.exceptionOrNull() as? MembershipRefusal
+        check(failure?.reason == MembershipFailure.INVALID_PROOF)
+    }
+    fixture.issuer.credential(fixture.request(MembershipMode.IMMEDIATE).request)
 }
 
 private fun invalidProofs() {

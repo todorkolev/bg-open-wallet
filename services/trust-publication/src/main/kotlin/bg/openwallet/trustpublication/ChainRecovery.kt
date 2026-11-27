@@ -146,61 +146,85 @@ class ChainRecovery(
     private val clock: Clock,
 ) {
     private val codec = ProjectionCodec(profile, contract, signers)
+    private val verifier = ChainPageVerifier(profile, contract, context, expectedGenesisDigest, codec::verify)
     @Volatile private var accepted: ProjectionHead? = null
 
     fun acceptedHead(): ProjectionHead? = accepted
 
-    @Synchronized fun accept(pageBytes: List<ByteArray>, capturedSequence: Long, capturedDigest: String): ProjectionHead {
-        val prior = accepted
+    @Synchronized fun accept(pageBytes: List<ByteArray>, capturedSequence: Long, capturedDigest: String): ProjectionHead =
+        verifier.verify(pageBytes, capturedSequence, capturedDigest, accepted, clock.instant()).also { accepted = it }
+}
+
+/** Verifies a candidate without advancing any consumer state. */
+internal class ChainPageVerifier(
+    private val profile: CanonicalTrustProfile,
+    private val contract: ArtifactContract,
+    private val context: RunContext,
+    private val expectedGenesisDigest: String,
+    private val verifyCompact: (ByteArray) -> Pair<ObjectNode, String>,
+) {
+    fun verify(
+        pageBytes: List<ByteArray>,
+        capturedSequence: Long,
+        capturedDigest: String,
+        prior: ProjectionHead?,
+        at: Instant,
+    ): ProjectionHead {
         try {
             if (pageBytes.isEmpty() || !capturedDigest.matches(Regex("^[0-9a-f]{64}$"))) invalid()
             var expectedSequence = prior?.sequence?.plus(1) ?: 0L
             var previousDigest = prior?.compact?.bytes()?.let(::sha256Hex) ?: profile.emptyChainValue
+            var priorIssued = prior?.issuedAt
             var final: ProjectionHead? = null
             pageBytes.forEachIndexed { pageIndex, raw ->
                 if (raw.size > profile.chainResponseMaximumBytesPerPage || !raw.contentEquals(Jcs.encodeRaw(raw))) invalid()
                 val page = parseExactObject(raw, profile.chainResponseFields.toSet())
-                if (page["schema_version"].asLong() != 1L || page.text("artifact_id") != contract.artifactId ||
+                if (page.chainInteger("schema_version") != 1L || page.text("artifact_id") != contract.artifactId ||
                     page.text("profile_id") != context.profileId || page.text("run_id") != context.runId ||
-                    page["first_sequence"].asLong() != expectedSequence || page["target_head_sequence"].asLong() != capturedSequence ||
-                    page.text("target_head_digest") != capturedDigest
+                    page.chainInteger("first_sequence") != expectedSequence ||
+                    page.chainInteger("target_head_sequence") != capturedSequence || page.text("target_head_digest") != capturedDigest
                 ) invalid()
                 val objects = page["objects"] as? ArrayNode ?: invalid()
-                val last = page["last_sequence"].asLong()
+                val last = page.chainInteger("last_sequence")
+                val hasMore = page["has_more"].takeIf { it.isBoolean }?.asBoolean() ?: invalid()
                 if (objects.isEmpty || objects.size() > profile.chainObjectCardinalityMaximum ||
-                    last != expectedSequence + objects.size() - 1 || page["has_more"].asBoolean() != (last < capturedSequence) ||
-                    page["has_more"].asBoolean() != (pageIndex < pageBytes.lastIndex)
+                    last != expectedSequence + objects.size() - 1 || last > capturedSequence ||
+                    hasMore != (last < capturedSequence) || hasMore != (pageIndex < pageBytes.lastIndex)
                 ) invalid()
                 objects.forEach { node ->
                     val compact = node.takeIf { it.isString }?.asString()?.toByteArray(StandardCharsets.US_ASCII) ?: invalid()
                     if (compact.size > profile.chainObjectMaximumBytes) invalid()
-                    val (payload, kid) = codec.verify(compact)
+                    val (payload, kid) = verifyCompact(compact)
                     if (payload.text("profile_id") != context.profileId || payload.text("run_id") != context.runId ||
-                        payload["sequence"].asLong() != expectedSequence || payload.text("previous_digest") != previousDigest) invalid()
+                        payload.chainInteger("sequence") != expectedSequence || payload.text("previous_digest") != previousDigest
+                    ) invalid()
                     val issued = payload.instant("issued_at")
                     val expires = payload.instant("expires_at")
-                    if (expires <= issued || expires > issued.plus(Duration.ofHours(profile.finalTeardownValidityHours))) invalid()
+                    if (priorIssued?.let { issued < it } == true ||
+                        expires <= issued || expires > issued.plus(Duration.ofHours(profile.finalTeardownValidityHours))
+                    ) invalid()
                     val decision = payload["payload"]?.let(Jcs::encode)
                     if (decision != null && payload.text("payload_digest") != sha256Hex(decision)) invalid()
                     final = ProjectionHead(expectedSequence, issued, expires, ExactBytes(compact), decision?.let(::ExactBytes), kid)
-                    if (expectedSequence == 0L && sha256Hex(compact) != expectedGenesisDigest) invalid()
                     previousDigest = sha256Hex(compact)
+                    if (expectedSequence == 0L && previousDigest != expectedGenesisDigest) invalid()
+                    priorIssued = issued
                     expectedSequence++
                 }
             }
             val result = final ?: invalid()
-            if (result.sequence != capturedSequence || sha256Hex(result.compact.bytes()) != capturedDigest || clock.instant() >= result.expiresAt) invalid()
-            accepted = result
+            if (result.sequence != capturedSequence || previousDigest != capturedDigest || at >= result.expiresAt) invalid()
             return result
         } catch (failure: TrustRefusal) {
-            accepted = prior
             if (failure.code == RefusalCode.RECOVERY_CHAIN_INVALID) throw failure
             throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
         } catch (failure: Exception) {
-            accepted = prior
             throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID, failure)
         }
     }
+
+    private fun ObjectNode.chainInteger(field: String): Long =
+        get(field)?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong() ?: invalid()
 
     private fun invalid(): Nothing = throw TrustRefusal(RefusalCode.RECOVERY_CHAIN_INVALID)
 }

@@ -55,10 +55,24 @@ fun interface MembershipWalletStatus {
     fun requireValid(uri: String, index: Int, now: Instant)
 }
 
+/** Exact role-specific signer pins from the admitted wallet attestation trust configuration. */
+class MembershipAttestationSigners(wiaSignerSpkis: Collection<ByteArray>, kaSignerSpkis: Collection<ByteArray>) {
+    internal val wia = wiaSignerSpkis.map(ByteArray::copyOf)
+    internal val ka = kaSignerSpkis.map(ByteArray::copyOf)
+
+    init {
+        require(wia.isNotEmpty() && ka.isNotEmpty() && (wia + ka).none { it.isEmpty() })
+        require(wia.none { wiaSpki -> ka.any(wiaSpki::contentEquals) }) {
+            "WIA and KA signers must have disjoint admitted SPKIs"
+        }
+    }
+}
+
 internal class MembershipProofs(
     private val authorizationIssuer: String,
     private val authorizationKey: PublicKey,
     private val walletAuthority: PublicKey,
+    private val walletSigners: MembershipAttestationSigners,
     private val walletStatus: MembershipWalletStatus,
     private val runId: String,
     private val teardown: Instant,
@@ -117,7 +131,7 @@ internal class MembershipProofs(
     fun binding(wia: String, proofs: List<String>, token: MembershipToken, now: Instant): MembershipBinding =
         guarded(MembershipFailure.INVALID_PROOF) {
             check(sha256Hex(wia.toByteArray(Charsets.US_ASCII)) == token.wiaDigest && proofs.size == token.cardinality)
-            val wallet = verifyAttestation(wia, "oauth-client-attestation+jwt", now)
+            val wallet = verifyAttestation(wia, "oauth-client-attestation+jwt", walletSigners.wia, now)
             val walletCnf = wallet.payload["cnf"] as ObjectNode
             Jose.exact(walletCnf, setOf("jwk"), FailureReason.WRONG_BODY)
             check(PublicJwk.from(walletCnf["jwk"]).thumbprint() == token.dpopJkt)
@@ -137,7 +151,7 @@ internal class MembershipProofs(
                 Jose.verify(proof, holder.publicKey())
                 val kaCompact = proof.header.memberText("key_attestation")
                 check(sha256Hex(kaCompact.toByteArray(Charsets.US_ASCII)) == token.kaDigests[index])
-                val ka = verifyAttestation(kaCompact, "key-attestation+jwt", now)
+                val ka = verifyAttestation(kaCompact, "key-attestation+jwt", walletSigners.ka, now)
                 val keys = ka.payload["attested_keys"]
                 check(keys.isArray && keys.size() == 1 && PublicJwk.from(keys[0]) == holder)
                 val nonce = proof.payload.memberText("nonce")
@@ -178,7 +192,7 @@ internal class MembershipProofs(
         return MembershipStatusReference(uri, number.asInt()) to expiry
     }
 
-    private fun verifyAttestation(compact: String, type: String, now: Instant): CompactJws {
+    private fun verifyAttestation(compact: String, type: String, signers: List<ByteArray>, now: Instant): CompactJws {
         val jwt = Jose.decode(compact)
         Jose.exact(jwt.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
         check(jwt.header.memberText("typ") == type)
@@ -190,6 +204,7 @@ internal class MembershipProofs(
         leaf.checkValidity(Date.from(now))
         leaf.verify(walletAuthority)
         check(leaf.basicConstraints < 0 && leaf.keyUsage?.firstOrNull() != false && leaf.subjectX500Principal != leaf.issuerX500Principal)
+        check(signers.any(leaf.publicKey.encoded::contentEquals))
         Jose.verify(jwt, leaf.publicKey)
         return jwt
     }

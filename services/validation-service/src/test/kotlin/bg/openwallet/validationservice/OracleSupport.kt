@@ -101,12 +101,18 @@ internal object Oracle {
         nextUpdate: Instant,
         revoked: List<BigInteger> = emptyList(),
         thisUpdate: Instant = NOW.minusSeconds(60),
+        number: Long = 1,
+        namespace: List<String>? = null,
     ): X509CRL {
         val builder = X509v2CRLBuilder(org.bouncycastle.cert.jcajce.JcaX509CertificateHolder(issuer).subject,
             Date.from(thisUpdate)).setNextUpdate(Date.from(nextUpdate))
         revoked.forEach { builder.addCRLEntry(it, Date.from(NOW.minusSeconds(30)), 0) }
         builder.addExtension(Extension.cRLNumber, false,
-            org.bouncycastle.asn1.x509.CRLNumber(BigInteger.ONE))
+            org.bouncycastle.asn1.x509.CRLNumber(BigInteger.valueOf(number)))
+        namespace?.let { fields ->
+            builder.addExtension(org.bouncycastle.asn1.ASN1ObjectIdentifier("1.3.6.1.4.1.55555.1.1"), false,
+                org.bouncycastle.asn1.DERSequence(fields.map { org.bouncycastle.asn1.DERUTF8String(it) }.toTypedArray()))
+        }
         val bytes = builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(issuerPair.private)).encoded
         return CertificateFactory.getInstance("X.509").generateCRL(bytes.inputStream()) as X509CRL
     }

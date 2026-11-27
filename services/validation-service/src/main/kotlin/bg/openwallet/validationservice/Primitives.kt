@@ -10,9 +10,6 @@ import bg.openwallet.infra.keys.JsonObject
 import bg.openwallet.infra.keys.JsonString
 import bg.openwallet.infra.keys.JsonValue
 import bg.openwallet.infra.keys.StrictJson
-import org.bouncycastle.asn1.ASN1Integer
-import org.bouncycastle.asn1.ASN1OctetString
-import org.bouncycastle.asn1.x509.Extension
 import org.erdtman.jcs.JsonCanonicalizer
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
@@ -26,7 +23,6 @@ import java.security.cert.CertPathValidator
 import java.security.cert.CertificateFactory
 import java.security.cert.PKIXParameters
 import java.security.cert.TrustAnchor
-import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
@@ -254,14 +250,6 @@ internal fun parseCertificate(der: ByteArray): X509Certificate {
         ValidationObservation.CHAIN_INVALID, "certificate DER invalid") }
 }
 
-internal fun parseCrl(der: ByteArray): X509CRL {
-    requireRule(der.isNotEmpty() && der.size <= Limits.CRL, FindingDimension.STATUS, FindingCode.CRL_MISSING,
-        ValidationObservation.STATUS_UNKNOWN, "CRL absent or oversize")
-    return try { CertificateFactory.getInstance("X.509").generateCRL(der.copyOf().inputStream()) as X509CRL }
-    catch (_: Exception) { refuse(FindingDimension.STATUS, FindingCode.CRL_FAILED,
-        ValidationObservation.STATUS_UNKNOWN, "CRL DER invalid") }
-}
-
 internal fun x5c(header: JsonObject, root: X509Certificate, at: Instant, exactlyOne: Boolean = false): List<X509Certificate> {
     val values = header.array("x5c").strings()
     requireRule(values.isNotEmpty() && (!exactlyOne || values.size == 1), FindingDimension.CHAIN,
@@ -303,25 +291,6 @@ internal fun validateCertificateTime(certificate: X509Certificate, at: Instant) 
         ValidationObservation.TIME_INVALID, "certificate expired")
 }
 
-internal fun validateCrl(crl: X509CRL, issuer: X509Certificate, leaf: X509Certificate, at: Instant, maximum: Duration) {
-    try { crl.verify(issuer.publicKey) } catch (_: Exception) { refuse(FindingDimension.STATUS, FindingCode.CRL_FAILED,
-        ValidationObservation.STATUS_UNKNOWN, "CRL signature invalid") }
-    val thisUpdate = crl.thisUpdate.toInstant()
-    val nextUpdate = crl.nextUpdate?.toInstant() ?: refuse(FindingDimension.STATUS, FindingCode.CRL_STALE,
-        ValidationObservation.STALE, "CRL nextUpdate absent")
-    requireRule(!at.isBefore(thisUpdate) && at.isBefore(nextUpdate) && !nextUpdate.isAfter(thisUpdate.plus(maximum)),
-        FindingDimension.STATUS, FindingCode.CRL_STALE, ValidationObservation.STALE, "CRL is stale or overlong")
-    val number = try {
-        val wrapped = crl.getExtensionValue(Extension.cRLNumber.id) ?: throw IllegalArgumentException()
-        ASN1Integer.getInstance(ASN1OctetString.getInstance(wrapped).octets).positiveValue
-    } catch (_: Exception) { refuse(FindingDimension.STATUS, FindingCode.CRL_FAILED,
-        ValidationObservation.STATUS_INVALID, "CRLNumber is missing or invalid") }
-    requireRule(number.signum() >= 0, FindingDimension.STATUS, FindingCode.CRL_FAILED,
-        ValidationObservation.STATUS_INVALID, "CRLNumber negative")
-    requireRule(!crl.isRevoked(leaf), FindingDimension.STATUS, FindingCode.REVOKED,
-        ValidationObservation.REVOKED, "leaf certificate revoked")
-}
-
 internal fun inflateStatus(encoded: String, bits: Int): IntArray {
     requireRule(bits == 1 || bits == 2, FindingDimension.STATUS, FindingCode.STATUS_LIST_PROFILE,
         ValidationObservation.STATUS_INVALID, "status bits must be one or two")
@@ -354,9 +323,22 @@ internal fun verifyDsse(batchClass: EvidenceBatchClass, envelope: ByteArray, spk
             ValidationObservation.SIGNATURE_INVALID, "DSSE verification failed")
     }
 
-internal fun containsD4(bytes: ByteArray): Boolean {
-    val limit = minOf(bytes.size, 1_048_576)
-    val text = String(bytes, 0, limit, StandardCharsets.ISO_8859_1).lowercase()
-    return listOf("-----begin private key-----", "-----begin ec private key-----", "\"private_key\"",
-        "\"provider_credentials\"", "\"recovery_secret\"", "\"pkcs8\"", "\"client_secret\"").any(text::contains)
+private val d4Markers = listOf(
+    "-----begin private key-----", "-----begin ec private key-----", "\"private_key\"",
+    "\"provider_credentials\"", "\"recovery_secret\"", "\"pkcs8\"", "\"client_secret\"",
+)
+private const val D4_CHUNK_BYTES = 65_536
+private val d4Overlap = d4Markers.maxOf(String::length) - 1
+
+internal fun containsD4(bytes: ByteArray, budget: Budget): Boolean {
+    var start = 0
+    while (start < bytes.size) {
+        budget.check()
+        val length = minOf(bytes.size - start, D4_CHUNK_BYTES + d4Overlap)
+        val text = String(bytes, start, length, StandardCharsets.ISO_8859_1).lowercase()
+        if (d4Markers.any(text::contains)) return true
+        if (start + length == bytes.size) break
+        start += D4_CHUNK_BYTES
+    }
+    return false
 }

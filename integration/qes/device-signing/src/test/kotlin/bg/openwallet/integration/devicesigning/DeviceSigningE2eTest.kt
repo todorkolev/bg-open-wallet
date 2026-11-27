@@ -386,15 +386,15 @@ private object IndependentWysiwysOracle {
             append("trailer\n<< /Size ${nextObject + 1} /Prev $previousXref >>\nstartxref\n$xrefOffset\n%%EOF\n")
         }.toByteArray(StandardCharsets.US_ASCII)
         val template = prefix + before + placeholder + after + xref
-        val contentsStart = prefix.size + before.size
-        val contentsEnd = contentsStart + placeholder.size
-        val range = listOf(0, contentsStart, contentsEnd, template.size - contentsEnd)
+        val tokenStart = prefix.size + before.size - 1
+        val tokenEnd = prefix.size + before.size + placeholder.size + 1
+        val range = listOf(0, tokenStart, tokenEnd, template.size - tokenEnd)
             .joinToString(" ") { it.toString().padStart(10, '0') }
         val marker = "/ByteRange [0000000000 0000000000 0000000000 0000000000]".toByteArray(StandardCharsets.US_ASCII)
         val markerOffset = indexOf(template, marker)
         require(markerOffset >= 0) { "IOS_SIGNATURE_BYTE_RANGE_REJECTED" }
         range.toByteArray(StandardCharsets.US_ASCII).copyInto(template, markerOffset + "/ByteRange [".length)
-        return template.copyOfRange(0, contentsStart) + template.copyOfRange(contentsEnd, template.size)
+        return template.copyOfRange(0, tokenStart) + template.copyOfRange(tokenEnd, template.size)
     }
 
     private fun signedByteRangeContent(pdf: ByteArray): ByteArray {
@@ -402,7 +402,11 @@ private object IndependentWysiwysOracle {
         val ranges = Regex("/ByteRange \\[(\\d+) (\\d+) (\\d+) (\\d+)]").findAll(text).toList()
         require(ranges.size == 1) { "IOS_SIGNATURE_BYTE_RANGE_REJECTED" }
         val values = ranges.single().groupValues.drop(1).map { it.toInt() }
-        require(values[0] == 0 && values[1] > 0 && values[2] > values[1] && values[2] + values[3] == pdf.size) {
+        val contents = text.indexOf("/Contents <")
+        val tokenStart = contents + "/Contents ".length
+        val tokenEnd = text.indexOf('>', tokenStart) + 1
+        require(contents >= 0 && tokenEnd > tokenStart &&
+            values == listOf(0, tokenStart, tokenEnd, pdf.size - tokenEnd)) {
             "IOS_SIGNATURE_BYTE_RANGE_REJECTED"
         }
         return pdf.copyOfRange(0, values[1]) + pdf.copyOfRange(values[2], pdf.size)

@@ -17,6 +17,7 @@ internal data class H2Result(
     val requestDataFrames: List<Int>,
     val responseDataFrames: List<Int>,
     val releaseElapsedMillis: Long,
+    val endToEndElapsedNanos: Long,
     val tlsProtocol: String,
     val alpn: String,
 )
@@ -58,27 +59,65 @@ internal class RawH2Client(
             }
             socket.startHandshake()
             socket.soTimeout = 35_000
+            socket.tcpNoDelay = true
             val output = socket.getOutputStream().buffered()
             val input = socket.getInputStream().buffered()
             output.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
-            writeFrame(output, 4, 0, 0, ByteBuffer.allocate(12).putShort(1.toShort()).putInt(0)
-                .putShort(4.toShort()).putInt(-1).array())
+            val frameBytes = 16_384
+            val connectionCredit = 4 * frameBytes
+            writeFrame(output, 4, 0, 0, ByteBuffer.allocate(12).putShort(1).putInt(0)
+                .putShort(4).putInt(0).array())
+            output.flush()
+
+            var requestStreamWindow = 65_535
+            var requestConnectionWindow = 65_535
+            while (true) {
+                val frame = readFrame(input)
+                if (frame.type == 4 && frame.flags == 1) break
+                when (frame.type) {
+                    4 -> {
+                        check(frame.stream == 0 && frame.flags == 0 && frame.payload.size % 6 == 0)
+                        val settings = ByteBuffer.wrap(frame.payload)
+                        while (settings.hasRemaining()) {
+                            val id = settings.short.toInt() and 0xffff
+                            val value = settings.int
+                            if (id == 4) requestStreamWindow = value
+                        }
+                        writeFrame(output, 4, 1, 0, ByteArray(0))
+                    }
+                    8 -> {
+                        check(frame.stream == 0)
+                        requestConnectionWindow += ByteBuffer.wrap(frame.payload).int
+                    }
+                    else -> error("Unexpected server preface frame ${frame.type}")
+                }
+            }
+
+            writeWindowUpdate(output, 0, connectionCredit - 65_535)
+            val ping = ByteBuffer.allocate(8).putLong(1).array()
+            writeFrame(output, 6, 0, 0, ping)
+            val requestStarted = System.nanoTime()
+            var releaseStarted = requestStarted
             writeFrame(output, 1, if (body.isEmpty()) 5 else 4, 1, encodeHeaders(headers))
             val requestFrames = mutableListOf<Int>()
             var offset = 0
             while (offset < body.size) {
                 val count = minOf(requestFrameSize, body.size - offset)
+                check(count <= requestStreamWindow && count <= requestConnectionWindow) {
+                    "Server did not grant enough stream and connection credit for the canonical request"
+                }
+                requestStreamWindow -= count
+                requestConnectionWindow -= count
                 requestFrames += count
-                writeFrame(output, 0, if (offset + count == body.size) 1 else 0, 1,
-                    body.copyOfRange(offset, offset + count))
+                val last = offset + count == body.size
+                if (last) releaseStarted = System.nanoTime()
+                writeFrame(output, 0, if (last) 1 else 0, 1, body.copyOfRange(offset, offset + count))
                 offset += count
             }
-            val started = System.nanoTime()
             output.flush()
-            readFrame(input)
-            readFrame(input)
+            expectPingAck(input, ping)
             val headerFrame = readFrame(input)
-            val releaseElapsedMillis = (System.nanoTime() - started) / 1_000_000
+            val releaseElapsedMillis = (System.nanoTime() - releaseStarted) / 1_000_000
             check(headerFrame.type == 1 && headerFrame.stream == 1) {
                 "Expected response HEADERS on stream 1, got frame type ${headerFrame.type} on stream ${headerFrame.stream}"
             }
@@ -86,18 +125,52 @@ internal class RawH2Client(
             val status = responseHeaders.first { it.first == ":status" }.second.toInt()
             val data = java.io.ByteArrayOutputStream()
             val responseFrames = mutableListOf<Int>()
+            var initialWindowAcknowledged = false
+            var responseStreamWindow = 0
+            var responseConnectionWindow = connectionCredit
+            writeFrame(output, 4, 0, 0, ByteBuffer.allocate(6).putShort(4).putInt(frameBytes).array())
+            output.flush()
+            var finished: Long
             while (true) {
                 val frame = readFrame(input)
-                if (frame.type == 7) break
-                if (frame.type == 0 && frame.stream == 1) {
-                    responseFrames += frame.payload.size
-                    data.write(frame.payload)
-                    if (frame.flags and 1 != 0) break
+                if (frame.type == 4) {
+                    check(!initialWindowAcknowledged && frame.flags == 1 && frame.stream == 0 && frame.payload.isEmpty())
+                    initialWindowAcknowledged = true
+                    responseStreamWindow = frameBytes
+                    continue
                 }
+                check(frame.type == 0 && frame.stream == 1) { "Response ended without final DATA" }
+                val count = frame.payload.size
+                check(count <= frameBytes && count <= responseStreamWindow && count <= responseConnectionWindow) {
+                    "Server exceeded the peer's HTTP/2 flow-control window"
+                }
+                responseStreamWindow -= count
+                responseConnectionWindow -= count
+                responseFrames += count
+                data.write(frame.payload)
+                if (frame.flags and 1 != 0) {
+                    finished = System.nanoTime()
+                    break
+                }
+                if (responseFrames.size == 1) {
+                    // With only stream credit exhausted, the next frame must be a PING ACK.
+                    pingBarrier(input, output, 2)
+                }
+                writeWindowUpdate(output, 1, count)
+                responseStreamWindow += count
+                if (responseConnectionWindow == 0) {
+                    if (responseFrames.size == 4) {
+                        // Stream credit is available again. Connection credit alone must stop DATA.
+                        pingBarrier(input, output, 3)
+                    }
+                    writeWindowUpdate(output, 0, connectionCredit)
+                    responseConnectionWindow = connectionCredit
+                }
+                output.flush()
             }
             return H2Result(
                 status, responseHeaders, data.toByteArray(), requestFrames, responseFrames,
-                releaseElapsedMillis, socket.session.protocol, socket.applicationProtocol,
+                releaseElapsedMillis, finished - requestStarted, socket.session.protocol, socket.applicationProtocol,
             )
         }
     }
@@ -113,9 +186,26 @@ internal class RawH2Client(
             header[3].toInt() and 255,
             header[4].toInt() and 255,
             ByteBuffer.wrap(header, 5, 4).int and 0x7fffffff,
-            input.readNBytes(length),
+            input.readNBytes(length).also { check(it.size == length) },
         )
     }
+
+    private fun pingBarrier(input: java.io.InputStream, output: java.io.OutputStream, id: Long) {
+        val ping = ByteBuffer.allocate(8).putLong(id).array()
+        writeFrame(output, 6, 0, 0, ping)
+        output.flush()
+        expectPingAck(input, ping)
+    }
+
+    private fun expectPingAck(input: java.io.InputStream, ping: ByteArray) {
+        val ack = readFrame(input)
+        check(ack.type == 6 && ack.flags == 1 && ack.stream == 0 && ack.payload.contentEquals(ping)) {
+            "Expected PING ACK before any DATA that requires further window credit"
+        }
+    }
+
+    private fun writeWindowUpdate(output: java.io.OutputStream, stream: Int, increment: Int) =
+        writeFrame(output, 8, 0, stream, ByteBuffer.allocate(4).putInt(increment).array())
 
     private fun writeFrame(
         output: java.io.OutputStream,

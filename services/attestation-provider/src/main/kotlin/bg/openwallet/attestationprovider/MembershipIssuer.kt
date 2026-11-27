@@ -53,6 +53,7 @@ class MembershipIssuer(
     private val authorizationServer: String,
     authorizationKey: PublicKey,
     walletAuthority: PublicKey,
+    walletSigners: MembershipAttestationSigners,
     walletStatus: MembershipWalletStatus,
     private val embeddedRulebook: String,
     private val embeddedStandardPin: String,
@@ -68,7 +69,7 @@ class MembershipIssuer(
         val accessBinding: String, val expiresAt: Instant, val readyAt: Instant, val sealed: MembershipSealedState,
     )
 
-    private val proofVerifier = MembershipProofs(authorizationServer, authorizationKey, walletAuthority, walletStatus,
+    private val proofVerifier = MembershipProofs(authorizationServer, authorizationKey, walletAuthority, walletSigners, walletStatus,
         runId, teardown)
     private val signerKeyId = deriveKeyVersionId("membership-credential-signer", signer.publicKey)
     private val embeddedClaims = java.util.Set.copyOf(embeddedClaims)

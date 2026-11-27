@@ -22,6 +22,10 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 
+private const val H2_DEFAULT_WINDOW = 65_535
+private const val H2_FRAME_BYTES = 16_384
+private const val H2_STREAM = 1
+
 private data class Header(val name: String, val value: String)
 private data class RawRequest(val headers: List<Header>, val body: ByteArray, val completedAtNanos: Long) {
     fun value(name: String): String? = headers.filter { it.name == name }.singleOrNull()?.value
@@ -99,14 +103,18 @@ internal class CanonicalH2Server(
             val sni = (tls.session as? ExtendedSSLSession)?.requestedServerNames?.singleOrNull() as? SNIHostName
             if (tls.applicationProtocol != "h2" || sni?.asciiName != "attest.bg-open-wallet.test" || tls.session.protocol != "TLSv1.3") return
             connection.soTimeout = 35_000
+            connection.tcpNoDelay = true
             val input = BufferedInputStream(connection.getInputStream())
             val output = BufferedOutputStream(connection.getOutputStream())
+            val flow = FlowControl(input, output)
             try {
-                val request = readRequest(input, output)
-                writeResponse(output, route(request), request.completedAtNanos)
-            } catch (failure: RequestWireFailure) {
-                val response = if (failure.genericRefusal) generic(404) else attributedFailure(failure.path, failure.requestHeaders)
-                if (response != null) writeResponse(output, response, failure.completedAtNanos)
+                try {
+                    val request = readRequest(flow)
+                    writeResponse(flow, route(request), request.completedAtNanos)
+                } catch (failure: RequestWireFailure) {
+                    val response = if (failure.genericRefusal) generic(404) else attributedFailure(failure.path, failure.requestHeaders)
+                    if (response != null) writeResponse(flow, response, failure.completedAtNanos)
+                }
             } catch (_: Exception) {
                 // An unframeable or unauthenticated message cannot be attributed; close without an oracle.
             } finally {
@@ -117,22 +125,9 @@ internal class CanonicalH2Server(
         }
     }
 
-    private fun readRequest(input: BufferedInputStream, output: BufferedOutputStream): RawRequest {
-        val preface = input.readNBytes(24)
-        if (!preface.contentEquals("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))) throw EOFException()
-        val settings = readFrame(input)
-        if (settings.type != 4 || settings.stream != 0 || settings.flags != 0 || settings.payload.size % 6 != 0) throw EOFException()
-        var tableZero = false
-        settings.payload.asList().chunked(6).forEach { row ->
-            val id = ((row[0].toInt() and 0xff) shl 8) or (row[1].toInt() and 0xff)
-            val value = ByteBuffer.wrap(row.drop(2).toByteArray()).int
-            if (id == 1) tableZero = value == 0
-        }
-        if (!tableZero) throw EOFException()
-        writeFrame(output, 4, 0, 0, byteArrayOf(0, 1, 0, 0, 0, 0))
-        writeFrame(output, 4, 1, 0, ByteArray(0)); output.flush()
-
-        val headerFrame = readFrame(input)
+    private fun readRequest(flow: FlowControl): RawRequest {
+        flow.start()
+        val headerFrame = flow.readStreamFrame()
         if (headerFrame.type != 1 || headerFrame.stream != 1 || headerFrame.flags and 4 == 0 || headerFrame.flags and (8 or 32) != 0) throw EOFException()
         val headers = try { decodeNeverIndexed(headerFrame.payload) } catch (_: Exception) {
             throw RequestWireFailure(emptyList(), null, System.nanoTime())
@@ -153,8 +148,8 @@ internal class CanonicalH2Server(
         val body = ByteArray(declared)
         var offset = 0
         while (offset < declared) {
-            val frame = try { readFrame(input) } catch (_: Exception) { throw RequestWireFailure(headers, path, System.nanoTime()) }
-            if (frame.type != 0 || frame.stream != 1 || frame.payload.isEmpty() || frame.payload.size != minOf(16_384, declared - offset) ||
+            val frame = flow.readStreamFrame()
+            if (frame.type != 0 || frame.stream != 1 || frame.flags and 8 != 0 || frame.payload.size != minOf(H2_FRAME_BYTES, declared - offset) ||
                 (frame.flags and 1 != 0) != (offset + frame.payload.size == declared)) {
                 throw RequestWireFailure(headers, path, System.nanoTime())
             }
@@ -234,7 +229,7 @@ internal class CanonicalH2Server(
     private fun generic(status: Int): WireResponse = WireResponse(status, listOf(Header("content-type", "application/json"),
         Header("cache-control", "no-store")), Jcs.encode(JSON.createObjectNode().put("error", "not_found")), false)
 
-    private fun writeResponse(output: BufferedOutputStream, response: WireResponse, completedAt: Long) {
+    private fun writeResponse(flow: FlowControl, response: WireResponse, completedAt: Long) {
         if (response.timed) {
             val elapsed = System.nanoTime() - completedAt
             if (elapsed > CanonicalAttestationProfile.releaseMaximumMillis * 1_000_000) throw ReleaseDeadlineExceeded()
@@ -245,16 +240,148 @@ internal class CanonicalH2Server(
                 throw ReleaseDeadlineExceeded()
             }
         }
-        val headers = listOf(Header(":status", response.status.toString())) + response.headers
-        writeFrame(output, 1, 4, 1, encodeNeverIndexed(headers))
-        var offset = 0
-        if (response.body.isEmpty()) writeFrame(output, 0, 1, 1, ByteArray(0))
-        while (offset < response.body.size) {
-            val count = minOf(16_384, response.body.size - offset)
-            writeFrame(output, 0, if (offset + count == response.body.size) 1 else 0, 1, response.body.copyOfRange(offset, offset + count))
-            offset += count
+        flow.writeResponse(response)
+    }
+
+    /** One request per connection. Control frames can arrive during either DATA direction. */
+    private inner class FlowControl(
+        private val input: BufferedInputStream,
+        private val output: BufferedOutputStream,
+    ) {
+        private var peerInitialWindow = H2_DEFAULT_WINDOW
+        private var outboundStream = H2_DEFAULT_WINDOW.toLong()
+        private var outboundConnection = H2_DEFAULT_WINDOW.toLong()
+        private val receiveWindow = maxOf(H2_DEFAULT_WINDOW, CanonicalAttestationProfile.credentialRequestBytes)
+        private var inboundStream = receiveWindow
+        private var inboundConnection = receiveWindow
+        private var requestEnded = false
+
+        fun start() {
+            val preface = input.readNBytes(24)
+            if (!preface.contentEquals("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))) throw EOFException()
+            val settings = readFrame(input)
+            if (settings.type != 4 || settings.flags != 0) throw EOFException()
+            applySettings(settings, initial = true)
+
+            val localSettings = ByteBuffer.allocate(12).putShort(1).putInt(0).putShort(4).putInt(receiveWindow).array()
+            writeFrame(output, 4, 0, 0, localSettings)
+            if (receiveWindow > H2_DEFAULT_WINDOW) {
+                writeFrame(output, 8, 0, 0, ByteBuffer.allocate(4).putInt(receiveWindow - H2_DEFAULT_WINDOW).array())
+            }
+            writeFrame(output, 4, 1, 0, ByteArray(0))
+            output.flush()
         }
-        output.flush()
+
+        fun readStreamFrame(): Frame {
+            while (true) {
+                val frame = readFrame(input)
+                if (handleControl(frame)) continue
+                trackRequest(frame)
+                return frame
+            }
+        }
+
+        fun writeResponse(response: WireResponse) {
+            val headers = listOf(Header(":status", response.status.toString())) + response.headers
+            writeFrame(output, 1, 4, H2_STREAM, encodeNeverIndexed(headers))
+            output.flush()
+            val bodySize = response.body.size
+            if (bodySize == 0) writeFrame(output, 0, 1, H2_STREAM, ByteArray(0))
+            var offset = 0
+            while (offset < bodySize) {
+                val count = minOf(H2_FRAME_BYTES, bodySize - offset)
+                // The canonical profile requires whole DATA frames, including padded error responses.
+                while (outboundConnection < count || outboundStream < count) {
+                    val frame = readFrame(input)
+                    if (!handleControl(frame)) {
+                        // A rejection can leave part of the bounded request in flight.
+                        if (frame.type != 0 || requestEnded) throw EOFException()
+                        trackRequest(frame)
+                    }
+                }
+                val end = offset + count
+                writeFrame(output, 0, if (end == bodySize) 1 else 0, H2_STREAM, response.body.copyOfRange(offset, end))
+                outboundConnection -= count
+                outboundStream -= count
+                offset = end
+                output.flush()
+            }
+            output.flush()
+        }
+
+        private fun trackRequest(frame: Frame) {
+            if (frame.type == 0) {
+                if (frame.stream != H2_STREAM || requestEnded) throw EOFException()
+                inboundStream -= frame.payload.size
+                inboundConnection -= frame.payload.size
+                if (inboundStream < 0 || inboundConnection < 0) throw EOFException()
+            }
+            if (frame.stream == H2_STREAM && (frame.type == 0 || frame.type == 1) && frame.flags and 1 != 0) {
+                requestEnded = true
+            }
+        }
+
+        private fun handleControl(frame: Frame): Boolean {
+            when (frame.type) {
+                4 -> {
+                    if (frame.flags and 1 != 0) {
+                        if (frame.stream != 0 || frame.payload.isNotEmpty()) throw EOFException()
+                    } else {
+                        applySettings(frame)
+                        writeFrame(output, 4, 1, 0, ByteArray(0))
+                        output.flush()
+                    }
+                }
+                6 -> {
+                    if (frame.stream != 0 || frame.payload.size != 8) throw EOFException()
+                    if (frame.flags and 1 == 0) {
+                        writeFrame(output, 6, 1, 0, frame.payload)
+                        output.flush()
+                    }
+                }
+                8 -> {
+                    if (frame.payload.size != 4 || (frame.stream != 0 && frame.stream != H2_STREAM)) throw EOFException()
+                    val increment = ByteBuffer.wrap(frame.payload).int and Int.MAX_VALUE
+                    if (increment == 0) throw EOFException()
+                    if (frame.stream == 0) {
+                        outboundConnection += increment
+                        if (outboundConnection > Int.MAX_VALUE) throw EOFException()
+                    } else {
+                        outboundStream += increment
+                        if (outboundStream > Int.MAX_VALUE) throw EOFException()
+                    }
+                }
+                3 -> {
+                    if (frame.stream != H2_STREAM || frame.payload.size != 4) throw EOFException("invalid RST_STREAM")
+                    throw EOFException()
+                }
+                7 -> throw EOFException()
+                else -> return false
+            }
+            return true
+        }
+
+        private fun applySettings(frame: Frame, initial: Boolean = false) {
+            if (frame.stream != 0 || frame.payload.size % 6 != 0) throw EOFException()
+            val settings = ByteBuffer.wrap(frame.payload)
+            var headerTableSize: Int? = null
+            while (settings.hasRemaining()) {
+                val id = settings.short.toInt() and 0xffff
+                val value = settings.int
+                when (id) {
+                    1 -> headerTableSize = value
+                    2 -> if (value !in 0..1) throw EOFException()
+                    4 -> {
+                        if (value < 0) throw EOFException()
+                        outboundStream += value.toLong() - peerInitialWindow
+                        if (outboundStream > Int.MAX_VALUE) throw EOFException()
+                        peerInitialWindow = value
+                    }
+                    5 -> if (value !in H2_FRAME_BYTES..0xffffff) throw EOFException()
+                }
+            }
+            if ((initial || headerTableSize != null) && headerTableSize != 0) throw EOFException()
+        }
     }
 
     private class ReleaseDeadlineExceeded : RuntimeException()
@@ -263,7 +390,7 @@ internal class CanonicalH2Server(
     private fun readFrame(input: BufferedInputStream): Frame {
         val header = input.readNBytes(9); if (header.size != 9) throw EOFException()
         val length = ((header[0].toInt() and 0xff) shl 16) or ((header[1].toInt() and 0xff) shl 8) or (header[2].toInt() and 0xff)
-        if (length > 16_384) throw EOFException()
+        if (length > H2_FRAME_BYTES) throw EOFException()
         val stream = ByteBuffer.wrap(header, 5, 4).int and 0x7fffffff
         val payload = input.readNBytes(length); if (payload.size != length) throw EOFException()
         return Frame(header[3].toInt() and 0xff, header[4].toInt() and 0xff, stream, payload)

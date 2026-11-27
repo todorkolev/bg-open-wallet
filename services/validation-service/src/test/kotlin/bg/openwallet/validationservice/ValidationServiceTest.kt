@@ -12,7 +12,9 @@ private val regressions = listOf(
     Regression("outcome-mapper") { outcomeMapper() },
     Regression("typed-public-surface") { typedPublicSurface() },
     Regression("d4-before-parse") { d4BeforeParse() },
+    Regression("d4-entire-pdf") { d4EntirePdf() },
     Regression("unknown-profile") { unknownProfile() },
+    Regression("strict-policy-tuple") { strictPolicyTuple() },
     Regression("disabled-capabilities") { disabledCapabilities() },
     Regression("boundary-negative-matrix") { boundaryNegativeMatrix() },
     Regression("dsse-primitive") { dssePrimitiveKat() },
@@ -23,6 +25,8 @@ private val regressions = listOf(
     Regression("sd-jwt-engine") { sdJwtEngineKat() },
     Regression("pid-sd-jwt-signer-and-path") { pidSdJwtSignerAndPathKat() },
     Regression("mdoc-engine") { mdocEngineKat() },
+    Regression("mdoc-credential-status-binding") { mdocStatusBindingKat() },
+    Regression("mdoc-crl-rollback") { mdocCrlRollbackKat() },
     Regression("mdoc-ds-digital-signature") { mdocEnforcementKat("ds-digital-signature") },
     Regression("mdoc-iaca-key-cert-sign") { mdocEnforcementKat("iaca-key-cert-sign") },
     Regression("mdoc-self-signed-anchor") { mdocEnforcementKat("self-signed-anchor") },
@@ -84,7 +88,7 @@ private fun typedPublicSurface() {
         .filter { it.isFile }.joinToString("\n") { it.readText() }
     check(listOf("java.net.URL", "HttpClient", "WebClient", "ktor.client", "Repository", "DataSource",
         "reportSigner", "reportStore").none(source::contains))
-    println("PROOF no Boolean facade, caller URL client, persistence, cache or reusable report signer surface")
+    println("PROOF no Boolean facade, caller URL client, report persistence, reusable report cache or signer surface")
 }
 
 private fun d4BeforeParse() {
@@ -95,6 +99,40 @@ private fun d4BeforeParse() {
     check(report.result == ValidationOutcome.INVALID)
     check(report.findings.single().code == FindingCode.D4_SECRET_PROHIBITED)
     println("PROOF hostile malformed D4 input stopped at pre-parse finding=${report.findings.single().code}")
+}
+
+private fun d4EntirePdf() {
+    val service = ValidationService()
+    val marker = "-----BEGIN EC PRIVATE KEY-----".toByteArray(Charsets.US_ASCII)
+    fun pdf(size: Int, offset: Int): PadesRequest = PadesRequest(
+        context("PAdES-B-B"), ByteArray(size).also { marker.copyInto(it, offset) },
+        ByteArray(0), ByteArray(0), NOW,
+    )
+    for (offset in listOf(Limits.PDF - marker.size, 24 * 65_536 - 6)) {
+        expect(service.validate(pdf(Limits.PDF, offset)), ValidationOutcome.INVALID, FindingCode.D4_SECRET_PROHIBITED)
+    }
+    expect(service.validate(pdf(Limits.PDF + 1, 0)), ValidationOutcome.INVALID, FindingCode.INPUT_OVERSIZE)
+}
+
+private fun strictPolicyTuple() {
+    val service = ValidationService()
+    val admitted = context("dc+sd-jwt")
+    fun validate(context: ValidationContext) = service.validate(
+        SdJwtRequest(context, byteArrayOf(1), byteArrayOf(1), "aud", "nonce", NOW, LocalStatus.VALID),
+    )
+    val baseline = validate(admitted)
+    expect(baseline, ValidationOutcome.INVALID, FindingCode.MALFORMED_ENCODING)
+    check(baseline.profileId == admitted.profileId && baseline.profileVersion == admitted.profileVersion &&
+        baseline.policyId == admitted.policyId && baseline.policyVersion == admitted.policyVersion)
+    for (unknown in listOf(
+        admitted.copy(profileVersion = "unknown"), admitted.copy(policyId = "unknown"),
+        admitted.copy(policyVersion = "unknown"), admitted.copy(profileVersion = "1"),
+        admitted.copy(profileVersion = "1", policyId = "synthetic-device-signing-policy-v1", policyVersion = "1"),
+    )) {
+        val refusal = validate(unknown)
+        expect(refusal, ValidationOutcome.UNSUPPORTED, FindingCode.WRONG_PROFILE)
+        check(listOf(refusal.profileId, refusal.profileVersion, refusal.policyId, refusal.policyVersion).all { it == null })
+    }
 }
 
 private fun unknownProfile() {

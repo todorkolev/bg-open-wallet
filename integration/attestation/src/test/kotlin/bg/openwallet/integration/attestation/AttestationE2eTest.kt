@@ -41,6 +41,13 @@ private fun testInitialAndDailyRealChain() {
         wire.dailyConnectionCount == Canon.dailyConnections.size, "independent connection counts drifted")
     checkThat(wire.exactBodySizes == Canon.exactBodySizes, "independent exact body-size inventory drifted")
 
+    fun assertTiming(phase: String, response: H2Result) {
+        checkThat(response.releaseElapsedMillis in Canon.releaseMinimumMillis..Canon.releaseMaximumMillis,
+            "$phase credential response release window drifted: ${response.releaseElapsedMillis}ms")
+        checkThat(response.endToEndElapsedNanos <= Duration.ofSeconds(30).toNanos(),
+            "$phase credential response exceeded 30s through final DATA: ${response.endToEndElapsedNanos / 1_000_000}ms")
+    }
+
     RealPoaChain("ac1-real-chain").use { chain ->
         val initial = chain.runEpoch()
         val initialResponse = checkNotNull(initial.response)
@@ -50,8 +57,7 @@ private fun testInitialAndDailyRealChain() {
         checkThat(initialResponse.body.size == Canon.credentialResponseBytes, "credential response padding drifted")
         checkThat(initialResponse.requestDataFrames == List(4) { 16_384 }, "credential request frame shape drifted")
         checkThat(initialResponse.responseDataFrames == List(64) { 16_384 }, "credential response frame shape drifted")
-        checkThat(initialResponse.releaseElapsedMillis in Canon.releaseMinimumMillis..Canon.releaseMaximumMillis,
-            "credential response release window drifted: ${initialResponse.releaseElapsedMillis}ms")
+        assertTiming("initial", initialResponse)
         val initialDecoded = decodeIssuedBatch(initialResponse.body, initial.targetKeys, chain.mdoc.signer)
         assertDecodedOracle(initialDecoded, chain.mdoc.teardown)
         checkThat(chain.ledger.normalNames() == Canon.initialConnections, "initial epoch was not exact five-leg order")
@@ -73,6 +79,7 @@ private fun testInitialAndDailyRealChain() {
         val daily = chain.runEpoch()
         val dailyResponse = checkNotNull(daily.response)
         checkThat(dailyResponse.status == 200 && daily.grantResult.granted, "daily real chain did not issue")
+        assertTiming("daily", dailyResponse)
         val dailyDecoded = decodeIssuedBatch(dailyResponse.body, daily.targetKeys, chain.mdoc.signer)
         assertDecodedOracle(dailyDecoded, chain.mdoc.teardown)
         checkThat(chain.service.state().map { it.generationId } == listOf(1L, 2L),
@@ -90,7 +97,10 @@ private fun testInitialAndDailyRealChain() {
         checkThat(chain.ledger.normalNames().drop(Canon.initialConnections.size) == Canon.dailyConnections,
             "daily epoch was not exact six-leg order")
         checkThat(chain.ledger.recoveryNames().isEmpty(), "normal epoch count included a recovery connection")
-        println("PROOF AC1 real_chain=WP->PID->attest issued_mdocs_decoded=60 initial_connections=5 daily_connections=6 release_window=5000..5100 no_presentation_refill=true all_30_retired=true")
+        println("PROOF AC1 real_chain=WP->PID->attest issued_mdocs_decoded=60 initial_connections=5 daily_connections=6 " +
+            "release_window=5000..5100 initial_release_ms=${initialResponse.releaseElapsedMillis} " +
+            "initial_end_to_end_ms=${initialResponse.endToEndElapsedNanos / 1_000_000} " +
+            "daily_end_to_end_ms=${dailyResponse.endToEndElapsedNanos / 1_000_000} no_presentation_refill=true all_30_retired=true")
     }
 }
 

@@ -1,5 +1,7 @@
 package bg.openwallet.validationservice
 
+import bg.openwallet.infra.keys.KeyStatus
+
 import COSE.AlgorithmID
 import COSE.Attribute
 import COSE.HeaderKeys
@@ -128,10 +130,100 @@ internal fun mdocEnforcementKat(name: String) {
     println("ATTACKED MDOC enforcement=$name red=$code isolated=true")
 }
 
-private fun validateMdoc(candidate: MdocFixture) = ValidationService().validate(MdocRequest(
+private const val MDOC_STATUS_URI = "https://status.bg-open-wallet.test/mdoc/oracle"
+private const val MDOC_STATUS_INDEX = 23
+private const val MDOC_RUN = "RUN-MDOC-ORACLE"
+private const val PID_ISSUER = "https://status.bg-open-wallet.test"
+
+internal fun mdocStatusBindingKat() {
+    val credential = mdocFixture(32)
+    val valid = mdocStatusEvidence()
+    expect(validateMdoc(credential, evidence = valid), ValidationOutcome.VALID)
+    expect(validateMdoc(credential, evidence = null), ValidationOutcome.INDETERMINATE, FindingCode.STATUS_UNKNOWN)
+    expect(validateMdoc(credential, evidence = mdocStatusEvidence(index = MDOC_STATUS_INDEX + 1, value = 1)),
+        ValidationOutcome.INDETERMINATE, FindingCode.STATUS_UNKNOWN)
+    expect(validateMdoc(credential, evidence = mdocStatusEvidence(uri = "$MDOC_STATUS_URI-other")),
+        ValidationOutcome.INDETERMINATE, FindingCode.STATUS_UNKNOWN)
+    expect(validateMdoc(credential, evidence = mdocStatusEvidence(value = 1)),
+        ValidationOutcome.INVALID, FindingCode.STATUS_INVALID)
+    expect(validateMdoc(credential, evidence = mdocStatusEvidence(value = 2)),
+        ValidationOutcome.INVALID, FindingCode.STATUS_SUSPENDED)
+    expect(validateMdoc(credential, evidence = mdocStatusEvidence(invalidSnapshotSignature = true)),
+        ValidationOutcome.INVALID, FindingCode.SIGNATURE_FAILED)
+}
+
+internal fun mdocCrlRollbackKat() {
+    val fixture = mdocFixture(32)
+    val service = ValidationService()
+    val evidence = mdocStatusEvidence()
+    fun checkCrl(crl: java.security.cert.X509CRL, outcome: ValidationOutcome, code: FindingCode? = null) =
+        expect(validateMdoc(fixture.copy(crl = crl), service, evidence), outcome, code)
+
+    fun crl(number: Long, revoked: Boolean = false, run: String = MDOC_RUN,
+        rootSigner: java.security.KeyPair = fixture.chain.rootPair,
+    ) = Oracle.crl(fixture.chain.root, rootSigner, NOW.plusSeconds(3_600),
+        if (revoked) listOf(fixture.chain.leaf.serialNumber) else emptyList(),
+        number = number, namespace = listOf("onboarding-synthetic-v1", run, "mdoc-crl-root.v1",
+            "https://trust.bg-open-wallet.test/mdoc/eu.europa.ec.eudi.pid.1/crl/$run.crl"))
+
+    val old = crl(10)
+    checkCrl(old, ValidationOutcome.VALID)
+    checkCrl(old, ValidationOutcome.VALID)
+    checkCrl(crl(20, rootSigner = Oracle.p256()), ValidationOutcome.INDETERMINATE, FindingCode.CRL_FAILED)
+    checkCrl(crl(9, run = "different-run"), ValidationOutcome.INDETERMINATE, FindingCode.STATUS_UNKNOWN)
+    val revoked = crl(11, revoked = true)
+    checkCrl(revoked, ValidationOutcome.INVALID, FindingCode.REVOKED)
+    checkCrl(revoked, ValidationOutcome.INVALID, FindingCode.REVOKED)
+    checkCrl(old, ValidationOutcome.INVALID, FindingCode.CRL_ROLLBACK)
+    checkCrl(crl(11), ValidationOutcome.INVALID, FindingCode.CRL_ROLLBACK)
+    checkCrl(fixture.crl, ValidationOutcome.INVALID, FindingCode.CRL_ROLLBACK)
+}
+
+private fun validateMdoc(
+    candidate: MdocFixture,
+    service: ValidationService = ValidationService(),
+    evidence: StatusTrustTimeRequest? = mdocStatusEvidence(),
+) = service.validate(MdocRequest(
     context("mso_mdoc"), candidate.issuerSigned, candidate.chain.root.encoded, candidate.crl.encoded,
-    NOW, candidate.activation, candidate.teardown,
+    NOW, candidate.activation, candidate.teardown, statusEvidence = evidence,
 ))
+
+private fun mdocStatusEvidence(
+    uri: String = MDOC_STATUS_URI,
+    index: Int = MDOC_STATUS_INDEX,
+    value: Int = 0,
+    invalidSnapshotSignature: Boolean = false,
+): StatusTrustTimeRequest {
+    val chain = Oracle.chain("pid-status-root", "pid-status-leaf")
+    val kid = "pid-status-signer.${Oracle.b64(Oracle.sha(chain.leafPair.public.encoded))}"
+    val header = mapOf("alg" to "ES256", "kid" to kid, "typ" to "statuslist+jwt", "x5c" to Oracle.x5c(chain.leaf))
+    val issued = NOW.minusSeconds(100)
+    val profileId = "onboarding-synthetic-v1"
+    val sdUri = "$PID_ISSUER/sdjwt/oracle"
+    val payload = mapOf(
+        "exp" to issued.plusSeconds(2_678_400).epochSecond, "iat" to issued.epochSecond, "ttl" to 900, "iss" to PID_ISSUER,
+        "profile_id" to profileId, "run_id" to MDOC_RUN, "sub" to uri, "pid_status_epoch" to 7,
+        "status_list" to mapOf("bits" to 2, "lst" to Oracle.statusList(bits = 2, index = index, value = value)),
+    )
+    val list = Oracle.jws(header, payload, chain.leafPair)
+    val sdList = Oracle.jws(header, payload + ("sub" to sdUri), chain.leafPair)
+    val snapshotSigner = Oracle.p256()
+    val snapshot = Oracle.jws(
+        mapOf("alg" to "ES256", "kid" to "pid-status-signer.${Oracle.b64(Oracle.sha(snapshotSigner.public.encoded))}",
+            "typ" to "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws"),
+        mapOf(
+            "expires_at" to issued.plusSeconds(86_400).toString(), "issued_at" to issued.toString(),
+            "pid_mdoc_lists" to listOf(mapOf("compact_jws_sha256" to Oracle.shaHex(list), "uri" to uri)),
+            "pid_sd_jwt_vc_lists" to listOf(mapOf("compact_jws_sha256" to Oracle.shaHex(sdList), "uri" to sdUri)),
+            "previous_digest" to "0".repeat(64), "profile_id" to profileId, "run_id" to MDOC_RUN, "sequence" to 7,
+        ),
+        if (invalidSnapshotSignature) Oracle.p256() else snapshotSigner,
+    )
+    return StatusTrustTimeRequest(context("statuslist+jwt"), list, chain.root.encoded, kid, PID_ISSUER, MDOC_RUN, 2, index,
+        KeyStatus.CURRENT, issued.minusSeconds(60), NOW.plusSeconds(3600), NOW, snapshot, snapshotSigner.public.encoded, 7L,
+        expectedListUri = uri, expectedCredentialFormat = PidCredentialFormat.MSO_MDOC,
+        statusSignerSpki = chain.leafPair.public.encoded)
+}
 
 private data class MdocFixture(
     val chain: OracleChain,
@@ -174,7 +266,7 @@ private fun mdocFixture(
         .Add("valueDigests", valueDigests).Add("deviceKeyInfo", CBORObject.NewMap().Add("deviceKey", deviceKey))
         .Add("docType", "eu.europa.ec.eudi.pid.1").Add("validityInfo", validity)
         .Add("status", CBORObject.NewMap().Add("status_list",
-            CBORObject.NewMap().Add("idx", 23).Add("uri", "https://status.bg-open-wallet.test/mdoc/oracle")))
+            CBORObject.NewMap().Add("idx", MDOC_STATUS_INDEX).Add("uri", MDOC_STATUS_URI)))
     val sign1 = Sign1Message(true, true)
     sign1.addAttribute(HeaderKeys.Algorithm, issuerAuthAlgorithm.AsCBOR(), Attribute.PROTECTED)
     val x5chain = if (includeRootInX5Chain) {
@@ -232,27 +324,34 @@ internal fun padesEngineKat() {
     val leafPair = Oracle.p256()
     val leaf = Oracle.certificate("Synthetic Test Signer No Identity", "synthetic-signing-ca-v1", leafPair,
         rootPair, null, root, NOW.minusSeconds(86_400), NOW.plusSeconds(29L * 86_400))
+    val service = ValidationService()
     val crl = Oracle.crl(root, rootPair, NOW.plusSeconds(3_500))
     val pdf = padesPdf(leafPair, leaf, root)
-    expect(ValidationService().validate(PadesRequest(context("PAdES-B-B"), pdf, root.encoded, crl.encoded, NOW)),
-        ValidationOutcome.VALID)
-    val attacked = pdf.copyOf().also { bytes ->
-        val offset = bytes.toString(StandardCharsets.ISO_8859_1).indexOf("%PDF-1.7") + 7
-        check(offset >= 7)
-        bytes[offset] = '6'.code.toByte()
-    }
-    val red = ValidationService().validate(PadesRequest(context("PAdES-B-B"), attacked, root.encoded, crl.encoded, NOW))
+    fun validate(crl: java.security.cert.X509CRL, bytes: ByteArray = pdf) =
+        service.validate(PadesRequest(context("PAdES-B-B"), bytes, root.encoded, crl.encoded, NOW))
+
+    // The signature covers the same immutable ranges as IOSWalletCore's PDF signing slot.
+    val text = pdf.toString(StandardCharsets.US_ASCII)
+    val start = text.indexOf("/Contents <") + "/Contents ".length
+    val end = text.indexOf('>', start) + 1
+    check("/ByteRange [${listOf(0, start, end, pdf.size - end).joinToString(" ") { it.toString().padStart(10, '0') }}]" in text)
+    expect(validate(crl), ValidationOutcome.VALID)
+    expect(validate(crl), ValidationOutcome.VALID)
+    expect(validate(crl, padesPdf(leafPair, leaf, root, excludeDelimiters = false)),
+        ValidationOutcome.INVALID, FindingCode.PADES_BYTE_RANGE)
+    val attacked = pdf.copyOf().also { bytes -> bytes[7] = '6'.code.toByte() }
+    val red = validate(crl, attacked)
     expect(red, ValidationOutcome.INVALID, FindingCode.SIGNATURE_FAILED)
-    val revokedCrl = Oracle.crl(root, rootPair, NOW.plusSeconds(3_500), listOf(leaf.serialNumber))
-    val revoked = ValidationService().validate(PadesRequest(
-        context("PAdES-B-B"), pdf, root.encoded, revokedCrl.encoded, NOW,
-    ))
-    expect(revoked, ValidationOutcome.INVALID, FindingCode.REVOKED)
-    val staleCrl = Oracle.crl(root, rootPair, NOW.minusSeconds(1))
-    val stale = ValidationService().validate(PadesRequest(
-        context("PAdES-B-B"), pdf, root.encoded, staleCrl.encoded, NOW,
-    ))
+    val staleCrl = Oracle.crl(root, rootPair, NOW.minusSeconds(1), number = 9)
+    val stale = validate(staleCrl)
     expect(stale, ValidationOutcome.INDETERMINATE, FindingCode.CRL_STALE)
+    val revokedCrl = Oracle.crl(root, rootPair, NOW.plusSeconds(3_500), listOf(leaf.serialNumber), number = 2)
+    val revoked = validate(revokedCrl)
+    expect(revoked, ValidationOutcome.INVALID, FindingCode.REVOKED)
+    expect(validate(revokedCrl), ValidationOutcome.INVALID, FindingCode.REVOKED)
+    expect(validate(crl), ValidationOutcome.INVALID, FindingCode.CRL_ROLLBACK)
+    val fork = Oracle.crl(root, rootPair, NOW.plusSeconds(3_500), number = 2)
+    expect(validate(fork), ValidationOutcome.INVALID, FindingCode.CRL_ROLLBACK)
     println("ATTACKED PAdES red=${red.findings.single().code} signed_byte_mutation=true " +
         "revoked=${revoked.findings.single().code} stale=${stale.findings.single().code}")
 }
@@ -261,6 +360,7 @@ private fun padesPdf(
     pair: java.security.KeyPair,
     leaf: java.security.cert.X509Certificate,
     root: java.security.cert.X509Certificate,
+    excludeDelimiters: Boolean = true,
 ): ByteArray {
     val placeholderOctets = 8_192
     val prefix = "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Sig 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached ".toByteArray(StandardCharsets.US_ASCII)
@@ -271,11 +371,13 @@ private fun padesPdf(
     val template = prefix + marker + placeholder + suffix
     val contentsStart = prefix.size + marker.size
     val contentsEnd = contentsStart + placeholder.size
-    val range = listOf(0, contentsStart, contentsEnd, template.size - contentsEnd)
+    val gapStart = if (excludeDelimiters) contentsStart - 1 else contentsStart
+    val gapEnd = if (excludeDelimiters) contentsEnd + 1 else contentsEnd
+    val range = listOf(0, gapStart, gapEnd, template.size - gapEnd)
         .joinToString(" ") { it.toString().padStart(10, '0') }
     val markerOffset = template.toString(StandardCharsets.ISO_8859_1).indexOf("/ByteRange [") + "/ByteRange [".length
     range.toByteArray(StandardCharsets.US_ASCII).copyInto(template, markerOffset)
-    val signedContent = template.copyOfRange(0, contentsStart) + template.copyOfRange(contentsEnd, template.size)
+    val signedContent = template.copyOfRange(0, gapStart) + template.copyOfRange(gapEnd, template.size)
 
     val table = Hashtable<org.bouncycastle.asn1.ASN1ObjectIdentifier, CmsAttribute>()
     table[CMSAttributes.contentType] = CmsAttribute(CMSAttributes.contentType, DERSet(PKCSObjectIdentifiers.data))

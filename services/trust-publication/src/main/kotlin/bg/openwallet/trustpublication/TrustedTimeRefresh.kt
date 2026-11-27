@@ -62,8 +62,9 @@ class TrustedTimeConsumer(
     private val keys = signerPublicKeys.toMap()
     private val currentKey = requireNotNull(keys[currentSignerVersion])
     private val acceptedChallenges = linkedSetOf<String>()
-    @Volatile private var state: TrustedTimeState? = null
-    @Volatile private var bootEpoch: String? = null
+    private val chainVerifier = ChainPageVerifier(profile, profile.trustedTime, context, expectedGenesisDigest, ::verifyAnchor)
+    private data class Accepted(val seed: TrustedTimeState, val head: ProjectionHead, val bootEpoch: String)
+    @Volatile private var accepted: Accepted? = null
 
     init { require(expectedGenesisDigest.matches(Regex("^[0-9a-f]{64}$"))) }
 
@@ -78,8 +79,9 @@ class TrustedTimeConsumer(
         currentMonotonicNanos: Long,
         currentBootEpoch: String,
         presentationExecution: Boolean = false,
+        chainPages: List<ByteArray> = emptyList(),
     ): TrustedTimeState {
-        val prior = state
+        val prior = accepted
         try {
             if (presentationExecution) reject(RefusalCode.ROUTE_ABSENT)
             if (expectedChallenge in acceptedChallenges) reject(RefusalCode.REFRESH_REPLAY)
@@ -93,57 +95,68 @@ class TrustedTimeConsumer(
             if (kid != currentSignerVersion) reject(RefusalCode.REFRESH_WRONG_SIGNER)
             if (payload.text("profile_id") != context.profileId || payload.text("run_id") != context.runId ||
                 payload.text("client_challenge") != expectedChallenge) reject(RefusalCode.REFRESH_WRONG_CHALLENGE)
-            val anchorSequence = payload["anchor_sequence"]?.asLong() ?: reject(RefusalCode.REFRESH_WRONG_HEAD)
+            val anchorSequence = payload["anchor_sequence"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
+                ?: reject(RefusalCode.REFRESH_WRONG_HEAD)
             val anchorDigest = payload.text("anchor_digest")
             if (anchorSequence != capturedHead.sequence || anchorDigest != sha256Hex(capturedHead.compact.bytes())) reject(RefusalCode.REFRESH_WRONG_HEAD)
-            val (anchorPayload, anchorKid) = verifyCompact(
-                capturedHead.compact.bytes(), profile.jwsHeaderFields.toSet(), profile.trustedTime.payloadFields.toSet(),
-                profile.jwsAlgorithm, profile.trustedTime.typ, keys, RefusalCode.REFRESH_CHAIN_BREAK,
-            )
+            val (anchorPayload, anchorKid) = verifyAnchor(capturedHead.compact.bytes())
             val anchorIssued = anchorPayload.instant("issued_at")
             val anchorExpires = anchorPayload.instant("expires_at")
+            val signedSequence = anchorPayload["sequence"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong()
             if (anchorKid != capturedHead.signerKeyVersionId || anchorPayload.text("profile_id") != context.profileId ||
-                anchorPayload.text("run_id") != context.runId || anchorPayload["sequence"]?.asLong() != capturedHead.sequence ||
+                anchorPayload.text("run_id") != context.runId || signedSequence != capturedHead.sequence ||
                 anchorIssued != capturedHead.issuedAt || anchorExpires != capturedHead.expiresAt || capturedHead.decisionPayload != null ||
                 anchorExpires <= anchorIssued || anchorExpires > anchorIssued.plus(Duration.ofHours(profile.finalTeardownValidityHours))
             ) reject(RefusalCode.REFRESH_CHAIN_BREAK)
-            prior?.let {
+            prior?.seed?.let {
                 if (anchorSequence < it.anchorSequence) reject(RefusalCode.REFRESH_ROLLBACK)
                 if (anchorSequence == it.anchorSequence && anchorDigest != it.anchorDigest) reject(RefusalCode.REFRESH_FORK)
             }
-            val previousDigest = anchorPayload.text("previous_digest")
-            val linked = when {
-                anchorSequence == 0L -> previousDigest == profile.emptyChainValue && anchorDigest == expectedGenesisDigest
-                prior == null -> false
-                anchorSequence == prior.anchorSequence && anchorDigest == prior.anchorDigest -> previousDigest != profile.emptyChainValue
-                else -> anchorSequence == prior.anchorSequence + 1L && previousDigest == prior.anchorDigest
-            }
-            if (!linked || (anchorSequence == 0L) != (previousDigest == profile.emptyChainValue)) {
-                reject(RefusalCode.REFRESH_CHAIN_BREAK)
-            }
+
             val serverTime = payload.instant("server_time")
             val expires = payload.instant("expires_at")
-            if (expires != serverTime.plusSeconds(profile.refreshExpirySeconds) || wallClock.instant() >= expires) reject(RefusalCode.REFRESH_EXPIRED)
-            if (Duration.between(wallClock.instant(), serverTime).abs() > Duration.ofMinutes(profile.issuedAtSkewMinutes)) reject(RefusalCode.REFRESH_SKEW)
-            if (serverTime < context.runStart || serverTime >= context.teardown || serverTime >= capturedHead.expiresAt) reject(RefusalCode.REFRESH_STALE)
+            val wallNow = wallClock.instant()
+            if (expires != serverTime.plusSeconds(profile.refreshExpirySeconds) || wallNow >= expires) reject(RefusalCode.REFRESH_EXPIRED)
+            if (Duration.between(wallNow, serverTime).abs() > Duration.ofMinutes(profile.issuedAtSkewMinutes)) reject(RefusalCode.REFRESH_SKEW)
+            if (serverTime < context.runStart || serverTime < anchorIssued ||
+                serverTime >= context.teardown || serverTime >= anchorExpires) reject(RefusalCode.REFRESH_STALE)
             if (currentMonotonicNanos < responseMonotonicNanos || currentBootEpoch.isBlank()) reject(RefusalCode.REFRESH_REBOOT)
+            val previousDigest = anchorPayload.text("previous_digest")
+            val head = if (chainPages.isNotEmpty()) {
+                chainVerifier.verify(chainPages, anchorSequence, anchorDigest, prior?.head, wallNow)
+            } else {
+                val linked = when {
+                    anchorSequence == 0L -> previousDigest == profile.emptyChainValue && anchorDigest == expectedGenesisDigest
+                    prior == null -> false
+                    anchorSequence == prior.seed.anchorSequence -> previousDigest != profile.emptyChainValue
+                    else -> anchorSequence == prior.seed.anchorSequence + 1L && previousDigest == prior.seed.anchorDigest
+                }
+                if (!linked || (anchorSequence == 0L) != (previousDigest == profile.emptyChainValue) ||
+                    prior?.head?.issuedAt?.let { anchorIssued < it } == true
+                ) reject(RefusalCode.REFRESH_CHAIN_BREAK)
+                capturedHead
+            }
             val candidate = TrustedTimeState(serverTime, currentMonotonicNanos, anchorSequence, anchorDigest)
-            state = candidate
-            bootEpoch = currentBootEpoch
             acceptedChallenges += expectedChallenge
+            accepted = Accepted(candidate, head, currentBootEpoch)
             return candidate
         } catch (failure: TrustRefusal) {
-            state = prior
-            throw failure
+            if (failure.code != RefusalCode.RECOVERY_CHAIN_INVALID) throw failure
+            throw TrustRefusal(RefusalCode.REFRESH_CHAIN_BREAK, failure)
         } catch (failure: Exception) {
-            state = prior
             throw TrustRefusal(RefusalCode.REFRESH_CHAIN_BREAK, failure)
         }
     }
 
+    private fun verifyAnchor(compact: ByteArray): Pair<ObjectNode, String> = verifyCompact(
+        compact, profile.jwsHeaderFields.toSet(), profile.trustedTime.payloadFields.toSet(),
+        profile.jwsAlgorithm, profile.trustedTime.typ, keys, RefusalCode.REFRESH_CHAIN_BREAK,
+    )
+
     fun trustedNow(currentMonotonicNanos: Long, currentBootEpoch: String, risk: String): Instant {
-        val seed = state ?: reject(RefusalCode.REFRESH_REBOOT)
-        if (bootEpoch != currentBootEpoch || currentMonotonicNanos < seed.monotonicReadingNanos) reject(RefusalCode.REFRESH_REBOOT)
+        val current = accepted ?: reject(RefusalCode.REFRESH_REBOOT)
+        val seed = current.seed
+        if (current.bootEpoch != currentBootEpoch || currentMonotonicNanos < seed.monotonicReadingNanos) reject(RefusalCode.REFRESH_REBOOT)
         val elapsed = Duration.ofNanos(currentMonotonicNanos - seed.monotonicReadingNanos)
         val maximum = when (risk) {
             "LOW" -> Duration.ofHours(profile.lowFreshnessHours)
@@ -155,6 +168,6 @@ class TrustedTimeConsumer(
         return seed.signedUtc.plus(elapsed)
     }
 
-    fun diagnosticState(): TrustedTimeState? = state
+    fun diagnosticState(): TrustedTimeState? = accepted?.seed
     private fun reject(code: RefusalCode): Nothing = throw TrustRefusal(code)
 }

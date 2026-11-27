@@ -699,7 +699,15 @@ private fun testTransportAndReleaseWindow() = Fixture("transport-window").use { 
         .exchange(headers, request.padded.bytes()) }.isFailure)
     check(runCatching { RawH2Client(fixture.port(), fixture.tls.root, applicationProtocols = arrayOf("http/1.1"))
         .exchange(headers, request.padded.bytes()) }.isFailure)
+    testResetWhileFlowControlled(fixture)
     println("PROOF transport-and-release-window tls=1.3-only alpn=h2-only hpack=literal-never-indexed no_huffman=true table_zero=true exact_header_order=true request_bad_frame=refused response_frames=64x16384 release_ms=${badFrame.releaseElapsedMillis}")
+}
+
+private fun testResetWhileFlowControlled(fixture: Fixture) {
+    val headers = listOf(":method" to "GET", ":scheme" to "https", ":authority" to "attest.bg-open-wallet.test",
+        ":path" to "/.well-known/openid-credential-issuer")
+    val cancelled = fixture.client().exchange(headers, ByteArray(0), resetAfterHeaders = true, readTimeoutMillis = 2_000)
+    check(cancelled.status == 200 && cancelled.responseDataFrames.isEmpty())
 }
 
 private fun testIngressBoundsBeforeBodyRead() = Fixture("ingress-bounds").use { fixture ->
@@ -1145,6 +1153,7 @@ private class RawH2Client(
         headersOnly: Boolean = false,
         rawHeaderBlock: ByteArray? = null,
         readTimeoutMillis: Int = 35_000,
+        resetAfterHeaders: Boolean = false,
     ): H2Result {
         Socket("127.0.0.1", port).use { raw ->
             val socket = context.socketFactory.createSocket(raw, "attest.bg-open-wallet.test", port, true) as SSLSocket
@@ -1153,29 +1162,59 @@ private class RawH2Client(
                 arrayOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384")
             socket.sslParameters = socket.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS"; applicationProtocols = this@RawH2Client.applicationProtocols }
             socket.startHandshake()
+            socket.tcpNoDelay = true
             socket.soTimeout = readTimeoutMillis; val output = socket.getOutputStream().buffered(); val input = socket.getInputStream().buffered()
             output.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
-            writeFrame(output, 4, 0, 0, ByteBuffer.allocate(12).putShort(1.toShort()).putInt(headerTableSize)
-                .putShort(4.toShort()).putInt(-1).array())
+            writeFrame(output, 4, 0, 0, ByteBuffer.allocate(12).putShort(1).putInt(headerTableSize)
+                .putShort(4).putInt(if (resetAfterHeaders) 0 else 16_384).array())
+            output.flush()
+            val settings = readFrame(input)
+            check(settings.type == 4 && settings.flags == 0)
+            val credit = readFrame(input)
+            check(credit.type == 8 && credit.stream == 0 && ByteBuffer.wrap(credit.payload).int == 1)
+            val ack = readFrame(input)
+            check(ack.type == 4 && ack.flags == 1)
+            writeFrame(output, 4, 1, 0, ByteArray(0))
+            writeFrame(output, 8, 0, 0, ByteBuffer.allocate(4).putInt(1).array())
             val encoded = rawHeaderBlock ?: encodeHeaders(headers, headerRepresentation, huffmanFirstName)
+            val started = System.nanoTime()
+            var releaseStarted = started
             writeFrame(output, 1, if (body.isEmpty() && !headersOnly) 5 else 4, 1, encoded)
             var offset = 0
             while (offset < body.size) {
                 val count = minOf(requestFrameSize, body.size - offset)
-                writeFrame(output, 0, if (offset + count == body.size) 1 else 0, 1, body.copyOfRange(offset, offset + count)); offset += count
+                val last = offset + count == body.size
+                // A short nonfinal DATA frame starts the refusal timer before the rest of the body arrives.
+                if (last && requestFrameSize == 16_384) releaseStarted = System.nanoTime()
+                writeFrame(output, 0, if (last) 1 else 0, 1, body.copyOfRange(offset, offset + count))
+                offset += count
             }
-            val started = System.nanoTime(); output.flush()
-            readFrame(input); readFrame(input)
+            output.flush()
             val headerFrame = readFrame(input)
-            val releaseElapsedMillis = (System.nanoTime() - started) / 1_000_000
+            val releaseElapsedMillis = (System.nanoTime() - releaseStarted) / 1_000_000
             check(headerFrame.type == 1 && headerFrame.stream == 1) {
                 "Expected response HEADERS on stream 1, got frame type ${headerFrame.type} on stream ${headerFrame.stream}"
             }
             val responseHeaders = decodeHeaders(headerFrame.payload); val status = responseHeaders.first { it.first == ":status" }.second.toInt()
+            if (resetAfterHeaders) {
+                writeFrame(output, 3, 0, 1, ByteBuffer.allocate(4).putInt(8).array())
+                output.flush()
+                val goaway = readFrame(input)
+                check(goaway.type == 7 && goaway.stream == 0)
+                return H2Result(status, responseHeaders, ByteArray(0), emptyList(), releaseElapsedMillis,
+                    (System.nanoTime() - started) / 1_000_000, socket.session.protocol, socket.applicationProtocol)
+            }
             val data = java.io.ByteArrayOutputStream(); val sizes = mutableListOf<Int>()
             while (true) {
-                val frame = readFrame(input); if (frame.type == 7) break
-                if (frame.type == 0 && frame.stream == 1) { sizes += frame.payload.size; data.write(frame.payload); if (frame.flags and 1 != 0) break }
+                val frame = readFrame(input)
+                check(frame.type == 0 && frame.stream == 1 && frame.payload.size <= 16_384)
+                sizes += frame.payload.size
+                data.write(frame.payload)
+                if (frame.flags and 1 != 0) break
+                val increment = ByteBuffer.allocate(4).putInt(frame.payload.size).array()
+                writeFrame(output, 8, 0, 0, increment)
+                writeFrame(output, 8, 0, 1, increment)
+                output.flush()
             }
             return H2Result(status, responseHeaders, data.toByteArray(), sizes, releaseElapsedMillis,
                 (System.nanoTime() - started) / 1_000_000,

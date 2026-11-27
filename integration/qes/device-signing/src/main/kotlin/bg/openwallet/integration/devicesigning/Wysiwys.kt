@@ -119,14 +119,14 @@ internal object CanonicalWysiwys {
             append("trailer\n<< /Size ${nextObject + 1} /Prev $previousXref >>\nstartxref\n$xrefOffset\n%%EOF\n")
         }.toByteArray(StandardCharsets.US_ASCII)
         val template = prefix + before + placeholder + after + xref
-        val contentsStart = prefix.size + before.size
-        val contentsEnd = contentsStart + placeholder.size
-        val range = listOf(0, contentsStart, contentsEnd, template.size - contentsEnd)
+        val tokenStart = prefix.size + before.size - 1
+        val tokenEnd = prefix.size + before.size + placeholder.size + 1
+        val range = listOf(0, tokenStart, tokenEnd, template.size - tokenEnd)
             .joinToString(" ") { it.toString().padStart(10, '0') }
         val marker = "/ByteRange [0000000000 0000000000 0000000000 0000000000]".toByteArray()
         val markerOffset = template.indexOf(marker)
         range.toByteArray().copyInto(template, markerOffset + "/ByteRange [".length)
-        return template.copyOfRange(0, contentsStart) + template.copyOfRange(contentsEnd, template.size)
+        return template.copyOfRange(0, tokenStart) + template.copyOfRange(tokenEnd, template.size)
     }
 
     private fun extractByteRangeContent(pdf: ByteArray): ByteArray {

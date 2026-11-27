@@ -17,7 +17,7 @@ import java.time.Duration
 internal object PadesEngine {
     private val signingCertificateV2 = PKCSObjectIdentifiers.id_aa_signingCertificateV2
 
-    fun validate(request: PadesRequest, budget: Budget): List<ValidationFinding> {
+    fun validate(request: PadesRequest, budget: Budget, crlHeads: CrlHeads): List<ValidationFinding> {
         budget.check()
         requireRule(request.context.artefactVersion == "PAdES-B-B" &&
             request.context.profileId == "onboarding-synthetic-v1", FindingDimension.POLICY,
@@ -38,16 +38,19 @@ internal object PadesEngine {
                 ValidationObservation.SYNTAX_INVALID, "ByteRange absent")
         val range = match.groupValues.drop(1).map { it.toLongOrNull() ?: -1L }
         requireRule(range[0] == 0L && range[1] > 0 && range[2] > range[1] &&
-            range[2] + range[3] == request.pdf.size.toLong() && range.all { it <= Int.MAX_VALUE },
+            range.all { it in 0L..request.pdf.size.toLong() } && range[2] + range[3] == request.pdf.size.toLong(),
             FindingDimension.BINDING, FindingCode.PADES_BYTE_RANGE, ValidationObservation.BINDING_INVALID,
             "ByteRange does not cover exact PDF around one Contents gap")
         val contentsMarker = "/Contents <"
-        val contentsStart = text.indexOf(contentsMarker, match.range.last).let { it + contentsMarker.length }
-        val contentsEnd = text.indexOf('>', contentsStart)
-        requireRule(contentsStart == range[1].toInt() && contentsEnd == range[2].toInt(),
+        val tokenStart = text.indexOf(contentsMarker, match.range.last)
+            .takeIf { it >= 0 }?.plus(contentsMarker.length - 1)
+            ?: refuse(FindingDimension.BINDING, FindingCode.PADES_BYTE_RANGE,
+                ValidationObservation.BINDING_INVALID, "Contents token absent after ByteRange")
+        val tokenEnd = text.indexOf('>', tokenStart + 1)
+        requireRule(tokenStart == range[1].toInt() && tokenEnd + 1 == range[2].toInt(),
             FindingDimension.BINDING, FindingCode.PADES_BYTE_RANGE, ValidationObservation.BINDING_INVALID,
             "ByteRange gap is not exact Contents hex")
-        val hex = text.substring(contentsStart, contentsEnd)
+        val hex = text.substring(tokenStart + 1, tokenEnd)
         requireRule(hex.length % 2 == 0 && hex.matches(Regex("^[0-9A-Fa-f]+$")), FindingDimension.SYNTAX,
             FindingCode.PADES_CMS, ValidationObservation.SYNTAX_INVALID, "Contents is not hex CMS")
         val padded = ByteArray(hex.length / 2) { index -> hex.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
@@ -81,8 +84,8 @@ internal object PadesEngine {
         val verified = try { signer.verify(JcaSimpleSignerInfoVerifierBuilder().build(holder)) } catch (_: Exception) { false }
         requireRule(verified, FindingDimension.SIGNATURE, FindingCode.SIGNATURE_FAILED,
             ValidationObservation.SIGNATURE_INVALID, "PAdES CMS signature or messageDigest invalid")
-        val crl = parseCrl(request.crlDer)
-        validateCrl(crl, root, leaf, request.trustedNow, Duration.ofMinutes(60))
+        crlHeads.validate(request.crlDer, root, leaf, request.trustedNow, Duration.ofMinutes(60),
+            request.context.profileId, CrlPurpose.DeviceSigning)
         return successFindings("PAdES B-B ByteRange/CMS/P-256/SHA-256/synthetic chain/current CRL mechanics; no timestamp, AdES/QES/QC or legal-effect claim")
     }
 

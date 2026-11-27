@@ -20,6 +20,7 @@ fun main(args: Array<String>) {
         "bootstrap-rotation-finalization-ac1" to ::bootstrapRotationFinalization,
         "challenge-bound-trusted-time-ac2" to ::challengeBoundTrustedTime,
         "refresh-head-chain-break-ac2" to ::refreshHeadChainBreak,
+        "refresh-trusted-time-catch-up" to ::refreshTrustedTimeCatchUp,
         "bounded-atomic-chain-recovery-ac3" to ::boundedAtomicChainRecovery,
         "tls-and-disabled-boundaries-ac4" to ::tlsAndDisabledBoundaries,
         "full-publication-under-inherited-roots-ac14" to ::fullPublicationUnderInheritedRoots,
@@ -241,6 +242,64 @@ private fun refreshHeadChainBreak() {
     check(runCatching { consumer.verifyAndSeed(brokenProof.bytes(), brokenChallenge, brokenHead, 0L, 1L, 1L, "boot-chain") }
         .exceptionOrNull().isRefusal(RefusalCode.REFRESH_CHAIN_BREAK)) { "signed non-contiguous captured head was accepted" }
     check(consumer.diagnosticState() == seed) { "broken chain changed trusted time/head state" }
+}
+
+private fun refreshTrustedTimeCatchUp() {
+    val env = TestEnvironment.create()
+    val consumer = timeConsumer(env)
+    fun advance(count: Int) = repeat(count) {
+        env.clock.now = env.clock.now.plus(Duration.ofMinutes(env.profile.trustedTime.heartbeatMinutes))
+        check(env.anchors.heartbeatIfDue())
+    }
+    fun pages(first: Long, target: Long): List<ByteArray> = buildList {
+        var next = first
+        while (next <= target) {
+            val page = env.anchors.chainPage(next, target)
+            add(Jcs.encode(page))
+            next = page["last_sequence"].asLong() + 1
+        }
+    }
+    fun challenge(value: Int) = B64.encodeToString(ByteArray(32) { value.toByte() })
+
+    advance(env.profile.chainObjectCardinalityMaximum + 1)
+    val firstTip = env.anchors.current()
+    val firstPages = pages(0, firstTip.sequence)
+    check(firstPages.size > 1)
+    val firstChallenge = challenge(81)
+    val firstProof = env.refresh.refresh(refreshRequest(env, firstChallenge)).bytes()
+    fun seedFirst(pages: List<ByteArray>) =
+        consumer.verifyAndSeed(firstProof, firstChallenge, firstTip, 0, 1, 1, "boot-first", chainPages = pages)
+    check(runCatching { seedFirst(firstPages.dropLast(1)) }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_CHAIN_BREAK))
+    check(runCatching { seedFirst(firstPages.drop(1)) }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_CHAIN_BREAK))
+    check(consumer.diagnosticState() == null)
+    val firstSeed = seedFirst(firstPages)
+    check(firstSeed.anchorSequence == firstTip.sequence && firstSeed.anchorDigest == sha256Hex(firstTip.compact.bytes()))
+
+    advance(2)
+    val nextTip = env.anchors.current()
+    check(nextTip.sequence == firstTip.sequence + 2)
+    val successors = pages(firstTip.sequence + 1, nextTip.sequence)
+    val nextChallenge = challenge(82)
+    val nextProof = env.refresh.refresh(refreshRequest(env, nextChallenge)).bytes()
+    val changedPage = JSON.readTree(successors.first()) as ObjectNode
+    val intervening = changedPage["objects"] as ArrayNode
+    val compact = intervening[0].asString()
+    val signatureStart = compact.lastIndexOf('.') + 1
+    intervening.set(0, JSON.nodeFactory.stringNode(
+        compact.replaceRange(signatureStart, signatureStart + 1, if (compact[signatureStart] == 'A') "B" else "A"),
+    ))
+    fun seedNext(proof: ByteArray, pages: List<ByteArray>) =
+        consumer.verifyAndSeed(proof, nextChallenge, nextTip, 1, 2, 2, "boot-after-offline", chainPages = pages)
+    check(runCatching { seedNext(nextProof, listOf(Jcs.encode(changedPage)) + successors.drop(1)) }
+        .exceptionOrNull().isRefusal(RefusalCode.REFRESH_CHAIN_BREAK))
+    val wrongHeadProof = refreshProof(env, env.timeSigner, nextChallenge, firstTip, env.clock.now).bytes()
+    check(runCatching { seedNext(wrongHeadProof, successors) }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_WRONG_HEAD))
+    check(consumer.diagnosticState() == firstSeed && consumer.trustedNow(1, "boot-first", "LOW") == firstSeed.signedUtc)
+
+    val nextSeed = seedNext(nextProof, successors)
+    check(nextSeed.anchorSequence == nextTip.sequence && nextSeed.anchorDigest == sha256Hex(nextTip.compact.bytes()))
+    check(consumer.trustedNow(2, "boot-after-offline", "LOW") == nextSeed.signedUtc)
+    check(runCatching { consumer.trustedNow(2, "boot-first", "LOW") }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_REBOOT))
 }
 
 private fun boundedAtomicChainRecovery() {

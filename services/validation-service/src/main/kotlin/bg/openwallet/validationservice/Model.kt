@@ -23,7 +23,7 @@ enum class FindingCode {
     WRONG_FORMAT, WRONG_PROFILE, CROSS_FORMAT_REPACKAGE, UNKNOWN_LOCAL_PROFILE,
     HEADER_NOT_EXACT, HEADER_NOT_JCS, DUPLICATE_MEMBER, FORBIDDEN_REMOTE_KEY,
     WRONG_ALGORITHM, WRONG_TYPE, WRONG_KEY_ID, WRONG_KEY, HIGH_S_SIGNATURE, SIGNATURE_FAILED,
-    CHAIN_FAILED, ROOT_INCLUDED, WRONG_CERTIFICATE_PROFILE, CRL_MISSING, CRL_STALE, CRL_FAILED,
+    CHAIN_FAILED, ROOT_INCLUDED, WRONG_CERTIFICATE_PROFILE, CRL_MISSING, CRL_STALE, CRL_FAILED, CRL_ROLLBACK,
     REVOKED,
     TIME_ORDER, EXPIRED, NOT_YET_VALID, TIME_UNCERTAIN,
     STATUS_UNKNOWN, STATUS_INVALID, STATUS_SUSPENDED, STATUS_ROLLBACK, MIXED_STATUS_EPOCH,
@@ -55,14 +55,15 @@ data class ValidationContext(
     val validatedAt: Instant,
 )
 
+/** Policy identifiers are absent when the request could not be resolved to an admitted policy. */
 data class ValidationReport(
     val result: ValidationOutcome,
     val artefactType: String,
     val artefactVersion: String,
-    val profileId: String,
-    val profileVersion: String,
-    val policyId: String,
-    val policyVersion: String,
+    val profileId: String?,
+    val profileVersion: String?,
+    val policyId: String?,
+    val policyVersion: String?,
     val validatedAt: Instant,
     val findings: List<ValidationFinding>,
 )
@@ -185,6 +186,8 @@ class MdocRequest(
     val signerActivation: Instant,
     val teardown: Instant,
     val expectedDocType: String = "eu.europa.ec.eudi.pid.1",
+    /** Local signed PID status list and snapshot, with admitted verifier inputs. */
+    internal val statusEvidence: StatusTrustTimeRequest? = null,
 ) : ValidationRequest {
     internal val issuerSigned = issuerSigned.copyOf()
     internal val iacaDer = iacaDer.copyOf()

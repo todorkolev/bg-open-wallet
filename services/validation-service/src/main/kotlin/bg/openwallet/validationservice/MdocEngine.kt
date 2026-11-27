@@ -4,7 +4,7 @@ import COSE.Message
 import COSE.OneKey
 import COSE.Sign1Message
 import com.upokecenter.cbor.CBORObject
-import org.bouncycastle.asn1.ASN1Integer
+import com.upokecenter.cbor.CBORType
 import org.bouncycastle.asn1.ASN1OctetString
 import org.bouncycastle.asn1.x509.AuthorityKeyIdentifier
 import org.bouncycastle.asn1.x509.Extension
@@ -13,10 +13,16 @@ import java.security.cert.CertPathValidator
 import java.security.cert.CertificateFactory
 import java.security.cert.PKIXParameters
 import java.security.cert.TrustAnchor
+import java.time.Duration
 import java.util.Date
 
 internal object MdocEngine {
-    fun validate(request: MdocRequest, budget: Budget): List<ValidationFinding> {
+    fun validate(
+        request: MdocRequest,
+        budget: Budget,
+        crlHeads: CrlHeads,
+        statusKeyResolver: ((String, String) -> StatusVerificationKey?)?,
+    ): List<ValidationFinding> {
         budget.check()
         requireRule(request.context.artefactVersion == "mso_mdoc", FindingDimension.POLICY,
             FindingCode.WRONG_FORMAT, ValidationObservation.POLICY_INVALID, "only mso_mdoc is accepted")
@@ -46,10 +52,8 @@ internal object MdocEngine {
         requireRule(signatureValid, FindingDimension.SIGNATURE, FindingCode.SIGNATURE_FAILED,
             ValidationObservation.SIGNATURE_INVALID, "COSE_Sign1 signature invalid")
 
-        val crl = parseCrl(request.crlDer)
-        requireRule(crl.issuerX500Principal == iaca.subjectX500Principal, FindingDimension.STATUS,
-            FindingCode.CRL_FAILED, ValidationObservation.STATUS_INVALID, "mdoc CRL issuer mismatch")
-        validateMdocCrl(crl, iaca, ds, request.trustedNow)
+        val crlRun = crlHeads.validate(request.crlDer, iaca, ds, request.trustedNow, Duration.ofHours(24),
+            request.context.profileId, CrlPurpose.DocumentSigner, request.expectedDocType)
 
         val taggedMso = decode(sign1.GetContent(), "tag-24 MSO")
         requireRule(taggedMso.HasMostOuterTag(24), FindingDimension.SYNTAX, FindingCode.MDOC_PROFILE,
@@ -77,11 +81,24 @@ internal object MdocEngine {
         validateValidity(request, mso, ds, iaca)
         val status = mso["status"]
         exactTextKeys(status, setOf("status_list"), "status")
-        exactTextKeys(status["status_list"], setOf("idx", "uri"), "status_list")
-        requireRule(status["status_list"]["idx"].AsInt32() in 0 until 16_384 &&
-            status["status_list"]["uri"].AsString().isNotEmpty(), FindingDimension.STATUS,
+        val reference = status["status_list"]
+        exactTextKeys(reference, setOf("idx", "uri"), "status_list")
+        val index = reference["idx"].takeIf { it.type == CBORType.Integer }?.let { runCatching(it::AsInt32).getOrNull() }
+        val uri = reference["uri"].takeIf { it.type == CBORType.TextString }?.AsString()
+        requireRule(index != null && index in 0 until 16_384 && !uri.isNullOrBlank(), FindingDimension.STATUS,
             FindingCode.STATUS_INVALID, ValidationObservation.STATUS_INVALID, "mdoc status reference invalid")
-        return successFindings("PID mdoc MSO, deterministic digests, COSE, DS/IACA, CRL, device key and validity")
+
+        val evidence = request.statusEvidence ?: refuse(FindingDimension.STATUS, FindingCode.STATUS_UNKNOWN,
+            ValidationObservation.STATUS_UNKNOWN, "local PID mdoc status snapshot is unavailable")
+        requireRule(evidence.expectedListUri == uri && evidence.index == index &&
+            evidence.expectedCredentialFormat == PidCredentialFormat.MSO_MDOC && evidence.bits == 2 &&
+            evidence.context.profileId == request.context.profileId && evidence.trustedNow == request.trustedNow &&
+            (evidence.signerLogicalKeyId ?: evidence.expectedKid.substringBeforeLast('.', "")) == "pid-status-signer" &&
+            (crlRun == null || evidence.expectedRunId == crlRun),
+            FindingDimension.STATUS, FindingCode.STATUS_UNKNOWN, ValidationObservation.STATUS_UNKNOWN,
+            "local PID status evidence does not match the signed mdoc reference")
+        StatusTrustTimeEngine.validate(evidence, budget, statusKeyResolver)
+        return successFindings("PID mdoc MSO, deterministic digests, COSE, DS/IACA, CRL, bound PID status, device key and validity")
     }
 
     private fun validateMdocCertificatePath(
@@ -150,38 +167,6 @@ internal object MdocEngine {
             refuse(FindingDimension.CHAIN, FindingCode.MDOC_EXACT_PATH,
                 ValidationObservation.CHAIN_INVALID, "PKIX rejected the exact DS-to-IACA path")
         }
-    }
-
-    private fun validateMdocCrl(
-        crl: java.security.cert.X509CRL,
-        iaca: java.security.cert.X509Certificate,
-        ds: java.security.cert.X509Certificate,
-        trustedNow: java.time.Instant,
-    ) {
-        try { crl.verify(iaca.publicKey) } catch (_: Exception) {
-            refuse(FindingDimension.STATUS, FindingCode.CRL_FAILED,
-                ValidationObservation.STATUS_UNKNOWN, "mdoc CRL signature invalid")
-        }
-        val thisUpdate = crl.thisUpdate.toInstant()
-        val nextUpdate = crl.nextUpdate?.toInstant() ?: refuse(
-            FindingDimension.STATUS, FindingCode.CRL_STALE,
-            ValidationObservation.STALE, "mdoc CRL nextUpdate absent",
-        )
-        requireRule(!trustedNow.isBefore(thisUpdate) && trustedNow.isBefore(nextUpdate) &&
-            !nextUpdate.isAfter(thisUpdate.plusSeconds(24L * 3_600)),
-            FindingDimension.STATUS, FindingCode.CRL_STALE, ValidationObservation.STALE,
-            "mdoc CRL is stale or its nextUpdate window exceeds 24 hours")
-        val number = try {
-            val wrapped = crl.getExtensionValue(Extension.cRLNumber.id) ?: throw IllegalArgumentException()
-            ASN1Integer.getInstance(ASN1OctetString.getInstance(wrapped).octets).positiveValue
-        } catch (_: Exception) {
-            refuse(FindingDimension.STATUS, FindingCode.CRL_FAILED,
-                ValidationObservation.STATUS_INVALID, "mdoc CRLNumber is missing or invalid")
-        }
-        requireRule(number.signum() >= 0, FindingDimension.STATUS, FindingCode.CRL_FAILED,
-            ValidationObservation.STATUS_INVALID, "mdoc CRLNumber negative")
-        requireRule(!crl.isRevoked(ds), FindingDimension.STATUS, FindingCode.REVOKED,
-            ValidationObservation.REVOKED, "mdoc document signer certificate revoked")
     }
 
     private fun authorityKeyIdentifier(certificate: java.security.cert.X509Certificate): ByteArray = try {
