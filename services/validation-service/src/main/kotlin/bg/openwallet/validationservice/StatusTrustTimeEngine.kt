@@ -5,11 +5,13 @@ import bg.openwallet.infra.keys.JsonObject
 import bg.openwallet.infra.keys.KeyStatus
 import java.time.Instant
 
+internal data class StatusVerificationKey(val spki: ByteArray, val status: KeyStatus)
+
 internal object StatusTrustTimeEngine {
     fun validate(
         request: StatusTrustTimeRequest,
         budget: Budget,
-        keyStatusResolver: ((String) -> KeyStatus?)? = null,
+        statusKeyResolver: ((String, String) -> StatusVerificationKey?)? = null,
     ): List<ValidationFinding> {
         budget.check()
         val root = parseCertificate(request.trustedRootDer)
@@ -34,11 +36,15 @@ internal object StatusTrustTimeEngine {
             FindingDimension.SIGNATURE, FindingCode.WRONG_KEY_ID,
             ValidationObservation.SIGNATURE_INVALID, "status signer key version mismatch")
         verifyEs256(jws, leaf.publicKey)
-        val signerStatus = if (keyStatusResolver == null) request.signerStatus
-        else keyStatusResolver(logicalKeyId) ?: refuse(
-            FindingDimension.CHAIN, FindingCode.WRONG_KEY, ValidationObservation.TRUST_UNKNOWN,
-            "OPS-KEYS has no local lifecycle state for status signer",
-        )
+        val signerStatus = if (statusKeyResolver == null) request.signerStatus else {
+            val brokerKey = statusKeyResolver(logicalKeyId, derivedKid) ?: refuse(
+                FindingDimension.CHAIN, FindingCode.WRONG_KEY, ValidationObservation.TRUST_UNKNOWN,
+                "OPS-KEYS has no local lifecycle state for this status signer version",
+            )
+            requireRule(brokerKey.spki.contentEquals(leaf.publicKey.encoded), FindingDimension.CHAIN,
+                FindingCode.WRONG_KEY, ValidationObservation.CHAIN_INVALID, "status leaf does not match the broker key")
+            brokerKey.status
+        }
         requireRule(signerStatus == KeyStatus.CURRENT || signerStatus == KeyStatus.RETIRED_VALIDATION_ONLY,
             FindingDimension.STATUS, FindingCode.WRONG_KEY, ValidationObservation.STATUS_INVALID,
             "status signer state is not validation-capable")

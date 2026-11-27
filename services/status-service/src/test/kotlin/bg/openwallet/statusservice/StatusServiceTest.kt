@@ -99,7 +99,7 @@ private fun ac1() {
     val pidType = StatusListType.PID_MDOC
     val decoys = PidStatusLists.newLayout(pidUri, pidType, emptySet(), SecureRandom())
     val index = PidStatusLists.reserve(pidUri, pidType, decoys, emptySet(), RandomIndexSource { 0 })
-    val exact = PidStatusLists.restore(pidUri, pidType, decoys, setOf(index))
+    val exact = PidStatusLists.restore(pidUri, pidType, decoys, mapOf(index to StatusCode.VALID))
     val wire = pidPublisher.publish(exact, pidUri, at, epoch = 1)
     val pidPayload = CompactJwsCodec(pidSigner).verify(
         wire.compact.bytes(), "statuslist+jwt",

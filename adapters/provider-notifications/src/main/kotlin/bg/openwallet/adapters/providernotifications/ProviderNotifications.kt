@@ -141,7 +141,9 @@ class ProviderNotifications(
                     }
                     Ts2Reply.Rejected -> submitted.copy(state = DeliveryState.REJECTED)
                     Ts2Reply.StaleEtag -> submitted.copy(state = DeliveryState.STALE_ETAG)
-                    Ts2Reply.Timeout -> if (submitted.attempts >= maxAttempts) submitted.copy(state = DeliveryState.AMBIGUOUS) else submitted
+                    Ts2Reply.Timeout -> if (row.payload == null || submitted.attempts >= maxAttempts) {
+                        submitted.copy(state = DeliveryState.AMBIGUOUS)
+                    } else submitted
                 }
                 if (row.delivery.state != DeliveryState.SUBMITTED) row.clearPayload()
                 row.delivery
@@ -195,9 +197,15 @@ class ProviderNotifications(
     fun purge() {
         val now = clock.instant()
         entries.entries.removeIf { now >= it.value.metadataExpiry }
-        entries.values.filter { now >= it.payloadExpiry && it.payload != null }.forEach {
-            it.clearPayload()
-            it.delivery = it.delivery.copy(state = if (it.delivery.attempts == 0) DeliveryState.REJECTED else DeliveryState.AMBIGUOUS)
+        entries.values.filter { now >= it.payloadExpiry }.forEach { row ->
+            row.clearPayload()
+            if (!row.inFlight) {
+                row.delivery = when (row.delivery.state) {
+                    DeliveryState.QUEUED -> row.delivery.copy(state = DeliveryState.REJECTED)
+                    DeliveryState.SUBMITTED -> row.delivery.copy(state = DeliveryState.AMBIGUOUS)
+                    else -> row.delivery
+                }
+            }
         }
     }
 

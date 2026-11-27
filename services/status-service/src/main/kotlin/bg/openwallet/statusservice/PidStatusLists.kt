@@ -24,9 +24,9 @@ object PidStatusLists {
     }
 
     fun reserve(uri: String, type: StatusListType, decoys: ByteArray, assigned: Set<Int>, random: RandomIndexSource): Int =
-        restore(uri, type, decoys, assigned).allocateByRank(random)
+        restore(uri, type, decoys, assigned.associateWith { StatusCode.VALID }).allocateByRank(random)
 
-    fun restore(uri: String, type: StatusListType, decoys: ByteArray, assigned: Set<Int>): StatusList {
+    fun restore(uri: String, type: StatusListType, decoys: ByteArray, assigned: Map<Int, StatusCode>): StatusList {
         requirePidUri(uri, type)
         return StatusList.restorePid(uri, type, decoys, assigned)
     }
@@ -41,10 +41,10 @@ object PidStatusLists {
     }
 }
 
-/** The read-only publication view exposes indices and decoys without issuance identifiers. */
+/** The read-only publication view exposes assigned statuses and decoys without issuance identifiers. */
 class PidStatusListReader(private val database: DatabaseClient) {
     fun load(uri: String): StatusList? = database.sql(
-        "SELECT configuration, decoys, assigned FROM pid_status_publication_input WHERE list_id=:uri",
+        "SELECT configuration, decoys, assigned, assigned_status FROM pid_status_publication_input WHERE list_id=:uri",
     ).bind("uri", uri).map { row, _ ->
         val type = when (row.get("configuration", String::class.java)) {
             "MDOC" -> StatusListType.PID_MDOC
@@ -52,7 +52,13 @@ class PidStatusListReader(private val database: DatabaseClient) {
             else -> throw StatusRefusal(RefusalCode.INVALID_WIRE)
         }
         val decoys = checkNotNull(row.get("decoys", ByteArray::class.java))
-        val assigned = checkNotNull(row.get("assigned", Array<Int>::class.java)).toSet()
+        val indices = checkNotNull(row.get("assigned", Array<Int>::class.java))
+        val statuses = checkNotNull(row.get("assigned_status", Array<Int>::class.java))
+        if (indices.size != statuses.size || indices.toSet().size != indices.size) throw StatusRefusal(RefusalCode.INVALID_WIRE)
+        val assigned = indices.indices.associate { offset ->
+            val code = StatusCode.entries.getOrNull(statuses[offset]) ?: throw StatusRefusal(RefusalCode.INVALID_WIRE)
+            indices[offset] to code
+        }
         PidStatusLists.restore(uri, type, decoys, assigned)
     }.one().block()
 }

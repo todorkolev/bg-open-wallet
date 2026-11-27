@@ -125,10 +125,10 @@ class StatusList private constructor(
             return StatusList(id, type, states, values)
         }
 
-        internal fun restorePid(id: String, type: StatusListType, decoys: ByteArray, assigned: Set<Int>): StatusList {
+        internal fun restorePid(id: String, type: StatusListType, decoys: ByteArray, assigned: Map<Int, StatusCode>): StatusList {
             require(type.isPid && decoys.size == STATUS_ENTRY_COUNT && assigned.size <= STATUS_ROLLOVER_ASSIGNMENTS)
             require(decoys.all { it in 0..2 } && (1..2).all { code -> decoys.count { it.toInt() == code } == STATUS_DECOY_COUNT / 2 })
-            require(assigned.all { it in decoys.indices && decoys[it].toInt() == 0 })
+            require(assigned.keys.all { it in decoys.indices && decoys[it].toInt() == 0 })
             val states = Array(STATUS_ENTRY_COUNT) { index ->
                 when {
                     decoys[index].toInt() != 0 -> IndexState.RESERVED_DECOY
@@ -136,7 +136,8 @@ class StatusList private constructor(
                     else -> IndexState.UNUSED_ALLOCATABLE
                 }
             }
-            return StatusList(id, type, states, IntArray(STATUS_ENTRY_COUNT) { decoys[it].toInt() }, authoritativePidLayout = true).also {
+            val values = IntArray(STATUS_ENTRY_COUNT) { assigned[it]?.code ?: decoys[it].toInt() }
+            return StatusList(id, type, states, values, authoritativePidLayout = true).also {
                 it.assignments = assigned.size
                 it.allocationFrozen = assigned.size == STATUS_ROLLOVER_ASSIGNMENTS
             }

@@ -26,6 +26,7 @@ fun main() {
     val tests = listOf(
         ::retryAndAmbiguous, ::rejectionAndStaleEtag, ::reconcileDrift, ::unapprovedAndExpired,
         ::slowDeliveryDoesNotBlockOtherAttempts, ::slowReconciliationDoesNotBlockAndDiscardsStaleReply,
+        ::payloadExpiryDuringDelivery,
     )
     tests.forEach { it(); println("PASS TS2 ${it.name}") }
 }
@@ -174,6 +175,52 @@ private fun slowDeliveryDoesNotBlockOtherAttempts() {
             check(adapter.reconcile(slowId, slowVersion).state == DeliveryState.SIMULATED_PUBLISHED)
         } finally {
             release.countDown()
+        }
+    }
+}
+
+private fun payloadExpiryDuringDelivery() {
+    for (accept in listOf(true, false)) {
+        val registry = RegistryFixture()
+        val event = registry.approved(ProviderRole.PID_PROVIDER)
+        val (id, version) = event.projection.let { it.providerId to it.version }
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val receiver = object : SyntheticTs2Receiver {
+            override fun submit(endpoint: URI, value: Ts2Package, expectedEtag: String): Ts2Reply {
+                calls.incrementAndGet()
+                started.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                val receipt = Ts2Receipt("r".repeat(22), value.providerId, value.version, value.digest, "\"accepted\"", false)
+                return if (accept) Ts2Reply.Accepted(receipt) else Ts2Reply.Timeout
+            }
+
+            override fun current(endpoint: URI, providerId: String) = null
+        }
+        val metadataHorizon = registry.fixture.teardown.plusSeconds(3600)
+        val adapter = ProviderNotifications(registry.registry, receiver, registry.fixture.clock, metadataHorizon)
+        val queued = adapter.queue(event, "\"initial\"")
+        Executors.newVirtualThreadPerTaskExecutor().use { executor ->
+            try {
+                val pending = executor.submit<Delivery> { adapter.attempt(id, version) }
+                check(started.await(2, TimeUnit.SECONDS))
+                registry.fixture.clock.advance(86_401)
+                adapter.purge()
+                val inFlight = adapter.attempt(id, version)
+                check(inFlight.state == DeliveryState.SUBMITTED && inFlight.attempts == 1)
+                release.countDown()
+                val finished = pending.get(2, TimeUnit.SECONDS)
+                if (accept) {
+                    check(finished.state == DeliveryState.ACCEPTED)
+                    check(finished.receipt == Ts2Receipt("r".repeat(22), id, version, queued.digest, "\"accepted\"", false))
+                } else {
+                    check(finished.state == DeliveryState.AMBIGUOUS && finished.receipt == null)
+                }
+                check(adapter.attempt(id, version) == finished && calls.get() == 1)
+            } finally {
+                release.countDown()
+            }
         }
     }
 }

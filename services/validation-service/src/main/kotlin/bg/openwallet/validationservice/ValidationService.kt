@@ -9,13 +9,18 @@ import bg.openwallet.infra.keys.TypedKeyBroker
  * only from the defensive snapshots held by the request types.
  */
 class ValidationService private constructor(
-    private val keyStatusResolver: ((String) -> KeyStatus?)?,
+    private val statusKeyResolver: ((String, String) -> StatusVerificationKey?)?,
     private val pidSdJwtIssuerTrust: PidSdJwtIssuerTrust?,
 ) {
     constructor() : this(null, null)
 
-    /** Read-only OPS-KEYS adapter: only lifecycle status is observed; signing is unreachable. */
-    constructor(broker: TypedKeyBroker) : this(broker::status, null)
+    /** Read-only OPS-KEYS adapter for the broker's immutable signing key versions. */
+    constructor(broker: TypedKeyBroker) : this({ logicalId, kid ->
+        broker.signingPublicKeys(logicalId)[kid]?.let { spki ->
+            // This broker provisions one immutable signing version per logical ID.
+            broker.status(logicalId)?.let { StatusVerificationKey(spki, it) }
+        }
+    }, null)
 
     constructor(pidSdJwtIssuerTrust: PidSdJwtIssuerTrust) : this(null, pidSdJwtIssuerTrust)
 
@@ -35,7 +40,7 @@ class ValidationService private constructor(
             val budget = Budget()
             val findings = when (request) {
                 is StatusTrustTimeRequest -> StatusTrustTimeEngine.validate(
-                    request, budget, keyStatusResolver,
+                    request, budget, statusKeyResolver,
                 )
                 is WiaKaRequest -> WalletAttestationEngine.validate(request, budget)
                 is PoaRequest -> PoaEngine.validate(request, budget)

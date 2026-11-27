@@ -7,6 +7,8 @@ import bg.openwallet.infra.keys.CanonicalJson
 import bg.openwallet.infra.keys.JsonArray
 import bg.openwallet.infra.keys.JsonString
 import bg.openwallet.infra.keys.KeyStatus
+import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1Sequence
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.security.KeyPair
@@ -48,9 +50,24 @@ internal fun statusTrustTimeEngineKat() {
     val issuer = broker.provisionStaticCatalogue()
     val signer = checkNotNull(catalogue.static("wia-status-signer"))
     val signerIdentity = issuer.issue("spiffe://bg-open-wallet.test/svc-status")
-    expect(brokerBackedValidation.validate(request()), ValidationOutcome.VALID)
+    expect(brokerBackedValidation.validate(request()), ValidationOutcome.INDETERMINATE, FindingCode.WRONG_KEY)
+
+    val (brokerKid, brokerSpki) = broker.signingPublicKeys(signer.keyId).entries.single()
+    val brokerLeaf = Oracle.certificate("broker-status-leaf", "status-root", KeyPair(publicKey(brokerSpki), null),
+        chain.rootPair, null, chain.root)
+    val brokerHeader = header + mapOf("kid" to brokerKid, "x5c" to Oracle.x5c(brokerLeaf))
+    val brokerInput = listOf(brokerHeader, payload).joinToString(".") { Oracle.b64(CanonicalJson.bytes(Oracle.obj(it))) }
+    val signed = broker.sign(signerIdentity, signer.keyId, signer.purpose, signer.domain, brokerInput.toByteArray(Charsets.US_ASCII))
+    check(signed.keyVersionId == brokerKid)
+    val der = ASN1Sequence.getInstance(signed.signature)
+    val raw = (0..1).fold(ByteArray(0)) { bytes, component ->
+        bytes + Oracle.fixed32(ASN1Integer.getInstance(der.getObjectAt(component)).value)
+    }
+    val brokerList = "$brokerInput.${Oracle.b64(Oracle.lowS(raw))}".toByteArray(Charsets.US_ASCII)
+    val brokerRequest = request(brokerList, expectedKid = brokerKid, signerSpki = brokerSpki)
+    expect(brokerBackedValidation.validate(brokerRequest), ValidationOutcome.VALID)
     check(broker.revoke(signerIdentity, signer.keyId, signer.domain, setOf(Approval("MAKER", "maker"), Approval("CHECKER", "checker"))))
-    expect(brokerBackedValidation.validate(request()), ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
+    expect(brokerBackedValidation.validate(brokerRequest), ValidationOutcome.INVALID, FindingCode.WRONG_KEY)
     val siblingKey = Oracle.p256()
     val siblingLeaf = Oracle.certificate("other-status-leaf", "status-root", siblingKey, chain.rootPair, null, chain.root)
     val siblingList = Oracle.jws(header + ("x5c" to Oracle.x5c(siblingLeaf)), payload, siblingKey)

@@ -689,23 +689,29 @@ internal class R2dbcPidPersistence(
                 .fetch().rowsUpdated().requireOne(PersistenceOutcome.STATUS_INDEX_EXISTS)
         }
         return lockStatusList(allocation.runId, allocation.configuration)
-            .then(database.sql("""
-                SELECT coalesce(max(list_number),1) AS list_number,count(*) AS assigned
-                FROM pid_status_index_allocation
-                WHERE run_id=:run AND configuration=:configuration AND list_number=($latestListNumber)
-            """.trimIndent()).bind("run", allocation.runId).bind("configuration", allocation.configuration.name)
-                .map { row, _ -> openStatusList((row.get("list_number") as Number).toInt(), (row.get("assigned") as Number).toInt()) }
-                .one())
-            .flatMap { openList ->
-                if (allocation.listNumber != openList) return@flatMap Mono.error(IdentifiedConstraint(PersistenceOutcome.STATUS_INDEX_EXISTS))
-                writeStatusAllocation(allocation)
+            .then(readStatusSlots(allocation.runId, allocation.configuration))
+            .flatMap { slots ->
+                if (allocation.listNumber != slots.listNumber || allocation.index in slots.assigned) {
+                    return@flatMap Mono.error(IdentifiedConstraint(PersistenceOutcome.STATUS_INDEX_EXISTS))
+                }
+                statusLayout(allocation.runId, allocation.configuration, allocation.listUri, slots.assigned + allocation.index)
+                    .flatMap { decoys ->
+                        if (decoys[allocation.index] == 0.toByte()) writeStatusAllocation(allocation)
+                        else Mono.error(IdentifiedConstraint(PersistenceOutcome.STATUS_INDEX_EXISTS))
+                    }
             }
     }
 
     private fun writeStatusAllocation(allocation: StatusIndexAllocation): Mono<Void> = database.sql("""
-        INSERT INTO pid_status_index_allocation(run_id,list_id,list_number,status_index,issuance_id,configuration,assigned_at,credential_committed)
-        VALUES(:run,:list,:number,:index,:id,:configuration,:at,:committed)
-        ON CONFLICT (run_id,list_id,status_index) DO NOTHING
+        WITH allocated AS (
+            INSERT INTO pid_status_index_allocation(run_id,list_id,list_number,status_index,issuance_id,configuration,assigned_at,credential_committed)
+            VALUES(:run,:list,:number,:index,:id,:configuration,:at,:committed)
+            ON CONFLICT (run_id,list_id,status_index) DO NOTHING
+            RETURNING list_id,status_index
+        )
+        INSERT INTO pid_status_publication_slot(list_id,status_index,status_value)
+        SELECT list_id,status_index,0 FROM allocated
+        ON CONFLICT (list_id,status_index) DO NOTHING
     """.trimIndent()).bind("run", allocation.runId).bind("list", allocation.listUri).bind("number", allocation.listNumber)
         .bind("index", allocation.index).bind("id", allocation.issuanceId).bind("configuration", allocation.configuration.name)
         .bind("at", clock.instant()).bind("committed", !allocation.reserved)
@@ -750,6 +756,7 @@ internal class R2dbcPidPersistence(
                 if (transaction.predecessor == null || transaction.reissuanceKind == ReissuanceKind.LOST_UNIT_REPLACEMENT) initial else initial.then(database.sql("INSERT INTO pid_pair_status_outbox(commit_reference,issuance_id,predecessor_reference,mdoc_target_status,sd_jwt_target_status,committed_at) VALUES(:commit,:id,:predecessor,1,1,:at) ON CONFLICT (commit_reference) DO NOTHING")
                 .bind("commit", checkNotNull(transaction.statusOutboxCommit)).bind("id", transaction.issuanceId).bind("predecessor", checkNotNull(transaction.predecessor))
                 .bind("at", result.activatedAt).fetch().rowsUpdated().requireOne(PersistenceOutcome.STATUS_OUTBOX_EXISTS))
+                    .then(updatePublicationStatus(transaction.runId, checkNotNull(transaction.predecessor), PairStatus.INVALID))
             }.then(guardPremises(premises)).then(database.sql("INSERT INTO pid_activation_receipt(idempotency_key,canonical_request_digest,issuance_id,exact_compact_jws,activated_at,expires_at) VALUES(:key,:digest,:id,:jws,:at,:expiry) ON CONFLICT (idempotency_key) DO NOTHING")
             .bind("key", idempotencyKey).bind("digest", requestDigest).bind("id", transaction.issuanceId).bind("jws", result.receipt)
             .bind("at", result.activatedAt).bind("expiry", result.expiresAt).fetch().rowsUpdated().requireOne(PersistenceOutcome.RECEIPT_EXISTS))
@@ -767,11 +774,6 @@ internal class R2dbcPidPersistence(
         targetStatus: PairStatus,
         premises: CommitPremises,
     ): PersistenceOutcome {
-        val status = when (targetStatus) {
-            PairStatus.VALID -> 0
-            PairStatus.INVALID -> 1
-            PairStatus.SUSPENDED -> 2
-        }
         val outcome = identifiedTransaction {
             lockSnapshot(transaction, PersistenceOutcome.ISSUANCE_MISSING)
                 .then(statusOutboxAbsent(commitReference))
@@ -779,11 +781,26 @@ internal class R2dbcPidPersistence(
                 .then(updateSaga(transaction, premises).requireOne(premises.expiryOutcome))
                 .then(database.sql("INSERT INTO pid_pair_status_outbox(commit_reference,issuance_id,predecessor_reference,mdoc_target_status,sd_jwt_target_status,committed_at) VALUES(:commit,:id,:predecessor,:status,:status,:at) ON CONFLICT (commit_reference) DO NOTHING")
                     .bind("commit", commitReference).bind("id", transaction.issuanceId).bind("predecessor", transaction.issuanceId)
-                    .bind("status", status).bind("at", premises.evaluatedAt).fetch().rowsUpdated()
+                    .bind("status", targetStatus.statusValue).bind("at", premises.evaluatedAt).fetch().rowsUpdated()
                     .requireOne(PersistenceOutcome.STATUS_OUTBOX_EXISTS))
+                .then(updatePublicationStatus(transaction.runId, transaction.issuanceId, targetStatus))
         }
         if (outcome == PersistenceOutcome.APPLIED) transaction.revision += 1
         return outcome
+    }
+
+    private fun updatePublicationStatus(runId: String, issuanceId: String, status: PairStatus): Mono<Void> = database.sql("""
+        UPDATE pid_status_publication_slot slot SET status_value=:status
+        FROM pid_status_index_allocation allocation
+        WHERE allocation.run_id=:run AND allocation.issuance_id=:id
+          AND slot.list_id=allocation.list_id AND slot.status_index=allocation.status_index
+    """.trimIndent()).bind("run", runId).bind("id", issuanceId).bind("status", status.statusValue)
+        .fetch().rowsUpdated().then()
+
+    private val PairStatus.statusValue: Int get() = when (this) {
+        PairStatus.VALID -> 0
+        PairStatus.INVALID -> 1
+        PairStatus.SUSPENDED -> 2
     }
 
     override fun purgeIdentityMaterial(): Int = transactions.execute {
@@ -792,6 +809,7 @@ internal class R2dbcPidPersistence(
             .flatMap { purged ->
                 database.sql("DELETE FROM pid_activation_receipt").fetch().rowsUpdated()
                     .then(database.sql("DELETE FROM pid_pair_status_outbox").fetch().rowsUpdated())
+                    // The anonymous publication slots must survive for the final tombstone.
                     .then(database.sql("DELETE FROM pid_status_index_allocation").fetch().rowsUpdated())
                     .then(database.sql("DELETE FROM pid_used_issuance_artifact").fetch().rowsUpdated())
                     .then(database.sql("DELETE FROM pid_wia_admission").fetch().rowsUpdated())

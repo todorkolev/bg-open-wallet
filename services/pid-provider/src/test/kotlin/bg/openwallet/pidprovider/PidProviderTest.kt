@@ -1,9 +1,5 @@
 package bg.openwallet.pidprovider
 
-import bg.openwallet.statusservice.IndexState
-import bg.openwallet.statusservice.PidStatusListReader
-import bg.openwallet.statusservice.StatusList
-
 import bg.openwallet.adapters.identitymatching.CountryPairFixture
 import bg.openwallet.adapters.identitymatching.GeneratedCountryPairSource
 import bg.openwallet.adapters.identitymatching.MATCHING_COUNTRY_PAIR
@@ -16,6 +12,19 @@ import bg.openwallet.adapters.identitymatching.MatchingProfile
 import bg.openwallet.adapters.identitymatching.MatchingPurpose
 import bg.openwallet.adapters.identitymatching.MatchingRequest
 import bg.openwallet.adapters.identitymatching.SyntheticIdentityMatcher
+import bg.openwallet.statusservice.FinalPidSnapshotBuilder
+import bg.openwallet.statusservice.IndexState
+import bg.openwallet.statusservice.PidStatusListReader
+import bg.openwallet.statusservice.PidStatusLists
+import bg.openwallet.statusservice.ProjectionSigner
+import bg.openwallet.statusservice.R2dbcFinalPublicationPersistence
+import bg.openwallet.statusservice.R2dbcFinalPublicationReader
+import bg.openwallet.statusservice.StatusCode
+import bg.openwallet.statusservice.StatusList
+import bg.openwallet.statusservice.StatusListPublisher
+import bg.openwallet.statusservice.TeardownService
+import bg.openwallet.statusservice.TombstoneCoverage
+import bg.openwallet.statusservice.TrustProjectionAuthority
 import COSE.Message
 import COSE.OneKey
 import COSE.Sign1Message
@@ -67,6 +76,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.InflaterInputStream
 
 internal object BaselineOracle {
     private val canonicalProfile = listOf(
@@ -1893,12 +1903,24 @@ private fun testPostgresStatusListRollover() {
     try {
         check(persistence.create(seed) == PersistenceOutcome.APPLIED)
         val allocation = StatusIndexAllocation(f.runId, seed.issuanceId, PidConfiguration.MDOC, 0)
+        val assigned = (0 until STATUS_LIST_ASSIGNMENT_LIMIT - 1).toSet()
+        val decoys = PidStatusLists.newLayout(allocation.listUri, PidConfiguration.MDOC.statusListType, assigned, SecureRandom())
         check(database.sql("""
-            INSERT INTO pid_status_index_allocation(run_id,list_id,list_number,status_index,issuance_id,configuration,assigned_at)
-            SELECT :run,:list,1,idx,:id,'MDOC',clock_timestamp() FROM generate_series(0, :last) AS slot(idx)
+            INSERT INTO pid_status_list_layout(list_id,run_id,configuration,decoys) VALUES(:list,:run,'MDOC',:decoys)
+        """.trimIndent()).bind("list", allocation.listUri).bind("run", f.runId).bind("decoys", decoys)
+            .fetch().rowsUpdated().block() == 1L)
+        val reader = PidStatusListReader(database)
+        check(reader.load(allocation.listUri) == null)
+        check(database.sql("""
+            WITH allocations AS (
+                INSERT INTO pid_status_index_allocation(run_id,list_id,list_number,status_index,issuance_id,configuration,assigned_at)
+                SELECT :run,:list,1,idx,:id,'MDOC',clock_timestamp() FROM generate_series(0, :last) AS slot(idx)
+                RETURNING list_id,status_index
+            )
+            INSERT INTO pid_status_publication_slot(list_id,status_index,status_value)
+            SELECT list_id,status_index,0 FROM allocations
         """.trimIndent()).bind("run", f.runId).bind("list", allocation.listUri).bind("id", seed.issuanceId)
             .bind("last", STATUS_LIST_ASSIGNMENT_LIMIT - 2).fetch().rowsUpdated().block() == (STATUS_LIST_ASSIGNMENT_LIMIT - 1).toLong())
-        val reader = PidStatusListReader(database)
         val lists = mutableMapOf<String, StatusList>()
         assertStatusListRollover(f) { ref ->
             val list = lists.getOrPut(ref.uri) { checkNotNull(reader.load(ref.uri)) }
@@ -1921,6 +1943,66 @@ private fun testPostgresStatusListRollover() {
     } finally {
         persistence.purgeIdentityMaterial()
         database.sql("DELETE FROM pid_status_list_layout").fetch().rowsUpdated().block()
+    }
+}
+
+private fun testUpgradeWithSealedPidStatusList() {
+    val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL"))
+    val user = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER"))
+    val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD"))
+    val schema = "pid_sealed_list_upgrade"
+    fun migration() = Flyway.configure().dataSource(jdbcUrl, user, password)
+        .schemas(schema).locations("classpath:db/migration")
+    migration().target("2").load().migrate()
+    try {
+        val uri = URI.create(jdbcUrl.removePrefix("jdbc:"))
+        val connections = PostgresqlConnectionFactory(PostgresqlConnectionConfiguration.builder().host(uri.host)
+            .port(uri.port).database(uri.path.removePrefix("/")).username(user).password(password).schema(schema).build())
+        val database = DatabaseClient.create(connections)
+        val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
+        val valid = persistenceTransaction("legacy-valid")
+        val revoked = persistenceTransaction("legacy-revoked").also {
+            it.pairStatus = PairStatus.INVALID
+            it.state = PairState.REVOKED
+        }
+        val suspended = persistenceTransaction("legacy-suspended").also { it.pairStatus = PairStatus.SUSPENDED }
+        listOf(valid, revoked, suspended).forEach { check(persistence.create(it) == PersistenceOutcome.APPLIED) }
+        val listUri = pidStatusUri(valid.runId, PidConfiguration.MDOC, 1)
+        check(database.sql("""
+            INSERT INTO pid_status_index_allocation(run_id,list_id,list_number,status_index,issuance_id,configuration,assigned_at)
+            SELECT :run,:list,1,idx,CASE idx WHEN 0 THEN :revoked WHEN 1 THEN :suspended ELSE :valid END,'MDOC',clock_timestamp()
+            FROM generate_series(0, :last) AS slot(idx)
+        """.trimIndent()).bind("run", valid.runId).bind("list", listUri).bind("revoked", revoked.issuanceId)
+            .bind("suspended", suspended.issuanceId).bind("valid", valid.issuanceId).bind("last", STATUS_LIST_ASSIGNMENT_LIMIT - 1)
+            .fetch().rowsUpdated().block() == STATUS_LIST_ASSIGNMENT_LIMIT.toLong())
+
+        val upgrade = migration().load().migrate()
+        check(upgrade.migrations.map { it.version } == listOf("3", "4"))
+        val reader = PidStatusListReader(database)
+        val sealed = checkNotNull(reader.load(listUri))
+        check(sealed.sealed && sealed.assignedCount == STATUS_LIST_ASSIGNMENT_LIMIT)
+        val decoys = sealed.decoySnapshot()
+        check(decoys.values.groupingBy { it }.eachCount() == mapOf(1 to 2048, 2 to 2048))
+        repeat(STATUS_LIST_ASSIGNMENT_LIMIT) { index ->
+            check(sealed.stateAt(index) == IndexState.ASSIGNED && index !in decoys)
+            val expected = when (index) {
+                0 -> StatusCode.INVALID
+                1 -> StatusCode.SUSPENDED
+                else -> StatusCode.VALID
+            }
+            check(sealed.valueAt(index) == expected.code)
+        }
+        val successor = persistenceTransaction("legacy-successor")
+        check(persistence.create(successor) == PersistenceOutcome.APPLIED)
+        val allocation = persistence.reserveStatus(successor, PidConfiguration.MDOC, SecureRandom())
+        check(allocation.listNumber == 2)
+        checkNotNull(reader.load(allocation.listUri)).validateCredentialReference(allocation.index)
+        val reloaded = checkNotNull(reader.load(listUri))
+        check(reloaded.packed().contentEquals(sealed.packed()) && reloaded.decoySnapshot() == decoys)
+    } finally {
+        DriverManager.getConnection(jdbcUrl, user, password).use { connection ->
+            connection.createStatement().use { it.executeUpdate("DROP SCHEMA $schema CASCADE") }
+        }
     }
 }
 
@@ -1962,7 +2044,7 @@ private fun testR2dbcPersistenceOutcomeEquivalence() {
     val database = DatabaseClient.create(connections)
     val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
     fun reset() {
-        listOf("pid_activation_receipt", "pid_pair_status_outbox", "pid_status_index_allocation", "pid_used_issuance_artifact", "pid_issuer_nonce",
+        listOf("pid_activation_receipt", "pid_pair_status_outbox", "pid_status_index_allocation", "pid_status_list_layout", "pid_used_issuance_artifact", "pid_issuer_nonce",
             "pid_wia_admission", "pid_issuance_saga", "pid_dpop_replay").forEach { table ->
             database.sql("DELETE FROM $table").fetch().rowsUpdated().block()
         }
@@ -2000,6 +2082,14 @@ private fun testDurabilityVerify() {
         .map { row, _ -> (row.get("count") as Number).toLong() }.one().block()
     check(successor.state == PairState.ACTIVE && successor.issued.size == 2 && successor.statusOutboxCommit != null)
     check(predecessor.state == PairState.REVOKED && receipt.issuanceId == successor.issuanceId && outboxRows == 1L)
+    val reader = PidStatusListReader(database)
+    for ((pair, expected) in listOf(predecessor to StatusCode.INVALID, successor to StatusCode.VALID)) {
+        for (credential in pair.issued.values) {
+            val (index, uri) = credential.status
+            val list = checkNotNull(reader.load(uri))
+            check(list.stateAt(index) == IndexState.ASSIGNED && list.valueAt(index) == expected.code)
+        }
+    }
     println("PROOF durability-verify fresh_jvm=true pair=ACTIVE predecessor=REVOKED outbox=committed receipt=durable atomic_cutover=true")
 }
 
@@ -3237,6 +3327,7 @@ private fun testTeardownR2dbcReadback() {
     val tables = listOf("pid_activation_receipt", "pid_pair_status_outbox", "pid_status_index_allocation",
         "pid_used_issuance_artifact", "pid_issuer_nonce", "pid_wia_admission", "pid_issuance_saga", "pid_dpop_replay")
     tables.forEach { table -> database.sql("DELETE FROM $table").fetch().rowsUpdated().block() }
+    database.sql("DELETE FROM pid_status_list_layout").fetch().rowsUpdated().block()
     val store = PidStateStore(R2dbcPidPersistence(database,
         TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC()))
     val fresh = Instant.now().truncatedTo(ChronoUnit.SECONDS)
@@ -3246,9 +3337,26 @@ private fun testTeardownR2dbcReadback() {
     fixture.http.poaGrant(poaGrantRequest(fixture, epoch).first)
     fixture.captureInvalidationEvidence(epoch.flow.issuanceId)
     fixture.service.decideStatus(epoch.flow.issuanceId, PairStatus.INVALID, "postgres-teardown-lost-status")
+    val (suspended, suspendedMdoc, suspendedSd) = fixture.issuePair(fixture.begin("postgres-teardown-suspended"))
+    fixture.activation(suspended, suspendedMdoc, suspendedSd)
+    fixture.service.decideStatus(suspended.issuanceId, PairStatus.SUSPENDED, "postgres-teardown-suspended-status")
+    val (valid, validMdoc, validSd) = fixture.issuePair(fixture.begin("postgres-teardown-valid"))
+    fixture.activation(valid, validMdoc, validSd)
     val lost = fixture.begin("postgres-teardown-lost", epoch.flow.issuanceId,
         ReissuanceKind.LOST_UNIT_REPLACEMENT, "postgres-teardown-lost-status")
     check(fixture.service.storeView(lost.issuanceId).unitInvalidationEvidenceDigest != null)
+    val expectedStatuses = listOf(epoch.flow to StatusCode.INVALID, suspended to StatusCode.SUSPENDED, valid to StatusCode.VALID)
+        .flatMap { (flow, status) -> fixture.service.storeView(flow.issuanceId).issued.values.map { it.status to status } }
+        .toMap()
+    check(expectedStatuses.size == 6)
+    val reader = PidStatusListReader(DatabaseClient.create(connections))
+    val uris = expectedStatuses.keys.map(StatusReference::uri).distinct()
+    val loaded = uris.associateWith { checkNotNull(reader.load(it)) }
+    expectedStatuses.forEach { (reference, expected) ->
+        val list = loaded.getValue(reference.uri)
+        check(list.stateAt(reference.idx) == IndexState.ASSIGNED && list.valueAt(reference.idx) == expected.code)
+    }
+    println("PROOF pid-status-reload formats=2 valid=2 revoked=2 suspended=2")
     val before = tables.associateWith { table ->
         database.sql("SELECT count(*) AS count FROM $table").map { row, _ -> (row.get("count") as Number).toLong() }.one().block() ?: 0L
     }
@@ -3261,7 +3369,7 @@ private fun testTeardownR2dbcReadback() {
     }
     check(stillLive == before) { "purge worker removed material before the configured teardown: $stillLive" }
     fixture.clock.advance(Duration.ofSeconds(1))
-    check(fixture.clock.instant() == plannedTeardown && fixture.service.purgeAtTeardown() == 2)
+    check(fixture.clock.instant() == plannedTeardown && fixture.service.purgeAtTeardown() == 4)
     val after = tables.associateWith { table ->
         database.sql("SELECT count(*) AS count FROM $table").map { row, _ -> (row.get("count") as Number).toLong() }.one().block() ?: -1L
     }
@@ -3272,6 +3380,82 @@ private fun testTeardownR2dbcReadback() {
         .map { _, _ -> 1 }.all().collectList().block().orEmpty()
     check(sagaColumns.isEmpty() && receipts.isEmpty())
     println("PROOF teardown-r2dbc-readback before=$before after=$after canonical_request_digest=gone encrypted_saga=gone activation_receipt_jws=gone unit_invalidation_evidence=gone")
+
+    val afterPurgeReader = PidStatusListReader(DatabaseClient.create(connections))
+    val afterPurge = uris.map { uri -> checkNotNull(afterPurgeReader.load(uri)) }
+    afterPurge.forEach { list ->
+        val beforePurge = loaded.getValue(list.id)
+        check(list.assignedCount == 3 && list.packed().contentEquals(beforePurge.packed()))
+        check(list.decoySnapshot() == beforePurge.decoySnapshot())
+    }
+    assertFinalPidPublicationAfterPurge(fixture, fresh, plannedTeardown, afterPurge, expectedStatuses.keys)
+}
+
+private fun assertFinalPidPublicationAfterPurge(
+    fixture: Fixture,
+    start: Instant,
+    teardown: Instant,
+    lists: List<StatusList>,
+    references: Set<StatusReference>,
+) {
+    val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL"))
+    val user = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER"))
+    val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD"))
+    val schema = "pid_teardown_final_status"
+    Flyway.configure().dataSource(jdbcUrl, user, password).schemas(schema)
+        .locations("filesystem:services/status-service/src/main/resources/db/migration").load().migrate()
+    try {
+        val uri = URI.create(jdbcUrl.removePrefix("jdbc:"))
+        val connections = PostgresqlConnectionFactory(PostgresqlConnectionConfiguration.builder().host(uri.host)
+            .port(uri.port).database(uri.path.removePrefix("/")).username(user).password(password).schema(schema).build())
+        val database = DatabaseClient.create(connections)
+        val transactions = TransactionalOperator.create(R2dbcTransactionManager(connections))
+        val profileId = CanonicalPidProfile.profileId
+        val certificates = attestationCertificates(start, label = "Final PID Status")
+        val signer = object : ProjectionSigner {
+            override val logicalKeyId = "pid-status-signer"
+            override val keyVersionId = oracleKeyVersionId(logicalKeyId, certificates.leafKey.public)
+            override fun publicKeySpki() = certificates.leafKey.public.encoded
+            override fun leafCertificateDer() = certificates.leaf.encoded
+            override fun signP1363(signingInput: ByteArray): ByteArray {
+                val (header, payload) = signingInput.toString(StandardCharsets.US_ASCII).split('.')
+                return B64D.decode(rawJoseSign(B64D.decode(header), B64D.decode(payload), certificates.leafKey).substringAfterLast('.'))
+            }
+        }
+        val authority = object : TrustProjectionAuthority {
+            override fun requireCurrent(logicalKeyId: String, keyVersionId: String) {
+                check(logicalKeyId == signer.logicalKeyId && keyVersionId == signer.keyVersionId)
+            }
+        }
+        val horizon = teardown.plus(Duration.ofDays(31))
+        val coverage = TombstoneCoverage(start, horizon, start, horizon, start, horizon, teardown, horizon)
+        val coverages = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").associateWith { coverage }
+        val publisher = StatusListPublisher(profileId, fixture.runId, "https://status.bg-open-wallet.test", listOf(signer), authority)
+        val service = TeardownService(start, teardown, lists, publisher, FinalPidSnapshotBuilder(profileId, fixture.runId, signer, authority),
+            R2dbcFinalPublicationPersistence(profileId, fixture.runId, database, transactions))
+        val final = service.createFinal(teardown, lists.associate { it.id to it.id }, coverages)
+        val readback = R2dbcFinalPublicationReader(profileId, fixture.runId, DatabaseClient.create(connections))
+        val stored = readback.statusObjects()
+        check(stored == final.statusObjects && readback.pidSnapshot() == final.finalPidSnapshot)
+        val signedValues = stored.mapValues { (listUri, bytes) ->
+            val jws = Jose.decodeProjectWire(bytes.bytes().toString(StandardCharsets.US_ASCII))
+            Jose.verify(jws, certificates.leafKey.public)
+            check(jws.payload["sub"].asString() == listUri)
+            val status = jws.payload["status_list"]
+            check(status["bits"].asInt() == 2)
+            InflaterInputStream(B64D.decode(status["lst"].asString()).inputStream()).use { it.readAllBytes() }
+                .also { check(it.size == 4096) }
+        }
+        references.forEach { (index, listUri) ->
+            val packed = signedValues.getValue(listUri)
+            check((packed[index / 4].toInt().ushr(2 * (index % 4)) and 3) == StatusCode.INVALID.code)
+        }
+        println("PROOF pid-tombstone-after-identity-purge issued=${references.size} invalid=${references.size} durable=true")
+    } finally {
+        DriverManager.getConnection(jdbcUrl, user, password).use { connection ->
+            connection.createStatement().use { it.executeUpdate("DROP SCHEMA $schema CASCADE") }
+        }
+    }
 }
 
 private fun testObligationMap() {
@@ -3293,6 +3477,7 @@ private fun testObligationMap() {
         "teardown-r2dbc-readback",
         "postgres-indexed-token-lookup",
         "postgres-status-list-rollover",
+        "postgres-sealed-status-list-upgrade",
         "postgres-attestation-status-rollback-after-restart",
     )) { "database-backed declared-gate tests or their required order changed: ${SPECIAL_TESTS.keys}" }
     println("PROOF obligation-map rows=${rows.size} executable=true")
@@ -3420,6 +3605,7 @@ private val SPECIAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "teardown-r2dbc-readback" to ::testTeardownR2dbcReadback,
     "postgres-indexed-token-lookup" to ::testPostgresIndexedTokenLookup,
     "postgres-status-list-rollover" to ::testPostgresStatusListRollover,
+    "postgres-sealed-status-list-upgrade" to ::testUpgradeWithSealedPidStatusList,
     "postgres-attestation-status-rollback-after-restart" to ::testPostgresAttestationStatusRollbackAfterRestart,
 )
 
