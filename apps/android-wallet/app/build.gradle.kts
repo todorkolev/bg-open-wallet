@@ -1,8 +1,32 @@
+import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.BuiltArtifactsLoader
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipFile
+import javax.inject.Inject
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.compose)
 }
+
+// The offline toolchain omits the optional Compose group mapping producer.
+composeCompiler {
+    includeComposeMappingFile = false
+}
+
+val walletBuildTools = "37.0.0"
 
 val keyLane = providers.gradleProperty("bgowKeyLane").orElse("synthetic").get()
 require(keyLane in setOf("synthetic", "physical")) { "bgowKeyLane must be synthetic or physical." }
@@ -18,16 +42,33 @@ val walletApplicationId = runSuffix.map { suffix ->
 android {
     namespace = "bg.openwallet.synthetic.wallet"
     compileSdk = 37
-    buildToolsVersion = "37.0.0"
+    buildToolsVersion = walletBuildTools
 
     defaultConfig {
-        applicationId = walletApplicationId.get()
-        if (keyLane == "physical") applicationIdSuffix = ".physical"
-        buildConfigField("boolean", "PHYSICAL_KEY_LANE", (keyLane == "physical").toString())
         minSdk = 29
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.0-synthetic"
+        versionName = "0.1.0"
+    }
+
+    flavorDimensions += "environment"
+    productFlavors {
+        create("synthetic") {
+            dimension = "environment"
+            applicationId = walletApplicationId.get()
+            if (keyLane == "physical") applicationIdSuffix = ".physical"
+            versionNameSuffix = "-synthetic"
+            buildConfigField("boolean", "PHYSICAL_KEY_LANE", (keyLane == "physical").toString())
+        }
+        create("production") {
+            dimension = "environment"
+            applicationId = "bg.openwallet.wallet"
+            proguardFile("production-rules.pro")
+        }
+    }
+
+    buildTypes.configureEach {
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
     }
 
     buildFeatures {
@@ -41,6 +82,24 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withFlavor("environment" to "production")) {
+        // The out-of-module wallet core still contains unused synthetic implementations.
+        it.isMinifyEnabled = true
+        it.shrinkResources = true
+    }
+
+    onVariants(selector().withFlavor("environment" to "production").withBuildType("release")) { variant ->
+        tasks.register<VerifyProductionBinaryBoundary>("verifyProductionBinaryBoundary") {
+            group = "verification"
+            description = "Checks the DEX classes, native prover, and compiled policy in the production release APK."
+            apkDirectory.set(variant.artifacts.get(SingleArtifact.APK))
+            artifactsLoader.set(variant.artifacts.getBuiltArtifactsLoader())
+            aapt2.set(sdkComponents.sdkDirectory.map { it.file("build-tools/$walletBuildTools/aapt2") })
+        }
     }
 }
 
@@ -71,4 +130,183 @@ dependencies {
 tasks.withType<Test>().configureEach {
     inputs.dir(layout.projectDirectory.dir("src/main"))
     systemProperty("wallet.mainSources", layout.projectDirectory.dir("src/main").asFile.absolutePath)
+}
+
+abstract class VerifyProductionBinaryBoundary @Inject constructor(
+    private val execOperations: ExecOperations,
+) : DefaultTask() {
+    @get:InputDirectory
+    abstract val apkDirectory: DirectoryProperty
+
+    @get:InputFile
+    abstract val aapt2: RegularFileProperty
+
+    @get:Internal
+    abstract val artifactsLoader: Property<BuiltArtifactsLoader>
+
+    @TaskAction
+    fun verify() {
+        val artifacts = checkNotNull(artifactsLoader.get().load(apkDirectory.get())) {
+            "Production APK metadata not found"
+        }
+        check(artifacts.applicationId == "bg.openwallet.wallet")
+        val apk = File(artifacts.elements.single().outputFile)
+        check(apk.isFile) { "Missing production APK: $apk" }
+        logger.lifecycle("Inspecting production APK: $apk")
+
+        val forbidden = listOf(
+            "/demo/", ".demo.", "SyntheticDemoGateway", "SyntheticFullGateway",
+            "DemoActivation", "DemoCatalogue", "DemoCrypto", "DemoFullPresentation",
+            "DemoHistoryCodec", "DemoIssuance", "DemoMdoc", "DemoMigration", "DemoPayment",
+            "DemoPresentation", "DemoSigning", "DemoStorage", "DemoIssuer", "DemoCbor", "SyntheticCorePrimitives",
+            "SyntheticCapture", "ALLOW_SYNTHETIC_CAPTURE", "SyntheticOpaqueKeyAdapter",
+            "SyntheticDeviceSigningClient", "SyntheticTransport", "SyntheticLoopback", "EncryptedDemoStorage",
+            "SyntheticLeafOptions", "SyntheticLeafPurpose", "SyntheticTransferCredential", "org/junit/",
+            "10.0.2.2", "127.0.0.1", "synthetic-test.pdf",
+        )
+        val required = setOf(
+            "Lbg/openwallet/synthetic/wallet/WalletGatewayFactory;",
+            "Lbg/openwallet/synthetic/wallet/AndroidKeystorePhysicalBridge;",
+            "Lbg/openwallet/synthetic/wallet/net/LiveSyntheticHttpGateway;",
+            "Lbg/openwallet/synthetic/wallet/storage/EncryptedWalletStorage;",
+            "Lbg/openwallet/synthetic/wallet/zkp/LongfellowAndroidProver;",
+        )
+        val classes = mutableSetOf<String>()
+        val fields = mutableSetOf<Pair<String, String>>()
+        val liveGateway = "Lbg/openwallet/synthetic/wallet/net/LiveSyntheticHttpGateway;"
+        val hits = mutableSetOf<String>()
+        ZipFile(apk).use { zip ->
+            val dexFiles = zip.entries().asSequence()
+                .filter { it.name.endsWith(".dex") }
+                .toList()
+            check(dexFiles.any { it.name == "classes.dex" }) { "APK has no primary DEX" }
+            for (entry in dexFiles) {
+                val dex = DexIndex(zip.getInputStream(entry).use { it.readBytes() })
+                val strings = dex.strings()
+                classes += dex.classes(strings)
+                fields += dex.fields(strings, liveGateway)
+                if ("482619" in strings) hits += "${entry.name}: synthetic test PIN"
+                for (marker in forbidden) {
+                    if (strings.any { marker in it }) hits += "${entry.name}: $marker"
+                }
+                logger.lifecycle("${entry.name}: ${dex.classCount} class definitions, ${strings.size} strings")
+            }
+            val libraries = zip.entries().asSequence().map { it.name }.filter { it.endsWith("/libzkp.so") }.toSet()
+            check(libraries == setOf("lib/arm64-v8a/libzkp.so", "lib/x86_64/libzkp.so")) {
+                "Unexpected native Longfellow payloads: $libraries"
+            }
+        }
+        check(hits.isEmpty()) { "Forbidden production DEX markers: ${hits.sorted().joinToString()}" }
+        check(classes.containsAll(required)) { "Missing production class definitions: ${required - classes}" }
+        check(fields.containsAll(setOf(
+            "signingKeys" to "Lbg/openwallet/androidwallet/PhysicalAndroidKeyBridge;",
+            "ageProver" to "Lbg/openwallet/synthetic/wallet/zkp/AgePredicateProver;",
+        ))) { "Missing physical signing or native proof wiring in the live gateway: $fields" }
+
+        val manifest = xmlTree(apk, "AndroidManifest.xml")
+        check(manifest.any { it.startsWith("A: package=\"bg.openwallet.wallet\"") })
+        check(androidAttribute(manifest, "usesCleartextTraffic") == "false")
+        check(androidAttribute(manifest, "debuggable", required = false) in listOf(null, "false"))
+
+        // Resolve the manifest's compiled resource reference, including all resource configurations.
+        val configId = checkNotNull(androidAttribute(manifest, "networkSecurityConfig")).removePrefix("@")
+        check(configId.matches(Regex("0x[0-9a-f]{8}")))
+        val resources = dump(apk, "resources")
+        val config = resources.dropWhile { !it.startsWith("resource $configId ") }
+        check(config.firstOrNull()?.startsWith("resource $configId xml/network_security_config") == true)
+        val files = config.drop(1).takeWhile { !it.startsWith("resource ") && !it.startsWith("type ") }
+            .filter { it.contains("(file)") }
+        val configFile = files.single().substringAfter("(file) ").substringBefore(" type=")
+        val network = xmlTree(apk, configFile).map { it.substringBefore(" (line=").substringBefore(" (Raw:") }
+        check(network == listOf(
+            "E: network-security-config",
+            "E: base-config",
+            "A: cleartextTrafficPermitted=false",
+            "E: trust-anchors",
+            "E: certificates",
+            "A: src=\"system\"",
+        )) { "Unexpected compiled network security policy: $network" }
+
+        logger.lifecycle("Production binary boundary PASS: 0 forbidden DEX markers, ${required.size} required classes, " +
+            "physical signing and native proof wiring, arm64-v8a and x86_64 libzkp.so, " +
+            "bg.openwallet.wallet, HTTPS only, system CAs only.")
+    }
+
+    private fun androidAttribute(tree: List<String>, name: String, required: Boolean = true): String? {
+        val entries = tree.filter { it.startsWith("A: http://schemas.android.com/apk/res/android:$name(") }
+        if (entries.isEmpty() && !required) return null
+        return entries.single().substringAfter(")=")
+    }
+
+    private fun xmlTree(apk: File, entry: String) = dump(apk, "xmltree", "--file", entry)
+        .filter { it.startsWith("E: ") || it.startsWith("A: ") || it.startsWith("T: ") }
+
+    private fun dump(apk: File, mode: String, vararg arguments: String): List<String> {
+        val output = ByteArrayOutputStream()
+        execOperations.exec {
+            commandLine(aapt2.get().asFile, "dump", mode, apk, *arguments)
+            standardOutput = output
+        }
+        return output.toString(Charsets.UTF_8).lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+    }
+
+    /** Looks up class definitions by descriptor and inspects every DEX string, including literals. */
+    private class DexIndex(private val bytes: ByteArray) {
+        private val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+
+        init {
+            check(bytes.size >= 112 && String(bytes, 0, 8, Charsets.US_ASCII).matches(Regex("dex\\n0(3[5-9]|40)\\x00")) &&
+                int(32) == bytes.size && int(36) == 112 && int(40) == 0x12345678) { "Invalid or unsupported DEX header" }
+        }
+
+        private val stringCount = int(56)
+        private val stringIds = table(int(60), stringCount, 4)
+        private val typeCount = int(64)
+        private val typeIds = table(int(68), typeCount, 4)
+        private val fieldCount = int(80)
+        private val fieldIds = table(int(84), fieldCount, 8)
+        val classCount = int(96)
+        private val classDefs = table(int(100), classCount, 32)
+
+        fun strings() = List(stringCount) { index ->
+            var offset = int(stringIds + 4 * index)
+            check(offset in 112 until bytes.size)
+            val length = (0..4).firstOrNull { bytes[offset++].toInt() and 0x80 == 0 }
+            check(length != null) { "Invalid DEX ULEB128 string length" }
+            val start = offset
+            while (offset < bytes.size && bytes[offset] != 0.toByte()) offset++
+            check(offset < bytes.size) { "Unterminated DEX string" }
+            // Forbidden markers and class descriptors are ASCII, which is unchanged in modified UTF-8.
+            String(bytes, start, offset - start, Charsets.ISO_8859_1)
+        }
+
+        fun classes(strings: List<String>) = List(classCount) { index ->
+            type(strings, int(classDefs + 32 * index))
+        }
+
+        fun fields(strings: List<String>, owner: String) = buildSet {
+            for (index in 0 until fieldCount) {
+                val offset = fieldIds + 8 * index
+                if (type(strings, ushort(offset)) == owner) {
+                    add(strings[int(offset + 4)] to type(strings, ushort(offset + 2)))
+                }
+            }
+        }
+
+        private fun type(strings: List<String>, index: Int): String {
+            check(index in 0 until typeCount)
+            return strings[int(typeIds + 4 * index)]
+        }
+
+        private fun ushort(offset: Int): Int = buffer.getShort(offset).toInt() and 0xffff
+
+        private fun table(offset: Int, count: Int, width: Int): Int {
+            check(count >= 0 && (count == 0 || offset >= 112 && offset + count.toLong() * width <= bytes.size)) {
+                "Invalid DEX table"
+            }
+            return offset
+        }
+
+        private fun int(offset: Int): Int = buffer.getInt(offset)
+    }
 }

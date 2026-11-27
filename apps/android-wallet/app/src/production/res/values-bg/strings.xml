@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">БГ Отворен портфейл</string>
+    <string name="connection_tls_hosts">HTTPS използва системните удостоверители за конфигурираните услуги.</string>
+    <string name="connection_run">Идентификатор на сесията на услугата</string>
+    <string name="connection_trust_required">Настройте публичния ключ, за да проверите подписа на каталога.</string>
+    <string name="connection_tls_rejected">Неуспешна проверка на TLS. Проверете името и сертификата на услугата.</string>
+    <string name="connection_flow_unavailable">Тази операция е недостъпна за текущата връзка.</string>
+    <string name="signing_key_boundary">Ключ за подписване на портфейла</string>
+</resources>

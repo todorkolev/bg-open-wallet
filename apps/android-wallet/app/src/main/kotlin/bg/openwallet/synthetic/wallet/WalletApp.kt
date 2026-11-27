@@ -57,7 +57,7 @@ import bg.openwallet.androidwallet.CriticalFlow
 import bg.openwallet.androidwallet.WalletLocale
 import bg.openwallet.androidwallet.WalletUnitActivationState
 import bg.openwallet.androidwallet.TypedValidationResult
-import bg.openwallet.synthetic.wallet.demo.*
+import bg.openwallet.synthetic.wallet.gateway.*
 import bg.openwallet.synthetic.wallet.net.ConnectionMode
 
 private enum class WalletScreen(val tag: String, @StringRes val label: Int, @DrawableRes val icon: Int) {
@@ -83,14 +83,13 @@ private enum class WalletScreen(val tag: String, @StringRes val label: Int, @Dra
 }
 
 private val tabs = listOf(WalletScreen.HOME, WalletScreen.DOCUMENTS, WalletScreen.HISTORY, WalletScreen.SETTINGS)
-internal const val SYNTHETIC_BANNER = "SYNTHETIC TEST / NOT CERTIFIED"
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun WalletApp(
     session: WalletSession,
     locale: WalletLocale,
-    captureAllowed: Boolean,
+    @StringRes captureStatus: Int,
     onLocaleChange: (WalletLocale) -> Unit,
 ) {
     var screen by remember { mutableStateOf(WalletScreen.HOME) }
@@ -384,7 +383,7 @@ internal fun WalletApp(
                                 WalletScreen.RIGHTS -> RightsScreen(modifier, session, handoffKind) {
                                     if (handoffKind == HandoffKind.BLOCKED_REQUEST) blockedReportSubmitted = true
                                 }
-                                WalletScreen.SETTINGS -> SettingsScreen(modifier, locale, onLocaleChange, captureAllowed, session)
+                                WalletScreen.SETTINGS -> SettingsScreen(modifier, locale, onLocaleChange, captureStatus, session)
                             }
                         }
                     }
@@ -445,7 +444,7 @@ private fun WalletHeader(projection: ShellProjection, connectionMode: Connection
                     }
                 }
                 Surface(
-                    modifier = Modifier.fillMaxWidth().testTag("synthetic_banner").semantics {
+                    modifier = Modifier.fillMaxWidth().testTag(if (SYNTHETIC_UI) "synthetic_banner" else "wallet_build_status").semantics {
                         liveRegion = LiveRegionMode.Polite
                     },
                     shape = RoundedCornerShape(12.dp),
@@ -460,11 +459,11 @@ private fun WalletHeader(projection: ShellProjection, connectionMode: Connection
                         WalletIcon(R.drawable.ic_shield_alert)
                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(
-                                SYNTHETIC_BANNER,
+                                BUILD_QUALIFICATION,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                             )
-                            Text(
+                            if (SYNTHETIC_UI) Text(
                                 projection.banner.text,
                                 Modifier.clearAndSetSemantics { contentDescription = projection.banner.accessibleName },
                                 style = MaterialTheme.typography.bodySmall,

@@ -15,8 +15,8 @@ import android.security.keystore.StrongBoxUnavailableException
 import bg.openwallet.androidwallet.KeyAuthorization
 import bg.openwallet.androidwallet.OpaqueKeyHandle
 import bg.openwallet.androidwallet.PhysicalAndroidKeyBridge
-import bg.openwallet.synthetic.wallet.demo.digest
-import bg.openwallet.synthetic.wallet.demo.reference
+import bg.openwallet.synthetic.wallet.digest
+import bg.openwallet.synthetic.wallet.reference
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore

@@ -9,6 +9,12 @@ configure<com.android.build.api.dsl.LibraryExtension> {
 
     defaultConfig { minSdk = 29 }
 
+    flavorDimensions += "environment"
+    productFlavors {
+        create("synthetic") { dimension = "environment" }
+        create("production") { dimension = "environment" }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

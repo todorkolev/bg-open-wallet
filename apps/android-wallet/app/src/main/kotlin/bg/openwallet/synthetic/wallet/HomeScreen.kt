@@ -42,7 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.CriticalFlow
 import bg.openwallet.androidwallet.WalletUnitActivationState
-import bg.openwallet.synthetic.wallet.demo.WalletSnapshot
+import bg.openwallet.synthetic.wallet.gateway.WalletSnapshot
 
 @Composable
 internal fun HomeScreen(

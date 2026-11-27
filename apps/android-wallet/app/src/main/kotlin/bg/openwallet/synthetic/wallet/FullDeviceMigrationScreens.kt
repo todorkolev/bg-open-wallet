@@ -23,7 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import bg.openwallet.androidwallet.*
-import bg.openwallet.synthetic.wallet.demo.*
+import bg.openwallet.synthetic.wallet.gateway.*
 
 @Composable
 internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, actions: FullActions, onMigration: () -> Unit) {

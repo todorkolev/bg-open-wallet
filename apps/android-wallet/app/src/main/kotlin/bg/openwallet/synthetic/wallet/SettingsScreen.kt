@@ -1,5 +1,6 @@
 package bg.openwallet.synthetic.wallet
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +36,7 @@ internal fun SettingsScreen(
     modifier: Modifier,
     locale: WalletLocale,
     onLocaleChange: (WalletLocale) -> Unit,
-    captureAllowed: Boolean,
+    @StringRes captureStatus: Int,
     session: WalletSession,
 ) {
     ScreenContent(modifier) {
@@ -60,7 +61,7 @@ internal fun SettingsScreen(
                     DetailRow(
                         R.drawable.ic_lock,
                         R.string.capture_title,
-                        if (captureAllowed) R.string.capture_qualification else R.string.capture_protected,
+                        captureStatus,
                     )
                     HorizontalDivider()
                     DetailRow(R.drawable.ic_device, R.string.diagnostics_title, R.string.diagnostics_body)
@@ -112,7 +113,7 @@ private fun ConnectionSettings(session: WalletSession) {
     var verified by remember(mode, settings) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         SectionHeading(R.string.connection_mode)
-        GroupSurface(Modifier.testTag("connection_mode")) {
+        if (SYNTHETIC_UI) GroupSurface(Modifier.testTag("connection_mode")) {
             Column(Modifier.selectableGroup()) {
                 ConnectionOption(R.string.connection_demo, R.string.connection_demo_detail, "connection_demo",
                     mode == ConnectionMode.DEMO, !session.busy) { session.selectConnection(ConnectionMode.DEMO) }
@@ -159,8 +160,8 @@ private fun ConnectionOption(title: Int, detail: Int, tag: String, selected: Boo
 private fun LiveEndpointEditor(settings: LiveSettings, busy: Boolean, onCancel: () -> Unit, onSave: (LiveSettings) -> Unit) {
     var draft by remember(settings) { mutableStateOf(settings) }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        BodyText(if (BuildConfig.DEBUG) R.string.connection_dev_hosts else R.string.connection_tls_hosts)
-        if (BuildConfig.DEBUG) {
+        BodyText(connectionHostInstructions)
+        if (!SYNTHETIC_UI || BuildConfig.DEBUG) {
             for (service in LiveService.entries) {
                 OutlinedTextField(
                     draft.bases.getValue(service), { address ->
@@ -179,10 +180,12 @@ private fun LiveEndpointEditor(settings: LiveSettings, busy: Boolean, onCancel: 
             Modifier.fillMaxWidth().testTag("connection_release_key"),
             label = { Text(stringResource(R.string.connection_release_key)) }, singleLine = true, enabled = !busy,
         )
-        OutlinedTextField(draft.tlsRoot, { if (it.length <= 8192) draft = draft.copy(tlsRoot = it) },
-            Modifier.fillMaxWidth().testTag("connection_tls_root"),
-            label = { Text(stringResource(R.string.connection_tls_root)) }, minLines = 2, maxLines = 3, enabled = !busy,
-        )
+        if (SYNTHETIC_UI) {
+            OutlinedTextField(draft.tlsRoot, { if (it.length <= 8192) draft = draft.copy(tlsRoot = it) },
+                Modifier.fillMaxWidth().testTag("connection_tls_root"),
+                label = { Text(stringResource(R.string.connection_tls_root)) }, minLines = 2, maxLines = 3, enabled = !busy,
+            )
+        }
         ActionButton(R.string.connection_save, "connection_save", !busy) { onSave(draft) }
         ActionButton(R.string.cancel, "connection_cancel", !busy, secondary = true, onClick = onCancel)
     }

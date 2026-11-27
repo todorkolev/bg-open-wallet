@@ -4,8 +4,6 @@ import bg.openwallet.androidwallet.LocalDiagnosticRecord
 import bg.openwallet.androidwallet.PayloadFreeTelemetryPolicy
 import java.util.UUID
 
-internal const val APP_PROFILE = "synthetic-full-v1"
-
 /** Only closed, payload-free events are accepted. The shell has no diagnostic sink. */
 internal class WalletDiagnostics(private val platformMajor: Int, private val deviceClass: DeviceClass) {
     private val sessionReference = UUID.randomUUID().toString()

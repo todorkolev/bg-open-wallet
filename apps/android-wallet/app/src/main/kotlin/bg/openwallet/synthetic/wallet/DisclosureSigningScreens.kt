@@ -28,10 +28,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.AssuranceClaim
 import bg.openwallet.androidwallet.OpenId4VpRejection
-import bg.openwallet.androidwallet.SyntheticDeviceSigningClient
 import bg.openwallet.androidwallet.SyntheticSigningReceipt
 import bg.openwallet.androidwallet.TypedValidationResult
-import bg.openwallet.synthetic.wallet.demo.*
+import bg.openwallet.synthetic.wallet.gateway.*
 
 @Composable
 internal fun ShareRequestScreen(modifier: Modifier, browserOnly: Boolean = false, onRequest: (RequestScenario) -> Unit) {
@@ -39,7 +38,7 @@ internal fun ShareRequestScreen(modifier: Modifier, browserOnly: Boolean = false
         if (browserOnly) {
             ScreenHeading(R.string.full_browser, R.string.full_browser_intro)
             ActionButton(R.string.full_browser_start, "browser_request") { onRequest(RequestScenario.BROWSER) }
-            ActionButton(R.string.full_browser_mismatch, "browser_mismatch", secondary = true) {
+            if (SYNTHETIC_UI) ActionButton(R.string.full_browser_mismatch, "browser_mismatch", secondary = true) {
                 onRequest(RequestScenario.INTERMEDIARY_MISMATCH)
             }
             return@ScreenContent
@@ -47,16 +46,18 @@ internal fun ShareRequestScreen(modifier: Modifier, browserOnly: Boolean = false
         ScreenHeading(R.string.share_title, R.string.share_intro)
         ActionButton(R.string.share_request, "share_request") { onRequest(RequestScenario.STANDARD) }
         ActionButton(R.string.full_browser_start, "browser_request", secondary = true) { onRequest(RequestScenario.BROWSER) }
-        SectionHeading(R.string.share_negative)
-        InfoGroup {
-            val examples = listOf(
-                RequestScenario.OUTSIDE_REGISTRATION to R.string.share_outside,
-                RequestScenario.EXCESSIVE_RETENTION to R.string.share_retention,
-                RequestScenario.DOWNGRADE to R.string.share_downgrade,
-                RequestScenario.UNTRUSTED to R.string.share_untrusted,
-            )
-            examples.forEach { (scenario, label) ->
-                ActionButton(label, "request_${scenario.name.lowercase(java.util.Locale.ROOT)}", secondary = true) { onRequest(scenario) }
+        if (SYNTHETIC_UI) {
+            SectionHeading(R.string.share_negative)
+            InfoGroup {
+                val examples = listOf(
+                    RequestScenario.OUTSIDE_REGISTRATION to R.string.share_outside,
+                    RequestScenario.EXCESSIVE_RETENTION to R.string.share_retention,
+                    RequestScenario.DOWNGRADE to R.string.share_downgrade,
+                    RequestScenario.UNTRUSTED to R.string.share_untrusted,
+                )
+                examples.forEach { (scenario, label) ->
+                    ActionButton(label, "request_${scenario.name.lowercase(java.util.Locale.ROOT)}", secondary = true) { onRequest(scenario) }
+                }
             }
         }
     }
@@ -90,12 +91,10 @@ internal fun ConsentScreen(
                 HorizontalDivider()
                 ConsentFields(
                     first = {
-                        InfoField(R.string.consent_purpose, if (request.purpose == RP_PURPOSE)
-                            stringResource(R.string.consent_purpose_value) else request.purpose, "disclosure_purpose")
+                        InfoField(R.string.consent_purpose, disclosurePurposeLabel(request.purpose)?.let { stringResource(it) } ?: request.purpose, "disclosure_purpose")
                     },
                     second = {
-                        InfoField(R.string.consent_controller, if (request.controller == RP_CONTROLLER)
-                            stringResource(R.string.consent_controller_value) else request.controller, "disclosure_controller")
+                        InfoField(R.string.consent_controller, disclosureControllerLabel(request.controller)?.let { stringResource(it) } ?: request.controller, "disclosure_controller")
                     },
                 )
                 ConsentFields(
@@ -230,13 +229,13 @@ internal fun SigningReviewScreen(
                 verticalAlignment = Alignment.CenterVertically) {
                 IconTile(R.drawable.ic_documents)
                 Column {
-                    Text(DEMO_PDF_FILENAME, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(review.fileName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(stringResource(R.string.signing_summary, review.fileSize), style = MaterialTheme.typography.bodySmall)
                 }
             }
             HorizontalDivider()
             InfoField(R.string.signing_digest, review.digest, "signing_digest")
-            InfoField(R.string.signing_profile, "${review.profile}\n${SyntheticDeviceSigningClient.PADES_PROFILE}\nAssuranceClaim.${AssuranceClaim.NONE}",
+            InfoField(R.string.signing_profile, "${review.profile}\n${review.format}\nAssuranceClaim.${AssuranceClaim.NONE}",
                 "signing_profile")
         }
         BodyText(R.string.signing_no_effect)

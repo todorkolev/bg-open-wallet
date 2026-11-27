@@ -49,7 +49,6 @@
     <string name="backup_body">Данните от портфейла са изключени от архивирането и прехвърлянето между устройства.</string>
     <string name="capture_title">Защита от заснемане</string>
     <string name="capture_protected">Заснемането на екрана и прегледът в списъка с последни приложения са блокирани.</string>
-    <string name="capture_qualification">Заснемането е разрешено за тази синтетична тестова сесия. Прегледът в списъка с последни приложения остава защитен.</string>
     <string name="diagnostics_title">Локална диагностика</string>
     <string name="diagnostics_body">Използват се само технически кодове за състояние. Съдържанието на портфейла не се събира и не се изпраща.</string>
     <string name="profile_heading">Тестов профил</string>
@@ -66,6 +65,7 @@
     <string name="activation_pending_title">Необходими са доказателства за активиране</string>
     <string name="activation_pending_body">Демото не може да провери ключа на устройството или регистрацията за възстановяване. Портфейлът остава неактивен.</string>
     <string name="activation_cancelled_body">Можете да започнете нов опит за активиране, когато сте готови.</string>
+    <string name="activation_live_provider">Настройте това устройство за портфейла.</string>
     <string name="demo_provider">Демо режим · локален синтетичен доставчик</string>
     <string name="active_documents">Вашите документи</string>
     <string name="add_first_document">Добавете първия си документ</string>
@@ -396,7 +396,6 @@
     <string name="connection_edit">Редактиране на връзката</string>
     <string name="connection_verify">Проверка на връзката с каталога</string>
     <string name="connection_verified">Подписът и съдържанието на каталога са проверени.</string>
-    <string name="connection_dev_hosts">Използвайте HTTPS с фиксиран тестов коренов сертификат или HTTP към 10.0.2.2 или 127.0.0.1 с изрично посочен порт.</string>
     <string name="connection_tls_hosts">HTTPS използва фиксирания тестов коренов сертификат за настроените услуги.</string>
     <string name="connection_run">Идентификатор на тестовото изпълнение</string>
     <string name="connection_release_key">Публичен ключ за подпис на изданието (Base64 SPKI)</string>

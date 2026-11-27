@@ -43,7 +43,7 @@ class WalletShellTest {
             assertEquals("flow_unit_activation", CriticalFlow.UNIT_ACTIVATION.testTag)
         }
         assertNotEquals(ShellProjection(WalletLocale.BG).banner.text, ShellProjection(WalletLocale.EN).banner.text)
-        assertEquals("SYNTHETIC TEST / NOT CERTIFIED", SYNTHETIC_BANNER)
+        assertEquals(if (SYNTHETIC_UI) "SYNTHETIC TEST / NOT CERTIFIED" else "NOT CERTIFIED", BUILD_QUALIFICATION)
     }
 
     @Test

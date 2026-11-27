@@ -34,8 +34,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import bg.openwallet.synthetic.wallet.demo.*
+import bg.openwallet.synthetic.wallet.gateway.*
 import bg.openwallet.synthetic.wallet.net.ConnectionMode
+import bg.openwallet.synthetic.wallet.zkp.PredicateProofDetails
 import java.util.Locale
 
 @Composable
@@ -54,7 +55,7 @@ internal fun PeerScreen(modifier: Modifier, actions: FullActions) {
                         result = null
                         actions.run({ uri = it.qrUri }) { startPeerHolder() }
                     }
-                    ActionButton(R.string.full_peer_verifier, "peer_verifier", !actions.busy, secondary = true) {
+                    if (SYNTHETIC_UI) ActionButton(R.string.full_peer_verifier, "peer_verifier", !actions.busy, secondary = true) {
                         result = null
                         verifier = true
                     }
@@ -71,7 +72,7 @@ internal fun PeerScreen(modifier: Modifier, actions: FullActions) {
                     QrPresentation(engagement, Modifier.align(Alignment.CenterHorizontally))
                 }
             }
-            if (verifier) {
+            if (SYNTHETIC_UI && verifier) {
                 InfoGroup {
                     SectionHeading(R.string.full_peer_verifier)
                     BodyText(R.string.full_peer_fixture)
@@ -81,7 +82,7 @@ internal fun PeerScreen(modifier: Modifier, actions: FullActions) {
                     PeerTrust.entries.forEach { trust ->
                         ActionButton(trust.label(), "peer_${trust.name.lowercase(Locale.ROOT)}", !actions.busy, secondary = trust != PeerTrust.CURRENT) {
                             result = null
-                            actions.run({ result = it }) { verifyPeer(makeDemoPeer(trust)) }
+                            actions.run({ result = it }) { simulatePeer(trust) }
                         }
                     }
                 }
@@ -148,7 +149,7 @@ internal fun PredicateScreen(modifier: Modifier, actions: FullActions, mode: Con
                 InfoField(R.string.full_predicate_profile, "$AGE_PROFILE · 1")
                 HorizontalDivider()
                 BodyText(R.string.full_predicate_private)
-                if (mode == ConnectionMode.DEMO) BodyText(R.string.full_predicate_fixture)
+                if (SYNTHETIC_UI && mode == ConnectionMode.DEMO) BodyText(R.string.full_predicate_fixture)
             }
             FullProblem(actions)
             if (finished) SectionHeading(
@@ -198,8 +199,8 @@ internal fun PaymentScreen(modifier: Modifier, actions: FullActions) {
         if (response != null || accepted) {
             SectionHeading(R.string.full_payment_authenticated, Modifier.testTag("payment_auth_result"))
             BodyText(R.string.full_payment_boundary)
-            if (accepted) BodyText(R.string.full_payment_simulated)
-            else if (response != null) {
+            if (SYNTHETIC_UI && accepted) BodyText(R.string.full_payment_simulated)
+            else if (SYNTHETIC_UI && response != null) {
                 ActionButton(R.string.full_payment_simulate, "payment_simulate", !actions.busy) {
                     actions.run({
                         accepted = true
@@ -221,8 +222,8 @@ internal fun PaymentScreen(modifier: Modifier, actions: FullActions) {
                 }
             }
             ActionButton(R.string.full_payment_review, "payment_review", !actions.busy) { start(PaymentScenario.SIGNED) }
-            ActionButton(R.string.full_payment_unsigned, "payment_unsigned", !actions.busy, secondary = true) { start(PaymentScenario.UNSIGNED) }
-            ActionButton(R.string.full_payment_invalid, "payment_bad_signature", !actions.busy, secondary = true) { start(PaymentScenario.INVALID_SIGNATURE) }
+            if (SYNTHETIC_UI) ActionButton(R.string.full_payment_unsigned, "payment_unsigned", !actions.busy, secondary = true) { start(PaymentScenario.UNSIGNED) }
+            if (SYNTHETIC_UI) ActionButton(R.string.full_payment_invalid, "payment_bad_signature", !actions.busy, secondary = true) { start(PaymentScenario.INVALID_SIGNATURE) }
         } else if (pending != null) {
             InfoGroup {
                 SectionHeading(pending.type.label())
@@ -240,7 +241,7 @@ internal fun PaymentScreen(modifier: Modifier, actions: FullActions) {
             GroupSurface {
                 CheckRow(stringResource(R.string.full_payment_possession), "", possession, "payment_possession", !actions.busy) { possession = it }
             }
-            DemoPinField(pin, { pin = it }, "payment_pin")
+            PaymentPinField(pin, { pin = it }, "payment_pin")
             ActionButton(R.string.full_payment_authorize, "payment_authorize",
                 !actions.busy && possession && pin.length == 6 && (!pending.unsigned || unsignedConfirmed)) {
                 val supplied = pin.toCharArray()
@@ -324,11 +325,11 @@ private fun PaymentType.label() = when (this) {
 }
 
 @Composable
-internal fun DemoPinField(pin: String, onValue: (String) -> Unit, tag: String) {
+internal fun PaymentPinField(pin: String, onValue: (String) -> Unit, tag: String) {
     OutlinedTextField(pin, { if (it.length <= 6 && it.all { char -> char in '0'..'9' }) onValue(it) },
         modifier = Modifier.fillMaxWidth().testTag(tag),
         label = { Text(stringResource(R.string.full_pin)) },
-        supportingText = { Text(stringResource(R.string.full_pin_hint, DEMO_PIN)) },
+        supportingText = paymentPinHint?.let { hint -> { Text(stringResource(R.string.full_pin_hint, hint)) } },
         visualTransformation = PasswordVisualTransformation(), singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
     )

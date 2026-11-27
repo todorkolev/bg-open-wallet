@@ -33,7 +33,7 @@ import bg.openwallet.androidwallet.WalletUnitActivationState
 import bg.openwallet.synthetic.wallet.net.ConnectionMode
 import bg.openwallet.synthetic.wallet.net.LiveIssue
 import bg.openwallet.synthetic.wallet.net.LiveRefusal
-import bg.openwallet.synthetic.wallet.demo.*
+import bg.openwallet.synthetic.wallet.gateway.*
 import java.util.Locale
 
 internal enum class FullDestination(
@@ -241,9 +241,9 @@ internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: F
                 Column {
                     catalogue.forEachIndexed { index, candidate ->
                         if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
-                        FullRow(candidate.label(), if (candidate == FullIssuer.CROSS_BORDER) R.string.full_foreign_entry
-                            else R.string.full_domestic_entry, R.drawable.ic_documents, "issuer_${candidate.name.lowercase(Locale.ROOT)}") {
-                            if (candidate == FullIssuer.CROSS_BORDER) actions.run { startMembership(candidate, MembershipMode.IMMEDIATE) }
+                        FullRow(candidate.label, if (candidate.country != "BG") R.string.full_foreign_entry
+                            else R.string.full_domestic_entry, R.drawable.ic_documents, "issuer_${candidate.uiId}") {
+                            if (candidate.country != "BG") actions.run { startMembership(candidate, MembershipMode.IMMEDIATE) }
                             else {
                                 actions.clearIssue()
                                 picked = candidate
@@ -254,7 +254,7 @@ internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: F
             }
         } else {
             InfoGroup {
-                SectionHeading(issuer.displayLabel(mode))
+                SectionHeading(issuer.label)
                 InfoField(R.string.full_issuer_provenance, issuer.authority)
                 InfoField(R.string.full_issuer_status, stringResource(R.string.full_domestic_entry))
                 val result = progress
@@ -283,17 +283,6 @@ internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: F
             }
         }
     }
-}
-
-@StringRes
-private fun FullIssuer.displayLabel(mode: ConnectionMode) =
-    if (mode == ConnectionMode.LIVE) R.string.catalogue_live_issuer else label()
-
-@StringRes
-internal fun FullIssuer.label() = when (this) {
-    FullIssuer.MEMBERSHIP_A -> R.string.full_issuer_a
-    FullIssuer.MEMBERSHIP_B -> R.string.full_issuer_b
-    FullIssuer.CROSS_BORDER -> R.string.full_issuer_foreign
 }
 
 @StringRes

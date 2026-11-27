@@ -1,7 +1,6 @@
 package bg.openwallet.synthetic.wallet
 
 import android.app.Application
-import android.os.Build
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,9 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import bg.openwallet.androidwallet.*
-import bg.openwallet.synthetic.wallet.demo.*
+import bg.openwallet.synthetic.wallet.gateway.*
 import bg.openwallet.synthetic.wallet.net.*
-import dalvik.system.BaseDexClassLoader
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -19,41 +17,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class WalletSession(application: Application) : AndroidViewModel(application) {
-    val physicalKeyLane = BuildConfig.PHYSICAL_KEY_LANE
     val signingPrompt = PlatformSigningPrompt(application)
-
-    private val demoGateway: WalletFlowGateway by lazy {
-        val library = (application.classLoader as? BaseDexClassLoader)?.findLibrary("zkp")
-        val libraryDirectory = library?.substringBeforeLast('/')?.substringAfterLast('/')
-        val proofAbi = when (libraryDirectory) {
-            "arm64", "arm64-v8a" -> "arm64-v8a"
-            "x86_64" -> "x86_64"
-            else -> "unavailable"
-        }
-        SyntheticDemoGateway(
-            EncryptedWalletStorage.android(application),
-            androidSdk = Build.VERSION.SDK_INT, abi = proofAbi,
-            keyLane = if (physicalKeyLane) KeyLane.PHYSICAL_ANDROID else KeyLane.SYNTHETIC_TEST,
-            physicalSigning = if (physicalKeyLane) AndroidKeystorePhysicalBridge(application, signingPrompt) else null,
-        )
-    }
+    private val factory = WalletGatewayFactory(application, signingPrompt)
+    val physicalKeyLane = factory.physicalKeyLane
 
     private val livePreferences = LivePreferences(application.getSharedPreferences("connection", 0))
-    private var liveGateway: LiveSyntheticHttpGateway? = null
-    var connectionMode by mutableStateOf(livePreferences.mode())
+    private var liveGateway: WalletFlowGateway? = null
+    var connectionMode by mutableStateOf(if (SYNTHETIC_UI) livePreferences.mode() else ConnectionMode.LIVE)
         private set
     var liveSettings by mutableStateOf(livePreferences.settings())
         private set
 
-    private fun gateway(): WalletFlowGateway = when (connectionMode) {
-        ConnectionMode.DEMO -> demoGateway
-        ConnectionMode.LIVE -> liveGateway ?: LiveSyntheticHttpGateway(
-            liveSettings, BuildConfig.DEBUG, livePreferences.checkpoints(liveSettings),
-        ).also { liveGateway = it }
+    private fun gateway(): WalletFlowGateway {
+        if (connectionMode == ConnectionMode.DEMO) return factory.gateway(connectionMode, liveSettings, livePreferences)
+        return liveGateway ?: factory.gateway(connectionMode, liveSettings, livePreferences).also { liveGateway = it }
     }
 
     fun selectConnection(mode: ConnectionMode) {
-        if (busy || connectionMode == mode) return
+        if (!SYNTHETIC_UI || busy || connectionMode == mode) return
         val previous = connectionMode
         run(onDone = {
             connectionMode = mode
@@ -78,9 +59,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
             onDone()
         }) {
             try {
-                settings.endpoints(BuildConfig.DEBUG)
-                settings.releasePin()?.let { CatalogueAdmission(settings.runId, it, java.time.Clock.systemUTC(), MemoryCatalogueCheckpoint()) }
-                settings.socketFactory()
+                factory.validate(liveSettings = settings)
             } catch (_: Exception) {
                 throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
             }

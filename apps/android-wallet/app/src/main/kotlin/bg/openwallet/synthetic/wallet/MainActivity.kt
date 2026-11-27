@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WalletWindowProtection(this).enforce()
-        val captureAllowed = enableSyntheticCaptureIfRequested()
+        val captureStatus = windowProtectionStatus()
         enableEdgeToEdge()
 
         val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
                 LocalResources provides walletResources,
             ) {
                 WalletTheme {
-                    WalletApp(session, locale, captureAllowed) { selected ->
+                    WalletApp(session, locale, captureStatus) { selected ->
                         preferences.edit().putString("language", selected.languageTag).apply()
                         locale = selected
                     }

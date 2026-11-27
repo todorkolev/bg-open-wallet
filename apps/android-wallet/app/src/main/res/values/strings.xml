@@ -49,7 +49,6 @@
     <string name="backup_body">Wallet data stays out of backups and device transfers.</string>
     <string name="capture_title">Screenshot protection</string>
     <string name="capture_protected">Screen capture and recent-app previews are blocked.</string>
-    <string name="capture_qualification">Screen capture is enabled for this synthetic test session. Recent-app previews remain protected.</string>
     <string name="diagnostics_title">Local diagnostics</string>
     <string name="diagnostics_body">Only technical status codes are used. No wallet content is collected or sent.</string>
     <string name="profile_heading">Test profile</string>
@@ -66,6 +65,7 @@
     <string name="activation_pending_title">Waiting for activation evidence</string>
     <string name="activation_pending_body">This demo cannot verify the device key or recovery enrollment. Your wallet remains inactive.</string>
     <string name="activation_cancelled_body">You can start a new activation attempt when you’re ready.</string>
+    <string name="activation_live_provider">Set up this device for the wallet.</string>
     <string name="demo_provider">Synthetic Demo Mode · on-device provider</string>
     <string name="active_documents">Your documents</string>
     <string name="add_first_document">Add your first document</string>
@@ -396,7 +396,6 @@
     <string name="connection_edit">Edit connection</string>
     <string name="connection_verify">Verify catalogue connection</string>
     <string name="connection_verified">Catalogue signature and contents verified.</string>
-    <string name="connection_dev_hosts">Use HTTPS with a pinned synthetic root, or explicit HTTP to 10.0.2.2 or 127.0.0.1 with a port.</string>
     <string name="connection_tls_hosts">HTTPS uses the pinned synthetic root certificate for the configured test services.</string>
     <string name="connection_run">Synthetic run ID</string>
     <string name="connection_release_key">Release signing public key (Base64 SPKI)</string>

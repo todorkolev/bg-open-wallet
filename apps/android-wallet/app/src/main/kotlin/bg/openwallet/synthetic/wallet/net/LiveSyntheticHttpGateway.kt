@@ -1,8 +1,13 @@
 package bg.openwallet.synthetic.wallet.net
 
 import bg.openwallet.androidwallet.*
-import bg.openwallet.synthetic.wallet.demo.*
-import bg.openwallet.androidwallet.demo.SyntheticCorePrimitives
+import bg.openwallet.synthetic.wallet.gateway.*
+import bg.openwallet.synthetic.wallet.R
+import bg.openwallet.synthetic.wallet.json
+import bg.openwallet.synthetic.wallet.objectOf
+import bg.openwallet.synthetic.wallet.reference
+import bg.openwallet.synthetic.wallet.zkp.AgePredicateProver
+import bg.openwallet.synthetic.wallet.zkp.PredicateProofDetails
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.IOException
@@ -35,14 +40,18 @@ internal interface LivePresentationAuthorization {
 /** Owns the Live interface. Missing operations refuse explicitly and this gateway holds no demo provider. */
 internal class LiveSyntheticHttpGateway(
     settings: LiveSettings,
-    allowDevLoopback: Boolean,
+    private val transport: LiveTransportPolicy,
     checkpoints: CatalogueCheckpointStore,
     private val membershipAuthorization: LiveMembershipAuthorization? = null,
     private val presentationAuthorization: LivePresentationAuthorization? = null,
     clock: Clock = Clock.systemUTC(),
+    // Local security capabilities are supplied by the live factory and retained in the APK.
+    internal val signingKeys: PhysicalAndroidKeyBridge? = null,
+    internal val ageProver: AgePredicateProver? = null,
 ) : WalletFlowGateway, FullFlowGateway {
-    private val endpoints = configuration { settings.endpoints(allowDevLoopback) }
-    private val pinnedTls by lazy { configuration { settings.socketFactory() } }
+    private val endpoints = if (settings.bases.values.all(String::isBlank)) emptyMap()
+        else configuration { settings.endpoints(transport) }
+    private val pinnedTls by lazy { configuration { transport.socketFactory(settings) } }
     private val catalogue by lazy {
         configuration { settings.releasePin()?.let { CatalogueAdmission(settings.runId, it, clock, checkpoints) } }
     }
@@ -68,14 +77,14 @@ internal class LiveSyntheticHttpGateway(
     override suspend fun issuerCatalogue(): List<FullIssuer> {
         val admission = refreshCatalogue()
         val membership = membershipPolicy(admission) ?: return emptyList()
-        return listOf(FullIssuer.MEMBERSHIP_A).filter { membership["issuer"] == "https://${it.authority}" }
+        return listOf(LIVE_MEMBERSHIP_ISSUER).filter { membership["issuer"] == "https://${it.authority}" }
     }
 
     override suspend fun startMembership(issuer: FullIssuer, mode: MembershipMode): MembershipProgress {
         requireFull(issuer.country == "BG", FullIssue.CROSS_BORDER_ISSUANCE_BLOCKED)
         val admission = refreshCatalogue()
         val policy = membershipPolicy(admission)
-        requireFull(issuer == FullIssuer.MEMBERSHIP_A && policy?.get("issuer") == MEMBERSHIP_ORIGIN,
+        requireFull(issuer == LIVE_MEMBERSHIP_ISSUER && policy?.get("issuer") == MEMBERSHIP_ORIGIN,
             FullIssue.INVALID_ISSUANCE_MODE)
         val wireMode = if (mode == MembershipMode.REISSUE) "USER_REISSUANCE" else mode.name
         requireFull(wireMode in (policy?.get("modes") as? List<*>).orEmpty(), FullIssue.INVALID_ISSUANCE_MODE)
@@ -182,19 +191,19 @@ internal class LiveSyntheticHttpGateway(
         limit: Int = 65_536,
     ): WireResponse = withContext(Dispatchers.IO) {
         try {
-            val base = endpoints.getValue(service)
+            val base = endpoints[service] ?: throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
             val origin = URI(base.scheme, null, base.host, base.port, base.path + path, null, null)
-            val factory = if (base.scheme == "https") pinnedTls ?: throw LiveRefusal(LiveIssue.TRUST_REQUIRED) else null
+            val factory = if (base.scheme == "https") pinnedTls else null
             val connection = origin.toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
             try {
-                if (connection is HttpsURLConnection) connection.sslSocketFactory = requireNotNull(factory)
+                if (connection is HttpsURLConnection && factory != null) connection.sslSocketFactory = factory
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 4_000
                 connection.readTimeout = 5_000
                 connection.useCaches = false
                 connection.requestMethod = method
                 connection.setRequestProperty("Cache-Control", "no-store")
-                connection.setRequestProperty("User-Agent", "BG-Open-Wallet-Synthetic")
+                connection.setRequestProperty("User-Agent", transport.userAgent)
                 type?.let { connection.setRequestProperty("Accept", it) }
                 headers.forEach { (name, value) ->
                     require(value.length in 1..32_768 && value.all { it in ' '..'~' })
@@ -230,7 +239,7 @@ internal class LiveSyntheticHttpGateway(
     }
 
     private fun membershipPolicy(admission: CatalogueAdmission) =
-        SyntheticCorePrimitives.admittedMembership(admission.currentDocument("definition"))
+        WalletWireJson.admittedMembership(admission.currentDocument("definition"))
 
     private fun InputStream.boundedBody(limit: Int): ByteArray {
         val output = ByteArrayOutputStream()
@@ -276,6 +285,8 @@ internal class LiveSyntheticHttpGateway(
 
     private fun <T> configuration(block: () -> T): T = try {
         block()
+    } catch (refusal: LiveRefusal) {
+        throw refusal
     } catch (_: Exception) {
         throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
     }
@@ -309,7 +320,6 @@ internal class LiveSyntheticHttpGateway(
 
     override suspend fun startPeerHolder(): WalletOwnedMdocEngagement = unavailable()
     override suspend fun authorizePeerHolder(qrUri: String, trust: PeerTrust, consent: Boolean): Boolean = unavailable()
-    override suspend fun makeDemoPeer(trust: PeerTrust): ByteArray = unavailable()
     override suspend fun verifyPeer(envelope: ByteArray): Boolean {
         envelope.fill(0)
         unavailable()
@@ -341,3 +351,9 @@ internal class LiveSyntheticHttpGateway(
         const val compactCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_."
     }
 }
+internal const val MEMBERSHIP_ORIGIN = "https://membership.issuer.bg-open-wallet.test"
+internal const val CATALOGUE_MEMBERSHIP_PROFILE = "synthetic-generic-attestation-v1"
+internal val LIVE_MEMBERSHIP_ISSUER = FullIssuer(
+    "membership", URI(MEMBERSHIP_ORIGIN).host, "BG", "Membership issuer", R.string.catalogue_live_issuer,
+    uiId = "membership_a",
+)

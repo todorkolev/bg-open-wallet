@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BG Open Wallet</string>
+    <string name="connection_tls_hosts">HTTPS uses the system certificate authorities for the configured services.</string>
+    <string name="connection_run">Service run ID</string>
+    <string name="connection_trust_required">Configure the release signing key to verify the service catalogue.</string>
+    <string name="connection_tls_rejected">TLS verification failed. Check the service hostname and certificate.</string>
+    <string name="connection_flow_unavailable">This operation is unavailable for the current service connection.</string>
+    <string name="signing_key_boundary">Wallet signing key</string>
+</resources>

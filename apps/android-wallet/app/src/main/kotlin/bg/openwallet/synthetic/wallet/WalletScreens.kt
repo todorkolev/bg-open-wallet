@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.PidFormat
 import bg.openwallet.androidwallet.PidTransactionState
 import bg.openwallet.androidwallet.WalletUnitActivationState
-import bg.openwallet.synthetic.wallet.demo.*
+import bg.openwallet.synthetic.wallet.gateway.*
 import java.time.Instant
 
 @Composable
@@ -102,7 +102,7 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
                         Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
-                    if (!compact) CardPill(stringResource(R.string.synthetic_chip))
+                    if (SYNTHETIC_UI && !compact) CardPill(stringResource(R.string.synthetic_chip))
                 }
                 if (pid) {
                     val holder = listOf("given_name", "family_name").mapNotNull { item.claims[it] }
@@ -139,11 +139,8 @@ private fun CardPill(label: String) {
 }
 
 @Composable
-private fun issuerDisplay(item: WalletCredential): String = when (item.issuer) {
-    PID_ISSUER -> stringResource(R.string.pid_issuer_display)
-    AGE_ISSUER -> stringResource(R.string.age_issuer_display)
-    else -> FullIssuer.entries.firstOrNull { it.id == item.id }?.let { stringResource(it.label()) } ?: item.issuer
-}
+private fun issuerDisplay(item: WalletCredential): String =
+    item.localizedIssuerLabel()?.let { stringResource(it) } ?: item.issuer
 
 internal fun CredentialKind.title() = when (this) {
     CredentialKind.PID -> R.string.pid_card_title
@@ -213,7 +210,7 @@ internal fun ActivationScreen(
     onDocuments: () -> Unit,
 ) {
     ScreenContent(modifier) {
-        ScreenHeading(R.string.activation_title, R.string.demo_provider)
+        ScreenHeading(R.string.activation_title, if (SYNTHETIC_UI) R.string.demo_provider else R.string.activation_live_provider)
         StatusLabel(activation.state, "activation_state")
         if (activation.receipt != null) {
             InfoGroup(Modifier.testTag("activation_outcome").semantics { liveRegion = LiveRegionMode.Polite }) {
@@ -222,7 +219,7 @@ internal fun ActivationScreen(
             }
             if (activation.issue == ActivationIssue.REPLAY_REJECTED) BodyText(R.string.activation_replay_result)
             ActionButton(R.string.activation_go_documents, "activation_documents", onClick = onDocuments)
-            ActionButton(R.string.activation_replay_demo, "activation_replay", !session.busy, secondary = true) {
+            if (SYNTHETIC_UI) ActionButton(R.string.activation_replay_demo, "activation_replay", !session.busy, secondary = true) {
                 session.run { rejectActivationReplay() }
             }
         } else {
@@ -245,7 +242,7 @@ internal fun ActivationScreen(
                     }
                     ActivationStep.RECOVERY -> {
                         SectionHeading(R.string.activation_recovery_title)
-                        BodyText(R.string.activation_recovery_demo)
+                        if (SYNTHETIC_UI) BodyText(R.string.activation_recovery_demo)
                         ActionButton(R.string.activation_recovery, "recovery_enrol", !session.busy) {
                             session.run { confirmRecovery() }
                         }
@@ -256,7 +253,7 @@ internal fun ActivationScreen(
                         ActionButton(R.string.activation_finish, "activation_finish", !session.busy) {
                             session.run { finishActivation() }
                         }
-                        ActionButton(R.string.activation_failed_demo, "activation_fail_demo", !session.busy, secondary = true) {
+                        if (SYNTHETIC_UI) ActionButton(R.string.activation_failed_demo, "activation_fail_demo", !session.busy, secondary = true) {
                             session.run { finishActivation(failBootstrap = true) }
                         }
                     }
@@ -351,8 +348,8 @@ internal fun IssueScreen(
                     }
                 }
             }
-            ActionButton(R.string.issuance_failures, "issuance_scenarios", secondary = true) { demos = !demos }
-            if (demos) InfoGroup {
+            if (SYNTHETIC_UI) ActionButton(R.string.issuance_failures, "issuance_scenarios", secondary = true) { demos = !demos }
+            if (SYNTHETIC_UI && demos) InfoGroup {
                 ActionButton(R.string.failure_nonce, "demo_invalid_nonce", !session.busy && !hasPid, secondary = true) {
                     start(PidScenario.INVALID_NONCE)
                 }

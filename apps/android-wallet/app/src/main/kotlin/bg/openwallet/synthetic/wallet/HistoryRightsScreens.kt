@@ -36,7 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.*
-import bg.openwallet.synthetic.wallet.demo.*
+import bg.openwallet.synthetic.wallet.gateway.*
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -221,14 +221,14 @@ internal fun HistoryQuarantineScreen(modifier: Modifier, wallet: WalletSnapshot,
     var saved by remember { mutableStateOf<Boolean?>(null) }
     val evidence = wallet.quarantine
     val bytes = evidence?.let {
-        json(mapOf("ciphertext_sha256" to it.ciphertextDigest, "encrypted_bytes" to it.byteCount, "profile" to "synthetic-history-quarantine-v1"))
+        json(mapOf("ciphertext_sha256" to it.ciphertextDigest, "encrypted_bytes" to it.byteCount, "profile" to if (SYNTHETIC_UI) "synthetic-history-quarantine-v1" else "wallet-history-quarantine-v1"))
     }
     val save = fileSaver(bytes) { saved = it }
     ScreenContent(modifier) {
-        if (evidence == null) {
+        if (evidence == null && SYNTHETIC_UI) {
             ScreenHeading(R.string.history_quarantine_test, R.string.history_quarantine_warning)
             ActionButton(R.string.history_quarantine_test, "history_quarantine_trigger", !session.busy) { confirm = true }
-        } else {
+        } else if (evidence != null) {
             ScreenHeading(R.string.history_quarantine, R.string.history_quarantine_body)
             InfoGroup(Modifier.testTag("history_recovery_evidence")) {
                 SectionHeading(R.string.history_quarantine_evidence)
@@ -239,7 +239,7 @@ internal fun HistoryQuarantineScreen(modifier: Modifier, wallet: WalletSnapshot,
             SaveStatus(saved)
         }
     }
-    if (confirm) Confirmation(R.string.history_quarantine_test, R.string.history_quarantine_warning,
+    if (SYNTHETIC_UI && confirm) Confirmation(R.string.history_quarantine_test, R.string.history_quarantine_warning,
         R.string.history_quarantine_test, "history_quarantine_confirm", { confirm = false }) {
         session.run { quarantineHistory() }
     }

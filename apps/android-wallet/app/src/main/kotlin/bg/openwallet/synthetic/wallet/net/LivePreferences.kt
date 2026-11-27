@@ -3,7 +3,7 @@ package bg.openwallet.synthetic.wallet.net
 import android.content.SharedPreferences
 import bg.openwallet.androidwallet.CatalogueCheckpoint
 import bg.openwallet.androidwallet.CatalogueCheckpointStore
-import bg.openwallet.synthetic.wallet.demo.digest
+import bg.openwallet.synthetic.wallet.digest
 import java.io.IOException
 import java.time.Instant
 
