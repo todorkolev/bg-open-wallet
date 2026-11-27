@@ -1,144 +1,61 @@
 <div align="center">
 
-# BG Open Wallet
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/hero-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="media/diagrams/hero-light.svg">
+  <img src="media/diagrams/hero-light.svg" width="100%" alt="BG Open Wallet — отворен български EUDI портфейл">
+</picture>
 
-**Български отворен EUDI Wallet**
+<br/>
 
-Отворена референтна реализация на българска екосистема за<br/>
-Европейски портфейл за цифрова самоличност — eIDAS 2.0 · ARF
+**Отворена референтна реализация на българската екосистема за Европейски портфейл за цифрова самоличност.**<br/>
+Android и iOS портфейли, издатели на PID и атестации, проверители, доверие и статус, QES и плащания —
+по eIDAS 2.0 и ARF, свързани от край до край в профила `SYNTHETIC_FULL_V1`.
 
-<sub>Android · Jetpack Compose &nbsp;·&nbsp; iOS 17 · SwiftUI &nbsp;·&nbsp; Kotlin / JVM 25 &nbsp;·&nbsp; Go &nbsp;·&nbsp; PostgreSQL 18 &nbsp;·&nbsp; Keycloak 26.6.2 &nbsp;·&nbsp; Native Longfellow ZKP</sub>
-
-<sub>[Архитектура](#архитектура-накратко) &nbsp;·&nbsp; [Галерия](#галерия) &nbsp;·&nbsp; [Бърз старт](#бърз-старт) &nbsp;·&nbsp; [Сигурност](#сигурност-и-поверителност) &nbsp;·&nbsp; [Хранилище](#карта-на-хранилището) &nbsp;·&nbsp; [Документация](#откъде-да-започна)</sub>
+<sub>[Архитектура](#архитектура-накратко) &nbsp;·&nbsp; [Галерия](#галерия) &nbsp;·&nbsp; [Бърз старт](#бърз-старт) &nbsp;·&nbsp; [Сигурност](#сигурност-и-поверителност) &nbsp;·&nbsp; [Хранилище](#карта-на-хранилището) &nbsp;·&nbsp; [Документация](#откъде-да-започна) &nbsp;·&nbsp; [Статус](#статус-на-проекта)</sub>
 
 </div>
 
 <br/>
 
-Работно пространство за пълната target architecture на българска EUDI Wallet
-екосистема и нейното поетапно изграждане. Архитектурата обхваща Wallet Units,
-PID и attestation providers, verifier/RP ecosystem, trust/status, QES и payment
-integrations, lifecycle/recovery, regulatory operations и production assurance.
-Техническият пилот е първият release profile, а не граница на target системата.
+| Портфейли и устройства | Протоколи и криптография | Backend и сигурност |
+|---|---|---|
+| Android · Jetpack Compose<br/>iOS 17 · SwiftUI · Swift 6<br/>Android Proximity Verifier<br/>Keystore / StrongBox · Secure Enclave | ISO/IEC 18013-5 mDoc<br/>OpenID4VCI · OpenID4VP · SD-JWT VC<br/>Native Longfellow ZKP · `libzkp.so`<br/>PAdES подпис · TS10 миграция · TS12 SCA | Kotlin / JVM 25 BFF · Go transparency<br/>PostgreSQL 18 · Keycloak 26.6.2<br/>Nginx TLS 1.3 · 25/25 live Docker smoke<br/>`production` flavor · DEX boundary gate |
 
-> [!IMPORTANT]
-> **SYNTHETIC TEST / NOT CERTIFIED.** Активният engineering profile е
-> [`SYNTHETIC_FULL_V1`](baseline/test-profiles/synthetic-full-v1.yaml): само
-> generated data, test roots и synthetic peers. Target architecture не е
-> сертифициран или нотифициран национален портфейл и не представя временните
-> институционални допускания като окончателни решения. Всички controlled
-> requirements остават `NOT_ASSESSED`; приетият чрез `DEC-003`
-> [`SYNTHETIC_E2E_V1`](baseline/test-profiles/onboarding-synthetic-v1.yaml)
-> profile разрешава exact technical campaign след приложимите DoR, а real-data,
-> pilot, production и compliance promotion остават блокирани. Release profiles
-> могат да изключат capability само чрез изричен disabled/gated state, без да я
-> заличават от архитектурата.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/screenshots/preview-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="media/screenshots/preview-light.png">
+    <img src="media/screenshots/preview-light.png" width="100%" alt="Активен Android Wallet, OpenID4VP заявка с QR код в уеб проверителя, съгласие в портфейла и потвърдено пълнолетие в Android Proximity Verifier">
+  </picture>
+  <br/>
+  <sub><i>Реални кадри от този commit: активен портфейл · жива OpenID4VP заявка със scannable QR · WYSIWYS съгласие · потвърдено 18+ на място</i></sub>
+</p>
 
 ## Архитектура накратко
 
-Демо топологията на `SYNTHETIC_FULL_V1`, както я поднася
-[`infra/demo-stack`](infra/demo-stack/README.md). Пунктираните възли са target
-компоненти, които демото замества със synthetic material.
+Runtime топологията на `SYNTHETIC_FULL_V1`, както я поднася
+[`infra/demo-stack`](infra/demo-stack/README.md): Nginx е единствената публична
+точка и сервира read-only статичните UI активи, hardened Java 25 Kotlin BFF
+обработват auth и API, а Longfellow проверката работи в изолиран worker.
+Пунктираните възли са target компоненти, които демото замества със synthetic
+material.
 
-```mermaid
-flowchart LR
-    subgraph Clients["Клиенти"]
-        direction TB
-        AW["Android Wallet<br/>Jetpack Compose"]
-        IW["iOS Wallet<br/>SwiftUI · iOS 17"]
-        AV["Android Verifier<br/>ISO 18013-5"]
-        WP["Web portals<br/>Verifier · Operator · Self-care"]
-    end
-
-    EDGE["Nginx edge<br/>TLS 1.3 only · SNI + Host binding<br/>read-only static UI assets"]
-    WAF["OPS-PLATFORM ingress + WAF<br/>external DDoS boundary"]
-
-    subgraph Services["Domain services &amp; Zero-Node BFFs"]
-        direction TB
-        KT["Kotlin / JVM 25<br/>Wallet Provider + Self-care BFF · Operator BFF<br/>Verifier + BFF · PID · Attestation · Trust · Catalogue"]
-        GO["Go<br/>Transparency · Witness"]
-        VAL["Validation<br/>isolated Longfellow worker · prlimit"]
-    end
-
-    subgraph State["State, identity and keys"]
-        direction TB
-        PG[("PostgreSQL 18<br/>separate databases · Flyway")]
-        KC["Keycloak 26.6.2<br/>workforce realm · MFA gate"]
-        KEYS["OPS-KEYS broker"]
-    end
-
-    ZKP["libzkp.so<br/>native Longfellow on device"]
-
-    Clients --> EDGE --> KT
-    WAF -.-> EDGE
-    KT --> PG
-    KT --> GO
-    KT --> VAL
-    KT --> KC
-    KC --> PG
-    KT -.-> KEYS
-    AW --> ZKP
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/topology-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="media/diagrams/topology-light.svg">
+  <img src="media/diagrams/topology-light.svg" width="100%" alt="Runtime и security топология: клиенти, Nginx edge с TLS 1.3, Kotlin BFF и домейн услуги, изолиран Longfellow worker, PostgreSQL 18, Keycloak 26.6.2 и Go transparency">
+</picture>
 
 <details>
 <summary><b>Пълна target architecture</b></summary>
 <br/>
 
-```mermaid
-flowchart TB
-    Holder[Holder / representative] --> Wallet[Android / iOS Wallet]
-    Holder --> Selfcare[Independent self-care]
-
-    subgraph Issuance[Wallet provider and issuance]
-        WP[Wallet Provider / optional WUS]
-        PID[PID Provider]
-        Attest[Attestation Provider]
-        PReg[Provider Registry]
-        Catalog[Rulebook / schema catalogue]
-    end
-
-    subgraph Verification[RP and verification]
-        Verifier[Reference Verifier / RP SDK]
-        RPReg[RP Registry and certificate adapters]
-    end
-
-    subgraph Assurance[Trust, status and assurance]
-        Trust[Trust + Status]
-        Validation[Validation]
-        TLog[Transparency + Witness]
-        Incident[Incident orchestration]
-    end
-
-    subgraph Control[Production control plane]
-        Platform[Runtime + IAM + Keys]
-        Obs[Observability / security audit]
-        Evidence[Assurance evidence]
-    end
-
-    External["External sources, proofing, issuers, QTSP/preservation,<br/>RPs/CAs, TS2/TS11, payment, DPA/CIRAS, devices/distribution"]
-
-    Wallet --> WP
-    Wallet --> PID
-    Wallet --> Attest
-    Wallet <--> Verifier
-    Selfcare --> WP
-    Catalog --> PID
-    Catalog --> Attest
-    PReg --> Catalog
-    Verifier --> RPReg
-    Trust --> Wallet
-    Trust --> Verifier
-    Verifier --> Validation
-    WP --> TLog
-    PID --> TLog
-    Incident --> Trust
-    Platform --> Obs --> Incident
-    Obs --> Evidence
-    External <--> Issuance
-    External <--> Verification
-    External <--> Assurance
-    External <--> Control
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="media/diagrams/architecture-light.svg">
+  <img src="media/diagrams/architecture-light.svg" width="100%" alt="Пълна EUDI target architecture: holder, wallet и self-care, издаване, проверка, доверие и assurance, production control plane и външни системи">
+</picture>
 
 Диаграмата е ориентационен full-target view. Каноничните component/contract
 edges, release state и traceability са съответно в architecture, crosswalk и
@@ -187,7 +104,7 @@ Chromium при 1280 × 860.
   <tr>
     <td align="center"><img src="media/screenshots/android-wallet/payment-sca-bg.png" width="205" alt="Удостоверяване за плащане"/><br/><sub><i>TS12 плащане · два фактора</i></sub></td>
     <td align="center"><img src="media/screenshots/android-wallet/second-device-migration-bg.png" width="205" alt="Второ устройство"/><br/><sub><i>Второ устройство · TS10 миграция</i></sub></td>
-    <td align="center"><img src="media/screenshots/android-wallet/zkp-age18-bg.png" width="205" alt="Заявка за праг на възраст"/><br/><sub><i><code>AgeAtLeast18V1</code> · по-ранен fixture lane</i></sub></td>
+    <td align="center"><img src="media/screenshots/android-wallet/zkp-age18-bg.png" width="205" alt="Заявка за праг на възраст"/><br/><sub><i><code>AgeAtLeast18V1</code> · заявка преди доказателството</i></sub></td>
     <td></td>
   </tr>
 </table>
@@ -220,7 +137,7 @@ Simulator кадрите изискват macOS с Xcode 26.3+, затова т�
 <table>
   <tr>
     <td align="center"><img src="media/screenshots/web-portals/verifier-home-bg.png" width="420" alt="Референтен проверител"/><br/><sub><i>Verifier · PID заявка с декларирани цел, получател и срок</i></sub></td>
-    <td align="center"><img src="media/screenshots/web-portals/verifier-waiting-bg.png" width="420" alt="Изчакване на портфейла"/><br/><sub><i>Verifier · жива OpenID4VP заявка, same-device линк и QR payload</i></sub></td>
+    <td align="center"><img src="media/screenshots/web-portals/verifier-waiting-bg.png" width="420" alt="Изчакване на портфейла"/><br/><sub><i>Verifier · жива OpenID4VP заявка, scannable QR и same-device линк</i></sub></td>
   </tr>
   <tr>
     <td align="center"><img src="media/screenshots/web-portals/operator-audit-bg.png" width="420" alt="Одитен преглед"/><br/><sub><i>Operator · Audit viewer, изолиран модул (AUDITOR)</i></sub></td>
@@ -250,7 +167,7 @@ v2.24+, JDK 25, Node.js 24, Python 3, Bash, GNU tar и OpenSSL 3. Nginx слуш
 
 ```sh
 ./infra/demo-stack/up.sh
-node infra/demo-stack/smoke-live-docker.mjs   # 25 live проверки: TLS 1.3, Zero-Node BFF, Postgres, Keycloak, Go
+node infra/demo-stack/smoke-live-docker.mjs   # 25 live проверки: TLS 1.3, Kotlin BFF, Postgres, Keycloak, Go
 ./infra/demo-stack/down.sh
 ```
 
@@ -286,9 +203,9 @@ open apps/ios-wallet/BGOpenWallet.xcodeproj
 | Тема | Реализация | Граница в този profile |
 |---|---|---|
 | Ключове и flavors | Non-exportable Android Keystore / StrongBox и iOS Secure Enclave; compile-time `production` Android flavor с `verifyProductionBinaryBoundary` DEX gate (0 synthetic маркери); `OPS-KEYS` е единственият общ PKCS#11 caller в backend | `synthetic` flavor използва тестови roots и domain-isolated SoftHSM2; `assurance_claim: NONE` |
-| Edge | Nginx само с TLS 1.3, SNI и Host binding, TLS 1.2 се отхвърля; read-only static assets и услуги без директна експозиция | Live smoke (25/25) проверява edge-а и Zero-Node BFF топологията в Docker stack |
+| Edge | Nginx само с TLS 1.3, SNI и Host binding, TLS 1.2 се отхвърля; read-only static assets и услуги без директна експозиция | Live smoke (25/25) проверява edge-а и Kotlin BFF топологията в Docker stack |
 | WAF и DDoS | Target edge е `OPS-PLATFORM` ingress с WAF и L7 limits плюс външна volumetric-DDoS граница; Kotlin BFF-овете са vendor-agnostic чрез `trustedProxyCidrs` | Външният WAF не е част от локалния Docker stack; виж [deployment](docs/architecture/deployment.md) |
-| Runtime | **Zero-Node production портали** в Docker stack: Nginx сервира read-only статични активи за Operator, Verifier и Self-care, а hardened Java 25 Kotlin BFF обработва auth/API | Само synthetic test fixtures (Mailbox, TS12 PSP) и локалният dev runner ползват Node.js 24 |
+| Runtime | **Production портали без Node.js runtime** в Docker stack: Nginx сервира read-only статични активи за Operator, Verifier и Self-care, а hardened Java 25 Kotlin BFF обработва auth/API | Само synthetic test fixtures (Mailbox, TS12 PSP) и локалният dev runner ползват Node.js 24 |
 | WAL-036 | Без OS/cloud backup и platform indexing, защита от заснемане, без clipboard, re-authenticated криптиран експорт | Реализирано в synthetic apps; requirement статусът остава `NOT_ASSESSED` |
 | Longfellow ZKP | `AgeAtLeast18V1` чрез native `libzkp.so` на Android; backend проверката е в отделен JVM worker под `prlimit` (512 MiB, 5 s CPU) | Experimental profile без production assurance |
 | Unlinkability | PID и attestation отговорите, включително грешките, са padded; proximity verifier изтрива суровите данни от сесията след резултат | Без абсолютна unlinkability claim; виж [модела](docs/architecture/security-and-privacy.md) |
@@ -359,8 +276,13 @@ URL и пинован commit за всяко upstream repository, не него�
 каталога и умишлено не инициализират nested submodules, декларирани от външните
 repositories.
 
----
+## Статус на проекта
 
-<sub>Engineering-оценките в това хранилище са процедурни и не са сертификация,
-нотификация или production одобрение. Официален Trust Mark, qualified service
-claims и правно действие са извън synthetic профилите.</sub>
+BG Open Wallet е независима отворена референтна реализация, а не сертифициран
+или нотифициран национален портфейл. Профилите
+[`SYNTHETIC_FULL_V1`](baseline/test-profiles/synthetic-full-v1.yaml) и
+[`SYNTHETIC_E2E_V1`](baseline/test-profiles/onboarding-synthetic-v1.yaml)
+използват само генерирани данни, тестови roots и synthetic peers; controlled
+requirements остават `NOT_ASSESSED`, а real-data, pilot и production promotion
+са блокирани. Engineering-оценките са процедурни и не са сертификация,
+нотификация или production одобрение.

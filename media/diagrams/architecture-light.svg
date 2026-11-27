@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" role="img" aria-labelledby="title desc">
+<title id="title">BG Open Wallet — full EUDI target architecture</title>
+<desc id="desc">Holder, wallet и self-care; wallet provider и издаване; RP и проверка; доверие, статус и assurance; production control plane; външни системи.</desc>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBFCFE"/><stop offset="1" stop-color="#EEF3F9"/></linearGradient><pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#DCE4EF" stroke-width="1"/></pattern><filter id="sh" x="-10%" y="-10%" width="120%" height="140%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0E1A2B" flood-opacity="0.06"/></filter><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6B7C93"/></marker><marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0B8F78"/></marker></defs>
+<rect x="1" y="1" width="1198" height="758" rx="18" fill="url(#bg)" stroke="#D3DCE8"/>
+<rect x="1" y="1" width="1198" height="758" rx="18" fill="url(#grid)" opacity="0.45"/>
+<g class="node"><rect x="186" y="28" width="260" height="52" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="200" y="59.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#13315C" text-anchor="start">Holder / представител</text>
+</g>
+<path d="M216 80 V100 H135 V124" fill="none" stroke="#6B7C93" stroke-width="1.6" marker-end="url(#ah)" stroke-linejoin="round"/>
+<path d="M427 80 V124" fill="none" stroke="#6B7C93" stroke-width="1.6" marker-end="url(#ah)" stroke-linejoin="round"/>
+<g class="node"><rect x="40" y="126" width="190" height="66" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="54" y="152.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#0E1A2B" text-anchor="start">Self-care</text>
+<text x="54" y="173.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">независим портал</text>
+</g>
+<g class="node"><rect x="262" y="126" width="330" height="66" rx="10" fill="#E3F5F1" stroke="#7CCFBF" stroke-width="1.2" filter="url(#sh)"/>
+<text x="276" y="152.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="650" fill="#0E1A2B" text-anchor="start">Android / iOS Wallet</text>
+<text x="276" y="173.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">Wallet Unit · StrongBox / Secure Enclave</text>
+</g>
+<g><rect x="904" y="28" width="256" height="104" rx="12" fill="#FFFFFF" stroke="#D3DCE8"/>
+<text x="920" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#7A889C" text-anchor="start" letter-spacing="1.6">ЛЕГЕНДА</text>
+<line x1="920" y1="76" x2="952" y2="76" stroke="#6B7C93" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="962" y="80" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4E5E74" text-anchor="start">основен поток</text>
+<line x1="920" y1="104" x2="952" y2="104" stroke="#A87B1F" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="962" y="108" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4E5E74" text-anchor="start">граница към външни системи</text>
+</g>
+<g class="group"><rect x="40" y="252" width="256" height="356" rx="14" fill="#F5F8FC" stroke="#D3DCE8"/>
+<text x="56" y="280" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#13315C" text-anchor="start">Портфейл и издаване</text>
+<text x="56" y="299" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#7A889C" text-anchor="start" letter-spacing="0.4">WALLET PROVIDER · ISSUANCE</text>
+</g>
+<g class="node"><rect x="54" y="314" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="68" y="335.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Wallet Provider</text>
+<text x="68" y="354.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">по избор WUS</text>
+</g>
+<g class="node"><rect x="54" y="372" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="68" y="393.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">PID Provider</text>
+<text x="68" y="412.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">mDoc · SD-JWT VC</text>
+</g>
+<g class="node"><rect x="54" y="430" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="68" y="451.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Attestation Provider</text>
+<text x="68" y="470.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">атрибути и пълномощия</text>
+</g>
+<g class="node"><rect x="54" y="488" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="68" y="517.4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Provider Registry</text>
+</g>
+<g class="node"><rect x="54" y="546" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="68" y="567.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Rulebook каталог</text>
+<text x="68" y="586.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">схеми · правила</text>
+</g>
+<g class="group"><rect x="328" y="252" width="256" height="356" rx="14" fill="#F5F8FC" stroke="#D3DCE8"/>
+<text x="344" y="280" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#13315C" text-anchor="start">RP и проверка</text>
+<text x="344" y="299" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#7A889C" text-anchor="start" letter-spacing="0.4">RELYING PARTIES · VERIFICATION</text>
+</g>
+<g class="node"><rect x="342" y="314" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="356" y="335.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Reference Verifier</text>
+<text x="356" y="354.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">RP SDK · web · proximity</text>
+</g>
+<g class="node"><rect x="342" y="372" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="356" y="393.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">RP Registry</text>
+<text x="356" y="412.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">certificate adapters</text>
+</g>
+<g class="group"><rect x="616" y="252" width="256" height="356" rx="14" fill="#F5F8FC" stroke="#D3DCE8"/>
+<text x="632" y="280" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#13315C" text-anchor="start">Доверие и assurance</text>
+<text x="632" y="299" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#7A889C" text-anchor="start" letter-spacing="0.4">TRUST · STATUS · ASSURANCE</text>
+</g>
+<g class="node"><rect x="630" y="314" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="644" y="335.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Trust + Status</text>
+<text x="644" y="354.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">trust lists · статус</text>
+</g>
+<g class="node"><rect x="630" y="372" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="644" y="393.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Validation</text>
+<text x="644" y="412.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">изолиран Longfellow worker</text>
+</g>
+<g class="node"><rect x="630" y="430" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="644" y="451.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Transparency + Witness</text>
+<text x="644" y="470.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">Go</text>
+</g>
+<g class="node"><rect x="630" y="488" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="644" y="517.4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Incident оркестрация</text>
+</g>
+<g class="group"><rect x="904" y="252" width="256" height="356" rx="14" fill="#F5F8FC" stroke="#D3DCE8"/>
+<text x="920" y="280" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#13315C" text-anchor="start">Production control plane</text>
+<text x="920" y="299" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#7A889C" text-anchor="start" letter-spacing="0.4">RUNTIME · IAM · KEYS</text>
+</g>
+<g class="node"><rect x="918" y="314" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="932" y="335.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Runtime + IAM + Keys</text>
+<text x="932" y="354.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">OPS-PLATFORM · OPS-KEYS</text>
+</g>
+<g class="node"><rect x="918" y="372" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="932" y="393.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Observability</text>
+<text x="932" y="412.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="start">security audit</text>
+</g>
+<g class="node"><rect x="918" y="430" width="228" height="48" rx="10" fill="#FFFFFF" stroke="#B9C6D6" stroke-width="1.2" filter="url(#sh)"/>
+<text x="932" y="459.4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="650" fill="#0E1A2B" text-anchor="start">Assurance evidence</text>
+</g>
+<text x="342" y="452" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#7A889C" text-anchor="start" letter-spacing="1.4">ПРОТОКОЛИ</text>
+<rect x="342" y="466" width="228" height="28" rx="14" fill="#E8EEF7" stroke="#D3DCE8"/>
+<text x="356" y="485" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#13315C" text-anchor="start">OpenID4VP</text>
+<rect x="342" y="502" width="228" height="28" rx="14" fill="#E8EEF7" stroke="#D3DCE8"/>
+<text x="356" y="521" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#13315C" text-anchor="start">ISO/IEC 18013-5</text>
+<rect x="342" y="538" width="228" height="28" rx="14" fill="#E8EEF7" stroke="#D3DCE8"/>
+<text x="356" y="557" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#13315C" text-anchor="start">SD-JWT VC · mDoc</text>
+<rect x="342" y="574" width="228" height="28" rx="14" fill="#E8EEF7" stroke="#D3DCE8"/>
+<text x="356" y="593" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#13315C" text-anchor="start">WYSIWYS съгласие</text>
+<path d="M135 192 V250" fill="none" stroke="#6B7C93" stroke-width="1.6" marker-end="url(#ah)" stroke-linejoin="round"/>
+<text x="145" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#7A889C" text-anchor="start">lifecycle</text>
+<path d="M282 192 V250" fill="none" stroke="#6B7C93" stroke-width="1.6" marker-end="url(#ah)" stroke-linejoin="round"/>
+<text x="292" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#7A889C" text-anchor="start">OpenID4VCI</text>
+<path d="M456 194 V250" fill="none" stroke="#6B7C93" stroke-width="1.6" marker-start="url(#ah)" marker-end="url(#ah)" stroke-linejoin="round"/>
+<text x="466" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#7A889C" text-anchor="start">OpenID4VP · ISO 18013-5</text>
+<path d="M744 250 V159 H594" fill="none" stroke="#6B7C93" stroke-width="1.6" marker-end="url(#ah)" stroke-linejoin="round"/>
+<text x="612" y="151" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#7A889C" text-anchor="start">trust lists · статус</text>
+<path d="M614 338 H586" fill="none" stroke="#6B7C93" stroke-width="1.6" marker-end="url(#ah)" stroke-linejoin="round"/>
+<path d="M586 396 H614" fill="none" stroke="#6B7C93" stroke-width="1.6" marker-end="url(#ah)" stroke-linejoin="round"/>
+<path d="M902 396 H874" fill="none" stroke="#6B7C93" stroke-width="1.6" marker-end="url(#ah)" stroke-linejoin="round"/>
+<path d="M168.0 612 V648" stroke="#A87B1F" stroke-width="1.6" stroke-dasharray="6 4" fill="none"/>
+<path d="M456.0 612 V648" stroke="#A87B1F" stroke-width="1.6" stroke-dasharray="6 4" fill="none"/>
+<path d="M744.0 612 V648" stroke="#A87B1F" stroke-width="1.6" stroke-dasharray="6 4" fill="none"/>
+<path d="M1032.0 612 V648" stroke="#A87B1F" stroke-width="1.6" stroke-dasharray="6 4" fill="none"/>
+<g class="node"><rect x="40" y="652" width="1120" height="80" rx="14" fill="#FBF3E2" stroke="#A87B1F" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="600" y="684" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#0E1A2B" text-anchor="middle">Външни системи и authority граници</text>
+<text x="600" y="710" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4E5E74" text-anchor="middle">Източници и proofing · издатели · QTSP / preservation · RP и CA · TS2 / TS11 · плащания · DPA / CIRAS · устройства и дистрибуция</text>
+</g>
+</svg>
