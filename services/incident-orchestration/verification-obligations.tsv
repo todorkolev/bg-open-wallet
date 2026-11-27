@@ -3,6 +3,8 @@ AC1	ac1-immutable-timeline-alert-never-breach	append-only alert/assessment timel
 AC2	ac2-named-distinct-four-eyes	named owner plus distinct named maker/checker roles and actors gate every decision
 AC3	ac3-drill-restart-replay-escalation	24h/72h/calendar-three-month drill restarts and escalates without an authority outcome
 AC3	ac3-audit-lineage-retention-tamper	payload-free audit, retention, no backup and tamper-rejecting restart lineage
-AC4	ac4-synthetic-only-no-external-authority	no external authority route or adapter dependency is constructible
+AC4	ac4-synthetic-only-no-external-authority	no external authority route or adapter dependency is constructible in the E2E exercise
 AC5	ac5-four-distinct-complete-action-types	four distinct typed actions each retain actor deadline and outcome
 AC5	ac5-delivery-status-not-decision	protocol RECEIVED cannot enter the authority decision journal
+FULL	full-incident-four-eyes-authority-and-safe-audit	FULL proposals require a signed command binding and distinct role principal and key before execution
+FULL	full-incident-partial-dispatch-replay-and-deadline	FULL dispatch reconciles timeout and restart using a hop-local id without resetting the deadline

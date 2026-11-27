@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 
 private class MutableClock(var now: Instant) { fun read(): Instant = now }
 
@@ -224,7 +225,30 @@ private fun ac4PayloadFreeAuditAndRetention() {
     check(f.adapter.metadataCount() == 0)
 }
 
+private fun fullGovernedDispatch() {
+    val now = Instant.parse("2026-11-27T10:00:00Z")
+    var calls = 0
+    var behavior = SyntheticSinkBehavior.TIMEOUT
+    val adapter = GovernedIncidentNotification("full-incident-run-001", { now }) { calls++; behavior }
+    val notice = GovernedNotice(UUID.randomUUID(), Recipient.COMMISSION, 1, now, now, now.plusSeconds(900))
+    check(adapter.dispatch(notice) == GovernedHandoff.Failed(IncidentRefusal.TIMEOUT, true))
+    behavior = SyntheticSinkBehavior.RETRYABLE_FAILURE
+    check(adapter.dispatch(notice) == GovernedHandoff.Pending(HandoffState.FAILED_RETRYABLE))
+    behavior = SyntheticSinkBehavior.ACCEPT_PROTOCOL
+    check(adapter.dispatch(notice) == GovernedHandoff.Committed)
+    check(adapter.dispatch(notice) == GovernedHandoff.Committed && calls == 3)
+    check(adapter.dispatch(notice.copy(recipient = Recipient.NATIONAL_SPOC)) ==
+        GovernedHandoff.Failed(IncidentRefusal.REPLAY_CONFLICT, false))
+    check(adapter.dispatch(notice.copy(dispatchId = UUID.randomUUID())) == GovernedHandoff.Committed)
+    val audit = adapter.auditRecords()
+    check(audit.filter { it.toState == HandoffState.RECEIVED }.map { it.handleDigest }.distinct().size == 2)
+    check(notice.dispatchId.toString() !in audit.toString())
+    val elapsed = notice.copy(dispatchId = UUID.randomUUID(), deadline = now)
+    check(adapter.dispatch(elapsed) == GovernedHandoff.Failed(IncidentRefusal.MISSED_DEADLINE_RISK, false))
+}
+
 private val tests = linkedMapOf<String, () -> Unit>(
+    "full-governed-dispatch-replay-and-hop-isolation" to ::fullGovernedDispatch,
     "ac2-seven-states-transition-idempotency" to ::ac2SevenStatesTransitionMatrixAndIdempotency,
     "ac2-recipient-version-packages-corrections" to ::ac2RecipientVersionPackagesAndCorrections,
     "ac4-typed-refusal-matrix" to ::ac4TypedRefusalMatrix,

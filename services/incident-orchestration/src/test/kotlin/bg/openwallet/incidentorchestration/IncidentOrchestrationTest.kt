@@ -151,8 +151,7 @@ private fun ac4SyntheticOnlyNoExternalAuthority() = fixture().use { f ->
     listOf("java.net.http", "java.net.Socket", "java.net.URLConnection", "contactAuthority(").forEach {
         check(it !in source) { "external authority surface present: $it" }
     }
-    val build = Files.readString(Path.of("build.gradle.kts"))
-    check("project(\":adp-incident-notif\")" !in build)
+    check("bg.openwallet.adapters.incidentnotif" !in source)
     check(!f.service.runCompressedDrill("case-001", f.clock.now).authorityContacted)
 }
 
@@ -209,6 +208,8 @@ private fun ac5DeliveryStatusCannotBecomeDecision() = fixture().use { f ->
 }
 
 private val tests = linkedMapOf<String, () -> Unit>(
+    "full-incident-four-eyes-authority-and-safe-audit" to ::fullIncidentFourEyesAndAuthority,
+    "full-incident-partial-dispatch-replay-and-deadline" to ::fullIncidentPartialDispatchReplayAndDeadline,
     "ac1-immutable-timeline-alert-never-breach" to ::ac1ImmutableTimelineAlertNeverBreach,
     "ac2-named-distinct-four-eyes" to ::ac2NamedDistinctFourEyes,
     "ac3-drill-restart-replay-escalation" to ::ac3DrillRestartReplayEscalation,

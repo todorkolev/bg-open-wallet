@@ -12,20 +12,23 @@ val testClasses = layout.buildDirectory.dir("classes/test")
 val mainSources = fileTree(componentRoot.resolve("src/main/kotlin")) { include("**/*.kt") }
 val testSources = fileTree(componentRoot.resolve("src/test/kotlin")) { include("**/*.kt") }
 
+val notificationClasses = project(":adp-incident-notif").layout.buildDirectory.dir("classes/main")
+
 val compileKotlin by tasks.registering(JavaExec::class) {
     group = "build"
     description = "Compiles the synthetic incident orchestration service"
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(mainSources)
+    dependsOn(":adp-incident-notif:compileKotlin")
+    inputs.files(mainSources, notificationClasses)
     outputs.dir(mainClasses)
     doFirst {
         args(
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
-            "-classpath", kotlinRuntime.asPath,
+            "-classpath", files(kotlinRuntime, notificationClasses).asPath,
             "-d", mainClasses.get().asFile.absolutePath,
             "-jvm-target", "25",
             *mainSources.files.sortedBy { it.path }.map { it.absolutePath }.toTypedArray(),
@@ -40,14 +43,14 @@ val compileTestKotlin by tasks.registering(JavaExec::class) {
     mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
     classpath = compilerClasspath
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Djansi.tmpdir=/work")
-    inputs.files(testSources)
+    inputs.files(testSources, mainClasses, notificationClasses)
     outputs.dir(testClasses)
     doFirst {
         args(
             "-Werror",
             "-no-stdlib",
             "-no-reflect",
-            "-classpath", files(mainClasses, kotlinRuntime).asPath,
+            "-classpath", files(mainClasses, notificationClasses, kotlinRuntime).asPath,
             "-d", testClasses.get().asFile.absolutePath,
             "-Xfriend-paths=${mainClasses.get().asFile.absolutePath}",
             "-jvm-target", "25",
@@ -61,7 +64,7 @@ val incidentOrchestrationTest by tasks.registering(JavaExec::class) {
     description = "Runs synthetic incident orchestration regressions"
     dependsOn(compileTestKotlin)
     mainClass.set("bg.openwallet.incidentorchestration.IncidentOrchestrationTestKt")
-    classpath = files(testClasses, mainClasses, kotlinRuntime)
+    classpath = files(testClasses, mainClasses, notificationClasses, kotlinRuntime)
     workingDir(componentRoot)
     providers.gradleProperty("incidentOrchestrationTestName").orNull?.let { args("--test", it) }
 }

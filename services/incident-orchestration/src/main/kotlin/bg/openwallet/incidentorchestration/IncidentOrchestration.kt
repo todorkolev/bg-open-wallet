@@ -529,7 +529,7 @@ private fun canonicalMetadata(metadata: Map<String, String>): String = metadata.
     "${it.key.length}:${it.key}${it.value.length}:${it.value}"
 }
 
-private fun digestStrings(vararg values: String): String {
+internal fun digestStrings(vararg values: String): String {
     val digest = MessageDigest.getInstance("SHA-256")
     values.forEach { value ->
         val bytes = value.toByteArray(Charsets.UTF_8)

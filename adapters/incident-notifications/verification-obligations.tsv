@@ -4,3 +4,4 @@ AC2	ac2-recipient-version-packages-corrections	INC-003 packages are protected an
 AC4	ac4-typed-refusal-matrix	unknown recipient approval schema key upload timeout and deadline risks remain typed failures
 AC4	ac4-no-real-dispatch-by-construction	in-memory .test sink and refusing provider stub expose no network lifecycle or fallback surface
 AC4	ac4-payload-free-audit-retention	audit cannot carry payload and payload/metadata purge within 24h/30d without backup
+FULL	full-governed-dispatch-replay-and-hop-isolation	FULL receipts are typed synthetic outcomes and audit contains only adapter-local digests

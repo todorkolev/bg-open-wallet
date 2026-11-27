@@ -107,6 +107,9 @@ private fun writeReceipt(
 }
 
 private val regressions: List<Regression> = listOf(
+    Regression("full-workforce-closed-catalogue-and-module-scope", ::workforceCatalogueAndScope),
+    Regression("full-workforce-registrar-four-eyes", ::workforceFourEyes),
+    Regression("full-workforce-fresh-webauthn", ::workforceMfa),
     Regression("canon-contract-and-state-schema-bind-the-execution-model") {
         Canon.verifyContractSources()
         scratch("canon-corruption") { root ->

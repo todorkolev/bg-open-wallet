@@ -12,7 +12,7 @@ internal enum class PrivilegedState {
     REVIEWED,
 }
 
-internal enum class HumanRole { MAKER, CHECKER, KEY_CUSTODIAN, AUDITOR }
+internal enum class HumanRole { MAKER, CHECKER, KEY_CUSTODIAN, AUDITOR, REGISTRAR }
 
 internal data class HumanIdentity(
     val subjectId: String,

@@ -195,11 +195,19 @@ private object SyntheticTestSink {
  * In-memory synthetic handoff only. No HTTP/socket client, provider credential, official alternate,
  * lifecycle decision or authority operation is representable by this class.
  */
-class SyntheticIncidentNotification(
+class SyntheticIncidentNotification private constructor(
     val profileId: String,
     val runId: String,
     private val clock: () -> Instant,
+    private val governedFull: Boolean,
 ) {
+    constructor(profileId: String, runId: String, clock: () -> Instant) : this(profileId, runId, clock, false)
+
+    internal companion object {
+        fun full(runId: String, clock: () -> Instant) =
+            SyntheticIncidentNotification(FULL_NOTIFICATION_PROFILE, runId, clock, true)
+    }
+
     val sinkEndpoint: URI = SyntheticTestSink.endpoint
     val storagePolicy = StoragePolicy()
 
@@ -213,10 +221,11 @@ class SyntheticIncidentNotification(
     private val audit = ConcurrentLinkedQueue<AuditRecord>()
 
     init {
-        require(profileId == INCIDENT_NOTIFICATION_PROFILE_ID)
+        require(profileId == if (governedFull) FULL_NOTIFICATION_PROFILE else INCIDENT_NOTIFICATION_PROFILE_ID)
         require(runId.matches(Regex("^[A-Za-z0-9_-]{16,64}${'$'}")))
     }
 
+    @Synchronized
     fun submit(request: PackageRequest): SubmissionResult {
         val recipient = Recipient.entries.firstOrNull { it.name == request.recipientCode }
             ?: return SubmissionResult.Refused(IncidentRefusal.UNKNOWN_RECIPIENT)
@@ -236,7 +245,7 @@ class SyntheticIncidentNotification(
         }
         val canonicalPayload = canonicalPayload(request, recipient, originalId)
         val requestDigest = sha256(canonicalPayload)
-        val requestKey = "$recipient:${request.version}"
+        val requestKey = if (governedFull) request.requestId else "$recipient:${request.version}"
         acceptedRequestKeys[requestKey]?.let { priorDigest ->
             if (priorDigest != requestDigest) return SubmissionResult.Refused(IncidentRefusal.REPLAY_CONFLICT)
             val prior = packages.values.single { it.requestKey == requestKey }
@@ -255,13 +264,14 @@ class SyntheticIncidentNotification(
             now.plus(PAYLOAD_RETENTION), now.plus(PAYLOAD_RETENTION).plus(PAYLOAD_PURGE_WINDOW),
             now.plus(METADATA_RETENTION), request.fields.deadline, HandoffState.QUEUED,
         )
-        if (acceptedRequestKeys.putIfAbsent(requestKey, requestDigest) != null) return submit(request)
+        acceptedRequestKeys[requestKey] = requestDigest
         check(packages.putIfAbsent(handle.opaqueValue, record) == null)
         check(packageIds.putIfAbsent(packageId, record) == null)
         appendAudit(record, null, HandoffState.QUEUED)
         return SubmissionResult.Accepted(reference, QueuedReceipt(reference), protection, replayed = false)
     }
 
+    @Synchronized
     fun handoff(
         handle: PackageHandle,
         suppliedProfileId: String,
@@ -298,6 +308,7 @@ class SyntheticIncidentNotification(
         }
     }
 
+    @Synchronized
     fun expireAndPurge(): List<HandoffReceipt> {
         val now = clock()
         val receipts = mutableListOf<HandoffReceipt>()
