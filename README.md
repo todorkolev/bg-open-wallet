@@ -20,7 +20,7 @@ Android и iOS портфейли, издатели на PID и атестаци
 
 | Портфейли и устройства | Протоколи и криптография | Backend и сигурност |
 |---|---|---|
-| Android · Jetpack Compose<br/>iOS 17 · SwiftUI · Swift 6<br/>Android Proximity Verifier<br/>Keystore / StrongBox · Secure Enclave | ISO/IEC 18013-5 mDoc<br/>OpenID4VCI · OpenID4VP · SD-JWT VC<br/>Native Longfellow ZKP · `libzkp.so`<br/>PAdES подпис · TS10 миграция · TS12 SCA | Kotlin / JVM 25 BFF · Go transparency<br/>PostgreSQL 18 · Keycloak 26.6.2<br/>Nginx TLS 1.3 · 25/25 live Docker smoke<br/>`production` flavor · DEX boundary gate |
+| Android · Jetpack Compose<br/>iOS 17 · SwiftUI · Swift 6<br/>Android Proximity Verifier<br/>Keystore / StrongBox · Secure Enclave | ISO/IEC 18013-5 mDoc<br/>OpenID4VCI · OpenID4VP · SD-JWT VC<br/>Native Longfellow ZKP · `libzkp.so`<br/>PAdES подпис · TS10 миграция · TS12 SCA | Kotlin / JVM 25 BFF · Go transparency<br/>PostgreSQL 18 · Keycloak 26.6.2<br/>Nginx TLS 1.3 · 27/27 live Docker smoke<br/>`production` flavor · DEX boundary gate |
 
 <p align="center">
   <picture>
@@ -167,7 +167,7 @@ v2.24+, JDK 25, Node.js 24, Python 3, Bash, GNU tar и OpenSSL 3. Nginx слуш
 
 ```sh
 ./infra/demo-stack/up.sh
-node infra/demo-stack/smoke-live-docker.mjs   # 25 live проверки: TLS 1.3, Kotlin BFF, Postgres, Keycloak, Go
+node infra/demo-stack/smoke-live-docker.mjs   # 27 live проверки: TLS 1.3, Kotlin BFF, Postgres роли, Keycloak, Go
 ./infra/demo-stack/down.sh
 ```
 
@@ -203,7 +203,7 @@ open apps/ios-wallet/BGOpenWallet.xcodeproj
 | Тема | Реализация | Граница в този profile |
 |---|---|---|
 | Ключове и flavors | Non-exportable Android Keystore / StrongBox и iOS Secure Enclave; compile-time `production` Android flavor с `verifyProductionBinaryBoundary` DEX gate (0 synthetic маркери); `OPS-KEYS` е единственият общ PKCS#11 caller в backend | `synthetic` flavor използва тестови roots и domain-isolated SoftHSM2; `assurance_claim: NONE` |
-| Edge | Nginx само с TLS 1.3, SNI и Host binding, TLS 1.2 се отхвърля; read-only static assets и услуги без директна експозиция | Live smoke (25/25) проверява edge-а и Kotlin BFF топологията в Docker stack |
+| Edge | Nginx само с TLS 1.3, SNI и Host binding, TLS 1.2 се отхвърля; read-only static assets и услуги без директна експозиция | Live smoke (27/27) проверява edge-а, PostgreSQL ролите и Kotlin BFF топологията в Docker stack |
 | WAF и DDoS | Target edge е `OPS-PLATFORM` ingress с WAF и L7 limits плюс външна volumetric-DDoS граница; Kotlin BFF-овете са vendor-agnostic чрез `trustedProxyCidrs` | Външният WAF не е част от локалния Docker stack; виж [deployment](docs/architecture/deployment.md) |
 | Runtime | **Production портали без Node.js runtime** в Docker stack: Nginx сервира read-only статични активи за Operator, Verifier и Self-care, а hardened Java 25 Kotlin BFF обработва auth/API | Само synthetic test fixtures (Mailbox, TS12 PSP) и локалният dev runner ползват Node.js 24 |
 | WAL-036 | Без OS/cloud backup и platform indexing, защита от заснемане, без clipboard, re-authenticated криптиран експорт | Реализирано в synthetic apps; requirement статусът остава `NOT_ASSESSED` |

@@ -22,6 +22,8 @@ import bg.openwallet.validationservice.FullIssuerBinding
 import bg.openwallet.validationservice.FullSdJwtVerifier
 import bg.openwallet.validationservice.LoadedAgeCircuit
 import bg.openwallet.validationservice.LocalStatus
+import bg.openwallet.validationservice.PidSdJwtIssuerTrust
+import bg.openwallet.validationservice.ValidationService
 import com.upokecenter.cbor.CBORObject
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -355,9 +357,14 @@ private class FullFixture(beforeAgeValidation: () -> Unit = {}) : AutoCloseable 
             return if (type == FullCredentialType.MEMBERSHIP) membershipStatus else LocalStatus.VALID
         }
     })
-    private val pidValidation = ValidatedPidPresentation(clock, root.encoded, PidStatusProjection { uri, index, _ ->
-        if (uri == statusUri("https://pid.bg-open-wallet.test") && index == 7) LocalStatus.VALID else LocalStatus.UNKNOWN
-    })
+    private val pidValidation = ValidatedPidPresentation(
+        clock,
+        root.encoded,
+        PidStatusProjection { uri, index, _ ->
+            if (uri == statusUri("https://pid.bg-open-wallet.test") && index == 7) LocalStatus.VALID else LocalStatus.UNKNOWN
+        },
+        ValidationService(PidSdJwtIssuerTrust("https://pid.bg-open-wallet.test", listOf(pid.key.public.encoded))),
+    )
     val ageBuilder = builder(age)
     private val intermediaryBuilder = builder(intermediary)
     private val paymentBuilder = builder(payment)

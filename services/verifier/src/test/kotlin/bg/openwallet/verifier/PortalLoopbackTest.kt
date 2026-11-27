@@ -1,6 +1,8 @@
 package bg.openwallet.verifier
 
 import bg.openwallet.validationservice.LocalStatus
+import bg.openwallet.validationservice.PidSdJwtIssuerTrust
+import bg.openwallet.validationservice.ValidationService
 import com.sun.net.httpserver.HttpServer
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.BasicConstraints
@@ -40,9 +42,14 @@ internal fun portalLoopbackSmoke() {
     val genesis = registryProjection(access.projection, registryKey, START, "REGISTERED")
     registry.accept(listOf(genesis))
     check(registry.registeredBinding(RUN, access.projection.rpId) == access.projection)
-    val validator = ValidatedPidPresentation(clock, rootCert.encoded, PidStatusProjection { uri, index, _ ->
-        if (uri == LIST_URI && index == 9) LocalStatus.VALID else LocalStatus.UNKNOWN
-    })
+    val validator = ValidatedPidPresentation(
+        clock,
+        rootCert.encoded,
+        PidStatusProjection { uri, index, _ ->
+            if (uri == LIST_URI && index == 9) LocalStatus.VALID else LocalStatus.UNKNOWN
+        },
+        ValidationService(PidSdJwtIssuerTrust("https://pid.bg-open-wallet.test", listOf(issuer.public.encoded))),
+    )
     val token = b64Url(entropy.bytes(32))
     val address = InetSocketAddress("127.0.0.1", 0)
     val builder = OnlineRequestBuilder(clock, entropy, access, ByteArray(20) { 1 })
@@ -109,10 +116,18 @@ internal fun verifierBffPid() {
     val registry = SignedRpRegistryProjection(RUN, clock, registryKey.public)
     val genesis = registryProjection(access.projection, registryKey, START, "REGISTERED")
     registry.accept(listOf(genesis))
-    val backend = PresentationBackend(RUN, clock, OnlineRequestBuilder(clock, entropy, access, ByteArray(20)),
-        registry, ValidatedPidPresentation(clock, rootCert.encoded, PidStatusProjection { _, index, _ ->
-            if (index == 9) LocalStatus.VALID else LocalStatus.UNKNOWN
-        }))
+    val backend = PresentationBackend(
+        RUN,
+        clock,
+        OnlineRequestBuilder(clock, entropy, access, ByteArray(20)),
+        registry,
+        ValidatedPidPresentation(
+            clock,
+            rootCert.encoded,
+            PidStatusProjection { _, index, _ -> if (index == 9) LocalStatus.VALID else LocalStatus.UNKNOWN },
+            ValidationService(PidSdJwtIssuerTrust("https://pid.bg-open-wallet.test", listOf(issuer.public.encoded))),
+        ),
+    )
 
     withVerifierBff(backend, listOf("127.0.0.0/24")) { client ->
         val session = client.session()
