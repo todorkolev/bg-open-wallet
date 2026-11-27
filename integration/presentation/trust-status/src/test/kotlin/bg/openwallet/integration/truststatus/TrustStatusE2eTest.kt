@@ -185,7 +185,12 @@ private fun trustedTimeFreshnessAndNoNetwork() {
     val seed = trustedSeed(challengeByte = 9)
     val consumer = seed.consumer
     val seededMonotonic = seed.state.monotonicReadingNanos
-    checkThat(consumer.trustedNow(seededMonotonic + Duration.ofHours(24).toNanos(), "boot-a", "LOW") == RUN_START.plus(Duration.ofHours(24)), "LOW exact 24h")
+    checkThat(
+        consumer.trustedNow(seededMonotonic + Duration.ofHours(24).toNanos() - 1, "boot-a", "LOW") ==
+            RUN_START.plus(Duration.ofHours(24)).minusNanos(1),
+        "LOW immediately before 24h anchor expiry",
+    )
+    expectTrust(TrustRefusalCode.REFRESH_STALE) { consumer.trustedNow(seededMonotonic + Duration.ofHours(24).toNanos(), "boot-a", "LOW") }
     expectTrust(TrustRefusalCode.REFRESH_STALE) { consumer.trustedNow(seededMonotonic + Duration.ofHours(24).toNanos() + 1, "boot-a", "LOW") }
     checkThat(consumer.trustedNow(seededMonotonic + Duration.ofHours(1).toNanos(), "boot-a", "ELEVATED") == RUN_START.plus(Duration.ofHours(1)), "ELEVATED exact 1h")
     expectTrust(TrustRefusalCode.REFRESH_STALE) { consumer.trustedNow(seededMonotonic + Duration.ofHours(1).toNanos() + 1, "boot-a", "ELEVATED") }
@@ -204,9 +209,9 @@ private fun trustedTimeFreshnessAndNoNetwork() {
     expectTrust(TrustRefusalCode.REFRESH_RTT) {
         slow.verifyAndSeed(proof, challenge, seed.timeHead, 0, Duration.ofSeconds(30).toNanos() + 1, Duration.ofSeconds(30).toNanos() + 1, "boot-rtt")
     }
-    val expired = timeConsumer(environment, Clock.fixed(RUN_START.plusSeconds(61), ZoneOffset.UTC))
+    val expired = timeConsumer(environment, Clock.fixed(RUN_START, ZoneOffset.UTC))
     expectTrust(TrustRefusalCode.REFRESH_EXPIRED) {
-        expired.verifyAndSeed(proof, challenge, seed.timeHead, 0, 1, 1, "boot-expired")
+        expired.verifyAndSeed(proof, challenge, seed.timeHead, 0, 1, Duration.ofSeconds(60).toNanos(), "boot-expired")
     }
 
     val forkClock = TrustClock(RUN_START)
