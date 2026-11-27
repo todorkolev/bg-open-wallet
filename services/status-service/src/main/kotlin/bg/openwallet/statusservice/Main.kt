@@ -64,8 +64,8 @@ class StatusServiceConfiguration {
     @ConditionalOnMissingBean(StatusRuntimeInputs::class)
     @Bean fun statusRuntimeInputs(): StatusRuntimeInputs = ProductionStatusRuntime.load()
 
-    @Bean
     @DependsOn("migrations")
+    @Bean
     fun snapshotChain(inputs: StatusRuntimeInputs): PairSnapshotChain = PairSnapshotChain(
         inputs.profileId, inputs.runId, inputs.snapshotPersistence, inputs.clock,
     )
@@ -89,8 +89,8 @@ class StatusServiceConfiguration {
     ): LifecycleCascadeService = LifecycleCascadeService(repository, inputs.upstreamStatusReader, seal)
     @Bean fun lifecycleCascadeScheduler(service: LifecycleCascadeService, inputs: StatusRuntimeInputs): LifecycleCascadeScheduler =
         LifecycleCascadeScheduler(service, inputs.clock)
-    @Bean
     @DependsOn("migrations")
+    @Bean
     fun finalPublicationPersistence(
         databaseClient: DatabaseClient,
         transactions: TransactionalOperator,

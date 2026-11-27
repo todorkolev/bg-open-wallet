@@ -518,7 +518,14 @@ private fun parseDeviceEngagement(bytes: ByteArray) {
     require(reader.integer() == 2L && reader.integer() == 1L && reader.map() == 3)
     require(reader.integer() == 0L && reader.bool())
     require(reader.integer() == 1L && !reader.bool())
-    require(reader.integer() == 10L && java.util.UUID.fromString(reader.text()).version() == 4 && reader.finished())
+    require(reader.integer() == 10L)
+    val uuidBytes = reader.bytes()
+    require(
+        uuidBytes.size == 16 &&
+            (uuidBytes[6].toInt() and 0xf0) == 0x40 &&
+            (uuidBytes[8].toInt() and 0xc0) == 0x80 &&
+            reader.finished(),
+    )
 }
 
 private fun parseSessionTranscript(bytes: ByteArray) {

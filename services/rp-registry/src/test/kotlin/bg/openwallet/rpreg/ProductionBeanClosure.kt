@@ -11,8 +11,10 @@ internal fun productionBeanClosure() {
         paths.filter(Files::isRegularFile)
             .filter { path ->
                 val relative = root.relativize(path).toString().replace('\\', '/')
+                val segments = relative.split('/')
                 "/src/main/" in "/$relative" && (relative.endsWith(".kt") || relative.endsWith(".java")) &&
-                    !relative.startsWith("upstream/") && "/build/" !in "/$relative"
+                    !relative.startsWith("upstream/") && "/build/" !in "/$relative" &&
+                    segments.none { it.startsWith(".") }
             }
             .sorted()
             .toList()

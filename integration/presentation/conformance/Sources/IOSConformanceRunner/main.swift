@@ -530,9 +530,15 @@ private func parseDeviceEngagement(_ data: Data) throws {
     try require(try reader.integer() == 2 && reader.integer() == 1 && reader.map() == 3, "BLE method")
     try require(try reader.integer() == 0 && reader.boolean(), "peripheral role")
     try require(try reader.integer() == 1 && !reader.boolean(), "central role")
-    _ = try reader.integer()
-    let uuid = try reader.text()
-    try require(UUID(uuidString: uuid) != nil && reader.finished, "BLE UUID")
+    try require(try reader.integer() == 10, "BLE UUID key")
+    let uuidBytes = try reader.bytes()
+    try require(
+        uuidBytes.count == 16 &&
+            (uuidBytes[6] & 0xf0) == 0x40 &&
+            (uuidBytes[8] & 0xc0) == 0x80 &&
+            reader.finished,
+        "BLE UUID"
+    )
 }
 
 private func parseSessionTranscript(_ data: Data) throws {
