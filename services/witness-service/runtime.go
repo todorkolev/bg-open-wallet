@@ -98,12 +98,10 @@ func (r *RuntimeVerifier) verifyAndArchive(ctx context.Context, input VerifyInpu
 		return Verification{}, fmt.Errorf("%w: %w", errArchiveUnavailable, err)
 	}
 	input.Previous = previous
-	verified, err := Verify(input)
+	verified, err := verify(input, func(head TreeHead) error {
+		return r.Archive.checkArchivedHead(head, r.Now().UTC())
+	})
 	if err != nil {
-		var conflict *checkpointConflict
-		if errors.As(err, &conflict) {
-			return Verification{}, r.Archive.recordCheckpointConflict(conflict, r.Now().UTC())
-		}
 		return Verification{}, err
 	}
 	var envelope bundle
@@ -196,6 +194,8 @@ func NewRuntimeHandler(runtime *RuntimeVerifier) http.Handler {
 				http.Error(response, "witness unavailable", http.StatusServiceUnavailable)
 			case errors.Is(err, errArchiveUnavailable):
 				http.Error(response, "archive unavailable", http.StatusInternalServerError)
+			case errors.Is(err, errConsistencyProofInvalid):
+				http.Error(response, errConsistencyProofInvalid.Error(), http.StatusBadRequest)
 			case errors.Is(err, errObservationConflict), errors.Is(err, errReleasePredecessorConflict):
 				http.Error(response, "checkpoint conflict", http.StatusConflict)
 			default:

@@ -501,8 +501,8 @@ func TestArchiveRecoversCheckpointJournalAndRefusesUnjournaledFork(t *testing.T)
 	}
 }
 
-func TestRuntimeJournalsAuthenticatedCheckpointConflictBeforeRefusal(t *testing.T) {
-	fixture := newVerificationFixture(t, fixtureOptions{sequence: 1, witnessOffset: time.Minute, durableOffset: 2 * time.Minute})
+func TestRuntimeDistinguishesInvalidConsistencyProofFromAuthenticatedFork(t *testing.T) {
+	fixture := newVerificationFixture(t, fixtureOptions{sequence: 1, forkGenesis: true, witnessOffset: time.Minute, durableOffset: 2 * time.Minute})
 	genesis, successor := fixture.predecessorInputs[0], fixture.input
 	archive, err := OpenArchive(t.TempDir())
 	if err != nil {
@@ -511,7 +511,7 @@ func TestRuntimeJournalsAuthenticatedCheckpointConflictBeforeRefusal(t *testing.
 	defer archive.Close()
 	observedAt := successor.DurableAt.Add(time.Minute)
 	runtime := NewRuntimeVerifier(archive, func() time.Time { return observedAt }, testTrustPins(t, genesis))
-	post := func(input VerifyInput) int {
+	post := func(input VerifyInput) *httptest.ResponseRecorder {
 		wire := publicationWire(input)
 		request := httptest.NewRequest(http.MethodPost, "/verify-and-archive", bytes.NewReader(mustJCS(t, VerifyHTTPRequest{
 			ManifestBase64URL: wire.ManifestBase64URL, BundleBase64URL: wire.BundleBase64URL,
@@ -522,20 +522,37 @@ func TestRuntimeJournalsAuthenticatedCheckpointConflictBeforeRefusal(t *testing.
 		request.Header.Set("Content-Type", "application/json")
 		result := httptest.NewRecorder()
 		NewRuntimeHandler(runtime).ServeHTTP(result, request)
-		return result.Code
+		return result
 	}
-	if status := post(genesis); status != http.StatusOK {
-		t.Fatalf("genesis: got HTTP %d", status)
+	if result := post(genesis); result.Code != http.StatusOK {
+		t.Fatalf("genesis: got HTTP %d %q", result.Code, result.Body.String())
 	}
-	verified, err := Verify(successor)
+	verified, err := Verify(genesis)
 	if err != nil {
 		t.Fatal(err)
 	}
-	successor.ConsistencyPath = nil
-	if status := post(successor); status != http.StatusConflict {
-		t.Fatalf("inconsistent authenticated checkpoint: got HTTP %d", status)
-	}
 	security := filepath.Join(archive.root, "journal", "security")
+	missing := successor
+	missing.ConsistencyPath = nil
+	if result := post(missing); result.Code != http.StatusBadRequest || result.Body.String() != "CONSISTENCY_PROOF_INVALID\n" {
+		t.Fatalf("missing proof: got HTTP %d %q", result.Code, result.Body.String())
+	}
+	if entries, err := os.ReadDir(security); err != nil || len(entries) != 0 {
+		t.Fatalf("missing proof produced a security finding: %v, %v", entries, err)
+	}
+
+	fork := fixture.genesisFork
+	forked, err := Verify(fork)
+	if err != nil {
+		t.Fatalf("fork must verify independently with the same run pin: %v", err)
+	}
+	if fork.ExpectedBootstrapSPKI != genesis.ExpectedBootstrapSPKI || forked.Head.Origin != verified.Head.Origin ||
+		forked.Head.Size != verified.Head.Size || forked.Head.Root == verified.Head.Root {
+		t.Fatalf("fixture does not contain conflicting signed heads: %+v, %+v", verified.Head, forked.Head)
+	}
+	if result := post(fork); result.Code != http.StatusConflict {
+		t.Fatalf("authenticated checkpoint fork: got HTTP %d %q", result.Code, result.Body.String())
+	}
 	entries, err := os.ReadDir(security)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("expected a durable finding at the time of refusal: %v, %v", entries, err)
@@ -545,20 +562,26 @@ func TestRuntimeJournalsAuthenticatedCheckpointConflictBeforeRefusal(t *testing.
 		t.Fatal(err)
 	}
 	want := Finding{Class: "SPLIT_VIEW", Origin: verified.Head.Origin, TreeSize: verified.Head.Size,
-		FirstRoot: hex.EncodeToString(successor.Previous.Head.Root[:]), SecondRoot: hex.EncodeToString(verified.Head.Root[:]),
+		FirstRoot: hex.EncodeToString(verified.Head.Root[:]), SecondRoot: hex.EncodeToString(forked.Head.Root[:]),
 		ObservedAt: observedAt.Format(time.RFC3339)}
 	var finding Finding
 	if err := decodeExactJCS(encoded, &finding); err != nil || finding != want {
 		t.Fatalf("unexpected security finding: %+v, %v", finding, err)
 	}
+	if heads, err := archive.Recover(verified.Head.Origin); err != nil || len(heads) != 1 || heads[0] != verified.Head {
+		t.Fatalf("refusals changed archived history: %v, %v", heads, err)
+	}
+	if result := post(successor); result.Code != http.StatusOK {
+		t.Fatalf("successor with complete proof: got HTTP %d %q", result.Code, result.Body.String())
+	}
+	if result := post(fork); result.Code != http.StatusConflict {
+		t.Fatalf("historical fork: got HTTP %d %q", result.Code, result.Body.String())
+	}
 	if err := os.RemoveAll(security); err != nil {
 		t.Fatal(err)
 	}
-	if status := post(successor); status != http.StatusInternalServerError {
-		t.Fatalf("security journal unavailable: got HTTP %d", status)
-	}
-	if heads, err := archive.Recover(verified.Head.Origin); err != nil || len(heads) != 1 || heads[0] != successor.Previous.Head {
-		t.Fatalf("checkpoint conflict changed archived history: %v, %v", heads, err)
+	if result := post(fork); result.Code != http.StatusInternalServerError {
+		t.Fatalf("security journal unavailable: got HTTP %d %q", result.Code, result.Body.String())
 	}
 }
 

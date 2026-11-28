@@ -203,10 +203,11 @@ class StatusListPublisher(
     private val issuer: String,
     signers: Collection<ProjectionSigner>,
     private val authority: TrustProjectionAuthority,
-    private val operationSeal: PrivateOperationSeal = PrivateOperationSeal(),
+    private val operationSeal: PrivateOperationSeal,
 ) {
     private val signerByLogical = signers.associateBy(ProjectionSigner::logicalKeyId)
     private val run = PublicationRun(profileId, runId)
+    init { operationSeal.requireRun(run) }
 
     fun publish(list: StatusList, uri: String, at: Instant, epoch: Long? = null, expiry: Instant = at.plusSeconds(STATUS_EXPIRY_SECONDS)): PublishedStatusList =
         withOpenPublication { sign(list, uri, at, epoch, expiry) }
@@ -249,7 +250,15 @@ class StatusListPublisher(
     internal fun <T> withOpenPublication(action: () -> T): T = withRunLock { operationSeal.withOpenPublication(action) }
 }
 
-class PrivateOperationSeal(private val publication: R2dbcFinalPublicationPersistence? = null) {
+class PrivateOperationSeal private constructor(private val publication: R2dbcFinalPublicationPersistence?) {
+    companion object {
+        fun durable(publication: R2dbcFinalPublicationPersistence): PrivateOperationSeal = PrivateOperationSeal(publication)
+        fun inMemoryForTest(): PrivateOperationSeal = PrivateOperationSeal(null)
+    }
+
+    internal fun requireRun(run: PublicationRun) {
+        require(publication == null || publication.run == run) { "publication seal belongs to another run" }
+    }
     @Volatile private var sealed = false
     fun isOpen(): Boolean = !sealed
     fun requireOpen() { if (sealed) throw StatusRefusal(RefusalCode.TEARDOWN_SEALED) }

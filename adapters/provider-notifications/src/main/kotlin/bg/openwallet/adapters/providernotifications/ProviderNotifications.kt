@@ -82,7 +82,7 @@ class ProviderNotifications(
     private val entries = mutableMapOf<Pair<String, Long>, NotificationRow>()
     private val etagPattern = Regex("\"[A-Za-z0-9_-]{1,96}\"")
     private val state: NotificationStateFile?
-    private val maintenance: ScheduledExecutorService?
+    private val maintenance: ScheduledExecutorService
     private var unavailable = false
 
     init {
@@ -90,10 +90,8 @@ class ProviderNotifications(
         val purgeDelayMillis = purgeInterval.toMillis()
         require(purgeDelayMillis in 1..60_000)
         state = stateFile?.let(::NotificationStateFile)
-        maintenance = state?.let {
-            Executors.newSingleThreadScheduledExecutor { task ->
-                Thread(task, "provider-notifications-purge").apply { isDaemon = true }
-            }
+        maintenance = Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "provider-notifications-purge").apply { isDaemon = true }
         }
         try {
             state?.load(maxEntries)?.forEach { row ->
@@ -102,9 +100,9 @@ class ProviderNotifications(
             purge()
             entries.filterValues { it.delivery.state in setOf(DeliveryState.SUBMITTED, DeliveryState.AMBIGUOUS) }
                 .keys.toList().forEach { (providerId, version) -> reconcile(providerId, version) }
-            maintenance?.scheduleWithFixedDelay(::purgeIfAvailable, purgeDelayMillis, purgeDelayMillis, TimeUnit.MILLISECONDS)
+            maintenance.scheduleWithFixedDelay(::purgeIfAvailable, purgeDelayMillis, purgeDelayMillis, TimeUnit.MILLISECONDS)
         } catch (failure: Throwable) {
-            maintenance?.shutdown()
+            maintenance.shutdown()
             state?.close()
             throw failure
         }
@@ -114,11 +112,11 @@ class ProviderNotifications(
         try {
             synchronized(this) {
                 unavailable = true
-                maintenance?.shutdown()
+                maintenance.shutdown()
                 state?.close()
             }
         } finally {
-            maintenance?.close()
+            maintenance.close()
         }
     }
 

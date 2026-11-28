@@ -114,7 +114,8 @@ private fun atomicCacheRealServices(postgres: EmbeddedPostgres) {
     val seed = trustedSeed()
     val database = databaseHarness(postgres)
     val status = statusPairFixture(
-        clock, snapshotPersistence = R2dbcSnapshotPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions),
+        clock, PrivateOperationSeal.durable(R2dbcFinalPublicationPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions)),
+        snapshotPersistence = R2dbcSnapshotPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions),
     )
     seed.client.bindStatus(status)
     val currentResponse = seed.client.statusCurrent()
@@ -281,7 +282,7 @@ private fun realTerminalCascade(postgres: EmbeddedPostgres) {
     val cascade = LifecycleCascadeService(database.repository, { reference ->
         deviceLedger.leg(ConnectionPeer.SVC_STATUS, "lifecycle-status://${reference.listUri}#${reference.statusIndex}")
         UpstreamState.INVALID
-    })
+    }, PrivateOperationSeal.inMemoryForTest())
     cascade.register(association)
     terminal = applyAcknowledgements(
         wallet.service, acknowledgementService.acknowledgeWalletSourceCommit(
@@ -344,7 +345,8 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
 
     val statusSigners = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").map(::StatusSigner)
     val statusAuthority = StatusAuthority()
-    val operationSeal = PrivateOperationSeal()
+    val persistence = R2dbcFinalPublicationPersistence(PROFILE_ID, "teardown-run", database.database, database.transactions)
+    val operationSeal = PrivateOperationSeal.durable(persistence)
     val statusPublisher = StatusListPublisher(
         PROFILE_ID, "teardown-run", "https://status.bg-open-wallet.test", statusSigners, statusAuthority, operationSeal,
     )
@@ -359,7 +361,6 @@ private fun earlyShutdownOriginalHorizon(postgres: EmbeddedPostgres) {
         }
     }
     val uris = lists.associate { it.id to "https://status.bg-open-wallet.test/final/teardown-run/${it.id}" }
-    val persistence = R2dbcFinalPublicationPersistence(PROFILE_ID, "teardown-run", database.database, database.transactions)
     val finalizer = TeardownService(
         RUN_START, PLANNED_TEARDOWN, lists, statusPublisher,
         FinalPidSnapshotBuilder(

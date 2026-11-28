@@ -80,7 +80,7 @@ private fun ac1() {
 
     val signer = TestSigner("wia-status-signer")
     val authority = TestAuthority()
-    val publisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test", listOf(signer), authority)
+    val publisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test", listOf(signer), authority, PrivateOperationSeal.inMemoryForTest())
     val uri = "https://status.bg-open-wallet.test/wia/run/one"
     val at = Instant.parse("2026-08-01T00:00:00Z")
     val published = publisher.publish(one, uri, at)
@@ -94,7 +94,7 @@ private fun ac1() {
     check(payload["ttl"].asLong() == 900L && payload["exp"].asLong() - payload["iat"].asLong() == 2_678_400L)
     val pidUri = "https://status.bg-open-wallet.test/pid-mdoc/v1/run/list-1"
     val pidSigner = TestSigner("pid-status-signer")
-    val pidPublisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test", listOf(pidSigner), authority)
+    val pidPublisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test", listOf(pidSigner), authority, PrivateOperationSeal.inMemoryForTest())
     expectRefusal(RefusalCode.INVALID_WIRE) { pidPublisher.publish(two, pidUri, at, epoch = 1) }
     val pidType = StatusListType.PID_MDOC
     val decoys = PidStatusLists.newLayout(pidUri, pidType, emptySet(), SecureRandom())
@@ -123,14 +123,14 @@ private fun ac2() {
         StatusList.create("m", StatusListType.PID_MDOC, SecureRandom()),
         StatusList.create("s", StatusListType.PID_SD_JWT_VC, SecureRandom()),
     )
-    val listPublisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test", listOf(signer), authority)
+    val listPublisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test", listOf(signer), authority, PrivateOperationSeal.inMemoryForTest())
     val mdoc = listPublisher.publish(lists[0], "https://status.bg-open-wallet.test/pid-mdoc/run/m", at, 0)
     val sd = listPublisher.publish(lists[1], "https://status.bg-open-wallet.test/pid-sd-jwt/run/s", at, 0)
     val objects = InMemoryPublishedObjectStore()
     objects.putIfAbsent(sha256Hex(mdoc.compact.bytes()), mdoc.compact)
     val persistence = InMemorySnapshotPersistence()
     val chain = PairSnapshotChain("onboarding-synthetic-v1", "run", persistence, clock)
-    val publisher = PairSnapshotPublisher("onboarding-synthetic-v1", "run", signer, authority, objects, chain)
+    val publisher = PairSnapshotPublisher("onboarding-synthetic-v1", "run", signer, authority, objects, chain, PrivateOperationSeal.inMemoryForTest())
     expectRefusal(RefusalCode.SNAPSHOT_INCOMPLETE) { publisher.publish(at, listOf(mdoc), listOf(sd), null) }
     objects.putIfAbsent(sha256Hex(sd.compact.bytes()), sd.compact)
     val head = publisher.publish(at, listOf(mdoc), listOf(sd), null)
@@ -170,7 +170,7 @@ private fun ac3() {
     check(properties.none { it.contains("person") || it.contains("pid") || it.contains("credentialid") || it.contains("derivation") })
     val repository = InMemoryAssociationRepository()
     val item = association(created)
-    val service = LifecycleCascadeService(repository, UpstreamStatusReader { UpstreamState.INVALID })
+    val service = LifecycleCascadeService(repository, UpstreamStatusReader { UpstreamState.INVALID }, PrivateOperationSeal.inMemoryForTest())
     service.register(item)
     check(service.checkDue(created.plusSeconds(86_399)).isEmpty())
     val result = service.checkDue(created.plusSeconds(86_400)).single()
@@ -179,13 +179,13 @@ private fun ac3() {
     check(!retry.newlyCommitted && retry.invalidated == result.invalidated)
     val lateRepository = InMemoryAssociationRepository()
     val lateItem = association(created).copy(associationId = B64.encodeToString(ByteArray(16) { 8 }))
-    val lateService = LifecycleCascadeService(lateRepository, UpstreamStatusReader { UpstreamState.INVALID })
+    val lateService = LifecycleCascadeService(lateRepository, UpstreamStatusReader { UpstreamState.INVALID }, PrivateOperationSeal.inMemoryForTest())
     lateService.register(lateItem)
     expectRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED) { lateService.checkDue(created.plusSeconds(86_401)) }
     val retirementRepository = InMemoryAssociationRepository().also { it.register(item) }
     val retirement = PoaRetirementService(retirementRepository, RetirementReceiptVerifier { receipt, dpop, _, _ ->
         if (receipt != "status-signed-receipt" || dpop != "fresh-bound-family-dpop") throw StatusRefusal(RefusalCode.RETIREMENT_INVALID)
-    }, created.plusSeconds(86_400))
+    }, created.plusSeconds(86_400), PrivateOperationSeal.inMemoryForTest())
     val padded = ByteArray(32_768).also { ascii("bgow-pad-v1").copyInto(it) }
     expectRefusal(RefusalCode.RETIREMENT_INVALID) {
         retirement.retire(padded, "status-signed-receipt", "fresh-bound-family-dpop", item, item.poa, created, created.plusSeconds(119))
@@ -270,7 +270,7 @@ private class TestFinalPublicationPersistence : FinalPublicationPersistence {
 private fun tombstoneFixture(start: Instant, teardown: Instant): TombstoneFixture {
     val authority = TestAuthority()
     val signers = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").map(::TestSigner)
-    val publisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test", signers, authority)
+    val publisher = StatusListPublisher("onboarding-synthetic-v1", "run", "https://status.bg-open-wallet.test", signers, authority, PrivateOperationSeal.inMemoryForTest())
     val types = listOf(StatusListType.WIA_CLIENT_STATUS, StatusListType.KA_KEY_STORAGE_STATUS, StatusListType.PID_MDOC,
         StatusListType.PID_SD_JWT_VC, StatusListType.PROOF_OF_AGE_MDOC)
     val lists = types.mapIndexed { index, type -> StatusList.create("list-$index", type, SecureRandom()).also { list ->

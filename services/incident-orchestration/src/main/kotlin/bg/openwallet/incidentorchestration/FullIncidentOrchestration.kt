@@ -37,6 +37,10 @@ fun interface SyntheticContainmentPort {
     fun execute(executionId: UUID, decision: ContainmentDecision): ActionOutcome
 }
 
+internal fun isTerminalActionOutcome(state: String?, reason: String?): Boolean =
+    state == IncidentProgressState.COMMITTED.name || reason == IncidentProgressReason.FINAL_FAILURE.name ||
+        reason == IncidentProgressReason.DEADLINE_EXPIRED.name
+
 data class IncidentProgress(
     val caseId: UUID,
     val phase: IncidentPhase,
@@ -225,13 +229,11 @@ class FullIncidentOrchestration(
         val history = store.entries().filter { it.metadata["intent"] == id }
         if (history.any { it.caseId != caseId.toString() || it.metadata["binding"] != digest }) return refused(IncidentProgressReason.REPLAY_CONFLICT)
         val previous = history.lastOrNull()?.let(::progress)
-        if (previous != null && (previous.state == IncidentProgressState.COMMITTED ||
-                previous.reason in setOf(IncidentProgressReason.FINAL_FAILURE, IncidentProgressReason.DEADLINE_EXPIRED))) {
+        if (previous != null && isTerminalActionOutcome(previous.state.name, previous.reason?.name)) {
             return FullIncidentResult.Recorded(previous, replayed = true)
         }
         requirePrerequisites()?.let { return refused(it) }
-        // The synchronized workflow owns the journal through both intent and outcome writes.
-        if (!store.hasCapacity(if (intent == null) 2 else 1)) return refused(IncidentProgressReason.CAPACITY)
+        if (intent != null && !store.hasOutcomeSlot()) return refused(IncidentProgressReason.CAPACITY)
         val hopId = intent?.metadata?.get("hop")?.let(UUID::fromString) ?: UUID.randomUUID().also {
             val created = append(caseId, commandId, digest, phase, IncidentProgressState.PENDING,
                 mapOf("hop" to it.toString(), "target" to target))
@@ -244,7 +246,11 @@ class FullIncidentOrchestration(
         }
         if (previous == result) return FullIncidentResult.Recorded(result, replayed = true)
         val details = mapOf("intent" to id) + (result.reason?.let { mapOf("reason" to it.name) } ?: emptyMap())
-        return append(caseId, UUID.randomUUID(), digest, phase, result.state, details)
+        val recorded = append(caseId, UUID.randomUUID(), digest, phase, result.state, details)
+        // At capacity the intent already records an initial pending result.
+        return if (recorded == refused(IncidentProgressReason.CAPACITY) &&
+            previous == null && result.state == IncidentProgressState.PENDING
+        ) FullIncidentResult.Recorded(result, replayed = intent != null) else recorded
     }
 
     private fun append(

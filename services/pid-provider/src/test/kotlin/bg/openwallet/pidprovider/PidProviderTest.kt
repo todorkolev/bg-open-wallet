@@ -17,6 +17,7 @@ import bg.openwallet.statusservice.IndexState
 import bg.openwallet.statusservice.PidStatusListReader
 import bg.openwallet.statusservice.PidStatusLists
 import bg.openwallet.statusservice.ProjectionSigner
+import bg.openwallet.statusservice.PrivateOperationSeal
 import bg.openwallet.statusservice.R2dbcFinalPublicationPersistence
 import bg.openwallet.statusservice.R2dbcFinalPublicationReader
 import bg.openwallet.statusservice.StatusCode
@@ -3467,9 +3468,12 @@ private fun assertFinalPidPublicationAfterPurge(
         val horizon = teardown.plus(Duration.ofDays(31))
         val coverage = TombstoneCoverage(start, horizon, start, horizon, start, horizon, teardown, horizon)
         val coverages = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").associateWith { coverage }
-        val publisher = StatusListPublisher(profileId, fixture.runId, "https://status.bg-open-wallet.test", listOf(signer), authority)
+        val persistence = R2dbcFinalPublicationPersistence(profileId, fixture.runId, database, transactions)
+        val publisher = StatusListPublisher(
+            profileId, fixture.runId, "https://status.bg-open-wallet.test", listOf(signer), authority, PrivateOperationSeal.durable(persistence),
+        )
         val service = TeardownService(start, teardown, lists, publisher, FinalPidSnapshotBuilder(profileId, fixture.runId, signer, authority),
-            R2dbcFinalPublicationPersistence(profileId, fixture.runId, database, transactions))
+            persistence)
         val final = service.createFinal(teardown, lists.associate { it.id to it.id }, coverages)
         val readback = R2dbcFinalPublicationReader(profileId, fixture.runId, DatabaseClient.create(connections))
         val stored = readback.statusObjects()

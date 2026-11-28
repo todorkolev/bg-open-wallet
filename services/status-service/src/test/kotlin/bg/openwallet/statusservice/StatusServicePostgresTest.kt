@@ -142,14 +142,14 @@ private fun ordinaryPublicationSigningLockProof(
         }
     }
     val authority = TestAuthority()
-    val list = StatusListPublisher(profile, run, "https://status.bg-open-wallet.test", listOf(signer), authority)
-    val pair = PairSnapshotPublisher(profile, run, signer, authority, store, chain)
+    val seal = StatusServiceConfiguration().privateOperationSeal(final)
+    val list = StatusListPublisher(profile, run, "https://status.bg-open-wallet.test", listOf(signer), authority, seal)
+    val pair = PairSnapshotPublisher(profile, run, signer, authority, store, chain, seal)
     val mdoc = StatusListSource(StatusList.create("mdoc", StatusListType.PID_MDOC, SecureRandom()), "https://status/mdoc")
     val sdJwt = StatusListSource(StatusList.create("sd", StatusListType.PID_SD_JWT_VC, SecureRandom()), "https://status/sd")
     val publisher = RepublishingPairSnapshotHeartbeat(list, pair, store, chain, listOf(mdoc), listOf(sdJwt))
-    val seal = StatusServiceConfiguration().privateOperationSeal(final)
     val heartbeat = StatusHeartbeat(chain, publisher, clock, seal)
-    seal.withOpenPublication { publisher.publish(at) }
+    publisher.publish(at)
     check(signCalls.get() == 3 && objectWrites.get() == 2 && snapshots.load().size == 1)
 
     fun jdbc() = DriverManager.getConnection(postgres.jdbcUrl, postgres.user, postgres.password).also { it.autoCommit = false }
@@ -171,7 +171,7 @@ private fun ordinaryPublicationSigningLockProof(
             writing.countDown()
             check(continueWriting.await(10, TimeUnit.SECONDS))
         }
-        val ordinary = workers.submit { heartbeat.observeDue() }
+        val ordinary = workers.submit { publisher.publish(clock.instant()) }
         try {
             check(writing.await(10, TimeUnit.SECONDS))
             jdbc().use { independent ->
@@ -224,15 +224,15 @@ private fun ordinaryPublicationSigningLockProof(
             pending.get(10, TimeUnit.SECONDS)
         }
         check(final.isSealed() && !seal.isOpen())
-        val restartedSeal = PrivateOperationSeal(final)
-        expectRefusal(RefusalCode.TEARDOWN_SEALED) {
-            StatusListPublisher(profile, run, "https://status.bg-open-wallet.test", listOf(signer), authority, restartedSeal)
-                .publish(mdoc.list, mdoc.uri, clock.instant(), 2)
-        }
-        expectRefusal(RefusalCode.TEARDOWN_SEALED) {
-            PairSnapshotPublisher(profile, run, signer, authority, store, chain, restartedSeal)
-                .publish(clock.instant(), emptyList(), emptyList(), null)
-        }
+        val restarted = R2dbcFinalPublicationPersistence(profile, run, DatabaseClient.create(factory), tx)
+        val restartedSeal = PrivateOperationSeal.durable(restarted)
+        check(restartedSeal.isOpen())
+        val restartedList = StatusListPublisher(profile, run, "https://status.bg-open-wallet.test", listOf(signer), authority, restartedSeal)
+        val restartedPair = PairSnapshotPublisher(profile, run, signer, authority, store, chain, restartedSeal)
+        val restartedHeartbeat = RepublishingPairSnapshotHeartbeat(restartedList, restartedPair, store, chain, listOf(mdoc), listOf(sdJwt))
+        expectRefusal(RefusalCode.TEARDOWN_SEALED) { restartedList.publish(mdoc.list, mdoc.uri, clock.instant(), 2) }
+        expectRefusal(RefusalCode.TEARDOWN_SEALED) { restartedPair.publish(clock.instant(), emptyList(), emptyList(), null) }
+        expectRefusal(RefusalCode.TEARDOWN_SEALED) { restartedHeartbeat.publish(clock.instant()) }
         check(signCalls.get() == 6 && objectWrites.get() == 4 && snapshots.load().size == 2)
     }
     println("PASS POSTGRES_ORDINARY_PUBLICATION_SIGNING_LOCK")
@@ -328,7 +328,7 @@ private fun scheduledAssociationCascadeProof(repository: R2dbcStatusRepository) 
     repository.register(item)
     val clock = MutableClock(created)
     val scheduler = LifecycleCascadeScheduler(
-        LifecycleCascadeService(repository, UpstreamStatusReader { UpstreamState.INVALID }), clock,
+        LifecycleCascadeService(repository, UpstreamStatusReader { UpstreamState.INVALID }, PrivateOperationSeal.inMemoryForTest()), clock,
     )
     val scheduled = LifecycleCascadeScheduler::class.java.getDeclaredMethod("observeDue").getAnnotation(Scheduled::class.java)
     check(scheduled != null && scheduled.fixedDelay == 250L)
@@ -367,7 +367,6 @@ private fun durableTeardownProof(database: DatabaseClient, factory: io.r2dbc.spi
     val authority = TestAuthority()
     val signers = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").map(::TestSigner)
     val pidSigner = signers.single { it.logicalKeyId == "pid-status-signer" }
-    val publisher = StatusListPublisher(profileId, runId, "https://status.bg-open-wallet.test", signers, authority)
     val types = listOf(
         StatusListType.WIA_CLIENT_STATUS, StatusListType.KA_KEY_STORAGE_STATUS, StatusListType.PID_MDOC,
         StatusListType.PID_SD_JWT_VC, StatusListType.PROOF_OF_AGE_MDOC,
@@ -383,6 +382,10 @@ private fun durableTeardownProof(database: DatabaseClient, factory: io.r2dbc.spi
     val coverages = signers.associate { it.logicalKeyId to coverage }
     val transactions = TransactionalOperator.create(R2dbcTransactionManager(factory))
     val persistence = R2dbcFinalPublicationPersistence(profileId, runId, database, transactions)
+    fun listPublisher(store: R2dbcFinalPublicationPersistence) = StatusListPublisher(
+        profileId, runId, "https://status.bg-open-wallet.test", signers, authority, PrivateOperationSeal.durable(store),
+    )
+    val publisher = listPublisher(persistence)
     val epoch = persistence.currentEpoch()
     check(epoch == FinalEpoch(7, sha256Hex(priorBytes)))
     val builder = FinalPidSnapshotBuilder(profileId, runId, pidSigner, authority)
@@ -401,7 +404,7 @@ private fun durableTeardownProof(database: DatabaseClient, factory: io.r2dbc.spi
     fun restart() = R2dbcFinalPublicationPersistence(profileId, runId, database,
         TransactionalOperator.create(R2dbcTransactionManager(factory)))
     fun restoredFinalizer(repository: R2dbcFinalPublicationPersistence) = TeardownService(
-        start, teardown, lists, StatusListPublisher(profileId, runId, "https://status.bg-open-wallet.test", signers, authority),
+        start, teardown, lists, listPublisher(repository),
         builder, repository,
     )
     val afterEarlyRestart = restart()

@@ -33,7 +33,7 @@ fun main() {
         ::retryAndAmbiguous, ::rejectionAndStaleEtag, ::reconcileDrift, ::unapprovedAndExpired,
         ::slowDeliveryDoesNotBlockOtherAttempts, ::slowReconciliationDoesNotBlockAndDiscardsStaleReply,
         ::payloadExpiryDuringDelivery, ::restartReconcilesCommittedSubmission,
-        ::restartPreservesPayloadUntilRegistryConfirmsAuthority, ::idleDurablePurgeAndClose,
+        ::restartPreservesPayloadUntilRegistryConfirmsAuthority, ::idleDurablePurgeAndClose, ::idleInMemoryPurgeAndClose,
     )
     tests.forEach { it(); println("PASS TS2 ${it.name}") }
 }
@@ -420,4 +420,54 @@ private fun idleDurablePurgeAndClose() {
         Files.deleteIfExists(state)
         Files.delete(root)
     }
+}
+
+private fun idleInMemoryPurgeAndClose() {
+    val registry = RegistryFixture()
+    val event = registry.approved(ProviderRole.PID_PROVIDER)
+    val projection = event.projection
+    val payloadExpiry = minOf(event.createdAt.plusSeconds(86_400), projection.expiresAt)
+    val metadataExpiry = payloadExpiry.plusSeconds(60)
+    val now = AtomicReference(registry.fixture.clock.instant())
+    val maintenanceThread = AtomicReference<Thread>()
+    val payloadSweep = CountDownLatch(1)
+    val metadataSweep = CountDownLatch(1)
+    val clock = object : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId): Clock {
+            require(zone == ZoneOffset.UTC)
+            return this
+        }
+        override fun instant(): Instant = now.get().also { at ->
+            val thread = Thread.currentThread()
+            if (thread.name == "provider-notifications-purge") {
+                maintenanceThread.set(thread)
+                if (at >= payloadExpiry) payloadSweep.countDown()
+                if (at >= metadataExpiry) metadataSweep.countDown()
+            }
+        }
+    }
+
+    val adapter = ProviderNotifications(registry.registry, Receiver(), clock, metadataExpiry, purgeInterval = Duration.ofMillis(10))
+    // Public queue operations trigger their own purge. Inspect the idle queue under its monitor.
+    val entries = ProviderNotifications::class.java.getDeclaredField("entries").apply { isAccessible = true }
+    fun row(): NotificationRow? =
+        (entries.get(adapter) as Map<*, *>)[projection.providerId to projection.version] as NotificationRow?
+
+    adapter.use {
+        check(it.queue(event, "\"initial\"").state == DeliveryState.QUEUED)
+        synchronized(it) { check(checkNotNull(row()).payload != null) }
+        now.set(payloadExpiry)
+        check(payloadSweep.await(5, TimeUnit.SECONDS))
+        synchronized(it) {
+            val expired = checkNotNull(row())
+            check(expired.payload == null && expired.event == null && expired.delivery.state == DeliveryState.REJECTED)
+        }
+        now.set(metadataExpiry)
+        check(metadataSweep.await(5, TimeUnit.SECONDS))
+        synchronized(it) { check(row() == null) }
+    }
+    val worker = checkNotNull(maintenanceThread.get())
+    worker.join(5_000)
+    check(worker.isDaemon && !worker.isAlive)
 }

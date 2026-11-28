@@ -134,6 +134,7 @@ private fun exactTeardownAtomicCutover(postgres: EmbeddedPostgres) {
     val seed = trustedSeed()
     val initialStatus = statusPairFixture(
         clock,
+        seal = PrivateOperationSeal.durable(R2dbcFinalPublicationPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions)),
         snapshotPersistence = R2dbcSnapshotPersistence(PROFILE_ID, RUN_ID, database.database, database.transactions),
     )
     val cache = AtomicTrustStatusCache(PROFILE_ID, RUN_ID, clock)
@@ -580,7 +581,9 @@ private fun finalFixture(
 ): FinalFixture {
     val signers = listOf("wia-status-signer", "ka-status-signer", "pid-status-signer", "poa-status-signer").map(::StatusSigner)
     val authority = StatusAuthority()
-    val seal = PrivateOperationSeal()
+    val seal = PrivateOperationSeal.durable(
+        R2dbcFinalPublicationPersistence(PROFILE_ID, runId, database.database, database.transactions),
+    )
     val publisher = StatusListPublisher(PROFILE_ID, runId, "https://status.bg-open-wallet.test", signers, authority, seal)
     val onboardingTypes = listOf(
         StatusListType.WIA_CLIENT_STATUS, StatusListType.KA_KEY_STORAGE_STATUS, StatusListType.PID_MDOC,

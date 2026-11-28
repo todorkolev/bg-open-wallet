@@ -57,7 +57,7 @@ class StatusServiceConfiguration {
     }
 
     @Bean fun privateOperationSeal(persistence: R2dbcFinalPublicationPersistence): PrivateOperationSeal =
-        PrivateOperationSeal(persistence).also { if (persistence.isSealed()) it.seal() }
+        PrivateOperationSeal.durable(persistence).also { if (persistence.isSealed()) it.seal() }
     @Bean fun statusStateStore(repository: R2dbcStatusRepository, seal: PrivateOperationSeal): StatusStateStore =
         StatusStateStore(repository, seal)
 
@@ -112,7 +112,7 @@ class StatusHeartbeat(
     private val chain: PairSnapshotChain,
     private val publisher: PairSnapshotHeartbeatPublisher,
     private val clock: Clock,
-    private val seal: PrivateOperationSeal = PrivateOperationSeal(),
+    private val seal: PrivateOperationSeal,
 ) {
     @Scheduled(fixedDelay = 250)
     fun observeDue() = synchronized(chain) {

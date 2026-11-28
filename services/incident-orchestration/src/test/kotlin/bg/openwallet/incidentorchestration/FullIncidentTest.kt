@@ -1,5 +1,6 @@
 package bg.openwallet.incidentorchestration
 
+import bg.openwallet.adapters.incidentnotif.GovernedHandoff
 import bg.openwallet.adapters.incidentnotif.GovernedIncidentNotification
 import bg.openwallet.adapters.incidentnotif.GovernedNotificationPort
 import bg.openwallet.adapters.incidentnotif.Recipient
@@ -11,6 +12,8 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.time.Instant
 import java.util.UUID
+
+private class SimulatedDispatchCrash : Error()
 
 private class FullFixture : AutoCloseable {
     val root = Files.createTempDirectory("full-incident-")
@@ -28,9 +31,14 @@ private class FullFixture : AutoCloseable {
     val adapter = GovernedIncidentNotification(run, { now }) { sinkBehavior }
     val dispatchHops = mutableListOf<UUID>()
     var timeoutAfterDispatch = false
+    var crashAfterDispatch = false
     val dispatch = GovernedNotificationPort {
         dispatchHops += it.dispatchId
         val response = adapter.dispatch(it)
+        if (crashAfterDispatch) {
+            check(response == GovernedHandoff.Committed)
+            throw SimulatedDispatchCrash()
+        }
         if (timeoutAfterDispatch) throw IOException("uncertain synthetic handoff")
         response
     }
@@ -167,35 +175,7 @@ internal fun fullIncidentReservesDispatchOutcomeCapacity() {
             val pending = UUID.randomUUID()
             f.sinkBehavior = SyntheticSinkBehavior.RETRYABLE_FAILURE
             f.recorded(f.service.dispatch(pending, case, Recipient.COMMISSION), IncidentPhase.DISPATCH, IncidentProgressState.PENDING)
-            val lastHash = f.service.audit().last().reference
-            f.service.close()
-
-            // Pad the real snapshot with valid compacted segments to reach the exact boundary cheaply.
-            val original = Files.readAllBytes(f.state)
-            val input = ByteBuffer.wrap(original)
-            val countOffset = Int.SIZE_BYTES + input.int
-            val originalCount = input.getInt(countOffset)
-            val tailOffset = original.size - 2 * Int.SIZE_BYTES
-            check(input.getLong(tailOffset) == 0L) // No payloads or deadline rows in the FULL workflow.
-            DataOutputStream(BufferedOutputStream(Files.newOutputStream(f.state))).use { output ->
-                output.write(original, 0, countOffset)
-                output.writeInt(entryCount)
-                val entryOffset = countOffset + Int.SIZE_BYTES
-                output.write(original, entryOffset, tailOffset - entryOffset)
-                val prunedHash = "a".repeat(64).toByteArray()
-                for (sequence in originalCount until entryCount) {
-                    output.writeByte(1)
-                    output.writeLong(sequence.toLong())
-                    output.writeLong(sequence.toLong())
-                    val predecessor = if (sequence == originalCount) lastHash.toByteArray() else prunedHash
-                    output.writeInt(predecessor.size)
-                    output.write(predecessor)
-                    output.writeInt(prunedHash.size)
-                    output.write(prunedHash)
-                }
-                output.write(original, tailOffset, original.size - tailOffset)
-            }
-
+            f.padJournal(entryCount)
             f.service = f.newService()
             f.sinkBehavior = SyntheticSinkBehavior.ACCEPT_PROTOCOL
             val beforeRefusal = Files.readAllBytes(f.state)
@@ -215,6 +195,69 @@ internal fun fullIncidentReservesDispatchOutcomeCapacity() {
                 check(f.dispatchHops.size == 2)
             }
         }
+    }
+    fullIncidentRecoversReservedOutcomeAfterCrash()
+}
+
+private fun fullIncidentRecoversReservedOutcomeAfterCrash() = FullFixture().use { f ->
+    val (case, proposal) = f.prepare()
+    f.recorded(f.approve(case, proposal), IncidentPhase.APPROVAL, IncidentProgressState.COMMITTED)
+    f.recorded(f.service.contain(UUID.randomUUID(), case), IncidentPhase.CONTAINMENT, IncidentProgressState.COMMITTED)
+    f.padJournal(99_998)
+    f.service = f.newService()
+
+    val command = UUID.randomUUID()
+    f.crashAfterDispatch = true
+    check(runCatching { f.service.dispatch(command, case, Recipient.COMMISSION) }.exceptionOrNull() is SimulatedDispatchCrash)
+    check(journalEntryCount(Files.readAllBytes(f.state)) == 99_999 && f.dispatchHops.size == 1)
+    f.service.close()
+    f.service = f.newService()
+
+    val afterCrash = Files.readAllBytes(f.state)
+    val capacity = FullIncidentResult.Refused(IncidentProgressReason.CAPACITY)
+    check(f.service.intake(UUID.randomUUID(), IncidentFinding.POSSIBLE_COMPROMISE) == capacity)
+    check(Files.readAllBytes(f.state).contentEquals(afterCrash))
+    f.crashAfterDispatch = false
+    val resumed = f.service.dispatch(command, case, Recipient.COMMISSION) as FullIncidentResult.Recorded
+    check(resumed.progress.state == IncidentProgressState.COMMITTED && !resumed.replayed)
+    check(journalEntryCount(Files.readAllBytes(f.state)) == 100_000 && f.dispatchHops.size == 2)
+    check(f.dispatchHops.distinct().size == 1)
+    f.service.close()
+    f.service = f.newService()
+    check(f.service.dispatch(command, case, Recipient.COMMISSION) == resumed.copy(replayed = true))
+    check(f.dispatchHops.size == 2)
+}
+
+private fun journalEntryCount(snapshot: ByteArray): Int = ByteBuffer.wrap(snapshot).run { getInt(Int.SIZE_BYTES + int) }
+
+private fun FullFixture.padJournal(entryCount: Int) {
+    val lastHash = service.audit().last().reference
+    service.close()
+
+    // Pad the real snapshot with valid compacted segments to reach the exact boundary cheaply.
+    val original = Files.readAllBytes(state)
+    val input = ByteBuffer.wrap(original)
+    val countOffset = Int.SIZE_BYTES + input.int
+    val originalCount = input.getInt(countOffset)
+    val tailOffset = original.size - 2 * Int.SIZE_BYTES
+    check(input.getLong(tailOffset) == 0L) // No payloads or deadline rows in the FULL workflow.
+    DataOutputStream(BufferedOutputStream(Files.newOutputStream(state))).use { output ->
+        output.write(original, 0, countOffset)
+        output.writeInt(entryCount)
+        val entryOffset = countOffset + Int.SIZE_BYTES
+        output.write(original, entryOffset, tailOffset - entryOffset)
+        val prunedHash = "a".repeat(64).toByteArray()
+        for (sequence in originalCount until entryCount) {
+            output.writeByte(1)
+            output.writeLong(sequence.toLong())
+            output.writeLong(sequence.toLong())
+            val predecessor = if (sequence == originalCount) lastHash.toByteArray() else prunedHash
+            output.writeInt(predecessor.size)
+            output.write(predecessor)
+            output.writeInt(prunedHash.size)
+            output.write(prunedHash)
+        }
+        output.write(original, tailOffset, original.size - tailOffset)
     }
 }
 

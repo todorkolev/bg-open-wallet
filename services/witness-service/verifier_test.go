@@ -37,11 +37,13 @@ type fixtureOptions struct {
 	predecessorArtifacts []ArtifactIdentity
 	predecessorMutations []func(map[string]any)
 	mutateManifest       func(map[string]any)
+	forkGenesis          bool
 }
 
 type verificationFixture struct {
 	input             VerifyInput
 	predecessorInputs []VerifyInput
+	genesisFork       VerifyInput
 }
 
 const zeroDigestForTest = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -123,7 +125,7 @@ func TestAcceptanceCriterion1ExactBundleAndQuorum(t *testing.T) {
 		candidate.DurableAt = candidate.DurableAt.Add(13 * time.Minute)
 		requireRejected(t, candidate)
 	})
-	t.Run("split view", func(t *testing.T) {
+	t.Run("consistency proof against a different predecessor root", func(t *testing.T) {
 		candidate := newVerificationFixture(t, fixtureOptions{witnessOffset: 2 * time.Minute, durableOffset: 3 * time.Minute, sequence: 1}).input
 		root := LeafHash(candidate.ManifestBytes)
 		wrong := TreeHead{Origin: "bg-open-wallet.test/release-transparency/" + "MDEyMzQ1Njc4OWFiY2RlZg", Size: 1, Root: root}
@@ -702,6 +704,7 @@ func newVerificationFixture(t *testing.T, options fixtureOptions) verificationFi
 		t.Fatal("predecessor policy fixture exceeds accepted sequence count")
 	}
 
+	var forkManifest []byte
 	capsules := make([][]byte, options.sequence+1)
 	manifests := make([][]byte, options.sequence+1)
 	for sequence := uint64(0); sequence <= options.sequence; sequence++ {
@@ -740,38 +743,16 @@ func newVerificationFixture(t *testing.T, options fixtureOptions) verificationFi
 			}
 		}
 		manifests[sequence] = signJWS(t, manifestPrivate, keys.Manifest.VersionID, ManifestType, mustJCS(t, manifestObject))
+		if sequence == 0 && options.forkGenesis {
+			manifestObject["active_local_profile_manifest_digest"] = digest([]byte("forked local profile"))
+			forkManifest = signJWS(t, manifestPrivate, keys.Manifest.VersionID, ManifestType, mustJCS(t, manifestObject))
+		}
 	}
 
-	leaves := make([][32]byte, len(manifests))
-	for index := range manifests {
-		leaves[index] = LeafHash(manifests[index])
-	}
-	acceptedHistory := make([]AcceptedRelease, 0, options.sequence)
-	predecessorInputs := make([]VerifyInput, 0, options.sequence)
-	var currentInput VerifyInput
-	for sequence := uint64(0); sequence <= options.sequence; sequence++ {
+	signedInput := func(sequence uint64, manifest, capsule []byte, root [32]byte, proofHashes []string) VerifyInput {
 		sequenceIssued := issued.Add(time.Duration(sequence) * 5 * time.Minute)
 		integratedAt := sequenceIssued.Add(time.Minute)
 		witnessedAt := integratedAt.Add(options.witnessOffset)
-		root := leaves[0]
-		if sequence >= 1 {
-			root = NodeHash(leaves[0], leaves[1])
-		}
-		if sequence == 2 {
-			root = NodeHash(root, leaves[2])
-		}
-		proofHashes := []string{}
-		consistencyPath := [][32]byte(nil)
-		var predecessor *Predecessor
-		if sequence > 0 {
-			previousRoot := leaves[0]
-			if sequence == 2 {
-				previousRoot = NodeHash(leaves[0], leaves[1])
-			}
-			proofHashes = []string{hex.EncodeToString(previousRoot[:])}
-			consistencyPath = [][32]byte{leaves[sequence]}
-			predecessor = &Predecessor{Head: TreeHead{Origin: "bg-open-wallet.test/release-transparency/" + runID, Size: sequence, Root: previousRoot}, ManifestDigest: digest(manifests[sequence-1]), AcceptedHistory: append([]AcceptedRelease(nil), acceptedHistory...)}
-		}
 		proof := mustJCS(t, inclusionProof{LeafIndex: sequence, TreeSize: sequence + 1, Hashes: proofHashes})
 		origin := keys.Log.Name[:len(keys.Log.Name)-len("/checkpoint")]
 		if sequence == options.sequence && options.wrongOrigin {
@@ -785,7 +766,7 @@ func newVerificationFixture(t *testing.T, options fixtureOptions) verificationFi
 		logSignature := signECDSADER(t, logPrivate, noteBodyBytes)
 		logRaw := append(logID[:], logSignature...)
 		note := append(append(append([]byte{}, noteBodyBytes...), '\n'), []byte("— "+keys.Log.Name+" "+base64.StdEncoding.EncodeToString(logRaw)+"\n")...)
-		checkpointPayload := mustJCS(t, checkpointBinding{ProfileID: ProfileID, RunID: runID, ManifestDigest: digest(manifests[sequence]), LogOrigin: origin, TreeSize: sequence + 1, RootHash: hex.EncodeToString(root[:]), NoteDigest: digest(note), InclusionDigest: digest(proof), IntegratedAt: integratedAt.Format("2006-01-02T15:04:05Z")})
+		checkpointPayload := mustJCS(t, checkpointBinding{ProfileID: ProfileID, RunID: runID, ManifestDigest: digest(manifest), LogOrigin: origin, TreeSize: sequence + 1, RootHash: hex.EncodeToString(root[:]), NoteDigest: digest(note), InclusionDigest: digest(proof), IntegratedAt: integratedAt.Format("2006-01-02T15:04:05Z")})
 		checkpointJWS := signJWS(t, checkpointPrivate, keys.Checkpoint.VersionID, CheckpointType, checkpointPayload)
 		rows := make([]witnessRow, 0, 2)
 		for _, domain := range []string{"audit", "independent-review"} {
@@ -807,8 +788,39 @@ func newVerificationFixture(t *testing.T, options fixtureOptions) verificationFi
 			bindingJWS := signJWS(t, privatePair.project, pair.Project.VersionID, WitnessType, bindingPayload)
 			rows = append(rows, witnessRow{Domain: domain, BindingJWS: string(bindingJWS), ExternalLine: base64.RawURLEncoding.EncodeToString(line)})
 		}
-		bundleBytes := mustJCS(t, bundle{SchemaVersion: 1, ProfileID: ProfileID, RunID: runID, ManifestDigest: digest(manifests[sequence]), CapsuleDigest: digest(capsules[sequence]), CheckpointJWS: string(checkpointJWS), CheckpointNote: base64.RawURLEncoding.EncodeToString(note), InclusionProof: base64.RawURLEncoding.EncodeToString(proof), WitnessBindings: rows})
-		input := VerifyInput{ManifestBytes: manifests[sequence], BundleBytes: bundleBytes, CapsuleBytes: capsules[sequence], ExpectedBootstrapSPKI: bootstrapPin, ProjectionHistory: map[string][]byte{}, DurableAt: sequenceIssued.Add(options.durableOffset), Previous: predecessor, ConsistencyPath: consistencyPath}
+		bundleBytes := mustJCS(t, bundle{SchemaVersion: 1, ProfileID: ProfileID, RunID: runID, ManifestDigest: digest(manifest), CapsuleDigest: digest(capsule), CheckpointJWS: string(checkpointJWS), CheckpointNote: base64.RawURLEncoding.EncodeToString(note), InclusionProof: base64.RawURLEncoding.EncodeToString(proof), WitnessBindings: rows})
+		return VerifyInput{ManifestBytes: manifest, BundleBytes: bundleBytes, CapsuleBytes: capsule, ExpectedBootstrapSPKI: bootstrapPin, ProjectionHistory: map[string][]byte{}, DurableAt: sequenceIssued.Add(options.durableOffset)}
+	}
+
+	leaves := make([][32]byte, len(manifests))
+	for index := range manifests {
+		leaves[index] = LeafHash(manifests[index])
+	}
+	acceptedHistory := make([]AcceptedRelease, 0, options.sequence)
+	predecessorInputs := make([]VerifyInput, 0, options.sequence)
+	var currentInput VerifyInput
+	for sequence := uint64(0); sequence <= options.sequence; sequence++ {
+		root := leaves[0]
+		if sequence >= 1 {
+			root = NodeHash(leaves[0], leaves[1])
+		}
+		if sequence == 2 {
+			root = NodeHash(root, leaves[2])
+		}
+		proofHashes := []string{}
+		consistencyPath := [][32]byte(nil)
+		var predecessor *Predecessor
+		if sequence > 0 {
+			previousRoot := leaves[0]
+			if sequence == 2 {
+				previousRoot = NodeHash(leaves[0], leaves[1])
+			}
+			proofHashes = []string{hex.EncodeToString(previousRoot[:])}
+			consistencyPath = [][32]byte{leaves[sequence]}
+			predecessor = &Predecessor{Head: TreeHead{Origin: "bg-open-wallet.test/release-transparency/" + runID, Size: sequence, Root: previousRoot}, ManifestDigest: digest(manifests[sequence-1]), AcceptedHistory: append([]AcceptedRelease(nil), acceptedHistory...)}
+		}
+		input := signedInput(sequence, manifests[sequence], capsules[sequence], root, proofHashes)
+		input.Previous, input.ConsistencyPath = predecessor, consistencyPath
 		if sequence == options.sequence {
 			currentInput = input
 			continue
@@ -820,7 +832,11 @@ func newVerificationFixture(t *testing.T, options fixtureOptions) verificationFi
 		acceptedHistory = append(acceptedHistory, verified.Accepted)
 		predecessorInputs = append(predecessorInputs, input)
 	}
-	return verificationFixture{input: currentInput, predecessorInputs: predecessorInputs}
+	result := verificationFixture{input: currentInput, predecessorInputs: predecessorInputs}
+	if forkManifest != nil {
+		result.genesisFork = signedInput(0, forkManifest, capsules[0], LeafHash(forkManifest), []string{})
+	}
+	return result
 }
 
 func hardcodedWitnessKeyID(t *testing.T, domain string) [4]byte {

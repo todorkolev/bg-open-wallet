@@ -274,6 +274,25 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
             (escalationOf != null && escalationOf !in pendingDeadlines)
         ) return CommandResult.Refused(IncidentRefusal.DUPLICATE_COMMAND_CONFLICT)
 
+        // The journaled intent reserves a slot until a terminal outcome settles it.
+        val pendingOutcomes = mutableSetOf<String>()
+        for (entry in retained.values) {
+            if ("hop" in entry.metadata) pendingOutcomes += entry.commandId
+            if (isTerminalActionOutcome(entry.metadata["state"], entry.metadata["reason"])) {
+                entry.metadata["intent"]?.let(pendingOutcomes::remove)
+            }
+        }
+        val neededSlots = 1 + deadlines.size
+        val reserve = if ("hop" in metadata) 1 else 0
+        val settlesReservation = metadata["intent"] in pendingOutcomes &&
+            isTerminalActionOutcome(metadata["state"], metadata["reason"])
+        val remainingSlots = MAX_SNAPSHOT_COUNT - journal.size
+        val unreservedSlots = maxOf(0, remainingSlots - pendingOutcomes.size)
+        val outcomeSlot = if (settlesReservation) 1 else 0
+        if (neededSlots > remainingSlots || neededSlots + reserve > unreservedSlots + outcomeSlot) {
+            return CommandResult.Refused(IncidentRefusal.CAPACITY)
+        }
+
         val appended = mutableListOf<RetainedEntry>()
         fun stage(id: String, entryKind: String, fields: Map<String, String>): JournalEntry {
             val predecessor = appended.lastOrNull() ?: journal.lastOrNull()
@@ -377,9 +396,9 @@ internal class IncidentStateStore(statePath: Path) : AutoCloseable {
         return journal.filterIsInstance<RetainedEntry>().map { it.entry }
     }
 
-    @Synchronized fun hasCapacity(additionalEntries: Int): Boolean {
+    @Synchronized fun hasOutcomeSlot(): Boolean {
         requireOpen()
-        return additionalEntries <= MAX_SNAPSHOT_COUNT - journal.size
+        return journal.size < MAX_SNAPSHOT_COUNT
     }
 
     @Synchronized fun payloadPresent(caseId: String): Boolean {

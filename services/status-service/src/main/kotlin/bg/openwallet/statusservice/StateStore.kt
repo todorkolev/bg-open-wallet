@@ -5,7 +5,7 @@ import java.time.Instant
 
 class StatusStateStore(
     private val repository: R2dbcStatusRepository,
-    private val operationSeal: PrivateOperationSeal = PrivateOperationSeal(),
+    private val operationSeal: PrivateOperationSeal,
 ) {
     fun allocate(listId: String, random: SecureRandom, at: Instant): Int {
         operationSeal.requireOpen()

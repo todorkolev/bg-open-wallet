@@ -254,21 +254,16 @@ type inclusionProof struct {
 	Hashes    []string `json:"hashes"`
 }
 
-var errReleasePredecessorConflict = errors.New("release does not advance the archived predecessor")
-
-type checkpointConflict struct {
-	previous TreeHead
-	head     TreeHead
-	cause    error
-}
-
-func (c *checkpointConflict) Error() string {
-	return fmt.Sprintf("%v: split view or inconsistent checkpoint: %v", errObservationConflict, c.cause)
-}
-
-func (c *checkpointConflict) Unwrap() error { return errObservationConflict }
+var (
+	errReleasePredecessorConflict = errors.New("release does not advance the archived predecessor")
+	errConsistencyProofInvalid    = errors.New("CONSISTENCY_PROOF_INVALID")
+)
 
 func Verify(in VerifyInput) (Verification, error) {
+	return verify(in, nil)
+}
+
+func verify(in VerifyInput, checkArchivedHead func(TreeHead) error) (Verification, error) {
 	if len(in.ManifestBytes) == 0 || len(in.ManifestBytes) > MaximumManifestBytes {
 		return Verification{}, errors.New("manifest size outside contract")
 	}
@@ -347,6 +342,15 @@ func Verify(in VerifyInput) (Verification, error) {
 	if err := VerifyInclusion(in.ManifestBytes, proof.LeafIndex, proof.TreeSize, proofPath, head.Root); err != nil {
 		return Verification{}, err
 	}
+	if checkArchivedHead != nil {
+		if err := checkArchivedHead(head); err != nil {
+			return Verification{}, err
+		}
+	}
+	if in.Previous != nil && in.Previous.Head.Origin == head.Origin &&
+		in.Previous.Head.Size == head.Size && in.Previous.Head.Root != head.Root {
+		return Verification{}, fmt.Errorf("%w: same-size checkpoint fork detected", errObservationConflict)
+	}
 	if manifest.Sequence == 0 {
 		if manifest.PreviousDigest != strings.Repeat("0", 64) {
 			return Verification{}, errors.New("genesis manifest previous digest must be zero")
@@ -368,7 +372,7 @@ func Verify(in VerifyInput) (Verification, error) {
 			return Verification{}, errors.New("checkpoint origin changed")
 		}
 		if err := VerifyConsistency(in.Previous.Head.Size, head.Size, in.Previous.Head.Root, head.Root, in.ConsistencyPath); err != nil {
-			return Verification{}, &checkpointConflict{previous: in.Previous.Head, head: head, cause: err}
+			return Verification{}, fmt.Errorf("%w: %w", errConsistencyProofInvalid, err)
 		}
 	}
 	accepted, rollbacks, err := validateManifestPolicy(manifest, in.Previous, manifestHash, digest(in.BundleBytes), keys.Manifest.Public)

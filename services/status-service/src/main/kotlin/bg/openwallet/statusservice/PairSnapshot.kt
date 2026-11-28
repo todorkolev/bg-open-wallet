@@ -29,10 +29,13 @@ class PairSnapshotPublisher(
     private val authority: TrustProjectionAuthority,
     private val objectStore: PublishedObjectStore,
     private val chain: PairSnapshotChain,
-    private val operationSeal: PrivateOperationSeal = PrivateOperationSeal(),
+    private val operationSeal: PrivateOperationSeal,
 ) {
     private val run = PublicationRun(profileId, runId)
-    init { require(signer.logicalKeyId == "pid-status-signer") }
+    init {
+        require(signer.logicalKeyId == "pid-status-signer")
+        operationSeal.requireRun(run)
+    }
 
     fun publish(
         at: Instant,

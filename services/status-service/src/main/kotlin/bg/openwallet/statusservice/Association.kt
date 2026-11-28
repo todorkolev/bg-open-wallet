@@ -79,7 +79,7 @@ fun interface UpstreamStatusReader {
 class LifecycleCascadeService(
     private val repository: AssociationRepository,
     private val upstream: UpstreamStatusReader,
-    private val operationSeal: PrivateOperationSeal = PrivateOperationSeal(),
+    private val operationSeal: PrivateOperationSeal,
 ) {
     fun register(association: LifecycleAssociation): LifecycleAssociation {
         operationSeal.requireOpen()
@@ -108,7 +108,7 @@ class PoaRetirementService(
     private val repository: AssociationRepository,
     private val verifier: RetirementReceiptVerifier,
     private val plannedTeardown: Instant,
-    private val operationSeal: PrivateOperationSeal = PrivateOperationSeal(),
+    private val operationSeal: PrivateOperationSeal,
 ) {
     fun retire(
         paddedRequest: ByteArray,

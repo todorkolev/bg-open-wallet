@@ -116,26 +116,22 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 	if observation.Head.Origin == "" || strings.ContainsAny(observation.Head.Origin, "\r\n") || observation.Head.Size == 0 || releasewire.RequireDigest(observation.ManifestDigest) != nil || releasewire.RequireDigest(observation.NoteDigest) != nil || validateAcceptedReleaseShape(observation.Accepted) != nil || observation.Accepted.ManifestDigest != observation.ManifestDigest {
 		return errors.New("invalid non-identity observation")
 	}
+	recorded, err := a.checkArchivedHeadLocked(observation.Head, observedAt)
+	if err != nil {
+		return err
+	}
 	if observation.Previous != nil {
 		if observation.Previous.Origin != observation.Head.Origin {
 			return errors.New("origin changed across archive chain")
 		}
 		if err := VerifyConsistency(observation.Previous.Size, observation.Head.Size, observation.Previous.Root, observation.Head.Root, observation.ConsistencyPath); err != nil {
-			return a.recordCheckpointConflictLocked(&checkpointConflict{previous: *observation.Previous, head: observation.Head, cause: err}, observedAt)
+			return fmt.Errorf("%w: %w", errConsistencyProofInvalid, err)
 		}
 	}
 	path := a.historyPath(observation.Head.Origin, observation.Head.Size)
-	if existing, err := os.ReadFile(path); err == nil {
-		var record archiveRecord
-		if err := decodeExactJCS(existing, &record); err != nil {
-			return err
-		}
-		if err := validateArchiveIntegrity(&record); err != nil {
-			return errors.New("archive record failed exact retry validation")
-		}
-		if record.RootHash != hex.EncodeToString(observation.Head.Root[:]) || record.ManifestDigest != observation.ManifestDigest || record.NoteDigest != observation.NoteDigest || record.Accepted != observation.Accepted {
-			finding := Finding{Class: "SPLIT_VIEW", Origin: observation.Head.Origin, TreeSize: observation.Head.Size, FirstRoot: record.RootHash, SecondRoot: hex.EncodeToString(observation.Head.Root[:]), ObservedAt: observedAt.UTC().Format(time.RFC3339)}
-			return a.refuseConflictLocked(finding, fmt.Errorf("%w: same-size checkpoint fork detected", errObservationConflict))
+	if recorded != nil {
+		if recorded.ManifestDigest != observation.ManifestDigest || recorded.NoteDigest != observation.NoteDigest || recorded.Accepted != observation.Accepted {
+			return fmt.Errorf("%w: same-size release observation differs from archived record", errObservationConflict)
 		}
 		if err := syncDirectory(filepath.Join(a.root, "history")); err != nil {
 			return err
@@ -143,9 +139,7 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 		if err := syncDirectory(filepath.Dir(path)); err != nil {
 			return err
 		}
-		return a.recoverCheckpointJournalLocked(record, observedAt)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return a.recoverCheckpointJournalLocked(*recorded, observedAt)
 	}
 	record := archiveRecord{ObservedAt: observedAt.UTC().Format(time.RFC3339), Origin: observation.Head.Origin, TreeSize: observation.Head.Size, RootHash: hex.EncodeToString(observation.Head.Root[:]), ManifestDigest: observation.ManifestDigest, NoteDigest: observation.NoteDigest, Accepted: observation.Accepted, ConsistencyPath: encodeHashPath(observation.ConsistencyPath)}
 	if observation.Previous != nil {
@@ -448,21 +442,36 @@ func (a *Archive) refuseConflictLocked(finding Finding, conflict error) error {
 	return conflict
 }
 
-func (a *Archive) recordCheckpointConflict(conflict *checkpointConflict, observedAt time.Time) error {
+func (a *Archive) checkArchivedHead(head TreeHead, observedAt time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.lock == nil {
 		return fmt.Errorf("%w: %w", errArchiveUnavailable, os.ErrClosed)
 	}
-	return a.recordCheckpointConflictLocked(conflict, observedAt)
+	_, err := a.checkArchivedHeadLocked(head, observedAt)
+	return err
 }
 
-func (a *Archive) recordCheckpointConflictLocked(conflict *checkpointConflict, observedAt time.Time) error {
-	return a.refuseConflictLocked(Finding{
-		Class: "SPLIT_VIEW", Origin: conflict.head.Origin, TreeSize: conflict.head.Size,
-		FirstRoot: hex.EncodeToString(conflict.previous.Root[:]), SecondRoot: hex.EncodeToString(conflict.head.Root[:]),
-		ObservedAt: observedAt.UTC().Format(time.RFC3339),
-	}, conflict)
+func (a *Archive) checkArchivedHeadLocked(head TreeHead, observedAt time.Time) (*archiveRecord, error) {
+	encoded, err := os.ReadFile(a.historyPath(head.Origin, head.Size))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errArchiveUnavailable, err)
+	}
+	var record archiveRecord
+	if decodeExactJCS(encoded, &record) != nil || validateArchiveIntegrity(&record) != nil ||
+		record.Origin != head.Origin || record.TreeSize != head.Size {
+		return nil, fmt.Errorf("%w: invalid archived checkpoint", errArchiveUnavailable)
+	}
+	root := hex.EncodeToString(head.Root[:])
+	if record.RootHash != root {
+		finding := Finding{Class: "SPLIT_VIEW", Origin: head.Origin, TreeSize: head.Size,
+			FirstRoot: record.RootHash, SecondRoot: root, ObservedAt: observedAt.UTC().Format(time.RFC3339)}
+		return nil, a.refuseConflictLocked(finding, fmt.Errorf("%w: same-size checkpoint fork detected", errObservationConflict))
+	}
+	return &record, nil
 }
 
 func (a *Archive) historyPath(origin string, size uint64) string {

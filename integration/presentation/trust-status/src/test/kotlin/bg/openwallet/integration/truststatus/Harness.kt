@@ -7,6 +7,7 @@ import bg.openwallet.statusservice.PairSnapshotChain
 import bg.openwallet.statusservice.PairSnapshotHeartbeatPublisher
 import bg.openwallet.statusservice.PairSnapshotHead
 import bg.openwallet.statusservice.PairSnapshotPublisher
+import bg.openwallet.statusservice.PrivateOperationSeal
 import bg.openwallet.statusservice.PidSnapshotConsumer
 import bg.openwallet.statusservice.PublishedStatusList
 import bg.openwallet.statusservice.R2dbcFinalPublicationReader
@@ -234,13 +235,14 @@ internal data class StatusPairFixture(
 
 internal fun statusPairFixture(
     clock: Clock,
+    seal: PrivateOperationSeal = PrivateOperationSeal.inMemoryForTest(),
     runId: String = RUN_ID,
     at: Instant = RUN_START,
     snapshotPersistence: SnapshotPersistence = InMemorySnapshotPersistence(),
 ): StatusPairFixture {
     val signer = StatusSigner("pid-status-signer")
     val authority = StatusAuthority()
-    val publisher = StatusListPublisher(PROFILE_ID, runId, "https://status.bg-open-wallet.test", listOf(signer), authority)
+    val publisher = StatusListPublisher(PROFILE_ID, runId, "https://status.bg-open-wallet.test", listOf(signer), authority, seal)
     val store = InMemoryPublishedObjectStore()
     val inputs = StatusRuntimeInputs(
         PROFILE_ID, runId, RUN_START, PLANNED_TEARDOWN, listOf(signer), authority, snapshotPersistence, store,
@@ -249,7 +251,7 @@ internal fun statusPairFixture(
     val configuration = StatusServiceConfiguration()
     val chain = configuration.snapshotChain(inputs)
     val handler = configuration.statusHttpHandler(chain, inputs)
-    val snapshotPublisher = PairSnapshotPublisher(PROFILE_ID, runId, signer, authority, store, chain)
+    val snapshotPublisher = PairSnapshotPublisher(PROFILE_ID, runId, signer, authority, store, chain, seal)
     val mdoc = StatusList.create("pid-mdoc-a", StatusListType.PID_MDOC, java.security.SecureRandom())
     val sd = StatusList.create("pid-sd-a", StatusListType.PID_SD_JWT_VC, java.security.SecureRandom())
     val mdocPublished = publisher.publish(mdoc, "https://status.bg-open-wallet.test/pid-mdoc/v1/$runId/a", at, 0)

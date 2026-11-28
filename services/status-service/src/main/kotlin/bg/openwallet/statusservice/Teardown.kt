@@ -212,6 +212,7 @@ class R2dbcFinalPublicationPersistence(
     private val database: DatabaseClient,
     private val transactions: TransactionalOperator,
 ) : FinalPublicationPersistence {
+    internal val run = PublicationRun(profileId, runId)
     private val head = RunPublicationHead(profileId, runId, database)
 
     override fun currentEpoch(): FinalEpoch = head.nextEpoch().block()!!
