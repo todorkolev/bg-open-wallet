@@ -328,7 +328,7 @@ await check("PostgreSQL 18 and exact Wallet Provider, ABCA and PID Flyway migrat
     "1:V1__wallet_provider.sql", "2:V2__selfcare_recovery_enrollment.sql",
     "3:V3__multi_unit_entitlement.sql", "4:V4__verifier_wallet_provisioning.sql",
     "5:V5__rights_intake_inbox.sql", "6:V6__wallet_status_rollover.sql",
-    "7:V7__hardware_attestation_state.sql",
+    "7:V7__hardware_attestation_state.sql", "8:V8__unit_session_challenge.sql",
   ].join("\n"));
   assert.equal(query("abca", history), "1:V1__abca.sql");
   assert.equal(query("pid", history), [
@@ -1593,7 +1593,7 @@ await check("Wallet Provider public physical routes are exposed via edge TLS whi
   assert.deepEqual(json(await call(url("wallet-provider", "/readyz"))), { status: "ready" });
   const bootstrap = json(await call(url("wallet-provider", "/v1/bootstrap"), {
     method: "POST",
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: { "content-type": "application/json", "cache-control": "no-store", "accept-language": "bg-BG,en;q=0.9" },
     body: "{}",
   }));
   for (const key of ["account_handle", "attempt_id", "binding_secret", "device_challenge", "unit_handle", "webauthn_challenge"]) {
