@@ -23,6 +23,7 @@ for (const client of realm.clients) {
 
 const credentials = [];
 const approvalPins = {};
+const registrars = {};
 const users = [
   ["auditor", "AUDITOR"], ["maker", "MAKER"], ["checker", "CHECKER"],
   ["key-custodian", "KEY_CUSTODIAN"], ["registrar", "REGISTRAR", "MAKER"], ["registrar-checker", "REGISTRAR", "CHECKER"],
@@ -39,6 +40,7 @@ realm.users = users.map(([username, role, side]) => {
   const password = randomBytes(32).toString("base64url");
   const id = randomUUID();
   const approval = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  if (side) registrars[side] = id;
   approvalPins[id] = approval.publicKey.export({ format: "der", type: "spki" }).toString("base64url");
   credentials.push({
     username, password, id, credentialId: credentialId.toString("base64url"),
@@ -63,6 +65,6 @@ realm.users = users.map(([username, role, side]) => {
   };
 });
 writeFileSync(new URL(".runtime/workforce-credentials.json", import.meta.url), JSON.stringify(credentials), { mode: 0o600 });
-writeFileSync(new URL(".runtime/material/operator-approval-keys.json", import.meta.url), JSON.stringify(approvalPins), { mode: 0o644 });
+writeFileSync(new URL(".runtime/material/operator-approval-keys.json", import.meta.url), JSON.stringify({ keys: approvalPins, registrars }), { mode: 0o644 });
 writeFileSync(realmPath, JSON.stringify(realm));
 chmodSync(realmPath, 0o644); // The containing .runtime directory is private on the host.

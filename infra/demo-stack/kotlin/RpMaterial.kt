@@ -70,7 +70,7 @@ internal fun rpMaterial(out: Path) {
             "nextUpdate" to crl.nextUpdate.toString(), "records" to records,
         )))
     }
-    listOf(rpProjectionKey, "rp-maker", "rp-checker", "rp-lookup", "audit-dsse-signer", "provider-maker", "provider-checker")
+    listOf(rpProjectionKey, "rp-lookup", "audit-dsse-signer")
         .forEach { writeKey(out, it) }
     Files.newOutputStream(out.resolve("rp-access.p12")).use { checkNotNull(verifierStore).store(it, charArrayOf()) }
 }

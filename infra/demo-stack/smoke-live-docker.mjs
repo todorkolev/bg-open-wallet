@@ -4,7 +4,7 @@ import {
   createCipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync,
   randomBytes, sign, verify, X509Certificate,
 } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request as requestHttp } from "node:http";
 import { request } from "node:https";
 import { fileURLToPath } from "node:url";
@@ -272,12 +272,12 @@ await check("Production portals run on read-only Nginx static mounts and hardene
   const format = [
     '{{index .Config.Labels "com.docker.compose.service"}}', "{{.Config.Image}}",
     "{{.Config.User}}", "{{.HostConfig.ReadonlyRootfs}}", "{{json .HostConfig.CapDrop}}",
-    "{{json .HostConfig.SecurityOpt}}", "{{json .Config.Cmd}}", "{{json .Mounts}}",
+    "{{json .HostConfig.SecurityOpt}}", "{{json .Config.Cmd}}", "{{json .Mounts}}", "{{json .HostConfig.GroupAdd}}",
   ].join("\t");
   const records = execFileSync("docker", ["inspect", "--format", format, ...ids], { encoding: "utf8", timeout: 20_000 });
   const services = new Map(records.trim().split("\n").map((line) => {
-    const [service, image, user, readOnly, capDrop, security, command, mounts] = line.split("\t");
-    return [service, { image, user, readOnly, capDrop, security, command: JSON.parse(command), mounts: JSON.parse(mounts) }];
+    const [service, image, user, readOnly, capDrop, security, command, mounts, groups] = line.split("\t");
+    return [service, { image, user, readOnly, capDrop, security, command: JSON.parse(command), mounts: JSON.parse(mounts), groups: JSON.parse(groups) }];
   }));
   const fixtures = ["mailbox-viewer", "psp-demo"];
   assert.deepEqual([...services].filter(([, peer]) => peer.image === "bgow-demo-stack-web").map(([name]) => name).sort(), fixtures);
@@ -304,8 +304,11 @@ await check("Production portals run on read-only Nginx static mounts and hardene
   assert.equal(JSON.parse(driver).type, "tmpfs");
   assert.equal(statSync(new URL(".runtime/material/rp-access.p12", import.meta.url)).mode & 0o077, 0);
   assert.equal(statSync(new URL(".runtime/wallet-material/demo-pid-status.key", import.meta.url)).mode & 0o077, 0);
-  assert.equal(statSync(new URL(".runtime/tls/edge.key", import.meta.url)).mode & 0o007, 0);
+  const edgeKey = statSync(new URL(".runtime/tls/edge.key", import.meta.url));
+  assert.equal(edgeKey.mode & 0o777, 0o640);
   const edge = services.get("edge-nginx");
+  assert.equal(settings.BGOW_EDGE_KEY_GID, String(edgeKey.gid));
+  assert.deepEqual(edge.groups, [String(edgeKey.gid)]);
   for (const [portal, source] of Object.entries({ verifier: "verifier", selfcare: "selfcare-portal", operator: "operator-portal" })) {
     const mount = edge.mounts.find((entry) => entry.Destination === `/srv/bgow/${portal}`);
     assert.equal(mount.Type, "bind");
@@ -347,8 +350,7 @@ await check("PostgreSQL 18 isolates Wallet Provider and PID runtime database pri
   assert.equal(new Set(passwords).size, passwords.length);
   const asRuntime = (role, database, sql) => {
     const passwords = { wallet_runtime: settings.BGOW_WP_DATABASE_PASSWORD, pid_runtime: settings.BGOW_PID_DATABASE_PASSWORD,
-      pid_status_reader: settings.BGOW_PID_STATUS_DATABASE_PASSWORD,
-      pid_activation_reader: settings.BGOW_PID_ACTIVATION_DATABASE_PASSWORD };
+      pid_status_reader: settings.BGOW_PID_STATUS_DATABASE_PASSWORD };
     return composeInput(passwords[role] + "\n", "exec", "-T", "postgres", "sh", "-ec", `
       IFS= read -r PGPASSWORD
       export PGPASSWORD
@@ -361,10 +363,7 @@ await check("PostgreSQL 18 isolates Wallet Provider and PID runtime database pri
   assert.match(asRuntime("pid_status_reader", "pid", "SELECT count(*) FROM public.demo_pid_status_projection"), /^\d+$/);
   assert.throws(() => asRuntime("pid_status_reader", "pid", "SELECT count(*) FROM public.pid_issuance_saga"),
     (error) => /permission denied/.test(error.stderr));
-  assert.equal(asRuntime("pid_activation_reader", "pid", "SELECT public.demo_pid_pair_active('unknown', 0)"), "f");
-  assert.throws(() => asRuntime("pid_activation_reader", "pid", "SELECT count(*) FROM public.pid_status_index_allocation"),
-    (error) => /permission denied/.test(error.stderr));
-  assert.throws(() => asRuntime("pid_status_reader", "pid", "SELECT public.demo_pid_pair_active('unknown', 0)"),
+  assert.throws(() => asRuntime("pid_status_reader", "pid", "SELECT count(*) FROM public.pid_status_index_allocation"),
     (error) => /permission denied/.test(error.stderr));
   for (const [role, database, table] of [
     ["wallet_runtime", "wallet", "wp_unit"],
@@ -459,8 +458,7 @@ await check("Wallet Provider activates a real unit and PID signs and activates b
   issuedPid = await issueLivePid({ runId, runtime, settings, url, call, form, post, json, status,
     internalRequest, compose, fixtureJws, sha256, waitForWalletStatus, beforeActivation: async pending => {
       assert.ok(pending);
-      await waitForPidStatus(0, pending.list);
-      assert.deepEqual(readPidProjection().lists, originalPidLayouts);
+      await waitForPidStatus(1, pending.list);
       const result = await submitPidPresentation(pending);
       assert.equal(result.state, "INVALID");
       assert.ok(result.findingCodes.includes("STATUS_INVALID"));
@@ -473,7 +471,10 @@ await check("Wallet and PID status publishers retain their decoy layouts across 
     return compactJws(runtime(`wallet-status/${kind}.jwt`).toString(), key).payload;
   };
   const walletBefore = ["wia", "ka"].map(walletList);
+  // Pair activation and the next bulk publication are asynchronous.
+  await waitForPidStatus(0);
   const pidBefore = readPidProjection();
+  assert.deepEqual(pidBefore.lists, originalPidLayouts);
   compose("restart", "svc-wp", "pid-status");
   await waitForService("svc-wp");
   await waitForService("pid-status");
@@ -533,7 +534,6 @@ async function submitPidPresentation(credential) {
 await check("Verifier resumes a signed PID handoff across a JVM restart and delivers the result once", async () => {
   assert.ok(issuedPid, "A live PID credential is required");
   await waitForPidStatus(0);
-  assert.deepEqual(readPidProjection().lists, originalPidLayouts);
   await staticPortal("verifier", "verifier");
   const readiness = json(await call(url("verifier", "/api/portal/capabilities")));
   assert.deepEqual(readiness, { useCases: [intent.useCaseId], assisted: true });
@@ -580,6 +580,21 @@ await check("Verifier resumes a signed PID handoff across a JVM restart and deli
 
   const cancelled = json(await post(url("verifier", requestsPath), intent, headers), 201);
   status(await call(url("verifier", `${requestsPath}/${cancelled.requestId}/cancel`), { method: "POST", headers }), 204);
+});
+
+await check("Verifier accepts PID from a fresh signed bulk projection while PostgreSQL is paused", async () => {
+  await waitForPidStatus(0);
+  const verifier = compose("ps", "-q", "svc-verifier");
+  const envNames = JSON.parse(execFileSync("docker", ["inspect", "--format", "{{json .Config.Env}}", verifier],
+    { encoding: "utf8", timeout: 10_000 })).map(setting => setting.split("=")[0]);
+  assert.ok(!envNames.some(name => name.includes("DATABASE")));
+  compose("pause", "postgres");
+  try {
+    assert.ok(readPidProjection().exp > Date.now() / 1_000);
+    assert.equal((await submitPidPresentation(issuedPid)).state, "VALID");
+  } finally {
+    compose("unpause", "postgres");
+  }
 });
 
 await check("Verifier rejects the same PID after the authoritative pair is revoked", async () => {
@@ -890,37 +905,91 @@ const currentOperatorTables = async (module, session) => json(await call(operato
 function operatorActions(module, maker, checker) {
   const changeUrl = operatorUrl(module, operatorApi(module) + "/changes");
   const current = (session = maker) => currentOperatorTables(module, session);
-  const command = async (session, fields, changeDigest, signingKey = session.account.approvalPrivateKey) => {
+  const command = async (session, fields, { changeDigest, signingKey = session.account.approvalPrivateKey,
+    lifetime = 120, registryCommands, role, nativeSigningKey = signingKey, signed } = {}) => {
     const key = createPrivateKey(signingKey);
     const publicKey = createPublicKey(key).export({ format: "der", type: "spki" });
     const digest = sha256(canonicalize(fields)).toString("hex");
     const iat = Math.floor(Date.now() / 1_000);
-    const approval = fixtureJws({
+    const exp = iat + lifetime;
+    const claims = { run_id: runId, sub: session.account.id, aud: `app-operator-${module}`, iat, exp,
+      jti: opaque(16), command: digest, change: changeDigest ?? digest };
+    if (registryCommands) {
+      const nativeKey = createPrivateKey(nativeSigningKey);
+      const nativePublicKey = createPublicKey(nativeKey).export({ format: "der", type: "spki" });
+      const registryDigest = sha256(canonicalize(registryCommands)).toString("hex");
+      if (role === "MAKER") {
+        claims.change = sha256(canonicalize({ ...fields, registryDigest })).toString("hex");
+        claims.registryCommands = registryCommands;
+      }
+      const iso = seconds => new Date(seconds * 1_000).toISOString().replace(".000Z", "Z");
+      claims.registryProofs = module === "rp-registrar" ? registryCommands.map(({ id, body }) =>
+        fixtureJws({ typ: "application/vnd.bg-open-wallet.rp-lifecycle-approval.v1+jws",
+          kid: `operator-approval.${sha256(nativePublicKey).toString("base64url")}` }, {
+          role, body_sha256: sha256(canonicalize(body)).toString("hex"), request_id: id, idempotency_key: id,
+          iat, exp, jti: opaque(16), iss: issuer, sub: session.account.id, scope: "RP_REGISTRAR",
+        }, nativeKey)) : registryCommands.filter(item => role === "MAKER" || item.action === "APPROVE").map(item => {
+        const commandHash = sha256(canonicalize({ domain: "BGOW_PROVIDER_REGISTRY_V1", ...item })).toString("hex");
+        const input = ["BGOW_FOUR_EYES_V1", "demo-provider-registration", role, session.account.id, commandHash, iso(exp)].join("\n");
+        return sign("sha256", Buffer.from(input), { key: nativeKey, dsaEncoding: "ieee-p1363" }).toString("base64url");
+      });
+    }
+    const approval = signed ?? fixtureJws({
       typ: "application/vnd.bg-open-wallet.demo-operator-approval.v1+jws",
       kid: `operator-approval.${sha256(publicKey).toString("base64url")}`,
-    }, {
-      run_id: runId, sub: session.account.id, aud: `app-operator-${module}`, iat, exp: iat + 120,
-      jti: opaque(16), command: digest, change: changeDigest ?? digest,
-    }, key);
-    return form(changeUrl, { ...fields, approval, csrf: session.csrf }, {
+    }, claims, key);
+    const result = await form(changeUrl, { ...fields, approval, csrf: session.csrf }, {
       cookie: session.cookie, origin: operatorUrl(module).origin,
     });
+    result.approval = approval;
+    return result;
   };
   const row = async (session, reference, kind = "changes") =>
     (await current(session)).find(table => table.kind === kind).rows.find(item => item.reference === reference);
-  const propose = async fields => {
-    const proposal = json(await command(maker, fields), 202);
+  const proposals = new Map();
+  const propose = async (fields, { lifetime, registryCommands } = {}) => {
+    const proposal = json(await command(maker, fields, { lifetime, registryCommands, role: "MAKER" }), 202);
     const pending = await row(checker, proposal.reference);
     assert.equal(pending.state, "PENDING");
     assert.equal(pending.targetRef, fields.reference);
     assert.equal(pending.targetVersion, fields.version);
     if (fields.category) assert.equal(pending.targetCategory, fields.category);
-    assert.equal(pending.changeDigest, sha256(canonicalize(fields)).toString("hex"));
+    if (registryCommands) {
+      assert.equal(pending.registryCommand, canonicalize(registryCommands));
+      assert.equal(pending.registryDigest, sha256(pending.registryCommand).toString("hex"));
+      proposals.set(pending.reference, registryCommands);
+    }
+    const binding = registryCommands ? { ...fields, registryDigest: pending.registryDigest } : fields;
+    assert.equal(pending.changeDigest, sha256(canonicalize(binding)).toString("hex"));
     return pending;
   };
-  const decide = (pending, session = checker, key) => command(session,
-    { action: "APPROVE_CHANGE", reference: pending.reference, version: pending.version }, pending.changeDigest, key);
-  return { row, propose, decide };
+  const decide = (pending, { session = checker, signingKey, registryCommands = proposals.get(pending.reference), nativeSigningKey, lifetime, signed } = {}) =>
+    command(session, { action: "APPROVE_CHANGE", reference: pending.reference, version: pending.version },
+      { changeDigest: pending.changeDigest, signingKey, registryCommands, nativeSigningKey, lifetime, signed, role: "CHECKER" });
+  return { row, propose, decide, command };
+}
+
+function rpCommands(useCaseId, targets, expectedSequence) {
+  const effective = Math.floor(Date.now() / 1_000) * 1_000 + 5_000;
+  const effective_at = new Date(effective).toISOString().replace(".000Z", "Z");
+  return {
+    effective,
+    registryCommands: targets.map((target_status, index) => ({
+      id: opaque(16),
+      body: { use_case_id: useCaseId, target_status, effective_at,
+        ...(expectedSequence === undefined ? {} : { expected_sequence: expectedSequence + index }) },
+    })),
+  };
+}
+
+function providerCommands(reference, category) {
+  const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const provider_id = sha256(canonicalize([runId, "provider", reference])).subarray(0, 16).toString("base64url");
+  const endpoint = `https://synthetic-provider.bg-open-wallet.test/registry/${sha256(reference).toString("hex")}`;
+  const public_key_sha256 = sha256(publicKey.export({ format: "der", type: "spki" })).toString("hex");
+  return { registryCommands: ["APPLY", "APPROVE"].map((action, expected_version) => ({
+    command_id: opaque(16), action, expected_version, provider_id, role: category, endpoint, public_key_sha256,
+  })) };
 }
 
 await check("RP checker commits canonical registration and the Verifier denies a suspended e-government RP", async () => {
@@ -931,9 +1000,13 @@ await check("RP checker commits canonical registration and the Verifier denies a
   const { row, propose, decide } = operatorActions(module, maker, checker);
   const payment = "rp-syn-ts12-payment";
   assert.equal((await row(maker, payment, "relyingParties")).status, "UNREGISTERED");
-  const registration = await propose({ action: "REGISTER_RP", reference: payment, version: 0 });
-  assert.equal(json(await decide(registration, maker), 403).error, "ACTION_REFUSED");
-  assert.equal(json(await decide(registration, checker, maker.account.approvalPrivateKey), 409).reason, "INVALID_APPROVAL");
+  const full = JSON.parse(runtime("operator-state/rp-registrar/rp-synthetic-full-v1.json"));
+  const paymentPlan = rpCommands("RP-SYN-TS12-PAYMENT", ["PENDING_ACTIVATION", "REGISTERED"], full.projection.length - 1);
+  const registration = await propose({ action: "REGISTER_RP", reference: payment, version: 0 }, paymentPlan);
+  assert.equal(json(await decide(registration, { session: maker }), 403).error, "ACTION_REFUSED");
+  assert.equal(json(await decide(registration, { signingKey: maker.account.approvalPrivateKey }), 409).reason, "INVALID_APPROVAL");
+  assert.equal(json(await decide(registration, { nativeSigningKey: maker.account.approvalPrivateKey }), 409).reason, "INVALID_APPROVAL");
+  await delay(Math.max(0, paymentPlan.effective - Date.now() - 250));
   const registered = json(await decide(registration));
   assert.equal(registered.state, "COMMITTED");
   assert.deepEqual(await row(maker, payment, "relyingParties"),
@@ -943,7 +1016,9 @@ await check("RP checker commits canonical registration and the Verifier denies a
   const verifier = await verifierSession();
   const active = json(await post(url("verifier", requestsPath), intent, verifier), 201);
   const initial = await row(maker, rpId, "relyingParties");
-  const suspension = await propose({ action: "SUSPEND_RP", reference: rpId, version: initial.version });
+  const suspensionPlan = rpCommands("RP-SYN-EGOV-LOGIN", ["SUSPENDED"]);
+  const suspension = await propose({ action: "SUSPEND_RP", reference: rpId, version: initial.version }, suspensionPlan);
+  await delay(Math.max(0, suspensionPlan.effective - Date.now() - 250));
   const approval = json(await decide(suspension));
   assert.equal(approval.state, "COMMITTED");
   assert.equal((await row(checker, suspension.reference)).state, "COMMITTED");
@@ -978,6 +1053,16 @@ await check("RP checker commits canonical registration and the Verifier denies a
     headers: { cookie: audit.cookie },
   })).tables;
   assert.ok(tables[0].rows.some(({ hopId }) => hopId === approval.auditReference));
+  const operatorJournal = JSON.parse(runtime("operator-state/rp-registrar/rp-registrar.json"));
+  const operatorCommit = operatorJournal.changes.find(change => change.reference === suspension.reference).committed;
+  assert.equal(operatorCommit.maker, maker.account.id);
+  assert.equal(operatorCommit.checker, checker.account.id);
+  const registryJournal = JSON.parse(runtime("operator-state/rp-registrar/rp-synthetic-full-v1.json"));
+  assert.equal(registryJournal.audit.length, 2);
+  for (const mutation of registryJournal.audit) {
+    assert.equal(mutation.maker, maker.account.id);
+    assert.equal(mutation.checker, checker.account.id);
+  }
 });
 
 async function waitForService(service) {
@@ -997,7 +1082,8 @@ await check("SVC-PREG registration stays pending during policy outage and recove
   const checker = await signIn(module, "registrar-checker");
   const { row, propose, decide } = operatorActions(module, maker, checker);
   const reference = "PROVIDER-LIVE-SMOKE";
-  const pending = await propose({ action: "REGISTER_PROVIDER", reference, version: 0, category: "WALLET_PROVIDER" });
+  const plan = providerCommands(reference, "WALLET_PROVIDER");
+  const pending = await propose({ action: "REGISTER_PROVIDER", reference, version: 0, category: "WALLET_PROVIDER" }, plan);
   compose("stop", "svc-catalogue");
   try {
     assert.equal(json(await decide(pending), 202).state, "PENDING");
@@ -1018,13 +1104,22 @@ await check("SVC-PREG registration stays pending during policy outage and recove
   const receipt = { reference, version: 2, category: "WALLET_PROVIDER", status: "REGISTERED",
     transport: "NOT_SENT", publication: "NOT_PUBLISHED" };
   assert.deepEqual(await row(maker, reference, "providers"), receipt);
+  const stored = JSON.parse(runtime("operator-state/provider-registrar/provider-registry.json")).receipts[0];
+  assert.equal(stored.keyDigest, plan.registryCommands[0].public_key_sha256);
+  assert.equal(stored.maker, maker.account.id);
+  assert.equal(stored.checker, checker.account.id);
   compose("restart", "operator-provider-registrar");
   await waitForService("operator-provider-registrar");
   assert.deepEqual(await row(maker, reference, "providers"), receipt);
 
-  const second = await propose({ action: "REGISTER_PROVIDER", reference: "PROVIDER-SECOND", version: 0, category: "RP_ACCESS_CA" });
+  const secondPlan = providerCommands("PROVIDER-SECOND", "RP_ACCESS_CA");
+  const second = await propose({ action: "REGISTER_PROVIDER", reference: "PROVIDER-SECOND", version: 0, category: "RP_ACCESS_CA" }, secondPlan);
+  const substituted = structuredClone(secondPlan.registryCommands);
+  for (const mutation of substituted) mutation.public_key_sha256 = "f".repeat(64);
+  assert.equal(json(await decide(second, { registryCommands: substituted }), 409).reason, "INVALID_APPROVAL");
   assert.equal(json(await decide(second)).state, "COMMITTED");
-  const forbidden = await propose({ action: "REGISTER_PROVIDER", reference: "PROVIDER-FORBIDDEN", version: 0, category: "QTSP" });
+  const forbidden = await propose({ action: "REGISTER_PROVIDER", reference: "PROVIDER-FORBIDDEN", version: 0, category: "QTSP" },
+    providerCommands("PROVIDER-FORBIDDEN", "QTSP"));
   assert.equal(json(await decide(forbidden), 409).reason, "CATEGORY_NOT_ELIGIBLE");
   assert.equal(await row(maker, forbidden.targetRef, "providers"), undefined);
 });
@@ -1033,7 +1128,7 @@ await check("SVC-INCIDENT records containment and reconciles revocation notice a
   const module = "incident";
   const maker = await signIn(module, "maker");
   const checker = await signIn(module, "checker");
-  const { row, propose, decide } = operatorActions(module, maker, checker);
+  const { row, propose, decide, command } = operatorActions(module, maker, checker);
   const reference = "INCIDENT-LIVE-SMOKE";
   const triage = await propose({ action: "TRIAGE", reference, version: 0 });
   assert.equal(json(await decide(triage)).state, "COMMITTED");
@@ -1043,27 +1138,44 @@ await check("SVC-INCIDENT records containment and reconciles revocation notice a
   const containment = await propose({ action: "CONTAIN", reference, version: triaged.version });
   assert.equal(json(await decide(containment)).state, "COMMITTED");
   const contained = await row(checker, reference, "incidents");
-  assert.equal(contained.decision, "CONTAIN");
+  assert.equal(contained.finding, "POSSIBLE_COMPROMISE");
+  assert.equal(contained.decision, "ISOLATE_SYNTHETIC_CONTROL");
   assert.equal(contained.execution, "COMMITTED");
-  const notice = await propose({ action: "REQUEST_REVOCATION_NOTICE", reference, version: contained.version });
+  const notice = await propose({ action: "REQUEST_REVOCATION_NOTICE", reference, version: contained.version }, { lifetime: 8 });
   const receiver = new URL(".runtime/operator-state/incident/notifications", import.meta.url);
   const unavailable = new URL(".runtime/operator-state/incident/notifications.offline", import.meta.url);
   renameSync(receiver, unavailable);
+  let originalApproval;
+  let pendingJournal;
   try {
-    const receipt = json(await decide(notice), 202);
+    const response = await decide(notice, { lifetime: 5 });
+    originalApproval = response.approval;
+    const receipt = json(response, 202);
+    pendingJournal = runtime("operator-state/incident/incident-orchestration.log");
+    assert.equal(json(await command(maker, {
+      action: "REQUEST_REVOCATION_NOTICE", reference, version: contained.version,
+    }), 409).reason, "IDEMPOTENCY_CONFLICT");
     assert.equal(receipt.state, "PENDING");
     assert.equal(receipt.reference, notice.reference);
     assert.equal((await row(checker, notice.reference)).state, "PENDING");
     assert.deepEqual(await row(checker, reference, "incidents"), contained);
+    await delay(Math.max(0, Date.parse(notice.expiresAt) - Date.now() + 250));
+    assert.ok(Date.now() > Date.parse(notice.expiresAt));
   } finally {
     renameSync(unavailable, receiver);
   }
   compose("restart", "operator-incident");
   await waitForService("operator-incident");
-  assert.equal(json(await decide(notice)).state, "COMMITTED");
+  assert.equal(json(await decide(notice, { signed: originalApproval })).state, "COMMITTED");
+  const receipts = readdirSync(receiver);
+  assert.equal(receipts.length, 1);
+  const dispatchId = receipts[0].replace(/\.receipt$/, "");
+  assert.match(dispatchId, /^[0-9a-f-]{36}$/);
+  assert.ok(pendingJournal.includes(Buffer.from(dispatchId)), "The receiver accepted the original durable dispatch ID");
   const dispatched = await row(checker, reference, "incidents");
   assert.equal(dispatched.version, 3);
-  assert.equal(dispatched.decision, "REVOKE");
+  assert.equal(dispatched.finding, "POSSIBLE_COMPROMISE");
+  assert.equal(dispatched.decision, "ISOLATE_SYNTHETIC_CONTROL");
   assert.equal(dispatched.dispatch, "RECEIVED");
 });
 

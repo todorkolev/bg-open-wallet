@@ -14,9 +14,6 @@ import bg.openwallet.statusservice.decodeStatusList
 import bg.openwallet.statusservice.zlibBase64Url
 import bg.openwallet.validationservice.LocalStatus
 import bg.openwallet.verifier.PidStatusProjection
-import bg.openwallet.verifier.VerifiedPresentation
-import bg.openwallet.verifier.ValidationObservation
-import bg.openwallet.verifier.OnlinePresentationValidation
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.PublicKey
@@ -137,37 +134,6 @@ internal class LocalPidStatusProjection(
                 else -> LocalStatus.UNKNOWN
             }
         }.getOrDefault(LocalStatus.UNKNOWN)
-    }
-}
-
-/** Admission asks for one authenticated PID reference. It never reads the issuance or allocation tables. */
-internal fun requireActivePidPair(
-    validation: OnlinePresentationValidation,
-): OnlinePresentationValidation {
-    val password = env("BGOW_PID_ACTIVATION_DATABASE_PASSWORD")
-    return OnlinePresentationValidation { presentation, context ->
-        val result = validation.verify(presentation, context)
-        if (result.observation != ValidationObservation.SUCCESS) return@OnlinePresentationValidation result
-        val payload = parseJson(decodeBase64Url(presentation.substringBefore('~').split('.')[1]))
-        val status = jsonObject(jsonObject(payload["status"])["status_list"])
-        val uri = status.getValue("uri") as String
-        val index = checkNotNull(jsonInteger(status["idx"])).toInt()
-        val active = try {
-            DriverManager.getConnection(
-                "jdbc:postgresql://postgres:5432/pid?connectTimeout=2&socketTimeout=2", "pid_activation_reader", password,
-            ).use { connection ->
-                connection.prepareStatement("SELECT public.demo_pid_pair_active(?, ?)").use { statement ->
-                    statement.setString(1, uri)
-                    statement.setInt(2, index)
-                    statement.executeQuery().use { row -> row.next() && row.getBoolean(1) }
-                }
-            }
-        } catch (_: java.sql.SQLException) {
-            false
-        }
-        if (active) result else VerifiedPresentation(
-            ValidationObservation.STATUS_INVALID, setOf("STATUS_INVALID"),
-        )
     }
 }
 

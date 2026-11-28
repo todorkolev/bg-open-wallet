@@ -32,9 +32,8 @@ internal fun verifier() {
     val issuerSigner = Files.readAllBytes(Path.of("/run/material/pid-sd-jwt.pub"))
     val validation = ValidationService(PidSdJwtIssuerTrust("https://pid.bg-open-wallet.test", listOf(issuerSigner)))
     val backend = PresentationBackend(run, clock, builder, registry,
-        requireActivePidPair(
-            ValidatedPidPresentation(clock, issuerRoot.encoded, LocalPidStatusProjection(run, publicKey("demo-pid-status")), validation),
-        ))
+        ValidatedPidPresentation(clock, issuerRoot.encoded, LocalPidStatusProjection(run, publicKey("demo-pid-status")), validation),
+    )
     val edge = InetAddress.ofLiteral(env("BGOW_VERIFIER_EDGE_ADDRESS"))
     val service = VerifierHttpServer(
         InetSocketAddress("127.0.0.1", 0), backend, env("BGOW_VERIFIER_BACKEND_TOKEN"),

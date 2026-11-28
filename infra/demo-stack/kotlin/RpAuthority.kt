@@ -2,6 +2,8 @@ package bg.openwallet.demostack
 
 import bg.openwallet.apps.operatorportal.JsonObject
 import bg.openwallet.apps.operatorportal.OperatorRefusal
+import bg.openwallet.apps.operatorportal.jsonInteger
+import bg.openwallet.apps.operatorportal.jsonObject
 import bg.openwallet.rpreg.AUDIT_DSSE_PAYLOAD_TYPE
 import bg.openwallet.rpreg.AUDIT_EVENT_MEDIA_TYPE
 import bg.openwallet.rpreg.AuthorityKey
@@ -14,6 +16,7 @@ import bg.openwallet.rpreg.PersistedRegistry
 import bg.openwallet.rpreg.PersistedSecurityAudit
 import bg.openwallet.rpreg.ProjectionNamespace
 import bg.openwallet.rpreg.ProjectionSigner
+import bg.openwallet.rpreg.ProofVerifier
 import bg.openwallet.rpreg.ProtectedSecurityAuditStore
 import bg.openwallet.rpreg.PublicLifecycle
 import bg.openwallet.rpreg.RefusalCode
@@ -25,14 +28,17 @@ import bg.openwallet.rpreg.RpRegistryService
 import bg.openwallet.rpreg.dssePae
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
 internal val rpProjectionPath = Path.of("/run/rp-projection/chain.json")
 
 /** The Docker Operator hosts the two canonical SVC-RPREG profiles in separate namespaces. */
-internal class DemoRpAuthority(directory: Path) {
-    private val lanes = rpProfiles.map { RpLane(directory, CanonicalRpProfile.load(it)) }
+internal class DemoRpAuthority(directory: Path, pins: OperatorApprovalPins) {
+    private val lanes = rpProfiles.map { RpLane(directory, CanonicalRpProfile.load(it), pins) }
 
     fun publish() = lanes.first().publish()
 
@@ -43,26 +49,27 @@ internal class DemoRpAuthority(directory: Path) {
 
     fun rows(): List<JsonObject> = lanes.flatMap(RpLane::rows)
 
-    fun execute(reference: String, version: Long, action: String, changeRef: String, approval: CheckedApproval): JsonObject {
+    fun execute(reference: String, version: Long, action: String, approval: CheckedApproval): JsonObject {
         val lane = lanes.singleOrNull { it.contains(reference) } ?: throw OperatorRefusal("AUTHORITY_REQUIRED")
-        return lane.execute(reference, version, action, changeRef, approval)
+        return lane.execute(reference, version, action, approval)
     }
 }
 
-private class RpLane(directory: Path, private val profile: CanonicalRpProfile) {
+private class RpLane(directory: Path, private val profile: CanonicalRpProfile, pins: OperatorApprovalPins) {
     private val inputs = rpArtifacts(profile)
     private val signingKey = keyPair(rpProjectionKey)
-    private val maker = keyPair("rp-maker")
-    private val checker = keyPair("rp-checker")
-    private val makerId = kid("rp-maker", maker.public)
-    private val checkerId = kid("rp-checker", checker.public)
+    private fun registrar(side: String, pins: OperatorApprovalPins): AuthorityKey {
+        val subject = pins.registrar(side)
+        val key = pins.key(subject)
+        return AuthorityKey(kid("operator-approval", key), key, RegistrarPrincipal(env("OPERATOR_ISSUER"), subject))
+    }
+
     private val authorities = RegistryAuthorities(
-        AuthorityKey(makerId, maker.public, RegistrarPrincipal(env("OPERATOR_ISSUER"), "demo-rp-maker-bridge")),
-        AuthorityKey(checkerId, checker.public, RegistrarPrincipal(env("OPERATOR_ISSUER"), "demo-rp-checker-bridge")),
+        registrar("MAKER", pins), registrar("CHECKER", pins),
         AuthorityKey("unused-contact-lookup", publicKey("rp-lookup")),
     )
     private val namespace = ProjectionNamespace(profile.projectionArtifactId, profile.profileId, run)
-    private val store = RpReceiptStore(directory.resolve("rp-${profile.profileId}.json"), namespace)
+    private val store = RpReceiptStore(directory.resolve("rp-${profile.profileId}.json"), namespace, authorities)
     private val counterpart = DemoRpAuditCounterpart()
     private val audit = CanonicalAuditRoute(namespace, counterpart, counterpart.keyId, counterpart.publicKey)
     private val signer = object : ProjectionSigner {
@@ -70,7 +77,15 @@ private class RpLane(directory: Path, private val profile: CanonicalRpProfile) {
         override fun publicKeySpki() = signingKey.public.encoded
         override fun signP1363(signingInput: ByteArray) = sign(signingKey, signingInput)
     }
-    private val service = RpRegistryService(profile, inputs.first, signer, authorities, inputs.second, store, store, audit, clock)
+    // Hold the actual admission second across the two transitions in a registration.
+    private val requestClock = object : Clock() {
+        var admission: Instant? = null
+        override fun instant() = admission ?: clock.instant()
+        override fun getZone() = clock.zone
+        override fun withZone(zone: ZoneId) = Clock.fixed(instant(), zone)
+    }
+    private val proofVerifier = ProofVerifier(authorities, requestClock)
+    private val service = RpRegistryService(profile, inputs.first, signer, authorities, inputs.second, store, store, audit, requestClock)
 
     fun heartbeat() { service.heartbeatIfDue() }
 
@@ -81,46 +96,67 @@ private class RpLane(directory: Path, private val profile: CanonicalRpProfile) {
         return json.readTree(head.decisionPayload.bytes())["records"].toList().map(::row)
     }
 
-    fun execute(reference: String, version: Long, action: String, changeRef: String, approval: CheckedApproval): JsonObject {
+    fun execute(reference: String, version: Long, action: String, approval: CheckedApproval): JsonObject {
         val record = profile.records.single { it.rpId == reference }
+        val before = rows().single { it["reference"] == reference }
         val targets = when (action) {
-            "REGISTER_RP" -> listOf("PENDING_ACTIVATION", "REGISTERED")
+            "REGISTER_RP" -> if (version == 0L) listOf("PENDING_ACTIVATION", "REGISTERED") else listOf("REGISTERED")
             "SUSPEND_RP" -> listOf("SUSPENDED")
             "REINSTATE_RP" -> listOf("REGISTERED")
             else -> throw OperatorRefusal("ACTION_REFUSED")
         }
-        val before = rows().single { it["reference"] == reference }
-        val completed = targets.count { target -> store.auditRecords.any { it.idempotencyKeyDigest == audit.idempotencyKey("$changeRef-$target") } }
-        if (before["version"] != version + completed) throw OperatorRefusal("STALE_VERSION")
-        for (target in targets.drop(completed)) {
-            val head = service.current()
-            val id = "$changeRef-$target"
-            val time = clock.instant().truncatedTo(ChronoUnit.SECONDS)
-            val body = canonical(buildMap {
-                put("use_case_id", record.useCaseId)
-                put("target_status", target)
-                put("effective_at", time.toString())
-                if (profile.profileId == "synthetic-full-v1") put("expected_sequence", head.sequence)
-            })
-            fun boundProof(role: String, key: java.security.KeyPair, authority: AuthorityKey, actorProof: String): String {
-                val claims = mapOf("role" to role, "body_sha256" to digest(body), "request_id" to id,
-                    "idempotency_key" to id, "iat" to time.epochSecond, "exp" to approval.expiry.epochSecond,
-                    "jti" to b64(hash(canonical(listOf(id, role, actorProof))).copyOf(16)),
-                    "iss" to authority.principal!!.issuer, "sub" to authority.principal.subject, "scope" to "RP_REGISTRAR")
-                return jws(mapOf("alg" to "ES256", "kid" to authority.keyId,
-                    "typ" to "application/vnd.bg-open-wallet.rp-lifecycle-approval.v1+jws"), claims, key)
+        if (approval.registryCommands.size != targets.size || approval.registryMaker.size != targets.size ||
+            approval.registryChecker.size != targets.size) throw OperatorRefusal("INVALID_APPROVAL")
+        val commands = approval.registryCommands.zip(targets).map { (input, target) ->
+            val id = input["id"] as? String ?: throw OperatorRefusal("INVALID_APPROVAL")
+            val body = jsonObject(input["body"])
+            val fields = setOf("use_case_id", "target_status", "effective_at")
+            if (input.keys != setOf("id", "body") || !id.matches(Regex("[A-Za-z0-9_-]{16,128}")) ||
+                body.keys != (if (profile.profileId == "synthetic-full-v1") fields + "expected_sequence" else fields) ||
+                body["use_case_id"] != record.useCaseId || body["target_status"] != target) {
+                throw OperatorRefusal("INVALID_APPROVAL")
             }
-            try {
-                service.lifecycle(record.useCaseId, body, id, id,
-                    boundProof("MAKER", maker, authorities.maker, approval.makerProof),
-                    boundProof("CHECKER", checker, authorities.checker, approval.checkerProof))
-            } catch (refusal: RegistryRefusal) {
-                when (refusal.code) {
-                    RefusalCode.INVALID_TRANSITION -> throw OperatorRefusal("RP_REVOKED")
-                    RefusalCode.RECOVERY_CHAIN_INVALID -> throw OperatorRefusal("BACKEND_UNAVAILABLE", 503)
-                    else -> throw OperatorRefusal("INVALID_APPROVAL")
+            Triple(id, body, canonical(body))
+        }
+        if (commands.map { it.first }.distinct().size != commands.size) throw OperatorRefusal("INVALID_APPROVAL")
+        val completed = commands.takeWhile { (id) ->
+            store.auditRecords.any { it.idempotencyKeyDigest == audit.idempotencyKey(id) }
+        }.size
+        if (before["version"] != version + completed) throw OperatorRefusal("STALE_VERSION")
+        if (completed < commands.size) {
+            val effective = Instant.parse(commands[completed].second["effective_at"] as String)
+            val delay = Duration.between(clock.instant(), effective).toMillis()
+            // The registry requires its signed effective time to match the admission second.
+            // The caller may submit just before that second without racing the boundary.
+            if (delay in 1..2_000) Thread.sleep(delay + 1)
+        }
+        requestClock.admission = clock.instant().truncatedTo(ChronoUnit.SECONDS)
+        try {
+            commands.forEachIndexed { index, (id, body, encoded) ->
+                val maker = proofVerifier.lifecycleAuthenticated(approval.registryMaker[index], "MAKER", digest(encoded), id, id)
+                val checker = proofVerifier.lifecycleAuthenticated(approval.registryChecker[index], "CHECKER", digest(encoded), id, id)
+                if (maker.jti == checker.jti) throw OperatorRefusal("INVALID_APPROVAL")
+                if (index >= completed) {
+                    proofVerifier.requireCurrent(maker)
+                    proofVerifier.requireCurrent(checker)
+                    if (body["effective_at"] != requestClock.instant().toString()) throw OperatorRefusal("STALE_VERSION")
+                    if ("expected_sequence" in body &&
+                        jsonInteger(body["expected_sequence"]) != service.current().sequence + index - completed) {
+                        throw OperatorRefusal("STALE_VERSION")
+                    }
                 }
             }
+            commands.forEachIndexed { index, (id, _, encoded) ->
+                service.lifecycle(record.useCaseId, encoded, id, id, approval.registryMaker[index], approval.registryChecker[index])
+            }
+        } catch (refusal: RegistryRefusal) {
+            when (refusal.code) {
+                RefusalCode.INVALID_TRANSITION -> throw OperatorRefusal("RP_REVOKED")
+                RefusalCode.RECOVERY_CHAIN_INVALID -> throw OperatorRefusal("BACKEND_UNAVAILABLE", 503)
+                else -> throw OperatorRefusal("INVALID_APPROVAL")
+            }
+        } finally {
+            requestClock.admission = null
         }
         if (profile.profileId == rpProfiles.first()) publish()
         return rows().single { it["reference"] == reference }
@@ -146,7 +182,9 @@ private class RpLane(directory: Path, private val profile: CanonicalRpProfile) {
 }
 
 /** Commits the registry and protected audit CAS as one atomic run-local snapshot. */
-private class RpReceiptStore(private val file: Path, private val namespace: ProjectionNamespace) :
+private class RpReceiptStore(
+    private val file: Path, private val namespace: ProjectionNamespace, private val authorities: RegistryAuthorities,
+) :
     RegistryPersistence, ProtectedSecurityAuditStore {
     private var stagedAudit: PersistedSecurityAudit? = null
     private var registry: PersistedRegistry? = null
@@ -192,6 +230,7 @@ private class RpReceiptStore(private val file: Path, private val namespace: Proj
                 "requestBodyDigest" to it.requestBodyDigest, "useCaseId" to it.useCaseId, "priorStatus" to it.priorStatus.name,
                 "targetStatus" to it.targetStatus.name, "effectiveAt" to it.effectiveAt.toString(), "makerKeyId" to it.makerKeyId,
                 "makerApprovalDigest" to it.makerApprovalDigest, "checkerKeyId" to it.checkerKeyId,
+                "maker" to authorities.maker.principal!!.subject, "checker" to authorities.checker.principal!!.subject,
                 "checkerApprovalDigest" to it.checkerApprovalDigest, "projectionSequence" to it.projectionSequence,
                 "compactJwsSha256" to it.compactJwsSha256, "recordAuthenticationDigest" to it.recordAuthenticationDigest,
                 "auditEvidenceDigest" to it.auditEvidenceDigest, "envelope" to b64(it.auditClosureEnvelope.bytes()))

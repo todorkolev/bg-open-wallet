@@ -93,7 +93,6 @@ services:
       BGOW_WP_DATABASE_PASSWORD: ${BGOW_WP_DATABASE_PASSWORD:-}
       BGOW_PID_DATABASE_PASSWORD: ${BGOW_PID_DATABASE_PASSWORD:-}
       BGOW_PID_STATUS_DATABASE_PASSWORD: ${BGOW_PID_STATUS_DATABASE_PASSWORD:-}
-      BGOW_PID_ACTIVATION_DATABASE_PASSWORD: ${BGOW_PID_ACTIVATION_DATABASE_PASSWORD:-}
       BGOW_DEMO_MIGRATION_PASSWORD: ${BGOW_DEMO_MIGRATION_PASSWORD:-}
     volumes:
       - ./postgres-init.sh:/postgres-bootstrap.sh:ro
@@ -170,7 +169,6 @@ services:
     environment:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
       BGOW_VERIFIER_BACKEND_TOKEN: ${BGOW_VERIFIER_BACKEND_TOKEN:-}
-      BGOW_PID_ACTIVATION_DATABASE_PASSWORD: ${BGOW_PID_ACTIVATION_DATABASE_PASSWORD:-}
       BGOW_VERIFIER_PORTAL_USE_CASES: RP-SYN-EGOV-LOGIN
       BGOW_VERIFIER_EDGE_ADDRESS: &edge-address 172.30.44.2
       BGOW_VERIFIER_PORTAL_STATE_DIR: &verifier-state-dir /run/verifier-state
@@ -368,10 +366,6 @@ services:
       - ./.runtime/operator-state/rp-registrar:/run/operator-state
       - ./.runtime/material/rp-projection-signer.key:/run/material/rp-projection-signer.key:ro
       - ./.runtime/material/rp-projection-signer.pub:/run/material/rp-projection-signer.pub:ro
-      - ./.runtime/material/rp-maker.key:/run/material/rp-maker.key:ro
-      - ./.runtime/material/rp-maker.pub:/run/material/rp-maker.pub:ro
-      - ./.runtime/material/rp-checker.key:/run/material/rp-checker.key:ro
-      - ./.runtime/material/rp-checker.pub:/run/material/rp-checker.pub:ro
       - ./.runtime/material/rp-lookup.pub:/run/material/rp-lookup.pub:ro
       - ./.runtime/material/audit-dsse-signer.key:/run/material/audit-dsse-signer.key:ro
       - ./.runtime/material/audit-dsse-signer.pub:/run/material/audit-dsse-signer.pub:ro
@@ -386,10 +380,6 @@ services:
       - ./.runtime/tls/operator-truststore.p12:/run/tls/operator-truststore.p12:ro
       - ./.runtime/material/operator-approval-keys.json:/run/material/operator-approval-keys.json:ro
       - ./.runtime/operator-state/provider-registrar:/run/operator-state
-      - ./.runtime/material/provider-maker.key:/run/material/provider-maker.key:ro
-      - ./.runtime/material/provider-maker.pub:/run/material/provider-maker.pub:ro
-      - ./.runtime/material/provider-checker.key:/run/material/provider-checker.key:ro
-      - ./.runtime/material/provider-checker.pub:/run/material/provider-checker.pub:ro
       - ./.runtime/material/release-manifest-signer.pub:/run/material/release-manifest-signer.pub:ro
       - ./.runtime/material/membership-credential-signer.pub:/run/material/membership-credential-signer.pub:ro
 
@@ -432,7 +422,7 @@ services:
     depends_on:
       svc-verifier: {condition: service_healthy}
     image: nginxinc/nginx-unprivileged:alpine
-    group_add: ["${BGOW_DEMO_GID:-1000}"]
+    group_add: ["${BGOW_EDGE_KEY_GID:-1000}"]
     entrypoint: [nginx, -g, 'daemon off;']
     ports: ['${BGOW_DEMO_BIND_IP:-127.0.0.1}:${BGOW_DEMO_HTTPS_PORT:-443}:443']
     volumes:

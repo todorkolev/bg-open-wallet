@@ -2,10 +2,14 @@ package bg.openwallet.demostack
 
 import bg.openwallet.apps.operatorportal.JsonObject
 import bg.openwallet.apps.operatorportal.OperatorRefusal
+import bg.openwallet.apps.operatorportal.decodeBase64Url
+import bg.openwallet.apps.operatorportal.jsonInteger
+import bg.openwallet.apps.operatorportal.parseJson
 import bg.openwallet.services.catalogue.ApprovalPrincipal
 import bg.openwallet.services.catalogue.ApprovalRole
 import bg.openwallet.services.catalogue.CatalogueCache
 import bg.openwallet.services.catalogue.CatalogueRefusal
+import bg.openwallet.services.catalogue.CatalogueReason
 import bg.openwallet.services.catalogue.DetachedApproval
 import bg.openwallet.services.catalogue.FourEyes
 import bg.openwallet.services.catalogue.MEMBERSHIP_ISSUER
@@ -22,22 +26,31 @@ import tools.jackson.databind.JsonNode
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.KeyPair
-import java.security.interfaces.ECPublicKey
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 
 private const val providerScope = "demo-provider-registration"
 
-internal class DemoProviderAuthority(private val directory: Path) {
+internal class DemoProviderAuthority(private val directory: Path, pins: OperatorApprovalPins) {
     private val receiver = directory.resolve("provider-registry.json")
-    private val maker = keyPair("provider-maker")
-    private val checker = keyPair("provider-checker")
-    private val approvals = FourEyes(providerScope, listOf(
-        ApprovalPrincipal("demo-provider-maker", providerScope, ApprovalRole.MAKER, maker.public as ECPublicKey),
-        ApprovalPrincipal("demo-provider-checker", providerScope, ApprovalRole.CHECKER, checker.public as ECPublicKey),
-    ))
+    private val approvals = FourEyes(providerScope, ApprovalRole.entries.map { role ->
+        val subject = pins.registrar(role.name)
+        ApprovalPrincipal(subject, providerScope, role, pins.key(subject))
+    })
+
+    private data class Registration(
+        val apply: RegistryCommand,
+        val approve: RegistryCommand,
+        val applyProof: DetachedApproval,
+        val maker: DetachedApproval,
+        val checker: DetachedApproval,
+    ) {
+        fun execute(registry: ProviderRegistry): ProviderProjection {
+            registry.apply(apply, applyProof)
+            return registry.decide(approve, maker, checker).projection
+        }
+    }
 
     fun rows(): List<JsonObject> = receipts().map(::row)
 
@@ -69,27 +82,27 @@ internal class DemoProviderAuthority(private val directory: Path) {
             replayCache.refresh(snapshot)
             prior.forEach { item ->
                 replayClock.time = item.instant("occurredAt")
-                val application = ProviderApplication(item.field("providerId"), ProviderRole.valueOf(item.field("role")),
-                    item.field("endpoint"), item.field("keyDigest"))
-                val restored = execute(authoritative, application, item.field("command"), item.instant("approvalExpiresAt"))
+                val restored = registration(decodeReceipt(item), item.field("reference"),
+                    ProviderRole.valueOf(item.field("role"))).execute(authoritative)
                 check(restored.version == item["version"].asLong() && restored.state.name == item.field("status"))
             }
             replayClock.time = clock.instant()
-            val providerId = b64(hash(canonical(listOf(run, "provider", reference))).copyOf(16))
-            val endpoint = if (role == ProviderRole.DEMO_MEMBERSHIP) MEMBERSHIP_ISSUER
-                else "https://synthetic-provider.bg-open-wallet.test/registry/${hex(hash(reference.toByteArray()))}"
-            val providerKey = if (role == ProviderRole.DEMO_MEMBERSHIP) publicKey("membership-credential-signer") else p256().public
-            val application = ProviderApplication(providerId, role, endpoint, digest(providerKey.encoded))
-            val projected = execute(authoritative, application, changeRef, approval.expiry)
+            val evidence = RegistrationEvidence(approval.registryCommands, approval.maker, approval.makerExpiry, approval.registryMaker,
+                approval.checker, approval.checkerExpiry, approval.registryChecker)
+            val registration = registration(evidence, reference, role)
+            val projected = registration.execute(authoritative)
             val receipt = mapOf("command" to changeRef, "reference" to reference, "category" to category,
                 "providerId" to projected.providerId, "role" to projected.role.name, "endpoint" to projected.endpoint,
-                "keyDigest" to application.publicKeySha256, "version" to projected.version, "status" to projected.state.name,
-                "occurredAt" to replayClock.time.toString(), "approvalExpiresAt" to approval.expiry.toString(),
+                "keyDigest" to registration.approve.application.publicKeySha256, "version" to projected.version, "status" to projected.state.name,
+                "occurredAt" to replayClock.time.toString(), "registryCommands" to evidence.commands,
+                "maker" to evidence.maker, "makerExpires" to evidence.makerExpiry.toString(), "makerProofs" to evidence.makerProofs,
+                "checker" to evidence.checker, "checkerExpires" to evidence.checkerExpiry.toString(), "checkerProofs" to evidence.checkerProofs,
                 "transport" to "NOT_SENT", "publication" to "NOT_PUBLISHED")
             val node = json.readTree(json.writeValueAsBytes(receipt))
             replaceProjection(receiver, json.writeValueAsString(mapOf("run" to run, "receipts" to prior + listOf(node))), durable = true)
             return row(node)
-        } catch (_: CatalogueRefusal) {
+        } catch (failure: CatalogueRefusal) {
+            if (failure.reason == CatalogueReason.APPROVAL_REQUIRED) throw OperatorRefusal("INVALID_APPROVAL")
             throw OperatorRefusal("CATALOGUE_SNAPSHOT_UNAVAILABLE", 503)
         } catch (failure: RegistryRefusal) {
             when (failure.reason) {
@@ -101,19 +114,42 @@ internal class DemoProviderAuthority(private val directory: Path) {
         }
     }
 
-    private fun execute(
-        registry: ProviderRegistry, application: ProviderApplication, ref: String, expiry: Instant,
-    ): ProviderProjection {
-        fun command(action: RegistryAction, version: Long) =
-            RegistryCommand(b64(hash(canonical(listOf(run, ref, action.name))).copyOf(16)), action, version, application)
-        fun proof(command: RegistryCommand, role: ApprovalRole, principal: String, key: KeyPair) =
-            DetachedApproval(principal, expiry, sign(key, FourEyes.signingInput(providerScope, role, principal, command.digest(), expiry)))
-        val apply = command(RegistryAction.APPLY, 0)
-        val applied = registry.apply(apply, proof(apply, ApprovalRole.MAKER, "demo-provider-maker", maker))
-        val decide = command(RegistryAction.APPROVE, applied.projection.version)
-        return registry.decide(decide, proof(decide, ApprovalRole.MAKER, "demo-provider-maker", maker),
-            proof(decide, ApprovalRole.CHECKER, "demo-provider-checker", checker)).projection
-    }
+    private data class RegistrationEvidence(
+        val commands: List<JsonObject>,
+        val maker: String, val makerExpiry: Instant, val makerProofs: List<String>,
+        val checker: String, val checkerExpiry: Instant, val checkerProofs: List<String>,
+    )
+
+    private fun decodeReceipt(item: JsonNode): RegistrationEvidence =
+        RegistrationEvidence(
+            item["registryCommands"].toList().map { parseJson(json.writeValueAsBytes(it)) },
+            item.field("maker"), item.instant("makerExpires"), item["makerProofs"].toList().map { it.asString() },
+            item.field("checker"), item.instant("checkerExpires"), item["checkerProofs"].toList().map { it.asString() },
+        )
+
+    private fun registration(evidence: RegistrationEvidence, reference: String, role: ProviderRole): Registration =
+        runCatching {
+            require(evidence.commands.size == 2 && evidence.makerProofs.size == 2 && evidence.checkerProofs.size == 1)
+            val providerId = b64(hash(canonical(listOf(run, "provider", reference))).copyOf(16))
+            val endpoint = if (role == ProviderRole.DEMO_MEMBERSHIP) MEMBERSHIP_ISSUER
+                else "https://synthetic-provider.bg-open-wallet.test/registry/${digest(reference.toByteArray())}"
+            val commands = evidence.commands.mapIndexed { index, input ->
+                val action = if (index == 0) RegistryAction.APPLY else RegistryAction.APPROVE
+                require(input.keys == setOf("command_id", "action", "expected_version", "provider_id", "role", "endpoint", "public_key_sha256"))
+                require(input["action"] == action.name && jsonInteger(input["expected_version"]) == index.toLong() &&
+                    input["provider_id"] == providerId && input["role"] == role.name && input["endpoint"] == endpoint)
+                val keyDigest = input["public_key_sha256"] as String
+                if (role == ProviderRole.DEMO_MEMBERSHIP) require(keyDigest == digest(publicKey("membership-credential-signer").encoded))
+                RegistryCommand(input["command_id"] as String, action, index.toLong(), ProviderApplication(providerId, role, endpoint, keyDigest))
+            }
+            require(commands[0].commandId != commands[1].commandId && commands[0].application == commands[1].application)
+            fun signature(compact: String) = decodeBase64Url(compact).also { require(it.size == 64) }
+            Registration(commands[0], commands[1],
+                DetachedApproval(evidence.maker, evidence.makerExpiry, signature(evidence.makerProofs[0])),
+                DetachedApproval(evidence.maker, evidence.makerExpiry, signature(evidence.makerProofs[1])),
+                DetachedApproval(evidence.checker, evidence.checkerExpiry, signature(evidence.checkerProofs.single())),
+            )
+        }.getOrElse { throw OperatorRefusal("INVALID_APPROVAL") }
 
     private fun receipts(): List<JsonNode> {
         if (!Files.exists(receiver)) return emptyList()

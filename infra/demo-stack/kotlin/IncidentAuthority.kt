@@ -5,6 +5,7 @@ import bg.openwallet.adapters.incidentnotif.GovernedIncidentNotification
 import bg.openwallet.adapters.incidentnotif.Recipient
 import bg.openwallet.apps.operatorportal.JsonObject
 import bg.openwallet.apps.operatorportal.OperatorRefusal
+import bg.openwallet.apps.operatorportal.jsonObject
 import bg.openwallet.apps.operatorportal.parseJson
 import bg.openwallet.incidentorchestration.ActionOutcome
 import bg.openwallet.incidentorchestration.ContainmentDecision
@@ -26,6 +27,9 @@ import java.util.UUID
 
 internal class DemoIncidentAuthority(private val directory: Path) : AutoCloseable {
     private val caseRefs = directory.resolve("incident-references.json")
+    private val finding = IncidentFinding.POSSIBLE_COMPROMISE
+    private val impact = ReliabilityImpact.AFFECTED
+    private val containmentDecision = ContainmentDecision.ISOLATE_SYNTHETIC_CONTROL
     private val proofBindings = mutableMapOf<String, Pair<String, VerifiedIncidentPrincipal>>()
     private val notification = GovernedIncidentNotification(run, clock::instant)
     private val service = FullIncidentOrchestration(directory.resolve("incident-orchestration.log"), run, clock::instant,
@@ -50,16 +54,17 @@ internal class DemoIncidentAuthority(private val directory: Path) : AutoCloseabl
 
     fun execute(action: String, reference: String, changeRef: String, previous: JsonObject?, approval: CheckedApproval): JsonObject {
         fun command(phase: IncidentPhase) = id(changeRef, phase.name)
-        val impact = ReliabilityImpact.AFFECTED
-        val decision = ContainmentDecision.ISOLATE_SYNTHETIC_CONTROL
         if (action == "TRIAGE" && previous != null) throw OperatorRefusal("STALE_VERSION")
         if (action != "TRIAGE" && previous == null) throw OperatorRefusal("AUTHORITY_REQUIRED")
-        val intake = requireCommitted(service.intake(id(reference, IncidentPhase.INTAKE.name), IncidentFinding.POSSIBLE_COMPROMISE))
+        val intake = requireCommitted(service.intake(id(reference, IncidentPhase.INTAKE.name), finding))
         val case = intake.caseId
+        fun audit(phase: IncidentPhase) = service.audit().lastOrNull { it.caseId == case && it.phase == phase }
         val refs = references()
-        if (refs[reference] == null) {
-            replaceProjection(caseRefs, json.writeValueAsString(refs + (reference to case.toString())), durable = true)
-        } else check(refs[reference] == case.toString())
+        val intakeRecord = mapOf("caseId" to case.toString(), "intake" to checkNotNull(audit(IncidentPhase.INTAKE)).reference,
+            "finding" to finding.name, "assessment" to impact.name)
+        val recorded = refs[reference]?.let(::jsonObject)
+        if (recorded == null) saveReference(refs, reference, intakeRecord)
+        else check(intakeRecord.all { (key, value) -> recorded[key] == value })
         fun proof(phase: IncidentPhase, target: String, role: IncidentApprovalRole): String {
             val isMaker = role == IncidentApprovalRole.MAKER
             val proofId = if (isMaker) approval.makerProof else approval.checkerProof
@@ -70,15 +75,17 @@ internal class DemoIncidentAuthority(private val directory: Path) : AutoCloseabl
             )
             return "$proofId.${phase.name}".also { proofBindings[it] = binding to principal }
         }
-        fun audit(phase: IncidentPhase) = service.audit().lastOrNull { it.caseId == case && it.phase == phase }
         try {
             when (action) {
                 "TRIAGE" -> requireCommitted(service.triage(command(IncidentPhase.TRIAGE), case, impact,
                     proof(IncidentPhase.TRIAGE, impact.name, IncidentApprovalRole.MAKER)))
                 "CONTAIN" -> {
                     val proposal = command(IncidentPhase.PROPOSAL)
-                    progress(service.propose(proposal, case, decision,
-                        proof(IncidentPhase.PROPOSAL, decision.name, IncidentApprovalRole.MAKER)))
+                    // The submitted decision is durable before the journal can refer to it.
+                    // Readers expose it only once the authoritative proposal is recorded.
+                    saveReference(refs, reference, checkNotNull(recorded) + ("decision" to containmentDecision.name))
+                    progress(service.propose(proposal, case, containmentDecision,
+                        proof(IncidentPhase.PROPOSAL, containmentDecision.name, IncidentApprovalRole.MAKER)))
                     val target = checkNotNull(audit(IncidentPhase.PROPOSAL)).reference
                     requireCommitted(service.approve(command(IncidentPhase.APPROVAL), case, proposal,
                         proof(IncidentPhase.APPROVAL, target, IncidentApprovalRole.CHECKER)))
@@ -96,29 +103,33 @@ internal class DemoIncidentAuthority(private val directory: Path) : AutoCloseabl
 
     fun rows(): List<JsonObject> {
         val cases = service.audit().groupBy { it.caseId }
-        return references().mapNotNull { (reference, id) ->
-            val timeline = cases[UUID.fromString(id as String)].orEmpty()
+        return references().mapNotNull { (reference, value) ->
+            val recorded = jsonObject(value)
+            val timeline = cases[UUID.fromString(recorded.getValue("caseId") as String)].orEmpty()
             if (timeline.none { it.phase == IncidentPhase.TRIAGE && it.state == IncidentProgressState.COMMITTED }) null
-            else row(reference, timeline)
+            else row(reference, recorded, timeline)
         }
     }
 
     private fun references(): JsonObject = if (Files.exists(caseRefs)) parseJson(Files.readAllBytes(caseRefs)) else emptyMap()
 
-    private fun row(reference: String, timeline: List<FullIncidentAudit>): JsonObject {
+    private fun saveReference(refs: JsonObject, reference: String, record: JsonObject) =
+        replaceProjection(caseRefs, json.writeValueAsString(refs + (reference to record)), durable = true)
+
+    private fun row(reference: String, recorded: JsonObject, timeline: List<FullIncidentAudit>): JsonObject {
         val completed = timeline.filter { it.state == IncidentProgressState.COMMITTED }.associateBy { it.phase }
         fun state(phase: IncidentPhase) = completed[phase]?.state?.name ?: "PENDING"
-        val contained = IncidentPhase.CONTAINMENT in completed
+        val intake = completed.getValue(IncidentPhase.INTAKE)
+        check(recorded["intake"] == intake.reference)
+        val decision = if (timeline.any { it.phase == IncidentPhase.PROPOSAL }) recorded.getValue("decision")
+            else "DECISION_PENDING"
         val dispatched = IncidentPhase.DISPATCH in completed
         val version = listOf(IncidentPhase.TRIAGE, IncidentPhase.CONTAINMENT, IncidentPhase.DISPATCH).count { it in completed }
-        return mapOf("reference" to reference, "version" to version, "finding" to if (contained) "CONFIRMED" else "REPORTED",
-            "assessment" to ReliabilityImpact.AFFECTED.name, "decision" to when {
-                dispatched -> "REVOKE"
-                contained -> "CONTAIN"
-                else -> "DECISION_PENDING"
-            }, "approval" to state(IncidentPhase.APPROVAL), "execution" to state(IncidentPhase.CONTAINMENT),
+        return mapOf("reference" to reference, "version" to version, "finding" to recorded.getValue("finding"),
+            "assessment" to recorded.getValue("assessment"), "decision" to decision,
+            "approval" to state(IncidentPhase.APPROVAL), "execution" to state(IncidentPhase.CONTAINMENT),
             "dispatch" to if (dispatched) "RECEIVED" else "NOT_SENT",
-            "deadline" to completed.getValue(IncidentPhase.INTAKE).occurredAt.plusSeconds(86_400).truncatedTo(ChronoUnit.SECONDS).toString())
+            "deadline" to intake.occurredAt.plusSeconds(86_400).truncatedTo(ChronoUnit.SECONDS).toString())
     }
 
     private fun id(reference: String, phase: String): UUID = UUID.nameUUIDFromBytes(canonical(listOf(run, reference, phase)))

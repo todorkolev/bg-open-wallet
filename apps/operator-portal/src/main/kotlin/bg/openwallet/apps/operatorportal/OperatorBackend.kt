@@ -65,9 +65,9 @@ private val catalogue = mapOf(
     "qualification" to choices("NOT_APPLICABLE_SYNTHETIC", "NOT_QUALIFIED"),
 )
 private val incident = mapOf(
-    "reference" to pattern(identifier), "version" to version, "finding" to choices("REPORTED", "CONFIRMED", "DISMISSED"),
+    "reference" to pattern(identifier), "version" to version, "finding" to choices("REPORTED", "CONFIRMED", "DISMISSED", "POSSIBLE_COMPROMISE", "CONTROL_DEGRADATION"),
     "assessment" to choices("UNDETERMINED", "AFFECTED", "NOT_AFFECTED"),
-    "decision" to choices("DECISION_PENDING", "CONTAIN", "REVOKE", "NO_ACTION"),
+    "decision" to choices("DECISION_PENDING", "CONTAIN", "REVOKE", "NO_ACTION", "ISOLATE_SYNTHETIC_CONTROL", "KEEP_MONITORING"),
     "approval" to phase, "execution" to phase, "dispatch" to choices("NOT_SENT", "QUEUED", "HANDED_OFF", "RECEIVED", "FAILED"),
     "deadline" to time,
 )
@@ -136,7 +136,15 @@ internal class OperatorBackend(
             "category" in extras -> targetCategory
             else -> emptyMap()
         }
-        val row = project(record, change + fields)
+        val registry: Schema = if ("registryDigest" in record &&
+            action in setOf("REGISTER_RP", "SUSPEND_RP", "REINSTATE_RP", "REGISTER_PROVIDER")
+        ) {
+            val command = (record["registryCommand"] as? String)?.takeIf { it.length in 2..1_200 }
+                ?: error("Missing registry command")
+            require(record["registryDigest"] == sha256(command))
+            mapOf("registryDigest" to pattern(digest), "registryCommand" to { _: Any? -> command })
+        } else emptyMap()
+        val row = project(record, change + fields + registry)
         val maker = sortedMapOf(
             "action" to action, "reference" to row.getValue("targetRef"), "version" to row.getValue("targetVersion"),
         )
@@ -146,8 +154,8 @@ internal class OperatorBackend(
             maker["purpose"] = row.getValue("purpose")
         }
         if ("category" in extras) maker["category"] = row.getValue("targetCategory")
-        val expected = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encodeJson(maker).toByteArray(UTF_8)))
-        require(row["changeDigest"] == expected)
+        if ("registryDigest" in row) maker["registryDigest"] = row.getValue("registryDigest")
+        require(row["changeDigest"] == sha256(encodeJson(maker)))
         return row
     }
 
@@ -179,6 +187,9 @@ internal class OperatorBackend(
             else -> receipt(202, "PENDING", reason = "RECEIVER_OUTCOME_UNKNOWN")
         }
     }
+
+    private fun sha256(input: String): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input.toByteArray(UTF_8)))
 
     private fun command(action: String, fields: Map<String, String>): JsonObject {
         val extra = module.extraFields(action)

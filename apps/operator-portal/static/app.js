@@ -68,6 +68,8 @@ const copy = {
   deadline: ["Краен срок (UTC)", "Deadline (UTC)"],
   action: ["Действие", "Action"],
   purpose: ["Цел", "Purpose"],
+  registryCommand: ["Команда към регистъра", "Registry command"],
+  registryDigest: ["Дайджест на командата към регистъра", "Registry command digest"],
   changeDigest: ["Отпечатък на промяната (SHA-256)", "Change digest (SHA-256)"],
   expiresAt: ["Валидно до (UTC)", "Expires at (UTC)"],
   expiryExample: ["Валидно до (UTC, напр. 2026-12-01T10:00:00Z)", "Expires at (UTC, e.g. 2026-12-01T10:00:00Z)"],
@@ -132,6 +134,10 @@ const copy = {
   EXPERIMENTAL: ["Експериментален", "Experimental"],
   NOT_APPLICABLE_SYNTHETIC: ["Неприложима за тестови данни", "Not applicable to synthetic data"],
   NOT_QUALIFIED: ["Без квалификация", "Unqualified"],
+  POSSIBLE_COMPROMISE: ["Възможен пробив", "Possible compromise"],
+  CONTROL_DEGRADATION: ["Влошаване на контрола", "Control degradation"],
+  ISOLATE_SYNTHETIC_CONTROL: ["Изолиране на синтетичния контрол", "Isolate synthetic control"],
+  KEEP_MONITORING: ["Продължаване на наблюдението", "Keep monitoring"],
   REPORTED: ["Докладвано", "Reported"],
   CONFIRMED: ["Потвърдено", "Confirmed"],
   DISMISSED: ["Отхвърлено", "Dismissed"],
@@ -200,6 +206,12 @@ const copy = {
 const params = new URLSearchParams(location.search);
 const locale = params.get("lang") === "en" ? "en" : "bg";
 const text = (key) => Object.hasOwn(copy, key) ? copy[key][locale === "bg" ? 0 : 1] : String(key);
+const enumFields = new Set([
+  "action", "admission", "approval", "assessment", "category", "decision", "dispatch", "event", "execution",
+  "finding", "outcome", "provenance", "publication", "purpose", "qualification", "state", "status",
+  "targetCategory", "transport", "trust",
+]);
+const displayValue = (field, value) => enumFields.has(field) ? text(value) : String(value);
 const find = (id) => document.getElementById(id);
 const labels = { expiresAt: "expiryExample", digest: "changeDigest" };
 const hostModule = { audit: "audit", "rp-registrar": "rp-registrar", "provider-registrar": "provider-registrar",
@@ -339,7 +351,7 @@ function renderTable({ kind, fields, rows }) {
     const line = body.insertRow();
     fields.forEach((field, index) => {
       const value = row[field];
-      const label = index === 0 ? element("th", value) : element("td", text(value));
+      const label = index === 0 ? element("th", value) : element("td", displayValue(field, value));
       if (index === 0) label.scope = "row";
       line.append(label);
     });
@@ -445,9 +457,9 @@ function bindRecord(form, action, rows, submit) {
     if (action === "APPROVE_CHANGE") {
       preview.replaceChildren();
       for (const field of ["action", "targetRef", "targetVersion", "targetCategory", "purpose",
-        "artifactDigest", "targetExpiresAt", "changeDigest"]) {
+        "artifactDigest", "targetExpiresAt", "registryCommand", "registryDigest", "changeDigest"]) {
         if (target?.[field] !== undefined) {
-          preview.append(element("dt", text(field)), element("dd", text(target[field])));
+          preview.append(element("dt", text(field)), element("dd", displayValue(field, target[field])));
         }
       }
     }

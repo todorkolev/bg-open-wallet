@@ -220,7 +220,7 @@ test("checker can inspect the signed maker command before approving", { timeout:
   const artifact = "b".repeat(64);
   const expiry = "2099-01-01T00:00:00Z";
   const maker = { action: "REQUEST_RELEASE", digest: artifact, expiresAt: expiry,
-    purpose: "SYNTHETIC_RELEASE", reference: "RELEASE-TARGET-42", version: 12 };
+    purpose: "SYNTHETIC_RELEASE", reference: "refresh", version: 12 };
   const digest = createHash("sha256").update(JSON.stringify(maker)).digest("hex");
   const pending = { reference: "CHANGE-FOR-CHECKER", version: 1, action: maker.action,
     purpose: maker.purpose, changeDigest: digest, expiresAt: expiry, state: "PENDING",
@@ -252,6 +252,8 @@ test("checker can inspect the signed maker command before approving", { timeout:
     const values = await chrome.run("[...document.querySelectorAll('.command-preview dd')].map(node => node.textContent)");
     for (const value of [maker.reference, String(maker.version), artifact, expiry, digest]) assert.ok(values.includes(value));
     assert.ok(!values.includes("private.proof.data"));
+    assert.ok(!values.includes("Refresh records"));
+    assert.ok(!values.includes("Обнови записите"));
     assert.equal(await chrome.run("document.querySelector('#command-forms input[name=version]').value"), "1");
     await scan(chrome, source, `checker preview ${locale}`);
   }

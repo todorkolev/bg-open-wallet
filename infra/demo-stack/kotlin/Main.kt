@@ -173,30 +173,29 @@ private fun migrate() {
                 // The PID application validates the migration history at startup.
                 if (database == "pid") {
                     statement.executeUpdate("GRANT SELECT ON TABLE public.flyway_schema_history TO $runtimeRole")
-                    // Publication receives only anonymous status inputs. Pair activation
-                    // is checked separately after the Verifier authenticates a credential.
+                    // Export one anonymous bulk snapshot. A reserved credential is
+                    // invalid until both the credential and its activation are committed.
                     statement.executeUpdate("""
                         CREATE OR REPLACE VIEW public.demo_pid_status_projection AS
                         SELECT layout.list_id, layout.decoys,
                                coalesce(slots.assigned, ARRAY[]::integer[]) AS assigned,
                                coalesce(slots.assigned_status, ARRAY[]::integer[]) AS assigned_status
                         FROM public.pid_status_list_layout layout
-                        LEFT JOIN public.pid_status_publication_input slots USING (list_id)
+                        LEFT JOIN LATERAL (
+                            SELECT array_agg(slot.status_index ORDER BY slot.status_index) AS assigned,
+                                   array_agg(CASE WHEN slot.status_value <> 0 THEN slot.status_value
+                                                  WHEN receipt.issuance_id IS NOT NULL THEN 0 ELSE 1 END
+                                             ORDER BY slot.status_index) AS assigned_status
+                            FROM public.pid_status_publication_slot slot
+                            LEFT JOIN public.pid_status_index_allocation allocation
+                                ON allocation.list_id = slot.list_id AND allocation.status_index = slot.status_index
+                                AND allocation.credential_committed
+                            LEFT JOIN public.pid_activation_receipt receipt USING (issuance_id)
+                            WHERE slot.list_id = layout.list_id
+                        ) slots ON true
                     """.trimIndent())
                     statement.executeUpdate("GRANT SELECT ON public.demo_pid_status_projection TO pid_status_reader")
-                    statement.executeUpdate("""
-                        CREATE OR REPLACE FUNCTION public.demo_pid_pair_active(p_list text, p_index integer)
-                        RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
-                            SELECT EXISTS (
-                                SELECT FROM public.pid_status_index_allocation allocation
-                                JOIN public.pid_activation_receipt receipt USING (issuance_id)
-                                WHERE allocation.list_id = p_list AND allocation.status_index = p_index
-                                  AND allocation.credential_committed
-                            )
-                        $$
-                    """.trimIndent())
-                    statement.executeUpdate("REVOKE ALL ON FUNCTION public.demo_pid_pair_active(text, integer) FROM PUBLIC")
-                    statement.executeUpdate("GRANT EXECUTE ON FUNCTION public.demo_pid_pair_active(text, integer) TO pid_activation_reader")
+                    statement.executeUpdate("DROP FUNCTION IF EXISTS public.demo_pid_pair_active(text, integer)")
                 }
             }
             if (database == "pid") {

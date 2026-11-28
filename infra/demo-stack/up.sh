@@ -49,7 +49,6 @@ BGOW_WP_DATABASE_PASSWORD=$(random_token 32)
 BGOW_PID_DATABASE_PASSWORD=$(random_token 32)
 BGOW_DEMO_MIGRATION_PASSWORD=$(random_token 32)
 BGOW_PID_STATUS_DATABASE_PASSWORD=$(random_token 32)
-BGOW_PID_ACTIVATION_DATABASE_PASSWORD=$(random_token 32)
 BGOW_DEMO_ISSUER_CALLBACK_SECRET=$(random_token 32)
 BGOW_VERIFIER_BACKEND_TOKEN=$(random_token 32)
 BGOW_MAILBOX_INGRESS_KEY=$(random_token 32)
@@ -174,9 +173,13 @@ chmod 0600 .runtime/material/*.key .runtime/material/rp-access.p12 .runtime/tls/
 chmod 0640 .runtime/tls/edge.key
 if [[ $(id -u) == 0 ]]; then
   chown -R "$BGOW_DEMO_UID:$BGOW_DEMO_GID" .runtime/{material,wallet-material,wallet-status,pid-status,rp-projection,operator-state}
-  chgrp "$BGOW_DEMO_GID" .runtime/tls/edge.key
   chown "$BGOW_DEMO_UID:$BGOW_DEMO_GID" .runtime/tls/workload.p12
 fi
+# Setgid checkouts can give the key a different group from the JVM mounts.
+BGOW_EDGE_KEY_GID=$(stat -c '%g' .runtime/tls/edge.key)
+sed -i '/^BGOW_EDGE_KEY_GID=/d' .runtime/compose.env
+printf 'BGOW_EDGE_KEY_GID=%s\n' "$BGOW_EDGE_KEY_GID" >> .runtime/compose.env
+unset BGOW_EDGE_KEY_GID
 "${compose[@]}" up -d --build --wait --wait-timeout 180
 touch .runtime/started
 printf '\nSYNTHETIC_FULL_V1 demo is available over TLS 1.3.\n'
