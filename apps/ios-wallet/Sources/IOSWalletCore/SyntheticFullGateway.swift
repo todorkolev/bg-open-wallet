@@ -121,16 +121,16 @@ extension SyntheticDemoGateway {
             defer { predicate = flow }
             let proof = try flow.finish(id: id, consent: consent, available: remaining, now: clock()) { request in
                 let ordinal = vault.ageUses
-                guard vault.ageProofs.indices.contains(ordinal), !vault.ageProofs[ordinal].key.isEmpty
-                else { throw WalletIssue.predicateReplay }
-                var secret = vault.ageProofs[ordinal].key.withUnsafeBytes { Data($0) }
-                defer { secret.eraseWalletBytes() }
-                let attestation = vault.ageProofs[ordinal].attestation
-                try DemoAgeProof.prove(request: request, document: credential, ordinal: ordinal, key: secret,
-                                      attestation: attestation, issuer: membershipIssuer.key.publicKey)
-                try updateVault(.predicate, transactionID: request.id) {
-                    $0.ageProofs[ordinal].key.eraseWalletBytes()
-                    $0.ageUses += 1
+                guard vault.ageProofs.indices.contains(ordinal) else { throw WalletIssue.predicateReplay }
+                let entry = vault.ageProofs[ordinal]
+                try replacingHolderKeys(retiring: entry.hardwareKeyID.map { [$0] } ?? [], keeping: []) {
+                    try DemoAgeProof.prove(request: request, document: credential, ordinal: ordinal, entry: entry,
+                                           issuer: membershipIssuer.key.publicKey, hardware: hardware)
+                    try updateVault(.predicate, transactionID: request.id) {
+                        $0.ageProofs[ordinal].key.eraseWalletBytes()
+                        $0.ageProofs[ordinal].hardwareKeyID = nil
+                        $0.ageUses += 1
+                    }
                 }
             }
             if proof == nil { try record(.predicate, .failure, reason: WalletIssue.denied.rawValue) }
@@ -193,6 +193,7 @@ extension SyntheticDemoGateway {
     public func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) async throws {
         try requireActive()
         guard enrollmentKeys == nil || evidence.keyReference == challenge else { throw WalletIssue.reauthentication }
+        try verifyEnrollmentKey(evidence, challenge: challenge)
         let digest = try evidence.verify(challenge: challenge)
         guard !vault.units.contains(where: { $0.keyReference == evidence.keyReference })
         else { throw WalletIssue.cloningForbidden }

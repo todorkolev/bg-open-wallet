@@ -375,6 +375,14 @@ public enum WalletECDSA {
 }
 #endif
 
+public extension WalletECDSA {
+    static func publicKey(x963 point: Data) throws -> WalletECPublicKey {
+        let bytes = Data(point)
+        try requireContract(bytes.count == 65 && bytes.first == 4, "invalid uncompressed P-256 point")
+        return try publicKey(x: Data(bytes[1..<33]), y: Data(bytes[33..<65]))
+    }
+}
+
 enum ECDSASignatureCodec {
     private static let order = Array(Data(hex: "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"))
     private static let halfOrder = Array(Data(hex: "7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8"))
@@ -732,7 +740,7 @@ public enum CoseSign1 {
     }
 }
 
-private struct CoseReader {
+struct CoseReader {
     let bytes: Data
     var offset = 0
     init(_ bytes: Data) { self.bytes = Data(bytes) }
@@ -751,8 +759,12 @@ private struct CoseReader {
     }
 
     mutating func readBytes() throws -> Data {
-        let count = try readHead(major: 2)
-        try requireContract(count <= UInt64(bytes.count - offset), "truncated COSE byte string")
+        try readString(major: 2)
+    }
+
+    mutating func readString(major: UInt8) throws -> Data {
+        let count = try readHead(major: major)
+        try requireContract(count <= UInt64(bytes.count - offset), "truncated CBOR string")
         defer { offset += Int(count) }
         return Data(bytes[offset..<(offset + Int(count))])
     }
@@ -774,7 +786,7 @@ private struct CoseReader {
     }
 
     mutating func readByte() throws -> UInt8 {
-        try requireContract(offset < bytes.count, "truncated COSE_Sign1")
+        try requireContract(offset < bytes.count, "truncated CBOR item")
         defer { offset += 1 }
         return bytes[offset]
     }

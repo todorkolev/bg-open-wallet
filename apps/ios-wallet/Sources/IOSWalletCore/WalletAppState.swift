@@ -99,15 +99,44 @@ public struct WalletHandoffResult: Sendable {
     public let disposition: RightsRequestDisposition?
 }
 
-public struct WalletDeviceEvidence: Sendable {
+public struct WalletDeviceEvidence: Encodable, Sendable {
     public let publicKey: WalletECPublicKey
     public let signature: Data
     public let keyReference: String
+    public let keyLane: KeyLane
+    public let appIntegrity: AppIntegritySignal?
 
-    public init(publicKey: WalletECPublicKey, signature: Data, keyReference: String) {
+    public init(publicKey: WalletECPublicKey, signature: Data, keyReference: String,
+                keyLane: KeyLane = .syntheticOpaque, appIntegrity: AppIntegritySignal? = nil) {
         self.publicKey = publicKey
         self.signature = signature
         self.keyReference = keyReference
+        self.keyLane = keyLane
+        self.appIntegrity = appIntegrity
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case publicKeySPKIBase64, signatureBase64, keyReference, keyLane, assuranceClaim
+        case appIntegrity = "app_integrity"
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(publicKey.spkiDER.base64EncodedString(), forKey: .publicKeySPKIBase64)
+        try fields.encode(signature.base64EncodedString(), forKey: .signatureBase64)
+        try fields.encode(keyReference, forKey: .keyReference)
+        try fields.encode(keyLane.rawValue, forKey: .keyLane)
+        try fields.encode(AssuranceClaim.none.rawValue, forKey: .assuranceClaim)
+        try fields.encodeIfPresent(appIntegrity, forKey: .appIntegrity)
+    }
+
+    func requireAppIntegrity(challenge: String, operation: AppAttestRequest.Operation) throws {
+        let reported = operation == .enrollment
+            ? appIntegrity?.attestation?.clientDataHashBase64 : appIntegrity?.assertion?.clientDataHashBase64
+        let expected = try AppAttestRequest.clientDataHash(operation: operation, challenge: challenge,
+            unitHandle: keyReference, requestData: Self.message(challenge: challenge, keyReference: keyReference))
+        guard keyLane == .physicalSecureEnclave, reported == expected.base64EncodedString()
+        else { throw WalletIssue.reauthentication }
     }
 
     func verify(challenge: String) throws -> String {

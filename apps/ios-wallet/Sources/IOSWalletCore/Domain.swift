@@ -165,21 +165,24 @@ public struct PayloadFreeDiagnostic: Equatable, Sendable {
 }
 
 public enum AdmissionProfile: Sendable { case synthetic, nonSynthetic }
-public enum KeyLane: CaseIterable, Sendable { case physicalSecureEnclave, syntheticOpaque }
+public enum KeyLane: String, CaseIterable, Sendable {
+    case physicalSecureEnclave = "PHYSICAL_SECURE_ENCLAVE"
+    case syntheticOpaque = "SYNTHETIC_TEST"
+}
 public enum AssuranceClaim: String, CaseIterable, Sendable { case none = "NONE" }
 
 public struct OpaqueKeyHandle: Hashable, Sendable {
-    fileprivate let rawValue: String
+    let rawValue: String
     public var description: String { "opaque-key-handle" }
 
-    fileprivate init(_ rawValue: String) { self.rawValue = rawValue }
+    init(_ rawValue: String) { self.rawValue = rawValue }
 }
 
 public struct FreshAuthorization: Equatable, Sendable {
-    fileprivate let handle: OpaqueKeyHandle
-    fileprivate let operation: String
-    fileprivate let sequence: UInt64
-    fileprivate let token: String
+    let handle: OpaqueKeyHandle
+    let operation: String
+    let sequence: UInt64
+    let token: String
 }
 
 public protocol SecureKeyAdapter: AnyObject {
@@ -191,10 +194,6 @@ public protocol SecureKeyAdapter: AnyObject {
     func sign(_ payload: Data, with handle: OpaqueKeyHandle, authorization: FreshAuthorization) throws -> Data
     func destroy(_ handle: OpaqueKeyHandle) throws
 }
-
-/// Apple-platform implementation is a structural facade here. BGOW-001.49 owns
-/// Secure Enclave and fresh LocalAuthentication execution evidence.
-public protocol PhysicalSecureEnclaveBridge: SecureKeyAdapter {}
 
 public struct KeyLaneManifest: Sendable {
     public let signatureVerified: Bool
@@ -211,7 +210,7 @@ public struct KeyLaneManifest: Sendable {
 public enum KeyAdapterSelector {
     public static func select(
         manifest: KeyLaneManifest,
-        synthetic: SecureKeyAdapter,
+        synthetic: SecureKeyAdapter?,
         physical: PhysicalSecureEnclaveBridge?
     ) throws -> SecureKeyAdapter {
         try requireContract(manifest.signatureVerified, "unsigned key-lane manifest")
@@ -219,6 +218,7 @@ public enum KeyAdapterSelector {
         switch manifest.selectedLanes[0] {
         case .syntheticOpaque:
             try requireContract(manifest.profile == .synthetic, "synthetic adapter rejects non-synthetic admission")
+            guard let synthetic else { throw WalletContractError.rejected("synthetic key adapter unavailable") }
             try requireContract(
                 synthetic.lane == .syntheticOpaque && synthetic.assuranceClaim == .none,
                 "synthetic adapter contract mismatch"
@@ -228,6 +228,8 @@ public enum KeyAdapterSelector {
             guard let physical else {
                 throw WalletContractError.rejected("physical Secure Enclave bridge unavailable; runtime fallback is prohibited")
             }
+            try requireContract(physical.lane == .physicalSecureEnclave && physical.assuranceClaim == .none,
+                                "physical adapter contract mismatch")
             return physical
         }
     }

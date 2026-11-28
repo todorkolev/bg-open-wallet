@@ -28,11 +28,18 @@ public final class EnrollmentKeyStaging: @unchecked Sendable {
     }
 
     func stage(_ reference: String) throws {
+        try stage([reference])
+    }
+
+    func stage(_ references: [String]) throws {
+        guard !references.isEmpty else { return }
         try lock.withLock {
             var staged = try load()
-            try requireContract(staged.insert(reference).inserted, "duplicate enrollment reference")
+            for reference in references {
+                try requireContract(staged.insert(reference).inserted, "duplicate staged key reference")
+            }
             try save(staged)
-            active.insert(reference)
+            active.formUnion(references)
         }
     }
 
@@ -44,11 +51,20 @@ public final class EnrollmentKeyStaging: @unchecked Sendable {
     }
 
     func resolve(_ reference: String, committed: Bool) throws {
+        try resolve([reference], committed: committed)
+    }
+
+    func resolve(_ references: [String], committed: Bool) throws {
+        guard !references.isEmpty else { return }
         try lock.withLock {
-            active.remove(reference)
+            active.subtract(references)
             var staged = try load()
-            guard staged.remove(reference) != nil else { return }
-            if !committed { try deleteKey(reference) }
+            let resolving = staged.intersection(references)
+            guard !resolving.isEmpty else { return }
+            if !committed {
+                for reference in resolving.sorted() { try deleteKey(reference) }
+            }
+            staged.subtract(resolving)
             try save(staged)
         }
     }
@@ -80,6 +96,7 @@ struct DemoVault: Codable {
     var deferredMembership: DemoDeferredMembership?
     var pidFormats: [String: Data] = [:]
     var pidIssuerSPKI: Data?
+    var pidHolderKeyIDs: [String]?
     var pendingActivity: [WalletActivity]?
     var ageUses = 0
     var ageProofs: [DemoAgeProof.Entry] = []
@@ -87,6 +104,12 @@ struct DemoVault: Codable {
     var paymentPINFailures: [Date]?
     var migrationItems: [String: MigrationImportedItem] = [:]
     var migrationReissuance: [String: MigrationCredentialInfo] = [:]
+
+    var protectedKeyReferences: Set<String> {
+        Set(units.compactMap(\.keyReference))
+            .union((pidHolderKeyIDs ?? []).map { WalletKeyPurpose.holder.rawValue + ":" + $0 })
+            .union(ageProofs.compactMap(\.hardwareKeyID).map { WalletKeyPurpose.holder.rawValue + ":" + $0 })
+    }
 }
 
 struct DemoDeferredMembership: Codable {
@@ -103,6 +126,7 @@ struct DemoActivityJournal: Codable {
 public actor SyntheticDemoGateway: WalletFlowGateway {
     let storage: any DemoWalletStorage
     let enrollmentKeys: EnrollmentKeyStaging?
+    let hardware: (any PhysicalSecureEnclaveBridge)?
     let clock: @Sendable () -> Date
     private let consumePresentation: @Sendable (WalletConsent, Set<String>) throws -> Void
     let catalogue: CatalogueAdmission
@@ -126,15 +150,23 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
 
     public init(storage: any DemoWalletStorage = EphemeralDemoWalletStorage(),
                 enrollmentKeys: EnrollmentKeyStaging? = nil,
+                hardware: (any PhysicalSecureEnclaveBridge)? = nil,
                 clock: @escaping @Sendable () -> Date = Date.init) throws {
-        try self.init(storage: storage, enrollmentKeys: enrollmentKeys, clock: clock, consumePresentation: DemoPresentation.consume)
+        try self.init(storage: storage, enrollmentKeys: enrollmentKeys, hardware: hardware, clock: clock,
+                      consumePresentation: DemoPresentation.consume)
     }
 
-    init(storage: any DemoWalletStorage, enrollmentKeys: EnrollmentKeyStaging? = nil, clock: @escaping @Sendable () -> Date,
+    init(storage: any DemoWalletStorage, enrollmentKeys: EnrollmentKeyStaging? = nil,
+         hardware: (any PhysicalSecureEnclaveBridge)? = nil, clock: @escaping @Sendable () -> Date,
          membershipModes: [MembershipMode] = MembershipMode.allCases,
          consumePresentation: @escaping @Sendable (WalletConsent, Set<String>) throws -> Void) throws {
         self.storage = storage
         self.enrollmentKeys = enrollmentKeys
+        self.hardware = hardware
+        if let hardware {
+            guard enrollmentKeys != nil, hardware.lane == .physicalSecureEnclave, hardware.assuranceClaim == .none
+            else { throw WalletIssue.storage }
+        }
         self.clock = clock
         self.consumePresentation = consumePresentation
         let releaseKey = try WalletECDSA.generate()
@@ -165,7 +197,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         }
         activation = vault.units.first?.keyReference == nil ? .device : .active
         journal = try Self.loadJournal(from: storage)
-        try enrollmentKeys?.reconcile(committed: Set(vault.units.compactMap(\.keyReference)))
+        try enrollmentKeys?.reconcile(committed: vault.protectedKeyReferences)
         try? Self.flushActivity(storage: storage, vault: &vault, journal: &journal)
     }
 
@@ -226,6 +258,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         guard activation == .device, let attempt = activationAttempt, clock() < attempt.at.addingTimeInterval(120)
         else { throw WalletIssue.requestExpired }
         guard enrollmentKeys == nil || evidence.keyReference == attempt.id else { throw WalletIssue.reauthentication }
+        try verifyEnrollmentKey(evidence, challenge: attempt.id)
         activationAttempt?.device = (try evidence.verify(challenge: attempt.id), evidence.keyReference)
         activation = .recovery
     }
@@ -287,7 +320,8 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
             try record(.issuance, .failure, reason: WalletIssue.expiredAttestation.rawValue)
             throw WalletIssue.expiredAttestation
         }
-        let transaction = try DemoPIDTransaction(now: clock(), simulateNonce: scenario == .invalidNonce)
+        let transaction = try DemoPIDTransaction(now: clock(), simulateNonce: scenario == .invalidNonce, usesHardware: hardware != nil)
+        try stageHardwareKeys(transaction.holderKeyIDs, purpose: .holder)
         pid = transaction
         return transaction.client.state
     }
@@ -296,15 +330,20 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         try requireActive()
         guard let pid else { throw WalletIssue.invalidTransition }
         do {
-            if let completed = try pid.advance(now: clock()) {
-                try updateVault(.issuance, transactionID: completed.document.id) {
-                    $0.documents.removeAll { $0.kind == .pid }
-                    $0.documents.append(completed.document)
-                    $0.pidFormats = completed.formats
-                    $0.pidIssuerSPKI = completed.issuerSPKI
+            if let completed = try pid.advance(now: clock(), hardware: hardware, unit: vault.units.first) {
+                let retired = vault.pidHolderKeyIDs ?? []
+                let holders = pid.holderKeyIDs
+                try replacingHolderKeys(retiring: retired, keeping: holders) {
+                    try updateVault(.issuance, transactionID: completed.document.id) {
+                        $0.documents.removeAll { $0.kind == .pid }
+                        $0.documents.append(completed.document)
+                        $0.pidFormats = completed.formats
+                        $0.pidIssuerSPKI = completed.issuerSPKI
+                        $0.pidHolderKeyIDs = holders
+                    }
                 }
-                self.pid = nil
             }
+            if pid.client.state == .active { self.pid = nil }
             return pid.client.state
         } catch let issue as WalletIssue where issue == .invalidNonce {
             throw issue
@@ -318,7 +357,10 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     public func cancelPID() async { resetPID() }
 
     private func resetPID() {
-        pid?.client.cancelOrCrash()
+        if let pid {
+            pid.client.cancelOrCrash()
+            try? resolveHardwareKeys(pid.holderKeyIDs, purpose: .holder, committed: false)
+        }
         pid = nil
     }
 
@@ -330,12 +372,22 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         let document = WalletDocument(id: try walletReference(), kind: .age, issuer: "attest.bg-open-wallet.test",
                                       issuedAt: now, expires: Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) + 86_400), formats: ["mDoc"],
                                       receipt: nil, count: 30)
-        let pool = try DemoAgeProof.issue(for: document, issuer: membershipIssuer.key)
-        try updateVault(.issuance, transactionID: document.id) {
-            $0.documents.removeAll { $0.kind == .age }
-            $0.documents.append(document)
-            $0.ageUses = 0
-            $0.ageProofs = pool
+        let added = hardware == nil ? [] : (0..<document.count).map { "\(document.id).\($0)" }
+        let retired = vault.ageProofs.compactMap(\.hardwareKeyID)
+        try stageHardwareKeys(added, purpose: .holder)
+        do {
+            try replacingHolderKeys(retiring: retired, keeping: added) {
+                let pool = try DemoAgeProof.issue(for: document, issuer: membershipIssuer.key, hardware: hardware, keyIDs: added)
+                try updateVault(.issuance, transactionID: document.id) {
+                    $0.documents.removeAll { $0.kind == .age }
+                    $0.documents.append(document)
+                    $0.ageUses = 0
+                    $0.ageProofs = pool
+                }
+            }
+        } catch {
+            try? resolveHardwareKeys(added, purpose: .holder, committed: false)
+            throw error
         }
         return document
     }
@@ -343,11 +395,18 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     public func deleteDocument(_ id: String) async throws {
         try requireActive()
         guard let document = vault.documents.first(where: { $0.id == id }) else { throw WalletIssue.invalidTransition }
-        try updateVault(.deletion) {
-            $0.documents.removeAll { $0.id == id }
-            $0.membership[id] = nil
-            if document.kind == .pid { $0.pidFormats = [:]; $0.pidIssuerSPKI = nil }
-            if document.kind == .age { $0.ageUses = 0; $0.ageProofs = [] }
+        let retired: [String] = switch document.kind {
+        case .pid: vault.pidHolderKeyIDs ?? []
+        case .age: vault.ageProofs.compactMap(\.hardwareKeyID)
+        case .membership: []
+        }
+        try replacingHolderKeys(retiring: retired, keeping: []) {
+            try updateVault(.deletion) {
+                $0.documents.removeAll { $0.id == id }
+                $0.membership[id] = nil
+                if document.kind == .pid { $0.pidFormats = [:]; $0.pidIssuerSPKI = nil; $0.pidHolderKeyIDs = nil }
+                if document.kind == .age { $0.ageUses = 0; $0.ageProofs = [] }
+            }
         }
         consent = nil
         peer.clear()
@@ -410,11 +469,42 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
             return false
         }
         guard request.isCurrent(at: now),
-              vault.documents.contains(where: { $0.id == pending.subject && $0.isValid(at: now) })
+              let document = vault.documents.first(where: { $0.id == pending.subject && $0.isValid(at: now) })
         else { throw WalletIssue.requestExpired }
-        try consumePresentation(request, selected)
-        try record(.disclosure)
+        if let hardware {
+            try discloseWithHolderKey(document, request: request, selected: selected, hardware: hardware)
+        } else {
+            try consumePresentation(request, selected)
+            try record(.disclosure)
+        }
         return true
+    }
+
+    private func discloseWithHolderKey(_ document: WalletDocument, request: WalletConsent, selected: Set<String>,
+                                       hardware: any PhysicalSecureEnclaveBridge) throws {
+        switch document.kind {
+        case .pid:
+            guard let keyID = vault.pidHolderKeyIDs?.last else { throw WalletIssue.reauthentication }
+            let projection = try credentialProjection(for: document)
+            try DemoPresentation.consume(request, selected: selected, holderKeyID: keyID,
+                                         holderThumbprint: projection.holderThumbprint, hardware: hardware)
+            try record(.disclosure)
+        case .age:
+            let ordinal = vault.ageUses
+            guard vault.ageProofs.indices.contains(ordinal), let keyID = vault.ageProofs[ordinal].hardwareKeyID
+            else { throw WalletIssue.predicateReplay }
+            let projection = try DemoCredentialProjection.age(vault.ageProofs[ordinal].attestation, document: document,
+                                                               issuer: membershipIssuer.key.publicKey)
+            try replacingHolderKeys(retiring: [keyID], keeping: []) {
+                try DemoPresentation.consume(request, selected: selected, holderKeyID: keyID,
+                                             holderThumbprint: projection.holderThumbprint, hardware: hardware)
+                try updateVault(.disclosure) {
+                    $0.ageProofs[ordinal].hardwareKeyID = nil
+                    $0.ageUses += 1
+                }
+            }
+        case .membership: throw WalletIssue.invalidTransition
+        }
     }
 
     private func credentialProjection(for document: WalletDocument) throws -> DemoCredentialProjection {
@@ -442,7 +532,10 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         guard let signing, signing.review.id == reviewID, clock() < signing.expires else { throw WalletIssue.requestExpired }
         try verifyUserProof(authorization, challenge: reviewID)
         self.signing = nil
-        let result = try DemoSigning.sign(signing.review.pdf, now: clock())
+        let signingKeys = hardware == nil ? [] : [reviewID]
+        try stageHardwareKeys(signingKeys, purpose: .signing)
+        defer { try? resolveHardwareKeys(signingKeys, purpose: .signing, committed: false) }
+        let result = try DemoSigning.sign(signing.review.pdf, now: clock(), keyID: reviewID, hardware: hardware)
         try record(.signing)
         return result
     }
@@ -523,9 +616,37 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
     }
 
     func verifyUserProof(_ proof: WalletDeviceEvidence, challenge: String) throws {
+        if hardware != nil { try proof.requireAppIntegrity(challenge: challenge, operation: .assertion) }
         let digest = try proof.verify(challenge: challenge)
         guard vault.units.contains(where: { $0.keyReference == proof.keyReference && $0.keyDigest == digest })
         else { throw WalletIssue.reauthentication }
+    }
+
+    func verifyEnrollmentKey(_ proof: WalletDeviceEvidence, challenge: String) throws {
+        guard let hardware else { return }
+        try proof.requireAppIntegrity(challenge: challenge, operation: .enrollment)
+        let handle = try hardware.openKey(id: proof.keyReference, purpose: .unit)
+        guard try hardware.publicKey(for: handle) == proof.publicKey.spkiDER else { throw WalletIssue.reauthentication }
+    }
+
+    private func stageHardwareKeys(_ ids: [String], purpose: WalletKeyPurpose) throws {
+        try enrollmentKeys?.stage(ids.map { purpose.rawValue + ":" + $0 })
+    }
+
+    private func resolveHardwareKeys(_ ids: [String], purpose: WalletKeyPurpose, committed: Bool) throws {
+        try enrollmentKeys?.resolve(ids.map { purpose.rawValue + ":" + $0 }, committed: committed)
+    }
+
+    func replacingHolderKeys(retiring: [String], keeping: [String], commit: () throws -> Void) throws {
+        try stageHardwareKeys(retiring, purpose: .holder)
+        do { try commit() }
+        catch {
+            try? resolveHardwareKeys(retiring, purpose: .holder, committed: true)
+            throw error
+        }
+        // The vault decides which keys to keep if cleanup is interrupted.
+        try? resolveHardwareKeys(keeping, purpose: .holder, committed: true)
+        try? resolveHardwareKeys(retiring, purpose: .holder, committed: false)
     }
 }
 

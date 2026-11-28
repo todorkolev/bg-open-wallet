@@ -140,6 +140,27 @@ public enum PIDContract {
     ]
 }
 
+/// A WIA PoP signs with the unit key bound by the provider's WIA. The caller
+/// supplies that already-admitted public key and its client and audience.
+public enum WIAProofOfPossession {
+    public static let type = "oauth-client-attestation-pop+jwt"
+
+    public static func sign(
+        clientID: String, audience: String, issuedAt: Int64, expectedKey: WalletECPublicKey,
+        unitKeyID: String, hardware: any PhysicalSecureEnclaveBridge
+    ) throws -> Data {
+        try WalletEncoding.requireVisibleASCII(clientID, bytes: 1...512, field: "WIA PoP issuer")
+        try WalletEncoding.requireVisibleASCII(audience, bytes: 1...512, field: "WIA PoP audience")
+        let handle = try hardware.openKey(id: unitKeyID, purpose: .unit)
+        let spki = try hardware.publicKey(for: handle)
+        try requireContract(spki == expectedKey.spkiDER, "WIA PoP unit binding mismatch")
+        let claims: [String: Any] = ["iss": clientID, "aud": audience, "iat": issuedAt, "jti": try walletReference()]
+        return try WalletFixtureJWS.sign(type: type, claims: claims) {
+            try ECDSASignatureCodec.derToRawLowS(hardware.signFresh($0, with: handle))
+        }
+    }
+}
+
 public final class PIDIssuanceClient {
     private let transaction: PIDAuthorizationTokenTransaction
     private var pending: [PIDCredentialExchange] = []

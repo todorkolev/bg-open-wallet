@@ -1,8 +1,11 @@
+#if targetEnvironment(simulator) && canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 import IOSWalletCore
-import LocalAuthentication
+#if canImport(Security)
 import Security
+#endif
 
 @MainActor
 protocol WalletOperationSigner {
@@ -26,10 +29,39 @@ enum SecureEnclaveOperationFacade {
         )
     }
 
+    #if os(iOS) && !targetEnvironment(simulator)
+    nonisolated static let physicalKeys = SecureEnclaveKeyBridge()
+    nonisolated static let appAttest = AppAttestEnrollment(provider: AppleAppAttestFacade(), keys: AppAttestKeychain())
+    #endif
+
     nonisolated static func deleteEnrollmentKey(reference: String) throws {
+        #if targetEnvironment(simulator)
         let status = SecItemDelete(PlatformOperationSigner.keyIdentity(reference) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw WalletIssue.storage }
+        #else
+        if let separator = reference.firstIndex(of: ":"),
+           let purpose = WalletKeyPurpose(rawValue: String(reference[..<separator])) {
+            try physicalKeys.removeKey(id: String(reference[reference.index(after: separator)...]), purpose: purpose)
+        } else {
+            try physicalKeys.removeKey(id: reference, purpose: .unit)
+            try AppAttestKeychain().removeKeyId(for: reference)
+            // Also reconcile staged unit keys from builds that predate the new namespace.
+            try deleteLegacyEnrollmentKey(reference: reference)
+        }
+        #endif
     }
+
+    #if !targetEnvironment(simulator)
+    nonisolated private static func deleteLegacyEnrollmentKey(reference: String) throws {
+        let identity: [CFString: Any] = [
+            kSecClass: kSecClassKey, kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrKeyClass: kSecAttrKeyClassPrivate, kSecAttrSynchronizable: false,
+            kSecAttrApplicationTag: Data(("bg.openwallet.unit." + reference).utf8),
+        ]
+        let status = SecItemDelete(identity as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw WalletIssue.storage }
+    }
+    #endif
 }
 
 private struct PlatformOperationSigner: WalletOperationSigner {
@@ -37,84 +69,68 @@ private struct PlatformOperationSigner: WalletOperationSigner {
 
     func sign(challenge: String, keyReference: String, reason: String, enroll: Bool) async throws -> WalletDeviceEvidence {
         let message = WalletDeviceEvidence.message(challenge: challenge, keyReference: keyReference)
+        try Task.checkCancellation()
         #if targetEnvironment(simulator)
-        let (point, signature) = try useEnrollmentKey(reference: keyReference, enroll: enroll) {
-            let key = try simulatorKey(reference: keyReference, enroll: enroll)
-            return (key.publicKey.x963Representation, try key.signature(for: message).derRepresentation)
+        let key: P256.Signing.PrivateKey
+        if enroll {
+            guard let staging else { throw WalletIssue.storage }
+            key = try staging.withStagedKey(keyReference) { try simulatorKey(reference: keyReference, enroll: true) }
+        } else {
+            key = try simulatorKey(reference: keyReference, enroll: false)
         }
+        let publicKey = try WalletECDSA.publicKey(x963: key.publicKey.x963Representation)
+        let signature = try key.signature(for: message).derRepresentation
+        return WalletDeviceEvidence(publicKey: publicKey, signature: signature, keyReference: keyReference)
         #else
-        let context = LAContext()
-        context.localizedReason = reason
-        context.touchIDAuthenticationAllowableReuseDuration = 0
-        defer { context.invalidate() }
+        let keys = SecureEnclaveOperationFacade.physicalKeys
+        let staging = self.staging
+        let signing = Task.detached(priority: .userInitiated) {
+            let handle: OpaqueKeyHandle
+            if enroll {
+                guard let staging else { throw WalletIssue.storage }
+                handle = try staging.withStagedKey(keyReference) {
+                    try keys.createKey(id: keyReference, purpose: .unit)
+                }
+            } else {
+                handle = try keys.openKey(id: keyReference, purpose: .unit)
+            }
+            let publicKey = try WalletECDSA.publicKey(fromSPKI: keys.publicKey(for: handle))
+            return (publicKey, try keys.signFresh(message, with: handle))
+        }
+        let (publicKey, signature) = try await withTaskCancellationHandler {
+            try await signing.value
+        } onCancel: {
+            signing.cancel()
+        }
+        let integrity: AppIntegritySignal
         do {
-            guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-            else { throw WalletIssue.reauthentication }
+            if enroll {
+                integrity = try await SecureEnclaveOperationFacade.appAttest.enroll(
+                    challenge: challenge, unitHandle: keyReference, requestData: message, staging: staging
+                )
+            } else {
+                integrity = try await SecureEnclaveOperationFacade.appAttest.assertion(
+                    challenge: challenge, unitHandle: keyReference, requestData: message
+                )
+            }
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw WalletIssue.reauthentication
         }
-        let (point, signature) = try useEnrollmentKey(reference: keyReference, enroll: enroll) {
-            try enclaveSignature(message: message, reference: keyReference, context: context, enroll: enroll)
-        }
+        return WalletDeviceEvidence(publicKey: publicKey, signature: signature, keyReference: keyReference,
+                                    keyLane: .physicalSecureEnclave, appIntegrity: integrity)
         #endif
-        guard point.count == 65, point.first == 4 else { throw WalletIssue.reauthentication }
-        let publicKey = try WalletECDSA.publicKey(x: Data(point[1..<33]), y: Data(point[33..<65]))
-        return WalletDeviceEvidence(publicKey: publicKey, signature: signature, keyReference: keyReference)
     }
 
-    private func useEnrollmentKey<T>(reference: String, enroll: Bool, operation: () throws -> T) throws -> T {
-        try Task.checkCancellation()
-        if !enroll { return try operation() }
-        guard let staging else { throw WalletIssue.storage }
-        return try staging.withStagedKey(reference, operation: operation)
-    }
-
+    #if targetEnvironment(simulator)
     nonisolated static func keyIdentity(_ reference: String) -> [CFString: Any] {
-        #if targetEnvironment(simulator)
-        return [
+        [
             kSecClass: kSecClassGenericPassword, kSecAttrService: "bg.openwallet.simulator-unit",
             kSecAttrAccount: reference, kSecAttrSynchronizable: false,
         ]
-        #else
-        return [
-            kSecClass: kSecClassKey, kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrApplicationTag: keyTag(reference), kSecAttrKeyClass: kSecAttrKeyClassPrivate,
-        ]
-        #endif
     }
 
-    #if !targetEnvironment(simulator)
-    nonisolated private static func keyTag(_ reference: String) -> Data {
-        Data(("bg.openwallet.unit." + reference).utf8)
-    }
-
-    private func enclaveSignature(message: Data, reference: String, context: LAContext, enroll: Bool) throws -> (Data, Data) {
-        var query = Self.keyIdentity(reference)
-        query[kSecReturnRef] = true
-        query[kSecUseAuthenticationContext] = context
-        var item: CFTypeRef?
-        var status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound, enroll {
-            try createEnclaveKey(tag: Self.keyTag(reference))
-            status = SecItemCopyMatching(query as CFDictionary, &item)
-        }
-        guard status == errSecSuccess, let item, CFGetTypeID(item) == SecKeyGetTypeID()
-        else { throw WalletIssue.reauthentication }
-        let key = item as! SecKey
-        var keyError: Unmanaged<CFError>?
-        guard let enclavePublicKey = SecKeyCopyPublicKey(key),
-              let point = SecKeyCopyExternalRepresentation(enclavePublicKey, &keyError) as Data? else {
-            throw failure(keyError)
-        }
-        guard let signature = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256,
-                                                   message as CFData, &keyError) as Data? else {
-            throw failure(keyError)
-        }
-        return (point, signature)
-    }
-    #endif
-
-    #if targetEnvironment(simulator)
     private func simulatorKey(reference: String, enroll: Bool) throws -> P256.Signing.PrivateKey {
         let identity = Self.keyIdentity(reference)
         var lookup = identity
@@ -131,26 +147,6 @@ private struct PlatformOperationSigner: WalletOperationSigner {
         attributes[kSecValueData] = key.rawRepresentation
         guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw WalletIssue.storage }
         return key
-    }
-    #else
-    private func createEnclaveKey(tag: Data) throws {
-        var keyError: Unmanaged<CFError>?
-        guard let access = SecAccessControlCreateWithFlags(
-            nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence], &keyError
-        ) else { throw failure(keyError) }
-        let attributes: [CFString: Any] = [
-            kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256,
-            kSecAttrTokenID: kSecAttrTokenIDSecureEnclave,
-            kSecPrivateKeyAttrs: [
-                kSecAttrIsPermanent: true, kSecAttrApplicationTag: tag, kSecAttrAccessControl: access,
-            ],
-        ]
-        guard SecKeyCreateRandomKey(attributes as CFDictionary, &keyError) != nil else { throw failure(keyError) }
-    }
-
-    private func failure(_ error: Unmanaged<CFError>?) -> WalletIssue {
-        _ = error?.takeRetainedValue()
-        return .reauthentication
     }
     #endif
 }

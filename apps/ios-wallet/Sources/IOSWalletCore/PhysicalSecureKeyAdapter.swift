@@ -1,0 +1,166 @@
+import Foundation
+
+public enum WalletKeyPurpose: String, Sendable, CaseIterable {
+    case unit
+    case holder
+    case signing = "sign"
+}
+
+public protocol PhysicalSecureEnclaveBridge: SecureKeyAdapter, Sendable {
+    func createKey(id: String, purpose: WalletKeyPurpose) throws -> OpaqueKeyHandle
+    func openKey(id: String, purpose: WalletKeyPurpose) throws -> OpaqueKeyHandle
+    func removeKey(id: String, purpose: WalletKeyPurpose) throws
+    func signFresh(_ payload: Data, with handle: OpaqueKeyHandle) throws -> Data
+}
+
+/// Platform operations expose public material and signatures only. Every sign call
+/// must obtain fresh OS user presence for the specific hardware key.
+public protocol SecureEnclaveKeyOperations: Sendable {
+    func create(tag: String) throws -> Data
+    func readPublicKey(tag: String) throws -> Data
+    func sign(_ payload: Data, tag: String) throws -> Data
+    func remove(tag: String) throws
+}
+
+open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sendable {
+    public final let lane = KeyLane.physicalSecureEnclave
+    public final let assuranceClaim = AssuranceClaim.none
+
+    private struct Key {
+        let handle = OpaqueKeyHandle(UUID().uuidString)
+        let publicKey: WalletECPublicKey
+        var sequence: UInt64 = 0
+        var authorization: (value: FreshAuthorization, deadline: Duration)?
+    }
+
+    private let operations: any SecureEnclaveKeyOperations
+    private let elapsed: @Sendable () -> Duration
+    private let lock = NSLock()
+    private var keys: [String: Key] = [:]
+    private var tags: [OpaqueKeyHandle: String] = [:]
+    private var pendingRemoval: Set<String> = []
+
+    public init(operations: any SecureEnclaveKeyOperations) {
+        let clock = ContinuousClock()
+        let start = clock.now
+        self.operations = operations
+        elapsed = { start.duration(to: clock.now) }
+    }
+
+    init(operations: any SecureEnclaveKeyOperations, elapsed: @escaping @Sendable () -> Duration) {
+        self.operations = operations
+        self.elapsed = elapsed
+    }
+
+    public final func createSigningKey(id: String) throws -> OpaqueKeyHandle {
+        try createKey(id: id, purpose: .signing)
+    }
+
+    public final func createKey(id: String, purpose: WalletKeyPurpose) throws -> OpaqueKeyHandle {
+        let tag = try Self.tag(id: id, purpose: purpose)
+        return try lock.withLock {
+            try requireContract(keys[tag] == nil && !pendingRemoval.contains(tag), "hardware key already exists or is being removed")
+            let spki = try operations.create(tag: tag)
+            do { return try register(tag: tag, spki: spki) }
+            catch {
+                try remove(tag: tag)
+                throw error
+            }
+        }
+    }
+
+    public final func openKey(id: String, purpose: WalletKeyPurpose) throws -> OpaqueKeyHandle {
+        let tag = try Self.tag(id: id, purpose: purpose)
+        return try lock.withLock {
+            try requireContract(!pendingRemoval.contains(tag), "hardware key is being removed")
+            if let key = keys[tag] { return key.handle }
+            return try register(tag: tag, spki: operations.readPublicKey(tag: tag))
+        }
+    }
+
+    public final func publicKey(for handle: OpaqueKeyHandle) throws -> Data {
+        try lock.withLock { try keyTag(for: handle).key.publicKey.spkiDER }
+    }
+
+    public final func freshAuthorization(for handle: OpaqueKeyHandle, operation: String,
+                                         sequence: UInt64) throws -> FreshAuthorization {
+        try lock.withLock { try authorize(handle: handle, operation: operation, sequence: sequence) }
+    }
+
+    public final func sign(_ payload: Data, with handle: OpaqueKeyHandle,
+                           authorization: FreshAuthorization) throws -> Data {
+        try lock.withLock { try consume(payload, handle: handle, authorization: authorization) }
+    }
+
+    public final func signFresh(_ payload: Data, with handle: OpaqueKeyHandle) throws -> Data {
+        try lock.withLock {
+            let sequence = try keyTag(for: handle).key.sequence
+            try requireContract(sequence < UInt64.max, "hardware key authorization exhausted")
+            let authorization = try authorize(handle: handle, operation: "SIGN", sequence: sequence + 1)
+            return try consume(payload, handle: handle, authorization: authorization)
+        }
+    }
+
+    public final func destroy(_ handle: OpaqueKeyHandle) throws {
+        try lock.withLock { try remove(tag: keyTag(for: handle).tag) }
+    }
+
+    public final func removeKey(id: String, purpose: WalletKeyPurpose) throws {
+        let tag = try Self.tag(id: id, purpose: purpose)
+        try lock.withLock { try remove(tag: tag) }
+    }
+
+    private static func tag(id: String, purpose: WalletKeyPurpose) throws -> String {
+        try WalletEncoding.requireVisibleASCII(id, bytes: 1...96, field: "key id")
+        return "bg.openwallet.se.\(purpose.rawValue).\(id)"
+    }
+
+    private func register(tag: String, spki: Data) throws -> OpaqueKeyHandle {
+        let key = try Key(publicKey: WalletECDSA.publicKey(fromSPKI: spki))
+        keys[tag] = key
+        tags[key.handle] = tag
+        return key.handle
+    }
+
+    private func keyTag(for handle: OpaqueKeyHandle) throws -> (tag: String, key: Key) {
+        guard let tag = tags[handle], let key = keys[tag] else {
+            throw WalletContractError.rejected("unknown hardware key")
+        }
+        return (tag, key)
+    }
+
+    private func authorize(handle: OpaqueKeyHandle, operation: String, sequence: UInt64) throws -> FreshAuthorization {
+        let (tag, existing) = try keyTag(for: handle)
+        var key = existing
+        try requireContract(operation == "SIGN" && sequence > key.sequence, "hardware authorization is not fresh")
+        let value = FreshAuthorization(handle: handle, operation: operation, sequence: sequence, token: UUID().uuidString)
+        key.sequence = sequence
+        key.authorization = (value, elapsed() + .seconds(30))
+        keys[tag] = key
+        return value
+    }
+
+    private func consume(_ payload: Data, handle: OpaqueKeyHandle, authorization: FreshAuthorization) throws -> Data {
+        let (tag, key) = try keyTag(for: handle)
+        guard let pending = key.authorization, pending.value == authorization else {
+            throw WalletContractError.rejected("hardware authorization is stale or mismatched")
+        }
+        keys[tag]?.authorization = nil
+        try requireContract(elapsed() < pending.deadline, "hardware authorization expired")
+        try Task.checkCancellation()
+        let signature = try operations.sign(payload, tag: tag)
+        try Task.checkCancellation()
+        try requireContract(elapsed() < pending.deadline, "hardware authorization expired")
+        try requireContract(WalletECDSA.verifyDER(signature, data: payload, publicKey: key.publicKey),
+                            "hardware signature did not verify under the bound key")
+        return signature
+    }
+
+    private func remove(tag: String) throws {
+        // Refuse existing handles even if the underlying delete needs a retry.
+        if let removed = keys.removeValue(forKey: tag) { tags[removed.handle] = nil }
+        pendingRemoval.insert(tag)
+        try operations.remove(tag: tag)
+        pendingRemoval.remove(tag)
+    }
+}

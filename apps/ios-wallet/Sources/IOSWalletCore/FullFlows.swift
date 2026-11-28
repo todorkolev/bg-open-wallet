@@ -542,11 +542,15 @@ func walletReference() throws -> String {
 
 enum WalletFixtureJWS {
     static func sign(type: String, claims: [String: Any], key: WalletECDSAKey, kid: String? = nil) throws -> Data {
+        try sign(type: type, claims: claims, kid: kid) { try WalletECDSA.signRaw($0, with: key) }
+    }
+
+    static func sign(type: String, claims: [String: Any], kid: String? = nil, signRaw: (Data) throws -> Data) throws -> Data {
         var header = ["alg": "ES256", "typ": type]
         if let kid { header["kid"] = kid }
         let wire = try [CanonicalJSON.encode(header), CanonicalJSON.encode(claims)]
             .map(WalletEncoding.base64URL).joined(separator: ".")
-        let signature = try WalletECDSA.signRaw(Data(wire.utf8), with: key)
+        let signature = try signRaw(Data(wire.utf8))
         return Data((wire + "." + WalletEncoding.base64URL(signature)).utf8)
     }
 

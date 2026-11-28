@@ -3,6 +3,7 @@ import Foundation
 struct DemoCredentialProjection {
     let claims: [String: DisclosureValue]
     let expires: Date
+    var holderThumbprint: String? = nil
 
     static func pid(document: WalletDocument, formats: [String: Data], issuerSPKI: Data?) throws -> Self {
         guard let mdocConfiguration = PIDContract.configurationByFormat[.mdoc],
@@ -47,7 +48,8 @@ struct DemoCredentialProjection {
             claims[row[1]] = .text(row[2])
         }
         let expiry = try CanonicalJSON.integer(payload, "exp")
-        return Self(claims: claims, expires: Date(timeIntervalSince1970: Double(expiry)))
+        return Self(claims: claims, expires: Date(timeIntervalSince1970: Double(expiry)),
+                    holderThumbprint: (payload["cnf"] as? [String: String])?["jkt"])
     }
 
     static func age(_ attestation: Data, document: WalletDocument, issuer: WalletECPublicKey) throws -> Self {
@@ -57,14 +59,15 @@ struct DemoCredentialProjection {
               payload["credential"] as? String == document.id
         else { throw WalletIssue.invalidSignature }
         let expiry = try CanonicalJSON.integer(payload, "exp")
-        return Self(claims: ["age_over_18": .boolean(true)], expires: Date(timeIntervalSince1970: Double(expiry)))
+        return Self(claims: ["age_over_18": .boolean(true)], expires: Date(timeIntervalSince1970: Double(expiry)),
+                    holderThumbprint: payload["holder"] as? String)
     }
 }
 
 enum DemoPresentation {
-    static func encrypt(_ consent: WalletConsent, selected: Set<String>, recipient: WalletECPublicKey) throws -> Data {
+    static func encrypt(_ consent: WalletConsent, selected: Set<String>, recipient: WalletECPublicKey,
+                        signRaw: ((Data) throws -> Data)? = nil) throws -> Data {
         guard selected == Set(consent.claims.keys) else { throw WalletIssue.outsideRegistration }
-        let key = try WalletECDSA.generate()
         var random = OSRandomOctets()
         let values: [String: Any] = consent.claims.mapValues {
             switch $0 {
@@ -72,9 +75,16 @@ enum DemoPresentation {
             case let .boolean(value): value
             }
         }
-        var response = try WalletFixtureJWS.sign(type: "synthetic-disclosure+jwt", claims: [
+        let claims: [String: Any] = [
             "aud": consent.relyingParty, "jti": consent.id, "claims": values,
-        ], key: key)
+        ]
+        var response: Data
+        if let signRaw {
+            response = try WalletFixtureJWS.sign(type: "synthetic-disclosure+jwt", claims: claims, signRaw: signRaw)
+        } else {
+            let key = try WalletECDSA.generate()
+            response = try WalletFixtureJWS.sign(type: "synthetic-disclosure+jwt", claims: claims, key: key)
+        }
         defer { response.eraseWalletBytes() }
         let request = try ValidatedOpenID4VPRequest(
             issuedAt: Int64(consent.expires.timeIntervalSince1970) - 120, expiresAt: Int64(consent.expires.timeIntervalSince1970),
@@ -89,6 +99,18 @@ enum DemoPresentation {
     static func consume(_ consent: WalletConsent, selected: Set<String>) throws {
         let recipient = try WalletECDSA.generate().publicKey
         var wire = try encrypt(consent, selected: selected, recipient: recipient)
+        wire.eraseWalletBytes()
+    }
+
+    static func consume(_ consent: WalletConsent, selected: Set<String>, holderKeyID: String,
+                        holderThumbprint: String?, hardware: any PhysicalSecureEnclaveBridge) throws {
+        let handle = try hardware.openKey(id: holderKeyID, purpose: .holder)
+        let boundKey = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: handle))
+        guard try boundKey.rfc7638Thumbprint == holderThumbprint else { throw WalletIssue.invalidSignature }
+        let recipient = try WalletECDSA.generate().publicKey
+        var wire = try encrypt(consent, selected: selected, recipient: recipient) {
+            try ECDSASignatureCodec.derToRawLowS(hardware.signFresh($0, with: handle))
+        }
         wire.eraseWalletBytes()
     }
 }

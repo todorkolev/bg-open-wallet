@@ -36,15 +36,17 @@ final class DemoPIDTransaction {
     let client: PIDIssuanceClient
     private let transaction: PIDAuthorizationTokenTransaction
     private let targets: [String]
+    let holderKeyIDs: [String]
+    private var holderHandles: [Int: OpaqueKeyHandle] = [:]
     private let issuer: WalletECDSAKey
     private var formats: [String: Data] = [:]
     private var exchanges: [PIDCredentialExchange] = []
     private var simulateNonce: Bool
     private var sdJWTExpiry: Int64?
 
-    init(now: Date, simulateNonce: Bool) throws {
+    init(now: Date, simulateNonce: Bool, usesHardware: Bool = false) throws {
         let time = Int64(now.timeIntervalSince1970)
-        transaction = try PIDAuthorizationTokenTransaction(
+        let transaction = try PIDAuthorizationTokenTransaction(
             authorizationRequestID: walletReference(), issuanceTransactionID: walletReference(), runID: walletReference(),
             authorizationBindingDigest: WalletEncoding.sha256Hex(Data(walletReference().utf8)),
             wiaDigest: WalletEncoding.sha256Hex(Data(walletReference().utf8)),
@@ -52,13 +54,18 @@ final class DemoPIDTransaction {
             ordinaryDPoPJKT: demoChallenge(), proofOfAgeFamilyDPoPJKT: demoChallenge(),
             parCount: 1, tokenCount: 1, issuedAt: time, expiresAt: time + 120
         )
-        targets = try [demoChallenge(), demoChallenge()]
+        self.transaction = transaction
+        holderKeyIDs = usesHardware ? PIDContract.exactFormatOrder.indices.map {
+            "\(transaction.issuanceTransactionID).\($0)"
+        } : []
+        targets = usesHardware ? [] : try [demoChallenge(), demoChallenge()]
         issuer = try WalletECDSA.generate()
         client = try PIDIssuanceClient(transaction: transaction)
         self.simulateNonce = simulateNonce
     }
 
-    func advance(now: Date) throws -> (document: WalletDocument, formats: [String: Data], issuerSPKI: Data)? {
+    func advance(now: Date, hardware: (any PhysicalSecureEnclaveBridge)? = nil, unit: WalletUnitSummary? = nil)
+        throws -> (document: WalletDocument, formats: [String: Data], issuerSPKI: Data)? {
         let time = Int64(now.timeIntervalSince1970)
         guard time < transaction.expiresAt else { throw WalletIssue.expiredAttestation }
         if client.state == .pairPending {
@@ -78,8 +85,14 @@ final class DemoPIDTransaction {
         let ordinal = exchanges.count
         guard ordinal < 2 else { throw WalletIssue.invalidTransition }
         let format = PIDContract.exactFormatOrder[ordinal]
-        let target = targets[ordinal]
         let nonce = try demoChallenge()
+        let target: String
+        if let hardware {
+            guard let unit else { throw WalletIssue.reauthentication }
+            target = try provePossession(ordinal: ordinal, nonce: nonce, issuedAt: time, hardware: hardware, unit: unit)
+        } else {
+            target = targets[ordinal]
+        }
         let offer = try credential(format: format, expiry: time + 86_400, target: target)
         let configuration = PIDContract.configurationByFormat[format] ?? ""
         let exchange = try PIDCredentialExchange(
@@ -100,6 +113,43 @@ final class DemoPIDTransaction {
         formats[configuration] = offer
         if format == .sdJWTVC { sdJWTExpiry = time + 86_400 }
         return nil
+    }
+
+    private func provePossession(ordinal: Int, nonce: String, issuedAt: Int64, hardware: any PhysicalSecureEnclaveBridge,
+                                 unit: WalletUnitSummary) throws -> String {
+        guard holderKeyIDs.indices.contains(ordinal), let unitID = unit.keyReference else { throw WalletIssue.reauthentication }
+        let unitHandle = try hardware.openKey(id: unitID, purpose: .unit)
+        let unitKey = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: unitHandle))
+        guard try WalletEncoding.sha256Hex(unitKey.spkiDER) == unit.keyDigest else { throw WalletIssue.reauthentication }
+        let holderHandle: OpaqueKeyHandle
+        if let existing = holderHandles[ordinal] {
+            holderHandle = existing
+        } else {
+            holderHandle = try hardware.createKey(id: holderKeyIDs[ordinal], purpose: .holder)
+            holderHandles[ordinal] = holderHandle
+        }
+        let holderKey = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: holderHandle))
+        let thumbprint = try holderKey.rfc7638Thumbprint
+        let audience = "https://pid.bg-open-wallet.test"
+        let claims = [
+            "aud": audience,
+            "nonce": nonce,
+            "transaction": transaction.issuanceTransactionID,
+            "target": thumbprint,
+        ]
+        let wiaProof = try WIAProofOfPossession.sign(
+            clientID: "https://wallet.bg-open-wallet.test/oauth-client/synthetic-v1", audience: audience,
+            issuedAt: issuedAt, expectedKey: unitKey, unitKeyID: unitID, hardware: hardware
+        )
+        _ = try WalletFixtureJWS.verify(wiaProof, type: WIAProofOfPossession.type, key: unitKey)
+
+        let proofType = "bgow-demo-holder-proof+jwt"
+        let holderProof = try WalletFixtureJWS.sign(type: proofType, claims: claims, kid: thumbprint) {
+            try ECDSASignatureCodec.derToRawLowS(hardware.signFresh($0, with: holderHandle))
+        }
+        guard try WalletFixtureJWS.verify(holderProof, type: proofType, key: holderKey, kid: thumbprint) as? [String: String] == claims
+        else { throw WalletIssue.invalidSignature }
+        return thumbprint
     }
 
     private func credential(format: PIDFormat, expiry: Int64, target: String) throws -> Data {
@@ -162,14 +212,17 @@ enum DemoSigning {
         return Data(file.utf8)
     }
 
-    static func sign(_ pdf: Data, now: Date) throws -> WalletSigningResult {
-        let adapter = try SyntheticOpaqueKeyAdapter(profile: .synthetic)
+    static func sign(_ pdf: Data, now: Date, keyID: String? = nil,
+                     hardware: (any PhysicalSecureEnclaveBridge)? = nil) throws -> WalletSigningResult {
+        let synthetic = hardware == nil ? try SyntheticOpaqueKeyAdapter(profile: .synthetic) : nil
+        let lane: KeyLane = hardware == nil ? .syntheticOpaque : .physicalSecureEnclave
+        let manifest = KeyLaneManifest(signatureVerified: true, selectedLanes: [lane], profile: .synthetic)
+        let adapter = try KeyAdapterSelector.select(manifest: manifest, synthetic: synthetic, physical: hardware)
         let client = try SyntheticDeviceSigningClient(
-            manifest: .init(signatureVerified: true, selectedLanes: [.syntheticOpaque], profile: .synthetic),
-            synthetic: adapter, physical: nil, now: { now }
+            manifest: manifest, synthetic: synthetic, physical: hardware, now: { now }
         )
         let epoch = Int64(now.timeIntervalSince1970)
-        let id = try walletReference()
+        let id = try keyID ?? walletReference()
         let staged = try client.stage(keyID: id, csrDER: DerEncoding.sequence(DerEncoding.utf8(id)), requestID: id,
                                       runID: walletReference(), challenge: .init(value: demoChallenge(),
                                                                                  issuedAt: epoch, expiresAt: epoch + 300), trustedNow: epoch)
@@ -311,39 +364,67 @@ enum DemoAgeProof {
     struct Entry: Codable {
         var key: Data
         let attestation: Data
+        var hardwareKeyID: String?
     }
 
-    static func issue(for document: WalletDocument, issuer: WalletECDSAKey) throws -> [Entry] {
+    static func issue(for document: WalletDocument, issuer: WalletECDSAKey,
+                      hardware: (any PhysicalSecureEnclaveBridge)?, keyIDs: [String]) throws -> [Entry] {
         try (0..<document.count).map { ordinal in
-            let holder = try WalletECDSA.generate()
+            let publicKey: WalletECPublicKey
+            let secret: Data
+            let hardwareKeyID: String?
+            if let hardware {
+                let keyID = keyIDs[ordinal]
+                let handle = try hardware.createKey(id: keyID, purpose: .holder)
+                publicKey = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: handle))
+                secret = Data()
+                hardwareKeyID = keyID
+            } else {
+                let key = try WalletECDSA.generate()
+                publicKey = key.publicKey
+                secret = try WalletECDSA.fixturePrivateEncoding(key)
+                hardwareKeyID = nil
+            }
             let attested = try WalletFixtureJWS.sign(type: "synthetic-age-pool+jwt", claims: [
                 "profile": AgePredicateRequest.profile, "predicate": AgePredicateRequest.name,
                 "credential": document.id, "ordinal": ordinal, "exp": Int(document.expires.timeIntervalSince1970),
-                "holder": holder.publicKey.rfc7638Thumbprint,
+                "holder": publicKey.rfc7638Thumbprint,
             ], key: issuer)
-            return try Entry(key: WalletECDSA.fixturePrivateEncoding(holder), attestation: attested)
+            return Entry(key: secret, attestation: attested, hardwareKeyID: hardwareKeyID)
         }
     }
 
-    static func prove(request: AgePredicateRequest, document: WalletDocument, ordinal: Int, key: Data,
-                      attestation: Data, issuer: WalletECPublicKey) throws {
-        let holder = try WalletECDSA.fixtureKey(from: key)
-        let claims = try WalletFixtureJWS.verify(attestation, type: "synthetic-age-pool+jwt", key: issuer)
+    static func prove(request: AgePredicateRequest, document: WalletDocument, ordinal: Int,
+                      entry: Entry, issuer: WalletECPublicKey, hardware: (any PhysicalSecureEnclaveBridge)?) throws {
+        let holder: WalletECPublicKey
+        let sign: (Data) throws -> Data
+        if let hardware {
+            guard let keyID = entry.hardwareKeyID else { throw WalletIssue.ageRequired }
+            let handle = try hardware.openKey(id: keyID, purpose: .holder)
+            holder = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: handle))
+            sign = { try ECDSASignatureCodec.derToRawLowS(hardware.signFresh($0, with: handle)) }
+        } else {
+            guard !entry.key.isEmpty else { throw WalletIssue.predicateReplay }
+            let key = try WalletECDSA.fixtureKey(from: entry.key)
+            holder = key.publicKey
+            sign = { try WalletECDSA.signRaw($0, with: key) }
+        }
+        let claims = try WalletFixtureJWS.verify(entry.attestation, type: "synthetic-age-pool+jwt", key: issuer)
         guard Set(claims.keys) == ["profile", "predicate", "credential", "ordinal", "exp", "holder"],
               claims["profile"] as? String == AgePredicateRequest.profile,
               claims["predicate"] as? String == AgePredicateRequest.name, claims["credential"] as? String == document.id,
               try CanonicalJSON.integer(claims, "ordinal") == ordinal,
               try CanonicalJSON.integer(claims, "exp") == Int(document.expires.timeIntervalSince1970),
-              try claims["holder"] as? String == holder.publicKey.rfc7638Thumbprint
+              try claims["holder"] as? String == holder.rfc7638Thumbprint
         else { throw WalletIssue.ageRequired }
         var payload = try CanonicalJSON.encode([
             syntheticFullProfile, AgePredicateRequest.profile, AgePredicateRequest.name,
             request.id, Int(request.expires.timeIntervalSince1970),
         ])
         defer { payload.eraseWalletBytes() }
-        var signature = try WalletECDSA.signRaw(payload, with: holder)
+        var signature = try sign(payload)
         defer { signature.eraseWalletBytes() }
-        guard WalletECDSA.verifyRaw(signature, data: payload, publicKey: holder.publicKey) else { throw WalletIssue.ageRequired }
+        guard WalletECDSA.verifyRaw(signature, data: payload, publicKey: holder) else { throw WalletIssue.ageRequired }
     }
 
     static func requireAdmitted(_ snapshot: AdmittedCatalogueSnapshot, now: Date) throws {

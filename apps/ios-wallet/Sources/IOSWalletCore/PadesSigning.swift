@@ -56,7 +56,7 @@ public final class SyntheticDeviceSigningClient {
 
     public init(
         manifest: KeyLaneManifest,
-        synthetic: SecureKeyAdapter,
+        synthetic: SecureKeyAdapter?,
         physical: PhysicalSecureEnclaveBridge?,
         now: @escaping () -> Date = Date.init
     ) throws {
