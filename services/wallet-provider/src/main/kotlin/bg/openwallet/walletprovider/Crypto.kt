@@ -136,6 +136,14 @@ internal val ACTIVATION_REQUEST_DIGEST_FIELDS = setOf(
 )
 
 internal fun ActivateCommand.canonicalRequestDigest(): String {
+    physicalDeviceEvidence?.let {
+        val request = Json.objectOf(
+            "attestation_object" to Json.quote(Encoding.base64Url(attestationObject)),
+            "client_data_json" to Json.quote(Encoding.base64Url(clientDataJson)),
+            "physical_device_evidence" to Json.canonical(it),
+        )
+        return Encoding.sha256Hex(request.toByteArray(StandardCharsets.UTF_8))
+    }
     val canonicalRequest = Json.objectOf(
         "attestation_object" to Json.quote(Encoding.base64Url(attestationObject)),
         "client_data_json" to Json.quote(Encoding.base64Url(clientDataJson)),
@@ -419,13 +427,14 @@ class CborReader internal constructor(bytes: ByteArray, private val strict: Bool
 
     private val bytes = bytes.copyOf()
     private var offset = 0
+    internal val exhausted: Boolean get() = offset == bytes.size
 
     fun read(): CborValue = readNext().also { finish() }
 
     internal fun readNext(): CborValue = item(depth = 0)
 
     internal fun finish() {
-        require(offset == bytes.size) { "trailing CBOR data" }
+        require(exhausted) { "trailing CBOR data" }
     }
 
     private fun item(depth: Int): CborValue {

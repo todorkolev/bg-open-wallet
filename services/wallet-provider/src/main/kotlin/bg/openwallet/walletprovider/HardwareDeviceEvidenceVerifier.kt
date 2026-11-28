@@ -29,9 +29,10 @@ class HardwareDeviceEvidenceVerifier(
         expectedChallenge: ByteArray,
         expectedHolderPublicKeySpkiDer: ByteArray,
         now: Instant,
+        expectedPurpose: AndroidKeyPurpose,
     ): VerifiedHardwareDeviceEvidence {
         val verifier = android ?: throw WalletProviderException("WUA_ANDROID_KEY_ATTESTATION_UNAVAILABLE")
-        val evidence = verifier.verify(chain, expectedChallenge, now, expectedHolderPublicKeySpkiDer)
+        val evidence = verifier.verify(chain, expectedChallenge, now, expectedPurpose, expectedHolderPublicKeySpkiDer)
         if (!evidence.deviceLocked || evidence.verifiedBootState != AndroidVerifiedBootState.VERIFIED) {
             throw WalletProviderException("WUA_ANDROID_KEY_ATTESTATION_INVALID")
         }
@@ -44,8 +45,20 @@ class HardwareDeviceEvidenceVerifier(
         keyId: String,
         now: Instant,
     ): VerifiedHardwareDeviceEvidence {
-        val verifier = apple ?: throw WalletProviderException("WUA_APP_ATTEST_UNAVAILABLE")
+        val verifier = requireApple()
         val signal = verifier.verifyAttestation(attestationObject, clientDataHash, keyId, now)
         return VerifiedHardwareDeviceEvidence(HardwarePlatformVerdict.UNVERIFIED, null, signal)
     }
+
+    internal fun verifyAppleAssertion(
+        assertionObject: ByteArray,
+        clientDataHash: ByteArray,
+        credential: AppleAppAttestCredential,
+    ): Long {
+        val verifier = requireApple()
+        return verifier.verifyAssertion(assertionObject, clientDataHash, credential.publicKeySpkiDer, credential.signCount)
+    }
+
+    internal fun requireApple(): AppleAppAttestVerifier =
+        apple ?: throw WalletProviderException("WUA_APP_ATTEST_UNAVAILABLE")
 }

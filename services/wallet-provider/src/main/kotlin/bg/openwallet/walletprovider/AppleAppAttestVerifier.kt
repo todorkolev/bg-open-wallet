@@ -13,11 +13,13 @@ private const val AUTHENTICATOR_HEADER_BYTES = 37
 private const val MAX_AUTHENTICATOR_DATA_BYTES = 4096
 private const val MAX_COUNTER = 0xffffffffL
 
-enum class AppleAppAttestEnvironment(private val aaguid: String) {
+enum class AppleAppAttestEnvironment(vararg aaguids: String) {
     PRODUCTION("appattest\u0000\u0000\u0000\u0000\u0000\u0000\u0000"),
-    DEVELOPMENT("appattestdevelop");
+    DEVELOPMENT("appattestdevelop", "appattestsandbox");
 
-    internal fun matches(bytes: ByteArray): Boolean = Encoding.constantTimeEqual(aaguid.toByteArray(), bytes)
+    private val identifiers = aaguids.map { it.toByteArray(Charsets.US_ASCII) }
+
+    internal fun matches(bytes: ByteArray): Boolean = identifiers.any { Encoding.constantTimeEqual(it, bytes) }
 }
 
 class VerifiedAppleAppAttest internal constructor(
@@ -75,14 +77,6 @@ class AppleAppAttestVerifier(
             "invalid initial App Attest authenticator data"
         }
 
-        val nonceSequence = AttestationDer(leaf.attestationExtension(APPLE_APP_ATTEST_NONCE_OID)).single().sequence()
-        val taggedNonce = nonceSequence.single()
-        require(taggedNonce.tag == 1) { "invalid App Attest nonce tag" }
-        val nonce = Encoding.sha256(authData + clientDataHash)
-        require(Encoding.constantTimeEqual(nonce, taggedNonce.explicit().single().octets())) {
-            "App Attest nonce mismatch"
-        }
-
         val credential = ByteBuffer.wrap(authData, AUTHENTICATOR_HEADER_BYTES, authData.size - AUTHENTICATOR_HEADER_BYTES)
         require(credential.remaining() >= 16 + Short.SIZE_BYTES + 32) { "truncated App Attest credential data" }
         val aaguid = ByteArray(16).also { credential.get(it) }
@@ -110,7 +104,17 @@ class AppleAppAttestVerifier(
             CborValue.IntegerValue(-3) to CborValue.Bytes(y),
         )
         require(cose.entries == expectedCoseKey) { "App Attest COSE key mismatch" }
-        trailing.finishAuthenticatorData(header.flags)
+        // Apple's published enrollment includes extensions even when ED is clear.
+        if (!trailing.exhausted || header.flags and EXTENSION_DATA != 0) trailing.readNext().asMap()
+        trailing.finish()
+
+        val nonceSequence = AttestationDer(leaf.attestationExtension(APPLE_APP_ATTEST_NONCE_OID)).single().sequence()
+        val taggedNonce = nonceSequence.single()
+        require(taggedNonce.tag == 1) { "invalid App Attest nonce tag" }
+        val nonce = Encoding.sha256(authData + clientDataHash)
+        require(Encoding.constantTimeEqual(nonce, taggedNonce.explicit().single().octets())) {
+            "App Attest nonce mismatch"
+        }
         VerifiedAppleAppAttest(canonicalKeyId, key.encoded, environment)
     }
 
@@ -131,11 +135,12 @@ class AppleAppAttestVerifier(
         assertion.requireKeys("authenticatorData", "signature")
         val authenticatorData = assertion.field<CborValue.Bytes>("authenticatorData").value
         val header = readHeader(authenticatorData)
-        require(header.flags and ATTESTED_CREDENTIAL_DATA == 0 && header.signCount > previousSignCount) {
-            "invalid App Attest assertion flags or counter"
+        val extensions = authenticatorData.copyOfRange(AUTHENTICATOR_HEADER_BYTES, authenticatorData.size)
+        if (header.flags and EXTENSION_DATA != 0) {
+            CborReader(extensions, strict = true).read().asMap()
+        } else {
+            require(extensions.isEmpty()) { "unexpected App Attest assertion extensions" }
         }
-        CborReader(authenticatorData.copyOfRange(AUTHENTICATOR_HEADER_BYTES, authenticatorData.size), strict = true)
-            .finishAuthenticatorData(header.flags)
         val signature = assertion.field<CborValue.Bytes>("signature").value
         require(signature.size in 8..72) { "invalid App Attest signature size" }
         requireSignatureDer(signature)
@@ -144,6 +149,7 @@ class AppleAppAttestVerifier(
         verifier.initVerify(key)
         verifier.update(Encoding.sha256(authenticatorData + clientDataHash))
         require(verifier.verify(signature)) { "App Attest assertion signature mismatch" }
+        if (header.signCount <= previousSignCount) throw WalletProviderException("WUA_APP_ATTEST_REPLAY")
         header.signCount
     }
 
@@ -158,14 +164,9 @@ class AppleAppAttestVerifier(
     }
 }
 
-private fun ByteArray.paddedCoordinate(): ByteArray {
+internal fun ByteArray.paddedCoordinate(): ByteArray {
     val coordinate = if (size == 33) copyOfRange(1, 33) else this
     return coordinate.copyInto(ByteArray(32), destinationOffset = 32 - coordinate.size)
-}
-
-private fun CborReader.finishAuthenticatorData(flags: Int) {
-    if (flags and EXTENSION_DATA != 0) readNext().asMap()
-    finish()
 }
 
 private fun CborValue.asMap(): CborValue.MapValue =
@@ -178,11 +179,11 @@ private fun CborValue.MapValue.requireKeys(vararg names: String) {
 private inline fun <reified T : CborValue> CborValue.MapValue.field(name: String): T =
     requireNotNull(entries[CborValue.Text(name)] as? T) { "unexpected App Attest CBOR field type" }
 
-private fun requireSignatureDer(signature: ByteArray) {
+internal fun requireSignatureDer(signature: ByteArray) {
     val pair = AttestationDer(signature).single().sequence()
     repeat(2) {
         val scalar = pair.read().unsignedInteger()
-        require(scalar.signum() > 0 && scalar < P256_ORDER) { "invalid App Attest signature scalar" }
+        require(scalar.signum() > 0 && scalar < P256_ORDER) { "invalid P-256 signature scalar" }
     }
     pair.finish()
 }

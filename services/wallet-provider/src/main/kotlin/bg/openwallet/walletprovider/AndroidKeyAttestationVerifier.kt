@@ -6,6 +6,8 @@ import java.time.Instant
 
 internal const val ANDROID_KEY_ATTESTATION_OID = "1.3.6.1.4.1.11129.2.1.17"
 
+enum class AndroidKeyPurpose { UNIT_POP, CREDENTIAL_HOLDER }
+
 enum class AndroidAttestationSecurityLevel {
     SOFTWARE,
     TRUSTED_ENVIRONMENT,
@@ -34,6 +36,8 @@ class VerifiedAndroidKeyAttestation internal constructor(
 
 class AndroidKeyAttestationVerifier(
     trustedRoots: List<X509Certificate>,
+    expectedPackageNames: Set<String>,
+    expectedSignatureDigestsSha256: Set<ByteArray>,
     revokedSerials: Set<BigInteger> = emptySet(),
     allowedSecurityLevels: Set<AndroidAttestationSecurityLevel> = setOf(
         AndroidAttestationSecurityLevel.TRUSTED_ENVIRONMENT,
@@ -43,8 +47,13 @@ class AndroidKeyAttestationVerifier(
 ) {
     private val certificates = AttestationCertificates(trustedRoots, revokedSerials)
     private val securityLevels = allowedSecurityLevels.toSet()
+    private val packageNames = expectedPackageNames.map { it.toByteArray(Charsets.UTF_8) }
+    private val signatureDigests = expectedSignatureDigestsSha256.map(ByteArray::copyOf)
 
     init {
+        require(packageNames.isNotEmpty() && packageNames.all { it.isNotEmpty() } &&
+            signatureDigests.isNotEmpty() && signatureDigests.all { it.size == 32 }
+        ) { "Android attestation requires package names and SHA-256 signing certificate digests" }
         require(securityLevels.isNotEmpty() && AndroidAttestationSecurityLevel.SOFTWARE !in securityLevels) {
             "Android attestation requires hardware security levels"
         }
@@ -54,6 +63,7 @@ class AndroidKeyAttestationVerifier(
         chain: List<ByteArray>,
         expectedChallenge: ByteArray,
         now: Instant,
+        expectedPurpose: AndroidKeyPurpose,
         expectedPublicKeySpkiDer: ByteArray? = null,
     ): VerifiedAndroidKeyAttestation = verifyHardwareEvidence("WUA_ANDROID_KEY_ATTESTATION_INVALID") {
         require(expectedChallenge.size in 1..128) { "invalid Android attestation challenge size" }
@@ -73,14 +83,23 @@ class AndroidKeyAttestationVerifier(
             "Android attestation challenge mismatch"
         }
         description.read().octets() // uniqueId
-        readAuthorizations(description.read(), version) // softwareEnforced
+        val software = readAuthorizations(description.read(), version)
         val hardware = readAuthorizations(description.read(), version)
         description.finish()
+        val appIds = listOfNotNull(software[709], hardware[709])
+        require(appIds.isNotEmpty()) { "missing Android attestation application ID" }
+        appIds.forEach(::verifyApplicationId)
 
         require(BigInteger.TWO in hardware.getValueOrReject(1).integers()) { "SIGN is not hardware-enforced" }
         require(hardware.getValueOrReject(2).int() == 3 && hardware.getValueOrReject(3).int() == 256 &&
             hardware.getValueOrReject(10).int() == 1 && hardware.getValueOrReject(702).int() == 0
         ) { "hardware must generate the P-256 signing key" }
+        if (expectedPurpose == AndroidKeyPurpose.CREDENTIAL_HOLDER) {
+            require(503 !in hardware && 503 !in software && 505 !in hardware && 505 !in software &&
+                hardware[504]?.unsignedInteger() == BigInteger.TWO &&
+                hardware[502]?.integers()?.any { it.signum() > 0 } == true
+            ) { "hardware must enforce per-use biometric authentication" }
+        }
 
         val boot = readRootOfTrust(hardware.getValueOrReject(704), version)
         require(!requireLockedVerifiedBoot || boot.deviceLocked && boot.state == AndroidVerifiedBootState.VERIFIED) {
@@ -89,6 +108,23 @@ class AndroidKeyAttestationVerifier(
         VerifiedAndroidKeyAttestation(
             attestationLevel, spki, boot.state, boot.deviceLocked, hardware[706]?.int(), hardware[719]?.int(),
         )
+    }
+
+    private fun verifyApplicationId(field: AttestationDer.Element) {
+        val appId = AttestationDer(field.octets()).single().sequence()
+        val packages = appId.read().set().map { element ->
+            val info = element.sequence()
+            val name = info.read().octets()
+            info.read().unsignedInteger() // version
+            info.finish()
+            require(name.isNotEmpty()) { "empty Android package name" }
+            name
+        }
+        val digests = appId.read().set().map { it.octets().also { digest -> require(digest.size == 32) } }
+        appId.finish()
+        require(packages.any { name -> packageNames.any(name::contentEquals) } &&
+            digests.any { digest -> signatureDigests.any { Encoding.constantTimeEqual(it, digest) } }
+        ) { "Android attestation application ID mismatch" }
     }
 
     private fun securityLevel(value: Int, version: Int): AndroidAttestationSecurityLevel {
@@ -100,7 +136,9 @@ class AndroidKeyAttestationVerifier(
     }
 }
 
-private val KEYMASTER_VERSIONS = mapOf(1 to 2, 2 to 3, 3 to 4, 4 to 41, 100 to 100, 200 to 200, 300 to 300, 400 to 400)
+private val KEYMASTER_VERSIONS = mapOf(
+    1 to 2, 2 to 3, 3 to 4, 4 to 41, 100 to 100, 200 to 200, 300 to 300, 400 to 400, 500 to 500,
+)
 
 private fun Map<Int, AttestationDer.Element>.getValueOrReject(tag: Int): AttestationDer.Element =
     requireNotNull(this[tag]) { "missing hardware authorization" }
@@ -116,8 +154,8 @@ private fun readAuthorizations(sequence: AttestationDer.Element, version: Int): 
         val field = tagged.explicit().single()
         // Validate optional and software-enforced values even when they do not contribute evidence.
         when (tag) {
-            1, 4, 5, 6, 203 -> field.integers()
-            2, 3, 8, 10, 200, 400, 401, 402, 405, 502, 504, 505, 701, 702, 705, 706, 718, 719 ->
+            1, 4, 5, 6, 203, 502 -> field.integers()
+            2, 3, 8, 10, 200, 400, 401, 402, 405, 504, 505, 701, 702, 705, 706, 718, 719 ->
                 field.unsignedInteger()
             7, 303, 305, 503, 506, 507, 508, 509, 600, 703, 720 -> field.nullValue()
             in 709..717, 723, 724 -> field.octets()

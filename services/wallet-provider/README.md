@@ -123,6 +123,35 @@ observed connection rather than request JSON. Durable independent limits are
 20 source attempts per 15 minutes and a 30-minute account lockout after five
 failed assertions in 15 minutes; responses remain anti-enumerating.
 
+### Physical device evidence
+
+Set `BGOW_WP_HARDWARE_ATTESTATION_ENABLED=true` on the Wallet Provider
+entrypoint to enable physical activation. Configure both platform identities
+and apply Flyway migration V7 before serving these requests.
+
+| Environment variable | Value |
+|---|---|
+| `BGOW_WP_ANDROID_ATTESTATION_TRUST_ROOTS` | Comma-separated Base64 DER root certificates |
+| `BGOW_WP_ANDROID_ATTESTATION_PACKAGE_NAMES` | Comma-separated Android application package names |
+| `BGOW_WP_ANDROID_ATTESTATION_SIGNING_CERT_SHA256` | Comma-separated hex SHA-256 digests of Android signing certificates |
+| `BGOW_WP_APPLE_APP_ATTEST_TRUST_ROOTS` | Comma-separated Base64 DER root certificates |
+| `BGOW_WP_APPLE_APP_ATTEST_APP_ID` | Apple app ID in `TeamID.bundleID` format |
+| `BGOW_WP_APPLE_APP_ATTEST_ALLOW_DEVELOPMENT` | Optional `true` to allow development and sandbox credentials |
+
+For a physical activation, replace `device_evidence` and
+`device_evidence_signature` with `physical_device_evidence`. The server
+verifies the attested app identity and the unit key's signature against the
+stored bootstrap challenge. Accepted physical evidence carries assurance
+`NONE`. Apple App Attest is stored as an app-integrity risk signal with a
+separate key and an initial counter of zero.
+
+An active unit can use its bearer session to request a five-minute, single-use
+challenge at `POST /v1/device-evidence/apple-assertion/challenge`. Submit
+`challenge_id`, `key_id`, the Base64 CBOR `assertion_object`, and optionally a
+lowercase hex `request_sha256` to `POST /v1/device-evidence/apple-assertion`.
+The server consumes the unit's challenge and accepts a verified assertion
+only if it advances the stored counter.
+
 ## WIA, KA, keys, and trust
 
 WIA and KA are signed only through the typed external `OPS-KEYS` boundary; this

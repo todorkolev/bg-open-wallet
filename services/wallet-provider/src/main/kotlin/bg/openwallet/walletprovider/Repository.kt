@@ -3,6 +3,7 @@ package bg.openwallet.walletprovider
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
+import java.sql.Timestamp
 import java.time.Clock
 import java.time.Instant
 import java.time.Duration
@@ -35,6 +36,21 @@ interface WalletRepository {
         attemptId: String, requestDigest: String, unit: UnitRecord, maximumActiveUnits: Int = 1,
         now: () -> Instant = { unit.activatedAt },
     ): ActivationCommitResult
+    fun commitActivation(
+        attemptId: String, requestDigest: String, unit: UnitRecord, maximumActiveUnits: Int,
+        now: () -> Instant, appAttest: AppleAppAttestCredential?,
+    ): ActivationCommitResult {
+        if (appAttest != null) throw WalletProviderException("WUA_APP_ATTEST_UNAVAILABLE")
+        return commitActivation(attemptId, requestDigest, unit, maximumActiveUnits, now)
+    }
+    fun saveAppleAppAttestChallenge(challenge: AppleAppAttestChallenge, now: Instant): Boolean =
+        throw WalletProviderException("WUA_APP_ATTEST_UNAVAILABLE")
+    fun consumeAppleAppAttestChallenge(unitHandle: String, id: String, now: Instant): AppleAppAttestChallenge? =
+        throw WalletProviderException("WUA_APP_ATTEST_UNAVAILABLE")
+    fun findAppleAppAttestCredential(unitHandle: String, keyId: String): AppleAppAttestCredential? =
+        throw WalletProviderException("WUA_APP_ATTEST_UNAVAILABLE")
+    fun advanceAppleAppAttestCounter(unitHandle: String, keyId: String, count: Long, now: Instant): Boolean =
+        throw WalletProviderException("WUA_APP_ATTEST_UNAVAILABLE")
     fun saveNonce(nonce: IssuerNonce): Boolean
     fun findNonce(receiptId: String): IssuerNonce?
     fun findNonceByValue(issuer: String, nonce: String): IssuerNonce?
@@ -56,6 +72,8 @@ class InMemoryWalletRepository internal constructor(
     private val bootstraps = linkedMapOf<String, Bootstrap>()
     private val enrollments = linkedMapOf<String, WebAuthnCredential>()
     private val units = linkedMapOf<String, UnitRecord>()
+    private val appAttestCredentials = mutableMapOf<Pair<String, String>, AppleAppAttestCredential>()
+    private val appAttestChallenges = mutableMapOf<String, AppleAppAttestChallenge>()
     private val nonces = linkedMapOf<String, IssuerNonce>()
     private val statusIndices = mutableMapOf<Pair<WalletStatusKind, String>, MutableSet<Int>>()
     private val processes = linkedMapOf<String, IssuanceProcess>()
@@ -142,6 +160,15 @@ class InMemoryWalletRepository internal constructor(
         unit: UnitRecord,
         maximumActiveUnits: Int,
         now: () -> Instant,
+    ): ActivationCommitResult = commitActivation(attemptId, requestDigest, unit, maximumActiveUnits, now, null)
+
+    override fun commitActivation(
+        attemptId: String,
+        requestDigest: String,
+        unit: UnitRecord,
+        maximumActiveUnits: Int,
+        now: () -> Instant,
+        appAttest: AppleAppAttestCredential?,
     ): ActivationCommitResult = synchronized(this) {
         val current = bootstraps[attemptId] ?: throw WalletProviderException("WUA_REPLAY")
         if (current.disposition == BootstrapDisposition.COMMITTED) {
@@ -174,6 +201,7 @@ class InMemoryWalletRepository internal constructor(
             }
         }
         requireAvailableSlot(active, maximumActiveUnits)
+        require(appAttest == null || appAttest.unitHandle == unit.unitHandle && appAttest.signCount == 0L)
         val stagedUnits = LinkedHashMap(units).apply { put(unit.unitHandle, unit) }
         if (failAfterActivationUnitWrite) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
         val stagedBootstraps = LinkedHashMap(bootstraps).apply {
@@ -184,8 +212,34 @@ class InMemoryWalletRepository internal constructor(
         units.putAll(stagedUnits)
         bootstraps.clear()
         bootstraps.putAll(stagedBootstraps)
+        if (appAttest != null) appAttestCredentials[unit.unitHandle to appAttest.keyId] = appAttest
         ActivationCommitResult(unit, true)
     }
+
+    override fun saveAppleAppAttestChallenge(challenge: AppleAppAttestChallenge, now: Instant): Boolean = synchronized(this) {
+        appAttestChallenges.values.removeIf { it.unitHandle == challenge.unitHandle && !now.isBefore(it.expiresAt) }
+        appAttestChallenges.putIfAbsent(challenge.id, challenge) == null
+    }
+
+    override fun consumeAppleAppAttestChallenge(
+        unitHandle: String, id: String, now: Instant,
+    ): AppleAppAttestChallenge? = synchronized(this) {
+        val challenge = appAttestChallenges[id] ?: return@synchronized null
+        if (challenge.unitHandle != unitHandle || !now.isBefore(challenge.expiresAt)) return@synchronized null
+        appAttestChallenges.remove(id)
+    }
+
+    override fun findAppleAppAttestCredential(unitHandle: String, keyId: String): AppleAppAttestCredential? =
+        synchronized(this) { appAttestCredentials[unitHandle to keyId] }
+
+    override fun advanceAppleAppAttestCounter(unitHandle: String, keyId: String, count: Long, now: Instant): Boolean =
+        synchronized(this) {
+            val mapKey = unitHandle to keyId
+            val credential = appAttestCredentials[mapKey] ?: return@synchronized false
+            if (credential.signCount >= count) return@synchronized false
+            appAttestCredentials[mapKey] = credential.withSignCount(count)
+            true
+        }
     override fun saveNonce(nonce: IssuerNonce): Boolean = synchronized(this) {
         if (nonces.containsKey(nonce.receiptId) || nonces.values.any { it.issuer == nonce.issuer && it.nonce == nonce.nonce }) false else {
             nonces[nonce.receiptId] = nonce
@@ -466,6 +520,11 @@ class JdbcWalletRepository internal constructor(
     override fun commitActivation(
         attemptId: String, requestDigest: String, unit: UnitRecord, maximumActiveUnits: Int,
         now: () -> Instant,
+    ): ActivationCommitResult = commitActivation(attemptId, requestDigest, unit, maximumActiveUnits, now, null)
+
+    override fun commitActivation(
+        attemptId: String, requestDigest: String, unit: UnitRecord, maximumActiveUnits: Int,
+        now: () -> Instant, appAttest: AppleAppAttestCredential?,
     ): ActivationCommitResult =
         connection().use { connection ->
             connection.autoCommit = false
@@ -518,6 +577,22 @@ class JdbcWalletRepository internal constructor(
                     statement.setString(11, unit.activatedAt.toString()); statement.setString(12, unit.sessionExpiresAt.toString())
                     if (statement.executeUpdate() != 1) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
                 }
+                if (appAttest != null) {
+                    require(appAttest.unitHandle == unit.unitHandle && appAttest.signCount == 0L)
+                    connection.prepareStatement(
+                        """INSERT INTO wallet_app_attest_credentials
+                           (unit_handle, key_id, public_key_spki_der, sign_count, environment, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?)""",
+                    ).use { statement ->
+                        statement.setString(1, appAttest.unitHandle)
+                        statement.setString(2, appAttest.keyId)
+                        statement.setBytes(3, appAttest.publicKeySpkiDer)
+                        statement.setLong(4, appAttest.signCount)
+                        statement.setString(5, appAttest.environment.name)
+                        statement.setTimestamp(6, Timestamp.from(unit.activatedAt))
+                        check(statement.executeUpdate() == 1)
+                    }
+                }
                 connection.prepareStatement(
                     "UPDATE wp_bootstrap SET activation_request_digest=?,disposition=? WHERE attempt_id=? AND disposition=?",
                 ).use { statement ->
@@ -532,6 +607,73 @@ class JdbcWalletRepository internal constructor(
             } catch (error: Exception) {
                 connection.rollback()
                 throw error
+            }
+        }
+
+    override fun saveAppleAppAttestChallenge(challenge: AppleAppAttestChallenge, now: Instant): Boolean = connection().use {
+        it.prepareStatement(
+            "DELETE FROM wallet_app_attest_challenges WHERE unit_handle = ? AND expires_at <= ?",
+        ).use { statement ->
+            statement.setString(1, challenge.unitHandle)
+            statement.setTimestamp(2, Timestamp.from(now))
+            statement.executeUpdate()
+        }
+        it.prepareStatement(
+            """INSERT INTO wallet_app_attest_challenges (challenge_id, unit_handle, challenge, expires_at)
+               VALUES (?, ?, ?, ?) ON CONFLICT (challenge_id) DO NOTHING""",
+        ).use { statement ->
+            statement.setString(1, challenge.id)
+            statement.setString(2, challenge.unitHandle)
+            statement.setString(3, challenge.value)
+            statement.setTimestamp(4, Timestamp.from(challenge.expiresAt))
+            statement.executeUpdate() == 1
+        }
+    }
+
+    override fun consumeAppleAppAttestChallenge(
+        unitHandle: String, id: String, now: Instant,
+    ): AppleAppAttestChallenge? = connection().use {
+        it.prepareStatement(
+            """DELETE FROM wallet_app_attest_challenges WHERE unit_handle = ? AND challenge_id = ? AND expires_at > ?
+               RETURNING challenge, expires_at""",
+        ).use { statement ->
+            statement.setString(1, unitHandle)
+            statement.setString(2, id)
+            statement.setTimestamp(3, Timestamp.from(now))
+            statement.executeQuery().use { rows ->
+                if (rows.next()) AppleAppAttestChallenge(unitHandle, id, rows.getString(1), rows.getTimestamp(2).toInstant())
+                else null
+            }
+        }
+    }
+
+    override fun findAppleAppAttestCredential(unitHandle: String, keyId: String): AppleAppAttestCredential? = connection().use {
+        it.prepareStatement(
+            """SELECT public_key_spki_der, sign_count, environment FROM wallet_app_attest_credentials
+               WHERE unit_handle = ? AND key_id = ?""",
+        ).use { statement ->
+            statement.setString(1, unitHandle)
+            statement.setString(2, keyId)
+            statement.executeQuery().use { rows ->
+                if (rows.next()) AppleAppAttestCredential(
+                    unitHandle, keyId, rows.getBytes(1), rows.getLong(2), AppleAppAttestEnvironment.valueOf(rows.getString(3)),
+                ) else null
+            }
+        }
+    }
+
+    override fun advanceAppleAppAttestCounter(unitHandle: String, keyId: String, count: Long, now: Instant): Boolean =
+        connection().use {
+            it.prepareStatement(
+                """UPDATE wallet_app_attest_credentials SET sign_count = ?, updated_at = ?
+                   WHERE unit_handle = ? AND key_id = ? AND sign_count < ?""",
+            ).use { statement ->
+                statement.setLong(1, count)
+                statement.setTimestamp(2, Timestamp.from(now))
+                statement.setString(3, unitHandle)
+                statement.setString(4, keyId)
+                statement.setLong(5, count)
+                statement.executeUpdate() == 1
             }
         }
 

@@ -121,21 +121,37 @@ fun Application.walletProviderApi(
             publicResponse {
                 call.requireJsonContentType()
                 call.rejectUnexpectedRequest(setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"))
-                val activationFields = setOf("attempt_id", "binding_secret", "device_evidence", "device_evidence_signature")
                 val registrationFields = setOf("attestation_object", "client_data_json")
+                val commonFields = setOf("attempt_id", "binding_secret") +
+                    if (service.fullSelfCareEnabled) emptySet() else registrationFields
+                val syntheticFields = setOf("device_evidence", "device_evidence_signature")
                 val request = call.receiveObject(
-                    if (service.fullSelfCareEnabled) activationFields else activationFields + registrationFields,
+                    commonFields + syntheticFields + "physical_device_evidence", commonFields,
                 )
-                val result = service.activate(
-                    ActivateCommand(
-                        request.string("attempt_id"),
-                        request.string("binding_secret"),
-                        if (service.fullSelfCareEnabled) byteArrayOf() else Encoding.decodeBase64Url(request.string("client_data_json")),
-                        if (service.fullSelfCareEnabled) byteArrayOf() else Encoding.decodeBase64Url(request.string("attestation_object")),
-                        Encoding.decodeBase64Url(request.string("device_evidence")),
-                        Encoding.decodeBase64Url(request.string("device_evidence_signature")),
-                    ),
+                val physical = "physical_device_evidence" in request.fields
+                val evidenceFields = if (physical) setOf("physical_device_evidence") else syntheticFields
+                if (request.fields.keys != commonFields + evidenceFields) throw WalletProviderException("WUA_REQUEST_INVALID")
+                val physicalEvidence = if (physical) {
+                    request.fields["physical_device_evidence"] as? JsonValue.Object
+                        ?: throw WalletProviderException("WUA_REQUEST_INVALID")
+                } else null
+                val command = ActivateCommand(
+                    request.string("attempt_id"),
+                    request.string("binding_secret"),
+                    if (service.fullSelfCareEnabled) byteArrayOf() else Encoding.decodeBase64Url(request.string("client_data_json")),
+                    if (service.fullSelfCareEnabled) byteArrayOf() else Encoding.decodeBase64Url(request.string("attestation_object")),
+                    if (physical) byteArrayOf() else Encoding.decodeBase64Url(request.string("device_evidence")),
+                    if (physical) byteArrayOf() else Encoding.decodeBase64Url(request.string("device_evidence_signature")),
+                    physicalEvidence,
                 )
+                val result = try {
+                    service.activate(command)
+                } catch (error: WalletProviderException) {
+                    if (!physical && error.code == "WUA_NON_SYNTHETIC_ADMISSION_REJECTED") {
+                        throw WalletProviderException("WUA_BINDING_FAILED")
+                    }
+                    throw error
+                }
                 Json.objectOf(
                     "account_handle" to Json.quote(result.accountHandle),
                     "credential_flow_ka_count" to result.credentialFlowKaCount.toString(),
@@ -146,6 +162,43 @@ fun Application.walletProviderApi(
                     "session_token" to (result.sessionToken?.let(Json::quote) ?: "null"),
                     "state" to Json.quote(result.state.name),
                     "unit_handle" to Json.quote(result.unitHandle),
+                )
+            }
+        }
+        post("/v1/device-evidence/apple-assertion/challenge") {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            publicResponse {
+                call.rejectUnexpectedRequest(APPLE_ASSERTION_HEADERS)
+                val body = call.receiveBoundedBody(limit = 1024)
+                if (body.isNotEmpty()) {
+                    call.requireJsonContentType()
+                    parseRequestObject(strictUtf8(body), emptySet())
+                }
+                val challenge = service.issueAppleAppAttestChallenge(
+                    call.request.headers.getAll(HttpHeaders.Authorization)?.singleOrNull(),
+                )
+                Json.objectOf(
+                    "challenge_id" to Json.quote(challenge.id),
+                    "challenge" to Json.quote(challenge.value),
+                    "expires_at" to Json.quote(challenge.expiresAt.toString()),
+                )
+            }
+        }
+        post("/v1/device-evidence/apple-assertion") {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            publicResponse {
+                call.requireJsonContentType()
+                call.rejectUnexpectedRequest(APPLE_ASSERTION_HEADERS)
+                val fields = setOf("challenge_id", "key_id", "assertion_object")
+                val request = parseRequestObject(
+                    strictUtf8(call.receiveBoundedBody(limit = 16_384)), fields + "request_sha256", fields,
+                )
+                service.verifyAppleAppAttestAssertion(
+                    call.request.headers.getAll(HttpHeaders.Authorization)?.singleOrNull(),
+                    request.string("challenge_id"),
+                    request.string("key_id"),
+                    request.string("assertion_object"),
+                    request.optionalString("request_sha256"),
                 )
             }
         }
@@ -869,12 +922,19 @@ private suspend fun io.ktor.server.routing.RoutingContext.internalResponse(block
     }
 }
 
+private val APPLE_ASSERTION_HEADERS =
+    setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length", "authorization")
+
 private fun WalletProviderException.stableCode(): String = when (code) {
     "WUA_REPLAY", "WUA_BINDING_FAILED", "WUA_RECOVERY_ENROLLMENT_REQUIRED", "WUA_USER_CONTROL_FAILED",
     "WUA_AMBIGUOUS_RESULT", "WUA_ACTIVATION_ATTESTATION_PROHIBITED", "WUA_WIA_WIRE_INVALID",
     "WUA_KA_WIRE_INVALID", "WUA_NONCE_BINDING_MISMATCH", "WUA_KEY_BINDING_MISMATCH",
     "WUA_TARGET_KEY_EVIDENCE_INVALID",
     "WUA_ATTESTATION_EXPIRED", "WUA_ATTESTATION_REPLAY" -> code
+    "WUA_NON_SYNTHETIC_ADMISSION_REJECTED", "WUA_PHYSICAL_DEVICE_EVIDENCE_INVALID",
+    "WUA_ANDROID_KEY_ATTESTATION_INVALID", "WUA_ANDROID_KEY_ATTESTATION_UNAVAILABLE", "WUA_APP_ATTEST_UNAVAILABLE",
+    "WUA_APP_ATTEST_INVALID", "WUA_APP_ATTEST_ASSERTION_INVALID", "WUA_APP_ATTEST_CHALLENGE_INVALID",
+    "WUA_APP_ATTEST_REPLAY" -> code
     "MAX_ACTIVE_UNITS_EXCEEDED", "UNIT_KEY_CLONING_FORBIDDEN", "ADDITIONAL_UNIT_PROFILE_DISABLED" -> code
     "W2W_PROFILE_DISABLED", "W2W_VERIFIER_NOT_CONFIGURED", "W2W_VERIFIER_UNAUTHENTICATED", "W2W_REQUEST_INVALID",
     "W2W_VERIFIER_UNIT_UNKNOWN", "W2W_VERIFIER_UNIT_REVOKED", "W2W_VERIFIER_UNIT_SUSPENDED",
@@ -890,9 +950,9 @@ private fun WalletProviderException.stableCode(): String = when (code) {
 
 private fun WalletProviderException.httpStatus(): HttpStatusCode = when (stableCode()) {
     "WUA_BINDING_FAILED", "WUA_RECOVERY_ENROLLMENT_REQUIRED", "WUA_USER_CONTROL_FAILED" -> HttpStatusCode.Unauthorized
-    "WUA_REPLAY", "WUA_AMBIGUOUS_RESULT", "WUA_ATTESTATION_REPLAY",
+    "WUA_REPLAY", "WUA_AMBIGUOUS_RESULT", "WUA_ATTESTATION_REPLAY", "WUA_APP_ATTEST_REPLAY",
     "MAX_ACTIVE_UNITS_EXCEEDED", "UNIT_KEY_CLONING_FORBIDDEN" -> HttpStatusCode.Conflict
-    "ADDITIONAL_UNIT_PROFILE_DISABLED", "W2W_PROFILE_DISABLED", "W2W_VERIFIER_UNIT_REVOKED",
+    "WUA_NON_SYNTHETIC_ADMISSION_REJECTED", "ADDITIONAL_UNIT_PROFILE_DISABLED", "W2W_PROFILE_DISABLED", "W2W_VERIFIER_UNIT_REVOKED",
     "W2W_VERIFIER_UNIT_SUSPENDED" -> HttpStatusCode.Forbidden
     "W2W_VERIFIER_UNAUTHENTICATED" -> HttpStatusCode.Unauthorized
     "W2W_VERIFIER_UNIT_UNKNOWN", "W2W_VERIFIER_NOT_CONFIGURED" -> HttpStatusCode.NotFound

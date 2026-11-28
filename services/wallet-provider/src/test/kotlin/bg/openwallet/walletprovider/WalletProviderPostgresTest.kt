@@ -56,6 +56,8 @@ fun walletProviderPostgresTest(args: Array<String>) {
         reset(database)
         testFullUnitQuotaTransactions(database)
         reset(database)
+        testAppleAppAttestPersistence(database)
+        reset(database)
         testActivationAndIssuanceAtomicity(database)
         reset(database)
         testIndependentStatusRollover(database)
@@ -299,6 +301,64 @@ private fun testFullRecoveryEnrollmentPersistsAndSeparatesKeys(database: Embedde
     first.updateBootstrapDisposition(cancelled.attemptId, BootstrapDisposition.CANCELLED)
     check(!second.saveRecoveryEnrollment(cancelled.attemptId, WebAuthnCredential(SecureValues().id128(), p256Jwk(), 0), clock.instant()))
     println("PASS postgres-full-recovery-enrollment-persistence-and-key-separation")
+}
+
+private fun testAppleAppAttestPersistence(database: EmbeddedPostgres) {
+    val clock = PostgresClock()
+    val store = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password, clock)
+    val failing = JdbcWalletRepository(
+        database.jdbcUrl, database.user, database.password, lifecycleStore = store,
+        activationCommitHook = { error("App Attest activation rollback") },
+    )
+    val repository = JdbcWalletRepository(database.jdbcUrl, database.user, database.password, lifecycleStore = store)
+    val recreated = JdbcWalletRepository(database.jdbcUrl, database.user, database.password, lifecycleStore = store)
+    val bootstrap = bootstrap(clock)
+    check(repository.insertBootstrap(bootstrap))
+    val unit = unit(bootstrap, SecureValues().sessionToken(), clock)
+    val credential = AppleAppAttestCredential(
+        unit.unitHandle, "apple-key", postgresKeyPair().public.encoded, 0, AppleAppAttestEnvironment.PRODUCTION,
+    )
+    val digest = "c".repeat(64)
+    val error = runCatching { failing.commitActivation(bootstrap.attemptId, digest, unit, 1, clock::instant, credential) }
+        .exceptionOrNull()
+    check(error?.message == "App Attest activation rollback")
+    check(repository.findUnit(unit.unitHandle) == null)
+    check(repository.findAppleAppAttestCredential(unit.unitHandle, credential.keyId) == null)
+    check(repository.findBootstrap(bootstrap.attemptId)?.disposition == BootstrapDisposition.OPEN)
+    check(repository.commitActivation(bootstrap.attemptId, digest, unit, 1, clock::instant, credential).newlyCommitted)
+    val stored = checkNotNull(recreated.findAppleAppAttestCredential(unit.unitHandle, credential.keyId))
+    check(stored.publicKeySpkiDer.contentEquals(credential.publicKeySpkiDer))
+    check(stored.environment == credential.environment && stored.signCount == 0L)
+
+    val values = SecureValues()
+    fun newChallenge() = AppleAppAttestChallenge(
+        unit.unitHandle, values.id128(), values.challenge256(), clock.instant().plusSeconds(300),
+    )
+    val challenge = newChallenge()
+    check(repository.saveAppleAppAttestChallenge(challenge, clock.instant()))
+    check(recreated.consumeAppleAppAttestChallenge("wrong-unit", challenge.id, clock.instant()) == null)
+    fun race(action: (JdbcWalletRepository) -> Boolean) {
+        Executors.newFixedThreadPool(2).use { executor ->
+            val start = CountDownLatch(1)
+            val attempts = listOf(repository, recreated).map { participant ->
+                executor.submit<Boolean> {
+                    check(start.await(5, TimeUnit.SECONDS))
+                    action(participant)
+                }
+            }
+            start.countDown()
+            check(attempts.count { it.get(10, TimeUnit.SECONDS) } == 1)
+        }
+    }
+    race { it.consumeAppleAppAttestChallenge(unit.unitHandle, challenge.id, clock.instant()) == challenge }
+    race { it.advanceAppleAppAttestCounter(unit.unitHandle, credential.keyId, 1, clock.instant()) }
+    check(!recreated.commitActivation(bootstrap.attemptId, digest, unit, 1, clock::instant, credential).newlyCommitted)
+    check(recreated.findAppleAppAttestCredential(unit.unitHandle, credential.keyId)?.signCount == 1L)
+    val expired = newChallenge()
+    check(repository.saveAppleAppAttestChallenge(expired, clock.instant()))
+    clock.advance(Duration.ofMinutes(5))
+    check(recreated.consumeAppleAppAttestChallenge(unit.unitHandle, expired.id, clock.instant()) == null)
+    println("PASS postgres-app-attest-activation-rollback-challenge-consumption-counter-race")
 }
 
 private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
@@ -665,7 +725,7 @@ private fun migrate(database: EmbeddedPostgres) {
                 val migration = Files.readString(path)
                 if (path.fileName.toString() == "V6__wallet_status_rollover.sql") {
                     testStatusMigrationBackfillsIssuedReferences(database, migration)
-                    reset(database)
+                    reset(database, includeAppleAttest = false)
                 } else {
                     connection.createStatement().use { it.execute(migration) }
                 }
@@ -708,10 +768,11 @@ private fun testStatusMigrationBackfillsIssuedReferences(database: EmbeddedPostg
     println("PROOF postgres-wallet-status-migration legacy-wia=preserved invalidated-legacy-ka=preserved")
 }
 
-private fun reset(database: EmbeddedPostgres) {
+private fun reset(database: EmbeddedPostgres, includeAppleAttest: Boolean = true) {
     DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
         connection.createStatement().use {
-            it.execute("TRUNCATE wp_rights_intake_inbox,wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap")
+            val appleTables = if (includeAppleAttest) ",wallet_app_attest_challenges,wallet_app_attest_credentials" else ""
+            it.execute("TRUNCATE wp_rights_intake_inbox,wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap$appleTables")
             it.execute("UPDATE wp_lifecycle_state SET payload=NULL WHERE singleton_id=1")
         }
     }

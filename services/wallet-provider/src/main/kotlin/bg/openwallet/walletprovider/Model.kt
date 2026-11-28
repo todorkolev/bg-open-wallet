@@ -132,6 +132,7 @@ class ActivateCommand(
     attestationObject: ByteArray,
     deviceEvidence: ByteArray,
     deviceEvidenceSignature: ByteArray,
+    val physicalDeviceEvidence: JsonValue.Object? = null,
 ) {
     private val clientDataJsonBytes = clientDataJson.copyOf()
     private val attestationObjectBytes = attestationObject.copyOf()
@@ -143,6 +144,10 @@ class ActivateCommand(
     val deviceEvidence: ByteArray get() = deviceEvidenceBytes.copyOf()
     val deviceEvidenceSignature: ByteArray get() = deviceEvidenceSignatureBytes.copyOf()
 
+    init {
+        require(physicalDeviceEvidence == null || deviceEvidence.isEmpty() && deviceEvidenceSignature.isEmpty())
+    }
+
     fun copy(
         attemptId: String = this.attemptId,
         bindingSecret: String = this.bindingSecret,
@@ -150,6 +155,7 @@ class ActivateCommand(
         attestationObject: ByteArray = this.attestationObject,
         deviceEvidence: ByteArray = this.deviceEvidence,
         deviceEvidenceSignature: ByteArray = this.deviceEvidenceSignature,
+        physicalDeviceEvidence: JsonValue.Object? = this.physicalDeviceEvidence,
     ): ActivateCommand = ActivateCommand(
         attemptId,
         bindingSecret,
@@ -157,6 +163,7 @@ class ActivateCommand(
         attestationObject,
         deviceEvidence,
         deviceEvidenceSignature,
+        physicalDeviceEvidence,
     )
 }
 

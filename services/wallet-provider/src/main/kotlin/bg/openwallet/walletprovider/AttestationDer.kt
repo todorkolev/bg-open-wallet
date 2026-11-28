@@ -43,6 +43,20 @@ internal class AttestationDer(private val bytes: ByteArray) {
 
     fun single(): Element = read().also { finish() }
 
+    private fun setElements(): List<Element> = buildList {
+        var previous: ByteArray? = null
+        while (!exhausted) {
+            val start = offset
+            val element = read()
+            val encoding = bytes.copyOfRange(start, offset)
+            previous?.let {
+                require(java.util.Arrays.compareUnsigned(it, encoding) < 0) { "non-canonical DER SET OF" }
+            }
+            add(element)
+            previous = encoding
+        }
+    }
+
     private fun octet(): Int {
         require(!exhausted) { "truncated DER" }
         return bytes[offset++].toInt() and 0xff
@@ -55,6 +69,8 @@ internal class AttestationDer(private val bytes: ByteArray) {
         }
 
         fun sequence(): AttestationDer = AttestationDer(value(16, constructed = true))
+
+        fun set(): List<Element> = AttestationDer(value(17, constructed = true)).setElements()
 
         fun octets(): ByteArray = value(4)
 
@@ -76,25 +92,7 @@ internal class AttestationDer(private val bytes: ByteArray) {
 
         fun unsignedInteger(): BigInteger = unsigned(2)
 
-        fun integers(): Set<BigInteger> {
-            val set = AttestationDer(value(17, constructed = true))
-            val integers = linkedSetOf<BigInteger>()
-            var previous: ByteArray? = null
-            while (!set.exhausted) {
-                val element = set.read()
-                val integer = element.unsignedInteger()
-                // All elements have the same identifier and minimal, monotonic length encodings.
-                val encoding = element.bytes
-                previous?.let {
-                    require(it.size < encoding.size ||
-                        (it.size == encoding.size && java.util.Arrays.compareUnsigned(it, encoding) < 0)
-                    ) { "non-canonical DER SET OF INTEGER" }
-                }
-                integers.add(integer)
-                previous = encoding
-            }
-            return integers
-        }
+        fun integers(): Set<BigInteger> = set().mapTo(linkedSetOf(), Element::unsignedInteger)
 
         private fun nonNegativeInt(tag: Int): Int {
             val integer = unsigned(tag)

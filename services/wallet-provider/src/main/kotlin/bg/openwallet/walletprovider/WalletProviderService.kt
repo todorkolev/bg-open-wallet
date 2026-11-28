@@ -5,6 +5,7 @@ import java.security.PublicKey
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -67,6 +68,7 @@ class WalletProviderService(
     statusCandidate: (() -> Int)? = null,
     private val lifecycle: WalletLifecycleService? = null,
     private val statusCandidates: WalletStatusCandidates = defaultWalletStatusCandidates(statusCandidate),
+    private val hardwareDeviceEvidenceVerifier: HardwareDeviceEvidenceVerifier? = null,
 ) {
     val fullSelfCareEnabled: Boolean get() = config.executionOverlay == FULL_EXECUTION_OVERLAY
     val rightsIntakeQueues = if (fullSelfCareEnabled) repository.rightsIntakeQueues(clock) else null
@@ -221,6 +223,8 @@ class WalletProviderService(
             )
         ) throw WalletProviderException("WUA_BINDING_FAILED")
         if (bootstrap.additionalUnit && !fullSelfCareEnabled) throw WalletProviderException("ADDITIONAL_UNIT_PROFILE_DISABLED")
+        val physicalEvidence = command.physicalDeviceEvidence
+        val hardwareVerifier = physicalEvidence?.let { requireHardwareDeviceEvidenceVerifier() }
         val requestDigest = command.canonicalRequestDigest()
         if (bootstrap.disposition == BootstrapDisposition.COMMITTED) {
             requireMatchingActivationRequestDigest(bootstrap.activationRequestDigest, requestDigest)
@@ -242,19 +246,25 @@ class WalletProviderService(
         } catch (_: RuntimeException) {
             throw WalletProviderException("WUA_WEBAUTHN_INVALID")
         }
-        val evidence = try {
-            deviceEvidenceVerifier.verify(command.deviceEvidence, command.deviceEvidenceSignature)
-        } catch (error: WalletProviderException) {
-            if (fullSelfCareEnabled && error.code == "WUA_DEVICE_KEY_REUSE") {
-                throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+        val physical = physicalEvidence?.let { checkNotNull(hardwareVerifier).verifyActivation(it, bootstrap, clock.instant()) }
+        val deviceKeys = if (physical != null) {
+            listOf(physical.key)
+        } else {
+            val evidence = try {
+                deviceEvidenceVerifier.verify(command.deviceEvidence, command.deviceEvidenceSignature)
+            } catch (error: WalletProviderException) {
+                if (fullSelfCareEnabled && error.code == "WUA_DEVICE_KEY_REUSE") {
+                    throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
+                }
+                throw error
             }
-            throw error
+            if (evidence.unitHandle != bootstrap.unitHandle || evidence.challenge != bootstrap.deviceChallenge) {
+                throw WalletProviderException("WUA_DEVICE_EVIDENCE_BINDING_FAILED")
+            }
+            if (evidence.keys.none { it.handle == WIA_POP_HANDLE }) throw WalletProviderException("WUA_WIA_POP_KEY_REQUIRED")
+            evidence.keys
         }
-        if (evidence.unitHandle != bootstrap.unitHandle || evidence.challenge != bootstrap.deviceChallenge) {
-            throw WalletProviderException("WUA_DEVICE_EVIDENCE_BINDING_FAILED")
-        }
-        if (evidence.keys.none { it.handle == WIA_POP_HANDLE }) throw WalletProviderException("WUA_WIA_POP_KEY_REQUIRED")
-        if (evidence.keys.any { it.publicKey == webAuthn.publicKey }) {
+        if (deviceKeys.any { it.publicKey == webAuthn.publicKey }) {
             throw WalletProviderException("WUA_INDEPENDENT_RECOVERY_REQUIRED")
         }
         val token = secureValues.sessionToken()
@@ -264,15 +274,22 @@ class WalletProviderService(
             bootstrap.unitHandle,
             UnitState.OPERATIONAL,
             webAuthn,
-            evidence.keys.associateBy { it.handle },
+            deviceKeys.associateBy { it.handle },
             secureValues.id128(),
             Encoding.sha256Hex(token.toByteArray(StandardCharsets.US_ASCII)),
             activatedAt,
             config.plannedTeardown,
         )
-        val commit = repository.commitActivation(
-            command.attemptId, requestDigest, unit, if (fullSelfCareEnabled) FULL_MAX_ACTIVE_UNITS else 1, clock::instant,
-        )
+        val maximumActiveUnits = if (fullSelfCareEnabled) FULL_MAX_ACTIVE_UNITS else 1
+        val appAttest = physical?.appIntegritySignal
+        val commit = if (appAttest != null) {
+            val credential = AppleAppAttestCredential(
+                unit.unitHandle, appAttest.keyId, appAttest.leafPublicKeySpkiDer, appAttest.signCount, appAttest.environment,
+            )
+            repository.commitActivation(command.attemptId, requestDigest, unit, maximumActiveUnits, clock::instant, credential)
+        } else {
+            repository.commitActivation(command.attemptId, requestDigest, unit, maximumActiveUnits, clock::instant)
+        }
         val committed = commit.unit
         return ActivationResult(
             committed.accountHandle,
@@ -283,6 +300,71 @@ class WalletProviderService(
             committed.sessionExpiresAt,
             !commit.newlyCommitted,
         )
+    }
+
+    internal fun issueAppleAppAttestChallenge(authorization: String?): AppleAppAttestChallenge {
+        val now = clock.instant()
+        val unit = requireActiveSession(authorization, now)
+        requireHardwareDeviceEvidenceVerifier().requireApple()
+        val challenge = AppleAppAttestChallenge(
+            unit.unitHandle, secureValues.id128(), secureValues.challenge256(), now.plus(Duration.ofMinutes(5)),
+        )
+        if (!repository.saveAppleAppAttestChallenge(challenge, now)) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+        return challenge
+    }
+
+    internal fun verifyAppleAppAttestAssertion(
+        authorization: String?,
+        challengeId: String,
+        keyId: String,
+        assertionObject: String,
+        requestSha256: String?,
+    ): String {
+        val now = clock.instant()
+        val unit = requireActiveSession(authorization, now)
+        val verifier = requireHardwareDeviceEvidenceVerifier()
+        verifier.requireApple()
+        val requestDigest = requestSha256 ?: Encoding.sha256Hex(byteArrayOf())
+        val (assertion, canonicalKeyId) = verifyHardwareEvidence("WUA_APP_ATTEST_ASSERTION_INVALID") {
+            require(challengeId.length == 22 && requestDigest.matches(Regex("[0-9a-f]{64}")))
+            val keyIdBytes = decodeAttestationBase64(keyId, maxBytes = 32)
+            require(keyIdBytes.size == 32)
+            decodeAttestationBase64(assertionObject, maxBytes = 8192) to Base64.getEncoder().encodeToString(keyIdBytes)
+        }
+        val challenge = repository.consumeAppleAppAttestChallenge(unit.unitHandle, challengeId, now)
+            ?: throw WalletProviderException("WUA_APP_ATTEST_CHALLENGE_INVALID")
+        val hash = appIntegrityClientDataHash(challenge.value, "assertion", requestDigest, unit.unitHandle)
+        val credential = repository.findAppleAppAttestCredential(unit.unitHandle, canonicalKeyId)
+            ?: throw WalletProviderException("WUA_APP_ATTEST_ASSERTION_INVALID")
+        val count = verifier.verifyAppleAssertion(assertion, hash, credential)
+        if (!repository.advanceAppleAppAttestCounter(unit.unitHandle, canonicalKeyId, count, clock.instant())) {
+            throw WalletProviderException("WUA_APP_ATTEST_REPLAY")
+        }
+        return Json.objectOf(
+            "assurance_claim" to Json.quote("NONE"),
+            "key_id" to Json.quote(credential.keyId),
+            "platform_verdict" to Json.quote(HardwarePlatformVerdict.UNVERIFIED.name),
+            "signal_role" to Json.quote("APP_INTEGRITY_RISK_SIGNAL"),
+            "sign_count" to count.toString(),
+            "unit_handle" to Json.quote(unit.unitHandle),
+        )
+    }
+
+    private fun requireHardwareDeviceEvidenceVerifier(): HardwareDeviceEvidenceVerifier =
+        hardwareDeviceEvidenceVerifier ?: throw WalletProviderException("WUA_NON_SYNTHETIC_ADMISSION_REJECTED")
+
+    private fun requireActiveSession(authorization: String?, now: Instant): UnitRecord {
+        val token = authorization?.removePrefix("Bearer ")
+        if (token == null || token == authorization || !token.matches(Regex("[A-Za-z0-9_-]{43}"))) {
+            throw WalletProviderException("WUA_BINDING_FAILED")
+        }
+        val unit = repository.findUnitBySessionTokenHash(Encoding.sha256Hex(token.toByteArray(StandardCharsets.US_ASCII)))
+            ?: throw WalletProviderException("WUA_BINDING_FAILED")
+        if (unit.state !in setOf(UnitState.OPERATIONAL, UnitState.VALID) ||
+            !now.isBefore(unit.sessionExpiresAt) || !now.isBefore(config.plannedTeardown) ||
+            lifecycle?.verifierUnitStates(setOf(unit.unitHandle))?.get(unit.unitHandle)?.let { it != "ACTIVE" } == true
+        ) throw WalletProviderException("WUA_BINDING_FAILED")
+        return unit
     }
 
     fun registerIssuerNonce(payload: ByteArray, timestamp: String, signature: ByteArray): IssuerNonce {
@@ -529,7 +611,7 @@ class WalletProviderService(
         reservations: WalletStatusReservations,
     ): IssuedWia {
         val status = allocateWalletStatus(WalletStatusKind.WIA, config.wiaStatusUri, statusExpiry, statusCandidates, reservations)
-        val popKey = unit.deviceKeys.getValue(WIA_POP_HANDLE).publicKey
+        val popKey = (unit.deviceKeys[WIA_POP_HANDLE] ?: unit.deviceKeys.values.single()).publicKey
         val payload = Json.objectOf(
             "client_status" to Json.objectOf(
                 "exp" to statusExpiry.epochSecond.toString(),

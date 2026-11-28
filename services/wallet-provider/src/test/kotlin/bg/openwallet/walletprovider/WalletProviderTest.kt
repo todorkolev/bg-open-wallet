@@ -63,6 +63,7 @@ private class TestContext(
     verifierWalletProvisioning: VerifierWalletProvisioning? = null,
     now: Instant = Instant.parse("2026-08-24T12:00:00Z"),
     clockOverride: Clock? = null,
+    private val hardwareVerifier: HardwareDeviceEvidenceVerifier? = null,
 ) {
     val testClock = MutableClock(now)
     val clock = clockOverride ?: testClock
@@ -117,6 +118,7 @@ private class TestContext(
         SecureValues(),
         statusAllocator,
         lifecycle,
+        hardwareDeviceEvidenceVerifier = hardwareVerifier,
     )
 
     private var mostRecentActivation: Activated? = null
@@ -461,6 +463,102 @@ private fun activationBody(command: ActivateCommand): String {
         "device_evidence" to Json.quote(Encoding.base64Url(command.deviceEvidence)),
         "device_evidence_signature" to Json.quote(Encoding.base64Url(command.deviceEvidenceSignature)),
     )
+}
+
+private fun testPhysicalActivationAndAppleAssertionRoutes() {
+    val fixture = PhysicalActivationFixture()
+    val context = TestContext(hardwareVerifier = fixture.verifier)
+    val activationPath = "/v1/bootstrap/activate"
+    val assertionPath = "/v1/device-evidence/apple-assertion"
+    val challengePath = "$assertionPath/challenge"
+    fun body(
+        start: StartBootstrapResult,
+        evidence: JsonValue.Object,
+        extra: Map<String, JsonValue> = emptyMap(),
+    ): String {
+        val registration = Json.parse(activationBody(context, start)) as JsonValue.Object
+        return Json.canonical(JsonValue.Object(
+            registration.fields - setOf("device_evidence", "device_evidence_signature") +
+                ("physical_device_evidence" to evidence) + extra,
+        ))
+    }
+    fun RouteResponse.json(): JsonValue.Object = Json.parse(body) as JsonValue.Object
+    fun RouteResponse.requireStatus(expected: Int): RouteResponse = apply { check(status == expected) { "$status $body" } }
+
+    val disabled = TestContext()
+    RunningRoutes(disabled.service).use { routes ->
+        val start = disabled.service.startBootstrap(StartBootstrapCommand())
+        val result = routes.post(activationPath, body(start, fixture.android(start))).requireStatus(403)
+        check(result.json().string("code") == "WUA_NON_SYNTHETIC_ADMISSION_REJECTED")
+        check(disabled.repository.findUnit(start.unitHandle) == null)
+    }
+
+    RunningRoutes(context.service).use { routes ->
+        val android = context.service.startBootstrap(StartBootstrapCommand())
+        val androidEvidence = fixture.android(android)
+        routes.post(activationPath, body(android, androidEvidence, mapOf("device_evidence" to JsonValue.NullValue)))
+            .requireStatus(401)
+        routes.post(activationPath, body(android, androidEvidence, mapOf("unexpected" to JsonValue.NullValue)))
+            .requireStatus(401)
+        routes.post(activationPath, body(android, JsonValue.Object(androidEvidence.fields + ("challenge" to JsonValue.NullValue))))
+            .requireStatus(400)
+        routes.post(activationPath, body(android, fixture.android(android, "unbound"))).requireStatus(400)
+        val androidBody = body(android, androidEvidence)
+        val androidToken = routes.post(activationPath, androidBody).requireStatus(200).json().string("session_token")
+        val replay = routes.post(activationPath, androidBody).requireStatus(200).json()
+        check(replay.fields["idempotent_replay"] == JsonValue.BooleanValue(true))
+        check(replay.fields["session_token"] == JsonValue.NullValue)
+        check(context.repository.findUnit(android.unitHandle)?.deviceKeys?.keys == setOf("verified-unit-key"))
+
+        val apple = context.service.startBootstrap(StartBootstrapCommand())
+        val appleBody = body(apple, fixture.apple(apple))
+        context.repository.failAfterActivationUnitWrite = true
+        routes.post(activationPath, appleBody).requireStatus(409)
+        check(context.repository.findUnit(apple.unitHandle) == null)
+        check(context.repository.findAppleAppAttestCredential(apple.unitHandle, fixture.appleKeyId) == null)
+        context.repository.failAfterActivationUnitWrite = false
+        val appleToken = routes.post(activationPath, appleBody).requireStatus(200).json().string("session_token")
+        val credential = checkNotNull(context.repository.findAppleAppAttestCredential(apple.unitHandle, fixture.appleKeyId))
+        check(credential.signCount == 0L && credential.environment == AppleAppAttestEnvironment.PRODUCTION)
+        val headers = mapOf("Authorization" to "Bearer $appleToken")
+        fun challenge(): JsonValue.Object = routes.post(challengePath, "", contentType = null, headers = headers)
+            .requireStatus(200).json()
+        val defaultDigest = Encoding.sha256Hex(byteArrayOf())
+        fun assertion(
+            challenge: JsonValue.Object, counter: Long, digest: String = defaultDigest,
+            includeDigest: Boolean = false,
+        ): String {
+            val encoded = fixture.assertion(challenge.string("challenge"), apple.unitHandle, counter, digest)
+            return Json.objectOf(
+                "challenge_id" to Json.quote(challenge.string("challenge_id")),
+                "assertion_object" to Json.quote(encoded),
+                "key_id" to Json.quote(fixture.appleKeyId.trimEnd('=')),
+                *(if (includeDigest) arrayOf("request_sha256" to Json.quote(digest)) else emptyArray()),
+            )
+        }
+
+        routes.post(challengePath, "{}").requireStatus(401)
+        val first = challenge()
+        check(Encoding.decodeBase64Url(first.string("challenge")).size == 32)
+        check(Instant.parse(first.string("expires_at")) == context.clock.instant().plusSeconds(300))
+        val firstAssertion = assertion(first, 1)
+        routes.post(assertionPath, firstAssertion, headers = mapOf("Authorization" to "Bearer $androidToken")).requireStatus(400)
+        val result = routes.post(assertionPath, firstAssertion, headers = headers).requireStatus(200).json()
+        check(result.string("assurance_claim") == "NONE" && result.string("platform_verdict") == "UNVERIFIED")
+        check(result.string("signal_role") == "APP_INTEGRITY_RISK_SIGNAL" && result.string("unit_handle") == apple.unitHandle)
+        check(result.string("key_id") == fixture.appleKeyId && result.fields["sign_count"] == JsonValue.NumberValue("1"))
+        routes.post(assertionPath, firstAssertion, headers = headers).requireStatus(400)
+        val stale = routes.post(assertionPath, assertion(challenge(), 1), headers = headers).requireStatus(409)
+        check(stale.json().string("code") == "WUA_APP_ATTEST_REPLAY")
+        val digest = Encoding.sha256Hex("asserted request".toByteArray())
+        routes.post(assertionPath, assertion(challenge(), 2, digest, includeDigest = true), headers = headers).requireStatus(200)
+        val expired = challenge()
+        context.testClock.advance(Duration.ofMinutes(5))
+        routes.post(assertionPath, assertion(expired, 3), headers = headers).requireStatus(400)
+        check(context.repository.findAppleAppAttestCredential(apple.unitHandle, fixture.appleKeyId)?.signCount == 2L)
+        context.testClock.advance(Duration.ofDays(1))
+        routes.post(challengePath, "{}", headers = headers).requireStatus(401)
+    }
 }
 
 internal fun targetKeyEvidence(
@@ -2825,6 +2923,7 @@ fun main(args: Array<String>) {
         },
     ).apply {
         putAll(hardwareAttestationTests())
+        put("hardware-physical-activation-and-assertion-http", ::testPhysicalActivationAndAppleAssertionRoutes)
         putAll(lifecycleTests())
         putAll(fullSelfCareTests())
     }
