@@ -12,6 +12,7 @@ import bg.openwallet.walletprovider.WalletLifecycleService
 import bg.openwallet.walletprovider.WalletProviderConfig
 import bg.openwallet.walletprovider.WalletProviderService
 import bg.openwallet.walletprovider.WebAuthnVerifier
+import bg.openwallet.walletprovider.hardwareDeviceEvidenceVerifierFromEnvironment
 import bg.openwallet.walletprovider.walletProviderApi
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
@@ -50,7 +51,8 @@ internal fun wallet() {
     )
     val layouts = WalletStatusLayouts(config)
     val service = WalletProviderService(repository, WebAuthnVerifier(clock), DeviceEvidenceVerifier(publicKey("demo-device-evidence")),
-        keys, config, clock, lifecycle = lifecycle, statusCandidates = layouts)
+        keys, config, clock, lifecycle = lifecycle, statusCandidates = layouts,
+        hardwareDeviceEvidenceVerifier = hardwareDeviceEvidenceVerifierFromEnvironment(System.getenv()))
     startWalletStatus(url, password, config, layouts)
     val edgeProxy = env("BGOW_SELFCARE_TRUSTED_PROXY_CIDRS")
     embeddedServer(CIO, port = 8080, host = "0.0.0.0") {
