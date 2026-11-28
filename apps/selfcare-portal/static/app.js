@@ -340,6 +340,13 @@ $("enroll").addEventListener("submit", (event) => {
     const bindingSecret = $("enroll-secret").value;
     $("enroll-secret").value = "";
     const issued = await send(api + "enrollment/start", { ...binding, bindingSecret });
+    if (issued.state === "ENROLLED") {
+      $("enroll").reset();
+      $("login-account").value = binding.accountReference;
+      setMessage("enrolled");
+      $("login-account").focus();
+      return;
+    }
     enrollment = { ...issued, binding };
     $("confirm-enroll").disabled = false;
     $("cancel-enroll").disabled = false;

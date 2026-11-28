@@ -519,6 +519,10 @@ private fun hardwareEvidenceSeparation() {
         """{"type":"webauthn.create","challenge":"c1","origin":"$androidOrigin","androidPackageName":"bg.other.app"}""",
     ) as JsonValue.Object
     check(!wrongPackage.verifyWebAuthnOrigin(SELFCARE_ORIGIN, pinnedAndroid.androidWebAuthnOrigins, pinnedAndroid.androidPackageNames))
+    val missingPackage = Json.parse(
+        """{"type":"webauthn.create","challenge":"c1","origin":"$androidOrigin"}""",
+    ) as JsonValue.Object
+    check(!missingPackage.verifyWebAuthnOrigin(SELFCARE_ORIGIN, pinnedAndroid.androidWebAuthnOrigins, pinnedAndroid.androidPackageNames))
     val unpinnedOrigin = Json.parse(
         """{"type":"webauthn.create","challenge":"c1","origin":"android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}""",
     ) as JsonValue.Object

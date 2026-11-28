@@ -242,9 +242,13 @@ class WalletProviderService(
         val hardwareVerifier = physicalEvidence?.let { requireHardwareDeviceEvidenceVerifier() }
         if (!clock.instant().isBefore(bootstrap.expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
         val webAuthn = if (fullSelfCareEnabled) {
-            (if (bootstrap.additionalUnit) lifecycle?.selfCareRecovery(bootstrap.accountHandle)
+            val enrolled = (if (bootstrap.additionalUnit) lifecycle?.selfCareRecovery(bootstrap.accountHandle)
             else repository.findRecoveryEnrollment(bootstrap.attemptId))
                 ?: throw WalletProviderException("WUA_RECOVERY_ENROLLMENT_REQUIRED")
+            if (physicalEvidence == null && enrolled.origin != SELFCARE_ORIGIN) {
+                throw WalletProviderException("WUA_WEBAUTHN_BINDING_FAILED")
+            }
+            enrolled
         } else try {
             if (physicalEvidence == null) {
                 webAuthnVerifier.verify(bootstrap, command.clientDataJson, command.attestationObject)

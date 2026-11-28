@@ -424,7 +424,7 @@ class JdbcWalletRepository internal constructor(
         queryOne(it, "SELECT * FROM wp_recovery_enrollment WHERE attempt_id=?", attemptId) { row ->
             WebAuthnCredential(
                 row.getString("credential_id"), P256PublicJwk(row.getString("public_x"), row.getString("public_y")),
-                row.getLong("sign_count"),
+                row.getLong("sign_count"), row.getString("origin"),
             )
         }
     }
@@ -451,14 +451,15 @@ class JdbcWalletRepository internal constructor(
             }
             if (isTargetKey || isDeviceKey) return@use false
             val inserted = connection.prepareStatement(
-                """INSERT INTO wp_recovery_enrollment(attempt_id,credential_id,public_x,public_y,sign_count)
-                    VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING""",
+                """INSERT INTO wp_recovery_enrollment(attempt_id,credential_id,public_x,public_y,sign_count,origin)
+                    VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
             ).use { statement ->
                 statement.setString(1, attemptId)
                 statement.setString(2, credential.credentialId)
                 statement.setString(3, credential.publicKey.x)
                 statement.setString(4, credential.publicKey.y)
                 statement.setLong(5, credential.signCount)
+                statement.setString(6, credential.origin)
                 statement.executeUpdate() == 1
             }
             connection.commit()

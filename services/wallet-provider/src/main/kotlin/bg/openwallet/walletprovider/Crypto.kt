@@ -206,10 +206,11 @@ internal fun JsonValue.Object.verifyWebAuthnOrigin(
         return false
     }
     val packageName = fields["androidPackageName"]
-    if (packageName != null) {
-        if (!isAndroidOrigin) return false
+    if (isAndroidOrigin) {
         val value = (packageName as? JsonValue.StringValue)?.value ?: return false
         if (value !in allowedAndroidPackages) return false
+    } else if (packageName != null) {
+        return false
     }
     return true
 }
@@ -248,6 +249,7 @@ class WebAuthnVerifier(
         ) {
             throw WalletProviderException("WUA_WEBAUTHN_BINDING_FAILED")
         }
+        val verifiedOrigin = client.string("origin")
 
         val attestation = CborReader(attestationBytes).read() as? CborValue.MapValue
             ?: throw WalletProviderException("WUA_WEBAUTHN_INVALID")
@@ -288,7 +290,7 @@ class WebAuthnVerifier(
         if (x.size != 32 || y.size != 32) throw WalletProviderException("WUA_WEBAUTHN_INVALID")
         val recoveryKey = P256PublicJwk(Encoding.base64Url(x), Encoding.base64Url(y))
             .requireValid("WUA_RECOVERY_ENROLLMENT_REQUIRED")
-        return WebAuthnCredential(credentialId, recoveryKey, signCount)
+        return WebAuthnCredential(credentialId, recoveryKey, signCount, verifiedOrigin)
     }
 }
 

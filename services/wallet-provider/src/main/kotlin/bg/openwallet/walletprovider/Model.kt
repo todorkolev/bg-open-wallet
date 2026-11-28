@@ -32,6 +32,7 @@ data class WebAuthnCredential(
     val credentialId: String,
     val publicKey: P256PublicJwk,
     val signCount: Long,
+    val origin: String = SELFCARE_ORIGIN,
 ) : Serializable
 
 data class DeviceKey(val handle: String, val publicKey: P256PublicJwk)

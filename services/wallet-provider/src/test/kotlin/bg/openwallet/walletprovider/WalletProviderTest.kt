@@ -3108,6 +3108,17 @@ private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
             }
         }
     }
+    put("selfcare-synthetic-rejects-android-origin-enrollment") {
+        SelfCareFixture().use { fixture ->
+            val androidOrigin = "android:apk-key-hash:${Encoding.base64Url(ByteArray(32) { 7 })}"
+            val credential = WebAuthnCredential("android-cred-1", ecKeyPair().public.toJwk(), 1L, androidOrigin)
+            check(fixture.context.repository.saveRecoveryEnrollment(fixture.bootstrap.attemptId, credential, fixture.context.testClock.instant()))
+            check(fixture.context.repository.findRecoveryEnrollment(fixture.bootstrap.attemptId)?.origin == androidOrigin)
+            val response = fixture.activate()
+            check(response.status == 401 && response.json().string("code") == "WUA_BINDING_FAILED")
+            check(fixture.context.repository.findUnit(fixture.bootstrap.unitHandle) == null)
+        }
+    }
 }
 
 private fun serveSelfCareFixture(interactive: Boolean) = SelfCareFixture(

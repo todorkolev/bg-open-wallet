@@ -100,6 +100,10 @@ private fun testFlywayUpgradeFromV7(database: EmbeddedPostgres) {
             check(result.targetSchemaVersion == "8" && result.migrationsExecuted == 1)
             upgraded.validate()
             check(hasSessionTable())
+            val v9 = flyway("9")
+            val v9Result = v9.migrate()
+            check(v9Result.targetSchemaVersion == "9" && v9Result.migrationsExecuted == 1)
+            v9.validate()
         }
     }
     println("PASS postgres-flyway-original-v7-upgrades-to-v8")
