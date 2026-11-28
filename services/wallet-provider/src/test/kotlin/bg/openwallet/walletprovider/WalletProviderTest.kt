@@ -30,6 +30,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Base64
 import java.util.HexFormat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -108,7 +109,11 @@ private class TestContext(
     )
     val service = newService(repository, keyOperations)
 
-    fun newService(repository: WalletRepository, keys: KeyOperations): WalletProviderService = WalletProviderService(
+    fun newService(
+        repository: WalletRepository,
+        keys: KeyOperations,
+        hardwareVerifier: HardwareDeviceEvidenceVerifier? = this.hardwareVerifier,
+    ): WalletProviderService = WalletProviderService(
         repository,
         WebAuthnVerifier(clock),
         DeviceEvidenceVerifier(adapterKeyPair.public),
@@ -471,6 +476,7 @@ private fun physicalActivationBody(
     start: StartBootstrapResult,
     evidence: JsonValue.Object,
     includeRegistration: Boolean = true,
+    credentialId: String = SecureValues().id128(),
 ): String {
     val common = arrayOf(
         "attempt_id" to Json.quote(start.attemptId),
@@ -480,20 +486,80 @@ private fun physicalActivationBody(
     return if (includeRegistration) Json.objectOf(
         *common,
         "client_data_json" to Json.quote(Encoding.base64Url(webAuthnClientData(start))),
-        "attestation_object" to Json.quote(Encoding.base64Url(attestation(start, ecKeyPair(), SecureValues().id128()))),
+        "attestation_object" to Json.quote(Encoding.base64Url(attestation(start, ecKeyPair(), credentialId))),
     ) else Json.objectOf(*common)
 }
 
 private val noStoreRequest = mapOf("Cache-Control" to "no-store")
 private fun RouteResponse.requireStatus(expected: Int): RouteResponse = apply { check(status == expected) { "$status $body" } }
 
-private fun RunningRoutes.startPhysicalBootstrap(): StartBootstrapResult {
-    val response = post("/v1/bootstrap", "{}", headers = noStoreRequest).requireStatus(200).json()
+private fun RunningRoutes.startPhysicalBootstrap(headers: Map<String, String> = noStoreRequest): StartBootstrapResult {
+    val response = post("/v1/bootstrap", "{}", headers = headers).requireStatus(200).json()
     return StartBootstrapResult(
         response.string("attempt_id"), response.string("binding_secret"), response.string("account_handle"),
         response.string("unit_handle"), response.string("webauthn_challenge"), response.string("device_challenge"),
         Instant.parse(response.string("expires_at")),
     )
+}
+
+private fun testPublicMobileRoutesAcceptLanguage() {
+    val fixture = PhysicalActivationFixture()
+    val context = TestContext(hardwareVerifier = fixture.verifier)
+    val headers = noStoreRequest + ("Accept-Language" to "bg-BG,en;q=0.9")
+    RunningRoutes(context.service).use { routes ->
+        val start = routes.startPhysicalBootstrap(headers)
+        val activation = routes.post("/v1/bootstrap/activate", physicalActivationBody(start, fixture.apple(start)), headers = headers)
+            .requireStatus(200).json()
+        routes.post("/v1/unit/session/challenge", Json.objectOf("unit_handle" to Json.quote(start.unitHandle)), headers = headers)
+            .requireStatus(200)
+        routes.post(
+            "/v1/device-evidence/apple-assertion/challenge", "{}",
+            headers = headers + ("Authorization" to "Bearer ${activation.string("session_token")}"),
+        ).requireStatus(200)
+    }
+}
+
+private fun testStandardPhysicalActivationAcceptsPlatformCredentialId() {
+    val fixture = PhysicalActivationFixture()
+    val context = TestContext(hardwareVerifier = fixture.verifier)
+    val credentialId = Encoding.base64Url(ByteArray(32) { it.toByte() })
+    RunningRoutes(context.service).use { routes ->
+        val physical = routes.startPhysicalBootstrap()
+        val body = physicalActivationBody(physical, fixture.android(physical), credentialId = credentialId)
+        routes.post("/v1/bootstrap/activate", body).requireStatus(200)
+        check(context.repository.findUnit(physical.unitHandle)?.webAuthn?.credentialId == credentialId)
+
+        val synthetic = context.service.startBootstrap(StartBootstrapCommand())
+        val (command) = context.activationCommand(synthetic.attemptId, synthetic, keyCount = 0)
+        val syntheticBody = activationBody(command.copy(attestationObject = attestation(synthetic, ecKeyPair(), credentialId)))
+        val refused = routes.post("/v1/bootstrap/activate", syntheticBody).requireStatus(401)
+        check(refused.json().string("code") == "WUA_BINDING_FAILED")
+        check(context.repository.findUnit(synthetic.unitHandle) == null)
+    }
+}
+
+private fun testPhysicalActivationReplayWithoutHardwareVerifier() {
+    val fixture = PhysicalActivationFixture()
+    val context = TestContext(hardwareVerifier = fixture.verifier)
+    val start = context.service.startBootstrap(StartBootstrapCommand())
+    val body = physicalActivationBody(start, fixture.android(start))
+    val activationPath = "/v1/bootstrap/activate"
+    val committed = RunningRoutes(context.service).use { routes ->
+        routes.post(activationPath, body).requireStatus(200).json()
+    }
+    val reopened = context.newService(context.repository, context.keyOperations, hardwareVerifier = null)
+    RunningRoutes(reopened).use { routes ->
+        val replay = routes.post(activationPath, body).requireStatus(200).json()
+        check(replay.fields["idempotent_replay"] == JsonValue.BooleanValue(true))
+        check(replay.fields["session_token"] == JsonValue.NullValue)
+        check(replay.string("unit_handle") == committed.string("unit_handle"))
+        check(replay.string("session_handle") == committed.string("session_handle"))
+
+        val fresh = routes.startPhysicalBootstrap()
+        val refused = routes.post(activationPath, physicalActivationBody(fresh, fixture.android(fresh))).requireStatus(403)
+        check(refused.json().string("code") == "WUA_NON_SYNTHETIC_ADMISSION_REJECTED")
+        check(context.repository.findUnit(fresh.unitHandle) == null)
+    }
 }
 
 private fun testPhysicalActivationAndAppleAssertionRoutes() {
@@ -613,6 +679,45 @@ private fun testUnitSessionRecovery() {
     verifyUnitSessionRecovery(
         fixture, context.service, context.clock, context.config.plannedTeardown, context.testClock::advance,
     )
+}
+
+private fun testUnitSessionRecoveryRequiresDesignatedPopKey() {
+    val context = TestContext()
+    val start = context.service.startBootstrap(StartBootstrapCommand())
+    val popKey = ecKeyPair()
+    val secondaryKey = ecKeyPair()
+    val popHandle = WalletProviderService.WIA_POP_HANDLE
+    val secondaryHandle = "secondary-key"
+    val evidence = context.deviceEvidence(start, listOf(
+        DeviceKey(popHandle, popKey.public.toJwk()), DeviceKey(secondaryHandle, secondaryKey.public.toJwk()),
+    ))
+    val (command) = context.activationCommand(start.attemptId, start, keyCount = 0)
+    val activated = context.service.activate(command.copy(
+        deviceEvidence = evidence, deviceEvidenceSignature = sign(context.adapterKeyPair.private, evidence),
+    ))
+    val unitHandle = start.unitHandle
+    RunningRoutes(context.service).use { routes ->
+        fun reauthenticate(handle: String, key: KeyPair): RouteResponse {
+            val challenge = routes.post("/v1/unit/session/challenge", Json.objectOf("unit_handle" to Json.quote(unitHandle)))
+                .requireStatus(200).json()
+            val id = challenge.string("challenge_id")
+            val transcript = "bgow-unit-session-v1\n$unitHandle\n$id\n${challenge.string("challenge")}"
+            val signature = sign(key.private, transcript.toByteArray(Charsets.UTF_8))
+            val body = Json.objectOf(
+                "challenge_id" to Json.quote(id),
+                "key_id" to Json.quote(handle),
+                "proof_signature" to Json.quote(Base64.getEncoder().encodeToString(signature)),
+                "unit_handle" to Json.quote(unitHandle),
+            )
+            return routes.post("/v1/unit/session/reauthenticate", body)
+        }
+
+        val refused = reauthenticate(secondaryHandle, secondaryKey).requireStatus(401)
+        check(refused.json().string("code") == "WUA_BINDING_FAILED")
+        check(context.repository.findUnit(unitHandle)?.sessionHandle == activated.sessionHandle)
+        val recovered = reauthenticate(popHandle, popKey).requireStatus(200).json()
+        check(recovered.string("session_handle") != activated.sessionHandle)
+    }
 }
 
 internal fun verifyUnitSessionRecovery(
@@ -2920,6 +3025,17 @@ private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
             fixture.requireNonOperational()
         }
     },
+    "selfcare-enrollment-start-recovers-completed-enrollment" to {
+        SelfCareFixture().use { fixture ->
+            val issued = fixture.begin().requireStatus(200).json()
+            fixture.post("enrollment/complete", fixture.evidence(issued), csrf = issued.string("csrfToken"))
+            check(fixture.context.repository.findRecoveryEnrollment(fixture.bootstrap.attemptId)?.credentialId == fixture.credentialId)
+
+            check(fixture.begin().requireStatus(200).json().fields == mapOf("state" to JsonValue.StringValue("ENROLLED")))
+            val refused = fixture.begin(secret = SecureValues().sessionToken()).requireStatus(400)
+            check(refused.json().string("error") == "ENROLLMENT_REFUSED")
+        }
+    },
     "selfcare-enrollment-wrong-account" to {
         SelfCareFixture().use { fixture ->
             val other = fixture.context.service.startBootstrap(StartBootstrapCommand())
@@ -3066,7 +3182,11 @@ fun main(args: Array<String>) {
     ).apply {
         putAll(hardwareAttestationTests())
         put("hardware-physical-activation-and-assertion-http", ::testPhysicalActivationAndAppleAssertionRoutes)
+        put("public-mobile-routes-accept-language", ::testPublicMobileRoutesAcceptLanguage)
+        put("hardware-activation-platform-credential-id", ::testStandardPhysicalActivationAcceptsPlatformCredentialId)
+        put("hardware-activation-replay-without-verifier", ::testPhysicalActivationReplayWithoutHardwareVerifier)
         put("unit-session-recovery-http", ::testUnitSessionRecovery)
+        put("unit-session-recovery-designated-pop-key", ::testUnitSessionRecoveryRequiresDesignatedPopKey)
         putAll(lifecycleTests())
         putAll(fullSelfCareTests())
     }

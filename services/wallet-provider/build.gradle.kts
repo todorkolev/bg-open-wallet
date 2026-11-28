@@ -24,6 +24,8 @@ dependencies {
     componentRuntime(libs.ktor.server.cio)
     componentRuntime(libs.postgresql.jdbc)
     databaseTestRuntime(libs.embedded.postgres.binaries.linux.amd64)
+    databaseTestRuntime(libs.flyway.core)
+    databaseTestRuntime(libs.flyway.postgresql)
     databaseTestRuntime(libs.xz)
 }
 

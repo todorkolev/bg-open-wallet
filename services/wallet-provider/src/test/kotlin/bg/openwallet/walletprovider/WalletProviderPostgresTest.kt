@@ -1,5 +1,6 @@
 package bg.openwallet.walletprovider
 
+import org.flywaydb.core.Flyway
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.ObjectOutputStream
@@ -49,6 +50,7 @@ fun walletProviderPostgresTest(args: Array<String>) {
     check(args.isEmpty()) { "unexpected PostgreSQL test arguments" }
     val scratch = Path.of(requireNotNull(System.getProperty("bgow.wallet-provider.postgres-scratch")))
     EmbeddedPostgres.withStarted(scratch) { database ->
+        testFlywayUpgradeFromV7(database)
         migrate(database)
         testRightsIntakeSurvivesServiceRestart(database)
         testIdleRightsIntakeSweep(database)
@@ -68,6 +70,39 @@ fun walletProviderPostgresTest(args: Array<String>) {
         reset(database)
         testLifecycleSnapshotBudgetAndLegacyRecovery(database)
     }
+}
+
+private fun testFlywayUpgradeFromV7(database: EmbeddedPostgres) {
+    val migrations = Path.of("src/main/resources/db/migration")
+    val v7 = migrations.resolve("V7__hardware_attestation_state.sql")
+    // Pin the original bytes from e0201b94 before recording its Flyway checksum.
+    check(Encoding.sha256Hex(Files.readAllBytes(v7)) == "722520ae74f626df1c13fac47c7c5622ece239d7ecafb33c2790ca75ca80bcd8")
+
+    val schema = "wallet_provider_upgrade"
+    fun flyway(target: String) = Flyway.configure()
+        .dataSource(database.jdbcUrl, database.user, database.password)
+        .locations("filesystem:${migrations.toAbsolutePath()}")
+        .defaultSchema(schema)
+        .target(target)
+        .load()
+
+    val original = flyway("7").migrate()
+    check(original.targetSchemaVersion == "7" && original.migrationsExecuted == 7)
+    DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
+        connection.createStatement().use { statement ->
+            fun hasSessionTable(): Boolean = statement.executeQuery(
+                "SELECT to_regclass('$schema.wp_unit_session_challenge') IS NOT NULL",
+            ).use { rows -> check(rows.next()); rows.getBoolean(1) }
+
+            check(!hasSessionTable())
+            val upgraded = flyway("8")
+            val result = upgraded.migrate()
+            check(result.targetSchemaVersion == "8" && result.migrationsExecuted == 1)
+            upgraded.validate()
+            check(hasSessionTable())
+        }
+    }
+    println("PASS postgres-flyway-original-v7-upgrades-to-v8")
 }
 
 private fun testIndependentStatusRollover(database: EmbeddedPostgres) {

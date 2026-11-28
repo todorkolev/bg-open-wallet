@@ -111,9 +111,9 @@ internal class FullSelfCare(
                 Encoding.sha256Hex(secret.toByteArray(Charsets.US_ASCII)).toByteArray(),
                 bootstrap.bindingDigest.toByteArray(),
             ) ||
-            bootstrap.additionalUnit || bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt) ||
-            repository.findRecoveryEnrollment(attempt) != null
+            bootstrap.additionalUnit || bootstrap.disposition != BootstrapDisposition.OPEN || !now.isBefore(bootstrap.expiresAt)
         ) throw SelfCareRejected("ENROLLMENT_REFUSED")
+        if (repository.findRecoveryEnrollment(attempt) != null) return Json.objectOf("state" to Json.quote("ENROLLED"))
 
         val challenge = secureValues.challenge256()
         val csrf = secureValues.sessionToken()

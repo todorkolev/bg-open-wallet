@@ -127,7 +127,8 @@ failed assertions in 15 minutes; responses remain anti-enumerating.
 
 Set `BGOW_WP_HARDWARE_ATTESTATION_ENABLED=true` on the Wallet Provider
 entrypoint to enable physical activation. Configure both platform identities
-and apply Flyway migration V7 before serving these requests.
+and apply Flyway migrations through V8 before serving these requests. V7 adds
+App Attest state and V8 adds unit session recovery challenges.
 
 | Environment variable | Value |
 |---|---|

@@ -223,8 +223,6 @@ class WalletProviderService(
             )
         ) throw WalletProviderException("WUA_BINDING_FAILED")
         if (bootstrap.additionalUnit && !fullSelfCareEnabled) throw WalletProviderException("ADDITIONAL_UNIT_PROFILE_DISABLED")
-        val physicalEvidence = command.physicalDeviceEvidence
-        val hardwareVerifier = physicalEvidence?.let { requireHardwareDeviceEvidenceVerifier() }
         val requestDigest = command.canonicalRequestDigest()
         if (bootstrap.disposition == BootstrapDisposition.COMMITTED) {
             requireMatchingActivationRequestDigest(bootstrap.activationRequestDigest, requestDigest)
@@ -234,13 +232,21 @@ class WalletProviderService(
             )
         }
         if (bootstrap.disposition != BootstrapDisposition.OPEN) throw WalletProviderException("WUA_REPLAY")
+        val physicalEvidence = command.physicalDeviceEvidence
+        val hardwareVerifier = physicalEvidence?.let { requireHardwareDeviceEvidenceVerifier() }
         if (!clock.instant().isBefore(bootstrap.expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
         val webAuthn = if (fullSelfCareEnabled) {
             (if (bootstrap.additionalUnit) lifecycle?.selfCareRecovery(bootstrap.accountHandle)
             else repository.findRecoveryEnrollment(bootstrap.attemptId))
                 ?: throw WalletProviderException("WUA_RECOVERY_ENROLLMENT_REQUIRED")
         } else try {
-            webAuthnVerifier.verify(bootstrap, command.clientDataJson, command.attestationObject)
+            if (physicalEvidence == null) {
+                webAuthnVerifier.verify(bootstrap, command.clientDataJson, command.attestationObject)
+            } else {
+                webAuthnVerifier.verifyRegistration(
+                    bootstrap.webauthnChallenge, bootstrap.expiresAt, command.clientDataJson, command.attestationObject, 1..1023,
+                )
+            }
         } catch (error: WalletProviderException) {
             throw error
         } catch (_: RuntimeException) {
@@ -323,11 +329,12 @@ class WalletProviderService(
         val unit = requireUnitForSessionRecovery(unitHandle, now)
         val challenge = repository.consumeUnitSessionChallenge(unitHandle, challengeId, now)
             ?: throw WalletProviderException("WUA_BINDING_FAILED")
-        val key = unit.deviceKeys[keyId] ?: throw WalletProviderException("WUA_BINDING_FAILED")
+        val popKey = unit.deviceKeys[WIA_POP_HANDLE] ?: unit.deviceKeys.values.singleOrNull()
+        if (popKey == null || keyId != popKey.handle) throw WalletProviderException("WUA_BINDING_FAILED")
         val transcript = "bgow-unit-session-v1\n$unitHandle\n$challengeId\n${challenge.value}"
         verifyHardwareEvidence("WUA_BINDING_FAILED") {
             verifyUnitKeyProof(
-                key.publicKey.toPublicKey(),
+                popKey.publicKey.toPublicKey(),
                 decodeAttestationBase64(proofSignature, maxBytes = 72),
                 transcript.toByteArray(StandardCharsets.UTF_8),
             )

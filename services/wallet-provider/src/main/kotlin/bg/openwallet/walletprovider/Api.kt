@@ -961,7 +961,7 @@ private suspend fun io.ktor.server.routing.RoutingContext.internalResponse(block
 }
 
 private val BOOTSTRAP_AND_SESSION_HEADERS =
-    setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length", "cache-control")
+    setOf("host", "user-agent", "accept", "accept-encoding", "accept-language", "content-type", "content-length", "cache-control")
 private val APPLE_ASSERTION_HEADERS = BOOTSTRAP_AND_SESSION_HEADERS + "authorization"
 
 private fun WalletProviderException.stableCode(): String = when (code) {
