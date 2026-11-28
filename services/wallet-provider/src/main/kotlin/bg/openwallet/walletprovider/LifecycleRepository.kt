@@ -217,11 +217,11 @@ internal class JdbcLifecycleStore(
 }
 
 private const val PARENT_WEBAUTHN_CREDENTIAL_UID = 2006805292913767092L
-private val PARENT_WEBAUTHN_CREDENTIAL_FIELDS = setOf(
+private val PARENT_WEBAUTHN_CREDENTIAL_FIELDS = listOf(
+    "signCount" to "J",
     "credentialId" to "Ljava/lang/String;",
     "origin" to "Ljava/lang/String;",
     "publicKey" to "Lbg/openwallet/walletprovider/P256PublicJwk;",
-    "signCount" to "J",
 )
 
 internal fun deserializeLifecycleSnapshot(payload: ByteArray, limit: Long = 100_000L): LifecycleSnapshot =
@@ -231,7 +231,7 @@ internal fun deserializeLifecycleSnapshot(payload: ByteArray, limit: Long = 100_
                 val descriptor = super.readClassDescriptor()
                 if (descriptor.name == WebAuthnCredential::class.java.name &&
                     descriptor.serialVersionUID == PARENT_WEBAUTHN_CREDENTIAL_UID &&
-                    descriptor.fields.map { it.name to (it.typeString ?: it.typeCode.toString()) }.toSet() == PARENT_WEBAUTHN_CREDENTIAL_FIELDS
+                    descriptor.fields.map { it.name to (it.typeString ?: it.typeCode.toString()) } == PARENT_WEBAUTHN_CREDENTIAL_FIELDS
                 ) {
                     return ObjectStreamClass.lookup(WebAuthnCredential::class.java)
                 }
