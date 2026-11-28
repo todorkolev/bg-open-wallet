@@ -6,6 +6,7 @@ import java.io.InvalidClassException
 import java.io.ObjectInputFilter
 import java.io.ObjectInputStream
 import java.io.ObjectOutputStream
+import java.io.ObjectStreamClass
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
@@ -203,8 +204,40 @@ internal class JdbcLifecycleStore(
         }
     }
 
-    private fun deserialize(payload: ByteArray, limit: Long): LifecycleSnapshot = ByteArrayInputStream(payload).use { input ->
-        ObjectInputStream(input).use { stream ->
+    private fun deserialize(payload: ByteArray, limit: Long): LifecycleSnapshot =
+        deserializeLifecycleSnapshot(payload, limit)
+
+    private companion object {
+        const val SNAPSHOT_REFERENCES = 100_000L
+        const val LEGACY_SNAPSHOT_REFERENCES = 2_000_000L
+        const val MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
+        const val SELECT_SNAPSHOT = "SELECT CASE WHEN octet_length(payload) <= $MAX_SNAPSHOT_BYTES THEN payload END," +
+            " octet_length(payload) FROM wp_lifecycle_state WHERE singleton_id=1"
+    }
+}
+
+private const val PARENT_WEBAUTHN_CREDENTIAL_UID = 2006805292913767092L
+private val PARENT_WEBAUTHN_CREDENTIAL_FIELDS = setOf(
+    "credentialId" to "Ljava/lang/String;",
+    "origin" to "Ljava/lang/String;",
+    "publicKey" to "Lbg/openwallet/walletprovider/P256PublicJwk;",
+    "signCount" to "J",
+)
+
+internal fun deserializeLifecycleSnapshot(payload: ByteArray, limit: Long = 100_000L): LifecycleSnapshot =
+    ByteArrayInputStream(payload).use { input ->
+        object : ObjectInputStream(input) {
+            override fun readClassDescriptor(): ObjectStreamClass {
+                val descriptor = super.readClassDescriptor()
+                if (descriptor.name == WebAuthnCredential::class.java.name &&
+                    descriptor.serialVersionUID == PARENT_WEBAUTHN_CREDENTIAL_UID &&
+                    descriptor.fields.map { it.name to (it.typeString ?: it.typeCode.toString()) }.toSet() == PARENT_WEBAUTHN_CREDENTIAL_FIELDS
+                ) {
+                    return ObjectStreamClass.lookup(WebAuthnCredential::class.java)
+                }
+                return descriptor
+            }
+        }.use { stream ->
             stream.setObjectInputFilter { info ->
                 if (info.depth() > 64 || info.references() > limit || info.arrayLength() > limit) {
                     ObjectInputFilter.Status.REJECTED
@@ -221,15 +254,6 @@ internal class JdbcLifecycleStore(
             stream.readObject() as? LifecycleSnapshot ?: error("invalid lifecycle state")
         }
     }
-
-    private companion object {
-        const val SNAPSHOT_REFERENCES = 100_000L
-        const val LEGACY_SNAPSHOT_REFERENCES = 2_000_000L
-        const val MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
-        const val SELECT_SNAPSHOT = "SELECT CASE WHEN octet_length(payload) <= $MAX_SNAPSHOT_BYTES THEN payload END," +
-            " octet_length(payload) FROM wp_lifecycle_state WHERE singleton_id=1"
-    }
-}
 
 internal fun jdbcLifecycleService(
     jdbcUrl: String,

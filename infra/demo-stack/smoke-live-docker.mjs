@@ -329,7 +329,7 @@ await check("PostgreSQL 18 and exact Wallet Provider, ABCA and PID Flyway migrat
     "3:V3__multi_unit_entitlement.sql", "4:V4__verifier_wallet_provisioning.sql",
     "5:V5__rights_intake_inbox.sql", "6:V6__wallet_status_rollover.sql",
     "7:V7__hardware_attestation_state.sql", "8:V8__unit_session_challenge.sql",
-    "9:V9__recovery_enrollment_origin.sql",
+    "9:V9__recovery_enrollment_origin.sql", "10:V10__recovery_enrollment_origin_nullable.sql",
   ].join("\n"));
   assert.equal(query("abca", history), "1:V1__abca.sql");
   assert.equal(query("pid", history), [

@@ -112,11 +112,43 @@ private fun testFlywayUpgradeFromV7(database: EmbeddedPostgres) {
             val v9Result = v9.migrate()
             check(v9Result.targetSchemaVersion == "9" && v9Result.migrationsExecuted == 1)
             v9.validate()
+            statement.executeUpdate(
+                """INSERT INTO $schema.wp_bootstrap(attempt_id,binding_digest,account_handle,unit_handle,webauthn_challenge,device_challenge,issued_at,expires_at,disposition)
+                   VALUES ('v9-android-attempt','d2','acc-v9','unit-v9','wc2','dc2','2026-08-24T12:00:00Z','2026-08-24T12:05:00Z','OPEN')""",
+            )
+            statement.executeUpdate(
+                """INSERT INTO $schema.wp_recovery_enrollment(attempt_id,credential_id,public_x,public_y,sign_count,origin)
+                   VALUES ('v9-android-attempt','cred-v9-and','x-v9','y-v9',1,'android:apk-key-hash:TEST')""",
+            )
+            val v10 = flyway("10")
+            val v10Result = v10.migrate()
+            check(v10Result.targetSchemaVersion == "10" && v10Result.migrationsExecuted == 1)
+            v10.validate()
             statement.executeQuery(
                 "SELECT origin FROM $schema.wp_recovery_enrollment WHERE attempt_id='legacy-v8-attempt'",
             ).use { rows ->
                 check(rows.next())
-                check(rows.getString(1) == null) { "legacy V8 row must keep unknown NULL origin after V9" }
+                check(rows.getString(1) == null) { "legacy V8 row must keep unknown NULL origin after V10" }
+            }
+            statement.executeQuery(
+                "SELECT origin FROM $schema.wp_recovery_enrollment WHERE attempt_id='v9-android-attempt'",
+            ).use { rows ->
+                check(rows.next())
+                check(rows.getString(1) == "android:apk-key-hash:TEST") { "V9 android origin must be preserved after V10" }
+            }
+            statement.executeUpdate(
+                """INSERT INTO $schema.wp_bootstrap(attempt_id,binding_digest,account_handle,unit_handle,webauthn_challenge,device_challenge,issued_at,expires_at,disposition)
+                   VALUES ('v10-browser-attempt','d3','acc-v10','unit-v10','wc3','dc3','2026-08-24T12:00:00Z','2026-08-24T12:05:00Z','OPEN')""",
+            )
+            statement.executeUpdate(
+                """INSERT INTO $schema.wp_recovery_enrollment(attempt_id,credential_id,public_x,public_y,sign_count,origin)
+                   VALUES ('v10-browser-attempt','cred-v10-web','x-v10','y-v10',1,'https://selfcare.bg-open-wallet.test')""",
+            )
+            statement.executeQuery(
+                "SELECT origin FROM $schema.wp_recovery_enrollment WHERE attempt_id='v10-browser-attempt'",
+            ).use { rows ->
+                check(rows.next())
+                check(rows.getString(1) == "https://selfcare.bg-open-wallet.test")
             }
         }
     }
@@ -793,7 +825,7 @@ private fun postgresCoordinate(value: ByteArray): ByteArray {
 private fun migrate(database: EmbeddedPostgres) {
     DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
         Files.list(Path.of("src/main/resources/db/migration")).use { paths ->
-            paths.sorted().forEach { path ->
+            paths.sorted(Comparator.comparingInt { it.fileName.toString().substringAfter('V').substringBefore("__").toInt() }).forEach { path ->
                 val migration = Files.readString(path)
                 if (path.fileName.toString() == "V6__wallet_status_rollover.sql") {
                     testStatusMigrationBackfillsIssuedReferences(database, migration)
