@@ -18,6 +18,13 @@ gradle.projectsEvaluated {
             systemProperty 'bgow.wallet-provider.postgres-scratch',
                 new File(System.getenv('TMPDIR'), "wallet-provider-pg-" + Integer.toUnsignedString(root.projectDir.hashCode())).absolutePath
         }
+        def signing = root.project(':device-signing-e2e')
+        ['deviceSigningTest', 'deviceSigningMutationTest'].each { proof ->
+            signing.tasks.named(proof, JavaExec).configure {
+                systemProperty 'bgow.device-signing.postgres-scratch',
+                    new File(System.getenv('TMPDIR'), proof + '-' + Integer.toUnsignedString(root.projectDir.hashCode())).absolutePath
+            }
+        }
     }
     def ids = [
         'svc-verifier', 'svc-val', 'adp-sca', 'ops-keys', 'ops-evidence',
@@ -58,6 +65,23 @@ gradle.projectsEvaluated {
                 '-d', launcher.absolutePath
             args sources.files.sort()
         }
+    }
+    def testClasses = root.layout.buildDirectory.dir('demo-stack-tests')
+    def compileTests = root.tasks.register('compileDemoStackTests', JavaExec) {
+        dependsOn(compileLauncher)
+        mainClass.set('org.jetbrains.kotlin.cli.jvm.K2JVMCompiler')
+        classpath = root.fileTree(gradleLib) { include '*.jar' }
+        doFirst {
+            args '-jvm-target', '25', '-no-stdlib', '-no-reflect',
+                "-Xfriend-paths=${(friends + launcher).join(',')}", '-classpath', (runtime + root.files(launcher)).asPath,
+                '-d', testClasses.get().asFile.absolutePath, new File(stack, 'tests/OperatorJournalTest.kt')
+        }
+    }
+    root.tasks.register('demoOperatorJournalTest', JavaExec) {
+        dependsOn(compileTests)
+        mainClass.set('bg.openwallet.demostack.OperatorJournalTestKt')
+        classpath = runtime + root.files(launcher, testClasses)
+        environment 'BGOW_RUN_ID', 'YWFhYWFhYWFhYWFhYWFhYQ'
     }
     def kcProvider = root.file('infra/iam/keycloak-ops-keys-provider')
     def kcPackage = 'bg/openwallet/infra/iam/keycloakopskeys'

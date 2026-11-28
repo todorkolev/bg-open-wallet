@@ -34,6 +34,7 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.ContentSigner
 import org.bouncycastle.operator.jcajce.JcaContentVerifierProviderBuilder
 import org.bouncycastle.pkcs.PKCS10CertificationRequest
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.node.ArrayNode
 import java.io.ByteArrayOutputStream
@@ -52,6 +53,7 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.X509EncodedKeySpec
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -124,6 +126,7 @@ class SyntheticSigningAuthority(
     private val broker: DeviceSigningBrokerHandle,
     private val earlyRenewalAt: Instant? = null,
     private val statePath: Path? = null,
+    restoreClock: Clock = Clock.systemUTC(),
 ) {
     private data class Challenge(val requestId: String, val csrDigest: String, val value: SyntheticSigningChallenge)
     private data class Replay(val requestId: String, val binding: String, val issued: IssuedSyntheticLeaf, val expiresAt: Instant)
@@ -170,6 +173,40 @@ class SyntheticSigningAuthority(
             renewalIssued = restored["renewalIssued"].asBoolean()
             require(!renewalIssued || enrolments.size >= 2)
             if (!restored["crl"].isNull) restoreCrl(decodeB64Url(text("crl"), "CRL"))
+            restored["replays"]?.let { replays ->
+                restoreReplays(replays, restoreClock.instant())
+                if (byRequest.size < replays.size()) persist(enrolments, renewalIssued, publishedCrl)
+            }
+        }
+    }
+
+    private fun restoreReplays(entries: JsonNode, now: Instant) {
+        require(entries.isObject)
+        val factory = CertificateFactory.getInstance("X.509")
+        for (challenge in entries.propertyNames()) {
+            val entry = entries[challenge]
+            fun field(name: String) = DeviceSigningState.text(entry[name])
+            require(decodeB64Url(challenge, "challenge").size == 32 && entry.isObject &&
+                entry.propertyNames().toSet() == setOf("requestId", "binding", "expiresAt", "leaf", "handle"))
+            val expiresAt = Instant.parse(field("expiresAt"))
+            val challengedAt = expiresAt.minus(Duration.ofHours(24))
+            require(challengedAt.epochSecond >= runStart.epochSecond && challengedAt < teardown)
+            if (expiresAt <= now || now >= teardown) continue
+            val requestId = field("requestId")
+            val binding = field("binding")
+            val handle = field("handle")
+            val enrolment = enrolments.getValue(handle)
+            val der = decodeB64Url(field("leaf"), "leaf")
+            val leaf = factory.generateCertificate(der.inputStream()) as X509Certificate
+            leaf.verify(rootCertificate.publicKey)
+            require(isRequestId(requestId) && binding.matches(HEX_DIGEST) && der.contentEquals(leaf.encoded) &&
+                leaf.issuerX500Principal == rootCertificate.subjectX500Principal && leaf.serialNumber == enrolment.serial &&
+                leaf.notBefore.toInstant() in challengedAt..<challengedAt.plusSeconds(300) &&
+                leaf.notAfter.toInstant() == enrolment.notAfter && sha256Hex(leaf.publicKey.encoded) == enrolment.spkiDigest)
+            val issued = IssuedSyntheticLeaf(SyntheticCertificateChain(der, rootCertificate.encoded), enrolment.serial, binding, handle)
+            val replay = Replay(requestId, binding, issued, expiresAt)
+            require(byRequest.putIfAbsent(requestId, replay) == null)
+            byChallenge[challenge] = replay
         }
     }
 
@@ -192,16 +229,22 @@ class SyntheticSigningAuthority(
         crlNumber = number
     }
 
-    private fun persist(entries: Map<String, Enrolment>, renewed: Boolean, crl: ByteArray?) {
+    private fun persist(
+        entries: Map<String, Enrolment>, renewed: Boolean, crl: ByteArray?, replays: Map<String, Replay> = byChallenge,
+    ) {
         val path = statePath ?: return
         try {
             DeviceSigningState.replace(path, mapOf(
-                "version" to 1, "run" to runId, "root" to b64Url(rootCertificate.encoded),
+                "version" to 2, "run" to runId, "root" to b64Url(rootCertificate.encoded),
                 "enrolments" to entries.mapValues { (_, entry) ->
                     mapOf("serial" to entry.serial.toString(16), "notAfter" to entry.notAfter.toString(),
                         "spkiDigest" to entry.spkiDigest)
                 },
                 "renewalIssued" to renewed, "crl" to crl?.let(::b64Url),
+                "replays" to replays.mapValues { (_, replay) ->
+                    mapOf("requestId" to replay.requestId, "binding" to replay.binding, "expiresAt" to replay.expiresAt.toString(),
+                        "leaf" to b64Url(replay.issued.chain.leafDer), "handle" to replay.issued.revocationHandle)
+                },
             ))
         } catch (failure: Exception) {
             // An I/O error may follow the durable replacement. Resume only from disk.
@@ -220,7 +263,8 @@ class SyntheticSigningAuthority(
             return stored.value
         }
         require(requestId !in byRequest) { "CHALLENGE_REPLAY_CONFLICT_REJECTED" }
-        val value = SyntheticSigningChallenge(randomToken(), now.epochSecond, now.plusSeconds(300).epochSecond)
+        val token = generateSequence(::randomToken).first { it !in challenges && it !in byChallenge }
+        val value = SyntheticSigningChallenge(token, now.epochSecond, now.plusSeconds(300).epochSecond)
         challenges[value.value] = Challenge(requestId, csrDigest, value)
         challengeByRequest[requestId] = value.value
         return value
@@ -279,12 +323,12 @@ class SyntheticSigningAuthority(
         val issued = IssuedSyntheticLeaf(SyntheticCertificateChain(leaf.encoded, rootCertificate.encoded), serial, proofBinding, handle)
         val enrolment = Enrolment(serial, leaf.notAfter.toInstant(), spkiDigest)
         val renewed = renewalIssued || predecessorHandle != null
-        if (statePath != null) persist(enrolments + (handle to enrolment), renewed, publishedCrl)
+        val challengedAt = Instant.ofEpochSecond(challenges.getValue(challenge).value.issuedAt)
+        val entry = Replay(requestId, proofBinding, issued, challengedAt.plus(Duration.ofHours(24)))
+        if (statePath != null) persist(enrolments + (handle to enrolment), renewed, publishedCrl, byChallenge + (challenge to entry))
         serials += serial
         enrolments[handle] = enrolment
         renewalIssued = renewed
-        val challengedAt = Instant.ofEpochSecond(challenges.getValue(challenge).value.issuedAt)
-        val entry = Replay(requestId, proofBinding, issued, challengedAt.plus(Duration.ofHours(24)))
         byChallenge[challenge] = entry
         byRequest[requestId] = entry
         return issued.copyChain()
@@ -301,6 +345,7 @@ class SyntheticSigningAuthority(
     /** The rotation journal replays committed serials here. Publication can only add revocations. */
     @Synchronized internal fun publishCrl(now: Instant, revokedSerials: Collection<BigInteger>): ByteArray {
         requireStateAvailable()
+        purge(now)
         require(revokedSerials.all { it in serials }) { "CERTIFICATE_REVOCATION_HANDLE_REJECTED" }
         val freshAt = crlIssuedAt
         val newSerials = revokedSerials.toSet() - revoked.keys

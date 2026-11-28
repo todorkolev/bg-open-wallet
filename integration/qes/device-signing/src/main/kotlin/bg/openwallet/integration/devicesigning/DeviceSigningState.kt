@@ -13,7 +13,7 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 
-/** The run volume keeps the CA identity and its latest signed CRL in one atomic snapshot. */
+/** The run volume atomically stores CA identity, enrolments, issuance replays and the latest signed CRL. */
 internal object DeviceSigningState {
     private const val maxSize = 16 * 1024 * 1024
     private const val digestSize = 32
@@ -28,8 +28,13 @@ internal object DeviceSigningState {
         val payload = bytes.copyOfRange(digestSize, bytes.size)
         require(sha256(payload).contentEquals(bytes.copyOf(digestSize))) { "SIGNING_CA_STATE_INVALID" }
         return json.readTree(payload).also {
-            require(it.isObject && it.propertyNames().toSet() == setOf("version", "run", "root", "enrolments", "renewalIssued", "crl") &&
-                it["version"].isIntegralNumber && it["version"].asInt() == 1) { "SIGNING_CA_STATE_INVALID" }
+            val fields = setOf("version", "run", "root", "enrolments", "renewalIssued", "crl")
+            require(it.isObject && it["version"]?.isIntegralNumber == true &&
+                when (it["version"].asInt()) {
+                    1 -> it.propertyNames().toSet() == fields
+                    2 -> it.propertyNames().toSet() == fields + "replays"
+                    else -> false
+                }) { "SIGNING_CA_STATE_INVALID" }
         }
     }
 

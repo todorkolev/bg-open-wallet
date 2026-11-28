@@ -347,6 +347,19 @@ await check("PostgreSQL 18 and exact Wallet Provider, ABCA and PID Flyway migrat
     AND table_name IN ('bgow_abca_challenge','bgow_abca_client_status');`), "2");
 });
 
+await check("PID migration receives only the saga key from its protected environment file", () => {
+  const file = new URL(".runtime/pid-migrate.env", import.meta.url);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const pidKeys = names => names.filter(name => name.startsWith("BGOW_PID_")).sort();
+  const envNames = (service) => JSON.parse(execFileSync("docker", ["inspect", "--format",
+    "{{json .Config.Env}}", compose("ps", "--all", "--quiet", service)], { encoding: "utf8", timeout: 10_000 }))
+    .map(setting => setting.split("=", 1)[0]);
+  const sagaKey = "BGOW_PID_SAGA_ENCRYPTION_KEY_BASE64";
+  assert.deepEqual(runtime("pid-migrate.env").toString().trimEnd().split("\n").map(setting => setting.split("=", 1)[0]), [sagaKey]);
+  assert.deepEqual(pidKeys(envNames("migrate")), [sagaKey]);
+  assert.equal(pidKeys(envNames("svc-pid")).filter(name => name.endsWith("_PRIVATE_KEY_PKCS8")).length, 5);
+});
+
 await check("PostgreSQL 18 isolates Wallet Provider and PID runtime database privileges", () => {
   const passwords = [settings.BGOW_WP_DATABASE_PASSWORD, settings.BGOW_PID_DATABASE_PASSWORD, settings.BGOW_DEMO_MIGRATION_PASSWORD];
   assert.ok(passwords.every((password) => /^[A-Za-z0-9_-]{43}$/.test(password)));
@@ -438,10 +451,6 @@ await check("Wallet Provider activates a real unit and PID signs and activates b
   const projection = readPidProjection();
   originalPidLayouts = projection.lists;
   assert.equal(Object.keys(originalPidLayouts).length, 2);
-  assert.deepEqual(Object.keys(projection.activations), Object.keys(originalPidLayouts));
-  for (const bitmap of Object.values(projection.activations)) {
-    assert.ok(statusValues({ bits: 1, lst: bitmap }, 1).every(value => value === 0));
-  }
   for (const list of Object.values(originalPidLayouts)) {
     const values = statusValues(list, 2);
     assert.equal(values.filter(value => value === 1).length, 2048);
@@ -468,7 +477,7 @@ await check("Wallet Provider activates a real unit and PID signs and activates b
     issuedPid = await issueLivePid({ runId, runtime, settings, url, call, form, json, status,
       internalRequest, compose, fixtureJws, sha256, waitForWalletStatus,
       post: async (target, input, headers) => {
-        if (target.pathname.endsWith("/credential") && input.credential_configuration_id === "pid_sd_jwt_vc_v1") {
+        if (target.pathname.endsWith("/credential") && input.credential_configuration_id === "pid_mdoc_v1") {
           const previous = readPidProjection().iat;
           await waitForFile(readPidProjection, payload => payload.iat > previous);
           compose("pause", "pid-status");
@@ -483,19 +492,23 @@ await check("Wallet Provider activates a real unit and PID signs and activates b
         const snapshot = readPidProjection();
         assert.ok(snapshot.exp > Date.now() / 1_000);
         assert.equal(statusValues(snapshot.lists[pending.list.uri], 2)[pending.list.idx], 0);
-        assert.equal(pidActivated(snapshot, pending.list), false);
+        assert.deepEqual(snapshot.lists, originalPidLayouts);
         const result = await submitPidPresentation(pending);
         assert.equal(result.state, "INVALID");
         assert.deepEqual(result.claims, {});
         assert.ok(result.findingCodes.includes("STATUS_INVALID"));
         compose("unpause", "pid-status");
         paused = false;
-        await waitForPidStatus(1, pending.list, false);
       },
     });
   } finally {
     if (paused) compose("unpause", "pid-status");
   }
+  const { payload: receipt } = compactJws(issuedPid.receipt, pin("pid-receipt"));
+  assert.equal(receipt.issuance_transaction_id, issuedPid.issuanceId);
+  const { payload: binding } = compactJws(issuedPid.binding, pin("pid-receipt"));
+  assert.deepEqual(binding, { run_id: runId, activation_receipt_sha256: sha256(issuedPid.receipt).toString("hex"),
+    sd_jwt_issuer_token_sha256: sha256(issuedPid.jwt).toString("hex") });
 });
 
 await check("Wallet and PID status publishers retain their decoy layouts across restarts", async () => {
@@ -504,13 +517,10 @@ await check("Wallet and PID status publishers retain their decoy layouts across 
     return compactJws(runtime(`wallet-status/${kind}.jwt`).toString(), key).payload;
   };
   const walletBefore = ["wia", "ka"].map(walletList);
-  // Pair activation and the next bulk publication are asynchronous.
-  await waitForPidStatus(0);
+  const activationSnapshot = readPidProjection().iat;
+  await waitForFile(readPidProjection, payload => payload.iat > activationSnapshot);
   const pidBefore = readPidProjection();
   assert.deepEqual(pidBefore.lists, originalPidLayouts);
-  for (const bitmap of Object.values(pidBefore.activations)) {
-    assert.equal(statusValues({ bits: 1, lst: bitmap }, 1).filter(value => value === 1).length, 1);
-  }
   compose("restart", "svc-wp", "pid-status");
   await waitForService("svc-wp");
   await waitForService("pid-status");
@@ -520,7 +530,6 @@ await check("Wallet and PID status publishers retain their decoy layouts across 
   }
   const pidAfter = await waitForFile(readPidProjection, payload => payload.iat > pidBefore.iat);
   assert.deepEqual(pidAfter.lists, pidBefore.lists);
-  assert.deepEqual(pidAfter.activations, pidBefore.activations);
 });
 
 function presentIssuedPid(request, credential = issuedPid) {
@@ -528,10 +537,11 @@ function presentIssuedPid(request, credential = issuedPid) {
   const disclosures = credential.disclosures.filter((entry) => required.has(JSON.parse(b64(entry))[1]));
   assert.equal(disclosures.length, required.size);
   const presentation = [credential.jwt, ...disclosures, ""].join("~");
-  return presentation + fixtureJws({ typ: "kb+jwt" }, {
+  const token = presentation + fixtureJws({ typ: "kb+jwt" }, {
     aud: request.client_id, iat: Math.floor(Date.now() / 1_000), nonce: request.nonce,
     sd_hash: sha256(presentation).toString("base64url"),
   }, credential.holder);
+  return credential.receipt ? [token, credential.receipt, credential.binding].join("!") : token;
 }
 
 function statusValues(list, bits) {
@@ -547,18 +557,15 @@ function statusValues(list, bits) {
 
 function readPidProjection() {
   const key = createPublicKey({ key: runtime("wallet-material/demo-pid-status.pub"), format: "der", type: "spki" });
-  return compactJws(runtime("pid-status/current.jws").toString(), key).payload;
+  const { payload } = compactJws(runtime("pid-status/current.jws").toString(), key);
+  assert.deepEqual(Object.keys(payload).sort(), ["exp", "iat", "lists", "run_id"]);
+  return payload;
 }
 
-function pidActivated(payload, { uri, idx }) {
-  return statusValues({ bits: 1, lst: payload.activations[uri] }, 1)[idx] === 1;
-}
-
-async function waitForPidStatus(expected, list = issuedPid.list, activated = true) {
+async function waitForPidStatus(expected, list = issuedPid.list) {
   const payload = await waitForFile(readPidProjection,
     (payload) => payload.run_id === runId && payload.exp > Date.now() / 1_000 &&
-      payload.lists[list.uri] && statusValues(payload.lists[list.uri], 2)[list.idx] === expected &&
-      pidActivated(payload, list) === activated);
+      payload.lists[list.uri] && statusValues(payload.lists[list.uri], 2)[list.idx] === expected);
   return statusValues(payload.lists[list.uri], 2);
 }
 
@@ -776,6 +783,35 @@ await check("Kotlin Trust serves healthy, independently verified projection and 
   }
 });
 
+await check("Trusted-time refresh uses the edge's pinned socket address", async () => {
+  const inspect = (service, format) => execFileSync("docker", ["inspect", "--format", format,
+    compose("ps", "--quiet", service)], { encoding: "utf8", timeout: 10_000 }).trim();
+  const edgeAddress = inspect("edge-nginx", '{{(index .NetworkSettings.Networks "bgow-demo-stack_workloads").IPAddress}}');
+  assert.match(edgeAddress, /^\d+\.\d+\.\d+\.\d+$/);
+  assert.ok(JSON.parse(inspect("svc-trust", "{{json .Config.Env}}")).includes(`BGOW_TRUST_REFRESH_TRUSTED_PROXY_IP=${edgeAddress}`));
+  assert.match(compose("exec", "-T", "edge-nginx", "nginx", "-T"), /proxy_set_header X-Forwarded-For \$remote_addr;/);
+  const time = compactJws((await call(url("trust", `/trusted-time/${runId}/current.jws`))).text, pin("trusted-time"));
+  const challenge = opaque(32);
+  const refreshPath = `/trusted-time/${runId}/refresh`;
+  const refresh = {
+    profile_id: time.payload.profile_id, run_id: runId, client_challenge: challenge,
+  };
+  const contentType = "application/vnd.bg-open-wallet.trusted-time-refresh-request.v1+jcs";
+  const accept = "application/vnd.bg-open-wallet.trusted-time-refresh-proof.v1+jws";
+  const direct = compose("exec", "-T", "edge-nginx", "curl", "--silent", "--show-error", "--noproxy", "*",
+    "--tlsv1.3", "--tls-max", "1.3", "--cacert", "/run/tls/root-ca.pem",
+    "--connect-to", "trust.bg-open-wallet.test:8443:svc-trust:8443",
+    "--header", `Content-Type: ${contentType}`, "--header", `Accept: ${accept}`,
+    "--data-binary", canonicalize(refresh), "--write-out", "\n%{http_code}", `https://trust.bg-open-wallet.test:8443${refreshPath}`);
+  const [error, code] = direct.split("\n");
+  assert.equal(code, "403");
+  assert.equal(JSON.parse(error).code, "WRONG_BODY");
+  const response = status(await post(url("trust", refreshPath), refresh, { "content-type": contentType, accept }), 200);
+  const proof = compactJws(response.text, pin("trusted-time"));
+  assert.equal(proof.payload.client_challenge, challenge);
+  assert.equal(proof.payload.run_id, runId);
+});
+
 await check("CTR-044 Device Signing serves a 256-bit challenge and a CA-signed CRL", async () => {
   assert.equal(json(await call(url("trust", "/device-signing-health"))).status, "UP");
   const path = `/device-signing/${runId}`;
@@ -811,12 +847,15 @@ await check("Device Signing serves the revoked serial and monotonic CRL on its f
   const proof = fixtureJws({
     kid: sha256(spki).toString("base64url"), typ: "application/vnd.bg-open-wallet.device-certificate-challenge-proof.v1+jws",
   }, { ...binding, certificate_challenge: challenge, domain: "BGOW_DEVICE_CERTIFICATE_CHALLENGE_V1" }, keys.privateKey);
-  const issued = json(await post(url("trust", path + "/issue"), {
+  const issueUrl = url("trust", path + "/issue");
+  const issue = {
     ...runFields, request_id: binding.request_id, challenge, csr_der: csr.toString("base64url"),
     target_spki_digest: sha256(spki).toString("hex"), compact_target_key_jws: proof,
-  }));
-  const leaf = new X509Certificate(b64(issued.leaf_der));
-  const root = new X509Certificate(b64(issued.chain[0]));
+  };
+  const issued = status(await post(issueUrl, issue), 200);
+  const issuedBody = JSON.parse(issued.text);
+  const leaf = new X509Certificate(b64(issuedBody.leaf_der));
+  const root = new X509Certificate(b64(issuedBody.chain[0]));
   assert.ok(leaf.verify(root.publicKey));
   const readCrl = async () => {
     const { bytes } = status(await call(url("trust", path + "/crl.crl")), 200);
@@ -831,7 +870,7 @@ await check("Device Signing serves the revoked serial and monotonic CRL on its f
   };
   const initial = await readCrl();
   assert.equal(json(await post(url("trust", path + "/revoke"), {
-    ...runFields, revocation_handle: issued.revocation_handle,
+    ...runFields, revocation_handle: issuedBody.revocation_handle,
   })).status, "REVOKED");
   const before = await readCrl();
   assert.equal(before.number, initial.number + 1n);
@@ -840,6 +879,7 @@ await check("Device Signing serves the revoked serial and monotonic CRL on its f
   await waitForService("svc-device-signing");
   const first = await readCrl();
   assert.deepEqual(first, before);
+  assert.deepEqual(status(await post(issueUrl, issue), 200).bytes, issued.bytes);
 });
 
 await check("Real Kotlin PID Provider serves issuer metadata through Nginx", async () => {
@@ -1165,8 +1205,8 @@ await check("RP checker commits canonical registration and the Verifier denies a
     headers: { cookie: audit.cookie },
   })).tables;
   assert.ok(tables[0].rows.some(({ hopId }) => hopId === approval.auditReference));
-  const operatorJournal = JSON.parse(runtime("operator-state/rp-registrar/rp-registrar.json"));
-  const operatorCommit = operatorJournal.changes.find(change => change.reference === suspension.reference).committed;
+  const operatorIndex = JSON.parse(runtime("operator-state/rp-registrar/rp-registrar-index.json"));
+  const operatorCommit = operatorIndex.completed[suspension.reference].committed;
   assert.equal(operatorCommit.maker, maker.account.id);
   assert.equal(operatorCommit.checker, checker.account.id);
   const registryJournal = JSON.parse(runtime("operator-state/rp-registrar/rp-synthetic-full-v1.json"));
@@ -1299,13 +1339,20 @@ await check("Operator pending capacity is bounded per maker and an expired propo
   const proposal = index => ({ action: "TRIAGE", reference: `INCIDENT-QUOTA-${index}`, version: 0 });
   const expiring = await propose(proposal(0), { lifetime: 12 });
   for (let index = 1; index < 8; index++) await propose(proposal(index));
+  const auditPath = "operator-state/incident/incident-audit.ndjson";
+  const before = runtime(auditPath);
   assert.equal(json(await command(maker, proposal(8)), 409).reason, "BACKEND_UNAVAILABLE");
   await delay(Math.max(0, Date.parse(expiring.expiresAt) - Date.now() + 150));
   assert.equal(await row(checker, expiring.reference), undefined);
   await propose(proposal(8));
   assert.equal(json(await command(maker, proposal(9)), 409).reason, "BACKEND_UNAVAILABLE");
-  const journal = JSON.parse(runtime("operator-state/incident/incident.json"));
-  assert.ok(journal.changes.find(change => change.reference === expiring.reference).requested);
+  const index = JSON.parse(runtime("operator-state/incident/incident-index.json"));
+  assert.equal(Object.keys(index.active).length, 8);
+  assert.equal(index.active[expiring.reference], undefined);
+  const after = runtime(auditPath);
+  assert.deepEqual(after.subarray(0, before.length), before);
+  assert.ok(before.toString().trimEnd().split("\n").map(JSON.parse)
+    .some(record => record.change.reference === expiring.reference && record.events[0]?.event === "OPERATION_REQUESTED"));
 });
 
 await check("Self-Care serves static assets and enforces Wallet Provider BFF origin and sessions", async () => {

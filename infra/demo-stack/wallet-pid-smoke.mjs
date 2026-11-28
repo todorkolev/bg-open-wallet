@@ -213,5 +213,7 @@ export async function issueLivePid({ runId, runtime, settings, url, call, form, 
     }, activationProof, key.privateKey)),
   }));
   assert.match(receipt.receipt, /^[^.]+\.[^.]+\.[^.]+$/);
-  return issuedCredential;
+  const { binding } = json(await post(url("pid", "/demo/pid-activation-binding"), { receipt: receipt.receipt }));
+  assert.match(binding, /^[^.]+\.[^.]+\.[^.]+$/);
+  return { ...issuedCredential, receipt: receipt.receipt, binding };
 }

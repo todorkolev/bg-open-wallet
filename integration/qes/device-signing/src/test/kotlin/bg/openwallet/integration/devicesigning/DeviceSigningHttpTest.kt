@@ -216,7 +216,8 @@ internal fun checkSigningRestart(runId: String, start: Instant, assertThat: (Boo
     val state = directory.resolve("authority.state")
     try {
         val (binding, rootDer, broker) = testRoot(runId, start, start.plus(Duration.ofDays(2)))
-        fun reopen() = SyntheticSigningAuthority(binding, rootDer, broker, statePath = state)
+        fun reopen(at: Instant = start) =
+            SyntheticSigningAuthority(binding, rootDer, broker, statePath = state, restoreClock = Clock.fixed(at, ZoneOffset.UTC))
         val original = reopen()
         val factory = CertificateFactory.getInstance("X.509")
         fun parse(bytes: ByteArray) = (factory.generateCRL(bytes.inputStream()) as X509CRL).also {
@@ -225,26 +226,48 @@ internal fun checkSigningRestart(runId: String, start: Instant, assertThat: (Boo
         fun number(bytes: ByteArray) = org.bouncycastle.asn1.ASN1Integer.getInstance(
             org.bouncycastle.cert.X509CRLHolder(bytes).getExtension(Extension.cRLNumber).parsedValue,
         ).longValueExact()
-        fun enrol(): IssuedSyntheticLeaf {
+        fun enrol(): Pair<IssuedSyntheticLeaf, Map<String, String>> {
             val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
             val csr = JcaPKCS10CertificationRequestBuilder(X500Name(""), key.public)
                 .build(JcaContentSignerBuilder("SHA256withECDSA").build(key.private)).encoded
             val id = b64Url(sha256(csr).copyOf(16))
             val challenge = original.challenge(id, sha256Hex(csr), start)
-            val proof = challengeProof(key, key, runId, id, challenge.value, csr).toByteArray()
-            return original.issue(csr, proof, challenge, id, start)
+            val proof = challengeProof(key, key, runId, id, challenge.value, csr)
+            return original.issue(csr, proof.toByteArray(), challenge, id, start) to
+                mapOf("run_id" to runId, "profile_id" to DeviceSigningCanon.SIGNING_PROFILE_ID, "request_id" to id,
+                    "challenge" to challenge.value, "csr_der" to b64Url(csr), "target_spki_digest" to sha256Hex(key.public.encoded),
+                    "compact_target_key_jws" to proof)
         }
 
         val initial = original.crl(start)
-        val revoked = enrol()
-        val enrolled = enrol()
+        val (revoked, _) = enrol()
+        val (enrolled, issueRequest) = enrol()
         original.revoke(revoked.revocationHandle, start.plusSeconds(1))
         val before = original.crl(start.plusSeconds(1))
         assertThat(number(before) == number(initial) + 1, "revocation advances the CRL number")
         assertThat(SyntheticSigningAuthority.persistedRoot(state, runId)?.contentEquals(rootDer) == true, "exact CA root restored")
 
-        val recovered = reopen()
-        DeviceSigningHttpHandler(recovered, Clock.fixed(start.plusSeconds(2), ZoneOffset.UTC))
+        val recovered = reopen(start.plusSeconds(2))
+        fun replay(authority: SyntheticSigningAuthority, at: Instant): HttpResponse<ByteArray> {
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/device-signing/", DeviceSigningHttpHandler(authority, Clock.fixed(at, ZoneOffset.UTC)))
+            server.start()
+            try {
+                val request = HttpRequest.newBuilder(URI("http://127.0.0.1:${server.address.port}/device-signing/$runId/issue"))
+                    .timeout(Duration.ofSeconds(4)).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(jcsObject(*issueRequest.map { it.key to jcsString(it.value) }.toTypedArray())))
+                    .build()
+                return HttpClient.newHttpClient().use { it.send(request, HttpResponse.BodyHandlers.ofByteArray()) }
+            } finally {
+                server.stop(0)
+            }
+        }
+        val retry = replay(recovered, start.plusSeconds(301))
+        val replayed = ObjectMapper().readTree(retry.body())
+        assertThat(retry.statusCode() == 200 &&
+            replayed["leaf_der"].asString() == b64Url(enrolled.chain.leafDer) &&
+            replayed["revocation_handle"].asString() == enrolled.revocationHandle,
+            "lost HTTP issuance response replays its exact leaf DER and revocation handle after restart and challenge expiry")
         val first = recovered.crl(start.plusSeconds(2))
         assertThat(first.contentEquals(before) && parse(first).revokedCertificates.single().serialNumber == revoked.serial,
             "first post-restart CRL preserves its bytes, number and revocation")
@@ -255,6 +278,10 @@ internal fun checkSigningRestart(runId: String, start: Instant, assertThat: (Boo
             "restored enrolments can be revoked and advance the signed CRL")
         assertThat(runCatching { SyntheticSigningAuthority.persistedRoot(state, "other-run") }.isFailure,
             "state from another run is refused")
+        val expiredAt = start.plus(Duration.ofHours(24))
+        val expired = replay(reopen(expiredAt), expiredAt)
+        assertThat(expired.statusCode() == 400 && ObjectMapper().readTree(expired.body())["code"].asString() == "SIGNING_CA_CHALLENGE_REPLAY" &&
+            DeviceSigningState.read(state)?.get("replays")?.isEmpty == true, "restart removes expired replay records without reviving consumed challenges")
         val corrupt = Files.readAllBytes(state).apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
         Files.write(state, corrupt)
         assertThat(runCatching { reopen() }.isFailure, "corrupt state is refused before handler startup")

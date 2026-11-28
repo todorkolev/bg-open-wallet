@@ -76,7 +76,7 @@ elif [[ $current_owner != "$checkout_id $BGOW_RUN_ID" ]]; then
   exit 1
 fi
 if [[ ! -e .runtime/prepared ]]; then
-  rm -rf -- .runtime/{tls,wallet-material,wallet-status,pid-status,material,pid.env,pid.env.new}
+  rm -rf -- .runtime/{tls,wallet-material,wallet-status,pid-status,material,pid.env,pid.env.new,pid-migrate.env,pid-migrate.env.new}
   mkdir -p .runtime/material
 
   ./generate-certs.sh
@@ -151,13 +151,19 @@ if [[ ! -s .runtime/pid.env ]]; then
     -cp "$local_cp" bg.openwallet.demostack.MainKt pid-material .runtime/wallet-material > .runtime/pid.env.new
   mv -- .runtime/pid.env.new .runtime/pid.env
 fi
+sed -n '/^BGOW_PID_SAGA_ENCRYPTION_KEY_BASE64=/p' .runtime/pid.env > .runtime/pid-migrate.env.new
+test -s .runtime/pid-migrate.env.new
+chmod 0600 .runtime/pid-migrate.env.new
+mv -- .runtime/pid-migrate.env.new .runtime/pid-migrate.env
 sed -n 's/^BGOW_PID_IACA_CERTIFICATE_DER=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-iaca.der
 sed -n 's/^BGOW_PID_SD_JWT_PUBLIC_KEY_X509=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-sd-jwt.pub
+sed -n 's/^BGOW_PID_RECEIPT_PUBLIC_KEY_X509=//p' .runtime/pid.env | base64 -d > .runtime/material/pid-receipt.pub
 sed -n '/^BGOW_PLANNED_TEARDOWN=/p' .runtime/pid.env > .runtime/wallet.env
 test -s .runtime/wallet.env
 test -s .runtime/material/pid-iaca.der
 test -s .runtime/material/pid-sd-jwt.pub
-chmod 0644 .runtime/material/pid-iaca.der .runtime/material/pid-sd-jwt.pub
+test -s .runtime/material/pid-receipt.pub
+chmod 0644 .runtime/material/pid-iaca.der .runtime/material/pid-sd-jwt.pub .runtime/material/pid-receipt.pub
 
 mkdir -p .runtime/web/packages/testkit
 cp -R "$repo/packages/testkit/demo" .runtime/web/packages/testkit/

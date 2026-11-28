@@ -22,17 +22,20 @@ import bg.openwallet.incidentorchestration.ReliabilityImpact
 import bg.openwallet.incidentorchestration.VerifiedIncidentPrincipal
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Clock
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
-internal class DemoIncidentAuthority(private val directory: Path) : AutoCloseable {
+internal class TerminalIncidentDispatch : RuntimeException()
+
+internal class DemoIncidentAuthority(private val directory: Path, timeSource: Clock) : AutoCloseable {
     private val caseRefs = directory.resolve("incident-references.json")
     private val finding = IncidentFinding.POSSIBLE_COMPROMISE
     private val impact = ReliabilityImpact.AFFECTED
     private val containmentDecision = ContainmentDecision.ISOLATE_SYNTHETIC_CONTROL
     private val proofBindings = mutableMapOf<String, Pair<String, VerifiedIncidentPrincipal>>()
-    private val notification = GovernedIncidentNotification(run, clock::instant)
-    private val service = FullIncidentOrchestration(directory.resolve("incident-orchestration.log"), run, clock::instant,
+    private val notification = GovernedIncidentNotification(run, timeSource::instant)
+    private val service = FullIncidentOrchestration(directory.resolve("incident-orchestration.log"), run, timeSource::instant,
         { digest, proof -> proofBindings[proof]?.takeIf { it.first == digest }?.second },
         { execution, decision ->
             val receipt = directory.resolve("containment/$execution.receipt")
@@ -103,13 +106,22 @@ internal class DemoIncidentAuthority(private val directory: Path) : AutoCloseabl
                     requireCommitted(service.contain(command(IncidentPhase.CONTAINMENT), case))
                 }
                 "REQUEST_REVOCATION_NOTICE" ->
-                    requireCommitted(service.dispatch(command(IncidentPhase.DISPATCH), case, Recipient.REGISTERED_RPS))
+                    requireCommitted(service.dispatch(command(IncidentPhase.DISPATCH), case, Recipient.REGISTERED_RPS), dispatch = true)
                 else -> throw OperatorRefusal("ACTION_REFUSED")
             }
         } finally {
             proofBindings.clear()
         }
-        return checkNotNull(rows().singleOrNull { it["reference"] == reference })
+        return checkNotNull(find(reference))
+    }
+
+    fun find(reference: String): JsonObject? {
+        val recorded = references()[reference]?.let(::jsonObject) ?: return null
+        val caseId = UUID.fromString(recorded.getValue("caseId") as String)
+        val timeline = service.audit().filter { it.caseId == caseId }
+        return if (timeline.any { it.phase == IncidentPhase.TRIAGE && it.state == IncidentProgressState.COMMITTED }) {
+            row(reference, recorded, timeline)
+        } else null
     }
 
     fun rows(): List<JsonObject> {
@@ -156,9 +168,10 @@ internal class DemoIncidentAuthority(private val directory: Path) : AutoCloseabl
         })
     }
 
-    private fun requireCommitted(result: FullIncidentResult): IncidentProgress = progress(result).also {
+    private fun requireCommitted(result: FullIncidentResult, dispatch: Boolean = false): IncidentProgress = progress(result).also {
         if (it.state != IncidentProgressState.COMMITTED) {
             if (it.reason in setOf(IncidentProgressReason.DEADLINE_EXPIRED, IncidentProgressReason.FINAL_FAILURE)) {
+                if (dispatch) throw TerminalIncidentDispatch()
                 throw OperatorRefusal("PACKAGE_REJECTED")
             }
             throw OperatorRefusal("RECEIVER_OUTCOME_UNKNOWN", 503)

@@ -103,7 +103,7 @@ services:
     <<: *jvm
     command: [migrate]
     env_file:
-      - path: .runtime/pid.env
+      - path: .runtime/pid-migrate.env
         required: false
     environment:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
@@ -155,6 +155,7 @@ services:
       - ./.runtime/rp-projection:/run/rp-projection:ro
       - ./.runtime/material/pid-iaca.der:/run/material/pid-iaca.der:ro
       - ./.runtime/material/pid-sd-jwt.pub:/run/material/pid-sd-jwt.pub:ro
+      - ./.runtime/material/pid-receipt.pub:/run/material/pid-receipt.pub:ro
       - ./.runtime/wallet-material/demo-pid-status.pub:/run/material/demo-pid-status.pub:ro
       - ./.runtime/pid-status:/run/pid-status:ro
       - &verifier-state
@@ -219,6 +220,9 @@ services:
   svc-trust:
     <<: *jvm
     command: [trust]
+    environment:
+      BGOW_RUN_ID: ${BGOW_RUN_ID:-}
+      BGOW_TRUST_REFRESH_TRUSTED_PROXY_IP: *edge-address
     volumes:
       - ./.runtime/tls/workload.p12:/run/tls/workload.p12:ro
       - ./.runtime/material/trust-projection.key:/run/material/trust-projection.key:ro

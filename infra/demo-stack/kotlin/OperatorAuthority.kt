@@ -24,6 +24,7 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.security.interfaces.ECPublicKey
 import java.time.Instant
+import java.time.Clock
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
@@ -38,8 +39,8 @@ internal data class CheckedApproval(
     val makerExpiry: Instant, val checkerExpiry: Instant,
 )
 
-internal class OperatorApprovalPins {
-    private val document = parseJson(Files.readAllBytes(material.resolve("operator-approval-keys.json")))
+internal class OperatorApprovalPins(path: Path = material.resolve("operator-approval-keys.json")) {
+    private val document = parseJson(Files.readAllBytes(path))
     private val pins = jsonObject(document["keys"])
     private val registrars = jsonObject(document["registrars"])
 
@@ -51,14 +52,17 @@ internal class OperatorApprovalPins {
 }
 
 private val registryActions = setOf("REGISTER_RP", "SUSPEND_RP", "REINSTATE_RP", "REGISTER_PROVIDER")
-private const val maxPendingChanges = 512
 private const val maxPendingPerMaker = 8
 
 /** Validates the workforce proofs and hands each checked command to its owning module. */
-internal class DemoOperatorAuthority(private val module: OperatorModule, private val stateDirectory: Path) : AutoCloseable {
-    private val state = stateDirectory.resolve("${module.id}.json")
-    private val pins = OperatorApprovalPins()
+internal class DemoOperatorAuthority(
+    private val module: OperatorModule,
+    private val stateDirectory: Path,
+    private val timeSource: Clock = clock,
+    private val pins: OperatorApprovalPins = OperatorApprovalPins(),
+) : AutoCloseable {
     private val runId = run
+    private val journal = OperatorJournal(stateDirectory, module.id, runId)
     private val rp = if (module == OperatorModule.RP) DemoRpAuthority(stateDirectory, pins).also { it.publish() } else null
     private val rpProfilesByReference by lazy {
         rpProfiles.map { CanonicalRpProfile.load(it) }.flatMap { profile ->
@@ -66,7 +70,11 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         }.toMap()
     }
     private val provider = if (module == OperatorModule.PROVIDER) DemoProviderAuthority(stateDirectory, pins) else null
-    private val incident = if (module == OperatorModule.INCIDENT) DemoIncidentAuthority(stateDirectory) else null
+    private val incident = if (module == OperatorModule.INCIDENT) DemoIncidentAuthority(stateDirectory, timeSource) else null
+
+    init {
+        if (module != OperatorModule.AUDIT) locked { journal.load(timeSource.instant()) }
+    }
 
     override fun close() { incident?.close() }
 
@@ -81,19 +89,24 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
                 require(fields.size == 2 && fields[0] in setOf("event", "outcome"))
                 fields[0] to URLDecoder.decode(fields[1], Charsets.UTF_8)
             }.orEmpty().toMap()
-            val events = OperatorModule.entries.filter { it != OperatorModule.AUDIT }.flatMap { other ->
-                journal(stateDirectory.resolve(other.id).resolve("${other.id}.json")).flatMap { change ->
-                    listOfNotNull(change["requested"], change["committed"]).map(::jsonObject)
+            val order = compareBy<JsonObject> { it["occurredAt"] as String }
+            val events = java.util.PriorityQueue(order)
+            for (other in OperatorModule.entries.filter { it != OperatorModule.AUDIT }) {
+                OperatorJournal(stateDirectory.resolve(other.id), other.id, runId).events { row ->
+                    if (filters.all { (field, value) -> row[field] == value }) {
+                        events.add(row)
+                        if (events.size > 200) events.poll()
+                    }
                 }
             }
-            return mapOf("events" to events.filter { row -> filters.all { (field, value) -> row[field] == value } }
-                .sortedByDescending { it["occurredAt"] as String }.take(200))
+            return mapOf("events" to events.sortedWith(order.reversed()))
         }
         require(query == null)
-        val changes = journal(state)
+        val time = timeSource.instant()
+        val changes = locked { journal.load(time).changes() }
         val models = changes.filter { it["committed"] != null }.mapNotNull { it["result"]?.let(::jsonObject) }
-        val time = clock.instant()
-        val projections = changes.filter { it["committed"] != null || it.isPending(time) }.takeLast(200).map { change ->
+        val projections = changes.filter { it["committed"] != null || it.isPending(time) }
+            .sortedBy { jsonObject(it["requested"])["occurredAt"] as String }.takeLast(200).map { change ->
             val details = jsonObject(change["details"])
             val command = details["registryDigest"]?.let {
                 mapOf("registryDigest" to it, "registryCommand" to canonical(change.getValue("registryCommands")!!).toString(Charsets.UTF_8))
@@ -117,9 +130,11 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
     }
 
     @Synchronized
-    fun write(actor: OperatorActor, command: JsonObject): Pair<Int, JsonObject> =
+    fun write(actor: OperatorActor, command: JsonObject): Pair<Int, JsonObject> = locked { commit(actor, command) }
+
+    private fun <T> locked(action: () -> T): T =
         FileChannel.open(stateDirectory.resolve(".write.lock"), CREATE, WRITE).use { channel ->
-            channel.lock().use { commit(actor, command) }
+            channel.lock().use { action() }
         }
 
     private fun commit(actor: OperatorActor, command: JsonObject): Pair<Int, JsonObject> {
@@ -132,9 +147,10 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         require(command.keys == setOf("action", "reference", "version", "approval") + extra)
         val details = mapOf("action" to action, "reference" to reference, "version" to version) +
             extra.associateWith { field -> command[field] as? String ?: throw OperatorRefusal("INVALID_INPUT", 400) }
-        val changes = journal(state)
+        val time = timeSource.instant().truncatedTo(ChronoUnit.SECONDS)
+        val state = journal.load(time)
         val checker = action == "APPROVE_CHANGE"
-        val prior = if (checker) changes.singleOrNull { it["reference"] == reference }
+        val prior = if (checker) (state.active[reference] ?: state.completed[reference])
             ?: throw OperatorRefusal("MISSING_APPROVAL") else null
         val approved = prior?.get("details")?.let(::jsonObject)
         val registry = (approved?.get("action") ?: action) in registryActions
@@ -144,7 +160,6 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         // Only the exact, already-authorized dispatch can reuse an expired proof.
         val originalDispatchProof = reconcile && prior["checker"] == actor.subject &&
             submittedProofDigest != null && submittedProofDigest == prior["dispatchProofDigest"]
-        val time = clock.instant().truncatedTo(ChronoUnit.SECONDS)
         val proof = verifyApproval(actor, command["approval"], digest(canonical(details)), prior?.get("digest") as String?,
             time, registry, checker, originalDispatchProof)
         val makerDetails = if (registry && !checker) {
@@ -157,13 +172,15 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         val changeDigest = if (checker) prior!!.getValue("digest") as String else digest(canonical(makerDetails))
         if (proof.change != changeDigest) throw OperatorRefusal("INVALID_APPROVAL")
         val proofId = digest(canonical(listOf(actor.subject, proof.id)))
-        val repeated = changes.firstOrNull { it["makerProof"] == proofId || it["checkerProof"] == proofId }
-        if (repeated != null && !(repeated === prior && originalDispatchProof)) {
+        if (originalDispatchProof && version == 1L && prior["refused"] != null) {
+            throw OperatorRefusal(prior.getValue("refusalCode") as String)
+        }
+        if (proofId in state.proofs && !originalDispatchProof) {
             throw OperatorRefusal("APPROVAL_REPLAYED")
         }
         if (prior == null) {
-            requireDispatchAvailable(changes, details)
-            val pendingChanges = changes.filter { it.isPending(time) }
+            requireDispatchAvailable(state.changes(), details)
+            val pendingChanges = state.active.values
             if (pendingChanges.count { it["maker"] == actor.subject } >= maxPendingPerMaker) {
                 throw OperatorRefusal("BACKEND_UNAVAILABLE", 429)
             }
@@ -179,12 +196,12 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
                 "purpose" to purpose, "expires" to expires.toString(), "makerExpires" to proof.expiry.toString(),
                 "requested" to (event("OPERATION_REQUESTED", "PENDING", time) + ("maker" to actor.subject))) +
                 if (registry) mapOf("registryCommands" to proof.registryCommands, "registryMaker" to proof.registryProofs) else emptyMap()
-            save(changes + pending)
+            journal.record(state, pending, time, jsonObject(pending["requested"]))
             return 202 to mapOf("state" to "PENDING", "reference" to pending.getValue("reference"), "reason" to "APPROVAL_REQUIRED")
         }
         if (prior["maker"] == actor.subject) throw OperatorRefusal("SAME_PRINCIPAL")
         if (prior["makerKey"] == proof.keyId) throw OperatorRefusal("SAME_KEY")
-        if (version != 1L || prior["committed"] != null) throw OperatorRefusal("STALE_VERSION")
+        if (version != 1L || prior["committed"] != null || prior["refused"] != null) throw OperatorRefusal("STALE_VERSION")
         if (prior["checker"] != null && (prior["checker"] != actor.subject || prior["checkerKey"] != proof.keyId)) {
             throw OperatorRefusal("INVALID_APPROVAL")
         }
@@ -192,15 +209,14 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         if (!reconcile && !time.isBefore(Instant.parse(prior["expires"] as String))) {
             throw OperatorRefusal("APPROVAL_EXPIRED")
         }
-        if (dispatch) requireDispatchAvailable(changes.filter { it !== prior }, approved)
-        val previous = changes.asReversed().firstNotNullOfOrNull { change ->
-            change["result"]?.let(::jsonObject)?.takeIf { it["reference"] == approved["reference"] }
-        }
+        if (dispatch) requireDispatchAvailable(state.changes().filter { it !== prior }, approved)
+        val target = approved.getValue("reference") as String
+        val previous = if (incident == null) null else state.completed.values.toList().asReversed().firstNotNullOfOrNull {
+            it["result"]?.let(::jsonObject)?.takeIf { result -> result["reference"] == target }
+        } ?: if ("incidentPredecessor" in prior) prior["incidentPredecessor"]?.let(::jsonObject) else incident.find(target)
         if (dispatch && !reconcile) {
             if (jsonInteger(approved["version"]) != jsonInteger(previous?.get("version"))) throw OperatorRefusal("STALE_VERSION")
-            val contained = previous?.takeIf { it["execution"] == "COMMITTED" }
-                ?: throw OperatorRefusal("AUTHORITY_REQUIRED")
-            if (!time.isBefore(Instant.parse(contained.getValue("deadline") as String))) throw OperatorRefusal("PACKAGE_REJECTED")
+            if (previous?.get("execution") != "COMMITTED") throw OperatorRefusal("AUTHORITY_REQUIRED")
         }
         val checked = CheckedApproval(
             prior.getValue("maker") as String, prior.getValue("makerKey") as String, prior.getValue("makerProof") as String,
@@ -211,12 +227,19 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
             Instant.parse((prior["makerExpires"] ?: prior["expires"]) as String), proof.expiry,
         )
         val checkedChange = if (reconcile) prior else prior +
-            mapOf("checker" to actor.subject, "checkerKey" to proof.keyId, "checkerProof" to proofId) +
-            if (dispatch) mapOf("dispatchAuthorizedAt" to time.toString(), "dispatchProofDigest" to submittedProofDigest)
-            else emptyMap()
-        save(changes.map { if (it === prior) checkedChange else it })
+            mapOf("checker" to actor.subject, "checkerKey" to proof.keyId, "checkerProof" to proofId,
+                "checkerExpires" to proof.expiry.toString()) +
+            (if (incident != null) mapOf("incidentPredecessor" to previous) else emptyMap()) +
+            (if (dispatch) mapOf("dispatchAuthorizedAt" to time.toString(), "dispatchProofDigest" to submittedProofDigest)
+            else emptyMap())
+        if (!reconcile) journal.record(state, checkedChange, time)
         val result = try {
             execute(approved, previous, reference, checked)
+        } catch (_: TerminalIncidentDispatch) {
+            val refused = event("OPERATION_EXECUTED", "REFUSED", time) +
+                mapOf("maker" to checked.maker, "checker" to checked.checker, "changeDigest" to changeDigest)
+            journal.record(state, checkedChange + mapOf("refused" to refused, "refusalCode" to "PACKAGE_REJECTED"), time, refused)
+            throw OperatorRefusal("PACKAGE_REJECTED")
         } catch (refusal: OperatorRefusal) {
             if (refusal.status != 503) throw refusal
             return 202 to mapOf("state" to "PENDING", "reference" to reference, "reason" to refusal.code)
@@ -226,13 +249,9 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         val committed = event(if (module == OperatorModule.APPROVAL) "OPERATION_DECIDED" else "OPERATION_EXECUTED", "COMMITTED", time) +
             mapOf("maker" to checked.maker, "checker" to checked.checker, "changeDigest" to changeDigest)
         val updated = checkedChange + mapOf("committed" to committed, "result" to result)
-        save(changes.map { if (it === prior) updated else it })
+        journal.record(state, updated, time, committed)
         return 200 to mapOf("state" to "COMMITTED", "reference" to reference, "auditReference" to committed.getValue("hopId"))
     }
-
-    // Checked dispatches remain recoverable after their original approval expires.
-    private fun JsonObject.isPending(time: Instant): Boolean =
-        this["committed"] == null && (this["dispatchAuthorizedAt"] != null || time < Instant.parse(this["expires"] as String))
 
     private fun validateRegistryProposal(
         action: String, reference: String, version: Long, category: String?, commands: List<JsonObject>, proofs: List<String>,
@@ -374,16 +393,4 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         mapOf("hopId" to "hop_" + UUID.randomUUID().toString().replace("-", ""),
             "event" to event, "outcome" to outcome, "occurredAt" to instant.toString())
 
-    private fun journal(path: Path): List<JsonObject> {
-        if (!Files.exists(path)) return emptyList()
-        val document = parseJson(Files.readAllBytes(path))
-        require(document["run"] == runId)
-        return (document["changes"] as List<*>).map(::jsonObject)
-    }
-
-    private fun save(changes: List<JsonObject>) {
-        val serialized = json.writeValueAsString(mapOf("run" to runId, "changes" to changes))
-        parseJson(serialized.toByteArray(Charsets.UTF_8))
-        replaceProjection(state, serialized, durable = true)
-    }
 }

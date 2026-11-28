@@ -22,7 +22,7 @@ import java.sql.DriverManager
 import java.time.Instant
 import java.util.UUID
 
-private const val statusType = "application/vnd.bg-open-wallet.demo-pid-status.v2+jws"
+private const val statusType = "application/vnd.bg-open-wallet.demo-pid-status.v3+jws"
 private const val statusSigner = "demo-pid-status"
 private const val maxProjectionBytes = 524_288
 private const val projectionLifetime = 10L
@@ -47,15 +47,14 @@ internal fun pidStatus() {
             val projection = DriverManager.getConnection("jdbc:postgresql://postgres:5432/pid", "pid_status_reader", password)
                 .use { connection ->
                     connection.prepareStatement("""
-                        SELECT list_id, decoys, assigned, assigned_status, activated
+                        SELECT list_id, decoys, assigned, assigned_status
                         FROM demo_pid_status_projection
                         WHERE starts_with(list_id, ?) OR starts_with(list_id, ?) ORDER BY list_id
                     """.trimIndent()).use { statement ->
                         statement.setString(1, "https://status.bg-open-wallet.test/pid-sd-jwt/v1/$runId/")
                         statement.setString(2, "https://status.bg-open-wallet.test/pid-mdoc/v1/$runId/")
                         statement.executeQuery().use { rows ->
-                            val lists = mutableMapOf<String, Map<String, Any>>()
-                            val activations = mutableMapOf<String, String>()
+                            buildMap {
                                 while (rows.next()) {
                                     val uri = rows.getString("list_id")
                                     val match = checkNotNull(pidList.matchEntire(uri))
@@ -70,24 +69,17 @@ internal fun pidStatus() {
                                     }
                                     require(assigned.size == indices.size)
                                     val list = PidStatusLists.restore(uri, type, rows.getBytes("decoys"), assigned)
-                                    lists[uri] = mapOf("bits" to list.type.bits, "lst" to zlibBase64Url(list.packed()))
-                                    val activation = ByteArray(STATUS_ENTRY_COUNT / 8)
-                                    for (slot in rows.getArray("activated").array as Array<*>) {
-                                        val index = slot as Int
-                                        require(index in assigned)
-                                        val byte = index / 8
-                                        activation[byte] = (activation[byte].toInt() or (1 shl (index % 8))).toByte()
-                                    }
-                                    activations[uri] = zlibBase64Url(activation)
+                                    put(uri, mapOf("bits" to list.type.bits, "lst" to zlibBase64Url(list.packed())))
                                 }
-                            mapOf("lists" to lists, "activations" to activations)
+                            }
                         }
                     }
                 }
             val compact = jws(header, mapOf(
                 "run_id" to runId, "iat" to issuedAt.epochSecond,
                 "exp" to minOf(issuedAt.plusSeconds(projectionLifetime), plannedTeardown).epochSecond,
-            ) + projection, key)
+                "lists" to projection,
+            ), key)
             require(compact.length <= maxProjectionBytes)
             replaceProjection(projectionPath, compact)
         } catch (_: Exception) {
@@ -99,7 +91,7 @@ internal fun pidStatus() {
 
 private fun statusHeader(key: PublicKey) = mapOf("alg" to "ES256", "kid" to kid(statusSigner, key), "typ" to statusType)
 
-internal class LocalActivatedPidStatusProjection(
+internal class LocalPidStatusProjection(
     private val runId: String,
     private val key: PublicKey,
     private val path: Path = projectionPath,
@@ -124,7 +116,7 @@ internal class LocalActivatedPidStatusProjection(
                 verify(signature)
             })
             val claims = parseJson(decodeBase64Url(parts[1]))
-            require(claims.keys == setOf("run_id", "iat", "exp", "lists", "activations") && claims["run_id"] == runId)
+            require(claims.keys == setOf("run_id", "iat", "exp", "lists") && claims["run_id"] == runId)
             val iat = checkNotNull(jsonInteger(claims["iat"]))
             val exp = checkNotNull(jsonInteger(claims["exp"]))
             require(iat in lastIssuedAt..now.epochSecond && exp > now.epochSecond && exp - iat in 1..projectionLifetime)
@@ -133,11 +125,7 @@ internal class LocalActivatedPidStatusProjection(
             lastIssuedAt = iat
             lastDigest = wireDigest
             val lists = jsonObject(claims["lists"])
-            val activations = jsonObject(claims["activations"])
-            require(lists.keys == activations.keys)
             val list = lists[listUri] ?: return LocalStatus.UNKNOWN
-            val activation = decodeStatusList(1, activations.getValue(listUri) as String)
-            if (activation[index] != 1) return LocalStatus.INVALID
             val packed = jsonObject(list)
             require(packed.keys == setOf("bits", "lst") && jsonInteger(packed["bits"]) == 2L)
             when (decodeStatusList(2, packed.getValue("lst") as String)[index]) {

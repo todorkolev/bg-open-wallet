@@ -112,6 +112,8 @@ internal fun trust() {
         .initializers(ApplicationContextInitializer<GenericApplicationContext> { context ->
             context.beanFactory.registerSingleton("trustRuntimeInputs", inputs)
         }).run("--server.port=8443", "--server.ssl.enabled=true", "--server.ssl.enabled-protocols=TLSv1.3",
+            "--server.forward-headers-strategy=none",
+            "--bgow.trust.refresh.trusted-proxy-ip=${env("BGOW_TRUST_REFRESH_TRUSTED_PROXY_IP")}",
             "--spring.autoconfigure.exclude=org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration",
             "--server.ssl.key-store=/run/tls/workload.p12", "--server.ssl.key-store-type=PKCS12", "--server.ssl.key-store-password=")
     publicationClock.live = true
