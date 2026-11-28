@@ -142,6 +142,9 @@ internal class PlatformSigningPrompt(private val context: Context) {
         attempt?.cancel()
     }
 
+    @androidx.annotation.MainThread
+    fun foregroundActivity(): Activity? = activity?.takeUnless { it.isFinishing || it.isDestroyed }
+
     fun authenticate(signature: Signature) {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Biometric authorization requires a worker thread" }
         val result = CompletableFuture<Unit>()
@@ -150,8 +153,8 @@ internal class PlatformSigningPrompt(private val context: Context) {
         val executor = context.mainExecutor
         executor.execute {
             try {
-                val host = checkNotNull(activity) { "Wallet is outside the foreground" }
-                check(!signal.isCanceled && current == null && !host.isFinishing && !host.isDestroyed)
+                val host = checkNotNull(foregroundActivity()) { "Wallet is outside the foreground" }
+                check(!signal.isCanceled && current == null)
                 current = attempt
                 val prompt = BiometricPrompt.Builder(host)
                     .setTitle(host.getString(R.string.biometric_signing_title))

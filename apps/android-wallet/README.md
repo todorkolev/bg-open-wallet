@@ -40,3 +40,18 @@ by construction—expiry, replay, wrong binding, mixed state, crashes and
 teardown deadlines—are guarded before call or durable commit and destroy
 ephemeral protocol material on rejection. Public snapshots contain counts,
 states and digests only, never private-key, raw-token or credential bytes.
+
+## Production Android recovery
+
+Production recovery uses Credential Manager on Android 14 and later. The
+Self-Care host must publish Digital Asset Links for the signing certificate
+of `bg.openwallet.wallet`, and the wallet provider must accept the corresponding
+`android:apk-key-hash:` WebAuthn origin.
+
+The production APK defaults to standard WebAuthn enrollment. Set
+`-PbgowLiveFullSelfCare=true` for a full Self-Care deployment, or build with
+`BGOW_EXECUTION_OVERLAY=SYNTHETIC_FULL_V1`. The Gradle property takes precedence.
+For full Self-Care, set `-PbgowSelfCareTlsSpkiSha256` to the base64 SHA-256
+digest of the Self-Care HTTPS leaf certificate's SPKI. Full enrollment requires
+the deployment to return an `ENROLLED` receipt from enrollment start when a
+previous completion already committed.

@@ -9,6 +9,17 @@ object WalletWireJson {
         (CanonicalJson.parse(bytes, "wallet response") as JsonObject).values
             .filterValues { it != JsonNull }.mapValues { decode(it.value) }
 
+    fun decodePasskeyResponse(bytes: ByteArray): Pair<String, Map<String, String>> {
+        val credential = CanonicalJson.parse(bytes, "passkey response") as JsonObject
+        require((credential.values["type"] as? JsonString)?.value == "public-key")
+        val id = (credential.values["rawId"] as JsonString).value
+        val response = credential.values["response"] as JsonObject
+        val fields = response.values.mapNotNull { (name, value) ->
+            (value as? JsonString)?.let { name to it.value }
+        }.toMap()
+        return id to fields
+    }
+
     fun admittedMembership(definition: ByteArray): Map<String, Any>? {
         val root = CanonicalJson.parseCanonical(definition, "admitted catalogue definition") as JsonObject
         return when (val membership = root.values.getValue("membership")) {

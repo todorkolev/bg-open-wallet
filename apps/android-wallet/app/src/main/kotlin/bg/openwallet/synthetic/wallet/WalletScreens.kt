@@ -210,7 +210,9 @@ internal fun ActivationScreen(
                 session.run { rejectActivationReplay() }
             }
         } else {
-            if (activation.issue == ActivationIssue.BOOTSTRAP_FAILED) {
+            if (activation.issue == ActivationIssue.UNIT_REVOKED) {
+                Notice(R.string.activation_revoked_title, R.string.activation_revoked_result, "activation_outcome")
+            } else if (activation.issue == ActivationIssue.BOOTSTRAP_FAILED) {
                 Notice(R.string.state_failed, R.string.activation_failed_result, "activation_outcome")
             } else if (activation.state == WalletUnitActivationState.CANCELLED_NON_OPERATIONAL) {
                 Notice(R.string.state_cancelled, R.string.activation_cancelled_result, "activation_outcome")
@@ -248,7 +250,9 @@ internal fun ActivationScreen(
                     }
                 }
             }
-            if (activation.state != WalletUnitActivationState.CANCELLED_NON_OPERATIONAL && !activation.activationSubmitted) {
+            if (activation.state != WalletUnitActivationState.CANCELLED_NON_OPERATIONAL &&
+                activation.issue != ActivationIssue.UNIT_REVOKED && !activation.activationSubmitted
+            ) {
                 ActionButton(R.string.cancel, "activation_cancel", !session.busy, secondary = true) {
                     session.run { cancelActivation() }
                 }

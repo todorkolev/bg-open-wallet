@@ -36,6 +36,17 @@ val walletApplicationId = runSuffix.map { suffix ->
     "bg.openwallet.synthetic.r$suffix.wallet"
 }.orElse("bg.openwallet.synthetic.wallet")
 
+val liveFullSelfCare = providers.gradleProperty("bgowLiveFullSelfCare").map { value ->
+    value.toBooleanStrict()
+}.orElse(providers.environmentVariable("BGOW_EXECUTION_OVERLAY").map { it == "SYNTHETIC_FULL_V1" }).orElse(false)
+
+val selfCareTlsSpkiSha256 = providers.gradleProperty("bgowSelfCareTlsSpkiSha256").map { value ->
+    require(value.matches(Regex("[A-Za-z0-9+/]{43}="))) {
+        "bgowSelfCareTlsSpkiSha256 must be a base64-encoded SHA-256 SPKI digest."
+    }
+    value
+}.orElse("")
+
 android {
     namespace = "bg.openwallet.synthetic.wallet"
     compileSdk = 37
@@ -58,6 +69,8 @@ android {
         create("production") {
             dimension = "environment"
             applicationId = "bg.openwallet.wallet"
+            buildConfigField("boolean", "LIVE_FULL_SELF_CARE", liveFullSelfCare.get().toString())
+            buildConfigField("String", "SELF_CARE_TLS_SPKI_SHA256", "\"${selfCareTlsSpkiSha256.get()}\"")
             proguardFile("production-rules.pro")
         }
     }
@@ -168,6 +181,7 @@ abstract class VerifyProductionBinaryBoundary @Inject constructor(
             "Lbg/openwallet/synthetic/wallet/WalletGatewayFactory;",
             "Lbg/openwallet/synthetic/wallet/AndroidKeystorePhysicalBridge;",
             "Lbg/openwallet/synthetic/wallet/AndroidHardwareKeyStore;",
+            "Lbg/openwallet/synthetic/wallet/PlatformRecoveryRegistrar;",
             "Lbg/openwallet/synthetic/wallet/net/LiveSyntheticHttpGateway;",
             "Lbg/openwallet/synthetic/wallet/storage/EncryptedWalletStorage;",
             "Lbg/openwallet/synthetic/wallet/zkp/LongfellowAndroidProver;",
@@ -201,9 +215,11 @@ abstract class VerifyProductionBinaryBoundary @Inject constructor(
         check(classes.containsAll(required)) { "Missing production class definitions: ${required - classes}" }
         check(fields.containsAll(setOf(
             "physicalWalletKeys" to "Lbg/openwallet/synthetic/wallet/AndroidHardwareKeyStore;",
+            "recoveryRegistrar" to "Lbg/openwallet/synthetic/wallet/net/LiveRecoveryRegistrar;",
+            "fullSelfCareRegistrar" to "Lbg/openwallet/synthetic/wallet/net/LiveRecoveryRegistrar;",
             "signingKeys" to "Lbg/openwallet/androidwallet/PhysicalAndroidKeyBridge;",
             "ageProver" to "Lbg/openwallet/synthetic/wallet/zkp/AgePredicateProver;",
-        ))) { "Missing hardware keys, physical signing or native proof wiring in the live gateway: $fields" }
+        ))) { "Missing hardware keys, passkey recovery, physical signing or native proof wiring in the live gateway: $fields" }
 
         val manifest = xmlTree(apk, "AndroidManifest.xml")
         check(manifest.any { it.startsWith("A: package=\"bg.openwallet.wallet\"") })
@@ -230,7 +246,7 @@ abstract class VerifyProductionBinaryBoundary @Inject constructor(
         )) { "Unexpected compiled network security policy: $network" }
 
         logger.lifecycle("Production binary boundary PASS: 0 forbidden DEX markers, ${required.size} required classes, " +
-            "hardware wallet keys, physical signing and native proof wiring, arm64-v8a and x86_64 libzkp.so, " +
+            "hardware wallet keys, passkey recovery, physical signing and native proof wiring, arm64-v8a and x86_64 libzkp.so, " +
             "bg.openwallet.wallet, HTTPS only, system CAs only.")
     }
 

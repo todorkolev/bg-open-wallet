@@ -8,7 +8,13 @@ import kotlinx.coroutines.sync.Mutex
 
 internal fun interface LiveRecoveryRegistrar {
     /** Returns verified enrollment for the supplied attempt, transferring ownership of any response buffers. */
-    suspend fun enroll(attemptId: String, unitHandle: String, webauthnChallenge: String): LiveRecoveryEnrollment
+    suspend fun enroll(
+        attemptId: String,
+        accountHandle: String,
+        bindingSecret: String,
+        unitHandle: String,
+        webauthnChallenge: String,
+    ): LiveRecoveryEnrollment
 }
 
 internal sealed interface LiveRecoveryEnrollment {
@@ -47,8 +53,12 @@ internal data class OperationalLiveUnit(
 internal class LiveActivationState(
     val pending: PendingLiveActivation? = null,
     val unit: OperationalLiveUnit? = null,
+    val revoked: Boolean = false,
 ) {
-    init { require(pending == null || unit == null) }
+    init {
+        require(pending == null || unit == null)
+        require(!revoked || (unit == null && (pending == null || pending.discard)))
+    }
 }
 
 internal interface LiveActivationStateStore {
@@ -97,7 +107,7 @@ internal class EncryptedLiveActivationStateStore(
                     it["session_handle"] as String?, (it["session_expires_at"] as String?)?.let(Instant::parse),
                 )
             }
-            return LiveActivationState(pending, unit)
+            return LiveActivationState(pending, unit, revoked = state["revoked"] == true)
         } finally {
             plaintext.fill(0)
         }
@@ -105,6 +115,7 @@ internal class EncryptedLiveActivationStateStore(
 
     override fun save(state: LiveActivationState) {
         val plaintext = json(buildMap {
+            if (state.revoked) put("revoked", true)
             state.pending?.let { pending ->
                 put("pending", buildMap {
                     put("attempt_id", pending.attemptId)

@@ -101,6 +101,8 @@
     <string name="activation_failed_demo">Тест с неуспешно активиране</string>
     <string name="activation_replay_demo">Проверете повторна заявка</string>
     <string name="activation_failed_result">Устройството не можа да бъде потвърдено. Започнете активирането отново.</string>
+    <string name="activation_revoked_title">Отнета единица на портфейла</string>
+    <string name="activation_revoked_result">Започнете активирането отново, за да регистрирате нова единица на портфейла.</string>
     <string name="activation_replay_result">Повторната заявка е отказана. Портфейлът остава активен.</string>
     <string name="activation_cancelled_result">Опитът е прекратен. Можете да започнете отново.</string>
     <string name="issuance_intro">Изберете документа, който искате да добавите.</string>

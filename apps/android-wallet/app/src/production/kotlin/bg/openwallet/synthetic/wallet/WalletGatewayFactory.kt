@@ -1,6 +1,8 @@
 package bg.openwallet.synthetic.wallet
 
 import android.app.Application
+import bg.openwallet.androidwallet.CatalogueCheckpointStore
+import bg.openwallet.androidwallet.PhysicalAndroidKeyBridge
 import bg.openwallet.synthetic.wallet.gateway.FullFlowGateway
 import bg.openwallet.synthetic.wallet.gateway.FullIssuer
 import bg.openwallet.synthetic.wallet.gateway.PeerTrust
@@ -19,6 +21,7 @@ import bg.openwallet.synthetic.wallet.net.LiveSyntheticHttpGateway
 import bg.openwallet.synthetic.wallet.net.ProductionTransport
 import bg.openwallet.synthetic.wallet.storage.EncryptedCatalogueCheckpoints
 import bg.openwallet.synthetic.wallet.storage.EncryptedWalletStorage
+import bg.openwallet.synthetic.wallet.zkp.AgePredicateProver
 import bg.openwallet.synthetic.wallet.zkp.LongfellowAndroidProver
 import java.security.MessageDigest
 import java.util.Base64
@@ -30,9 +33,8 @@ internal val paymentPinHint: String? get() = null
 internal class WalletGatewayFactory(
     private val application: Application,
     prompt: PlatformSigningPrompt,
-    private val recoveryRegistrar: LiveRecoveryRegistrar? = null,
-    private val fullSelfCareOverlay: Boolean = false,
 ) {
+    private val recovery = PlatformRecoveryRegistrar(prompt)
     private val deferredMembership by lazy {
         LiveDeferredMembership(EncryptedWalletStorage.android(application, "live-membership", "bgow.wallet.membership.v1"))
     }
@@ -50,12 +52,25 @@ internal class WalletGatewayFactory(
     @Suppress("UNUSED_PARAMETER")
     fun gateway(mode: ConnectionMode, settings: LiveSettings, preferences: LivePreferences): WalletFlowGateway {
         require(mode == ConnectionMode.LIVE)
-        return LiveSyntheticHttpGateway(
-            settings, ProductionTransport, checkpoints.scope(settings.runId, settings.releasePin()?.encoded),
-            physicalWalletKeys = walletKeys, signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,
-            recoveryRegistrar = recoveryRegistrar, fullSelfCareOverlay = fullSelfCareOverlay, activationStore = activationStore(settings),
-        )
+        return liveGateway(settings)
     }
+
+    internal fun liveGateway(
+        settings: LiveSettings,
+        checkpointStore: CatalogueCheckpointStore = checkpoints.scope(settings.runId, settings.releasePin()?.encoded),
+        physicalWalletKeys: AndroidHardwareKeyStore = walletKeys,
+        signingKeys: PhysicalAndroidKeyBridge? = this.signingKeys,
+        ageProver: AgePredicateProver? = this.ageProver,
+        deferredMembership: LiveDeferredMembership? = this.deferredMembership,
+        activationStore: LiveActivationStateStore = activationStore(settings),
+    ) = LiveSyntheticHttpGateway(
+        settings, ProductionTransport, checkpointStore,
+        physicalWalletKeys = physicalWalletKeys, signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,
+        recoveryRegistrar = recovery,
+        fullSelfCareRegistrar = LiveRecoveryRegistrar(recovery::enrollFullSelfCare),
+        fullSelfCareOverlay = BuildConfig.LIVE_FULL_SELF_CARE,
+        activationStore = activationStore,
+    )
 
     private fun activationStore(settings: LiveSettings): LiveActivationStateStore {
         if (settings.bases.values.all(String::isBlank)) return InMemoryLiveActivationStateStore()

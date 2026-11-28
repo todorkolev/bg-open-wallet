@@ -72,6 +72,7 @@ internal class LiveSyntheticHttpGateway(
     private val recoveryRegistrar: LiveRecoveryRegistrar? = null,
     private val fullSelfCareOverlay: Boolean = false,
     private val activationStore: LiveActivationStateStore = InMemoryLiveActivationStateStore(),
+    private val fullSelfCareRegistrar: LiveRecoveryRegistrar? = recoveryRegistrar,
 ) : WalletFlowGateway, FullFlowGateway {
     private val endpoints = if (settings.bases.values.all(String::isBlank)) emptyMap()
         else configuration { settings.endpoints(transport) }
@@ -608,10 +609,13 @@ internal class LiveSyntheticHttpGateway(
     private suspend fun activationState(): LiveActivationState {
         val state = activationStore.load()
         val pending = state.pending?.takeIf { it.discard } ?: return state
-        return discardActivation(pending, WalletUnitActivationState.FAILED_NON_OPERATIONAL)
+        return discardActivation(pending, WalletUnitActivationState.FAILED_NON_OPERATIONAL, revoked = state.revoked)
     }
 
-    private fun LiveActivationState.progress() = unit?.progress() ?: pending?.progress() ?: inactiveProgress
+    private fun LiveActivationState.progress() = when {
+        revoked -> ActivationProgress(WalletUnitActivationState.FAILED_NON_OPERATIONAL, issue = ActivationIssue.UNIT_REVOKED)
+        else -> unit?.progress() ?: pending?.progress() ?: inactiveProgress
+    }
 
     private fun PendingLiveActivation.progress() = ActivationProgress(
         WalletUnitActivationState.INSTALLED,
@@ -662,9 +666,12 @@ internal class LiveSyntheticHttpGateway(
         val pending = activationState().pending ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         if (pending.recoveryConfirmed) return@withLock pending.progress()
         if (!clock.instant().isBefore(pending.expiresAt)) throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
-        val registrar = recoveryRegistrar ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        val registrar = (if (pending.fullSelfCareOverlay) fullSelfCareRegistrar else recoveryRegistrar)
+            ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
         val enrollment = try {
-            registrar.enroll(pending.attemptId, pending.unitHandle, pending.webauthnChallenge)
+            registrar.enroll(
+                pending.attemptId, pending.accountHandle, pending.bindingSecret, pending.unitHandle, pending.webauthnChallenge,
+            )
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
@@ -735,13 +742,22 @@ internal class LiveSyntheticHttpGateway(
                 throw LiveRefusal(LiveIssue.SERVICE_UNAVAILABLE)
             }
         }
-        if (response.status in 400..499 && response.status != 429) {
-            withContext(NonCancellable) { discardActivation(staged, WalletUnitActivationState.FAILED_NON_OPERATIONAL) }
+        when (response.status) {
+            408, 425, 429, 499 -> throw LiveRefusal(LiveIssue.SERVICE_UNAVAILABLE)
+            in 400..499 -> withContext(NonCancellable) {
+                discardActivation(staged, WalletUnitActivationState.FAILED_NON_OPERATIONAL)
+            }
         }
         val body = providerResponse(response)
-        if (body["state"] != "OPERATIONAL" || body["unit_handle"] != staged.unitHandle ||
-            body["account_handle"] != staged.accountHandle
-        ) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        if (body["unit_handle"] != staged.unitHandle || body["account_handle"] != staged.accountHandle) {
+            throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        }
+        if (body["state"] == "REVOKED") {
+            return@withLock withContext(NonCancellable) {
+                discardActivation(staged, WalletUnitActivationState.FAILED_NON_OPERATIONAL, revoked = true).progress()
+            }
+        }
+        if (body["state"] != "OPERATIONAL") throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
 
         // Commit the unit and remove the pending attempt together before trying to obtain a bearer.
         val unit = OperationalLiveUnit(
@@ -783,16 +799,20 @@ internal class LiveSyntheticHttpGateway(
         return reserved.copy(activationRequest = payload).also { activationStore.save(LiveActivationState(pending = it)) }
     }
 
-    private suspend fun discardActivation(pending: PendingLiveActivation, state: WalletUnitActivationState): LiveActivationState {
+    private suspend fun discardActivation(
+        pending: PendingLiveActivation,
+        state: WalletUnitActivationState,
+        revoked: Boolean = false,
+    ): LiveActivationState {
         // A durable discard marker makes deleting the key and clearing the journal restartable.
         if (!pending.discard && pending.keyId != null) {
-            activationStore.save(LiveActivationState(pending = pending.copy(activationRequest = null, discard = true)))
+            activationStore.save(LiveActivationState(pending = pending.copy(activationRequest = null, discard = true), revoked = revoked))
         }
         pending.keyId?.let { destroyPhysicalWalletKey(pending.unitHandle, WalletKeyPurpose.UNIT_POP, it) }
         inactiveProgress = ActivationProgress(
             state, issue = ActivationIssue.BOOTSTRAP_FAILED.takeIf { state == WalletUnitActivationState.FAILED_NON_OPERATIONAL },
         )
-        return LiveActivationState().also(activationStore::save)
+        return LiveActivationState(revoked = revoked).also(activationStore::save)
     }
 
     /** Authenticated JSON requests are sent only to the configured Wallet Provider. */

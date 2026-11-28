@@ -101,6 +101,8 @@
     <string name="activation_failed_demo">Test failed activation</string>
     <string name="activation_replay_demo">Test duplicate request</string>
     <string name="activation_failed_result">The wallet could not verify this device. Start activation again.</string>
+    <string name="activation_revoked_title">Wallet unit revoked</string>
+    <string name="activation_revoked_result">Start activation again to enroll a new wallet unit.</string>
     <string name="activation_replay_result">The repeated request was blocked. Your wallet remains active.</string>
     <string name="activation_cancelled_result">The attempt was cancelled. You can start again.</string>
     <string name="issuance_intro">Choose the document you want to add.</string>

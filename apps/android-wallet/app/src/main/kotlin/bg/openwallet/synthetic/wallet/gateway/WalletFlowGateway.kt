@@ -48,7 +48,7 @@ internal interface WalletFlowGateway {
 }
 
 internal enum class ActivationStep { DEVICE, RECOVERY, COMPLETE }
-internal enum class ActivationIssue { BOOTSTRAP_FAILED, REPLAY_REJECTED }
+internal enum class ActivationIssue { BOOTSTRAP_FAILED, REPLAY_REJECTED, UNIT_REVOKED }
 internal data class ActivationProgress(
     val state: WalletUnitActivationState,
     val step: ActivationStep = ActivationStep.DEVICE,
