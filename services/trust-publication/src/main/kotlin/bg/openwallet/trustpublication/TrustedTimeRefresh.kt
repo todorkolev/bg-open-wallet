@@ -1,11 +1,13 @@
 package bg.openwallet.trustpublication
 
 import tools.jackson.databind.node.ObjectNode
+import java.net.InetAddress
 import java.security.PublicKey
 import java.security.SecureRandom
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.PriorityQueue
 
 class TrustedTimeRefreshService(
     private val profile: CanonicalTrustProfile,
@@ -13,30 +15,56 @@ class TrustedTimeRefreshService(
     private val anchors: TrustedTimeAnchorService,
     private val signer: ProjectionSigner,
     private val clock: Clock,
+    private val maxActiveChallenges: Int = 4096,
+    private val maxActiveChallengesPerSource: Int = 64,
 ) {
-    private val usedChallenges = linkedSetOf<String>()
+    private data class AcceptedChallenge(val value: String, val source: InetAddress?, val expiresAt: Instant)
 
-    init { require(signer.logicalKeyId == profile.refreshLogicalKeyId && signer.keyVersionId.startsWith("${profile.refreshLogicalKeyId}.")) }
+    private val usedChallenges = mutableSetOf<String>()
+    private val expirations = PriorityQueue(compareBy(AcceptedChallenge::expiresAt))
+    private val activeBySource = mutableMapOf<InetAddress?, Int>()
 
-    @Synchronized fun refresh(rawRequest: ByteArray): ExactBytes {
+    init {
+        require(signer.logicalKeyId == profile.refreshLogicalKeyId && signer.keyVersionId.startsWith("${profile.refreshLogicalKeyId}."))
+        require(maxActiveChallengesPerSource in 1 until maxActiveChallenges)
+    }
+
+    @Synchronized fun refresh(rawRequest: ByteArray, source: InetAddress? = null): ExactBytes {
         anchors.requirePrivateSigningAllowed()
         val now = clock.instant()
         if (now < context.runStart || now >= context.teardown) reject(RefusalCode.FINALIZED)
+        evictExpired(now)
         val request = parseExactObject(rawRequest, setOf("profile_id", "run_id", "client_challenge"))
         if (!rawRequest.contentEquals(Jcs.encode(request)) || request.text("profile_id") != context.profileId ||
             request.text("run_id") != context.runId) reject(RefusalCode.WRONG_BODY)
         val challenge = request.text("client_challenge")
         if (decodeB64(challenge).size != profile.challengeOctets) reject(RefusalCode.WRONG_BODY)
         if (challenge in usedChallenges) reject(RefusalCode.REFRESH_REPLAY)
+        val active = activeBySource.getOrDefault(source, 0)
+        if (usedChallenges.size >= maxActiveChallenges || active >= maxActiveChallengesPerSource) {
+            reject(RefusalCode.REFRESH_CAPACITY)
+        }
         val head = anchors.current()
+        val expiresAt = now.plusSeconds(profile.refreshExpirySeconds)
         val payload = JSON.createObjectNode().put("profile_id", context.profileId).put("run_id", context.runId)
             .put("client_challenge", challenge).put("anchor_sequence", head.sequence)
             .put("anchor_digest", sha256Hex(head.compact.bytes())).put("server_time", now.toString())
-            .put("expires_at", now.plusSeconds(profile.refreshExpirySeconds).toString())
+            .put("expires_at", expiresAt.toString())
         val compact = sign(payload)
         if (compact.bytes().size > profile.refreshResponseMaximumBytes) reject(RefusalCode.SIGNER_UNAVAILABLE)
         usedChallenges += challenge
+        expirations.add(AcceptedChallenge(challenge, source, expiresAt))
+        activeBySource[source] = active + 1
         return compact
+    }
+
+    private fun evictExpired(now: Instant) {
+        while (expirations.peek()?.let { it.expiresAt <= now } == true) {
+            val entry = expirations.remove()
+            usedChallenges.remove(entry.value)
+            val active = activeBySource.getValue(entry.source)
+            if (active == 1) activeBySource.remove(entry.source) else activeBySource[entry.source] = active - 1
+        }
     }
 
     private fun sign(payload: ObjectNode): ExactBytes {

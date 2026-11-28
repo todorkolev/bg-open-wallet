@@ -31,14 +31,15 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
 
 fun main() {
-    val cases = listOf(::offerAndImmediate, ::deferredCompletion, ::deferredCancellationAndExpiry, ::batchKeys,
-        ::userReissuance, ::issuerReissuance, ::invalidProofs, ::crossedAttestationSigners, ::catalogueRefusal, ::deferredStatusRefusal, ::credentialOverHttps)
+    val cases = listOf(::offerAndImmediate, ::offerRedemptionRefusals, ::boundedConsumedOffers, ::deferredCompletion, ::deferredCancellationAndExpiry,
+        ::batchKeys, ::userReissuance, ::issuerReissuance, ::invalidProofs, ::crossedAttestationSigners,
+        ::catalogueRefusal, ::deferredStatusRefusal, ::credentialOverHttpsAfterAnonymousOffers)
     cases.forEach { it(); println("PASS membership issuer ${it.name}") }
 }
 
 private const val AUTHORIZATION_SERVER = "https://auth.membership.bg-open-wallet.test"
 
-private class MembershipFixture(embeddedClaims: Set<String> = setOf("member")) {
+private class MembershipFixture(embeddedClaims: Set<String> = setOf("member"), capacity: Int = 4096) {
     val catalogue = CatalogueFixture()
     val signerKey = catalogue.credentialSigner
     val authorizationKey = CatalogueFixture.keyPair()
@@ -61,7 +62,7 @@ private class MembershipFixture(embeddedClaims: Set<String> = setOf("member")) {
             override fun sign(input: ByteArray): ByteArray = signLow(signerKey, input)
         }, cipher, status, AUTHORIZATION_SERVER, authorizationKey.public, walletAuthority.public,
         MembershipAttestationSigners(listOf(wiaAttester.public.encoded), listOf(kaAttester.public.encoded)),
-        { _, _, _ -> check(walletStatusValid) }, catalogue.rulebook, catalogue.pin, embeddedClaims)
+        { _, _, _ -> check(walletStatusValid) }, catalogue.rulebook, catalogue.pin, embeddedClaims, capacity = capacity)
     private val rng = SecureRandom()
     private val walletCertificates = listOf(wiaAttester, kaAttester).mapIndexed { index, attester ->
         attester to JcaX509v3CertificateBuilder(X500Name("CN=MembershipFixture Root"), BigInteger.valueOf(index + 1L),
@@ -225,6 +226,54 @@ private fun offerAndImmediate() {
     check(f.status.assignments == 1)
 }
 
+private fun offerRedemptionRefusals() {
+    val f = MembershipFixture()
+    f.refresh()
+    val offer = f.issuer.offer(MembershipMode.IMMEDIATE).issuerState
+    val (encoded, tag) = offer.split('.')
+    val payload = JSON.readTree(decodeBase64Url(encoded)) as ObjectNode
+    val tampered = B64.encodeToString(Jcs.encode(payload.put("offer_id", randomB64(16, SecureRandom())))) + "." + tag
+
+    refusal(MembershipFailure.INVALID_OFFER) {
+        f.issuer.credential(f.request(MembershipMode.IMMEDIATE, offerState = tampered).request)
+    }
+    refusal(MembershipFailure.INVALID_OFFER) {
+        f.issuer.credential(f.request(MembershipMode.DEFERRED, offerState = offer).request)
+    }
+    val wrongProof = f.request(MembershipMode.IMMEDIATE, offerState = offer, kaNonce = f.issuer.nonce())
+    refusal(MembershipFailure.INVALID_PROOF) { f.issuer.credential(wrongProof.request) }
+    f.issuer.credential(f.request(MembershipMode.IMMEDIATE, offerState = offer).request)
+    refusal(MembershipFailure.INVALID_OFFER) {
+        f.issuer.credential(f.request(MembershipMode.IMMEDIATE, offerState = offer).request)
+    }
+    val unconsumed = f.issuer.offer(MembershipMode.IMMEDIATE).issuerState
+    f.clock.advance(900)
+    listOf(offer, unconsumed).forEach { expired ->
+        refusal(MembershipFailure.INVALID_OFFER) {
+            f.issuer.credential(f.request(MembershipMode.IMMEDIATE, offerState = expired).request)
+        }
+    }
+    check(f.status.assignments == 1)
+}
+
+private fun boundedConsumedOffers() {
+    val f = MembershipFixture(capacity = 2)
+    f.refresh()
+    val start = f.clock.instant()
+    val mode = MembershipMode.IMMEDIATE
+    repeat(2) {
+        f.issuer.credential(f.request(mode).request)
+        f.clock.advance(66)
+    }
+    val offer = f.issuer.offer(mode).issuerState
+    refusal(MembershipFailure.CAPACITY) {
+        f.issuer.credential(f.request(mode, offerState = offer).request)
+    }
+    f.clock.time = start.plusSeconds(MEMBERSHIP_OFFER_LIFETIME_SECONDS)
+    f.issuer.credential(f.request(mode, offerState = offer).request)
+    check(f.status.assignments == 3)
+}
+
 private fun deferredCompletion() {
     val f = MembershipFixture()
     f.refresh()
@@ -346,10 +395,10 @@ private fun deferredStatusRefusal() {
     check(f.status.assignments == 0)
 }
 
-private fun credentialOverHttps() {
+private fun credentialOverHttpsAfterAnonymousOffers() {
     val f = MembershipFixture()
     f.refresh()
-    val bundle = f.request(MembershipMode.IMMEDIATE)
+    repeat(5_001) { f.issuer.offer(MembershipMode.IMMEDIATE) }
     val key = CatalogueFixture.keyPair()
     val principal = X500Name("CN=membership.issuer.bg-open-wallet.test")
     val now = Instant.now()
@@ -370,21 +419,26 @@ private fun credentialOverHttps() {
     val clientContext = SSLContext.getInstance("TLS").apply { init(null, clientTrust.trustManagers, null) }
     val loopback = InetAddress.getLoopbackAddress()
     MembershipApplication.start(f.issuer, serverContext, InetSocketAddress(loopback, 0)).use { app ->
+        fun post(path: String, body: ByteArray, extraHeaders: List<String> = emptyList()): ObjectNode {
+            val headers = listOf("POST $path HTTP/1.1", "Host: membership.issuer.bg-open-wallet.test",
+                "Content-Type: application/json", "Content-Length: ${body.size}", "Connection: close") + extraHeaders
+            val request = headers.joinToString("\r\n", postfix = "\r\n\r\n")
+            return (clientContext.socketFactory.createSocket(loopback, app.localPort) as SSLSocket).use { socket ->
+                socket.soTimeout = 5_000
+                socket.getOutputStream().apply { write(request.toByteArray(Charsets.US_ASCII)); write(body); flush() }
+                val response = socket.getInputStream().readAllBytes().decodeToString()
+                check(response.startsWith("HTTP/1.1 200 ")) { response.substringBefore("\r\n") }
+                JSON.readTree(response.substringAfter("\r\n\r\n")) as ObjectNode
+            }
+        }
+        val offer = post("/credential-offer", Jcs.encode(JSON.createObjectNode().put("mode", "IMMEDIATE")))
+        val bundle = f.request(MembershipMode.IMMEDIATE, offerState = offer["grants"]["authorization_code"]["issuer_state"].asString())
         val req = bundle.request
         val body = Jcs.encode(JSON.createObjectNode().put("credential_configuration_id", MEMBERSHIP_PROFILE)
             .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(req.jwtProofs.single()))))
-        val header = listOf("POST /credential HTTP/1.1", "Host: membership.issuer.bg-open-wallet.test",
-            "Content-Type: application/json", "Content-Length: ${body.size}", "Connection: close",
-            "Authorization: DPoP ${req.accessToken}", "DPoP: ${req.dpop}", "OAuth-Client-Attestation: ${req.wia}")
-            .joinToString("\r\n", postfix = "\r\n\r\n")
-        (clientContext.socketFactory.createSocket(loopback, app.localPort) as SSLSocket).use { socket ->
-            socket.soTimeout = 5_000
-            socket.getOutputStream().apply { write(header.toByteArray(Charsets.US_ASCII)); write(body); flush() }
-            val response = socket.getInputStream().readAllBytes().decodeToString()
-            check(response.startsWith("HTTP/1.1 200 "))
-            val credential = JSON.readTree(response.substringAfter("\r\n\r\n"))["credentials"][0]["credential"].asString()
-            f.verify(credential, bundle.holderKeys.single())
-        }
+        val result = post("/credential", body, listOf("Authorization: DPoP ${req.accessToken}",
+            "DPoP: ${req.dpop}", "OAuth-Client-Attestation: ${req.wia}"))
+        f.verify(result["credentials"][0]["credential"].asString(), bundle.holderKeys.single())
     }
 }
 

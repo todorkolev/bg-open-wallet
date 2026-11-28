@@ -2,10 +2,12 @@ package bg.openwallet.trustpublication
 
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
+import java.net.InetAddress
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -19,6 +21,9 @@ fun main(args: Array<String>) {
     val tests = linkedMapOf<String, () -> Unit>(
         "bootstrap-rotation-finalization-ac1" to ::bootstrapRotationFinalization,
         "challenge-bound-trusted-time-ac2" to ::challengeBoundTrustedTime,
+        "trusted-time-refresh-replay-window" to ::trustedTimeRefreshReplayWindow,
+        "trusted-time-refresh-source-admission" to ::trustedTimeRefreshSourceAdmission,
+        "trusted-time-refresh-http-source-admission" to ::trustedTimeRefreshHttpSourceAdmission,
         "delayed-trusted-time-verification" to ::delayedTrustedTimeVerification,
         "refresh-head-chain-break-ac2" to ::refreshHeadChainBreak,
         "refresh-trusted-time-catch-up" to ::refreshTrustedTimeCatchUp,
@@ -35,13 +40,67 @@ fun main(args: Array<String>) {
         check(args.size == 2 && args[0] == "--test") { "usage: --test NAME" }
         linkedMapOf(args[1] to requireNotNull(tests[args[1]]) { "unknown test ${args[1]}" })
     }
+    val tls = TestTls // Set up the test hostname before any case uses InetAddress.
     try {
         selected.forEach { (name, test) -> test(); println("PASS $name") }
         println("PROOF trust-publication tests=${selected.size} roots=9 rotation=+24h teardown=744h heartbeat<=15m refresh=challenge32-rtt30-exp60-head-jws-chain chain=jcs-cas-bounded tls=1.3 oracle=compiled-policy")
     } finally {
-        runCatching { TestTls.cleanup() }
+        runCatching { tls.cleanup() }
     }
 }
+
+private fun trustedTimeRefreshReplayWindow() {
+    val env = TestEnvironment.create()
+    val refresh = TrustedTimeRefreshService(env.profile, env.context, env.anchors, env.timeSigner, env.clock,
+        maxActiveChallenges = 3, maxActiveChallengesPerSource = 1)
+    val sources = (1..4).map { InetAddress.ofLiteral("192.0.2.$it") }
+    val firstRequest = numberedRefreshRequest(env, 0)
+    repeat(48) { window ->
+        val expiresAt = env.clock.now.plusSeconds(env.profile.refreshExpirySeconds)
+        refresh.refresh(firstRequest, sources[0])
+        refresh.refresh(numberedRefreshRequest(env, 3 * window + 1), sources[1])
+        refresh.refresh(numberedRefreshRequest(env, 3 * window + 2), sources[2])
+        env.clock.now = expiresAt.minusNanos(1)
+        check(runCatching { refresh.refresh(firstRequest, sources[3]) }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_REPLAY))
+        check(runCatching { refresh.refresh(numberedRefreshRequest(env, 3 * window + 3), sources[3]) }
+            .exceptionOrNull().isRefusal(RefusalCode.REFRESH_CAPACITY))
+        env.clock.now = expiresAt
+    }
+}
+
+private fun trustedTimeRefreshSourceAdmission() {
+    val env = TestEnvironment.create()
+    val refresh = TrustedTimeRefreshService(env.profile, env.context, env.anchors, env.timeSigner, env.clock,
+        maxActiveChallenges = 4, maxActiveChallengesPerSource = 2)
+    val noisy = InetAddress.ofLiteral("192.0.2.1")
+    val independent = InetAddress.ofLiteral("192.0.2.2")
+    repeat(2) { refresh.refresh(numberedRefreshRequest(env, it), noisy) }
+    val newRequest = numberedRefreshRequest(env, 2)
+    check(runCatching { refresh.refresh(newRequest, noisy) }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_CAPACITY))
+    refresh.refresh(newRequest, independent)
+    refresh.refresh(numberedRefreshRequest(env, 3), independent)
+}
+
+private fun trustedTimeRefreshHttpSourceAdmission() {
+    val env = TestEnvironment.create()
+    for (trustedProxy in listOf(null, "127.0.0.1")) {
+        HttpHarness(env, trustedRefreshProxyIp = trustedProxy).use { harness ->
+            fun request(challenge: Int, forwarded: String) =
+                harness.exchange("POST", "/trusted-time/$RUN_ID/refresh", numberedRefreshRequest(env, challenge), mapOf(
+                    "Content-Type" to env.profile.refreshRequestMediaType, "X-Forwarded-For" to forwarded,
+                ))
+            repeat(64) { check(request(it, "192.0.2.1").statusCode() == 200) }
+            val rejected = request(64, "192.0.2.1")
+            check(rejected.statusCode() == 429 && JSON.readTree(rejected.body())["code"].asString() == "REFRESH_CAPACITY")
+            val independent = request(65, "192.0.2.2")
+            check(independent.statusCode() == if (trustedProxy == null) 429 else 200)
+            if (trustedProxy != null) check(request(66, "192.0.2.2, 192.0.2.3").statusCode() == 403)
+        }
+    }
+}
+
+private fun numberedRefreshRequest(env: TestEnvironment, number: Int): ByteArray =
+    refreshRequest(env, B64.encodeToString(ByteBuffer.allocate(env.profile.challengeOctets).putInt(number).array()))
 
 private fun bootstrapRotationFinalization() {
     val env = TestEnvironment.create()

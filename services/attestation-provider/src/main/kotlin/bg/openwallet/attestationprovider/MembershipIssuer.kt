@@ -61,7 +61,6 @@ class MembershipIssuer(
     private val random: SecureRandom = SecureRandom(),
     private val capacity: Int = 4096,
 ) {
-    private data class OfferState(val mode: MembershipMode, val snapshot: String, val until: Instant, val consumed: Boolean)
     private data class Replay(
         val requestDigest: String, val result: MembershipResult, val expiresAt: Instant,
     )
@@ -73,7 +72,8 @@ class MembershipIssuer(
         runId, teardown)
     private val signerKeyId = deriveKeyVersionId("membership-credential-signer", signer.publicKey)
     private val embeddedClaims = java.util.Set.copyOf(embeddedClaims)
-    private val offers = mutableMapOf<String, OfferState>()
+    private val offerTokens = MembershipOfferTokens(runId, random)
+    private val consumedOffers = mutableMapOf<String, Instant>()
     private val nonces = mutableMapOf<String, Instant>()
     private val credentialReplays = mutableMapOf<String, Replay>()
     private val completionReplays = mutableMapOf<String, Replay>()
@@ -107,13 +107,11 @@ class MembershipIssuer(
 
     @Synchronized
     fun offer(mode: MembershipMode): MembershipOffer {
-        val now = enter()
+        val now = clock.instant()
+        requireActive(now)
         val (snapshot, _) = policy(mode)
-        room(offers.size)
-        val id = randomB64(16, random)
-        val until = minOf(now.plusSeconds(900), snapshot.effectiveUntil, snapshot.releaseExpiry, teardown)
-        check(offers.putIfAbsent(id, OfferState(mode, snapshot.reference, until, false)) == null)
-        return MembershipOffer(id, authorizationServer)
+        val expiresAt = minOf(now.plusSeconds(MEMBERSHIP_OFFER_LIFETIME_SECONDS), snapshot.effectiveUntil, snapshot.releaseExpiry, teardown)
+        return MembershipOffer(offerTokens.create(mode, snapshot.reference, now, expiresAt), authorizationServer)
     }
 
     @Synchronized
@@ -132,6 +130,7 @@ class MembershipIssuer(
         val token = proofVerifier.token(request.accessToken, now)
         val (snapshot, policy) = policy(token.mode)
         requireSnapshot(token, snapshot, policy)
+        val offer = offerTokens.verify(token.offer, token.mode, snapshot.reference, now)
         reserveDpop(proofVerifier.dpop(request.dpop, request.accessToken, token, MEMBERSHIP_CREDENTIAL_ENDPOINT, now), token, now)
         val proof = proofVerifier.binding(request.wia, request.jwtProofs, token, now)
         val requestDigest = sha256Hex((request.accessToken + "." + request.wia + "." + request.jwtProofs.joinToString("."))
@@ -143,20 +142,18 @@ class MembershipIssuer(
             }
             return it.result
         }
-        val offer = offers[token.offer] ?: membershipRefusal(MembershipFailure.INVALID_OFFER)
-        if (offer.consumed || offer.mode != token.mode || offer.snapshot != snapshot.reference) {
-            membershipRefusal(MembershipFailure.INVALID_OFFER)
-        }
+        if (offer.id in consumedOffers) membershipRefusal(MembershipFailure.INVALID_OFFER)
         val nonceExpiry = nonces[proof.nonce] ?: membershipRefusal(MembershipFailure.INVALID_NONCE)
         val thumbprints = proof.keys.map(PublicJwk::thumbprint)
         if (thumbprints.any(usedKeys::contains)) membershipRefusal(MembershipFailure.REPLAY)
+        room(consumedOffers.size)
         room(credentialReplays.size)
         if (usedKeys.size + thumbprints.size > capacity * 2L) membershipRefusal(MembershipFailure.CAPACITY)
 
         val result = if (token.mode == MembershipMode.DEFERRED) {
             room(pending.size)
             val id = randomB64(16, random)
-            val expiresAt = minOf(token.expires, proof.expiresAt, offer.until, now.plusSeconds(900), teardown)
+            val expiresAt = minOf(token.expires, proof.expiresAt, offer.expiresAt, now.plusSeconds(900), teardown)
             val readyAt = now.plusSeconds(1)
             if (readyAt >= expiresAt) membershipRefusal(MembershipFailure.EXPIRED_TRANSACTION)
             val statuses = JSON.createArrayNode()
@@ -175,7 +172,7 @@ class MembershipIssuer(
         }
         usedKeys.addAll(thumbprints)
         nonces.remove(proof.nonce)
-        offers[token.offer] = offer.copy(consumed = true)
+        consumedOffers[offer.id] = offer.expiresAt
         credentialReplays[token.id] = Replay(requestDigest, result, minOf(token.expires, nonceExpiry, proof.expiresAt, now.plusSeconds(60)))
         return result
     }
@@ -239,9 +236,10 @@ class MembershipIssuer(
     }
 
     @Synchronized
-    fun purge() {
-        val now = clock.instant()
-        offers.entries.removeIf { now >= it.value.until || now >= teardown }
+    fun purge() = purgeExpired(clock.instant())
+
+    private fun purgeExpired(now: Instant) {
+        consumedOffers.entries.removeIf { now >= it.value }
         nonces.entries.removeIf { now >= it.value }
         pending.entries.removeIf { now >= it.value.expiresAt }
         credentialReplays.entries.removeIf { now >= it.value.expiresAt }
@@ -324,8 +322,12 @@ class MembershipIssuer(
         "BGOW_MEMBERSHIP_DEFERRED_V1\n$runId\n$id\n$accessBinding\n$snapshot".toByteArray(Charsets.US_ASCII)
 
     private fun enter() = clock.instant().also {
-        purge()
-        if (it >= teardown) membershipRefusal(MembershipFailure.UNAVAILABLE)
+        purgeExpired(it)
+        requireActive(it)
+    }
+
+    private fun requireActive(now: Instant) {
+        if (now >= teardown) membershipRefusal(MembershipFailure.UNAVAILABLE)
     }
 
     private fun room(size: Int) { if (size >= capacity) membershipRefusal(MembershipFailure.CAPACITY) }

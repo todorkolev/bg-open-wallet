@@ -94,7 +94,7 @@ internal class MembershipProofs(
         val randomId = Regex("[A-Za-z0-9_-]{22}")
         val digest = Regex("[a-f0-9]{64}")
         val id = data.memberText("jti").also { check(randomId.matches(it)) }
-        val offer = data.memberText("issuer_state").also { check(randomId.matches(it)) }
+        val offer = data.memberText("issuer_state")
         val mode = MembershipMode.valueOf(data.memberText("mode"))
         val trigger = data.memberText("trigger").takeUnless { it == "NONE" }?.let(ReissuanceTrigger::valueOf)
         check(when (mode) {

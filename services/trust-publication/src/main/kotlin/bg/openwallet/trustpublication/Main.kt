@@ -4,6 +4,7 @@ import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.boot.cloud.CloudPlatform
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -14,6 +15,7 @@ import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.RequestPredicates.path
+import java.net.InetAddress
 import java.time.Clock
 
 data class TrustRuntimeInputs(
@@ -52,8 +54,14 @@ class TrustPublicationConfiguration {
         TrustedTimeRefreshService(profile, inputs.bootstrap.context, anchors, inputs.trustedTimeSigner, inputs.clock)
 
     @Bean fun trustHttpHandler(profile: CanonicalTrustProfile, inputs: TrustRuntimeInputs, projections: TrustProjectionService,
-        anchors: TrustedTimeAnchorService, refresh: TrustedTimeRefreshService): TrustPublicationHttpHandler =
-        TrustPublicationHttpHandler(profile, inputs.bootstrap.context, projections, anchors, refresh)
+        anchors: TrustedTimeAnchorService, refresh: TrustedTimeRefreshService, environment: Environment): TrustPublicationHttpHandler {
+        val forwarding = environment.getProperty("server.forward-headers-strategy")
+        require(forwarding?.equals("none", ignoreCase = true) ?: (CloudPlatform.getActive(environment)?.isUsingForwardHeaders != true)) {
+            "Trusted-time refresh requires the original socket peer; set server.forward-headers-strategy=none"
+        }
+        val trustedProxy = environment.getProperty("bgow.trust.refresh.trusted-proxy-ip")?.let(InetAddress::ofLiteral)
+        return TrustPublicationHttpHandler(profile, inputs.bootstrap.context, projections, anchors, refresh, trustedProxy)
+    }
 
     @Bean fun trustRoutes(profile: CanonicalTrustProfile, handler: TrustPublicationHttpHandler): RouterFunction<ServerResponse> =
         RouterFunctions.route(path("/health"), handler::health)

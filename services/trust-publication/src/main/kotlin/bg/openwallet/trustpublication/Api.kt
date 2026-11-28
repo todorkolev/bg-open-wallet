@@ -10,6 +10,7 @@ import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import reactor.core.publisher.Mono
 import tools.jackson.databind.node.ObjectNode
+import java.net.InetAddress
 
 class TrustPublicationHttpHandler(
     private val profile: CanonicalTrustProfile,
@@ -17,6 +18,7 @@ class TrustPublicationHttpHandler(
     private val projections: TrustProjectionService,
     private val anchors: TrustedTimeAnchorService,
     private val refresh: TrustedTimeRefreshService,
+    private val trustedRefreshProxy: InetAddress? = null,
 ) {
     fun health(request: ServerRequest): Mono<ServerResponse> = guarded {
         requireRetrieval(request)
@@ -42,14 +44,28 @@ class TrustPublicationHttpHandler(
         }
         val accept = request.headers().firstHeader(HttpHeaders.ACCEPT)
         if (accept != null && accept != profile.refreshResponseMediaType && accept != "*/*") throw TrustRefusal(RefusalCode.WRONG_ACCEPT)
+        val source = refreshSource(request)
         DataBufferUtils.join(request.body(BodyExtractors.toDataBuffers()), 65_536).flatMap { buffer ->
             val bytes = ByteArray(buffer.readableByteCount())
             buffer.read(bytes)
             DataBufferUtils.release(buffer)
-            val proof = refresh.refresh(bytes)
+            val proof = refresh.refresh(bytes, source)
             ServerResponse.ok().header(HttpHeaders.CONTENT_TYPE, profile.refreshResponseMediaType)
                 .header(HttpHeaders.CACHE_CONTROL, "no-store").bodyValue(proof.bytes())
         }.switchIfEmpty(Mono.defer { failureResponse(TrustRefusal(RefusalCode.WRONG_BODY)) }).onErrorResume(::failureResponse)
+    }
+
+    private fun refreshSource(request: ServerRequest): InetAddress? {
+        val peer = request.remoteAddress().orElse(null)?.address
+        if (trustedRefreshProxy == null || peer != trustedRefreshProxy) return peer
+        // The configured proxy must replace this header with a single client IP.
+        val forwarded = request.headers().header("X-Forwarded-For").singleOrNull()
+            ?: throw TrustRefusal(RefusalCode.WRONG_BODY)
+        return try {
+            InetAddress.ofLiteral(forwarded)
+        } catch (failure: IllegalArgumentException) {
+            throw TrustRefusal(RefusalCode.WRONG_BODY, failure)
+        }
     }
 
     private fun current(request: ServerRequest, getHead: () -> ProjectionHead): Mono<ServerResponse> = guarded {
@@ -120,10 +136,12 @@ class TrustPublicationHttpHandler(
                 RefusalCode.WRONG_METHOD -> HttpStatus.METHOD_NOT_ALLOWED
                 RefusalCode.ROUTE_ABSENT, RefusalCode.WRONG_RUN -> HttpStatus.NOT_FOUND
                 RefusalCode.RECOVERY_CHAIN_INVALID, RefusalCode.SIGNER_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE
+                RefusalCode.REFRESH_CAPACITY -> HttpStatus.TOO_MANY_REQUESTS
                 RefusalCode.REFRESH_REPLAY, RefusalCode.REFRESH_ROLLBACK, RefusalCode.REFRESH_FORK -> HttpStatus.CONFLICT
                 else -> HttpStatus.FORBIDDEN
             }
-            json(status, JSON.createObjectNode().put("code", failure.code.name).put("attributed_to", "SVC-TRUST").put("retryable", false))
+            json(status, JSON.createObjectNode().put("code", failure.code.name).put("attributed_to", "SVC-TRUST")
+                .put("retryable", failure.code == RefusalCode.REFRESH_CAPACITY))
         }
         is DataBufferLimitException -> json(HttpStatus.FORBIDDEN, JSON.createObjectNode().put("code", RefusalCode.WRONG_BODY.name)
             .put("attributed_to", "SVC-TRUST").put("retryable", false))
