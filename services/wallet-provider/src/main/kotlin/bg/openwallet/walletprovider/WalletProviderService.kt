@@ -73,7 +73,13 @@ class WalletProviderService(
     val fullSelfCareEnabled: Boolean get() = config.executionOverlay == FULL_EXECUTION_OVERLAY
     val rightsIntakeQueues = if (fullSelfCareEnabled) repository.rightsIntakeQueues(clock) else null
     internal val selfCare by lazy {
-        rightsIntakeQueues?.let { FullSelfCare(repository, checkNotNull(lifecycle), clock, secureValues, it) }
+        rightsIntakeQueues?.let {
+            FullSelfCare(
+                repository, checkNotNull(lifecycle), clock, secureValues, it,
+                hardwareDeviceEvidenceVerifier?.androidWebAuthnOrigins.orEmpty(),
+                hardwareDeviceEvidenceVerifier?.androidPackageNames.orEmpty(),
+            )
+        }
     }
     internal val verifierStatusPublisher = config.verifierWalletProvisioning?.let { VerifierStatusPublisher(::signVerifierStatus) }
 
@@ -245,6 +251,8 @@ class WalletProviderService(
             } else {
                 webAuthnVerifier.verifyRegistration(
                     bootstrap.webauthnChallenge, bootstrap.expiresAt, command.clientDataJson, command.attestationObject, 1..1023,
+                    extraAndroidOrigins = hardwareVerifier?.androidWebAuthnOrigins.orEmpty(),
+                    extraAndroidPackages = hardwareVerifier?.androidPackageNames.orEmpty(),
                 )
             }
         } catch (error: WalletProviderException) {

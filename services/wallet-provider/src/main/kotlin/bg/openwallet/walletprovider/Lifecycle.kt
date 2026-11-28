@@ -1126,6 +1126,8 @@ internal class WebAuthnLifecycleAssertionVerifier(
     private val clock: Clock,
     private val rpId: String = "selfcare.bg-open-wallet.test",
     private val origin: String = "https://selfcare.bg-open-wallet.test",
+    private val additionalAndroidOrigins: Set<String> = emptySet(),
+    private val allowedAndroidPackages: Set<String> = emptySet(),
 ) {
     fun verify(
         challenge: LifecycleChallenge,
@@ -1140,11 +1142,10 @@ internal class WebAuthnLifecycleAssertionVerifier(
         val signatureBytes = signature.copyOf()
         require(clock.instant().isBefore(challenge.expiresAt))
         val client = Json.parse(clientBytes.toString(StandardCharsets.UTF_8)) as? JsonValue.Object ?: error("client")
-        require(client.hasWebAuthnClientData(allowBrowserExtension))
+        require(client.hasWebAuthnClientData(allowBrowserExtension, additionalAndroidOrigins.isNotEmpty()))
         require(client.string("type") == "webauthn.get")
         require(client.string("challenge") == challenge.challenge)
-        require(client.string("origin") == origin)
-        require((client.fields["crossOrigin"] as? JsonValue.BooleanValue)?.value == false)
+        require(client.verifyWebAuthnOrigin(origin, additionalAndroidOrigins, allowedAndroidPackages))
         require(authBytes.size == 37)
         require(Encoding.constantTimeEqual(Encoding.sha256(rpId.toByteArray(StandardCharsets.UTF_8)), authBytes.copyOfRange(0, 32)))
         val flags = authBytes[32].toInt() and 0xff

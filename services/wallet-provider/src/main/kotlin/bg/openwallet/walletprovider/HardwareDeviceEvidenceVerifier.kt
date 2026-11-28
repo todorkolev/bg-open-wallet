@@ -133,4 +133,7 @@ class HardwareDeviceEvidenceVerifier(
 
     internal fun requireApple(): AppleAppAttestVerifier =
         apple ?: throw WalletProviderException("WUA_APP_ATTEST_UNAVAILABLE")
+
+    internal val androidWebAuthnOrigins: Set<String> get() = android?.androidWebAuthnOrigins.orEmpty()
+    internal val androidPackageNames: Set<String> get() = android?.androidPackageNameStrings.orEmpty()
 }

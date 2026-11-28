@@ -49,6 +49,9 @@ class AndroidKeyAttestationVerifier(
     private val securityLevels = allowedSecurityLevels.toSet()
     private val packageNames = expectedPackageNames.map { it.toByteArray(Charsets.UTF_8) }
     private val signatureDigests = expectedSignatureDigestsSha256.map(ByteArray::copyOf)
+    internal val androidPackageNameStrings: Set<String> = expectedPackageNames.toSet()
+    internal val androidWebAuthnOrigins: Set<String> =
+        signatureDigests.map { "android:apk-key-hash:${Encoding.base64Url(it)}" }.toSet()
 
     init {
         require(packageNames.isNotEmpty() && packageNames.all { it.isNotEmpty() } &&

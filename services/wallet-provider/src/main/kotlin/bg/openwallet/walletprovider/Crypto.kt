@@ -171,17 +171,55 @@ class SecureValues(private val random: SecureRandom = SecureRandom()) {
 }
 
 private val webAuthnClientDataFields = setOf("type", "challenge", "origin", "crossOrigin")
+private val androidWebAuthnRequiredFields = setOf("type", "challenge", "origin")
+private val androidWebAuthnOptionalFields = setOf("crossOrigin", "androidPackageName")
 private const val CHROMIUM_CLIENT_DATA_GREASE = "other_keys_can_be_added_here"
 
-internal fun JsonValue.Object.hasWebAuthnClientData(allowBrowserExtension: Boolean): Boolean =
-    fields.keys == webAuthnClientDataFields ||
+internal fun JsonValue.Object.hasWebAuthnClientData(
+    allowBrowserExtension: Boolean,
+    allowAndroidOriginFields: Boolean = false,
+): Boolean {
+    if (fields.keys == webAuthnClientDataFields ||
         (allowBrowserExtension && fields.keys == webAuthnClientDataFields + CHROMIUM_CLIENT_DATA_GREASE &&
             fields[CHROMIUM_CLIENT_DATA_GREASE] is JsonValue.StringValue)
+    ) return true
+    if (!allowAndroidOriginFields) return false
+    val allowed = androidWebAuthnRequiredFields + androidWebAuthnOptionalFields +
+        if (allowBrowserExtension) setOf(CHROMIUM_CLIENT_DATA_GREASE) else emptySet()
+    if (!fields.keys.containsAll(androidWebAuthnRequiredFields) || !allowed.containsAll(fields.keys)) return false
+    if (CHROMIUM_CLIENT_DATA_GREASE in fields && fields[CHROMIUM_CLIENT_DATA_GREASE] !is JsonValue.StringValue) return false
+    return true
+}
+
+internal fun JsonValue.Object.verifyWebAuthnOrigin(
+    expectedOrigin: String,
+    additionalAndroidOrigins: Set<String>,
+    allowedAndroidPackages: Set<String>,
+): Boolean {
+    val actualOrigin = (fields["origin"] as? JsonValue.StringValue)?.value ?: return false
+    val isAndroidOrigin = actualOrigin in additionalAndroidOrigins && actualOrigin.startsWith("android:apk-key-hash:")
+    if (actualOrigin != expectedOrigin && !isAndroidOrigin) return false
+    val crossOrigin = fields["crossOrigin"]
+    if (crossOrigin != null) {
+        if ((crossOrigin as? JsonValue.BooleanValue)?.value != false) return false
+    } else if (!isAndroidOrigin) {
+        return false
+    }
+    val packageName = fields["androidPackageName"]
+    if (packageName != null) {
+        if (!isAndroidOrigin) return false
+        val value = (packageName as? JsonValue.StringValue)?.value ?: return false
+        if (value !in allowedAndroidPackages) return false
+    }
+    return true
+}
 
 class WebAuthnVerifier(
     private val clock: Clock,
     private val rpId: String = "selfcare.bg-open-wallet.test",
     private val origin: String = "https://selfcare.bg-open-wallet.test",
+    private val additionalAndroidOrigins: Set<String> = emptySet(),
+    private val allowedAndroidPackages: Set<String> = emptySet(),
 ) {
     fun verify(bootstrap: Bootstrap, clientDataJson: ByteArray, attestationObject: ByteArray): WebAuthnCredential =
         verifyRegistration(bootstrap.webauthnChallenge, bootstrap.expiresAt, clientDataJson, attestationObject, 16..16)
@@ -193,19 +231,20 @@ class WebAuthnVerifier(
         attestationObject: ByteArray,
         credentialLengths: IntRange,
         allowBrowserExtension: Boolean = false,
+        extraAndroidOrigins: Set<String> = additionalAndroidOrigins,
+        extraAndroidPackages: Set<String> = allowedAndroidPackages,
     ): WebAuthnCredential {
         val clientDataBytes = clientDataJson.copyOf()
         val attestationBytes = attestationObject.copyOf()
         if (!clock.instant().isBefore(expiresAt)) throw WalletProviderException("WUA_CHALLENGE_EXPIRED")
         val client = Json.parse(clientDataBytes.toString(StandardCharsets.UTF_8)) as? JsonValue.Object
             ?: throw WalletProviderException("WUA_WEBAUTHN_INVALID")
-        if (!client.hasWebAuthnClientData(allowBrowserExtension)) {
+        if (!client.hasWebAuthnClientData(allowBrowserExtension, extraAndroidOrigins.isNotEmpty())) {
             throw WalletProviderException("WUA_WEBAUTHN_INVALID")
         }
         if (client.string("type") != "webauthn.create" ||
             client.string("challenge") != challenge ||
-            client.string("origin") != origin ||
-            (client.fields["crossOrigin"] as? JsonValue.BooleanValue)?.value != false
+            !client.verifyWebAuthnOrigin(origin, extraAndroidOrigins, extraAndroidPackages)
         ) {
             throw WalletProviderException("WUA_WEBAUTHN_BINDING_FAILED")
         }

@@ -17,6 +17,8 @@ internal class FullSelfCare(
     private val clock: Clock,
     private val secureValues: SecureValues,
     private val rightsIntake: RightsIntakeQueues,
+    private val additionalAndroidOrigins: Set<String> = emptySet(),
+    private val allowedAndroidPackages: Set<String> = emptySet(),
 ) {
     private data class Target(val account: String, val unit: String)
     private data class Enrollment(
@@ -44,8 +46,12 @@ internal class FullSelfCare(
     private val rightsSourceAttempts = mutableMapOf<String, List<Instant>>()
     private val logins = mutableMapOf<String, Login>()
     private val sessions = mutableMapOf<String, Session>()
-    private val assertionVerifier = WebAuthnLifecycleAssertionVerifier(clock, SELFCARE_RP_ID, SELFCARE_ORIGIN)
-    private val registrationVerifier = WebAuthnVerifier(clock, SELFCARE_RP_ID, SELFCARE_ORIGIN)
+    private val assertionVerifier = WebAuthnLifecycleAssertionVerifier(
+        clock, SELFCARE_RP_ID, SELFCARE_ORIGIN, additionalAndroidOrigins, allowedAndroidPackages,
+    )
+    private val registrationVerifier = WebAuthnVerifier(
+        clock, SELFCARE_RP_ID, SELFCARE_ORIGIN, additionalAndroidOrigins, allowedAndroidPackages,
+    )
 
     @Synchronized
     fun handle(path: String, request: JsonValue.Object, source: String, authorization: String?, csrf: String?): String =

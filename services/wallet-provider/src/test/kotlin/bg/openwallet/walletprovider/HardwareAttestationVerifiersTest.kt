@@ -507,6 +507,23 @@ private fun hardwareEvidenceSeparation() {
     hardwareRejected(ANDROID_INVALID, "physical adapter requires locked verified boot") {
         HardwareDeviceEvidenceVerifier(android = diagnostic).verifyAndroid(unlocked, challenge, ca.spki, verificationTime, AndroidKeyPurpose.UNIT_POP)
     }
+    val pinnedAndroid = HardwareDeviceEvidenceVerifier(android = android)
+    val androidOrigin = pinnedAndroid.androidWebAuthnOrigins.single()
+    check(androidOrigin == "android:apk-key-hash:${Encoding.base64Url(androidSigningDigest)}")
+    val pinnedClient = Json.parse(
+        """{"type":"webauthn.create","challenge":"c1","origin":"$androidOrigin","androidPackageName":"$ANDROID_PACKAGE"}""",
+    ) as JsonValue.Object
+    check(pinnedClient.hasWebAuthnClientData(allowBrowserExtension = false, allowAndroidOriginFields = true))
+    check(pinnedClient.verifyWebAuthnOrigin(SELFCARE_ORIGIN, pinnedAndroid.androidWebAuthnOrigins, pinnedAndroid.androidPackageNames))
+    val wrongPackage = Json.parse(
+        """{"type":"webauthn.create","challenge":"c1","origin":"$androidOrigin","androidPackageName":"bg.other.app"}""",
+    ) as JsonValue.Object
+    check(!wrongPackage.verifyWebAuthnOrigin(SELFCARE_ORIGIN, pinnedAndroid.androidWebAuthnOrigins, pinnedAndroid.androidPackageNames))
+    val unpinnedOrigin = Json.parse(
+        """{"type":"webauthn.create","challenge":"c1","origin":"android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}""",
+    ) as JsonValue.Object
+    check(!unpinnedOrigin.verifyWebAuthnOrigin(SELFCARE_ORIGIN, pinnedAndroid.androidWebAuthnOrigins, pinnedAndroid.androidPackageNames))
+    check(!pinnedClient.verifyWebAuthnOrigin(SELFCARE_ORIGIN, emptySet(), emptySet()))
 }
 
 internal class PhysicalActivationFixture {
