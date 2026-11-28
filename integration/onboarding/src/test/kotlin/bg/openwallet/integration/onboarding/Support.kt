@@ -29,6 +29,8 @@ import bg.openwallet.walletprovider.WalletProviderConfig
 import bg.openwallet.walletprovider.WalletProviderException
 import bg.openwallet.walletprovider.WalletProviderService
 import bg.openwallet.walletprovider.WalletRepository
+import bg.openwallet.walletprovider.WalletStatusKind
+import bg.openwallet.walletprovider.WalletStatusReservations
 import bg.openwallet.walletprovider.WalletWorkloadProof
 import bg.openwallet.walletprovider.WebAuthnCredential
 import bg.openwallet.walletprovider.WebAuthnVerifier
@@ -245,7 +247,7 @@ internal class MemoryWalletRepository : WalletRepository {
     private val bootstraps = linkedMapOf<String, Bootstrap>()
     private val units = linkedMapOf<String, UnitRecord>()
     private val nonces = linkedMapOf<String, IssuerNonce>()
-    private val statusIndices = mutableSetOf<Pair<String, Int>>()
+    private val statusIndices = mutableSetOf<Triple<WalletStatusKind, String, Int>>()
     private val processes = linkedMapOf<String, IssuanceProcess>()
     private val issuances = linkedMapOf<Pair<String, IssuanceKind>, StoredIssuance>()
     private val targetKeys = mutableSetOf<String>()
@@ -312,12 +314,11 @@ internal class MemoryWalletRepository : WalletRepository {
         nonces[receiptId] = current.copy(consumed = true)
         return true
     }
-    @Synchronized override fun reserveStatusIndex(kind: String, index: Int) = statusIndices.add(kind to index)
     @Synchronized override fun findProcess(processId: String) = processes[processId]
     @Synchronized override fun findStoredIssuance(processId: String, kind: IssuanceKind) = issuances[processId to kind]
     @Synchronized override fun commitIssuance(
         preparation: IssuancePreparation,
-        build: (IssuanceProcess?, (String, Int) -> Boolean) -> IssuanceCommit,
+        build: (IssuanceProcess?, WalletStatusReservations) -> IssuanceCommit,
     ): IssuanceResult {
         val key = preparation.processId to preparation.kind
         issuances[key]?.let { existing ->
@@ -328,11 +329,16 @@ internal class MemoryWalletRepository : WalletRepository {
         if (nonce != preparation.nonce || nonce.consumed) throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         val canonicalKeys = preparation.targetKeys.map { it.publicKey.canonicalJson() }
         if (canonicalKeys.any { it in targetKeys }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
-        val staged = mutableSetOf<Pair<String, Int>>()
-        val commit = build(processes[preparation.processId]) { kind, index ->
-            val candidate = kind to index
-            candidate !in statusIndices && staged.add(candidate)
-        }
+        val staged = mutableSetOf<Triple<WalletStatusKind, String, Int>>()
+        val commit = build(processes[preparation.processId], object : WalletStatusReservations {
+            override fun assignmentCount(kind: WalletStatusKind, listUri: String): Int =
+                (statusIndices.asSequence() + staged.asSequence()).count { it.first == kind && it.second == listUri }
+
+            override fun reserve(kind: WalletStatusKind, listUri: String, index: Int): Boolean {
+                val candidate = Triple(kind, listUri, index)
+                return candidate !in statusIndices && staged.add(candidate)
+            }
+        })
         if (failIssuanceOnce) { failIssuanceOnce = false; throw WalletProviderException("WUA_AMBIGUOUS_RESULT") }
         nonces[nonce.receiptId] = nonce.copy(consumed = true)
         statusIndices += staged

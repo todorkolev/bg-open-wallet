@@ -58,10 +58,81 @@ fun walletProviderPostgresTest(args: Array<String>) {
         reset(database)
         testActivationAndIssuanceAtomicity(database)
         reset(database)
+        testIndependentStatusRollover(database)
+        reset(database)
         testCrossProcessFormatClaim(database, scratch.resolve("children"))
         reset(database)
         testLifecycleSnapshotBudgetAndLegacyRecovery(database)
     }
+}
+
+private fun testIndependentStatusRollover(database: EmbeddedPostgres) {
+    val fixture = seedFixture(database)
+    val config = testWalletProviderConfig(fixture.clock, postgresPidWorkload.public)
+    val layouts = TestWalletStatusLayouts()
+    val wia = WalletStatusKind.WIA
+    val ka = WalletStatusKind.KA
+    val initialWia = config.wiaStatusUri
+    val initialKa = config.kaStatusUri
+    val nextWia = "$initialWia-2"
+    val nextKa = "$initialKa-2"
+    val wiaIndices = layouts.allocatable(wia, initialWia)
+    val kaIndices = layouts.allocatable(ka, initialKa)
+    check(wiaIndices.size == 12_288 && kaIndices.size == 12_288 && !wiaIndices.contentEquals(kaIndices))
+
+    DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
+        connection.prepareStatement("INSERT INTO wp_status_index (kind, list_uri, index_value) VALUES (?,?,?)").use { insert ->
+            for ((kind, uri, indices) in listOf(
+                Triple(wia, initialWia, wiaIndices.take(9_215)),
+                Triple(ka, initialKa, kaIndices.take(9_214)),
+            )) {
+                insert.setString(1, kind.name)
+                insert.setString(2, uri)
+                for (index in indices) {
+                    insert.setInt(3, index)
+                    insert.addBatch()
+                }
+                insert.executeBatch()
+            }
+            insert.setInt(3, 16_384)
+            val failure = runCatching { insert.executeUpdate() }.exceptionOrNull()
+            check(failure is java.sql.SQLException && failure.sqlState == "23514")
+        }
+    }
+
+    val candidates = WalletStatusCandidates { kind, uri ->
+        sequence {
+            yieldAll(layouts.allocatable(kind, uri).takeLast(2).asReversed())
+            yieldAll(layouts.candidates(kind, uri))
+        }
+    }
+    val firstService = service(fixture.repository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock, statusCandidates = candidates)
+    fun prepare(label: String, processId: String = SecureValues().id128(), kind: IssuanceKind = IssuanceKind.PID_MDOC): IssueCommand {
+        val nonce = nonce(fixture.unit, fixture.clock, label).copy(issuanceKind = kind)
+        check(fixture.repository.saveNonce(nonce))
+        return issueCommand(fixture.token, processId, nonce, p256Jwk())
+    }
+
+    val first = firstService.issue(prepare("wia-at-threshold"))
+    check(first.wia.status.uri == initialWia && first.wia.status.index == 16_383)
+    check(first.ka.status.uri == initialKa && first.ka.status.index in 12_288..16_383)
+
+    val restartedRepository = JdbcWalletRepository(database.jdbcUrl, database.user, database.password, lifecycleStore = fixture.lifecycleStore)
+    val restartedService = service(restartedRepository, fixture.lifecycleStore, TestKeyOperations(), fixture.clock, statusCandidates = candidates)
+    val second = restartedService.issue(prepare("wia-successor-and-ka-at-threshold"))
+    check(second.wia.status.uri == nextWia && second.wia.status.index == 16_383)
+    check(second.ka.status.uri == initialKa && second.ka.status.index != first.ka.status.index)
+
+    val third = restartedService.issue(prepare("ka-successor", first.processId, IssuanceKind.PID_SD_JWT_VC))
+    check(third.wia == first.wia && third.ka.status.uri == nextKa)
+    check(third.ka.status.index in layouts.allocatable(ka, nextKa))
+    check(restartedRepository.findStoredIssuance(first.processId, IssuanceKind.PID_MDOC)?.result == first)
+    check(count(database, "wp_status_index", "kind='WIA' AND index_value=16383") == 2L)
+    for ((kind, uri) in listOf(wia to initialWia, ka to initialKa)) {
+        check(count(database, "wp_status_index", "kind='${kind.name}' AND list_uri='$uri'") == 9_216L)
+    }
+    check(count(database, "wp_status_index", "list_uri IN ('$nextWia', '$nextKa')") == 2L)
+    println("PROOF postgres-wallet-status independent-rollover=9216 max-index=16383 historical-references=preserved")
 }
 
 private fun testIdleRightsIntakeSweep(database: EmbeddedPostgres) {
@@ -508,6 +579,7 @@ private fun service(
     keys: KeyOperations,
     clock: Clock,
     statusOffset: Int = 0,
+    statusCandidates: WalletStatusCandidates? = null,
 ): WalletProviderService {
     var status = 100 + statusOffset
     return WalletProviderService(
@@ -517,8 +589,8 @@ private fun service(
         keys,
         testWalletProviderConfig(clock, postgresPidWorkload.public),
         clock,
-        statusCandidate = { status++ },
         lifecycle = WalletLifecycleService(clock, lifecycleStore, LifecycleReceiptAuthenticator(ByteArray(32) { 7 })),
+        statusCandidates = statusCandidates ?: defaultWalletStatusCandidates { status++ },
     )
 }
 
@@ -590,10 +662,50 @@ private fun migrate(database: EmbeddedPostgres) {
     DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
         Files.list(Path.of("src/main/resources/db/migration")).use { paths ->
             paths.sorted().forEach { path ->
-                connection.createStatement().use { it.execute(Files.readString(path)) }
+                val migration = Files.readString(path)
+                if (path.fileName.toString() == "V6__wallet_status_rollover.sql") {
+                    testStatusMigrationBackfillsIssuedReferences(database, migration)
+                    reset(database)
+                } else {
+                    connection.createStatement().use { it.execute(migration) }
+                }
             }
         }
     }
+}
+
+private fun testStatusMigrationBackfillsIssuedReferences(database: EmbeddedPostgres, migration: String) {
+    val fixture = seedFixture(database)
+    val config = testWalletProviderConfig(fixture.clock, postgresPidWorkload.public)
+    DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
+        connection.prepareStatement(
+            """INSERT INTO wp_issuance_process
+                SELECT 'legacy-process', account_handle, unit_handle, session_handle, 'issuer', 'PID_MDOC',
+                    'wia-jwt', 'wia-digest', activated_at, session_expires_at, ?, 41, session_expires_at, '[]', '[]'
+                FROM wp_unit WHERE unit_handle=?""",
+        ).use { insert ->
+            insert.setString(1, config.wiaStatusUri)
+            insert.setString(2, fixture.unit.unitHandle)
+            check(insert.executeUpdate() == 1)
+        }
+        connection.prepareStatement(
+            """INSERT INTO wp_issuance_leg (process_id, issuance_kind, request_digest, state, ka_status_uri, ka_status_index, invalidated)
+                VALUES ('legacy-process', 'PID_MDOC', 'legacy-request', 'COMMITTED', ?, 73, true)""",
+        ).use { insert ->
+            insert.setString(1, config.kaStatusUri)
+            check(insert.executeUpdate() == 1)
+        }
+        connection.createStatement().use { statement ->
+            statement.executeUpdate("INSERT INTO wp_status_index VALUES ('WIA', 41), ('KA', 73)")
+            statement.execute(migration)
+            statement.executeQuery("SELECT kind, list_uri, index_value FROM wp_status_index ORDER BY kind").use { rows ->
+                check(rows.next() && rows.getString(1) == "KA" && rows.getString(2) == config.kaStatusUri && rows.getInt(3) == 73)
+                check(rows.next() && rows.getString(1) == "WIA" && rows.getString(2) == config.wiaStatusUri && rows.getInt(3) == 41)
+                check(!rows.next())
+            }
+        }
+    }
+    println("PROOF postgres-wallet-status-migration legacy-wia=preserved invalidated-legacy-ka=preserved")
 }
 
 private fun reset(database: EmbeddedPostgres) {

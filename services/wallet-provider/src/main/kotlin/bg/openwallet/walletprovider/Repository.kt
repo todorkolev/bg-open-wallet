@@ -39,12 +39,11 @@ interface WalletRepository {
     fun findNonce(receiptId: String): IssuerNonce?
     fun findNonceByValue(issuer: String, nonce: String): IssuerNonce?
     fun consumeNonce(receiptId: String): Boolean
-    fun reserveStatusIndex(kind: String, index: Int): Boolean
     fun findProcess(processId: String): IssuanceProcess?
     fun findStoredIssuance(processId: String, kind: IssuanceKind): StoredIssuance?
     fun commitIssuance(
         preparation: IssuancePreparation,
-        build: (IssuanceProcess?, (String, Int) -> Boolean) -> IssuanceCommit,
+        build: (IssuanceProcess?, WalletStatusReservations) -> IssuanceCommit,
     ): IssuanceResult
     fun commitCleanup(command: CleanupCommand, compactReceipt: String): CleanupCommit
 }
@@ -58,7 +57,7 @@ class InMemoryWalletRepository internal constructor(
     private val enrollments = linkedMapOf<String, WebAuthnCredential>()
     private val units = linkedMapOf<String, UnitRecord>()
     private val nonces = linkedMapOf<String, IssuerNonce>()
-    private val statusIndices = mutableSetOf<Pair<String, Int>>()
+    private val statusIndices = mutableMapOf<Pair<WalletStatusKind, String>, MutableSet<Int>>()
     private val processes = linkedMapOf<String, IssuanceProcess>()
     private val issuances = linkedMapOf<Pair<String, IssuanceKind>, StoredIssuance>()
     private val targetKeys = mutableSetOf<String>()
@@ -204,9 +203,6 @@ class InMemoryWalletRepository internal constructor(
             true
         }
     }
-    override fun reserveStatusIndex(kind: String, index: Int): Boolean = synchronized(this) {
-        statusIndices.add(kind to index)
-    }
     override fun findProcess(processId: String): IssuanceProcess? = synchronized(this) { processes[processId] }
     override fun findStoredIssuance(processId: String, kind: IssuanceKind): StoredIssuance? = synchronized(this) {
         issuances[processId to kind]
@@ -214,7 +210,7 @@ class InMemoryWalletRepository internal constructor(
 
     override fun commitIssuance(
         preparation: IssuancePreparation,
-        build: (IssuanceProcess?, (String, Int) -> Boolean) -> IssuanceCommit,
+        build: (IssuanceProcess?, WalletStatusReservations) -> IssuanceCommit,
     ): IssuanceResult = synchronized(this) {
         val key = preparation.processId to preparation.kind
         issuances[key]?.let { existing ->
@@ -241,18 +237,25 @@ class InMemoryWalletRepository internal constructor(
             if (canonicalKeys.any { it in otherUnitKeys }) throw WalletProviderException("UNIT_KEY_CLONING_FORBIDDEN")
         }
         if (canonicalKeys.any { it in targetKeys }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
-        val stagedStatus = mutableSetOf<Pair<String, Int>>()
-        val commit = build(processes[preparation.processId]) { kindName, index ->
-            val candidate = kindName to index
-            candidate !in statusIndices && stagedStatus.add(candidate)
-        }
+        val stagedStatus = mutableMapOf<Pair<WalletStatusKind, String>, MutableSet<Int>>()
+        val commit = build(processes[preparation.processId], object : WalletStatusReservations {
+            override fun assignmentCount(kind: WalletStatusKind, listUri: String): Int {
+                val list = kind to listUri
+                return statusIndices[list].orEmpty().size + stagedStatus[list].orEmpty().size
+            }
+
+            override fun reserve(kind: WalletStatusKind, listUri: String, index: Int): Boolean {
+                val list = kind to listUri
+                return index !in statusIndices[list].orEmpty() && stagedStatus.getOrPut(list, ::mutableSetOf).add(index)
+            }
+        })
         require(commit.process.processId == preparation.processId && commit.result.processId == preparation.processId)
         if (failBeforeIssuanceCommit) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
         lifecycleStore?.let { store ->
             store.save(store.load().registerIssued(preparation.unit.unitHandle, commit.result.wia, commit.result.ka))
         }
         nonces[currentNonce.receiptId] = currentNonce.copy(consumed = true)
-        statusIndices += stagedStatus
+        stagedStatus.forEach { (list, indices) -> statusIndices.getOrPut(list, ::mutableSetOf).addAll(indices) }
         targetKeys += canonicalKeys
         processes[preparation.processId] = commit.process
         issuances[key] = StoredIssuance(preparation.requestDigest, commit.result)
@@ -553,7 +556,6 @@ class JdbcWalletRepository internal constructor(
             it.setString(1, receiptId); it.executeUpdate() == 1
         }
     }
-    override fun reserveStatusIndex(kind: String, index: Int): Boolean = connection().use { reserveStatus(it, kind, index) }
     override fun findProcess(processId: String): IssuanceProcess? = connection().use {
         queryOne(it, "SELECT * FROM wp_issuance_process WHERE process_id = ?", processId, mapper = ::process)
     }
@@ -563,7 +565,7 @@ class JdbcWalletRepository internal constructor(
 
     override fun commitIssuance(
         preparation: IssuancePreparation,
-        build: (IssuanceProcess?, (String, Int) -> Boolean) -> IssuanceCommit,
+        build: (IssuanceProcess?, WalletStatusReservations) -> IssuanceCommit,
     ): IssuanceResult = connection().use { connection ->
         connection.autoCommit = false
         try {
@@ -613,7 +615,7 @@ class JdbcWalletRepository internal constructor(
                 }
                 if (!inserted) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
             }
-            val commit = build(existing) { kindName, index -> reserveStatus(connection, kindName, index) }
+            val commit = build(existing, JdbcWalletStatusReservations(connection))
             require(commit.process.processId == preparation.processId && commit.result.processId == preparation.processId)
             saveProcess(connection, commit.process)
             saveLeg(connection, preparation, commit.result)
@@ -764,11 +766,6 @@ class JdbcWalletRepository internal constructor(
                     )
                 }
             }
-        }
-
-    private fun reserveStatus(connection: Connection, kind: String, index: Int): Boolean =
-        connection.prepareStatement("INSERT INTO wp_status_index(kind,index_value) VALUES (?,?) ON CONFLICT DO NOTHING").use {
-            it.setString(1, kind); it.setInt(2, index); it.executeUpdate() == 1
         }
 
     private fun connection(): Connection = DriverManager.getConnection(jdbcUrl, Properties().apply {

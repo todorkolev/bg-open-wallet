@@ -1532,13 +1532,65 @@ private fun testReconciliationObligationMap() {
     println("PROOF reconciliation-obligation-map obligations=${obligations.size} executable-properties=${executableProperties.size}")
 }
 
-private fun testInFlightStatusCollisionRefuses() {
+private fun testInFlightStatusCollisionRetries() {
     val activated = TestContext(statusCandidate = { 41 }).activate()
-    val nonce = activated.context.nonce()
-    refused {
-        activated.context.service.issue(
-            activated.context.issueCommand(activated, nonce),
-        )
+    val context = activated.context
+    val first = context.service.issue(context.issueCommand(activated, context.nonce()))
+    val second = context.service.issue(context.issueCommand(activated, context.nonce(), targetIndexes = listOf(1)))
+    check(first.wia.status.index == 41 && first.ka.status.index != 41)
+    check(second.wia.status.index != first.wia.status.index && second.ka.status.index != first.ka.status.index)
+}
+
+internal class TestWalletStatusLayouts : WalletStatusCandidates {
+    private val random = java.security.SecureRandom()
+    private val layouts = mutableMapOf<Pair<WalletStatusKind, String>, IntArray>()
+
+    fun allocatable(kind: WalletStatusKind, uri: String): IntArray = layouts.getOrPut(kind to uri) {
+        val seed = uri.hashCode() xor kind.ordinal
+        val decoys = (0 until WALLET_STATUS_ENTRY_COUNT - 1).shuffled(kotlin.random.Random(seed)).take(4_096).toSet()
+        (0 until WALLET_STATUS_ENTRY_COUNT).filterNot(decoys::contains).toIntArray()
+    }
+
+    override fun candidates(kind: WalletStatusKind, listUri: String): Sequence<Int> = sequence {
+        yield(WALLET_STATUS_ENTRY_COUNT - 1)
+        yieldAll(shuffledWalletStatusIndices(allocatable(kind, listUri), random))
+    }
+}
+
+private fun testIndependentStatusRollover() {
+    val layouts = TestWalletStatusLayouts()
+    val assigned = mutableMapOf<Pair<WalletStatusKind, String>, MutableSet<Int>>()
+    val reservations = object : WalletStatusReservations {
+        override fun assignmentCount(kind: WalletStatusKind, listUri: String) = assigned[kind to listUri].orEmpty().size
+        override fun reserve(kind: WalletStatusKind, listUri: String, index: Int) =
+            assigned.getOrPut(kind to listUri, ::mutableSetOf).add(index)
+    }
+    val initialUris = WalletStatusKind.entries.associateWith { "https://status.test/${it.name.lowercase()}/v1/run/list-1" }
+    val available = initialUris.mapValues { (kind, uri) -> layouts.allocatable(kind, uri).toSet() }
+    check(available.values.all { it.size == 12_288 })
+    check(available.getValue(WalletStatusKind.WIA) != available.getValue(WalletStatusKind.KA))
+
+    fun allocate(kind: WalletStatusKind) = allocateWalletStatus(
+        kind, initialUris.getValue(kind), Instant.MAX, layouts, reservations,
+    )
+
+    for (kind in WalletStatusKind.entries) {
+        val uri = initialUris.getValue(kind)
+        val other = WalletStatusKind.entries.single { it != kind }
+        val otherCount = reservations.assignmentCount(other, initialUris.getValue(other))
+        val first = allocate(kind)
+        check(first == StatusReference(uri, 16_383, Instant.MAX))
+        repeat(9_215) {
+            val next = allocate(kind)
+            check(next.uri == uri && next.index in available.getValue(kind))
+        }
+        check(reservations.assignmentCount(kind, uri) == 9_216)
+        check(assigned.getValue(kind to uri).any { it !in available.getValue(other) })
+        val successor = allocate(kind)
+        check(successor == StatusReference(uri.removeSuffix("1") + "2", first.index, first.expiresAt))
+        check(first.index in assigned.getValue(kind to first.uri))
+        check(reservations.assignmentCount(kind, uri) == 9_216)
+        check(reservations.assignmentCount(other, initialUris.getValue(other)) == otherCount)
     }
 }
 
@@ -2719,7 +2771,8 @@ fun main(args: Array<String>) {
         "fresh-device-evidence-for-ka" to ::testFreshAdapterEvidenceRequiredForTargetKeys,
         "pid-peer-cleanup-route" to ::testPidPeerCompatibleCleanupRoute,
         "reconciliation-obligation-map" to ::testReconciliationObligationMap,
-        "in-flight-status-collision" to ::testInFlightStatusCollisionRefuses,
+        "in-flight-status-collision" to ::testInFlightStatusCollisionRetries,
+        "independent-status-rollover" to ::testIndependentStatusRollover,
         "status-horizon-refusals" to ::testStatusHorizonRefusals,
         "concurrent-nonce-replay-100-runs" to ::testConcurrentNonceReplayIsDeterministic,
         "readiness-dependencies" to ::testReadinessFailsClosedWhenDependenciesStop,

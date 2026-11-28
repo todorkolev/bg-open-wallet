@@ -64,8 +64,9 @@ class WalletProviderService(
     private val config: WalletProviderConfig,
     private val clock: Clock,
     private val secureValues: SecureValues = SecureValues(),
-    private val statusCandidate: () -> Int = { java.security.SecureRandom().nextInt(12_288) },
+    statusCandidate: (() -> Int)? = null,
     private val lifecycle: WalletLifecycleService? = null,
+    private val statusCandidates: WalletStatusCandidates = defaultWalletStatusCandidates(statusCandidate),
 ) {
     val fullSelfCareEnabled: Boolean get() = config.executionOverlay == FULL_EXECUTION_OVERLAY
     val rightsIntakeQueues = if (fullSelfCareEnabled) repository.rightsIntakeQueues(clock) else null
@@ -400,16 +401,16 @@ class WalletProviderService(
         val preparation = IssuancePreparation(
             requestDigest, command.processId, command.kind, unit, nonce, targetKeys, fullSelfCareEnabled,
         )
-        return repository.commitIssuance(preparation) { existing, reserve ->
+        return repository.commitIssuance(preparation) { existing, reservations ->
             validateProcess(existing, command, nonce, now)
             val canonicalTargets = targetKeys.map { it.publicKey.canonicalJson() }
             val alreadyUsed = existing?.usedTargetKeys.orEmpty()
             if (canonicalTargets.any { it in alreadyUsed }) throw WalletProviderException("WUA_KEY_BINDING_MISMATCH")
             requireFreshTargetKeyEvidence(evidenceIssuedAt, nonce)
-            val selected = mutableSetOf<Int>()
-            val wia = existing?.wia ?: issueWia(unit, now, statusExpiry, selected, reserve)
-            selected += wia.status.index
-            val kaStatus = allocateStatus("KA", config.kaStatusUri, statusExpiry, selected, reserve)
+            val wia = existing?.wia ?: issueWia(unit, now, statusExpiry, reservations)
+            val kaStatus = allocateWalletStatus(
+                WalletStatusKind.KA, config.kaStatusUri, statusExpiry, statusCandidates, reservations, wia.status.index,
+            )
             requireFreshTargetKeyEvidence(evidenceIssuedAt, nonce)
             val ka = issueKa(targetKeys, nonce, now, kaStatus)
             val process = IssuanceProcess(
@@ -525,10 +526,9 @@ class WalletProviderService(
         unit: UnitRecord,
         now: Instant,
         statusExpiry: Instant,
-        selected: MutableSet<Int>,
-        reserve: (String, Int) -> Boolean,
+        reservations: WalletStatusReservations,
     ): IssuedWia {
-        val status = allocateStatus("WIA", config.wiaStatusUri, statusExpiry, selected, reserve)
+        val status = allocateWalletStatus(WalletStatusKind.WIA, config.wiaStatusUri, statusExpiry, statusCandidates, reservations)
         val popKey = unit.deviceKeys.getValue(WIA_POP_HANDLE).publicKey
         val payload = Json.objectOf(
             "client_status" to Json.objectOf(
@@ -605,24 +605,6 @@ class WalletProviderService(
         }
         binding.verifyLowSEs256(signingInput, signature, invalidSignature)
         return "$input.${Encoding.base64Url(signature)}"
-    }
-
-    private fun allocateStatus(
-        kind: String,
-        uri: String,
-        expiresAt: Instant,
-        selected: MutableSet<Int>,
-        reserve: (String, Int) -> Boolean,
-    ): StatusReference {
-        repeat(128) {
-            val candidate = statusCandidate()
-            if (candidate !in 0 until 12_288 || candidate in selected) return@repeat
-            if (reserve(kind, candidate)) {
-                selected += candidate
-                return StatusReference(uri, candidate, expiresAt)
-            }
-        }
-        throw WalletProviderException("WUA_STATUS_INDEX_EXHAUSTED")
     }
 
     private fun requireId(value: String, code: String) {

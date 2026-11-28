@@ -48,9 +48,9 @@ internal fun wallet() {
             IssuanceKind.PROOF_OF_AGE to "https://attest.bg-open-wallet.test"),
         Base64.getUrlDecoder().decode(env("BGOW_DEMO_ISSUER_CALLBACK_SECRET")), "SYNTHETIC_FULL_V1",
     )
-    val layouts = WalletStatusLayouts()
+    val layouts = WalletStatusLayouts(config)
     val service = WalletProviderService(repository, WebAuthnVerifier(clock), DeviceEvidenceVerifier(publicKey("demo-device-evidence")),
-        keys, config, clock, statusCandidate = layouts::candidate, lifecycle = lifecycle)
+        keys, config, clock, lifecycle = lifecycle, statusCandidates = layouts)
     startWalletStatus(url, password, config, layouts)
     val edgeProxy = env("BGOW_SELFCARE_TRUSTED_PROXY_CIDRS")
     embeddedServer(CIO, port = 8080, host = "0.0.0.0") {
