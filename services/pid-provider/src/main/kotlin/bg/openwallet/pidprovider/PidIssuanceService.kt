@@ -7,6 +7,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 private const val MAX_STATUS_ALLOCATION_ATTEMPTS = 8
 internal const val OAUTH_ARTIFACT_TTL_SECONDS = 300L
@@ -290,12 +291,12 @@ class PidIssuanceService(
         return TokenResult(token, expiry, refreshToken)
     }
 
-    @Synchronized fun nonce(runId: String): NonceResult {
+    @Synchronized fun nonce(runId: String, sourceIp: String? = null): NonceResult {
         requireRun(runId)
         requireAdmissionOpen()
         val nonce = randomB64(32)
         val expiry = clock.instant().plusSeconds(300)
-        store.createNonce(NonceState(nonce, expiry), admissionCutoff)
+        store.createNonce(NonceState(nonce, expiry, sourceIp = sourceIp), admissionCutoff)
         metrics = metrics.copy(nonce = metrics.nonce + 1)
         return NonceResult(nonce, expiry)
     }
@@ -358,13 +359,15 @@ class PidIssuanceService(
                 store.save(transaction, premises = commitPremises(listOf(pop, dpop), listOf(wia.validUntil)))
                 throw ProtocolFailure(FailureReason.CONFLICT)
             }
-            val replayUntil = transaction.poaRotationReplayUntil ?: throw ProtocolFailure(FailureReason.CONFLICT)
-            val retryExpiry = minOf(replayUntil, absoluteExpiry, teardown, wia.validUntil,
+            val accessExpiry = transaction.poaAccessTokenExpiresAt?.truncatedTo(ChronoUnit.SECONDS)
+                ?: throw ProtocolFailure(FailureReason.CONFLICT)
+            // The access token's 15-minute lifetime also bounds the 24-hour retry window.
+            val retryExpiry = minOf(accessExpiry, absoluteExpiry, teardown, wia.validUntil,
+                transaction.poaEpochWiaExpiresAt ?: wia.artifactExpiresAt,
                 transaction.poaEpochKaExpiresAt ?: Instant.MAX)
             if (!clock.instant().isBefore(retryExpiry)) throw ProtocolFailure(FailureReason.EXPIRED)
             val body = transaction.poaRotationResponse ?: throw ProtocolFailure(FailureReason.CONFLICT)
             val accessToken = transaction.poaAccessToken ?: throw ProtocolFailure(FailureReason.CONFLICT)
-            val accessExpiry = transaction.poaAccessTokenExpiresAt ?: throw ProtocolFailure(FailureReason.CONFLICT)
             store.save(transaction, premises = commitPremises(listOf(pop, dpop), listOf(retryExpiry)))
             return PoaTokenResult(accessToken, "", accessExpiry, ExactBytes(body.bytes()))
         }
@@ -375,7 +378,8 @@ class PidIssuanceService(
             throw ProtocolFailure(FailureReason.WIA_REUSE)
         }
         val successor = randomB64(32)
-        val expiresAt = minOf(now.plusSeconds(900), teardown)
+        val expiresAt = minOf(now.plusSeconds(900), teardown).truncatedTo(ChronoUnit.SECONDS)
+        if (!now.isBefore(expiresAt)) throw ProtocolFailure(FailureReason.EXPIRED)
         val accessPayload = JSON.createObjectNode().set("aud", JSON.createArrayNode().add("SVC-ATTEST").add("SVC-PID"))
             .set("cnf", JSON.createObjectNode().put("jkt", transaction.poaDpopJkt))
             .put("epoch_id", epoch).put("exp", expiresAt.epochSecond).put("iat", now.epochSecond)
@@ -400,16 +404,16 @@ class PidIssuanceService(
         transaction.poaEpoch = epoch
         transaction.poaRotationBinding = binding
         transaction.poaRotationResponse = ExactBytes(padded.bytes())
-        transaction.poaRotationReplayUntil = minOf(now.plusSeconds(24 * 60 * 60), teardown, absoluteExpiry, wia.validUntil)
         transaction.poaAccessToken = accessToken
         transaction.poaAccessTokenSha256 = sha256Hex(accessToken.toByteArray(Charsets.US_ASCII))
         transaction.poaAccessTokenExpiresAt = expiresAt
         transaction.poaEpochWiaDigest = epochWiaDigest
+        transaction.poaEpochWiaExpiresAt = wia.artifactExpiresAt
         transaction.poaUsedWiaDigests.add(epochWiaDigest)
         transaction.poaEpochKaExpiresAt = null
         transaction.poaGrantBinding = null; transaction.poaGrantResponse = null; transaction.poaGrantJti = null
         transaction.poaCleanupCommandDigest = null; transaction.poaCleanupReceiptDigest = null
-        store.save(transaction, premises = commitPremises(listOf(pop, dpop), listOf(wia.validUntil, absoluteExpiry, teardown)))
+        store.save(transaction, premises = commitPremises(listOf(pop, dpop), listOf(wia.validUntil, absoluteExpiry, expiresAt)))
         return PoaTokenResult(accessToken, successor, expiresAt, ExactBytes(padded.bytes()))
     }
 
@@ -421,8 +425,7 @@ class PidIssuanceService(
         }
         if (command.endpoint != poaGrantEndpoint(command.runId)) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         val transaction = store.findByPoaAccessToken(command.accessToken) ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        certificateVerifier.verifyPoaAccessToken(command.accessToken, transaction)
-        val accessExpiry = transaction.poaAccessTokenExpiresAt ?: throw ProtocolFailure(FailureReason.CONFLICT)
+        val accessExpiry = certificateVerifier.verifyPoaAccessToken(command.accessToken, transaction)
         if (!clock.instant().isBefore(accessExpiry) || !clock.instant().isBefore(teardownAt)) {
             transaction.revokePoaAuthorization()
             store.save(transaction)
@@ -432,74 +435,80 @@ class PidIssuanceService(
             command.accessToken, store::replaySeen)
         val request = BgowPad.decodeJcs(command.exactPaddedRequest, CanonicalPidProfile.poaGrantRequestBytes)
         Jose.exact(request, setOf("issuance_request_id", "ka_compact_jwt", "ordered_target_public_keys", "profile_id", "run_id", "wia_compact_jwt"), FailureReason.WRONG_BODY)
-        if (request["profile_id"].asString() != CanonicalPidProfile.poaProfileId || request["run_id"].asString() != command.runId ||
-            !isB64(request["issuance_request_id"].asString(), 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        val requestId = request["issuance_request_id"].asString()
+        if (listOf("issuance_request_id", "ka_compact_jwt", "profile_id", "run_id", "wia_compact_jwt").any { !request[it].isString } ||
+            request["profile_id"].asString() != CanonicalPidProfile.poaProfileId || request["run_id"].asString() != command.runId ||
+            !isB64(requestId, 16)) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val wiaCompact = request["wia_compact_jwt"].asString()
-        val wia = certificateVerifier.verifyWia(wiaCompact, command.runId)
         val wiaDigest = sha256Hex(wiaCompact.toByteArray(Charsets.US_ASCII))
         if (wiaDigest != transaction.poaEpochWiaDigest) throw ProtocolFailure(FailureReason.WRONG_KEY)
         val keyNodes = request["ordered_target_public_keys"]
         if (!keyNodes.isArray || keyNodes.size() != 30) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val keys = (0 until keyNodes.size()).map { index ->
-            Jose.exact(keyNodes[index] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY), setOf("crv", "kty", "x", "y"), FailureReason.WRONG_BODY)
-            PublicJwk.from(keyNodes[index])
+            val key = keyNodes[index] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+            Jose.exact(key, setOf("crv", "kty", "x", "y"), FailureReason.WRONG_BODY)
+            if (key.any { !it.isString }) throw ProtocolFailure(FailureReason.WRONG_BODY)
+            PublicJwk.from(key)
         }
         val keyThumbprints = keys.map(PublicJwk::thumbprint)
+        val kaCompact = request["ka_compact_jwt"].asString()
+        val kaDigest = sha256Hex(kaCompact.toByteArray(Charsets.US_ASCII))
+        val keySetDigest = poaTargetKeySetDigest(keys)
+        val bindingNode = JSON.createObjectNode().put("issuance_request_id", requestId)
+            .put("ka_sha256", kaDigest).put("ordered_target_key_set_sha256", keySetDigest)
+            .put("profile_id", CanonicalPidProfile.poaProfileId).put("run_id", command.runId).put("wia_sha256", wiaDigest)
+        val binding = sha256Hex(Jcs.encode(bindingNode))
+        if (transaction.poaGrantBinding != null && transaction.poaGrantJti == null) {
+            if (transaction.poaGrantBinding != binding) throw ProtocolFailure(FailureReason.CONFLICT)
+            if (transaction.poaCleanupCommandDigest == null) throw ProtocolFailure(FailureReason.CONFLICT)
+            val pendingCleanup = transaction.poaFamilyState == PoaFamilyState.REVOKED_PENDING_CLEANUP
+            val response = transaction.poaGrantResponse
+            if (!pendingCleanup && (transaction.poaCleanupReceiptDigest == null || response == null)) {
+                throw ProtocolFailure(FailureReason.PENDING)
+            }
+            val expires = transaction.poaGrantExpiresAt ?: throw ProtocolFailure(FailureReason.CONFLICT)
+            val retryExpiry = minOf(accessExpiry, expires, teardownAt)
+            if (!clock.instant().isBefore(retryExpiry)) throw ProtocolFailure(FailureReason.EXPIRED)
+            // Cleanup itself may have invalidated these attestations before its receipt was delivered.
+            store.save(transaction, premises = commitPremises(listOf(dpop), listOf(retryExpiry)))
+            if (pendingCleanup) return finishPoaCleanup(transaction, requestId, wiaDigest, kaDigest)
+            return PoaGrantResult(ExactBytes(checkNotNull(response).bytes()), false)
+        }
+        val wia = certificateVerifier.verifyWia(wiaCompact, command.runId)
         val reservedRoleKeys = setOf(transaction.poaDpopJkt, transaction.dpopJkt, transaction.wiaJkt, wia.key.thumbprint())
         if (keyThumbprints.distinct().size != 30 || keyThumbprints.any { it in reservedRoleKeys }) {
             throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
-        val kaCompact = request["ka_compact_jwt"].asString()
-        val kaExpiry = certificateVerifier.verifyPoaKa(kaCompact, command.runId, keys)
-        val kaDigest = sha256Hex(kaCompact.toByteArray(Charsets.US_ASCII))
-        val keySetDigest = poaTargetKeySetDigest(keys)
-        val bindingNode = JSON.createObjectNode().put("issuance_request_id", request["issuance_request_id"].asString())
-            .put("ka_sha256", kaDigest).put("ordered_target_key_set_sha256", keySetDigest)
-            .put("profile_id", CanonicalPidProfile.poaProfileId).put("run_id", command.runId).put("wia_sha256", wiaDigest)
-        val binding = sha256Hex(Jcs.encode(bindingNode))
-        if (transaction.poaGrantBinding != null) {
-            if (transaction.poaGrantBinding != binding) throw ProtocolFailure(FailureReason.CONFLICT)
-            val positive = transaction.poaGrantJti != null
-            val pendingCleanup = transaction.poaFamilyState == PoaFamilyState.REVOKED_PENDING_CLEANUP
-            if (positive && (!transaction.hasActivePoaAuthorization() || transaction.poaAccessToken != command.accessToken)) {
-                throw ProtocolFailure(FailureReason.CONFLICT)
-            }
-            if (!positive && !pendingCleanup && transaction.poaCleanupReceiptDigest == null) {
-                throw ProtocolFailure(FailureReason.PENDING)
-            }
-            val expires = transaction.poaGrantExpiresAt ?: throw ProtocolFailure(FailureReason.CONFLICT)
-            val retryExpiry = minOf(accessExpiry, wia.validUntil, kaExpiry, expires, teardownAt,
-                if (positive) transaction.poaPredicateValidUntil ?: throw ProtocolFailure(FailureReason.CONFLICT) else Instant.MAX)
-            if (!clock.instant().isBefore(retryExpiry)) throw ProtocolFailure(FailureReason.EXPIRED)
-            val response = transaction.poaGrantResponse
-            if (!pendingCleanup && response == null) throw ProtocolFailure(FailureReason.PENDING)
-            store.save(transaction, premises = commitPremises(listOf(dpop), listOf(retryExpiry)))
-            if (pendingCleanup) {
-                return finishPoaCleanup(transaction, request["issuance_request_id"].asString(), wiaDigest, kaDigest)
-            }
-            return PoaGrantResult(ExactBytes(checkNotNull(response).bytes()), positive)
-        }
-        if (keyThumbprints.any(transaction.poaUsedTargetKeys::contains)) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        val ka = certificateVerifier.verifyPoaKa(kaCompact, command.runId, keys)
         if (!transaction.hasActivePoaAuthorization() || transaction.poaAccessToken != command.accessToken) {
             throw ProtocolFailure(FailureReason.CONFLICT)
         }
-        transaction.poaEpochKaExpiresAt = kaExpiry
-        transaction.poaRotationReplayUntil = minOf(checkNotNull(transaction.poaRotationReplayUntil), kaExpiry)
-        val predicateValue = transaction.poaAgeOver18 ?: throw ProtocolFailure(FailureReason.CONFLICT)
         val predicateValidUntil = transaction.poaPredicateValidUntil ?: throw ProtocolFailure(FailureReason.CONFLICT)
+        if (transaction.poaGrantBinding != null) {
+            if (transaction.poaGrantBinding != binding) throw ProtocolFailure(FailureReason.CONFLICT)
+            val expires = transaction.poaGrantExpiresAt ?: throw ProtocolFailure(FailureReason.CONFLICT)
+            val retryExpiry = minOf(accessExpiry, wia.validUntil, ka.validUntil, expires, teardownAt, predicateValidUntil)
+            if (!clock.instant().isBefore(retryExpiry)) throw ProtocolFailure(FailureReason.EXPIRED)
+            val response = transaction.poaGrantResponse ?: throw ProtocolFailure(FailureReason.PENDING)
+            store.save(transaction, premises = commitPremises(listOf(dpop), listOf(retryExpiry)))
+            return PoaGrantResult(ExactBytes(response.bytes()), true)
+        }
+        if (keyThumbprints.any(transaction.poaUsedTargetKeys::contains)) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        transaction.poaEpochKaExpiresAt = ka.artifactExpiresAt
+        val predicateValue = transaction.poaAgeOver18 ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (!clock.instant().isBefore(predicateValidUntil)) throw ProtocolFailure(FailureReason.EXPIRED)
         val predicateEvidenceDigest = localPredicateEvidenceDigest(transaction, predicateValue)
         return run {
-            val premises = commitPremises(listOf(dpop), listOf(accessExpiry, wia.validUntil, kaExpiry, predicateValidUntil, teardownAt))
+            val premises = commitPremises(listOf(dpop), listOf(accessExpiry, wia.validUntil, ka.validUntil, predicateValidUntil, teardownAt))
             transaction.poaGrantBinding = binding
             if (predicateValue == PredicateValue.TRUE) {
                 val now = clock.instant(); val reference = randomB64(16); val jti = randomB64(16)
                 transaction.poaPredicateEvidenceBinding = predicateEvidenceBinding(predicateEvidenceDigest,
-                    request["issuance_request_id"].asString(), reference, jti, "GRANTED")
+                    requestId, reference, jti, "GRANTED")
                 val payload = JSON.createObjectNode().put("aud", "SVC-ATTEST").put("derivation_reference", reference)
                     .put("domain", CanonicalPidProfile.poaGrantDomain).put("exp", now.plusSeconds(300).epochSecond)
                     .put("iat", now.epochSecond).put("iss", CanonicalPidProfile.authorizationServerIssuer)
-                    .put("issuance_request_id", request["issuance_request_id"].asString()).put("jti", jti)
+                    .put("issuance_request_id", requestId).put("jti", jti)
                     .put("ka_sha256", kaDigest).put("ordered_target_key_set_sha256", keySetDigest)
                     .put("predicate", "age_over_18").put("profile_id", CanonicalPidProfile.poaProfileId)
                     .put("run_id", command.runId).put("value", true).put("wia_sha256", wiaDigest)
@@ -521,7 +530,7 @@ class PidIssuanceService(
                 PoaGrantResult(ExactBytes(response.bytes()), true)
             } else {
                 transaction.poaPredicateEvidenceBinding = predicateEvidenceBinding(predicateEvidenceDigest,
-                    request["issuance_request_id"].asString(), null, null, "PREDICATE_NOT_SATISFIED")
+                    requestId, null, null, "PREDICATE_NOT_SATISFIED")
                 val cleanupNode = JSON.createObjectNode().put("issuance_id", transaction.issuanceId).put("ka_sha256", kaDigest)
                     .put("run_id", command.runId).put("wia_sha256", wiaDigest)
                 transaction.poaCleanupCommandDigest = sha256Hex(Jcs.encode(cleanupNode))
@@ -529,7 +538,7 @@ class PidIssuanceService(
                 transaction.poaGrantExpiresAt = minOf(clock.instant().plusSeconds(24 * 60 * 60), teardownAt)
                 store.save(transaction, premises = premises)
                 finishPoaCleanup(store.load(transaction.issuanceId) ?: throw ProtocolFailure(FailureReason.CONFLICT),
-                    request["issuance_request_id"].asString(), wiaDigest, kaDigest)
+                    requestId, wiaDigest, kaDigest)
             }
         }
     }

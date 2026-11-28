@@ -73,8 +73,9 @@ class MembershipIssuer(
     private val signerKeyId = deriveKeyVersionId("membership-credential-signer", signer.publicKey)
     private val embeddedClaims = java.util.Set.copyOf(embeddedClaims)
     private val offerTokens = MembershipOfferTokens(runId, random)
+    private val nonceTokens = MembershipNonceTokens(runId, teardown, random)
     private val consumedOffers = mutableMapOf<String, Instant>()
-    private val nonces = mutableMapOf<String, Instant>()
+    private val consumedNonces = mutableMapOf<Long, Instant>()
     private val credentialReplays = mutableMapOf<String, Replay>()
     private val completionReplays = mutableMapOf<String, Replay>()
     private val pending = mutableMapOf<String, Pending>()
@@ -114,14 +115,11 @@ class MembershipIssuer(
         return MembershipOffer(offerTokens.create(mode, snapshot.reference, now, expiresAt), authorizationServer)
     }
 
-    @Synchronized
     fun nonce(): String {
-        val now = enter()
+        val now = clock.instant()
+        requireActive(now)
         currentCatalogue()
-        room(nonces.size)
-        val value = randomB64(32, random)
-        check(nonces.putIfAbsent(value, minOf(now.plusSeconds(300), teardown)) == null)
-        return value
+        return nonceTokens.create(now)
     }
 
     @Synchronized
@@ -143,10 +141,12 @@ class MembershipIssuer(
             return it.result
         }
         if (offer.id in consumedOffers) membershipRefusal(MembershipFailure.INVALID_OFFER)
-        val nonceExpiry = nonces[proof.nonce] ?: membershipRefusal(MembershipFailure.INVALID_NONCE)
+        val nonce = nonceTokens.verify(proof.nonce, now)
+        if (nonce.id in consumedNonces) membershipRefusal(MembershipFailure.INVALID_NONCE)
         val thumbprints = proof.keys.map(PublicJwk::thumbprint)
         if (thumbprints.any(usedKeys::contains)) membershipRefusal(MembershipFailure.REPLAY)
         room(consumedOffers.size)
+        room(consumedNonces.size)
         room(credentialReplays.size)
         if (usedKeys.size + thumbprints.size > capacity * 2L) membershipRefusal(MembershipFailure.CAPACITY)
 
@@ -171,9 +171,9 @@ class MembershipIssuer(
             issue(proof.keys, snapshot, policy, now)
         }
         usedKeys.addAll(thumbprints)
-        nonces.remove(proof.nonce)
+        consumedNonces[nonce.id] = nonce.expiresAt
         consumedOffers[offer.id] = offer.expiresAt
-        credentialReplays[token.id] = Replay(requestDigest, result, minOf(token.expires, nonceExpiry, proof.expiresAt, now.plusSeconds(60)))
+        credentialReplays[token.id] = Replay(requestDigest, result, minOf(token.expires, nonce.expiresAt, proof.expiresAt, now.plusSeconds(60)))
         return result
     }
 
@@ -238,9 +238,12 @@ class MembershipIssuer(
     @Synchronized
     fun purge() = purgeExpired(clock.instant())
 
+    @Synchronized
+    internal fun consumedNonceCount(): Int = consumedNonces.size
+
     private fun purgeExpired(now: Instant) {
         consumedOffers.entries.removeIf { now >= it.value }
-        nonces.entries.removeIf { now >= it.value }
+        consumedNonces.entries.removeIf { now >= it.value }
         pending.entries.removeIf { now >= it.value.expiresAt }
         credentialReplays.entries.removeIf { now >= it.value.expiresAt }
         completionReplays.entries.removeIf { now >= it.value.expiresAt }

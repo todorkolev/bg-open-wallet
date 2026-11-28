@@ -9,6 +9,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -217,6 +218,9 @@ fun main() {
             required("BGOW_WP_LIFECYCLE_WORKLOAD_AUTHORIZATIONS"),
         ),
     )
+    val statusLayout = WalletStatusLayout(
+        Path.of(environment["BGOW_WP_STATUS_LAYOUT_DIR"] ?: "wallet-status"), repository::assignedStatusIndices,
+    )
     val service = WalletProviderService(
         repository,
         WebAuthnVerifier(clock),
@@ -225,6 +229,7 @@ fun main() {
         config,
         clock,
         lifecycle = lifecycle,
+        statusCandidates = statusLayout,
     )
     val port = environment["BGOW_WP_PORT"]?.toIntOrNull() ?: 8080
     val trustedProxyCidrs = environment["BGOW_SELFCARE_TRUSTED_PROXY_CIDRS"].orEmpty()

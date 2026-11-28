@@ -67,7 +67,7 @@ private class CanonicalEndpointHeaderFilter : WebFilter {
         }).build())
 }
 
-internal class HttpContractHarness(private val service: PidIssuanceService) : AutoCloseable {
+internal class HttpContractHarness(private val service: PidIssuanceService, nonceTrustedProxy: String = "") : AutoCloseable {
     companion object {
         private val running = mutableListOf<HttpContractHarness>()
         private val sharedClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
@@ -84,7 +84,7 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
             "server.forward-headers-strategy" to "framework",
             "spring.autoconfigure.exclude" to "org.springframework.boot.r2dbc.autoconfigure.R2dbcAutoConfiguration"))
         .initializers(ApplicationContextInitializer<GenericApplicationContext> { application ->
-            application.beanFactory.registerSingleton("contractHarnessPidController", PidController(service, emptyMap()))
+            application.beanFactory.registerSingleton("contractHarnessPidController", PidController(service, emptyMap(), nonceTrustedProxy))
             application.beanFactory.registerSingleton("contractHarnessPidFailureAdvice", PidFailureAdvice())
             application.beanFactory.registerSingleton("harnessFailureController", HarnessFailureController())
             application.beanFactory.registerSingleton("bodyPublisherFailureFilter", BodyPublisherFailureFilter())
@@ -248,9 +248,9 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
         return response.body().copyOf()
     }
 
-    fun nonce(runId: String): NonceResult {
+    fun nonce(runId: String, headers: Map<String, String> = emptyMap()): NonceResult {
         val endpoint = service.nonceEndpoint(runId)
-        val response = exchange("POST", requestTarget(URI(endpoint)), ByteArray(0), emptyMap(), endpoint)
+        val response = exchange("POST", requestTarget(URI(endpoint)), ByteArray(0), headers, endpoint)
         val value = JSON.readTree(response.body())["c_nonce"].asString()
         return NonceResult(value, Instant.now().plusSeconds(300))
     }

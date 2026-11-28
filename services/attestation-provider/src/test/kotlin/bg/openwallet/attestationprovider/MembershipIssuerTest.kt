@@ -33,7 +33,7 @@ import javax.net.ssl.TrustManagerFactory
 fun main() {
     val cases = listOf(::offerAndImmediate, ::offerRedemptionRefusals, ::boundedConsumedOffers, ::deferredCompletion, ::deferredCancellationAndExpiry,
         ::batchKeys, ::userReissuance, ::issuerReissuance, ::invalidProofs, ::crossedAttestationSigners,
-        ::catalogueRefusal, ::deferredStatusRefusal, ::credentialOverHttpsAfterAnonymousOffers)
+        ::catalogueRefusal, ::deferredStatusRefusal, ::nonceAuthenticationAndExpiry, ::credentialOverHttpsAfterAnonymousRequests)
     cases.forEach { it(); println("PASS membership issuer ${it.name}") }
 }
 
@@ -395,10 +395,40 @@ private fun deferredStatusRefusal() {
     check(f.status.assignments == 0)
 }
 
-private fun credentialOverHttpsAfterAnonymousOffers() {
+private fun nonceAuthenticationAndExpiry() {
     val f = MembershipFixture()
     f.refresh()
-    repeat(5_001) { f.issuer.offer(MembershipMode.IMMEDIATE) }
+    val nonce = f.issuer.nonce()
+    val mode = MembershipMode.IMMEDIATE
+    val wire = decodeBase64Url(nonce)
+    check(wire.size == 32)
+    for (offset in listOf(0, 8, 16)) {
+        val tampered = wire.copyOf()
+        tampered[offset] = (tampered[offset].toInt() xor 1).toByte()
+        refusal(MembershipFailure.INVALID_NONCE) {
+            f.issuer.credential(f.request(mode, proofNonce = B64.encodeToString(tampered)).request)
+        }
+    }
+    check(f.issuer.consumedNonceCount() == 0)
+    f.issuer.credential(f.request(mode, proofNonce = nonce).request)
+    check(f.issuer.consumedNonceCount() == 1)
+    refusal(MembershipFailure.INVALID_NONCE) { f.issuer.credential(f.request(mode, proofNonce = nonce).request) }
+
+    val untouched = f.issuer.nonce()
+    f.clock.advance(300)
+    f.issuer.purge()
+    check(f.issuer.consumedNonceCount() == 0)
+    refusal(MembershipFailure.INVALID_NONCE) { f.issuer.credential(f.request(mode, proofNonce = untouched).request) }
+}
+
+private fun credentialOverHttpsAfterAnonymousRequests() {
+    val f = MembershipFixture()
+    f.refresh()
+    repeat(5_001) {
+        f.issuer.offer(MembershipMode.IMMEDIATE)
+        check(decodeBase64Url(f.issuer.nonce()).size == 32)
+    }
+    check(f.issuer.consumedNonceCount() == 0)
     val key = CatalogueFixture.keyPair()
     val principal = X500Name("CN=membership.issuer.bg-open-wallet.test")
     val now = Instant.now()
@@ -432,7 +462,10 @@ private fun credentialOverHttpsAfterAnonymousOffers() {
             }
         }
         val offer = post("/credential-offer", Jcs.encode(JSON.createObjectNode().put("mode", "IMMEDIATE")))
-        val bundle = f.request(MembershipMode.IMMEDIATE, offerState = offer["grants"]["authorization_code"]["issuer_state"].asString())
+        val nonce = post("/nonce", ByteArray(0))["c_nonce"].asString()
+        check(decodeBase64Url(nonce).size == 32 && f.issuer.consumedNonceCount() == 0)
+        val bundle = f.request(MembershipMode.IMMEDIATE, offerState = offer["grants"]["authorization_code"]["issuer_state"].asString(),
+            proofNonce = nonce)
         val req = bundle.request
         val body = Jcs.encode(JSON.createObjectNode().put("credential_configuration_id", MEMBERSHIP_PROFILE)
             .set("proofs", JSON.createObjectNode().set("jwt", JSON.createArrayNode().add(req.jwtProofs.single()))))

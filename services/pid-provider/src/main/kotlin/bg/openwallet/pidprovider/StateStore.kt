@@ -11,6 +11,7 @@ import java.time.Clock
 import java.time.Instant
 
 private const val MAX_OUTSTANDING_ISSUER_NONCES = 4096
+internal const val MAX_OUTSTANDING_ISSUER_NONCES_PER_SOURCE = 64
 private const val ISSUER_NONCE_PURGE_BATCH = 256
 
 data class StoredReceipt(
@@ -351,7 +352,11 @@ internal class MemoryPidPersistence(
         val now = cutoff?.now() ?: Instant.now()
         nonces.values.removeIf { !now.isBefore(it.expiresAt) }
         if (nonces.containsKey(nonce.value)) return PersistenceOutcome.NONCE_EXISTS
-        if (nonces.values.count { !it.used } >= nonceCapacity) return PersistenceOutcome.NONCE_CAPACITY
+        val active = nonces.values.asSequence().filterNot(NonceState::used)
+        if (active.count() >= nonceCapacity || (nonce.sourceIp != null &&
+                active.count { it.sourceIp == nonce.sourceIp } >= MAX_OUTSTANDING_ISSUER_NONCES_PER_SOURCE)) {
+            return PersistenceOutcome.NONCE_CAPACITY
+        }
         nonces[nonce.value] = nonce.copy()
         return PersistenceOutcome.APPLIED
     }
@@ -393,7 +398,7 @@ internal class MemoryPidPersistence(
                 ?: AssignedStatusList(statusIndex.listNumber).also { statusLists[namespace] = it }
             assigned.indices.add(statusIndex.index)
         }
-        nonces[nonce] = nonceState.copy(used = true)
+        nonces[nonce] = nonceState.copy(used = true, sourceIp = null)
         persistNext(transaction)
         commitReplays(premises.replayReservations)
         return PersistenceOutcome.APPLIED
@@ -657,15 +662,21 @@ internal class R2dbcPidPersistence(
                 DELETE FROM pid_issuer_nonce WHERE nonce IN (SELECT nonce FROM expired)
             """.trimIndent()).bind("now", now).bind("batch", ISSUER_NONCE_PURGE_BATCH).fetch().rowsUpdated().then(
                 database.sql("""
-                    INSERT INTO pid_issuer_nonce(nonce,expires_at,used)
-                    SELECT :nonce,:expiry,false WHERE (
+                    INSERT INTO pid_issuer_nonce(nonce,expires_at,used,source_ip)
+                    SELECT :nonce,:expiry,false,NULLIF(:source, '') WHERE (
                         SELECT count(*) FROM (
                             SELECT 1 FROM pid_issuer_nonce WHERE NOT used AND expires_at > :now LIMIT :capacity
                         ) active
-                    ) < :capacity
+                    ) < :capacity AND (
+                        SELECT count(*) FROM (
+                            SELECT 1 FROM pid_issuer_nonce WHERE NOT used AND expires_at > :now
+                                AND source_ip = NULLIF(:source, '') LIMIT :sourceCapacity
+                        ) active_source
+                    ) < :sourceCapacity
                     ON CONFLICT (nonce) DO NOTHING
                 """.trimIndent()).bind("nonce", nonce.value).bind("expiry", nonce.expiresAt)
-                    .bind("now", now).bind("capacity", nonceCapacity).fetch().rowsUpdated(),
+                    .bind("now", now).bind("capacity", nonceCapacity).bind("source", nonce.sourceIp.orEmpty())
+                    .bind("sourceCapacity", MAX_OUTSTANDING_ISSUER_NONCES_PER_SOURCE).fetch().rowsUpdated(),
             ).flatMap { inserted ->
                 if (inserted == 1L) Mono.just(PersistenceOutcome.APPLIED)
                 else database.sql("SELECT EXISTS(SELECT 1 FROM pid_issuer_nonce WHERE nonce=:nonce) AS present")
@@ -676,8 +687,10 @@ internal class R2dbcPidPersistence(
         })
     }
 
-    override fun loadNonce(value: String): NonceState? = database.sql("SELECT expires_at,used FROM pid_issuer_nonce WHERE nonce=:nonce")
-        .bind("nonce", value).map { row, _ -> NonceState(value, row.get("expires_at", Instant::class.java)!!, row.get("used") as Boolean) }.one().block()
+    override fun loadNonce(value: String): NonceState? = database.sql("SELECT expires_at,used,source_ip FROM pid_issuer_nonce WHERE nonce=:nonce")
+        .bind("nonce", value).map { row, _ ->
+            NonceState(value, row.get("expires_at", Instant::class.java)!!, row.get("used") as Boolean, row.get("source_ip", String::class.java))
+        }.one().block()
 
     override fun artifactUsed(digest: String): Boolean = database.sql("SELECT EXISTS(SELECT 1 FROM pid_used_issuance_artifact WHERE artifact_digest=:digest)")
         .bind("digest", digest).map { row, _ -> row.get(0) as? Boolean ?: false }.one().block() == true
@@ -721,7 +734,7 @@ internal class R2dbcPidPersistence(
                 .then(guardPremises(premises))
                 .then(statusIndex?.let(::commitStatusAllocation) ?: Mono.empty())
                 .then(insertReplays(premises.replayReservations)).then(inserts)
-                .then(database.sql("UPDATE pid_issuer_nonce SET used=true WHERE nonce=:nonce AND used=false AND expires_at > clock_timestamp()")
+                .then(database.sql("UPDATE pid_issuer_nonce SET used=true,source_ip=NULL WHERE nonce=:nonce AND used=false AND expires_at > clock_timestamp()")
                 .bind("nonce", nonce).fetch().rowsUpdated().requireOne(PersistenceOutcome.NONCE_EXPIRED))
                 .then(updateSaga(transaction, premises).requireOne(premises.expiryOutcome))
         }

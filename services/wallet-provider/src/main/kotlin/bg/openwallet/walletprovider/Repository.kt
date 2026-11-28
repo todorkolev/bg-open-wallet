@@ -292,6 +292,14 @@ class JdbcWalletRepository internal constructor(
 
     override fun rightsIntakeQueues(clock: Clock) = RightsIntakeQueues(clock, ::connection)
 
+    internal fun assignedStatusIndices(kind: WalletStatusKind, listUri: String): Set<Int> = connection().use { connection ->
+        connection.prepareStatement("SELECT index_value FROM wp_status_index WHERE kind=? AND list_uri=?").use { statement ->
+            statement.setString(1, kind.name)
+            statement.setString(2, listUri)
+            statement.executeQuery().use { rows -> buildSet { while (rows.next()) add(rows.getInt(1)) } }
+        }
+    }
+
     override fun ping(): Boolean = try {
         val tables = if (fullSelfCareEnabled) requiredTables + setOf("wp_recovery_enrollment", "wp_rights_intake_inbox")
             else requiredTables

@@ -5,9 +5,12 @@ import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.core.io.buffer.DataBufferLimitException
 import org.springframework.core.io.buffer.DataBufferUtils
+import org.springframework.http.server.reactive.ServerHttpRequestDecorator
 import org.springframework.util.MultiValueMap
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.GetMapping
@@ -22,9 +25,12 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
+import reactor.netty.http.server.HttpServerRequest
 import tools.jackson.core.StreamReadFeature
 import tools.jackson.core.json.JsonFactory
 import tools.jackson.databind.ObjectMapper
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.ByteBuffer
@@ -40,7 +46,13 @@ data class ActivationHttpRequest(val issuance_transaction_id: String, val idempo
 data class ErrorHttpResponse(val error: String)
 
 @RestController
-class PidController(private val service: PidIssuanceService, @param:Qualifier("jwks") private val jwks: Map<String, Any>) {
+class PidController @Autowired constructor(
+    private val service: PidIssuanceService,
+    @param:Qualifier("jwks") private val jwks: Map<String, Any>,
+    @Value("\${bgow.pid.nonce.trusted-proxy-ip:\${BGOW_PID_TRUSTED_PROXY_IP:}}") nonceTrustedProxy: String = "",
+) {
+    private val nonceTrustedProxyIp = nonceTrustedProxy.takeIf(String::isNotEmpty)?.let(InetAddress::ofLiteral)
+
     companion object {
         private const val MAX_CREDENTIAL_REQUEST_BYTES = 65_536
         private val STRICT_JSON = ObjectMapper(JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
@@ -222,9 +234,28 @@ class PidController(private val service: PidIssuanceService, @param:Qualifier("j
     }
 
     @PostMapping("/openid4vci/{runId}/nonce")
-    fun nonce(@PathVariable runId: String, @RequestBody(required = false) body: ByteArray?): Mono<ResponseEntity<Map<String, String>>> = blocking {
+    fun nonce(
+        @PathVariable runId: String, @RequestBody(required = false) body: ByteArray?, exchange: ServerWebExchange,
+    ): Mono<ResponseEntity<Map<String, String>>> = blocking {
         if (body != null && body.isNotEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        noStore(mapOf("c_nonce" to service.nonce(runId).nonce))
+        noStore(mapOf("c_nonce" to service.nonce(runId, nonceSourceIp(exchange)).nonce))
+    }
+
+    private fun nonceSourceIp(exchange: ServerWebExchange): String {
+        val request = ServerHttpRequestDecorator.getNativeRequest<Any>(exchange.request) as? HttpServerRequest
+            ?: return "unknown"
+        // Spring can rewrite the request's remote address and strip the forwarding headers.
+        var peer: InetAddress? = null
+        request.withConnection { peer = (it.channel().remoteAddress() as? InetSocketAddress)?.address }
+        if (nonceTrustedProxyIp == null || peer != nonceTrustedProxyIp) return peer?.hostAddress?.substringBefore('%') ?: "unknown"
+        // The trusted proxy must replace this header with a single client address.
+        val forwarded = request.requestHeaders().getAll("X-Forwarded-For").singleOrNull()
+            ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        return try {
+            InetAddress.ofLiteral(forwarded).hostAddress.substringBefore('%')
+        } catch (_: IllegalArgumentException) {
+            throw ProtocolFailure(FailureReason.WRONG_BODY)
+        }
     }
 
     @RequestMapping("/openid4vci/{runId}/credential")

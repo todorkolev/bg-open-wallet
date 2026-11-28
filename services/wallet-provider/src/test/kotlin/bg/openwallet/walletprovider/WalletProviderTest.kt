@@ -17,6 +17,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
@@ -1594,6 +1595,38 @@ private fun testIndependentStatusRollover() {
     }
 }
 
+private fun testPersistentWalletStatusLayout() {
+    val directory = Files.createTempDirectory("wallet-status-layout-")
+    val legacyIndices = setOf(0, WALLET_STATUS_ENTRY_COUNT - 1)
+    try {
+        val layout = WalletStatusLayout(directory) { _, _ -> legacyIndices }
+        val publisher = WalletStatusLayout(directory) { _, _ -> error("Publisher must reuse the stored layout") }
+        for (kind in WalletStatusKind.entries) {
+            val initialUri = "https://status.test/${kind.name.lowercase()}/v1/run/list-1"
+            for (generation in 1..2) {
+                val uri = walletStatusListUri(initialUri, generation)
+                val candidates = layout.candidates(kind, uri).toList()
+                val values = publisher.values(kind, uri)
+                check(values.size == 16_384 && values.count { it == 1 } == 4_096)
+                check(candidates.size == 12_288 && candidates.toSet() == values.indices.filter { values[it] == 0 }.toSet())
+                check(legacyIndices.all { values[it] == 0 })
+                val reservations = object : WalletStatusReservations {
+                    override fun assignmentCount(kind: WalletStatusKind, listUri: String): Int =
+                        if (listUri == uri) 0 else WALLET_STATUS_ROLLOVER_ASSIGNMENTS
+
+                    override fun reserve(kind: WalletStatusKind, listUri: String, index: Int): Boolean {
+                        check(listUri == uri && values[index] == 0)
+                        return index !in legacyIndices
+                    }
+                }
+                check(allocateWalletStatus(kind, initialUri, Instant.MAX, layout, reservations).uri == uri)
+            }
+        }
+    } finally {
+        directory.toFile().deleteRecursively()
+    }
+}
+
 private fun testStatusHorizonRefusals() {
     val rootCap = TestContext(statusRootOffsetDays = 31).activate(keyCount = 1)
     refused {
@@ -2773,6 +2806,7 @@ fun main(args: Array<String>) {
         "reconciliation-obligation-map" to ::testReconciliationObligationMap,
         "in-flight-status-collision" to ::testInFlightStatusCollisionRetries,
         "independent-status-rollover" to ::testIndependentStatusRollover,
+        "persistent-wallet-status-layout" to ::testPersistentWalletStatusLayout,
         "status-horizon-refusals" to ::testStatusHorizonRefusals,
         "concurrent-nonce-replay-100-runs" to ::testConcurrentNonceReplayIsDeterministic,
         "readiness-dependencies" to ::testReadinessFailsClosedWhenDependenciesStop,

@@ -11,7 +11,6 @@ import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.r2dbc.connection.R2dbcTransactionManager
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.transaction.reactive.TransactionalOperator
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyFactory
@@ -79,15 +78,17 @@ class PidProviderApplication {
             certificate(required("BGOW_PID_IACA_CERTIFICATE_DER")).encoded.copyOf(), crl(required("BGOW_PID_DOCUMENT_SIGNER_CRL_DER")).encoded.copyOf(),
         )
         val statusExpiry = Instant.parse(required("BGOW_PID_ATTESTATION_STATUS_EXPIRES_AT"))
+        val attestationProfile = AttestationProfile(
+            required("BGOW_WALLET_VERSION"), CanonicalPidProfile.walletCertificationUri, CanonicalPidProfile.keyCertificationUri,
+            CanonicalPidProfile.statusUri(CanonicalPidProfile.wiaStatusTemplate, runId, "list-1"),
+            CanonicalPidProfile.statusUri(CanonicalPidProfile.kaStatusTemplate, runId, "list-1"), statusExpiry,
+            required("BGOW_PID_WIA_STATUS_INDEX").toInt(), required("BGOW_PID_KA_STATUS_INDEX").toInt(),
+        )
         val lineage = configuredCanonicalLineage(System.getenv())
-        val (attestationTrust, attestationStatus) = configuredAttestationVerification(DatabaseClient.create(connectionFactory))
+        val (attestationTrust, attestationStatus) = configuredAttestationVerification(DatabaseClient.create(connectionFactory), attestationProfile)
         return composePidIssuanceService(
             clock, runId, walletRoot, receiptKey, poaGrantKey, poaAccessTokenKey, MdocIssuer(material, clock), SdJwtIssuer(sdMaterial),
-            store, AttestationProfile(required("BGOW_WALLET_VERSION"), CanonicalPidProfile.walletCertificationUri,
-                CanonicalPidProfile.keyCertificationUri,
-                CanonicalPidProfile.statusUri(CanonicalPidProfile.wiaStatusTemplate, runId, "list-1"),
-                CanonicalPidProfile.statusUri(CanonicalPidProfile.kaStatusTemplate, runId, "list-1"), statusExpiry,
-                required("BGOW_PID_WIA_STATUS_INDEX").toInt(), required("BGOW_PID_KA_STATUS_INDEX").toInt()),
+            store, attestationProfile,
             plannedTeardown, lineage,
             publicKey(required("BGOW_PID_WALLET_CLEANUP_AUTHORITY_PUBLIC_KEY_X509")), configuredWalletCleanup(System.getenv(), clock),
             publicKey(required("BGOW_PID_POA_CONSENT_AUTHORITY_PUBLIC_KEY_X509")),
@@ -179,7 +180,9 @@ class PidProviderApplication {
     private fun required(name: String): String = System.getenv(name)?.takeIf(String::isNotBlank)
         ?: error("required environment variable is missing: $name")
 
-    private fun configuredAttestationVerification(database: DatabaseClient): Pair<AttestationSignerTrust?, AttestationStatusResolver> {
+    private fun configuredAttestationVerification(
+        database: DatabaseClient, profile: AttestationProfile,
+    ): Pair<AttestationSignerTrust?, AttestationStatusResolver> {
         val settings = listOf(
             "WALLET_ROOT_CERTIFICATE_DER", "WIA_SIGNER_SPKIS", "KA_SIGNER_SPKIS", "STATUS_ROOT_CERTIFICATE_DER",
             "WIA_STATUS_SIGNER_SPKIS", "KA_STATUS_SIGNER_SPKIS", "WIA_STATUS_PROJECTION_FILE", "KA_STATUS_PROJECTION_FILE",
@@ -200,16 +203,12 @@ class PidProviderApplication {
             AttestationSignerRole.WIA to Path.of(required("BGOW_PID_WIA_STATUS_PROJECTION_FILE")),
             AttestationSignerRole.KA to Path.of(required("BGOW_PID_KA_STATUS_PROJECTION_FILE")),
         )
-        return attestationTrust to SignedAttestationStatusResolver(statusTrust, R2dbcAttestationStatusHeadStore(database)) { role ->
-            try {
-                Files.newInputStream(paths.getValue(role)).use { stream ->
-                    val bytes = stream.readNBytes(MAX_ATTESTATION_STATUS_JWT_BYTES + 1)
-                    if (bytes.size > MAX_ATTESTATION_STATUS_JWT_BYTES) throw ProtocolFailure(FailureReason.WRONG_BODY)
-                    bytes.toString(Charsets.US_ASCII).trimEnd('\r', '\n')
-                }
-            } catch (_: IOException) {
-                null
+        return attestationTrust to SignedAttestationStatusResolver(statusTrust, R2dbcAttestationStatusHeadStore(database)) { role, uri ->
+            val initialUri = when (role) {
+                AttestationSignerRole.WIA -> profile.wiaStatusUri
+                AttestationSignerRole.KA -> profile.kaStatusUri
             }
+            readWalletStatusProjection(role, uri, initialUri, paths.getValue(role))
         }
     }
 }

@@ -3,7 +3,7 @@ package bg.openwallet.pidprovider
 import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 
-data class NonceState(val value: String, val expiresAt: Instant, val used: Boolean = false)
+data class NonceState(val value: String, val expiresAt: Instant, val used: Boolean = false, val sourceIp: String? = null)
 data class Transaction(
     val runId: String,
     val issuanceId: String,
@@ -46,11 +46,11 @@ data class Transaction(
     var poaEpoch: Long = 0,
     var poaRotationBinding: String? = null,
     var poaRotationResponse: ExactBytes? = null,
-    var poaRotationReplayUntil: Instant? = null,
     var poaAccessToken: String? = null,
     var poaAccessTokenSha256: String? = null,
     var poaAccessTokenExpiresAt: Instant? = null,
     var poaEpochWiaDigest: String? = null,
+    var poaEpochWiaExpiresAt: Instant? = null,
     var poaEpochKaExpiresAt: Instant? = null,
     var poaGrantBinding: String? = null,
     var poaGrantResponse: ExactBytes? = null,
@@ -130,8 +130,8 @@ data class Transaction(
         authorizationCodeExpiresAt?.let { node.put("authorizationCodeExpiresAt", it.toString()) }
         accessTokenExpiresAt?.let { node.put("accessTokenExpiresAt", it.toString()) }
         poaRefreshAbsoluteExpiry?.let { node.put("poaRefreshAbsoluteExpiry", it.toString()) }
-        poaRotationReplayUntil?.let { node.put("poaRotationReplayUntil", it.toString()) }
         poaAccessTokenExpiresAt?.let { node.put("poaAccessTokenExpiresAt", it.toString()) }
+        poaEpochWiaExpiresAt?.let { node.put("poaEpochWiaExpiresAt", it.toString()) }
         poaEpochKaExpiresAt?.let { node.put("poaEpochKaExpiresAt", it.toString()) }
         poaGrantExpiresAt?.let { node.put("poaGrantExpiresAt", it.toString()) }
         poaPredicateValidUntil?.let { node.put("poaPredicateValidUntil", it.toString()) }
@@ -204,11 +204,11 @@ data class Transaction(
                 poaEpoch = node["poaEpoch"]?.longValue() ?: 0,
                 poaRotationBinding = optional("poaRotationBinding"),
                 poaRotationResponse = optional("poaRotationResponse")?.let { ExactBytes(B64D.decode(it)) },
-                poaRotationReplayUntil = optional("poaRotationReplayUntil")?.let(Instant::parse),
                 poaAccessToken = optional("poaAccessToken"),
                 poaAccessTokenSha256 = optional("poaAccessTokenSha256"),
                 poaAccessTokenExpiresAt = optional("poaAccessTokenExpiresAt")?.let(Instant::parse),
                 poaEpochWiaDigest = optional("poaEpochWiaDigest"),
+                poaEpochWiaExpiresAt = optional("poaEpochWiaExpiresAt")?.let(Instant::parse),
                 poaEpochKaExpiresAt = optional("poaEpochKaExpiresAt")?.let(Instant::parse),
                 poaGrantBinding = optional("poaGrantBinding"),
                 poaGrantResponse = optional("poaGrantResponse")?.let { ExactBytes(B64D.decode(it)) },

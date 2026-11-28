@@ -370,20 +370,27 @@ private class SignedCleanupCounterpart(
     private val clock: MutableClock,
     var ambiguousOnce: Boolean = false,
 ) : WalletCleanupCounterpart {
-    var commits = 0
+    var commands = 0
+    var onCommit: () -> Unit = {}
+    private val receipts = mutableMapOf<String, String>()
+    val commits: Int get() = receipts.size
+
     override fun command(command: WalletCleanupCommand): String {
-        commits += 1
-        val committed = !ambiguousOnce
+        commands += 1
+        val receipt = receipts.getOrPut(command.commandDigest) {
+            val now = clock.instant()
+            Jose.sign(ORACLE_JSON.createObjectNode().put("alg", "ES256")
+                .put("typ", "application/vnd.bg-open-wallet.wallet-cleanup-receipt.v1+jwt"),
+                ORACLE_JSON.createObjectNode().put("command_sha256", command.commandDigest).put("committed", true)
+                    .put("exp", now.plusSeconds(60).epochSecond).put("iat", now.epochSecond).put("issuance_id", command.issuanceId)
+                    .put("ka_sha256", command.kaDigest).put("profile_id", BaselineOracle.profileId).put("run_id", command.runId)
+                    .put("wia_sha256", command.wiaDigest), key).also { onCommit() }
+        }
         if (ambiguousOnce) {
             ambiguousOnce = false
+            throw ProtocolFailure(FailureReason.AMBIGUOUS_FAILURE)
         }
-        val now = clock.instant()
-        return Jose.sign(ORACLE_JSON.createObjectNode().put("alg", "ES256")
-            .put("typ", "application/vnd.bg-open-wallet.wallet-cleanup-receipt.v1+jwt"),
-            ORACLE_JSON.createObjectNode().put("command_sha256", command.commandDigest).put("committed", committed)
-                .put("exp", now.plusSeconds(60).epochSecond).put("iat", now.epochSecond).put("issuance_id", command.issuanceId)
-                .put("ka_sha256", command.kaDigest).put("profile_id", BaselineOracle.profileId).put("run_id", command.runId)
-                .put("wia_sha256", command.wiaDigest), key)
+        return receipt
     }
 }
 
@@ -418,10 +425,12 @@ private class Fixture(
     var onStatusRead: (AttestationSignerRole) -> Unit = {}
     private val statusResolver = newStatusResolver()
 
-    fun newStatusResolver(heads: AttestationStatusHeadStore = MemoryAttestationStatusHeadStore()) =
+    fun newStatusResolver(heads: AttestationStatusHeadStore = MemoryAttestationStatusHeadStore(), directory: Path? = null) =
         SignedAttestationStatusResolver(AttestationSignerTrust(wiaStatusCertificates.root,
-            setOf(wiaStatusCertificates.leafKey.public), setOf(kaStatusCertificates.leafKey.public)), heads) { role ->
-            val projection = if (statusOverrides.containsKey(role)) statusOverrides[role] else {
+            setOf(wiaStatusCertificates.leafKey.public), setOf(kaStatusCertificates.leafKey.public)), heads) { role, uri ->
+            val projection = if (directory != null) {
+                readWalletStatusProjection(role, uri, statusUri(role), directory.resolve("${role.name.lowercase()}.jwt"))
+            } else if (statusOverrides.containsKey(role)) statusOverrides[role] else {
                 val at = clock.instant().truncatedTo(ChronoUnit.SECONDS)
                 val published = signedStatusByRole[role]
                 if (published != null && at.isBefore(published.first.plusSeconds(900))) published.second
@@ -648,7 +657,10 @@ private class Fixture(
             .addAll(transaction.poaMaterialDigests)
     }
 
-    fun wia(key: KeyPair, boundRun: String, signer: AttestationCertFixture = walletCertificates, statusIndex: Int = 7): String = Jose.sign(
+    fun wia(
+        key: KeyPair, boundRun: String, signer: AttestationCertFixture = walletCertificates, statusIndex: Int = 7,
+        statusUri: String = canonicalStatusUri(BaselineOracle.wiaStatusTemplate, boundRun),
+    ): String = Jose.sign(
         JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.wiaType)
             .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(signer.leaf.encoded))),
         JSON.createObjectNode().set("cnf", JSON.createObjectNode().set("jwk", jwk(key).canonicalNode()))
@@ -656,7 +668,7 @@ private class Fixture(
             .put("wallet_name", BaselineOracle.walletName).put("wallet_version", "1.0.0-test")
             .put("wallet_link", BaselineOracle.walletLink)
             .put("wallet_solution_certification_information", BaselineOracle.walletCertificationUri)
-            .set("client_status", status(canonicalStatusUri(BaselineOracle.wiaStatusTemplate, boundRun), statusIndex)),
+            .set("client_status", status(statusUri, statusIndex)),
         signer.leafKey,
     )
 
@@ -748,16 +760,19 @@ private class Fixture(
         else Jose.sign(header, payload, proofKey)
     }
 
-    fun poaKa(keys: List<KeyPair>, nonce: String): String = Jose.sign(
+    fun poaKa(
+        keys: List<KeyPair>, nonce: String, statusUri: String = statusUri(AttestationSignerRole.KA),
+        expiresAt: Instant = clock.instant().plusSeconds(900),
+    ): String = Jose.sign(
         JSON.createObjectNode().put("alg", "ES256").put("typ", BaselineOracle.kaType)
             .set("x5c", JSON.createArrayNode().add(java.util.Base64.getEncoder().encodeToString(kaCertificates.leaf.encoded))),
         JSON.createObjectNode().set("attested_keys", JSON.createArrayNode().also { array ->
             keys.forEach { array.add(jwk(it).canonicalNode()) }
-        }).put("exp", clock.instant().plusSeconds(900).epochSecond).put("iat", clock.instant().epochSecond)
+        }).put("exp", expiresAt.epochSecond).put("iat", clock.instant().epochSecond)
             .put("nonce", nonce).put("certification", BaselineOracle.keyCertificationUri)
             .set("key_storage", JSON.createArrayNode().add(BaselineOracle.keyStorage))
             .set("user_authentication", JSON.createArrayNode().add(BaselineOracle.userAuthentication))
-            .set("key_storage_status", status(canonicalStatusUri(BaselineOracle.kaStatusTemplate, runId), 11)),
+            .set("key_storage_status", status(statusUri, 11)),
         kaCertificates.leafKey,
     )
 
@@ -799,6 +814,13 @@ private class Fixture(
         AttestationSignerRole.WIA -> BaselineOracle.wiaStatusTemplate
         AttestationSignerRole.KA -> BaselineOracle.kaStatusTemplate
     }, runId)
+
+    fun fileStatusVerifier(directory: Path) = PidCertificateVerifier(
+        attestationTrust, newStatusResolver(directory = directory), poaTokenKey.public, clock,
+        AttestationProfile("1.0.0-test", BaselineOracle.walletCertificationUri, BaselineOracle.keyCertificationUri,
+            statusUri(AttestationSignerRole.WIA), statusUri(AttestationSignerRole.KA), attestationExpiry),
+        stateStore::replaySeen,
+    )
 
     fun statusProjection(
         role: AttestationSignerRole,
@@ -1831,6 +1853,42 @@ private fun testAttestationStatusProjectionValidation() {
     f.begin("status-valid-after-refusals")
 }
 
+private fun testWalletAttestationStatusSuccessorLists() {
+    val f = Fixture()
+    val directory = Files.createTempDirectory("pid-wallet-status-")
+    try {
+        val verifier = f.fileStatusVerifier(directory)
+        val wiaKey = ecKey()
+        val kaKeys = List(30) { ecKey() }
+        fun verify(role: AttestationSignerRole, uri: String) {
+            when (role) {
+                AttestationSignerRole.WIA -> check(verifier.verifyWia(f.wia(wiaKey, f.runId, statusUri = uri), f.runId).key == jwk(wiaKey))
+                AttestationSignerRole.KA -> verifier.verifyPoaKa(f.poaKa(kaKeys, "test-nonce", uri), f.runId, kaKeys.map(::jwk))
+            }
+        }
+        for (role in AttestationSignerRole.entries) {
+            val name = role.name.lowercase()
+            val initialUri = f.statusUri(role)
+            val successor = initialUri.removeSuffix("1") + "2"
+            val successorPath = directory.resolve("$name-${oracleSha256Hex(successor.toByteArray(StandardCharsets.UTF_8))}.jwt")
+            Files.writeString(directory.resolve("$name.jwt"), f.statusProjection(role))
+            Files.writeString(successorPath, f.statusProjection(role, uri = successor))
+            verify(role, initialUri)
+            verify(role, successor)
+            val wrongRun = successor.replace(f.runId, "AAAAAAAAAAAAAAAAAAAAAA")
+            expectReason(FailureReason.WRONG_RUN) { verify(role, wrongRun) }
+            val wrongRole = f.statusUri(AttestationSignerRole.entries.single { it != role }).removeSuffix("1") + "2"
+            listOf(wrongRole, "$successor/", successor.removeSuffix("2") + "02").forEach { invalid ->
+                expectReason(FailureReason.WRONG_BODY) { verify(role, invalid) }
+            }
+            Files.writeString(successorPath, f.statusProjection(role, uri = initialUri))
+            expectReason(FailureReason.WRONG_BODY) { verify(role, successor) }
+        }
+    } finally {
+        directory.toFile().deleteRecursively()
+    }
+}
+
 private fun testAttestationStatusRefreshHealth() {
     val f = Fixture()
     val role = AttestationSignerRole.WIA
@@ -2158,8 +2216,33 @@ private fun testPostgresNonceCapacityAndExpiry() {
         check(issued.all { adapter.loadNonce(it) == null })
         check((0..1).all { adapter.loadNonce("concurrent-$it") == null })
         check(adapter.loadNonce(fresh)?.expiresAt == f.now.plusSeconds(600))
+        database.sql("DELETE FROM pid_issuer_nonce").fetch().rowsUpdated().block()
+        val sharedPool = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)),
+            Clock.systemUTC(), testSagaCipher)
+        verifyNonceSourceAdmission(Fixture(PidStateStore(sharedPool)))
     } finally {
         database.sql("DELETE FROM pid_issuer_nonce").fetch().rowsUpdated().block()
+    }
+}
+
+private fun testNonceSourceAdmission() = verifyNonceSourceAdmission(Fixture())
+
+private fun verifyNonceSourceAdmission(f: Fixture) {
+    fun forwarded(ip: String) = mapOf("X-Forwarded-For" to ip)
+    repeat(MAX_OUTSTANDING_ISSUER_NONCES_PER_SOURCE) {
+        f.http.nonce(f.runId, forwarded("192.0.2.${it + 1}"))
+    }
+    expectReason(FailureReason.NONCE_CAPACITY) { f.http.nonce(f.runId, forwarded("192.0.2.100")) }
+
+    HttpContractHarness(f.service, "127.0.0.1").use { trusted ->
+        val noisySource = forwarded("192.0.2.1")
+        repeat(MAX_OUTSTANDING_ISSUER_NONCES_PER_SOURCE) { trusted.nonce(f.runId, noisySource) }
+        expectReason(FailureReason.NONCE_CAPACITY) { trusted.nonce(f.runId, noisySource) }
+        val independent = trusted.nonce(f.runId, forwarded("192.0.2.2"))
+        check(decodeBase64UrlNoPadding(independent.nonce).size == 32)
+        expectReason(FailureReason.WRONG_BODY) { trusted.nonce(f.runId, forwarded("192.0.2.2, 192.0.2.3")) }
+        f.clock.advance(Duration.ofSeconds(300))
+        check(trusted.nonce(f.runId, noisySource).nonce != independent.nonce)
     }
 }
 
@@ -3178,9 +3261,9 @@ private fun activePoaEpoch(f: Fixture): PoaEpoch {
 }
 
 private fun poaGrantRequest(f: Fixture, epoch: PoaEpoch, requestId: String = B64.encodeToString(ByteArray(16).also(SecureRandom()::nextBytes)),
-    providedKeys: List<KeyPair>? = null): Pair<PoaGrantCommand, List<KeyPair>> {
+    providedKeys: List<KeyPair>? = null, kaExpiresAt: Instant = f.clock.instant().plusSeconds(900)): Pair<PoaGrantCommand, List<KeyPair>> {
     val keys = providedKeys ?: List(30) { ecKey() }
-    val ka = f.poaKa(keys, B64.encodeToString(ByteArray(32).also(SecureRandom()::nextBytes)))
+    val ka = f.poaKa(keys, B64.encodeToString(ByteArray(32).also(SecureRandom()::nextBytes)), expiresAt = kaExpiresAt)
     val request = ORACLE_JSON.createObjectNode().put("issuance_request_id", requestId).put("ka_compact_jwt", ka)
         .set("ordered_target_public_keys", ORACLE_JSON.createArrayNode().also { array -> keys.forEach { array.add(jwk(it).canonicalNode()) } })
         .put("profile_id", BaselineOracle.poaProfileId).put("run_id", f.runId).put("wia_compact_jwt", epoch.wia)
@@ -3401,6 +3484,58 @@ private fun testPoaTrueGrantFamily() {
     println("PROOF poa-true-grant-family transport=http predicate=issuance-stored-no-lookup refresh=dedicated-rotating grant=one-time-private replay=byte-identical oracle=canonical-profile-values-and-test-recomputed-rfc8785-sha256")
 }
 
+private fun testPoaFractionalClockGrant() {
+    val f = Fixture(initialNow = Instant.now().truncatedTo(ChronoUnit.SECONDS).plusNanos(123_456_789))
+    val epoch = activePoaEpoch(f)
+    val stored = f.service.storeView(epoch.flow.issuanceId)
+    val jwt = Jose.decodeProjectWire(epoch.accessToken)
+    check(stored.poaAccessTokenExpiresAt == Instant.ofEpochSecond(jwt.payload["exp"].longValue()))
+    val response = f.http.poaGrant(poaGrantRequest(f, epoch).first)
+    check(ORACLE_JSON.readTree(oracleUnpad(response, BaselineOracle.poaGrantResponseBytes)).has("derivation_grant"))
+}
+
+private fun testPoaRotationRetryAfterProjectionExpiry() {
+    val f = Fixture()
+    for (role in AttestationSignerRole.entries) {
+        f.statusOverrides[role] = f.statusProjection(role, expiresAt = f.now.plusSeconds(30))
+    }
+    val epoch = activePoaEpoch(f)
+    val kaExpiresAt = f.now.plusSeconds(120)
+    f.http.poaGrant(poaGrantRequest(f, epoch, kaExpiresAt = kaExpiresAt).first)
+    val stored = f.service.storeView(epoch.flow.issuanceId)
+    check(stored.poaEpochKaExpiresAt == kaExpiresAt && stored.poaEpochWiaExpiresAt == f.now.plusSeconds(900))
+
+    val endpoint = f.service.oauthEndpoint(f.runId, "token")
+    fun retry() = f.service.refreshPoa(PoaRefreshCommand(f.runId, endpoint, BaselineOracle.clientId,
+        epoch.flow.token.refreshToken, BaselineOracle.proofOfAgeScope, epoch.wia, f.wiaPop(epoch.wiaKey, endpoint),
+        f.dpop(epoch.flow.poaDpop, endpoint))).paddedBody.bytes()
+    val wiaRole = AttestationSignerRole.WIA
+    f.clock.advance(Duration.ofSeconds(60))
+    expectReason(FailureReason.WRONG_TIME) { retry() }
+    f.statusOverrides[wiaRole] = f.statusProjection(wiaRole, expiresAt = f.now.plusSeconds(90))
+    check(retry().contentEquals(epoch.refreshResponse))
+
+    f.clock.advance(Duration.ofSeconds(1))
+    f.statusOverrides[wiaRole] = f.statusProjection(wiaRole, invalidIndices = setOf(7))
+    expectReason(FailureReason.WRONG_KEY) { retry() }
+    f.clock.advance(Duration.ofSeconds(59))
+    f.statusOverrides[wiaRole] = f.statusProjection(wiaRole, expiresAt = f.now.plusSeconds(150))
+    expectReason(FailureReason.EXPIRED) { retry() }
+}
+
+private fun testPoaPositiveGrantRequiresLiveAttestation() {
+    for (role in AttestationSignerRole.entries) {
+        val f = Fixture()
+        val epoch = activePoaEpoch(f)
+        val (command, _) = poaGrantRequest(f, epoch)
+        f.http.poaGrant(command)
+        f.clock.advance(Duration.ofSeconds(1))
+        f.statusOverrides[role] = f.statusProjection(role, invalidIndices = setOf(if (role == AttestationSignerRole.WIA) 7 else 11))
+        val retry = command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken))
+        expectReason(FailureReason.WRONG_KEY) { f.http.poaGrant(retry) }
+    }
+}
+
 private fun testPoaFalseUnknownCleanup() {
     listOf(PredicateValue.FALSE to "2020-01-01", PredicateValue.UNKNOWN to "2999-01-01").forEach { (value, birthDate) ->
         val f = Fixture(birthDate = birthDate)
@@ -3571,12 +3706,23 @@ private fun testPoaFailClosed() {
     val f = Fixture(cleanupAmbiguousOnce = true, birthDate = "2020-01-01")
     val epoch = activePoaEpoch(f)
     val (command, _) = poaGrantRequest(f, epoch)
+    f.cleanupCounterpart.onCommit = {
+        f.clock.advance(Duration.ofSeconds(1))
+        f.statusOverrides[AttestationSignerRole.WIA] = f.statusProjection(AttestationSignerRole.WIA, invalidIndices = setOf(7))
+        f.statusOverrides[AttestationSignerRole.KA] = f.statusProjection(AttestationSignerRole.KA, invalidIndices = setOf(11))
+    }
     expectReason(FailureReason.AMBIGUOUS_FAILURE) { f.http.poaGrant(command) }
     var state = f.service.storeView(epoch.flow.issuanceId)
     check(state.poaGrantResponse == null && state.poaGrantJti == null && state.poaFamilyState == PoaFamilyState.REVOKED_PENDING_CLEANUP)
-    val recovered = f.http.poaGrant(command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken)))
+    expectReason(FailureReason.CONFLICT) { f.http.poaGrant(poaGrantRequest(f, epoch).first) }
+    expectReason(FailureReason.REPLAY) { f.http.poaGrant(command) }
+    val retry = command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken))
+    val recovered = f.http.poaGrant(retry)
     check(oracleUnpad(recovered, BaselineOracle.poaGrantResponseBytes).toString(StandardCharsets.UTF_8).contains("PREDICATE_NOT_SATISFIED"))
-    check(f.sourceLookups == 1 && f.cleanupCounterpart.commits == 2)
+    check(f.service.storeView(epoch.flow.issuanceId).poaCleanupReceiptDigest != null)
+    expectReason(FailureReason.REPLAY) { f.http.poaGrant(retry) }
+    check(f.http.poaGrant(command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken))).contentEquals(recovered))
+    check(f.sourceLookups == 1 && f.cleanupCounterpart.commits == 1 && f.cleanupCounterpart.commands == 2)
 
     val substitution = Fixture()
     val substitutionEpoch = activePoaEpoch(substitution)
@@ -4036,6 +4182,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "matching-exact-continues-issuance" to ::matchingAllowsIssuance,
     "matching-configured-entry-point" to ::matchingConfiguredEntryPoint,
     "nonce-admission-closes-at-teardown" to ::nonceAdmissionClosesAtTeardown,
+    "nonce-source-admission" to ::testNonceSourceAdmission,
     "configured-wallet-cleanup-over-https" to ::configuredWalletCleanupOverHttps,
     "matching-refusal-completeness" to ::matchingRefusalCompleteness,
     "matching-source-does-not-block-unrelated-pid-requests" to ::matchingSourceDoesNotBlockOtherPidRequests,
@@ -4054,6 +4201,9 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "configured-canonical-lineage" to ::testConfiguredCanonicalLineage,
     "poa-age-derivation-and-deployed-issuance-composition" to ::testPoaAgeDerivationAndDeployedIssuanceComposition,
     "poa-true-grant-family" to ::testPoaTrueGrantFamily,
+    "poa-fractional-clock-grant" to ::testPoaFractionalClockGrant,
+    "poa-rotation-retry-after-projection-expiry" to ::testPoaRotationRetryAfterProjectionExpiry,
+    "poa-positive-grant-requires-live-attestation" to ::testPoaPositiveGrantRequiresLiveAttestation,
     "poa-positive-grant-revocation" to ::testPoaPositiveGrantRevocation,
     "poa-false-unknown-cleanup" to ::testPoaFalseUnknownCleanup,
     "poa-release-timing-and-exact-headers" to ::testPoaReleaseTimingAndExactHeaders,
@@ -4064,6 +4214,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "revoked-wia-status" to ::testRevokedWiaStatus,
     "revoked-ka-status" to ::testRevokedKaStatus,
     "attestation-status-projection-validation" to ::testAttestationStatusProjectionValidation,
+    "wallet-attestation-status-successor-lists" to ::testWalletAttestationStatusSuccessorLists,
     "attestation-status-refresh-health" to ::testAttestationStatusRefreshHealth,
     "attestation-status-freshness-at-commit" to ::testAttestationStatusFreshnessAtCommit,
     "artifact-reuse" to ::testArtifactReuseCompensates,

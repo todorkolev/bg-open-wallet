@@ -1,5 +1,8 @@
 package bg.openwallet.pidprovider
 
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 import java.security.cert.CertificateException
 import java.time.DateTimeException
 import java.time.Instant
@@ -19,14 +22,42 @@ internal val unavailableAttestationStatus = AttestationStatusResolver { _, _, _,
 
 enum class StatusRefreshHealth { UNKNOWN, CURRENT, REFRESH_DUE, EXPIRED }
 
-/** Verifies the latest signed projection from a deployment-controlled local source for each role. */
+internal fun isWalletStatusListUri(initialUri: String, uri: String): Boolean {
+    if (uri == initialUri) return true
+    if (!initialUri.endsWith("/list-1")) return false
+    val prefix = initialUri.removeSuffix("1")
+    if (!uri.startsWith(prefix)) return false
+    val generation = uri.substring(prefix.length)
+    return generation.isNotEmpty() && generation[0] in '1'..'9' && generation.all { it in '0'..'9' }
+}
+
+internal fun readWalletStatusProjection(
+    role: AttestationSignerRole, uri: String, initialUri: String, initialPath: Path,
+): String? {
+    if (!isWalletStatusListUri(initialUri, uri)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+    val path = if (uri == initialUri) initialPath else {
+        val digest = sha256Hex(uri.toByteArray(Charsets.UTF_8))
+        initialPath.resolveSibling("${role.name.lowercase()}-$digest.jwt")
+    }
+    return try {
+        Files.newInputStream(path).use { stream ->
+            val bytes = stream.readNBytes(MAX_ATTESTATION_STATUS_JWT_BYTES + 1)
+            if (bytes.size > MAX_ATTESTATION_STATUS_JWT_BYTES) throw ProtocolFailure(FailureReason.WRONG_BODY)
+            bytes.toString(Charsets.US_ASCII).trimEnd('\r', '\n')
+        }
+    } catch (_: IOException) {
+        null
+    }
+}
+
+/** Verifies the latest signed projection from a deployment-controlled local source for each list. */
 class SignedAttestationStatusResolver internal constructor(
     private val signerTrust: AttestationSignerTrust,
     private val observedHeads: AttestationStatusHeadStore,
-    private val latestProjection: (AttestationSignerRole) -> String?,
+    private val latestProjection: (AttestationSignerRole, String) -> String?,
 ) : AttestationStatusResolver {
     constructor(signerTrust: AttestationSignerTrust, latestProjection: (AttestationSignerRole) -> String?) :
-        this(signerTrust, MemoryAttestationStatusHeadStore(), latestProjection)
+        this(signerTrust, MemoryAttestationStatusHeadStore(), { role, _ -> latestProjection(role) })
 
     /** Reports the last admitted projection without reading its source or checking a credential. */
     fun refreshHealth(role: AttestationSignerRole, uri: String, runId: String, now: Instant): StatusRefreshHealth {
@@ -40,7 +71,7 @@ class SignedAttestationStatusResolver internal constructor(
 
     @Synchronized
     override fun requireValid(role: AttestationSignerRole, reference: StatusReference, runId: String, now: Instant): Instant {
-        val compact = latestProjection(role) ?: throw ProtocolFailure(FailureReason.PENDING)
+        val compact = latestProjection(role, reference.uri) ?: throw ProtocolFailure(FailureReason.PENDING)
         if (compact.length > MAX_ATTESTATION_STATUS_JWT_BYTES) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val jws = Jose.decodeProjectWire(compact)
         Jose.exact(jws.header, setOf("alg", "kid", "typ", "x5c"), FailureReason.WRONG_HEADER)

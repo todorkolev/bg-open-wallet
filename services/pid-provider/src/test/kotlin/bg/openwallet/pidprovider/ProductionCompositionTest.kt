@@ -11,6 +11,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
+import java.sql.DriverManager
 import java.security.KeyPair
 import java.time.Duration
 import java.time.Instant
@@ -98,9 +99,10 @@ internal fun testProductionCompositionStartup() {
             "production $ENTRYPOINT_CLASS did not bind HTTP: ${Files.readString(childLog)}"
         }
         val response = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build().use { client ->
-            fun call(path: String, method: String = "GET") = client.send(
+            fun call(path: String, method: String = "GET", source: String? = null) = client.send(
                 HttpRequest.newBuilder(URI("http://127.0.0.1:$servicePort$path")).timeout(Duration.ofSeconds(10))
-                    .method(method, HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString(),
+                    .method(method, HttpRequest.BodyPublishers.noBody())
+                    .also { if (source != null) it.header("X-Forwarded-For", source) }.build(), HttpResponse.BodyHandlers.ofString(),
             )
             val health = call("/health")
             check(health.statusCode() == 200 && health.headers().firstValue("Cache-Control").orElse("") == "no-store")
@@ -115,9 +117,15 @@ internal fun testProductionCompositionStartup() {
             check(call("/oauth/foreign-run/jwks.json").statusCode() == 400)
             val issuer = call("/.well-known/openid-credential-issuer")
             val noncePath = URI(JSON.readTree(issuer.body())["nonce_endpoint"].asString()).path
-            val nonce = call(noncePath, "POST")
+            val nonce = call(noncePath, "POST", "192.0.2.5")
             check(nonce.statusCode() == 200 && nonce.headers().firstValue("Cache-Control").orElse("") == "no-store")
-            check(JSON.readTree(nonce.body())["c_nonce"].asString().isNotEmpty())
+            val nonceValue = JSON.readTree(nonce.body())["c_nonce"].asString()
+            DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
+                connection.prepareStatement("SELECT source_ip FROM pid_issuer_nonce WHERE nonce=?").use {
+                    it.setString(1, nonceValue)
+                    it.executeQuery().use { rows -> check(rows.next() && rows.getString(1) == "192.0.2.5") }
+                }
+            }
             issuer
         }
         check(response.statusCode() == 200 && "credential_issuer" in response.body()) {
@@ -249,6 +257,8 @@ private fun productionEnvironment(database: EmbeddedPostgres, scratch: Path): Ma
         put("BGOW_PID_JDBC_URL", database.jdbcUrl)
         put("BGOW_PID_DATABASE_USER", database.user)
         put("BGOW_PID_DATABASE_PASSWORD", database.password)
+        put("BGOW_PID_TRUSTED_PROXY_IP", "127.0.0.1")
+        put("SERVER_FORWARD_HEADERS_STRATEGY", "framework")
         put("BGOW_PID_SAGA_ENCRYPTION_KEY_BASE64", der(ByteArray(32) { 31 }))
         put("BGOW_PID_WALLET_ROOT_PUBLIC_KEY_X509", spki(walletRoot.rootKey))
         put("BGOW_PID_WALLET_ROOT_CERTIFICATE_DER", der(walletRoot.root.encoded))
