@@ -424,9 +424,13 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
             throw LiveWalletError.unexpectedResponse
         }
         let reply = try Self.decodeProviderReply(ActivationReply.self, response.body)
-        guard ["OPERATIONAL", "VALID"].contains(reply.state),
-              reply.unitHandle == bootstrap.unitHandle, reply.accountHandle == bootstrap.accountHandle
+        guard reply.unitHandle == bootstrap.unitHandle, reply.accountHandle == bootstrap.accountHandle
         else { throw LiveWalletError.unexpectedResponse }
+        if reply.state == "REVOKED" {
+            try discardPending(state, to: .reenrollmentRequired)
+            return
+        }
+        guard ["OPERATIONAL", "VALID"].contains(reply.state) else { throw LiveWalletError.unexpectedResponse }
         let session: Session?
         if let token = reply.sessionToken, let handle = reply.sessionHandle, let expires = reply.sessionExpiresAt {
             session = try validatedSession(.init(sessionToken: token, sessionHandle: handle, sessionExpiresAt: expires))

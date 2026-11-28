@@ -585,8 +585,13 @@ private actor RecoveryRegistrarFixture: LiveRecoveryRegistrar {
         attestationObject: Data([0xfe])
     )
     private(set) var calls: [Call] = []
+    private let selfCareTransport: (any WalletHTTPTransport)?
     private var refuse = false
     private var wrongChallenge = false
+
+    init(selfCareTransport: (any WalletHTTPTransport)? = nil) {
+        self.selfCareTransport = selfCareTransport
+    }
 
     func configure(refuse: Bool = false, wrongChallenge: Bool = false) {
         self.refuse = refuse
@@ -603,9 +608,30 @@ private actor RecoveryRegistrarFixture: LiveRecoveryRegistrar {
         return registration
     }
 
-    func confirmSelfCareEnrollment(attemptID: String, accountHandle: String, bindingSecret: String) throws {
+    func confirmSelfCareEnrollment(attemptID: String, accountHandle: String, bindingSecret: String) async throws {
         calls.append(.selfCare(attemptID, accountHandle, bindingSecret))
         if refuse { throw WalletIssue.reauthentication }
+        guard let selfCareTransport else { return }
+
+        let start = try await selfCare("start", fields: [
+            "attemptId": attemptID, "accountReference": accountHandle, "bindingSecret": bindingSecret,
+        ], transport: selfCareTransport)
+        let response = try JSONDecoder().decode(LiveSelfCareEnrollmentStart.self, from: start.body)
+        if case let .challenge(enrollment) = response {
+            // Stand in for the platform passkey ceremony before the simulated lost completion reply.
+            _ = try await selfCare("complete", fields: [
+                "attemptId": attemptID, "accountReference": accountHandle, "challenge": enrollment.challenge,
+            ], transport: selfCareTransport)
+        }
+    }
+
+    private func selfCare(_ action: String, fields: [String: String],
+                          transport: any WalletHTTPTransport) async throws -> WalletHTTPResponse {
+        let url = try #require(URL(string: "https://selfcare.bg-open-wallet.test/api/selfcare/enrollment/" + action))
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = try CanonicalJSON.encode(fields)
+        return try await transport.exchange(request, limit: 16_384)
     }
 }
 
@@ -653,10 +679,11 @@ private func providerResponse(_ fields: [String: Any], status: Int = 200) throws
     try WalletHTTPResponse(status: status, contentType: "application/json", body: CanonicalJSON.encode(fields))
 }
 
-private func bootstrapReply() throws -> WalletHTTPResponse {
+private func bootstrapReply(attempt: String = "attempt", challenge: String = "device-challenge",
+                            unit: String = "provider-unit") throws -> WalletHTTPResponse {
     try providerResponse([
-        "attempt_id": "attempt", "binding_secret": "secret", "device_challenge": "device-challenge",
-        "unit_handle": "provider-unit", "account_handle": "account", "webauthn_challenge": "webauthn-challenge",
+        "attempt_id": attempt, "binding_secret": "secret", "device_challenge": challenge,
+        "unit_handle": unit, "account_handle": "account", "webauthn_challenge": "webauthn-challenge",
         "expires_at": "2030-01-01T00:00:00.123456Z",
     ])
 }
@@ -823,6 +850,92 @@ func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
     let state = try JSONDecoder().decode(LiveActivationState.self, from: #require(try store.load()))
     #expect(state.unit == nil && state.pending == nil)
     await #expect(throws: WalletIssue.requestExpired) { try await gateway.activationKeyReference(challenge: "device-challenge") }
+}
+
+@Test func liveRevokedActivationReplayRetiresKeysAndAllowsReenrollment() async throws {
+    let transport = try ProviderTransportFixture([
+        bootstrapReply(), nil,
+        providerResponse(["state": "REVOKED", "idempotent_replay": true,
+                          "unit_handle": "provider-unit", "account_handle": "other-account"]),
+        providerResponse(["state": "REVOKED", "idempotent_replay": true,
+                          "unit_handle": "provider-unit", "account_handle": "account"]),
+        bootstrapReply(attempt: "fresh-attempt", challenge: "fresh-challenge", unit: "fresh-unit"),
+    ])
+    let fixture = LiveHardwareFixture()
+    let store = PartitionedLiveActivationStateStore(storage: fixture.storage)
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+                                           recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow })
+    try await gateway.submitDeviceEvidence(fixture.enrollDevice(using: gateway))
+    try await gateway.confirmRecovery()
+    await #expect(throws: URLError(.timedOut)) { try await gateway.finishActivation(failBootstrap: false) }
+    await #expect(throws: LiveWalletError.unexpectedResponse) { try await gateway.finishActivation(failBootstrap: false) }
+    #expect(await gateway.snapshot().activation == .ready)
+    #expect(fixture.ops.tags == [liveUnitTag])
+    #expect(try fixture.appKeys.keyId(for: "provider-unit") == "app-attest-1")
+
+    try await gateway.finishActivation(failBootstrap: false)
+    let snapshot = await gateway.snapshot()
+    #expect(snapshot.activation == .reenrollmentRequired)
+    #expect(!snapshot.isActive && snapshot.units.isEmpty)
+    #expect(fixture.ops.tags.isEmpty)
+    #expect(try fixture.appKeys.keyId(for: "provider-unit") == nil)
+    let state = try JSONDecoder().decode(LiveActivationState.self, from: #require(try store.load()))
+    #expect(state.pending == nil && state.unit == nil)
+
+    try await gateway.cancelActivation()
+    let challenge = try await gateway.beginActivation()
+    #expect(challenge == "fresh-challenge")
+    #expect(try await gateway.activationKeyReference(challenge: challenge) == "fresh-unit")
+    let requests = await transport.requests
+    try #require(requests.count == 5)
+    #expect(requests[1].body != nil && requests[1].body == requests[2].body && requests[1].body == requests[3].body)
+    #expect(requests.map { $0.url?.path } == [
+        "/v1/bootstrap", "/v1/bootstrap/activate", "/v1/bootstrap/activate", "/v1/bootstrap/activate", "/v1/bootstrap",
+    ])
+}
+
+@Test func liveSelfCareEnrollmentReceiptRecoversLostCompletionReply() async throws {
+    let transport = try ProviderTransportFixture([
+        bootstrapReply(),
+        providerResponse(["challenge": "registration", "confirmation": "assertion",
+                          "csrfToken": "csrf", "expiresAt": 1_900_000_000_000 as Int64]),
+        nil,
+        providerResponse(["state": "ENROLLED"]),
+        activationReply(),
+    ])
+    let fixture = LiveHardwareFixture()
+    let store = PartitionedLiveActivationStateStore(storage: fixture.storage)
+    let recovery = RecoveryRegistrarFixture(selfCareTransport: transport)
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+                                           recoveryRegistrar: recovery, fullSelfCareEnabled: true, clock: { liveNow })
+    try await gateway.submitDeviceEvidence(fixture.enrollDevice(using: gateway))
+    await #expect(throws: URLError(.timedOut)) { try await gateway.confirmRecovery() }
+    #expect(await gateway.snapshot().activation == .recovery)
+    let incomplete = try JSONDecoder().decode(LiveActivationState.self, from: #require(try store.load()))
+    #expect(incomplete.pending?.recovery == nil)
+    await #expect(throws: WalletIssue.invalidTransition) { try await gateway.finishActivation(failBootstrap: false) }
+
+    try await gateway.confirmRecovery()
+    #expect(await gateway.snapshot().activation == .ready)
+    let confirmed = try JSONDecoder().decode(LiveActivationState.self, from: #require(try store.load()))
+    guard case .selfCare? = confirmed.pending?.recovery else {
+        Issue.record("Expected the confirmed self-care enrollment to be persisted")
+        return
+    }
+
+    let restored = LiveSyntheticHTTPGateway(transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+                                            fullSelfCareEnabled: true, clock: { liveNow })
+    #expect(await restored.snapshot().activation == .ready)
+    try await restored.finishActivation(failBootstrap: false)
+    #expect(await restored.snapshot().isActive)
+    let requests = await transport.requests
+    try #require(requests.count == 5)
+    #expect(requests.map { $0.url?.path } == [
+        "/v1/bootstrap", "/api/selfcare/enrollment/start", "/api/selfcare/enrollment/complete",
+        "/api/selfcare/enrollment/start", "/v1/bootstrap/activate",
+    ])
+    let binding = try CanonicalJSON.encode(["attemptId": "attempt", "accountReference": "account", "bindingSecret": "secret"])
+    #expect(requests[1].body == binding && requests[3].body == binding)
 }
 
 enum AmbiguousActivationFailure: CaseIterable, Sendable { case timeout, serverFailure, ambiguousConflict }

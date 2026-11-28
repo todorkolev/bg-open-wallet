@@ -27,18 +27,13 @@ final class PlatformRecoveryRegistrar: NSObject, LiveRecoveryRegistrar,
     }
 
     func confirmSelfCareEnrollment(attemptID: String, accountHandle: String, bindingSecret: String) async throws {
-        struct Enrollment: Decodable {
-            let challenge: String
-            let confirmation: String
-            let csrfToken: String
-            let expiresAt: Int64
-        }
         struct Receipt: Decodable { let state: String }
 
         let binding = ["attemptId": attemptID, "accountReference": accountHandle]
         var start = binding
         start["bindingSecret"] = bindingSecret
-        let enrollment: Enrollment = try await selfCare("start", fields: start)
+        let response: LiveSelfCareEnrollmentStart = try await selfCare("start", fields: start)
+        guard case let .challenge(enrollment) = response else { return }
         try WalletEncoding.requireVisibleASCII(enrollment.csrfToken, bytes: 1...2048, field: "self-care CSRF token")
         let expires = Date(timeIntervalSince1970: TimeInterval(enrollment.expiresAt) / 1000)
         guard Date() < expires else { throw WalletIssue.requestExpired }

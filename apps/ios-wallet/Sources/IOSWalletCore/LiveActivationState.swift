@@ -24,6 +24,30 @@ public protocol LiveRecoveryRegistrar: Sendable {
     func confirmSelfCareEnrollment(attemptID: String, accountHandle: String, bindingSecret: String) async throws
 }
 
+public enum LiveSelfCareEnrollmentStart: Decodable, Sendable {
+    public struct Challenge: Decodable, Sendable {
+        public let challenge: String
+        public let confirmation: String
+        public let csrfToken: String
+        public let expiresAt: Int64
+    }
+
+    case enrolled
+    case challenge(Challenge)
+
+    private enum CodingKeys: String, CodingKey { case state }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        if fields.contains(.state) {
+            guard try fields.decode(String.self, forKey: .state) == "ENROLLED" else { throw WalletIssue.reauthentication }
+            self = .enrolled
+        } else {
+            self = .challenge(try Challenge(from: decoder))
+        }
+    }
+}
+
 public protocol LiveActivationStateStore: Sendable {
     func load() throws -> Data?
     /// Replace the pending attempt and operational identity together in one durable write.
