@@ -53,6 +53,13 @@ execution and a production WebAuthn service are outside the fixture lane.
 
 Live Synthetic Services Mode uses an ephemeral URLSession with an
 anchors-only TLS root for the synthetic authorities. Set the Xcode build
+setting `BGOW_LIVE_ROOT_DER_BASE64` to the Base64 DER of the deployment's root
+certificate to pin that root. An unset setting uses the bundled root.
+Live activation uses a passkey for `selfcare.bg-open-wallet.test`. The domain
+must publish an associated-domain file granting the signed app access to
+`webcredentials`. Set `BGOW_LIVE_FULL_SELF_CARE=YES` for deployments that
+register and confirm recovery through the self-care provider before activation.
+Set the Xcode build
 settings `BGOW_LIVE_RUN_ID` and `BGOW_LIVE_RELEASE_KEY_SPKI` to the test release
 run and its Base64 DER P-256 signing pin to enable signed catalogue discovery.
 The core exposes separate membership and OpenID4VP authorizer ports. The

@@ -5,6 +5,9 @@
     <key>application-identifier</key>
     <string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>com.apple.developer.associated-domains</key>
-    <array><string>applinks:wallet.bg-open-wallet.test?mode=developer</string></array>
+    <array>
+        <string>applinks:wallet.bg-open-wallet.test?mode=developer</string>
+        <string>webcredentials:selfcare.bg-open-wallet.test?mode=developer</string>
+    </array>
 </dict>
 </plist>

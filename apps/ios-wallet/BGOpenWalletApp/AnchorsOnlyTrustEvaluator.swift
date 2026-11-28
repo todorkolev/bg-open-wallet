@@ -4,8 +4,8 @@ import Security
 import IOSWalletCore
 
 enum AnchorsOnlyTrustEvaluator {
-    static func evaluate(_ trust: SecTrust, requestedAuthority: String) throws {
-        let plan = try SyntheticTransportTrust.plan(for: requestedAuthority, fullProfile: true)
+    static func evaluate(_ trust: SecTrust, requestedAuthority: String, store: LiveTrustStore) throws {
+        let plan = try store.plan(for: requestedAuthority, fullProfile: true)
         let certificates = try plan.anchorDERs.map { der -> SecCertificate in
             guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else {
                 throw LiveWalletError.trustRequired
@@ -17,11 +17,15 @@ enum AnchorsOnlyTrustEvaluator {
               SecTrustSetAnchorCertificates(trust, certificates as CFArray) == errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
               SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess else { throw LiveWalletError.trustRequired }
-        try SyntheticTransportTrust.admit(plan, evaluationSucceeded: SecTrustEvaluateWithError(trust, nil), fullProfile: true)
+        try store.admit(plan, evaluationSucceeded: SecTrustEvaluateWithError(trust, nil), fullProfile: true)
     }
 }
 
 final class PinnedWalletTransport: NSObject, URLSessionTaskDelegate, WalletHTTPTransport, Sendable {
+    private let trustStore: LiveTrustStore
+
+    init(trustStore: LiveTrustStore) { self.trustStore = trustStore }
+
     func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
         let settings = URLSessionConfiguration.ephemeral
         settings.urlCache = nil
@@ -50,7 +54,7 @@ final class PinnedWalletTransport: NSObject, URLSessionTaskDelegate, WalletHTTPT
                     completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
-              (try? AnchorsOnlyTrustEvaluator.evaluate(trust, requestedAuthority: space.host)) != nil else {
+              (try? AnchorsOnlyTrustEvaluator.evaluate(trust, requestedAuthority: space.host, store: trustStore)) != nil else {
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }

@@ -1,4 +1,13 @@
 import Foundation
+#if canImport(Security)
+import Security
+#elseif os(Linux)
+@_silgen_name("d2i_X509")
+private func decodeX509(_ certificate: OpaquePointer?, _ bytes: UnsafeMutablePointer<UnsafePointer<UInt8>?>,
+                        _ count: Int) -> OpaquePointer?
+@_silgen_name("X509_free")
+private func freeX509(_ certificate: OpaquePointer)
+#endif
 
 public struct TrustEvaluationPlan: Sendable {
     public var authority: String
@@ -69,20 +78,78 @@ public enum SyntheticTransportTrust {
     ]
 
     public static func plan(for authority: String, fullProfile: Bool = false) throws -> TrustEvaluationPlan {
-        try requireContract((fullProfile ? fullAuthorities : authorities).contains(authority), "authority is outside the exact trust allowlist")
+        try LiveTrustStore().plan(for: authority, fullProfile: fullProfile)
+    }
+
+    public static func admit(_ plan: TrustEvaluationPlan, evaluationSucceeded: Bool, fullProfile: Bool = false) throws {
+        try LiveTrustStore().admit(plan, evaluationSucceeded: evaluationSucceeded, fullProfile: fullProfile)
+    }
+}
+
+public struct LiveTrustStore: Sendable {
+    private let root: Data
+
+    public init() throws {
+        root = try SyntheticTransportTrust.bundledRootDER()
+    }
+
+    public init(pinnedRootPEM: String) throws {
+        let normalized = pinnedRootPEM.replacingOccurrences(of: "\r\n", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = normalized.components(separatedBy: "\n")
+        guard lines.count >= 3, lines.first == "-----BEGIN CERTIFICATE-----",
+              lines.last == "-----END CERTIFICATE-----"
+        else { throw LiveWalletError.trustRequired }
+        let body = lines.dropFirst().dropLast()
+        let encoded = body.joined()
+        guard body.allSatisfy({ !$0.isEmpty }), let der = Data(base64Encoded: encoded),
+              der.base64EncodedString() == encoded else { throw LiveWalletError.trustRequired }
+        try self.init(pinnedRootDER: der)
+    }
+
+    public init(pinnedRootDER: Data) throws {
+        let der = Data(pinnedRootDER)
+        guard (1...65_536).contains(der.count) else { throw LiveWalletError.trustRequired }
+        var reader = DERReader(der)
+        guard (try? reader.read(tag: 0x30)) != nil, reader.isAtEnd,
+              Self.isCertificate(der) else { throw LiveWalletError.trustRequired }
+        root = der
+    }
+
+    public func plan(for authority: String, fullProfile: Bool = false) throws -> TrustEvaluationPlan {
+        try Self.requireAuthority(authority, fullProfile: fullProfile)
         return TrustEvaluationPlan(
-            authority: authority, anchorDERs: [try bundledRootDER()], anchorsOnly: true,
+            authority: authority, anchorDERs: [root], anchorsOnly: true,
             sslPolicyHost: authority, evaluationResultConsumed: true, usedSystemAnchor: false
         )
     }
 
-    public static func admit(_ plan: TrustEvaluationPlan, evaluationSucceeded: Bool, fullProfile: Bool = false) throws {
-        try requireContract((fullProfile ? fullAuthorities : authorities).contains(plan.authority), "authority is outside the exact trust allowlist")
-        let root = try bundledRootDER()
+    public func admit(_ plan: TrustEvaluationPlan, evaluationSucceeded: Bool, fullProfile: Bool = false) throws {
+        try Self.requireAuthority(plan.authority, fullProfile: fullProfile)
         try requireContract(plan.anchorDERs.count == 1 && plan.anchorDERs[0] == root, "extra or wrong trust anchor")
         try requireContract(plan.anchorsOnly, "SecTrust anchors-only must be true")
         try requireContract(plan.sslPolicyHost == plan.authority, "SSL host policy is missing or mismatched")
         try requireContract(!plan.usedSystemAnchor, "system anchor satisfied a synthetic authority")
         try requireContract(plan.evaluationResultConsumed && evaluationSucceeded, "trust evaluation result was bypassed or failed")
+    }
+
+    private static func requireAuthority(_ authority: String, fullProfile: Bool) throws {
+        let authorities = fullProfile ? SyntheticTransportTrust.fullAuthorities : SyntheticTransportTrust.authorities
+        try requireContract(authorities.contains(authority), "authority is outside the exact trust allowlist")
+    }
+
+    private static func isCertificate(_ der: Data) -> Bool {
+        #if canImport(Security)
+        SecCertificateCreateWithData(nil, der as CFData) != nil
+        #elseif os(Linux)
+        der.withUnsafeBytes { buffer in
+            var cursor = buffer.bindMemory(to: UInt8.self).baseAddress
+            guard let certificate = decodeX509(nil, &cursor, buffer.count) else { return false }
+            freeX509(certificate)
+            return true
+        }
+        #else
+        false
+        #endif
     }
 }

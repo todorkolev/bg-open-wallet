@@ -112,7 +112,7 @@ private struct PlatformOperationSigner: WalletOperationSigner {
         let integrity: AppIntegritySignal
         do {
             integrity = try await SecureEnclaveOperationFacade.appAttest.enroll(
-                challenge: challenge, unitHandle: keyReference, requestData: message, staging: staging
+                challenge: challenge, unitHandle: keyReference, unitPublicKeySpkiDer: publicKey.spkiDER, staging: staging
             )
         } catch is CancellationError {
             throw CancellationError()

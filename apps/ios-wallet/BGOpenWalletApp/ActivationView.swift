@@ -31,6 +31,7 @@ struct ActivationView: View {
                                     )
                                     try Task.checkCancellation()
                                     try await gateway.submitDeviceEvidence(evidence)
+                                    if model.state.mode == .live { enrollmentChallenge = nil }
                                 } catch {
                                     await gateway.discardActivation(challenge: challenge)
                                     throw error

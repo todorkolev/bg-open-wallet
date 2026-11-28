@@ -131,10 +131,20 @@ public struct WalletDeviceEvidence: Encodable, Sendable {
     }
 
     func requireAppIntegrity(challenge: String, operation: AppAttestRequest.Operation) throws {
-        let reported = operation == .enrollment
-            ? appIntegrity?.attestation?.clientDataHashBase64 : appIntegrity?.assertion?.clientDataHashBase64
+        let reported: String?
+        let requestData: Data
+        switch operation {
+        case .enrollment:
+            reported = appIntegrity?.attestation?.clientDataHashBase64
+            requestData = try AppAttestRequest.enrollmentRequestData(
+                challenge: challenge, unitHandle: keyReference, unitPublicKeySpkiDer: publicKey.spkiDER
+            )
+        case .assertion:
+            reported = appIntegrity?.assertion?.clientDataHashBase64
+            requestData = Self.message(challenge: challenge, keyReference: keyReference)
+        }
         let expected = try AppAttestRequest.clientDataHash(operation: operation, challenge: challenge,
-            unitHandle: keyReference, requestData: Self.message(challenge: challenge, keyReference: keyReference))
+                                                           unitHandle: keyReference, requestData: requestData)
         guard keyLane == .physicalSecureEnclave, reported == expected.base64EncodedString()
         else { throw WalletIssue.reauthentication }
     }

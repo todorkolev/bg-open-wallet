@@ -1,6 +1,8 @@
 import Foundation
 
-public enum DemoWalletPartition: String, Sendable { case vault, history, catalogue, enrollmentKeys, liveMembership }
+public enum DemoWalletPartition: String, Sendable {
+    case vault, history, catalogue, enrollmentKeys, liveMembership, liveActivation, liveEnrollmentKeys
+}
 public enum DemoWalletStorageError: Error, Sendable { case corruptPartition }
 
 public protocol DemoWalletStorage: Sendable {
@@ -19,11 +21,14 @@ public struct EphemeralDemoWalletStorage: DemoWalletStorage {
 public final class EnrollmentKeyStaging: @unchecked Sendable {
     private let storage: any DemoWalletStorage
     private let deleteKey: @Sendable (String) throws -> Void
+    private let partition: DemoWalletPartition
     private let lock = NSLock()
     private var active: Set<String> = []
 
-    public init(storage: any DemoWalletStorage, deleteKey: @escaping @Sendable (String) throws -> Void) {
+    public init(storage: any DemoWalletStorage, partition: DemoWalletPartition = .enrollmentKeys,
+                deleteKey: @escaping @Sendable (String) throws -> Void) {
         self.storage = storage
+        self.partition = partition
         self.deleteKey = deleteKey
     }
 
@@ -69,23 +74,23 @@ public final class EnrollmentKeyStaging: @unchecked Sendable {
         }
     }
 
-    func reconcile(committed: Set<String>) throws {
+    func reconcile(committed: Set<String>, retaining pending: Set<String> = []) throws {
         try lock.withLock {
             active.removeAll()
             let staged = try load()
             guard !staged.isEmpty else { return }
-            for reference in staged.subtracting(committed).sorted() { try deleteKey(reference) }
-            try save([])
+            for reference in staged.subtracting(committed).subtracting(pending).sorted() { try deleteKey(reference) }
+            try save(staged.intersection(pending))
         }
     }
 
     private func load() throws -> Set<String> {
-        guard let data = try storage.load(.enrollmentKeys) else { return [] }
+        guard let data = try storage.load(partition) else { return [] }
         return try JSONDecoder().decode(Set<String>.self, from: data)
     }
 
     private func save(_ staged: Set<String>) throws {
-        try storage.save(JSONEncoder().encode(staged.sorted()), partition: .enrollmentKeys)
+        try storage.save(JSONEncoder().encode(staged.sorted()), partition: partition)
     }
 }
 

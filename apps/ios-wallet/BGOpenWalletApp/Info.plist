@@ -15,6 +15,8 @@
     <string>Verify wallet operations with Face ID.</string>
     <key>BGOWLiveReleaseKeySPKI</key><string>$(BGOW_LIVE_RELEASE_KEY_SPKI)</string>
     <key>BGOWLiveRunID</key><string>$(BGOW_LIVE_RUN_ID)</string>
+    <key>BGOWLiveRootDERBase64</key><string>$(BGOW_LIVE_ROOT_DER_BASE64)</string>
+    <key>BGOWLiveFullSelfCare</key><string>$(BGOW_LIVE_FULL_SELF_CARE)</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
     <key>UILaunchScreen</key><dict/>

@@ -322,7 +322,7 @@ final class IOSWalletCoreTests: XCTestCase {
         )
         for required in [
             "SecTrustSetAnchorCertificates(trust,", "SecTrustSetAnchorCertificatesOnly(trust, true)",
-            "SecPolicyCreateSSL(true, requestedAuthority", "SecTrustEvaluateWithError(trust,", "SyntheticTransportTrust.admit(plan, evaluationSucceeded:",
+            "SecPolicyCreateSSL(true, requestedAuthority", "SecTrustEvaluateWithError(trust,", "store.admit(plan, evaluationSucceeded:",
         ] {
             XCTAssertEqual(facade.components(separatedBy: required).count - 1, 1)
         }

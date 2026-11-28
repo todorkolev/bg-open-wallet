@@ -210,11 +210,16 @@ private actor AppAttestFixture: AppAttestProvider {
     let enrollment = AppAttestEnrollment(provider: provider, keys: keys)
     let unit = "unit"
     let challenge = "challenge"
+    let signer = try WalletECDSA.generate()
+    let spki = signer.publicKey.spkiDER
     let payload = WalletDeviceEvidence.message(challenge: challenge, keyReference: unit)
+    let enrollmentData = try AppAttestRequest.enrollmentRequestData(challenge: challenge, unitHandle: unit, unitPublicKeySpkiDer: spki)
+    let digest = try WalletEncoding.sha256Hex(spki)
+    #expect(enrollmentData == Data("bgow-apple-enrollment-v1\nunit\nchallenge\n\(digest)".utf8))
     let attestationHash = try AppAttestRequest.clientDataHash(
-        operation: .enrollment, challenge: challenge, unitHandle: unit, requestData: payload
+        operation: .enrollment, challenge: challenge, unitHandle: unit, requestData: enrollmentData
     )
-    let signal = try await enrollment.enroll(challenge: challenge, unitHandle: unit, requestData: payload)
+    let signal = try await enrollment.enroll(challenge: challenge, unitHandle: unit, unitPublicKeySpkiDer: spki)
     let attestation = try #require(signal.attestation)
     #expect(attestation.keyId == "app-attest-1")
     #expect(attestation.attestationObjectBase64 == "AQI=")
@@ -236,7 +241,6 @@ private actor AppAttestFixture: AppAttestProvider {
     #expect(try assertedHash != AppAttestRequest.clientDataHash(operation: .assertion, challenge: challenge, unitHandle: unit))
     #expect(signal.assuranceClaim == AssuranceClaim.none && assertion.assuranceClaim == AssuranceClaim.none)
 
-    let signer = try WalletECDSA.generate()
     let evidence = try WalletDeviceEvidence(publicKey: signer.publicKey, signature: WalletECDSA.signDER(payload, with: signer),
                                             keyReference: unit, keyLane: .physicalSecureEnclave, appIntegrity: signal)
     try evidence.requireAppIntegrity(challenge: challenge, operation: .enrollment)
@@ -249,23 +253,48 @@ private actor AppAttestFixture: AppAttestProvider {
     #expect(wire["keyLane"] as? String == "PHYSICAL_SECURE_ENCLAVE")
 }
 
+@Test func appAttestEnrollmentRejectsSubstitutedUnitKeyWithValidProof() async throws {
+    let hardware = PhysicalSecureKeyAdapter(operations: EnclaveFixture())
+    let enrollment = AppAttestEnrollment(provider: AppAttestFixture(), keys: AppAttestStoreFixture())
+    let original = try hardware.createKey(id: "unit", purpose: .unit)
+    let swapped = try hardware.createKey(id: "substitute", purpose: .unit)
+    let message = WalletDeviceEvidence.message(challenge: "challenge", keyReference: "unit")
+    let signal = try await enrollment.enroll(challenge: "challenge", unitHandle: "unit",
+                                             unitPublicKeySpkiDer: hardware.publicKey(for: original))
+    let spki = try hardware.publicKey(for: swapped)
+    let substituted = try WalletDeviceEvidence(publicKey: WalletECDSA.publicKey(fromSPKI: spki),
+                                                signature: hardware.signFresh(message, with: swapped),
+                                                keyReference: "unit", keyLane: .physicalSecureEnclave, appIntegrity: signal)
+    #expect(try substituted.verify(challenge: "challenge") == WalletEncoding.sha256Hex(spki))
+    #expect(throws: WalletIssue.reauthentication) {
+        try substituted.requireAppIntegrity(challenge: "challenge", operation: .enrollment)
+    }
+}
+
 @Test func appAttestUnsupportedAndFailedEnrollmentsLeaveNoUsableKey() async throws {
     let provider = AppAttestFixture()
     let keys = AppAttestStoreFixture()
     let enrollment = AppAttestEnrollment(provider: provider, keys: keys)
+    let spki = try WalletECDSA.generate().publicKey.spkiDER
     await provider.configure(supported: false)
-    await #expect(throws: AppAttestError.unsupported) { try await enrollment.enroll(challenge: "first", unitHandle: "unit") }
+    await #expect(throws: AppAttestError.unsupported) {
+        try await enrollment.enroll(challenge: "first", unitHandle: "unit", unitPublicKeySpkiDer: spki)
+    }
     await #expect(throws: AppAttestError.unsupported) { try await enrollment.assertion(challenge: "first", unitHandle: "unit") }
     #expect(await provider.generated == 0)
     await provider.configure(failAttestation: true)
-    await #expect(throws: PlatformFailure.attest) { try await enrollment.enroll(challenge: "first", unitHandle: "unit") }
+    await #expect(throws: PlatformFailure.attest) {
+        try await enrollment.enroll(challenge: "first", unitHandle: "unit", unitPublicKeySpkiDer: spki)
+    }
     #expect(try keys.keyId(for: "unit") == nil)
     await #expect(throws: AppAttestError.notEnrolled) { try await enrollment.assertion(challenge: "first", unitHandle: "unit") }
     #expect(await provider.asserted.isEmpty)
     await provider.configure()
-    let retry = try await enrollment.enroll(challenge: "retry", unitHandle: "unit")
+    let retry = try await enrollment.enroll(challenge: "retry", unitHandle: "unit", unitPublicKeySpkiDer: spki)
     #expect(retry.attestation?.keyId == "app-attest-2")
-    await #expect(throws: AppAttestError.alreadyEnrolled) { try await enrollment.enroll(challenge: "duplicate", unitHandle: "unit") }
+    await #expect(throws: AppAttestError.alreadyEnrolled) {
+        try await enrollment.enroll(challenge: "duplicate", unitHandle: "unit", unitPublicKeySpkiDer: spki)
+    }
     #expect(await provider.generated == 2)
 }
 
@@ -275,8 +304,9 @@ private actor AppAttestFixture: AppAttestProvider {
     try staging.stage("unit")
     let provider = AppAttestFixture { try staging.resolve("unit", committed: false) }
     let enrollment = AppAttestEnrollment(provider: provider, keys: keys)
+    let spki = try WalletECDSA.generate().publicKey.spkiDER
     await #expect(throws: WalletIssue.requestExpired) {
-        try await enrollment.enroll(challenge: "challenge", unitHandle: "unit", staging: staging)
+        try await enrollment.enroll(challenge: "challenge", unitHandle: "unit", unitPublicKeySpkiDer: spki, staging: staging)
     }
     #expect(try keys.keyId(for: "unit") == nil)
 }
@@ -331,7 +361,8 @@ private actor AppAttestFixture: AppAttestProvider {
     let proof = try hardware.signFresh(message, with: handle)
     let syntheticEvidence = WalletDeviceEvidence(publicKey: publicKey, signature: proof, keyReference: challenge)
     await #expect(throws: WalletIssue.reauthentication) { try await gateway.submitDeviceEvidence(syntheticEvidence) }
-    let integrity = try await appAttest.enroll(challenge: challenge, unitHandle: challenge, requestData: message, staging: staging)
+    let integrity = try await appAttest.enroll(challenge: challenge, unitHandle: challenge,
+                                               unitPublicKeySpkiDer: publicKey.spkiDER, staging: staging)
     let device = WalletDeviceEvidence(publicKey: publicKey, signature: proof, keyReference: challenge,
                                       keyLane: .physicalSecureEnclave, appIntegrity: integrity)
     try await gateway.submitDeviceEvidence(device)
@@ -528,22 +559,98 @@ private struct ProviderRequest: Sendable {
 }
 
 private actor ProviderTransportFixture: WalletHTTPTransport {
-    private var replies: [WalletHTTPResponse]
+    private var replies: [WalletHTTPResponse?]
     private(set) var requests: [ProviderRequest] = []
 
-    init(_ replies: [WalletHTTPResponse]) { self.replies = replies }
+    init(_ replies: [WalletHTTPResponse?]) { self.replies = replies }
 
     func exchange(_ request: URLRequest, limit: Int) throws -> WalletHTTPResponse {
         requests.append(ProviderRequest(url: request.url, method: request.httpMethod,
                                         type: request.value(forHTTPHeaderField: "Content-Type"),
                                         bearer: request.value(forHTTPHeaderField: "Authorization"), body: request.httpBody))
         guard !replies.isEmpty else { throw LiveWalletError.unexpectedResponse }
-        return replies.removeFirst()
+        guard let reply = replies.removeFirst() else { throw URLError(.timedOut) }
+        return reply
     }
 }
 
-private func providerResponse(_ fields: [String: Any]) throws -> WalletHTTPResponse {
-    try WalletHTTPResponse(status: 200, contentType: "application/json", body: CanonicalJSON.encode(fields))
+private actor RecoveryRegistrarFixture: LiveRecoveryRegistrar {
+    enum Call: Equatable {
+        case webAuthn(String, String, String)
+        case selfCare(String, String, String)
+    }
+
+    let registration = LiveWebAuthnRegistration(
+        clientDataJSON: Data(#"{"type":"webauthn.create","challenge":"webauthn-challenge","origin":"https://selfcare.bg-open-wallet.test","crossOrigin":false}"#.utf8),
+        attestationObject: Data([0xfe])
+    )
+    private(set) var calls: [Call] = []
+    private var refuse = false
+    private var wrongChallenge = false
+
+    func configure(refuse: Bool = false, wrongChallenge: Bool = false) {
+        self.refuse = refuse
+        self.wrongChallenge = wrongChallenge
+    }
+
+    func enroll(attemptID: String, unitHandle: String, webauthnChallenge: String) throws -> LiveWebAuthnRegistration {
+        calls.append(.webAuthn(attemptID, unitHandle, webauthnChallenge))
+        if refuse { throw WalletIssue.reauthentication }
+        if wrongChallenge {
+            return LiveWebAuthnRegistration(clientDataJSON: Data(#"{"type":"webauthn.create","challenge":"wrong"}"#.utf8),
+                                            attestationObject: registration.attestationObject)
+        }
+        return registration
+    }
+
+    func confirmSelfCareEnrollment(attemptID: String, accountHandle: String, bindingSecret: String) throws {
+        calls.append(.selfCare(attemptID, accountHandle, bindingSecret))
+        if refuse { throw WalletIssue.reauthentication }
+    }
+}
+
+private struct LiveHardwareFixture {
+    let storage = MemoryWalletStorage()
+    let ops = EnclaveFixture()
+    let appKeys = AppAttestStoreFixture()
+    let provider = AppAttestFixture()
+    let hardware: PhysicalSecureKeyAdapter
+    let enrollment: AppAttestEnrollment
+    let staging: EnrollmentKeyStaging
+
+    init() {
+        hardware = PhysicalSecureKeyAdapter(operations: ops)
+        enrollment = AppAttestEnrollment(provider: provider, keys: appKeys)
+        staging = makeStaging(storage: storage, hardware: hardware, appKeys: appKeys)
+    }
+
+    func enrollDevice(using gateway: LiveSyntheticHTTPGateway) async throws -> WalletDeviceEvidence {
+        let challenge = try await gateway.beginActivation()
+        let unit = try await gateway.activationKeyReference(challenge: challenge)
+        let handle = try staging.withStagedKey(unit) { try hardware.createKey(id: unit, purpose: .unit) }
+        let spki = try hardware.publicKey(for: handle)
+        let message = WalletDeviceEvidence.message(challenge: challenge, keyReference: unit)
+        let signal = try await enrollment.enroll(challenge: challenge, unitHandle: unit, unitPublicKeySpkiDer: spki, staging: staging)
+        return try WalletDeviceEvidence(publicKey: WalletECDSA.publicKey(fromSPKI: spki),
+                                        signature: hardware.signFresh(message, with: handle),
+                                        keyReference: unit, keyLane: .physicalSecureEnclave, appIntegrity: signal)
+    }
+}
+
+private func makeStaging(storage: MemoryWalletStorage, hardware: PhysicalSecureKeyAdapter,
+                         appKeys: AppAttestStoreFixture) -> EnrollmentKeyStaging {
+    EnrollmentKeyStaging(storage: storage, partition: .liveEnrollmentKeys) { reference in
+        try hardware.removeKey(id: reference, purpose: .unit)
+        try appKeys.removeKeyId(for: reference)
+    }
+}
+
+private let liveNow = Date(timeIntervalSince1970: 1_800_000_000)
+private let afterBootstrapExpiry = Date(timeIntervalSince1970: 1_893_456_001)
+private let liveUnitTag = "bg.openwallet.se.unit.provider-unit"
+
+private func providerResponse(_ fields: [String: Any], status: Int = 200) throws -> WalletHTTPResponse {
+    try WalletHTTPResponse(status: status, contentType: "application/json", body: CanonicalJSON.encode(fields))
 }
 
 private func bootstrapReply() throws -> WalletHTTPResponse {
@@ -554,47 +661,64 @@ private func bootstrapReply() throws -> WalletHTTPResponse {
     ])
 }
 
-private func liveDeviceEvidence(enrollment: AppAttestEnrollment, challenge: String, unit: String) async throws -> WalletDeviceEvidence {
-    let key = try WalletECDSA.generate()
-    let message = WalletDeviceEvidence.message(challenge: challenge, keyReference: unit)
-    let signal = try await enrollment.enroll(challenge: challenge, unitHandle: unit, requestData: message)
-    return try WalletDeviceEvidence(publicKey: key.publicKey, signature: WalletECDSA.signDER(message, with: key),
-                                    keyReference: unit, keyLane: .physicalSecureEnclave, appIntegrity: signal)
+private func activationReply(replay: Bool = false) throws -> WalletHTTPResponse {
+    try providerResponse([
+        "state": "OPERATIONAL", "unit_handle": "provider-unit", "account_handle": "account",
+        "session_token": replay ? NSNull() : "token" as Any, "session_handle": "session",
+        "session_expires_at": "2030-01-01T00:00:00Z", "idempotent_replay": replay,
+    ])
 }
 
-@Test func livePhysicalActivationAndAssertionSendWalletProviderContracts() async throws {
+private func challengeReply(id: String, challenge: String) throws -> WalletHTTPResponse {
+    try providerResponse(["challenge_id": id, "challenge": challenge, "expires_at": "2031-01-01T00:00:00Z"])
+}
+
+private func sessionReply(token: String) throws -> WalletHTTPResponse {
+    try providerResponse(["session_token": token, "session_handle": "new-session", "session_expires_at": "2031-01-01T00:00:00Z"])
+}
+
+private func assertionReply(signCount: Int = 1) throws -> WalletHTTPResponse {
+    try providerResponse(["assurance_claim": "NONE", "platform_verdict": "UNVERIFIED",
+                          "signal_role": "APP_INTEGRITY_RISK_SIGNAL", "sign_count": signCount])
+}
+
+@Test(arguments: [false, true])
+func livePhysicalActivationAndAssertionSendWalletProviderContracts(fullSelfCareEnabled: Bool) async throws {
     let transport = try ProviderTransportFixture([
-        bootstrapReply(),
-        providerResponse(["state": "OPERATIONAL", "unit_handle": "provider-unit", "account_handle": "account",
-                          "session_token": "token", "session_handle": "session", "session_expires_at": "2030-01-01T00:00:00Z"]),
-        providerResponse(["challenge_id": "id", "challenge": "assertion-challenge", "expires_at": "2030-01-01T00:00:00Z"]),
-        providerResponse(["assurance_claim": "NONE", "platform_verdict": "UNVERIFIED",
-                          "signal_role": "APP_INTEGRITY_RISK_SIGNAL", "sign_count": 1]),
-        providerResponse(["challenge_id": "next", "challenge": "fresh", "expires_at": "2030-01-01T00:00:00Z"]),
-        providerResponse(["assurance_claim": "NONE", "platform_verdict": "UNVERIFIED",
-                          "signal_role": "APP_INTEGRITY_RISK_SIGNAL", "sign_count": 0]),
+        bootstrapReply(), activationReply(),
+        challengeReply(id: "id", challenge: "assertion-challenge"), assertionReply(),
+        challengeReply(id: "next", challenge: "fresh"), assertionReply(signCount: 0),
     ])
-    let provider = AppAttestFixture()
-    let enrollment = AppAttestEnrollment(provider: provider, keys: AppAttestStoreFixture())
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let gateway = LiveSyntheticHTTPGateway(transport: transport, clock: { now })
+    let fixture = LiveHardwareFixture()
+    let recovery = RecoveryRegistrarFixture()
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, enrollmentKeys: fixture.staging,
+                                           recoveryRegistrar: recovery, fullSelfCareEnabled: fullSelfCareEnabled, clock: { liveNow })
     await #expect(throws: LiveWalletError.authorizationRequired) {
-        try await gateway.submitAppAttestAssertion(using: enrollment)
+        try await gateway.submitAppAttestAssertion(using: fixture.enrollment)
     }
-    let challenge = try await gateway.beginActivation()
-    let unit = try await gateway.activationKeyReference(challenge: challenge)
-    #expect(challenge == "device-challenge")
+    let evidence = try await fixture.enrollDevice(using: gateway)
+    #expect(await gateway.snapshot().activation == .device)
+    let unit = evidence.keyReference
     #expect(unit == "provider-unit")
-    let evidence = try await liveDeviceEvidence(enrollment: enrollment, challenge: challenge, unit: unit)
     let synthetic = WalletDeviceEvidence(publicKey: evidence.publicKey, signature: evidence.signature, keyReference: unit)
     await #expect(throws: WalletIssue.reauthentication) { try await gateway.submitDeviceEvidence(synthetic) }
     try await gateway.submitDeviceEvidence(evidence)
+    #expect(await gateway.snapshot().activation == .recovery)
+    await #expect(throws: WalletIssue.invalidTransition) { try await gateway.finishActivation(failBootstrap: false) }
+    #expect(await transport.requests.count == 1)
+    try await gateway.confirmRecovery()
+    #expect(await gateway.snapshot().activation == .ready)
+    let expectedCall: RecoveryRegistrarFixture.Call = fullSelfCareEnabled
+        ? .selfCare("attempt", "account", "secret")
+        : .webAuthn("attempt", "provider-unit", "webauthn-challenge")
+    #expect(await recovery.calls == [expectedCall])
+
     try await gateway.finishActivation(failBootstrap: false)
     #expect(await gateway.snapshot().activation == .active)
     #expect(await gateway.snapshot().units.first?.keyReference == unit)
-    await #expect(throws: WalletIssue.requestExpired) { try await gateway.activationKeyReference(challenge: challenge) }
+    await #expect(throws: WalletIssue.requestExpired) { try await gateway.activationKeyReference(challenge: "device-challenge") }
     let payload = Data("provider request".utf8)
-    try await gateway.submitAppAttestAssertion(using: enrollment, requestData: payload)
+    try await gateway.submitAppAttestAssertion(using: fixture.enrollment, requestData: payload)
     let assertionPath = "/v1/device-evidence/apple-assertion"
     let requests = await transport.requests
     try #require(requests.count == 4)
@@ -608,7 +732,14 @@ private func liveDeviceEvidence(enrollment: AppAttestEnrollment, challenge: Stri
     #expect(requests[2].body == Data("{}".utf8))
 
     let activation = try CanonicalJSON.parseObject(#require(requests[1].body), field: "activation")
-    #expect(Set(activation.keys) == ["attempt_id", "binding_secret", "physical_device_evidence"])
+    var fields: Set<String> = ["attempt_id", "binding_secret", "physical_device_evidence"]
+    if !fullSelfCareEnabled {
+        fields.formUnion(["client_data_json", "attestation_object"])
+        let registration = recovery.registration
+        #expect(activation["client_data_json"] as? String == WalletEncoding.base64URL(registration.clientDataJSON))
+        #expect(activation["attestation_object"] as? String == WalletEncoding.base64URL(registration.attestationObject))
+    }
+    #expect(Set(activation.keys) == fields)
     #expect(activation["attempt_id"] as? String == "attempt")
     #expect(activation["binding_secret"] as? String == "secret")
     let physical = try #require(activation["physical_device_evidence"] as? [String: Any])
@@ -631,20 +762,42 @@ private func liveDeviceEvidence(enrollment: AppAttestEnrollment, challenge: Stri
     ])
     let hash = try AppAttestRequest.clientDataHash(operation: .assertion, challenge: "assertion-challenge",
                                                   unitHandle: unit, requestData: payload)
-    #expect(await provider.asserted.first?.hash == hash)
+    #expect(await fixture.provider.asserted.first?.hash == hash)
     await #expect(throws: LiveWalletError.unexpectedResponse) {
-        try await gateway.submitAppAttestAssertion(using: enrollment, requestData: payload)
+        try await gateway.submitAppAttestAssertion(using: fixture.enrollment, requestData: payload)
     }
-    #expect(await provider.asserted.count == 2)
+    #expect(await fixture.provider.asserted.count == 2)
 }
 
-@Test func liveActivationClearsFailedAndCancelledBootstrapAttempts() async throws {
-    let transport = try ProviderTransportFixture([
-        bootstrapReply(), bootstrapReply(), bootstrapReply(),
-        providerResponse(["state": "OPERATIONAL", "unit_handle": "other-unit", "account_handle": "account"]),
-    ])
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let gateway = LiveSyntheticHTTPGateway(transport: transport, clock: { now })
+@Test(arguments: [false, true])
+func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
+    let fixture = LiveHardwareFixture()
+    let transport = try ProviderTransportFixture([bootstrapReply(), bootstrapReply()])
+    let unavailable = LiveSyntheticHTTPGateway(transport: transport, enrollmentKeys: fixture.staging,
+                                               fullSelfCareEnabled: fullSelfCareEnabled, clock: { liveNow })
+    try await unavailable.submitDeviceEvidence(fixture.enrollDevice(using: unavailable))
+    await #expect(throws: LiveWalletError.authorizationRequired) { try await unavailable.confirmRecovery() }
+    #expect(await unavailable.snapshot().activation == .recovery)
+    try await unavailable.cancelActivation()
+
+    let recovery = RecoveryRegistrarFixture()
+    await recovery.configure(refuse: fullSelfCareEnabled, wrongChallenge: !fullSelfCareEnabled)
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, enrollmentKeys: fixture.staging,
+                                           recoveryRegistrar: recovery, fullSelfCareEnabled: fullSelfCareEnabled, clock: { liveNow })
+    try await gateway.submitDeviceEvidence(fixture.enrollDevice(using: gateway))
+    await #expect(throws: WalletIssue.reauthentication) { try await gateway.confirmRecovery() }
+    await #expect(throws: WalletIssue.invalidTransition) { try await gateway.finishActivation(failBootstrap: false) }
+    #expect(await gateway.snapshot().activation == .recovery)
+    #expect(await transport.requests.count == 2)
+}
+
+@Test func liveActivationClearsCancelledAndRejectedBootstrapAttemptsAndKeys() async throws {
+    let transport = try ProviderTransportFixture([bootstrapReply(), bootstrapReply(), bootstrapReply(),
+                                                  providerResponse(["error": "WUA_BINDING_FAILED"], status: 409)])
+    let fixture = LiveHardwareFixture()
+    let store = PartitionedLiveActivationStateStore(storage: fixture.storage)
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, enrollmentKeys: fixture.staging,
+                                           activationStore: store, recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow })
     let first = try await gateway.beginActivation()
     await gateway.discardActivation(challenge: "unrelated")
     #expect(try await gateway.activationKeyReference(challenge: first) == "provider-unit")
@@ -652,24 +805,146 @@ private func liveDeviceEvidence(enrollment: AppAttestEnrollment, challenge: Stri
     #expect(await gateway.snapshot().activation == .cancelled)
     await #expect(throws: WalletIssue.requestExpired) { try await gateway.activationKeyReference(challenge: first) }
 
-    _ = try await gateway.beginActivation()
+    try await gateway.submitDeviceEvidence(fixture.enrollDevice(using: gateway))
+    try await gateway.confirmRecovery()
     await #expect(throws: WalletIssue.bootstrapFailed) { try await gateway.finishActivation(failBootstrap: true) }
     #expect(await gateway.snapshot().activation == .failed)
+    #expect(fixture.ops.tags.isEmpty)
+    #expect(try fixture.appKeys.keyId(for: "provider-unit") == nil)
 
-    let challenge = try await gateway.beginActivation()
-    let unit = try await gateway.activationKeyReference(challenge: challenge)
-    let enrollment = AppAttestEnrollment(provider: AppAttestFixture(), keys: AppAttestStoreFixture())
-    try await gateway.submitDeviceEvidence(liveDeviceEvidence(enrollment: enrollment, challenge: challenge, unit: unit))
-    let registrationChallenge = try await gateway.activationWebAuthnChallenge(deviceChallenge: challenge)
-    #expect(registrationChallenge == "webauthn-challenge")
-    try await gateway.submitWebAuthnRegistration(challenge: registrationChallenge, clientDataJSON: Data([0xff]),
-                                                 attestationObject: Data([0xfe]))
+    try await gateway.submitDeviceEvidence(fixture.enrollDevice(using: gateway))
+    try await gateway.confirmRecovery()
+    #expect(fixture.ops.tags == [liveUnitTag])
     await #expect(throws: LiveWalletError.unexpectedResponse) { try await gateway.finishActivation(failBootstrap: false) }
     #expect(await gateway.snapshot().activation == .failed)
     #expect(await gateway.snapshot().units.isEmpty)
-    let lastRequest = await transport.requests.last
-    let wire = try CanonicalJSON.parseObject(#require(lastRequest?.body), field: "activation")
-    #expect(wire["client_data_json"] as? String == "_w")
-    #expect(wire["attestation_object"] as? String == "_g")
-    await #expect(throws: WalletIssue.requestExpired) { try await gateway.activationKeyReference(challenge: challenge) }
+    #expect(fixture.ops.tags.isEmpty)
+    #expect(try fixture.appKeys.keyId(for: "provider-unit") == nil)
+    let state = try JSONDecoder().decode(LiveActivationState.self, from: #require(try store.load()))
+    #expect(state.unit == nil && state.pending == nil)
+    await #expect(throws: WalletIssue.requestExpired) { try await gateway.activationKeyReference(challenge: "device-challenge") }
+}
+
+enum AmbiguousActivationFailure: CaseIterable, Sendable { case timeout, serverFailure, ambiguousConflict }
+
+@Test(arguments: AmbiguousActivationFailure.allCases)
+func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgrounding(failure: AmbiguousActivationFailure) async throws {
+    let ambiguous: WalletHTTPResponse?
+    switch failure {
+    case .timeout: ambiguous = nil
+    case .serverFailure: ambiguous = try providerResponse(["error": "temporary"], status: 503)
+    case .ambiguousConflict: ambiguous = try providerResponse(["code": "WUA_AMBIGUOUS_RESULT"], status: 409)
+    }
+    let transport = try ProviderTransportFixture([
+        bootstrapReply(), ambiguous, activationReply(replay: true),
+        challengeReply(id: "retry-id", challenge: "retry-challenge"), sessionReply(token: "replay-token"),
+        challengeReply(id: "assertion-one", challenge: "first-assertion"), assertionReply(),
+        challengeReply(id: "background-id", challenge: "background-challenge"), sessionReply(token: "foreground-token"),
+        challengeReply(id: "assertion-two", challenge: "second-assertion"), assertionReply(),
+    ])
+    let fixture = LiveHardwareFixture()
+    let store = PartitionedLiveActivationStateStore(storage: fixture.storage)
+    let gateway = LiveSyntheticHTTPGateway(transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+                                           recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow })
+    let evidence = try await fixture.enrollDevice(using: gateway)
+    try await gateway.submitDeviceEvidence(evidence)
+    try await gateway.confirmRecovery()
+    if ambiguous != nil {
+        await #expect(throws: LiveWalletError.unexpectedResponse) { try await gateway.finishActivation(failBootstrap: false) }
+    } else {
+        await #expect(throws: URLError(.timedOut)) { try await gateway.finishActivation(failBootstrap: false) }
+    }
+    await gateway.clearSession()
+    await gateway.discardActivation(challenge: "device-challenge")
+    await #expect(throws: WalletIssue.invalidTransition) { try await gateway.cancelActivation() }
+    #expect(await gateway.snapshot().activation == .ready)
+    #expect(fixture.ops.tags == [liveUnitTag])
+    #expect(try fixture.appKeys.keyId(for: "provider-unit") == "app-attest-1")
+    let pending = try JSONDecoder().decode(LiveActivationState.self, from: #require(try store.load())).pending
+    let originalBody = await transport.requests.last?.body
+    #expect(pending?.submittedBody == originalBody)
+    #expect(pending?.bootstrap.webauthnChallenge == "webauthn-challenge")
+
+    // Relaunch with fresh gateway and adapter instances after the bootstrap's original expiry.
+    let reopenedKeys = PhysicalSecureKeyAdapter(operations: fixture.ops)
+    let staged = makeStaging(storage: fixture.storage, hardware: reopenedKeys, appKeys: fixture.appKeys)
+    let restored = LiveSyntheticHTTPGateway(transport: transport, enrollmentKeys: staged, activationStore: store,
+                                            sessionKeys: reopenedKeys, clock: { afterBootstrapExpiry })
+    #expect(await restored.snapshot().activation == .ready)
+    try await restored.finishActivation(failBootstrap: false)
+    let unit = try #require(await restored.snapshot().units.first)
+    #expect(await restored.snapshot().activation == .active)
+    #expect(unit.id == "provider-unit" && unit.keyReference == "provider-unit")
+    #expect(fixture.ops.tags == [liveUnitTag])
+    #expect(try fixture.appKeys.keyId(for: "provider-unit") == "app-attest-1")
+
+    let persisted = try #require(try store.load())
+    let reconciled = try JSONDecoder().decode(LiveActivationState.self, from: persisted)
+    #expect(reconciled.pending == nil)
+    #expect(reconciled.unit?.accountHandle == "account")
+    #expect(!String(decoding: persisted, as: UTF8.self).contains("replay-token"))
+    try await restored.submitAppAttestAssertion(using: fixture.enrollment)
+
+    await restored.clearSession()
+    #expect(await restored.snapshot().activation == .active)
+    #expect(await restored.snapshot().units == [unit])
+    #expect(try store.load() == persisted)
+    try await restored.submitAppAttestAssertion(using: fixture.enrollment)
+    #expect(try store.load() == persisted)
+
+    let requests = await transport.requests
+    let activation = "/v1/bootstrap/activate"
+    let session = "/v1/unit/session"
+    let assertion = "/v1/device-evidence/apple-assertion"
+    #expect(requests.map { $0.url?.path } == [
+        "/v1/bootstrap", activation, activation, session + "/challenge", session + "/reauthenticate",
+        assertion + "/challenge", assertion, session + "/challenge", session + "/reauthenticate",
+        assertion + "/challenge", assertion,
+    ])
+    try #require(requests.count == 11)
+    #expect(requests[1].body == requests[2].body)
+    #expect(requests.map(\.bearer) == [
+        nil, nil, nil, nil, nil, "Bearer replay-token", "Bearer replay-token",
+        nil, nil, "Bearer foreground-token", "Bearer foreground-token",
+    ])
+    let sessionChallenge = try CanonicalJSON.encode(["unit_handle": "provider-unit"])
+    for (index, id, challenge) in [(4, "retry-id", "retry-challenge"), (8, "background-id", "background-challenge")] {
+        #expect(requests[index - 1].body == sessionChallenge)
+        let payload = try CanonicalJSON.parseObject(#require(requests[index].body), field: "session proof")
+        #expect(Set(payload.keys) == ["unit_handle", "challenge_id", "key_id", "proof_signature"])
+        #expect(payload["unit_handle"] as? String == "provider-unit")
+        #expect(payload["challenge_id"] as? String == id)
+        #expect(payload["key_id"] as? String == "provider-unit")
+        let encoded = try #require(payload["proof_signature"] as? String)
+        let signature = try #require(Data(base64Encoded: encoded))
+        let transcript = Data("bgow-unit-session-v1\nprovider-unit\n\(id)\n\(challenge)".utf8)
+        #expect(WalletECDSA.verifyDER(signature, data: transcript, publicKey: evidence.publicKey))
+    }
+    #expect(fixture.ops.attempts == Array(repeating: liveUnitTag, count: 3))
+    #expect(await fixture.provider.generated == 1)
+    #expect(await fixture.provider.asserted.count == 2)
+}
+
+@Test func provisionedTrustAnchorReplacesTheDefaultPinAndRejectsMalformedCertificates() throws {
+    let key = try WalletECDSA.generate()
+    let provisioned = try X509SyntheticIssuer.issue(publicKey: key.publicKey, options: .init(purpose: .readerAuth)).rootDER
+    let encoded = provisioned.base64EncodedString(options: .lineLength64Characters)
+    let pem = "-----BEGIN CERTIFICATE-----\n" + encoded + "\n-----END CERTIFICATE-----\n"
+    let authority = LiveWalletService.walletProvider.rawValue
+    let provisionedStore = try LiveTrustStore(pinnedRootPEM: pem)
+    let defaultPlan = try SyntheticTransportTrust.plan(for: authority)
+    let plan = try provisionedStore.plan(for: authority)
+    #expect(plan.anchorDERs == [provisioned])
+    #expect(try LiveTrustStore(pinnedRootDER: provisioned).plan(for: authority).anchorDERs == plan.anchorDERs)
+    try provisionedStore.admit(plan, evaluationSucceeded: true)
+    #expect(throws: WalletContractError.self) { try provisionedStore.admit(defaultPlan, evaluationSucceeded: true) }
+    #expect(throws: WalletContractError.self) { try SyntheticTransportTrust.admit(plan, evaluationSucceeded: true) }
+    #expect(throws: WalletContractError.self) { try provisionedStore.admit(plan, evaluationSucceeded: false) }
+    #expect(throws: WalletContractError.self) { try provisionedStore.plan(for: "example.com") }
+    for malformed in ["", encoded, pem + pem, "-----BEGIN CERTIFICATE-----\nMÄ==\n-----END CERTIFICATE-----",
+                      "-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----"] {
+        #expect(throws: LiveWalletError.trustRequired) { try LiveTrustStore(pinnedRootPEM: malformed) }
+    }
+    #expect(throws: LiveWalletError.trustRequired) { try LiveTrustStore(pinnedRootDER: Data()) }
+    #expect(throws: LiveWalletError.trustRequired) { try LiveTrustStore(pinnedRootDER: provisioned + Data([0])) }
 }

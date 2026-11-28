@@ -102,6 +102,13 @@ public enum AppAttestError: Error, Equatable, Sendable {
 public enum AppAttestRequest {
     public enum Operation: String, Sendable { case enrollment, assertion }
 
+    public static func enrollmentRequestData(challenge: String, unitHandle: String, unitPublicKeySpkiDer: Data) throws -> Data {
+        try WalletEncoding.requireVisibleASCII(challenge, bytes: 1...2048, field: "app integrity challenge")
+        try WalletEncoding.requireVisibleASCII(unitHandle, bytes: 1...128, field: "app integrity unit handle")
+        let spkiDigest = try WalletEncoding.sha256Hex(unitPublicKeySpkiDer)
+        return Data(("bgow-apple-enrollment-v1\n" + unitHandle + "\n" + challenge + "\n" + spkiDigest).utf8)
+    }
+
     public static func clientDataHash(
         operation: Operation, challenge: String, unitHandle: String, requestData: Data = Data()
     ) throws -> Data {
@@ -127,9 +134,12 @@ public actor AppAttestEnrollment {
     }
 
     public func enroll(
-        challenge: String, unitHandle: String, requestData: Data = Data(),
+        challenge: String, unitHandle: String, unitPublicKeySpkiDer: Data,
         staging: EnrollmentKeyStaging? = nil
     ) async throws -> AppIntegritySignal {
+        let requestData = try AppAttestRequest.enrollmentRequestData(
+            challenge: challenge, unitHandle: unitHandle, unitPublicKeySpkiDer: unitPublicKeySpkiDer
+        )
         let hash = try AppAttestRequest.clientDataHash(
             operation: .enrollment, challenge: challenge, unitHandle: unitHandle, requestData: requestData
         )
@@ -193,7 +203,7 @@ public actor AppAttestEnrollment {
         do {
             integrity = try await assertion(challenge: challenge, unitHandle: reference, requestData: message)
         } catch AppAttestError.notEnrolled {
-            _ = try await enroll(challenge: challenge, unitHandle: reference, requestData: message)
+            _ = try await enroll(challenge: challenge, unitHandle: reference, unitPublicKeySpkiDer: publicKey.spkiDER)
             integrity = try await assertion(challenge: challenge, unitHandle: reference, requestData: message)
         }
         return WalletDeviceEvidence(publicKey: publicKey, signature: signature, keyReference: reference,
