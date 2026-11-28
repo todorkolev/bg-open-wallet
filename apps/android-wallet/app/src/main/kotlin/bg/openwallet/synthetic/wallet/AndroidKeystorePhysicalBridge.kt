@@ -2,27 +2,15 @@ package bg.openwallet.synthetic.wallet
 
 import android.app.Activity
 import android.content.Context
-import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
 import android.os.Looper
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyInfo
-import android.security.keystore.KeyProperties
-import android.security.keystore.StrongBoxUnavailableException
 import bg.openwallet.androidwallet.KeyAuthorization
 import bg.openwallet.androidwallet.OpaqueKeyHandle
 import bg.openwallet.androidwallet.PhysicalAndroidKeyBridge
-import bg.openwallet.synthetic.wallet.digest
-import bg.openwallet.synthetic.wallet.reference
-import java.security.KeyFactory
-import java.security.KeyPairGenerator
-import java.security.KeyStore
-import java.security.PrivateKey
 import java.security.Signature
-import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
@@ -104,90 +92,28 @@ internal class AndroidKeystorePhysicalBridge(
     }
 }
 
-private const val SIGNING_ALIAS_PREFIX = "bgow.physical.sign."
-
-private class AndroidSigningKeys private constructor(context: Context) : PhysicalSigningKeys {
-    private val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
-    private val hasStrongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
-
+private class AndroidSigningKeys(private val backend: HardwareKeyBackend) : PhysicalSigningKeys {
     override fun create(alias: String) {
-        require(!store.containsAlias(alias)) { "Duplicate signing key" }
-        try {
-            val strongBox = if (hasStrongBox) {
-                try {
-                    generate(alias, strongBox = true)
-                    true
-                } catch (_: StrongBoxUnavailableException) {
-                    store.deleteEntry(alias)
-                    false
-                }
-            } else false
-            if (!strongBox) generate(alias, strongBox = false)
-
-            val info = KeyFactory.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER)
-                .getKeySpec(privateKey(alias), KeyInfo::class.java)
-            requireHardware(info, strongBox)
-        } catch (failure: Exception) {
-            try {
-                store.deleteEntry(alias)
-            } catch (cleanup: Exception) {
-                failure.addSuppressed(cleanup)
-            }
-            throw failure
-        }
+        require(!backend.contains(alias)) { "Duplicate signing key" }
+        generateHardwareKey(backend, alias, biometric = true, challenge = null) { _, _ -> }
     }
 
-    @Suppress("DEPRECATION")
-    private fun generate(alias: String, strongBox: Boolean) {
-        val parameters = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256)
-            .setIsStrongBoxBacked(strongBox)
-            .setUserAuthenticationRequired(true)
-            .setInvalidatedByBiometricEnrollment(true)
-        if (Build.VERSION.SDK_INT >= 30) {
-            parameters.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
-        } else {
-            parameters.setUserAuthenticationValidityDurationSeconds(-1)
-        }
-        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER).apply {
-            initialize(parameters.build())
-            generateKeyPair()
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun requireHardware(info: KeyInfo, strongBox: Boolean) {
-        val hardware = if (Build.VERSION.SDK_INT >= 31) {
-            val expected = if (strongBox) KeyProperties.SECURITY_LEVEL_STRONGBOX else KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
-            info.securityLevel == expected
-        } else info.isInsideSecureHardware
-        check(hardware && info.isUserAuthenticationRequired && info.isUserAuthenticationRequirementEnforcedBySecureHardware) {
-            "Hardware-backed signing with per-use authorization is unavailable"
-        }
-    }
-
-    override fun publicKey(alias: String): ByteArray = requireNotNull(store.getCertificate(alias)).publicKey.encoded
-
-    override fun signer(alias: String): Signature = Signature.getInstance("SHA256withECDSA").apply {
-        initSign(privateKey(alias))
-    }
-
-    override fun destroy(alias: String) = store.deleteEntry(alias)
-
-    private fun privateKey(alias: String): PrivateKey = store.getKey(alias, null) as PrivateKey
+    override fun publicKey(alias: String): ByteArray = backend.publicKey(alias)
+    override fun signer(alias: String): Signature = backend.signer(alias)
+    override fun destroy(alias: String) = backend.destroy(alias)
 
     companion object {
-        private const val PROVIDER = "AndroidKeyStore"
         private var reconciled = false
 
         @Synchronized
-        fun open(context: Context): AndroidSigningKeys = AndroidSigningKeys(context).also { keys ->
+        fun open(context: Context): AndroidSigningKeys {
+            val backend = AndroidHardwareKeyBackend(context)
             if (!reconciled) {
                 // These aliases belong to in-memory signing operations only.
-                keys.store.aliases().toList().filter { it.startsWith(SIGNING_ALIAS_PREFIX) }.forEach(keys::destroy)
+                backend.aliases().filter { it.startsWith(SIGNING_ALIAS_PREFIX) }.forEach(backend::destroy)
                 reconciled = true
             }
+            return AndroidSigningKeys(backend)
         }
     }
 }

@@ -26,6 +26,7 @@ internal class WalletGatewayFactory(application: Application, prompt: PlatformSi
     }
 
     val physicalKeyLane = true
+    private val walletKeys by lazy { AndroidHardwareKeyStore(application, prompt) }
     private val signingKeys by lazy { AndroidKeystorePhysicalBridge(application, prompt) }
     private val ageProver by lazy { LongfellowAndroidProver(LongfellowAndroidProver.installedAbi(application)) }
     private val checkpoints by lazy {
@@ -39,7 +40,7 @@ internal class WalletGatewayFactory(application: Application, prompt: PlatformSi
         require(mode == ConnectionMode.LIVE)
         return LiveSyntheticHttpGateway(
             settings, ProductionTransport, checkpoints.scope(settings.runId, settings.releasePin()?.encoded),
-            signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,
+            physicalWalletKeys = walletKeys, signingKeys = signingKeys, ageProver = ageProver, deferredMembership = deferredMembership,
         )
     }
 

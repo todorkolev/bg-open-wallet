@@ -34,23 +34,19 @@ internal const val SYNTHETIC_UI = true
 internal const val BUILD_QUALIFICATION = "SYNTHETIC TEST / NOT CERTIFIED"
 internal val paymentPinHint: String? get() = DEMO_PIN
 
-internal class WalletGatewayFactory(application: Application, prompt: PlatformSigningPrompt) {
+internal class WalletGatewayFactory(application: Application, @Suppress("UNUSED_PARAMETER") prompt: PlatformSigningPrompt) {
     private val deferredMembership by lazy {
         LiveDeferredMembership(EncryptedWalletStorage.android(application, "live-membership", "bgow.wallet.membership.v1"))
     }
 
-    val physicalKeyLane = BuildConfig.PHYSICAL_KEY_LANE
-    private val signingKeys by lazy {
-        if (physicalKeyLane) AndroidKeystorePhysicalBridge(application, prompt) else null
-    }
+    val physicalKeyLane = false
     private val transport = SyntheticTransport(BuildConfig.DEBUG)
     private val demoGateway by lazy {
         SyntheticDemoGateway(
             EncryptedDemoStorage.android(application),
             androidSdk = Build.VERSION.SDK_INT,
             abi = LongfellowAndroidProver.installedAbi(application),
-            keyLane = if (physicalKeyLane) KeyLane.PHYSICAL_ANDROID else KeyLane.SYNTHETIC_TEST,
-            physicalSigning = signingKeys,
+            keyLane = KeyLane.SYNTHETIC_TEST,
         )
     }
 
@@ -59,7 +55,7 @@ internal class WalletGatewayFactory(application: Application, prompt: PlatformSi
             ConnectionMode.DEMO -> demoGateway
             ConnectionMode.LIVE -> LiveSyntheticHttpGateway(
                 settings, transport, preferences.checkpoints(settings),
-                signingKeys = signingKeys, deferredMembership = deferredMembership,
+                deferredMembership = deferredMembership,
             )
         }
 

@@ -28,9 +28,6 @@ composeCompiler {
 
 val walletBuildTools = "37.0.0"
 
-val keyLane = providers.gradleProperty("bgowKeyLane").orElse("synthetic").get()
-require(keyLane in setOf("synthetic", "physical")) { "bgowKeyLane must be synthetic or physical." }
-
 val runSuffix = providers.gradleProperty("bgowRunSuffix")
 val walletApplicationId = runSuffix.map { suffix ->
     require(suffix.matches(Regex("[0-9a-f]{32}"))) {
@@ -56,9 +53,7 @@ android {
         create("synthetic") {
             dimension = "environment"
             applicationId = walletApplicationId.get()
-            if (keyLane == "physical") applicationIdSuffix = ".physical"
             versionNameSuffix = "-synthetic"
-            buildConfigField("boolean", "PHYSICAL_KEY_LANE", (keyLane == "physical").toString())
         }
         create("production") {
             dimension = "environment"
@@ -90,6 +85,11 @@ androidComponents {
         // The out-of-module wallet core still contains unused synthetic implementations.
         it.isMinifyEnabled = true
         it.shrinkResources = true
+    }
+
+    beforeVariants(selector().withFlavor("environment" to "production").withBuildType("release")) {
+        // AGP enables JVM host tests by default for debug variants only.
+        it.hostTests.getValue("UnitTest").enable = true
     }
 
     onVariants(selector().withFlavor("environment" to "production").withBuildType("release")) { variant ->
@@ -167,6 +167,7 @@ abstract class VerifyProductionBinaryBoundary @Inject constructor(
         val required = setOf(
             "Lbg/openwallet/synthetic/wallet/WalletGatewayFactory;",
             "Lbg/openwallet/synthetic/wallet/AndroidKeystorePhysicalBridge;",
+            "Lbg/openwallet/synthetic/wallet/AndroidHardwareKeyStore;",
             "Lbg/openwallet/synthetic/wallet/net/LiveSyntheticHttpGateway;",
             "Lbg/openwallet/synthetic/wallet/storage/EncryptedWalletStorage;",
             "Lbg/openwallet/synthetic/wallet/zkp/LongfellowAndroidProver;",
@@ -199,9 +200,10 @@ abstract class VerifyProductionBinaryBoundary @Inject constructor(
         check(hits.isEmpty()) { "Forbidden production DEX markers: ${hits.sorted().joinToString()}" }
         check(classes.containsAll(required)) { "Missing production class definitions: ${required - classes}" }
         check(fields.containsAll(setOf(
+            "physicalWalletKeys" to "Lbg/openwallet/synthetic/wallet/AndroidHardwareKeyStore;",
             "signingKeys" to "Lbg/openwallet/androidwallet/PhysicalAndroidKeyBridge;",
             "ageProver" to "Lbg/openwallet/synthetic/wallet/zkp/AgePredicateProver;",
-        ))) { "Missing physical signing or native proof wiring in the live gateway: $fields" }
+        ))) { "Missing hardware keys, physical signing or native proof wiring in the live gateway: $fields" }
 
         val manifest = xmlTree(apk, "AndroidManifest.xml")
         check(manifest.any { it.startsWith("A: package=\"bg.openwallet.wallet\"") })
@@ -228,7 +230,7 @@ abstract class VerifyProductionBinaryBoundary @Inject constructor(
         )) { "Unexpected compiled network security policy: $network" }
 
         logger.lifecycle("Production binary boundary PASS: 0 forbidden DEX markers, ${required.size} required classes, " +
-            "physical signing and native proof wiring, arm64-v8a and x86_64 libzkp.so, " +
+            "hardware wallet keys, physical signing and native proof wiring, arm64-v8a and x86_64 libzkp.so, " +
             "bg.openwallet.wallet, HTTPS only, system CAs only.")
     }
 

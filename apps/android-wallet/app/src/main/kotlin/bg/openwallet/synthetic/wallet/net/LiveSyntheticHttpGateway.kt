@@ -1,6 +1,8 @@
 package bg.openwallet.synthetic.wallet.net
 
 import bg.openwallet.androidwallet.*
+import bg.openwallet.synthetic.wallet.AndroidHardwareKeyStore
+import bg.openwallet.synthetic.wallet.WalletKeyPurpose
 import bg.openwallet.synthetic.wallet.gateway.*
 import bg.openwallet.synthetic.wallet.json
 import bg.openwallet.synthetic.wallet.objectOf
@@ -62,6 +64,7 @@ internal class LiveSyntheticHttpGateway(
     // Local security capabilities are supplied by the live factory and retained in the APK.
     internal val signingKeys: PhysicalAndroidKeyBridge? = null,
     internal val ageProver: AgePredicateProver? = null,
+    private val physicalWalletKeys: AndroidHardwareKeyStore? = null,
 ) : WalletFlowGateway, FullFlowGateway {
     private val endpoints = if (settings.bases.values.all(String::isBlank)) emptyMap()
         else configuration { settings.endpoints(transport) }
@@ -353,6 +356,46 @@ internal class LiveSyntheticHttpGateway(
     internal suspend fun walletProviderReady() {
         exchange(LiveService.WALLET_PROVIDER, "/readyz", type = null)
     }
+
+    /** The caller supplies the challenge from its authenticated Wallet Provider session. */
+    internal suspend fun createPhysicalDeviceEvidence(
+        unitId: String,
+        purpose: WalletKeyPurpose,
+        keyId: String,
+        attestationChallenge: ByteArray,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val attestation = requirePhysicalWalletKeys().create(unitId, purpose, keyId, attestationChallenge)
+        val base64 = Base64.getEncoder()
+        json(mapOf("key_attestation" to mapOf(
+            "key_id" to attestation.keyId,
+            "key_purpose" to purpose.name,
+            "public_key_spki_der" to base64.encodeToString(attestation.publicKeySpkiDer),
+            "security_level" to attestation.securityLevel.name,
+            "attestation_challenge" to base64.encodeToString(attestation.attestationChallenge),
+            "certificate_chain" to attestation.certificateChainBase64,
+            "assurance_claim" to attestation.assuranceClaim.name,
+        )))
+    }
+
+    /** Signs the supplied proof bytes, returning the DER ECDSA signature from Android Keystore. */
+    internal suspend fun signPhysicalWalletProof(
+        unitId: String,
+        purpose: WalletKeyPurpose,
+        keyId: String,
+        payload: ByteArray,
+    ): ByteArray = withContext(Dispatchers.IO) { requirePhysicalWalletKeys().sign(unitId, purpose, keyId, payload) }
+
+    internal suspend fun destroyPhysicalWalletKey(unitId: String, purpose: WalletKeyPurpose, keyId: String) =
+        withContext(Dispatchers.IO) { requirePhysicalWalletKeys().destroy(unitId, purpose, keyId) }
+
+    internal suspend fun revokePhysicalUnitKeys(unitId: String) =
+        withContext(Dispatchers.IO) { requirePhysicalWalletKeys().destroyUnit(unitId) }
+
+    internal suspend fun resetPhysicalWalletKeys() =
+        withContext(Dispatchers.IO) { requirePhysicalWalletKeys().reset() }
+
+    private fun requirePhysicalWalletKeys(): AndroidHardwareKeyStore =
+        physicalWalletKeys ?: throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
 
     private data class WireResponse(val code: Int, val body: ByteArray)
 
