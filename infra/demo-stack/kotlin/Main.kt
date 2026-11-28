@@ -1,6 +1,7 @@
 package bg.openwallet.demostack
 
 import bg.openwallet.pidprovider.PidConfiguration
+import bg.openwallet.pidprovider.pidSagaEncryptionMigration
 import bg.openwallet.pidprovider.pidStatusUri
 import bg.openwallet.pidprovider.statusListType
 import bg.openwallet.statusservice.PidStatusLists
@@ -158,7 +159,11 @@ private fun migrate() {
     for (database in listOf("wallet", "abca", "pid")) {
         val jdbcUrl = "jdbc:postgresql://postgres:5432/$database"
         val location = if (database == "pid") "classpath:db/migration" else "filesystem:/migrations/$database"
-        Flyway.configure().dataSource(jdbcUrl, "demo_migration", password).locations(location).load().migrate()
+        val config = Flyway.configure().dataSource(jdbcUrl, "demo_migration", password).locations(location)
+        if (database == "pid") {
+            config.javaMigrations(pidSagaEncryptionMigration(java.util.Base64.getDecoder().decode(env("BGOW_PID_SAGA_ENCRYPTION_KEY_BASE64"))))
+        }
+        config.load().migrate()
         val runtimeRole = when (database) {
             "wallet" -> "wallet_runtime"
             "pid" -> "pid_runtime"

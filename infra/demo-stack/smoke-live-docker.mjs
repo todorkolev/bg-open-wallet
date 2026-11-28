@@ -327,12 +327,13 @@ await check("PostgreSQL 18 and exact Wallet Provider, ABCA and PID Flyway migrat
   assert.equal(query("wallet", history), [
     "1:V1__wallet_provider.sql", "2:V2__selfcare_recovery_enrollment.sql",
     "3:V3__multi_unit_entitlement.sql", "4:V4__verifier_wallet_provisioning.sql",
-    "5:V5__rights_intake_inbox.sql",
+    "5:V5__rights_intake_inbox.sql", "6:V6__wallet_status_rollover.sql",
   ].join("\n"));
   assert.equal(query("abca", history), "1:V1__abca.sql");
   assert.equal(query("pid", history), [
     "1:V1__pid_provider.sql", "2:V2__pid_lookup_and_status_lists.sql",
     "3:V3__pid_status_reservation.sql", "4:V4__pid_status_publication_slots.sql",
+    "5:V5__pid_oauth_lookup_and_nonce_expiry.sql", "6:bg.openwallet.pidprovider.V6__Encrypt_pid_sagas",
   ].join("\n"));
   assert.equal(query("pid", `SELECT count(*) FROM information_schema.columns WHERE table_schema='public'
     AND table_name='pid_status_index_allocation' AND column_name IN ('list_number', 'list_id', 'credential_committed');`), "3");
@@ -705,7 +706,11 @@ await check("Kotlin Attestation issues a verified Membership SD-JWT and signed s
   assert.deepEqual(json(await call(url("membership.issuer", route))), metadata);
   const offer = json(await post(url("membership.issuer", "/credential-offer"), { mode: "IMMEDIATE" }));
   assert.equal(offer.credential_issuer, metadata.credential_issuer);
-  assert.match(offer.grants.authorization_code.issuer_state, /^[A-Za-z0-9_-]{22}$/);
+  assert.match(offer.grants.authorization_code.issuer_state, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/);
+  const offerPayload = JSON.parse(b64(offer.grants.authorization_code.issuer_state.split(".")[0]));
+  assert.equal(offerPayload.run_id, runId);
+  assert.equal(offerPayload.mode, "IMMEDIATE");
+  assert.match(offerPayload.offer_id, /^[A-Za-z0-9_-]{22}$/);
   const { c_nonce: nonce } = json(await call(url("membership.issuer", "/nonce"), { method: "POST" }));
   assert.equal(b64(nonce).length, 32);
 

@@ -2,7 +2,10 @@ package bg.openwallet.pidprovider
 
 import org.flywaydb.core.api.migration.BaseJavaMigration
 import org.flywaydb.core.api.migration.Context
+import org.flywaydb.core.api.migration.JavaMigration
 import java.sql.Connection
+
+fun pidSagaEncryptionMigration(keyBytes: ByteArray): JavaMigration = V6__Encrypt_pid_sagas(PidSagaCipher(keyBytes))
 
 /** Only the versioned startup migration accepts plaintext from the old schema. */
 internal class V6__Encrypt_pid_sagas(private val cipher: PidSagaCipher) : BaseJavaMigration() {

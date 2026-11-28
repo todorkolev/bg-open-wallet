@@ -102,6 +102,9 @@ services:
   migrate:
     <<: *jvm
     command: [migrate]
+    env_file:
+      - path: .runtime/pid.env
+        required: false
     environment:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
       BGOW_DEMO_MIGRATION_PASSWORD: ${BGOW_DEMO_MIGRATION_PASSWORD:-}
