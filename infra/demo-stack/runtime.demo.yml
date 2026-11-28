@@ -304,6 +304,7 @@ services:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
       SERVER_FORWARD_HEADERS_STRATEGY: framework
       BGOW_PID_DATABASE_PASSWORD: ${BGOW_PID_DATABASE_PASSWORD:-}
+      BGOW_PID_TRUSTED_PROXY_IP: *edge-address
     volumes:
       - ./.runtime/wallet-status:/run/wallet-status:ro
     depends_on:

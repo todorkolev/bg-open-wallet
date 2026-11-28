@@ -34,6 +34,7 @@ class DeviceSigningHttpHandler(
                 val status = when (reason) {
                     "SIGNING_CA_RUN_MISMATCH_REJECTED" -> 404
                     "CHALLENGE_REPLAY_CONFLICT_REJECTED" -> 409
+                    "SIGNING_CA_CAPACITY_EXCEEDED" -> 503
                     else -> 400
                 }
                 refuse(exchange, status, when (reason) {
@@ -42,7 +43,7 @@ class DeviceSigningHttpHandler(
                     "CSR_KEY_NOT_P256", "CERTIFICATE_SPKI_REJECTED" -> "SIGNING_CA_SPKI_MISMATCH"
                     "CSR_POP_REJECTED", "CHALLENGE_PROOF_COMPACT_REJECTED", "CHALLENGE_HEADER_REJECTED",
                     "CHALLENGE_SIGNATURE_NOT_LOW_S", "CHALLENGE_SIGNATURE_REJECTED" -> "SIGNING_CA_POP_FAILED"
-                    "SIGNING_CA_QC_OR_PRODUCTION_CLAIM" -> reason
+                    "SIGNING_CA_QC_OR_PRODUCTION_CLAIM", "SIGNING_CA_CAPACITY_EXCEEDED" -> reason
                     "CRL_TIME_REJECTED" -> "SIGNING_CA_STATUS_STALE"
                     else -> "SIGNING_CA_BINDING_CONFLICT"
                 })

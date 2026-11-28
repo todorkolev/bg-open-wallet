@@ -271,6 +271,31 @@ internal fun checkSigningRestart(runId: String, start: Instant, assertThat: (Boo
         val first = recovered.crl(start.plusSeconds(2))
         assertThat(first.contentEquals(before) && parse(first).revokedCertificates.single().serialNumber == revoked.serial,
             "first post-restart CRL preserves its bytes, number and revocation")
+        val cappedState = directory.resolve("capped.state")
+        val existingSize = Files.size(state).toInt()
+        Files.copy(state, cappedState)
+        val capped = SyntheticSigningAuthority(
+            binding, rootDer, broker, statePath = cappedState,
+            restoreClock = Clock.fixed(start.plusSeconds(2), ZoneOffset.UTC),
+            maxIssuanceSnapshotBytes = existingSize,
+        )
+        val overflowKey = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+        val overflowCsr = JcaPKCS10CertificationRequestBuilder(X500Name(""), overflowKey.public)
+            .build(JcaContentSignerBuilder("SHA256withECDSA").build(overflowKey.private)).encoded
+        val overflowId = b64Url(sha256(overflowCsr).copyOf(16))
+        val overflowChallenge = capped.challenge(overflowId, sha256Hex(overflowCsr), start.plusSeconds(2))
+        val overflowProof = challengeProof(overflowKey, overflowKey, runId, overflowId, overflowChallenge.value, overflowCsr)
+        val overflowError = runCatching {
+            capped.issue(overflowCsr, overflowProof.toByteArray(), overflowChallenge, overflowId, start.plusSeconds(2))
+        }.exceptionOrNull()
+        assertThat(overflowError is IllegalArgumentException && overflowError.message == "SIGNING_CA_CAPACITY_EXCEEDED",
+            "snapshot capacity exhaustion is refused cleanly before replacing state")
+        val cappedReplay = replay(capped, start.plusSeconds(301))
+        assertThat(cappedReplay.statusCode() == 200, "existing replay remains available after capacity refusal")
+        capped.revoke(enrolled.revocationHandle, start.plusSeconds(3))
+        assertThat(parse(capped.crl(start.plusSeconds(3))).revokedCertificates.map { it.serialNumber }.toSet() == setOf(revoked.serial, enrolled.serial),
+            "revocation and CRL updates still succeed using reserved headroom after issuance capacity refusal")
+        Files.deleteIfExists(cappedState)
         recovered.revoke(enrolled.revocationHandle, start.plusSeconds(3))
         val next = recovered.crl(start.plusSeconds(3))
         assertThat(number(next) == number(before) + 1 &&

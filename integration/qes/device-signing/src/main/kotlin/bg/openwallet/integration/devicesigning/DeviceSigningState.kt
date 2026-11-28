@@ -13,10 +13,13 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 
+internal class DeviceSigningCapacityExceeded : RuntimeException("SIGNING_CA_CAPACITY_EXCEEDED")
+
 /** The run volume atomically stores CA identity, enrolments, issuance replays and the latest signed CRL. */
 internal object DeviceSigningState {
-    private const val maxSize = 16 * 1024 * 1024
-    private const val digestSize = 32
+    internal const val maxSize = 16 * 1024 * 1024
+    internal const val maxIssuanceSize = 14 * 1024 * 1024
+    internal const val digestSize = 32
     private val json = JsonMapper.builder(JsonFactory.builder()
         .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
         .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build()
@@ -38,9 +41,9 @@ internal object DeviceSigningState {
         }
     }
 
-    fun replace(path: Path, snapshot: Map<String, Any?>) {
+    fun replace(path: Path, snapshot: Map<String, Any?>, maxPayloadBytes: Int = maxSize - digestSize) {
         val payload = json.writeValueAsBytes(snapshot)
-        require(payload.size <= maxSize - digestSize) { "SIGNING_CA_STATE_INVALID" }
+        if (payload.size > maxPayloadBytes) throw DeviceSigningCapacityExceeded()
         val temporary = Files.createTempFile(path.parent, ".ca-", ".tmp")
         try {
             Files.newOutputStream(temporary).use { stream ->

@@ -127,6 +127,8 @@ class SyntheticSigningAuthority(
     private val earlyRenewalAt: Instant? = null,
     private val statePath: Path? = null,
     restoreClock: Clock = Clock.systemUTC(),
+    private val maxEnrolments: Int = 2_048,
+    private val maxIssuanceSnapshotBytes: Int = DeviceSigningState.maxIssuanceSize - DeviceSigningState.digestSize,
 ) {
     private data class Challenge(val requestId: String, val csrDigest: String, val value: SyntheticSigningChallenge)
     private data class Replay(val requestId: String, val binding: String, val issued: IssuedSyntheticLeaf, val expiresAt: Instant)
@@ -230,9 +232,17 @@ class SyntheticSigningAuthority(
     }
 
     private fun persist(
-        entries: Map<String, Enrolment>, renewed: Boolean, crl: ByteArray?, replays: Map<String, Replay> = byChallenge,
+        entries: Map<String, Enrolment>,
+        renewed: Boolean,
+        crl: ByteArray?,
+        replays: Map<String, Replay> = byChallenge,
+        isIssuance: Boolean = false,
     ) {
+        if (isIssuance && entries.size > maxEnrolments) {
+            throw IllegalArgumentException("SIGNING_CA_CAPACITY_EXCEEDED")
+        }
         val path = statePath ?: return
+        val limit = if (isIssuance) maxIssuanceSnapshotBytes else DeviceSigningState.maxSize - DeviceSigningState.digestSize
         try {
             DeviceSigningState.replace(path, mapOf(
                 "version" to 2, "run" to runId, "root" to b64Url(rootCertificate.encoded),
@@ -245,7 +255,10 @@ class SyntheticSigningAuthority(
                     mapOf("requestId" to replay.requestId, "binding" to replay.binding, "expiresAt" to replay.expiresAt.toString(),
                         "leaf" to b64Url(replay.issued.chain.leafDer), "handle" to replay.issued.revocationHandle)
                 },
-            ))
+            ), maxPayloadBytes = limit)
+        } catch (_: DeviceSigningCapacityExceeded) {
+            // Snapshot capacity was checked before touching disk; preserve last valid state.
+            throw IllegalArgumentException("SIGNING_CA_CAPACITY_EXCEEDED")
         } catch (failure: Exception) {
             // An I/O error may follow the durable replacement. Resume only from disk.
             stateAvailable = false
@@ -325,7 +338,7 @@ class SyntheticSigningAuthority(
         val renewed = renewalIssued || predecessorHandle != null
         val challengedAt = Instant.ofEpochSecond(challenges.getValue(challenge).value.issuedAt)
         val entry = Replay(requestId, proofBinding, issued, challengedAt.plus(Duration.ofHours(24)))
-        if (statePath != null) persist(enrolments + (handle to enrolment), renewed, publishedCrl, byChallenge + (challenge to entry))
+        persist(enrolments + (handle to enrolment), renewed, publishedCrl, byChallenge + (challenge to entry), isIssuance = true)
         serials += serial
         enrolments[handle] = enrolment
         renewalIssued = renewed

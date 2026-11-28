@@ -217,6 +217,7 @@ internal class DemoOperatorAuthority(
         if (dispatch && !reconcile) {
             if (jsonInteger(approved["version"]) != jsonInteger(previous?.get("version"))) throw OperatorRefusal("STALE_VERSION")
             if (previous?.get("execution") != "COMMITTED") throw OperatorRefusal("AUTHORITY_REQUIRED")
+            if (previous?.get("dispatch") == "RECEIVED") throw OperatorRefusal("IDEMPOTENCY_CONFLICT")
         }
         val checked = CheckedApproval(
             prior.getValue("maker") as String, prior.getValue("makerKey") as String, prior.getValue("makerProof") as String,
@@ -241,7 +242,14 @@ internal class DemoOperatorAuthority(
             journal.record(state, checkedChange + mapOf("refused" to refused, "refusalCode" to "PACKAGE_REJECTED"), time, refused)
             throw OperatorRefusal("PACKAGE_REJECTED")
         } catch (refusal: OperatorRefusal) {
-            if (refusal.status != 503) throw refusal
+            if (refusal.status != 503) {
+                if (dispatch) {
+                    val refused = event("OPERATION_EXECUTED", "REFUSED", time) +
+                        mapOf("maker" to checked.maker, "checker" to checked.checker, "changeDigest" to changeDigest)
+                    journal.record(state, checkedChange + mapOf("refused" to refused, "refusalCode" to refusal.code), time, refused)
+                }
+                throw refusal
+            }
             return 202 to mapOf("state" to "PENDING", "reference" to reference, "reason" to refusal.code)
         } catch (_: java.io.IOException) {
             return 202 to mapOf("state" to "PENDING", "reference" to reference, "reason" to "BACKEND_UNAVAILABLE")
