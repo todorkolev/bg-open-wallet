@@ -95,6 +95,7 @@
     <string name="activation_recovery_demo">This step checks the separate passkey you can use to recover access.</string>
     <string name="activation_finish">Complete activation</string>
     <string name="activation_finish_body">The device and recovery checks passed. Complete activation to add documents.</string>
+    <string name="activation_finish_live_body">Register this device with the wallet provider to complete activation.</string>
     <string name="activation_success">Wallet activated</string>
     <string name="activation_go_documents">Go to documents</string>
     <string name="activation_failed_demo">Test failed activation</string>

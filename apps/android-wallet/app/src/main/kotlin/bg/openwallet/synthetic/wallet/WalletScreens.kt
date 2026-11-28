@@ -199,10 +199,10 @@ internal fun ActivationScreen(
     ScreenContent(modifier) {
         ScreenHeading(R.string.activation_title, R.string.activation_live_provider)
         StatusLabel(activation.state, "activation_state")
-        if (activation.receipt != null) {
+        if (activation.state == WalletUnitActivationState.OPERATIONAL) {
             InfoGroup(Modifier.testTag("activation_outcome").semantics { liveRegion = LiveRegionMode.Polite }) {
                 SectionHeading(R.string.activation_success)
-                InfoField(R.string.receipt_digest, activation.receipt.receiptDigest)
+                activation.receipt?.let { InfoField(R.string.receipt_digest, it.receiptDigest) }
             }
             if (activation.issue == ActivationIssue.REPLAY_REJECTED) BodyText(R.string.activation_replay_result)
             ActionButton(R.string.activation_go_documents, "activation_documents", onClick = onDocuments)
@@ -216,7 +216,7 @@ internal fun ActivationScreen(
                 Notice(R.string.state_cancelled, R.string.activation_cancelled_result, "activation_outcome")
             }
             InfoGroup {
-                Text(stringResource(R.string.activation_step, activation.step.ordinal + 1),
+                if (SYNTHETIC_UI) Text(stringResource(R.string.activation_step, activation.step.ordinal + 1),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                 when (activation.step) {
                     ActivationStep.DEVICE -> {
@@ -236,7 +236,7 @@ internal fun ActivationScreen(
                     }
                     ActivationStep.COMPLETE -> {
                         SectionHeading(R.string.activation_finish)
-                        BodyText(R.string.activation_finish_body)
+                        BodyText(if (SYNTHETIC_UI) R.string.activation_finish_body else R.string.activation_finish_live_body)
                         ActionButton(R.string.activation_finish, "activation_finish", !session.busy) {
                             session.run { finishActivation() }
                         }

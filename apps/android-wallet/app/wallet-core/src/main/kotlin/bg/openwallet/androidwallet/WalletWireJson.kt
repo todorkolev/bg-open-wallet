@@ -4,6 +4,11 @@ package bg.openwallet.androidwallet
 object WalletWireJson {
     fun json(value: Any): ByteArray = CanonicalJson.encode(encode(value))
     fun decode(bytes: ByteArray): Any = decode(CanonicalJson.parseCanonical(bytes, "wallet wire object"))
+
+    fun decodeResponseObject(bytes: ByteArray): Map<String, Any> =
+        (CanonicalJson.parse(bytes, "wallet response") as JsonObject).values
+            .filterValues { it != JsonNull }.mapValues { decode(it.value) }
+
     fun admittedMembership(definition: ByteArray): Map<String, Any>? {
         val root = CanonicalJson.parseCanonical(definition, "admitted catalogue definition") as JsonObject
         return when (val membership = root.values.getValue("membership")) {

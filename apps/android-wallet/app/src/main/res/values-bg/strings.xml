@@ -95,6 +95,7 @@
     <string name="activation_recovery_demo">Тази стъпка проверява отделния ключ, с който можете да възстановите достъпа си.</string>
     <string name="activation_finish">Завършете активацията</string>
     <string name="activation_finish_body">Проверките на устройството и възстановяването преминаха успешно. Завършете активацията, за да добавите документи.</string>
+    <string name="activation_finish_live_body">Регистрирайте устройството при доставчика на портфейла, за да завършите активацията.</string>
     <string name="activation_success">Портфейлът е активиран</string>
     <string name="activation_go_documents">Към документите</string>
     <string name="activation_failed_demo">Тест с неуспешно активиране</string>

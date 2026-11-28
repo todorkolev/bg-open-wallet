@@ -17,6 +17,7 @@ import bg.openwallet.androidwallet.RightsRequestReceipt
 import bg.openwallet.androidwallet.SyntheticSigningReceipt
 import bg.openwallet.androidwallet.TypedValidationResult
 import bg.openwallet.androidwallet.WalletUnitActivationState
+import java.time.Instant
 
 /** UI port. Remote providers can suspend for transport without changing screen or consent state. */
 internal interface WalletFlowGateway {
@@ -52,6 +53,13 @@ internal data class ActivationProgress(
     val step: ActivationStep = ActivationStep.DEVICE,
     val receipt: ActivationReceipt? = null,
     val issue: ActivationIssue? = null,
+    val unitHandle: String? = null,
+    val accountHandle: String? = null,
+    val deviceChallenge: String? = null,
+    val webAuthnChallenge: String? = null,
+    val expiresAt: Instant? = null,
+    val sessionHandle: String? = null,
+    val sessionExpiresAt: Instant? = null,
 )
 
 internal enum class CredentialKind { PID, AGE, MEMBERSHIP }
