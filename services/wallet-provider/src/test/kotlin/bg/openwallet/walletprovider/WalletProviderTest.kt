@@ -2393,7 +2393,7 @@ private class SelfCareFixture(
     val routes = RunningRoutes(context.service, context.lifecycle)
     val lifecycle = checkNotNull(context.lifecycle)
     val bootstrap = context.service.startBootstrap(StartBootstrapCommand())
-    private val registrationKey = ecKeyPair()
+    val registrationKey = ecKeyPair()
     val credentialId = Encoding.base64Url(ByteArray(32) { it.toByte() })
     val binding = mapOf("accountReference" to bootstrap.accountHandle, "attemptId" to bootstrap.attemptId)
     private val browserExtension = if (browserGrease) {
@@ -3117,6 +3117,111 @@ private fun fullSelfCareTests(): Map<String, () -> Unit> = linkedMapOf(
             val response = fixture.activate()
             check(response.status == 401 && response.json().string("code") == "WUA_BINDING_FAILED")
             check(fixture.context.repository.findUnit(fixture.bootstrap.unitHandle) == null)
+        }
+    }
+    put("selfcare-legacy-snapshot-serialization-compatibility") {
+        // Serialized byte stream of WebAuthnCredential produced by commit 8381c270 (before origin field existed).
+        val legacyBytes = Base64.getDecoder().decode(
+            "rO0ABXNyAC9iZy5vcGVud2FsbGV0LndhbGxldHByb3ZpZGVyLldlYkF1dGhuQ3JlZGVudGlhbHG4z8Fs+qzhAgADSgAJc2lnbkNvdW50TAAMY3JlZGVudGlhbElkdAASTGphdmEvbGFuZy9TdHJpbmc7TAAJcHVibGljS2V5dAAsTGJnL29wZW53YWxsZXQvd2FsbGV0cHJvdmlkZXIvUDI1NlB1YmxpY0p3azt4cAAAAAAAAAAHdAANbGVnYWN5LWNyZWQtMXNyACpiZy5vcGVud2FsbGV0LndhbGxldHByb3ZpZGVyLlAyNTZQdWJsaWNKd2tDlJC4Y7Sa0wIAAkwAAXhxAH4AAUwAAXlxAH4AAXhwdAArQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQXQAK0JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=",
+        )
+        val restored = java.io.ObjectInputStream(legacyBytes.inputStream()).use { it.readObject() as WebAuthnCredential }
+        check(restored.credentialId == "legacy-cred-1" && restored.signCount == 7L && restored.origin == null)
+        SelfCareFixture().use { fixture ->
+            check(fixture.context.repository.saveRecoveryEnrollment(fixture.bootstrap.attemptId, restored, fixture.context.testClock.instant()))
+            val response = fixture.activate()
+            check(response.status == 401 && response.json().string("code") == "WUA_BINDING_FAILED")
+            check(fixture.context.repository.findUnit(fixture.bootstrap.unitHandle) == null)
+        }
+    }
+    put("selfcare-authentication-preserves-android-origin") {
+        SelfCareFixture().use { fixture ->
+            val androidOrigin = "android:apk-key-hash:${Encoding.base64Url(ByteArray(32) { 9 })}"
+            val credential = WebAuthnCredential(
+                fixture.credentialId, fixture.registrationKey.public.toJwk(), 1L, androidOrigin,
+            )
+            val now = fixture.context.testClock.instant()
+            val unitRecord = UnitRecord(
+                fixture.bootstrap.accountHandle, fixture.bootstrap.unitHandle, UnitState.OPERATIONAL,
+                credential, mapOf(WalletProviderService.WIA_POP_HANDLE to DeviceKey(WalletProviderService.WIA_POP_HANDLE, ecKeyPair().public.toJwk())),
+                "sess-1", Encoding.sha256Hex("tok-1".toByteArray()), now, now.plusSeconds(900),
+            )
+            fixture.lifecycle.registerActivatedUnit(unitRecord)
+            val loginResponse = fixture.login(count = 2)
+            check(loginResponse.status == 200) { "expected login to succeed: ${loginResponse.body}" }
+            val preserved = fixture.lifecycle.selfCareRecovery(fixture.bootstrap.accountHandle)
+            check(preserved?.origin == androidOrigin && preserved.signCount == 2L) {
+                "origin must survive lifecycle authentication: $preserved"
+            }
+            val second = fixture.context.service.startBootstrap(StartBootstrapCommand())
+            check(fixture.context.repository.linkAdditionalBootstrap(
+                second.attemptId, fixture.bootstrap.accountHandle, now,
+            ))
+            val activation = fixture.activate(bootstrap = second)
+            check(activation.status == 401 && activation.json().string("code") == "WUA_BINDING_FAILED")
+            check(fixture.context.repository.findUnit(second.unitHandle) == null)
+        }
+    }
+    put("selfcare-enrollment-rejects-mixed-origin-confirmation") {
+        SelfCareFixture().use { fixture ->
+            val androidOrigin = "android:apk-key-hash:${Encoding.base64Url(ByteArray(32) { 11 })}"
+            val androidPackage = "bg.openwallet.test"
+            val selfCare = FullSelfCare(
+                fixture.context.repository, fixture.lifecycle, fixture.context.testClock,
+                SecureValues(), RightsIntakeQueues(fixture.context.testClock),
+                additionalAndroidOrigins = setOf(androidOrigin),
+                allowedAndroidPackages = setOf(androidPackage),
+            )
+            val startJson = Json.parse(
+                selfCare.handle(
+                    "enrollment/start",
+                    Json.parse(Json.objectOf(
+                        "attemptId" to Json.quote(fixture.bootstrap.attemptId),
+                        "accountReference" to Json.quote(fixture.bootstrap.accountHandle),
+                        "bindingSecret" to Json.quote(fixture.bootstrap.bindingSecret),
+                    )) as JsonValue.Object,
+                    "127.0.0.1", null, null,
+                ),
+            ) as JsonValue.Object
+            val challenge = startJson.string("challenge")
+            val confirmation = startJson.string("confirmation")
+            val csrf = startJson.string("csrfToken")
+            val browserClientData = Json.objectOf(
+                "type" to Json.quote("webauthn.create"),
+                "challenge" to Json.quote(challenge),
+                "origin" to Json.quote(SELFCARE_ORIGIN),
+                "crossOrigin" to "false",
+            ).toByteArray(Charsets.UTF_8)
+            val attestationObject = attestation(
+                fixture.bootstrap, fixture.registrationKey, fixture.credentialId, SELFCARE_RP_ID, 0x45,
+            )
+            val androidConfirmClientData = Json.objectOf(
+                "type" to Json.quote("webauthn.get"),
+                "challenge" to Json.quote(confirmation),
+                "origin" to Json.quote(androidOrigin),
+                "androidPackageName" to Json.quote(androidPackage),
+            ).toByteArray(Charsets.UTF_8)
+            val authData = Encoding.sha256(SELFCARE_RP_ID.toByteArray(Charsets.UTF_8)) +
+                byteArrayOf(0x05, 0, 0, 0, 1)
+            val sig = sign(fixture.registrationKey.private, authData + Encoding.sha256(androidConfirmClientData))
+            val completeReq = Json.parse(Json.objectOf(
+                "attemptId" to Json.quote(fixture.bootstrap.attemptId),
+                "accountReference" to Json.quote(fixture.bootstrap.accountHandle),
+                "challenge" to Json.quote(challenge),
+                "credentialId" to Json.quote(fixture.credentialId),
+                "clientDataJSON" to Json.quote(Encoding.base64Url(browserClientData)),
+                "attestationObject" to Json.quote(Encoding.base64Url(attestationObject)),
+                "confirmationCredentialId" to Json.quote(fixture.credentialId),
+                "confirmationClientDataJSON" to Json.quote(Encoding.base64Url(androidConfirmClientData)),
+                "confirmationAuthenticatorData" to Json.quote(Encoding.base64Url(authData)),
+                "confirmationSignature" to Json.quote(Encoding.base64Url(sig)),
+            )) as JsonValue.Object
+            val rejected = runCatching {
+                selfCare.handle("enrollment/complete", completeReq, "127.0.0.1", null, csrf)
+            }.exceptionOrNull()
+            check(rejected is SelfCareRejected && rejected.code == "ENROLLMENT_REFUSED") {
+                "mixed-origin confirmation must be rejected: $rejected"
+            }
+            check(fixture.context.repository.findRecoveryEnrollment(fixture.bootstrap.attemptId) == null)
         }
     }
 }

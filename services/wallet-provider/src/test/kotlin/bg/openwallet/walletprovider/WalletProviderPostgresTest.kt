@@ -100,10 +100,24 @@ private fun testFlywayUpgradeFromV7(database: EmbeddedPostgres) {
             check(result.targetSchemaVersion == "8" && result.migrationsExecuted == 1)
             upgraded.validate()
             check(hasSessionTable())
+            statement.executeUpdate(
+                """INSERT INTO $schema.wp_bootstrap(attempt_id,binding_digest,account_handle,unit_handle,webauthn_challenge,device_challenge,issued_at,expires_at,disposition)
+                   VALUES ('legacy-v8-attempt','d1','acc-v8','unit-v8','wc','dc','2026-08-24T12:00:00Z','2026-08-24T12:05:00Z','OPEN')""",
+            )
+            statement.executeUpdate(
+                """INSERT INTO $schema.wp_recovery_enrollment(attempt_id,credential_id,public_x,public_y,sign_count)
+                   VALUES ('legacy-v8-attempt','cred-v8','x-v8','y-v8',1)""",
+            )
             val v9 = flyway("9")
             val v9Result = v9.migrate()
             check(v9Result.targetSchemaVersion == "9" && v9Result.migrationsExecuted == 1)
             v9.validate()
+            statement.executeQuery(
+                "SELECT origin FROM $schema.wp_recovery_enrollment WHERE attempt_id='legacy-v8-attempt'",
+            ).use { rows ->
+                check(rows.next())
+                check(rows.getString(1) == null) { "legacy V8 row must keep unknown NULL origin after V9" }
+            }
         }
     }
     println("PASS postgres-flyway-original-v7-upgrades-to-v8")

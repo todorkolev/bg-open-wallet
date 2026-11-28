@@ -1032,7 +1032,7 @@ class WalletLifecycleService internal constructor(
         } catch (_: RuntimeException) {
             rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.UNAUTHENTICATED)
         }
-        val updatedCredential = WebAuthnCredential(credential.credentialId, credential.publicKey, signCount)
+        val updatedCredential = credential.copy(signCount = signCount)
         return snapshot.copy(
             challenges = snapshot.challenges + (challenge.challengeId to challenge.copy(used = true)),
             units = snapshot.units.mapValues { (_, related) ->
@@ -1136,6 +1136,7 @@ internal class WebAuthnLifecycleAssertionVerifier(
         authenticatorData: ByteArray,
         signature: ByteArray,
         allowBrowserExtension: Boolean = false,
+        requiredOrigin: String? = null,
     ): Long {
         val clientBytes = clientDataJson.copyOf()
         val authBytes = authenticatorData.copyOf()
@@ -1146,6 +1147,7 @@ internal class WebAuthnLifecycleAssertionVerifier(
         require(client.string("type") == "webauthn.get")
         require(client.string("challenge") == challenge.challenge)
         require(client.verifyWebAuthnOrigin(origin, additionalAndroidOrigins, allowedAndroidPackages))
+        if (requiredOrigin != null) require(client.string("origin") == requiredOrigin)
         require(authBytes.size == 37)
         require(Encoding.constantTimeEqual(Encoding.sha256(rpId.toByteArray(StandardCharsets.UTF_8)), authBytes.copyOfRange(0, 32)))
         val flags = authBytes[32].toInt() and 0xff

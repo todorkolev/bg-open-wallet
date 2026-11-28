@@ -164,6 +164,7 @@ internal class FullSelfCare(
                     proof, registered, request.bytes("confirmationClientDataJSON"),
                     request.bytes("confirmationAuthenticatorData"), request.bytes("confirmationSignature"),
                     allowBrowserExtension = true,
+                    requiredOrigin = registered.origin,
                 )
                 registered.copy(signCount = count)
             }

@@ -32,8 +32,12 @@ data class WebAuthnCredential(
     val credentialId: String,
     val publicKey: P256PublicJwk,
     val signCount: Long,
-    val origin: String = SELFCARE_ORIGIN,
-) : Serializable
+    val origin: String? = SELFCARE_ORIGIN,
+) : Serializable {
+    companion object {
+        private const val serialVersionUID: Long = 8194527951664622817L
+    }
+}
 
 data class DeviceKey(val handle: String, val publicKey: P256PublicJwk)
 
