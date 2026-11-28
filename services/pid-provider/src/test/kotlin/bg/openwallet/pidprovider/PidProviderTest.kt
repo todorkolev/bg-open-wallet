@@ -1048,7 +1048,20 @@ private data class PersistenceConditionCase(
 )
 
 /** One condition table is used unchanged for the sealed memory gate and the optional PostgreSQL run. */
+private const val TEST_NONCE_CAPACITY = 4
+
 private val PERSISTENCE_CONDITION_TABLE = listOf(
+    PersistenceConditionCase("nonce-capacity", PersistenceOutcome.NONCE_CAPACITY) { persistence ->
+        repeat(TEST_NONCE_CAPACITY) {
+            check(persistence.createNonce(NonceState("capacity-$it", persistenceResult.expiresAt)) == PersistenceOutcome.APPLIED)
+        }
+        persistence.createNonce(NonceState("over-capacity", persistenceResult.expiresAt))
+    },
+    PersistenceConditionCase("oauth-artifact-expired-at-commit", PersistenceOutcome.ARTIFACT_EXPIRED) { persistence ->
+        val transaction = persistenceTransaction("expired-oauth-artifact")
+        check(persistence.create(transaction) == PersistenceOutcome.APPLIED)
+        persistence.save(transaction, premises = persistencePremises(Instant.EPOCH, PersistenceOutcome.ARTIFACT_EXPIRED))
+    },
     PersistenceConditionCase("applied", PersistenceOutcome.APPLIED) { persistence ->
         persistence.create(persistenceTransaction("applied"))
     },
@@ -1267,7 +1280,7 @@ private fun expectedPersistenceOutcomes(): Map<String, PersistenceOutcome> =
     PERSISTENCE_CONDITION_TABLE.associate { it.name to it.expected }
 
 private fun testMemoryPersistenceOutcomeEquivalence() {
-    val actual = drivePersistenceConditionTable { MemoryPidPersistence() }
+    val actual = drivePersistenceConditionTable { MemoryPidPersistence(TEST_NONCE_CAPACITY) }
     check(actual == expectedPersistenceOutcomes()) { "memory persistence outcomes differ: $actual" }
     check(actual.values.toSet() == PersistenceOutcome.entries.toSet()) { "condition table does not cover every persistence outcome" }
     check(PERSISTENCE_PRECEDENCE_PAIRS.all { actual[it.discriminatingRow] == it.earlier })
@@ -1480,6 +1493,67 @@ private fun testTypedRejections() {
         expectReason(FailureReason.WRONG_RUN) { f.http.par(ParCommand(f.runId, "other-run", endpoint, f.wia(wiaKey, otherRun), f.wiaPop(wiaKey, endpoint), jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, endpoint), canonicalScopes())) }
     }
     println("PROOF typed-rejections WRONG_ENDPOINT WRONG_KEY WRONG_JKT WRONG_TIME WRONG_ATH WRONG_HEADER WRONG_BODY KEY_REUSE MIXED_BATCH REPLAY WRONG_RUN WRONG_ORDER")
+}
+
+private fun testOAuthReplayAndArtifactDeadlines() {
+    val persistence = MemoryPidPersistence()
+    val f = Fixture(PidStateStore(persistence))
+    val parEndpoint = f.service.oauthEndpoint(f.runId, "par")
+    val tokenEndpoint = f.service.oauthEndpoint(f.runId, "token")
+    val wiaKey = ecKey()
+    val ordinary = ecKey()
+    val poa = ecKey()
+    val wia = f.wia(wiaKey, f.runId)
+    val verifier = B64.encodeToString(ByteArray(32) { 7 })
+    val firstPop = f.wiaPop(wiaKey, parEndpoint)
+    val parCommand = ParCommand(f.runId, "oauth-proof", parEndpoint, wia, firstPop,
+        jwk(ordinary).thumbprint(), jwk(poa).thumbprint(), f.poaDpop(poa, ordinary, parEndpoint),
+        canonicalScopes(), codeChallenge = oracleSha256B64(verifier))
+
+    fun parWithFreshProofs(): ParResult = f.http.par(parCommand.copy(
+        wia = f.wia(wiaKey, f.runId), wiaPop = f.wiaPop(wiaKey, parEndpoint),
+        poaDpopProof = f.poaDpop(poa, ordinary, parEndpoint)))
+
+    fun authorize(par: ParResult): Transaction {
+        val saga = f.service.storeView(par.issuanceId)
+        val consent = f.consentDecision(par.requestUri, saga.dpopJkt, saga.poaDpopJkt, saga.poaParProofDigest)
+        return f.http.authorize(f.runId, par.requestUri, BaselineOracle.clientId, consent)
+    }
+
+    fun token(transaction: Transaction, pop: String = f.wiaPop(wiaKey, tokenEndpoint)) =
+        f.http.token(TokenCommand(f.runId, checkNotNull(transaction.authorizationCode), tokenEndpoint, transaction.wia, pop,
+            f.dpop(ordinary, tokenEndpoint), verifier, poaDpopProof = f.poaDpop(poa, ordinary, tokenEndpoint)))
+
+    val par = f.http.par(parCommand)
+    check(f.service.storeView(par.issuanceId).requestUriExpiresAt == f.now.plusSeconds(300))
+    val authorized = authorize(par)
+    check(authorized.authorizationCodeExpiresAt == f.now.plusSeconds(300))
+    check(persistence.findByRequestUri(par.requestUri) == null)
+    expectReason(FailureReason.REPLAY) { token(authorized, firstPop) }
+    val tokenPop = f.wiaPop(wiaKey, tokenEndpoint)
+    token(authorized, tokenPop)
+    check(persistence.findByCode(checkNotNull(authorized.authorizationCode)) == null)
+    expectReason(FailureReason.REPLAY) {
+        f.http.par(parCommand.copy(wia = f.wia(wiaKey, f.runId), wiaPop = tokenPop,
+            poaDpopProof = f.poaDpop(poa, ordinary, parEndpoint)))
+    }
+
+    val legacyPar = parWithFreshProofs()
+    val legacyRequest = checkNotNull(persistence.load(legacyPar.issuanceId)).apply { requestUriExpiresAt = null }
+    check(persistence.save(legacyRequest) == PersistenceOutcome.APPLIED)
+    expectReason(FailureReason.EXPIRED) { authorize(legacyPar) }
+
+    val legacyAuthorized = authorize(parWithFreshProofs())
+    val legacyCode = checkNotNull(persistence.load(legacyAuthorized.issuanceId)).apply { authorizationCodeExpiresAt = null }
+    check(persistence.save(legacyCode) == PersistenceOutcome.APPLIED)
+    expectReason(FailureReason.EXPIRED) { token(legacyAuthorized) }
+
+    val expiredPar = parWithFreshProofs()
+    val expiredCode = authorize(parWithFreshProofs())
+    f.clock.advance(Duration.ofSeconds(301))
+    check(Instant.ofEpochSecond(Jose.decode(expiredCode.wia).payload["exp"].longValue()).isAfter(f.clock.instant()))
+    expectReason(FailureReason.EXPIRED) { authorize(expiredPar) }
+    expectReason(FailureReason.EXPIRED) { token(expiredCode) }
 }
 
 private fun testProofOfAgeAuthorizationProof() {
@@ -1819,15 +1893,30 @@ private fun testActivationTransactionBinding() {
     println("PROOF activation-binding transaction_a_proofs_against_b=refused same_transaction_replay=idempotent")
 }
 
+private val testSagaCipher = PidSagaCipher(ByteArray(32) { 31 })
+
+private fun pidFlyway(jdbcUrl: String, user: String, password: String) =
+    Flyway.configure().dataSource(jdbcUrl, user, password).locations("classpath:db/migration")
+        .javaMigrations(V6__Encrypt_pid_sagas(testSagaCipher))
+
+private fun seedLegacySaga(database: DatabaseClient, value: Transaction) {
+    check(database.sql("""
+        INSERT INTO pid_issuance_saga(issuance_id,profile_id,run_id,state,revision,canonical_request_digest,encrypted_saga,updated_at)
+        VALUES(:id,:profile,:run,:state,:revision,:wia,:saga,clock_timestamp())
+    """.trimIndent()).bind("id", value.issuanceId).bind("profile", CanonicalPidProfile.profileId)
+        .bind("run", value.runId).bind("state", value.state.name).bind("revision", value.revision).bind("wia", value.wiaDigest)
+        .bind("saga", JSON.writeValueAsBytes(value.toNode())).fetch().rowsUpdated().block() == 1L)
+}
+
 private fun postgresStore(migrate: Boolean): PidStateStore {
     val r2dbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL")) { "BGOW_PID_TEST_R2DBC_URL is required" }
     val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL")) { "BGOW_PID_TEST_JDBC_URL is required" }
     val username = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER")) { "BGOW_PID_TEST_DB_USER is required" }
     val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD")) { "BGOW_PID_TEST_DB_PASSWORD is required" }
-    if (migrate) Flyway.configure().dataSource(jdbcUrl, username, password).locations("classpath:db/migration").load().migrate()
+    if (migrate) pidFlyway(jdbcUrl, username, password).load().migrate()
     val connections = ConnectionFactories.get(r2dbcUrl)
     return PidStateStore(R2dbcPidPersistence(DatabaseClient.create(connections),
-        TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC()))
+        TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC(), testSagaCipher))
 }
 
 private fun tokenLookupTransaction(): Transaction = persistenceTransaction("indexed-token-saga").apply {
@@ -1876,8 +1965,7 @@ private fun testPostgresIndexedTokenLookup() {
     val user = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER"))
     val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD"))
     val schema = "pid_indexed_token_regression"
-    fun migration() = Flyway.configure().dataSource(jdbcUrl, user, password)
-        .schemas(schema).locations("classpath:db/migration")
+    fun migration() = pidFlyway(jdbcUrl, user, password).schemas(schema)
     migration().target("1").load().migrate()
 
     val transaction = tokenLookupTransaction()
@@ -1885,26 +1973,18 @@ private fun testPostgresIndexedTokenLookup() {
     val connections = PostgresqlConnectionFactory(PostgresqlConnectionConfiguration.builder().host(uri.host)
         .port(uri.port).database(uri.path.removePrefix("/")).username(user).password(password).schema(schema).build())
     val database = DatabaseClient.create(connections)
-    fun seedSaga(value: Transaction) {
-        check(database.sql("""
-            INSERT INTO pid_issuance_saga(issuance_id,profile_id,run_id,state,canonical_request_digest,encrypted_saga,updated_at)
-            VALUES(:id,:profile,:run,:state,:wia,:saga,clock_timestamp())
-        """.trimIndent()).bind("id", value.issuanceId).bind("profile", CanonicalPidProfile.profileId)
-            .bind("run", value.runId).bind("state", value.state.name).bind("wia", value.wiaDigest)
-            .bind("saga", JSON.writeValueAsBytes(value.toNode())).fetch().rowsUpdated().block() == 1L)
-    }
     try {
-        seedSaga(transaction)
-        seedSaga(persistenceTransaction("unrelated-token-saga"))
+        seedLegacySaga(database, transaction)
+        seedLegacySaga(database, persistenceTransaction("unrelated-token-saga"))
         check(database.sql("""
             INSERT INTO pid_status_index_allocation(run_id,status_index,issuance_id,configuration,assigned_at)
             VALUES(:run,12,:id,'MDOC',clock_timestamp())
         """.trimIndent()).bind("run", transaction.runId).bind("id", transaction.issuanceId).fetch().rowsUpdated().block() == 1L)
         migration().load().migrate()
 
-        val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
+        val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC(), testSagaCipher)
         check(persistence.statusSlots(transaction.runId, PidConfiguration.MDOC) == StatusListSlots(1, setOf(12)))
-        check(database.sql("UPDATE pid_issuance_saga SET encrypted_saga=convert_to('invalid','UTF8') WHERE issuance_id='unrelated-token-saga'")
+        check(database.sql("UPDATE pid_issuance_saga SET encrypted_saga=set_byte(encrypted_saga,16,get_byte(encrypted_saga,16) # 1) WHERE issuance_id='unrelated-token-saga'")
             .fetch().rowsUpdated().block() == 1L)
         check(runCatching { persistence.allTransactions() }.isFailure)
         assertTargetedTokenLookup(persistence)
@@ -1915,10 +1995,178 @@ private fun testPostgresIndexedTokenLookup() {
     }
 }
 
+private fun testPostgresOAuthLookupAndSagaEncryption() {
+    val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL"))
+    val user = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER"))
+    val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD"))
+    val schema = "pid_oauth_saga_regression"
+    fun migration() = pidFlyway(jdbcUrl, user, password).schemas(schema)
+    migration().target("4").load().migrate()
+    val uri = URI.create(jdbcUrl.removePrefix("jdbc:"))
+    val connections = PostgresqlConnectionFactory(PostgresqlConnectionConfiguration.builder().host(uri.host)
+        .port(uri.port).database(uri.path.removePrefix("/")).username(user).password(password).schema(schema).build())
+    val database = DatabaseClient.create(connections)
+    val operator = TransactionalOperator.create(R2dbcTransactionManager(connections))
+    val persistence = R2dbcPidPersistence(database, operator, Clock.systemUTC(), testSagaCipher)
+    val claim = "test-canonical-private-given-name"
+    val provenance = "test-private-provenance"
+    val token = "test-private-token-response"
+    val legacy = persistenceTransaction("legacy-oauth").apply {
+        state = PairState.SOURCE_PENDING
+        authorizationCode = "legacy-unexpiring-code"
+        record = CanonicalPidRecord("source", Instant.EPOCH, Instant.EPOCH, persistenceResult.expiresAt,
+            "EXACT_MATCH", mapOf("given_name" to claim), mapOf("given_name" to mapOf("source" to provenance)))
+        accessToken = token
+        revision = 4
+    }
+    val current = persistenceTransaction("current-oauth").apply {
+        state = PairState.PROOFING_PENDING
+        requestUriExpiresAt = persistenceResult.expiresAt
+        record = legacy.record
+        accessToken = token
+    }
+    val unrelated = persistenceTransaction("unrelated-oauth")
+
+    fun envelope(id: String): ByteArray = checkNotNull(database.sql(
+        "SELECT encrypted_saga FROM pid_issuance_saga WHERE issuance_id=:id",
+    ).bind("id", id).map { row, _ -> row.get("encrypted_saga", ByteArray::class.java)!! }.one().block())
+
+    fun replaceEnvelope(id: String, value: ByteArray) {
+        check(database.sql("UPDATE pid_issuance_saga SET encrypted_saga=:saga WHERE issuance_id=:id")
+            .bind("saga", value).bind("id", id).fetch().rowsUpdated().block() == 1L)
+    }
+
+    fun assertNoPlaintext(value: ByteArray) {
+        val display = value.decodeToString()
+        check(listOf(claim, provenance, token, "authorizationCode", "poaRotationResponse").none(display::contains))
+    }
+
+    fun assertAuthenticationFailure(operation: () -> Unit) {
+        val failure = checkNotNull(runCatching(operation).exceptionOrNull())
+        check(generateSequence(failure) { it.cause }.any { it is javax.crypto.AEADBadTagException })
+    }
+
+    try {
+        seedLegacySaga(database, legacy)
+        check(envelope(legacy.issuanceId).decodeToString().contains(claim))
+        listOf("par", "token").forEachIndexed { index, endpoint ->
+            check(database.sql("INSERT INTO pid_dpop_replay(key_thumbprint,jti,retain_until) VALUES ('legacy-key',:jti,:until)")
+                .bind("jti", "wia:https://pid.bg-open-wallet.test/oauth/${legacy.runId}/$endpoint:pop-id")
+                .bind("until", persistenceResult.expiresAt.plusSeconds(index.toLong())).fetch().rowsUpdated().block() == 1L)
+        }
+        check(migration().load().migrate().migrations.map { it.version } == listOf("5", "6"))
+        val migrated = checkNotNull(persistence.findByCode(checkNotNull(legacy.authorizationCode)))
+        check(migrated.record?.claims?.get("given_name") == claim && migrated.accessToken == token)
+        check(migrated.authorizationCodeExpiresAt == null && migrated.revision == legacy.revision)
+        assertNoPlaintext(envelope(legacy.issuanceId))
+        val migratedReplay = database.sql("SELECT jti,retain_until FROM pid_dpop_replay")
+            .map { row, _ -> row.get("jti", String::class.java) to row.get("retain_until", Instant::class.java) }.one().block()
+        check(migratedReplay == ("${wiaPopReplayNamespace()}${legacy.runId}:pop-id" to persistenceResult.expiresAt.plusSeconds(1)))
+
+        check(persistence.create(current) == PersistenceOutcome.APPLIED)
+        check(persistence.create(unrelated) == PersistenceOutcome.APPLIED)
+        val before = envelope(current.issuanceId)
+        assertNoPlaintext(before)
+        val wrongKey = R2dbcPidPersistence(database, operator, Clock.systemUTC(), PidSagaCipher(ByteArray(32) { 61 }))
+        assertAuthenticationFailure { wrongKey.load(current.issuanceId) }
+        assertAuthenticationFailure {
+            replaceEnvelope(unrelated.issuanceId, before)
+            persistence.load(unrelated.issuanceId)
+        }
+        check(database.sql("UPDATE pid_issuance_saga SET run_id='another-run' WHERE issuance_id=:id")
+            .bind("id", current.issuanceId).fetch().rowsUpdated().block() == 1L)
+        assertAuthenticationFailure { persistence.load(current.issuanceId) }
+        check(database.sql("UPDATE pid_issuance_saga SET run_id=:run WHERE issuance_id=:id")
+            .bind("run", current.runId).bind("id", current.issuanceId).fetch().rowsUpdated().block() == 1L)
+
+        check(persistence.findByRequestUri(current.requestUri)?.issuanceId == current.issuanceId)
+        check(persistence.findByRequestUri("unrelated-miss") == null && persistence.findByCode("unrelated-miss") == null)
+        check(persistence.findByCode(checkNotNull(legacy.authorizationCode))?.issuanceId == legacy.issuanceId)
+
+        val authorized = checkNotNull(persistence.load(current.issuanceId)).apply {
+            state = PairState.SOURCE_PENDING
+            authorizationCode = "issued-code"
+            authorizationCodeExpiresAt = persistenceResult.expiresAt
+        }
+        check(persistence.save(authorized) == PersistenceOutcome.APPLIED)
+        val after = envelope(current.issuanceId)
+        assertNoPlaintext(after)
+        check(!before.copyOfRange(4, 16).contentEquals(after.copyOfRange(4, 16)))
+        check(persistence.findByRequestUri(current.requestUri) == null)
+        check(persistence.findByCode("issued-code")?.authorizationCodeExpiresAt == persistenceResult.expiresAt)
+
+        DriverManager.getConnection(jdbcUrl, user, password).use { connection ->
+            connection.schema = schema
+            connection.createStatement().use { it.execute("SET enable_seqscan TO off") }
+            for (column in listOf("request_uri_digest", "authorization_code_digest")) {
+                connection.prepareStatement("EXPLAIN (COSTS OFF) SELECT encrypted_saga FROM pid_issuance_saga WHERE $column=?").use {
+                    it.setString(1, sha256Hex("issued-code".toByteArray()))
+                    it.executeQuery().use { plan ->
+                        check(plan.next() && "Index Scan using pid_${column}_idx" in plan.getString(1))
+                    }
+                }
+            }
+        }
+
+        val consumed = checkNotNull(persistence.load(current.issuanceId)).apply {
+            state = PairState.READY_TO_ISSUE
+            authorizationCode = null
+        }
+        check(persistence.save(consumed) == PersistenceOutcome.APPLIED)
+        check(persistence.findByCode("issued-code") == null)
+        val tampered = envelope(current.issuanceId).also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+        replaceEnvelope(current.issuanceId, tampered)
+        assertAuthenticationFailure { persistence.load(current.issuanceId) }
+        check(runCatching { replaceEnvelope(current.issuanceId, JSON.writeValueAsBytes(current.toNode())) }.isFailure)
+    } finally {
+        DriverManager.getConnection(jdbcUrl, user, password).use { connection ->
+            connection.createStatement().use { it.executeUpdate("DROP SCHEMA $schema CASCADE") }
+        }
+    }
+}
+
+private fun testPostgresNonceCapacityAndExpiry() {
+    val connections = ConnectionFactories.get(checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL")))
+    val database = DatabaseClient.create(connections)
+    fun persistence() = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)),
+        Clock.systemUTC(), testSagaCipher, TEST_NONCE_CAPACITY)
+
+    database.sql("DELETE FROM pid_issuer_nonce").fetch().rowsUpdated().block()
+    try {
+        val adapter = persistence()
+        val f = Fixture(PidStateStore(adapter))
+        val issued = List(TEST_NONCE_CAPACITY - 1) { f.http.nonce(f.runId).nonce }
+        val cutoff = RunAdmissionCutoff(f.clock, f.now.plusSeconds(3600))
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val start = CountDownLatch(1)
+            val concurrent = List(2) { index ->
+                executor.submit<PersistenceOutcome> {
+                    start.await()
+                    persistence().createNonce(NonceState("concurrent-$index", f.now.plusSeconds(300)), cutoff)
+                }
+            }
+            start.countDown()
+            check(concurrent.map { it.get(10, TimeUnit.SECONDS) }.toSet() ==
+                setOf(PersistenceOutcome.APPLIED, PersistenceOutcome.NONCE_CAPACITY))
+        } finally {
+            executor.shutdownNow()
+        }
+        expectReason(FailureReason.NONCE_CAPACITY) { f.http.nonce(f.runId) }
+        f.clock.advance(Duration.ofSeconds(300))
+        val fresh = f.http.nonce(f.runId).nonce
+        check(issued.all { adapter.loadNonce(it) == null })
+        check((0..1).all { adapter.loadNonce("concurrent-$it") == null })
+        check(adapter.loadNonce(fresh)?.expiresAt == f.now.plusSeconds(600))
+    } finally {
+        database.sql("DELETE FROM pid_issuer_nonce").fetch().rowsUpdated().block()
+    }
+}
+
 private fun testPostgresStatusListRollover() {
     val connections = ConnectionFactories.get(checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL")))
     val database = DatabaseClient.create(connections)
-    val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
+    val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC(), testSagaCipher)
     val f = Fixture(PidStateStore(persistence), statusRandom = object : SecureRandom() {
         override fun nextInt(bound: Int): Int = 0
     })
@@ -1955,7 +2203,7 @@ private fun testPostgresStatusListRollover() {
         check(lists.getValue(allocation.listUri).assignedCount == STATUS_LIST_ASSIGNMENT_LIMIT)
         check(lists.getValue(allocation.listUri).sealed)
         val pending = persistence.reserveStatus(seed, PidConfiguration.SD_JWT, SecureRandom())
-        val reopened = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
+        val reopened = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC(), testSagaCipher)
         check(reopened.reserveStatus(seed, PidConfiguration.SD_JWT, SecureRandom()) == pending)
         checkNotNull(reader.load(pending.listUri)).validateCredentialReference(pending.index)
 
@@ -1981,22 +2229,21 @@ private fun upgradeSealedPidStatusList(schema: String): Set<Int> {
     val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL"))
     val user = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER"))
     val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD"))
-    fun migration() = Flyway.configure().dataSource(jdbcUrl, user, password)
-        .schemas(schema).locations("classpath:db/migration")
+    fun migration() = pidFlyway(jdbcUrl, user, password).schemas(schema)
     migration().target("2").load().migrate()
     try {
         val uri = URI.create(jdbcUrl.removePrefix("jdbc:"))
         val connections = PostgresqlConnectionFactory(PostgresqlConnectionConfiguration.builder().host(uri.host)
             .port(uri.port).database(uri.path.removePrefix("/")).username(user).password(password).schema(schema).build())
         val database = DatabaseClient.create(connections)
-        val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
+        val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC(), testSagaCipher)
         val valid = persistenceTransaction("legacy-valid")
         val revoked = persistenceTransaction("legacy-revoked").also {
             it.pairStatus = PairStatus.INVALID
             it.state = PairState.REVOKED
         }
         val suspended = persistenceTransaction("legacy-suspended").also { it.pairStatus = PairStatus.SUSPENDED }
-        listOf(valid, revoked, suspended).forEach { check(persistence.create(it) == PersistenceOutcome.APPLIED) }
+        listOf(valid, revoked, suspended).forEach { seedLegacySaga(database, it) }
         val listUri = pidStatusUri(valid.runId, PidConfiguration.MDOC, 1)
         check(database.sql("""
             INSERT INTO pid_status_index_allocation(run_id,list_id,list_number,status_index,issuance_id,configuration,assigned_at)
@@ -2007,7 +2254,7 @@ private fun upgradeSealedPidStatusList(schema: String): Set<Int> {
             .fetch().rowsUpdated().block() == STATUS_LIST_ASSIGNMENT_LIMIT.toLong())
 
         val upgrade = migration().load().migrate()
-        check(upgrade.migrations.map { it.version } == listOf("3", "4"))
+        check(upgrade.migrations.map { it.version } == listOf("3", "4", "5", "6"))
         val reader = PidStatusListReader(database)
         val sealed = checkNotNull(reader.load(listUri))
         check(sealed.sealed && sealed.assignedCount == STATUS_LIST_ASSIGNMENT_LIMIT)
@@ -2070,17 +2317,17 @@ private fun testR2dbcPersistenceOutcomeEquivalence() {
     val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL")) { "BGOW_PID_TEST_JDBC_URL is required" }
     val username = checkNotNull(System.getenv("BGOW_PID_TEST_DB_USER")) { "BGOW_PID_TEST_DB_USER is required" }
     val password = checkNotNull(System.getenv("BGOW_PID_TEST_DB_PASSWORD")) { "BGOW_PID_TEST_DB_PASSWORD is required" }
-    Flyway.configure().dataSource(jdbcUrl, username, password).locations("classpath:db/migration").load().migrate()
+    pidFlyway(jdbcUrl, username, password).load().migrate()
     val connections = ConnectionFactories.get(r2dbcUrl)
     val database = DatabaseClient.create(connections)
-    val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
+    val persistence = R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC(), testSagaCipher, TEST_NONCE_CAPACITY)
     fun reset() {
         listOf("pid_activation_receipt", "pid_pair_status_outbox", "pid_status_index_allocation", "pid_status_list_layout", "pid_used_issuance_artifact", "pid_issuer_nonce",
             "pid_wia_admission", "pid_issuance_saga", "pid_dpop_replay").forEach { table ->
             database.sql("DELETE FROM $table").fetch().rowsUpdated().block()
         }
     }
-    val memory = drivePersistenceConditionTable { MemoryPidPersistence() }
+    val memory = drivePersistenceConditionTable { MemoryPidPersistence(TEST_NONCE_CAPACITY) }
     val r2dbc = drivePersistenceConditionTable { reset(); persistence }
     check(r2dbc == memory && r2dbc == expectedPersistenceOutcomes()) { "adapter outcomes differ: memory=$memory r2dbc=$r2dbc" }
     println("PROOF persistence-outcome-equivalence adapter=r2dbc gate=false rows=${r2dbc.size} identical_to_memory=true precedence=shared")
@@ -2917,10 +3164,15 @@ private fun activePoaEpoch(f: Fixture): PoaEpoch {
         .put("profile_id", BaselineOracle.poaProfileId).put("run_id", f.runId).put("server_resolved_epoch_id", 1)
         .put("wia_sha256", oracleSha256Hex(prepared.wia.toByteArray(StandardCharsets.US_ASCII)))
     check(f.service.storeView(prepared.flow.issuanceId).poaRotationBinding == oracleSha256Hex(Jcs.encode(rotationBinding)))
-    val replay = f.http.poaRefresh(prepared.command.copy(
-        wiaPop = f.wiaPop(prepared.wiaKey, prepared.command.endpoint),
-        dpop = f.dpop(prepared.flow.poaDpop, prepared.command.endpoint)), prepared.exactPaddedBody)
-    check(replay.contentEquals(response))
+    val retry = prepared.command.copy(wiaPop = f.wiaPop(prepared.wiaKey, prepared.command.endpoint),
+        dpop = f.dpop(prepared.flow.poaDpop, prepared.command.endpoint))
+    check(f.http.poaRefresh(retry, prepared.exactPaddedBody).contentEquals(response))
+    expectReason(FailureReason.REPLAY) {
+        f.http.poaRefresh(retry.copy(dpop = f.dpop(prepared.flow.poaDpop, prepared.command.endpoint)), prepared.exactPaddedBody)
+    }
+    expectReason(FailureReason.REPLAY) {
+        f.http.poaRefresh(retry.copy(wiaPop = f.wiaPop(prepared.wiaKey, prepared.command.endpoint)), prepared.exactPaddedBody)
+    }
     return PoaEpoch(prepared.flow, prepared.wia, prepared.wiaKey,
         json["access_token"].asString(), json["refresh_token"].asString(), response)
 }
@@ -3139,6 +3391,7 @@ private fun testPoaTrueGrantFamily() {
     check(stored.poaUsedTargetKeys == keys.map { jwk(it).thumbprint() }.toSet())
     val replay = command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken))
     check(f.http.poaGrant(replay).contentEquals(response))
+    expectReason(FailureReason.REPLAY) { f.http.poaGrant(replay) }
     check(f.sourceLookups == 1)
     val wrongRole = command.copy(dpop = f.dpop(epoch.flow.ordinaryDpop, command.endpoint, epoch.accessToken))
     expectReason(FailureReason.WRONG_JKT) { f.http.poaGrant(wrongRole) }
@@ -3164,10 +3417,40 @@ private fun testPoaFalseUnknownCleanup() {
         check(state.poaCleanupReceiptDigest != null && state.poaGrantJti == null)
         check(state.poaPredicateEvidenceBinding?.matches(Regex("[0-9a-f]{64}")) == true)
         check(f.cleanupCounterpart.commits == 1 && f.sourceLookups == 1)
+        val retry = command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken))
+        check(f.http.poaGrant(retry).contentEquals(response))
+        expectReason(FailureReason.REPLAY) { f.http.poaGrant(retry) }
+        f.service.decideStatus(epoch.flow.issuanceId, PairStatus.INVALID, "negative-cleanup-after-invalidation")
+        val revoked = f.service.storeView(epoch.flow.issuanceId)
+        check(revoked.poaCleanupReceiptDigest == state.poaCleanupReceiptDigest)
+        check(checkNotNull(revoked.poaGrantResponse).bytes().contentEquals(response))
         check(f.http.poaGrant(command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken))).contentEquals(response))
         check(f.cleanupCounterpart.commits == 1 && f.sourceLookups == 1)
     }
     println("PROOF poa-false-unknown-cleanup transport=http predicate=issuance-stored-no-lookup result=fixed-16384-only-outcome-request-id family=revoked cleanup=committed-once replay=byte-identical")
+}
+
+private fun testPoaPositiveGrantRevocation() {
+    listOf(PairStatus.SUSPENDED, PairStatus.INVALID).forEach { status ->
+        val f = Fixture()
+        val epoch = activePoaEpoch(f)
+        val (command, _) = poaGrantRequest(f, epoch)
+        f.http.poaGrant(command)
+        val otherService = f.restartedService()
+        // Change the durable authorization after the retry has loaded the previously active revision.
+        f.onStatusRead = { role ->
+            if (role == AttestationSignerRole.KA) {
+                f.onStatusRead = {}
+                otherService.decideStatus(epoch.flow.issuanceId, status, "positive-grant-$status")
+            }
+        }
+        val retry = command.copy(dpop = f.dpop(epoch.flow.poaDpop, command.endpoint, epoch.accessToken))
+        expectReason(FailureReason.CONFLICT) { f.http.poaGrant(retry) }
+        val revoked = f.service.storeView(epoch.flow.issuanceId)
+        check(revoked.poaFamilyState == PoaFamilyState.REVOKED && revoked.poaAccessToken == null)
+        check(revoked.poaGrantResponse == null && revoked.poaAccessTokenSha256 == null)
+        expectReason(FailureReason.WRONG_BODY) { f.http.poaGrant(retry) }
+    }
 }
 
 private fun testPoaReleaseTimingAndExactHeaders() {
@@ -3348,7 +3631,7 @@ private fun testTeardownR2dbcReadback() {
     val connections = if (socket == null) {
         val r2dbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_R2DBC_URL")) { "BGOW_PID_TEST_R2DBC_URL is required" }
         val jdbcUrl = checkNotNull(System.getenv("BGOW_PID_TEST_JDBC_URL")) { "BGOW_PID_TEST_JDBC_URL is required" }
-        Flyway.configure().dataSource(jdbcUrl, username, password).locations("classpath:db/migration").load().migrate()
+        pidFlyway(jdbcUrl, username, password).load().migrate()
         ConnectionFactories.get(r2dbcUrl)
     } else {
         PostgresqlConnectionFactory(PostgresqlConnectionConfiguration.builder().socket(socket)
@@ -3360,7 +3643,7 @@ private fun testTeardownR2dbcReadback() {
     tables.forEach { table -> database.sql("DELETE FROM $table").fetch().rowsUpdated().block() }
     database.sql("DELETE FROM pid_status_list_layout").fetch().rowsUpdated().block()
     val store = PidStateStore(R2dbcPidPersistence(database,
-        TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC()))
+        TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC(), testSagaCipher))
     val fresh = Instant.now().truncatedTo(ChronoUnit.SECONDS)
     val plannedTeardown = fresh.plus(Duration.ofDays(1))
     val fixture = Fixture(store, initialNow = fresh, plannedTeardown = plannedTeardown)
@@ -3406,7 +3689,7 @@ private fun testTeardownR2dbcReadback() {
     }
     check(after.values.all { it == 0L }) { "identity-bearing rows survived teardown: $after" }
     val noncePersistence = R2dbcPidPersistence(database,
-        TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC())
+        TransactionalOperator.create(R2dbcTransactionManager(connections)), Clock.systemUTC(), testSagaCipher)
     val sealed = RunAdmissionCutoff(fixture.clock, plannedTeardown)
     val attemptedNonce = NonceState("post-teardown", plannedTeardown.plusSeconds(300))
     check(noncePersistence.createNonce(attemptedNonce, sealed) == PersistenceOutcome.RUN_EXPIRED)
@@ -3517,6 +3800,8 @@ private fun testObligationMap() {
         "persistence-outcome-equivalence-r2dbc",
         "teardown-r2dbc-readback",
         "postgres-indexed-token-lookup",
+        "postgres-oauth-lookup-and-saga-encryption",
+        "postgres-nonce-capacity-and-expiry",
         "postgres-status-list-rollover",
         "postgres-sealed-status-list-upgrade",
         "postgres-attestation-status-rollback-after-restart",
@@ -3761,6 +4046,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "happy-path" to ::testHappyPath,
     "typed-rejections" to ::testTypedRejections,
     "proof-of-age-authorization-proof" to ::testProofOfAgeAuthorizationProof,
+    "oauth-replay-and-artifact-deadlines" to ::testOAuthReplayAndArtifactDeadlines,
     "unique-status-indices" to ::testUniqueStatusIndices,
     "status-list-rollover" to ::testStatusListRollover,
     "status-contention-is-bounded" to ::testStatusContentionIsBounded,
@@ -3768,6 +4054,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "configured-canonical-lineage" to ::testConfiguredCanonicalLineage,
     "poa-age-derivation-and-deployed-issuance-composition" to ::testPoaAgeDerivationAndDeployedIssuanceComposition,
     "poa-true-grant-family" to ::testPoaTrueGrantFamily,
+    "poa-positive-grant-revocation" to ::testPoaPositiveGrantRevocation,
     "poa-false-unknown-cleanup" to ::testPoaFalseUnknownCleanup,
     "poa-release-timing-and-exact-headers" to ::testPoaReleaseTimingAndExactHeaders,
     "poa-fail-closed" to ::testPoaFailClosed,
@@ -3819,6 +4106,8 @@ private val SPECIAL_TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "persistence-outcome-equivalence-r2dbc" to ::testR2dbcPersistenceOutcomeEquivalence,
     "teardown-r2dbc-readback" to ::testTeardownR2dbcReadback,
     "postgres-indexed-token-lookup" to ::testPostgresIndexedTokenLookup,
+    "postgres-oauth-lookup-and-saga-encryption" to ::testPostgresOAuthLookupAndSagaEncryption,
+    "postgres-nonce-capacity-and-expiry" to ::testPostgresNonceCapacityAndExpiry,
     "postgres-status-list-rollover" to ::testPostgresStatusListRollover,
     "postgres-sealed-status-list-upgrade" to ::testUpgradeWithSealedPidStatusList,
     "postgres-attestation-status-rollback-after-restart" to ::testPostgresAttestationStatusRollbackAfterRestart,
@@ -3846,8 +4135,7 @@ private fun runDatabaseChild(database: EmbeddedPostgres, name: String, marker: P
 private fun runDatabaseBackedTests(database: EmbeddedPostgres, scratch: Path) {
     Files.createDirectories(scratch)
     val marker = scratch.resolve("durability.marker")
-    Flyway.configure().dataSource(database.jdbcUrl, database.user, database.password)
-        .locations("classpath:db/migration").load().migrate()
+    pidFlyway(database.jdbcUrl, database.user, database.password).load().migrate()
     Files.writeString(marker, "seed-was-skipped-predecessor\nseed-was-skipped-successor\n")
     val (negativeExit, negativeOutput) = runDatabaseChild(database, "durability-verify", marker, scratch)
     check(negativeExit != 0 && "PASS durability-verify" !in negativeOutput) {
@@ -3896,7 +4184,8 @@ fun main(args: Array<String>) {
             println("PID_PROVIDER_TESTS passed=${selected.size + if (args.isEmpty()) SPECIAL_TESTS.size else 0}")
         }
         if (needsDatabase) {
-            val testScratch = Path.of(requireNotNull(System.getProperty("bgow.pid-provider.test-scratch"))).resolveSibling("embedded-postgres")
+            val testScratch = System.getenv("TMPDIR")?.let { Files.createTempDirectory(Path.of(it), "pid-pg-") }
+                ?: Path.of(requireNotNull(System.getProperty("bgow.pid-provider.test-scratch"))).resolveSibling("embedded-postgres")
             EmbeddedPostgres.withStarted(testScratch) { execute() }
         } else {
             execute()

@@ -249,6 +249,7 @@ private fun productionEnvironment(database: EmbeddedPostgres, scratch: Path): Ma
         put("BGOW_PID_JDBC_URL", database.jdbcUrl)
         put("BGOW_PID_DATABASE_USER", database.user)
         put("BGOW_PID_DATABASE_PASSWORD", database.password)
+        put("BGOW_PID_SAGA_ENCRYPTION_KEY_BASE64", der(ByteArray(32) { 31 }))
         put("BGOW_PID_WALLET_ROOT_PUBLIC_KEY_X509", spki(walletRoot.rootKey))
         put("BGOW_PID_WALLET_ROOT_CERTIFICATE_DER", der(walletRoot.root.encoded))
         put("BGOW_PID_WIA_SIGNER_SPKIS", spki(walletRoot.leafKey))

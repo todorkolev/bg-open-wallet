@@ -177,12 +177,13 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
     }
 
     fun authorize(runId: String, requestUri: String, clientId: String, consentDecision: String): Transaction {
+        val issuanceId = service.issuanceIdForRequestUri(requestUri)
         val path = "/oauth/$runId/authorize?client_id=${encode(clientId)}&proof_of_age_replenishment_consent=${encode(consentDecision)}&request_uri=${encode(requestUri)}"
         val response = exchange("GET", path, null, effectiveEndpoint = service.oauthEndpoint(runId, "authorize"))
         if (response.statusCode() != 302) failure(response)
         val location = response.headers().firstValue("Location").orElseThrow()
         val query = URI(location).rawQuery.split('&').associate { URLDecoder.decode(it.substringBefore('='), StandardCharsets.UTF_8) to URLDecoder.decode(it.substringAfter('='), StandardCharsets.UTF_8) }
-        return service.storeView(service.issuanceIdForRequestUri(requestUri)).also {
+        return service.storeView(issuanceId).also {
             check(it.authorizationCode == query.getValue("code") && it.stateValue == query.getValue("state"))
         }
     }
@@ -423,13 +424,14 @@ internal class HttpContractHarness(private val service: PidIssuanceService) : Au
         val error = runCatching { JSON.readTree(decoded) }.getOrElse {
             throw IllegalStateException("HTTP $status PID provider unattributed non-JSON failure", it)
         }
-        if (status !in setOf(400, 401, 409, 410) || !error.isObject || error.propertyNames().toSet() != setOf("error") ||
+        if (status !in setOf(400, 401, 409, 410, 429) || !error.isObject || error.propertyNames().toSet() != setOf("error") ||
             error["error"] == null || !error["error"].isString) {
             throw IllegalStateException("HTTP $status PID provider unattributed failure: ${String(body, StandardCharsets.UTF_8)}")
         }
         val reason = runCatching { FailureReason.valueOf(error["error"].asString()) }.getOrElse {
             throw IllegalStateException("HTTP 400 PID provider unknown protocol reason: ${error["error"].asString()}", it)
         }
+        check((status == 429) == (reason == FailureReason.NONCE_CAPACITY))
         throw ProtocolFailure(reason)
     }
     private fun oracleUnpad(body: ByteArray): ByteArray {

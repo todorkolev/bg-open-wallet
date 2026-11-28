@@ -131,7 +131,7 @@ internal class PidCertificateVerifier(
         return minOf(expires, statusDeadline)
     }
 
-    fun verifyWiaPop(compact: String, jwk: PublicJwk, endpoint: String): ReplayReservation {
+    fun verifyWiaPop(compact: String, jwk: PublicJwk, runId: String): ReplayReservation {
         val jws = Jose.decode(compact)
         Jose.exact(jws.header, setOf("alg", "typ"), FailureReason.WRONG_HEADER)
         Jose.exact(jws.payload, setOf("aud", "iat", "iss", "jti"), FailureReason.WRONG_BODY)
@@ -140,7 +140,8 @@ internal class PidCertificateVerifier(
         val iat = Instant.ofEpochSecond(jws.payload["iat"].longValue())
         if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)
         Jose.verify(jws, jwk.publicKey())
-        val reservation = ReplayReservation(jwk.thumbprint(), "wia:${endpoint}:${jws.payload["jti"].asString()}",
+        val jti = jws.payload["jti"].asString()
+        val reservation = ReplayReservation(jwk.thumbprint(), wiaPopReplayIdentity(runId, jti),
             iat.plusSeconds(60), iat.plusSeconds(65))
         if (replaySeen(reservation)) throw ProtocolFailure(FailureReason.REPLAY)
         return reservation
@@ -237,3 +238,9 @@ internal class PidCertificateVerifier(
 internal fun isB64(value: String, bytes: Int): Boolean = try {
     value.length == (bytes * 8 + 5) / 6 && B64D.decode(value).size == bytes
 } catch (_: IllegalArgumentException) { false }
+
+internal const val LEGACY_WIA_POP_REPLAY_PATTERN = "^wia:https://[^/]+/oauth/([^/]+)/(?:par|token):(.*)$"
+
+internal fun wiaPopReplayNamespace(): String = "wia:${CanonicalPidProfile.profileId}:${CanonicalPidProfile.clientId}:"
+
+private fun wiaPopReplayIdentity(runId: String, jti: String): String = "${wiaPopReplayNamespace()}$runId:$jti"

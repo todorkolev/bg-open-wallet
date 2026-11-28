@@ -3,6 +3,7 @@ package bg.openwallet.integration.onboarding
 import bg.openwallet.pidprovider.FailureReason
 import bg.openwallet.pidprovider.FlowMetrics
 import bg.openwallet.pidprovider.PairState
+import bg.openwallet.pidprovider.PairStatus
 import bg.openwallet.pidprovider.PidIssuanceService
 import bg.openwallet.pidprovider.ReissuanceKind
 import bg.openwallet.walletprovider.IssuanceKind
@@ -1037,6 +1038,10 @@ private fun pidFaultProbes() {
         rejects(FailureReason.WRONG_RUN) { fixture.service.nonce("AAAAAAAAAAAAAAAAAAAAAA") }
     }
     PidFixture().also { fixture ->
+        repeat(4096) { fixture.service.nonce(Canon.runId) }
+        rejects(FailureReason.NONCE_CAPACITY) { fixture.service.nonce(Canon.runId) }
+    }
+    PidFixture().also { fixture ->
         val flow = fixture.begin("fault-invalid-nonce")
         val firstInvalid = B64.encodeToString(sha256("invalid-nonce-one".toByteArray()))
         val secondInvalid = B64.encodeToString(sha256("invalid-nonce-two".toByteArray()))
@@ -1077,7 +1082,7 @@ private fun pidFaultProbes() {
     }
     PidFixture().also { fixture ->
         val flow = fixture.begin("fault-conflict", issueMdoc = false)
-        rejects(FailureReason.CONFLICT) {
+        rejects(FailureReason.WRONG_BODY) {
             fixture.service.authorize(Canon.runId, flow.requestUri, Canon.profileWire.clientId, "state-is-no-longer-proofing")
         }
     }
@@ -1119,5 +1124,10 @@ private fun pidFaultProbes() {
         checkThat(recovered.idempotent && recovered.receipt == committed.receipt &&
             fixture.store().receipt(idempotencyKey)?.result == committed,
             "PID restart over the same PidStateStore did not recover the exact receipt")
+        val statusCommit = "fault-conflicting-status-decision"
+        fixture.service.decideStatus(flow.issuanceId, PairStatus.SUSPENDED, statusCommit)
+        rejects(FailureReason.CONFLICT) {
+            fixture.service.decideStatus(flow.issuanceId, PairStatus.VALID, statusCommit)
+        }
     }
 }

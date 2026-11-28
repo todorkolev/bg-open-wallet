@@ -150,7 +150,7 @@ internal object Canon {
         FailureReason.WRONG_TIME, FailureReason.WRONG_ATH, FailureReason.WRONG_HEADER,
         FailureReason.WRONG_BODY, FailureReason.KEY_REUSE, FailureReason.MIXED_BATCH,
         FailureReason.REPLAY, FailureReason.WRONG_RUN, FailureReason.INVALID_NONCE,
-        FailureReason.SECOND_INVALID_NONCE, FailureReason.AMBIGUOUS_FAILURE,
+        FailureReason.SECOND_INVALID_NONCE, FailureReason.NONCE_CAPACITY, FailureReason.AMBIGUOUS_FAILURE,
         FailureReason.WRONG_ORDER, FailureReason.EXPIRED, FailureReason.CONFLICT,
         FailureReason.PARTIAL_ACTIVATION, FailureReason.PENDING, FailureReason.WIA_REUSE,
         FailureReason.SIGNER_REPLACED, FailureReason.SIGNER_UNAVAILABLE,

@@ -30,6 +30,7 @@ internal fun pidMaterial(walletMaterial: Path) {
     keySettings("RECEIPT")
     keySettings("POA_GRANT")
     keySettings("POA_ACCESS_TOKEN")
+    setting("SAGA_ENCRYPTION_KEY_BASE64", b64Std(ByteArray(32).also(java.security.SecureRandom()::nextBytes)))
     setting("WALLET_ROOT_PUBLIC_KEY_X509", encoded("demo-wallet-root.pub"))
     setting("WALLET_ROOT_CERTIFICATE_DER", encoded("demo-wallet-root.der"))
     setting("WALLET_CLEANUP_AUTHORITY_PUBLIC_KEY_X509", encoded("$cleanupSigner.pub"))

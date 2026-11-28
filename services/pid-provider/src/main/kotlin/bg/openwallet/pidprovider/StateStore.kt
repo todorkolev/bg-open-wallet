@@ -10,6 +10,9 @@ import reactor.core.publisher.Mono
 import java.time.Clock
 import java.time.Instant
 
+private const val MAX_OUTSTANDING_ISSUER_NONCES = 4096
+private const val ISSUER_NONCE_PURGE_BATCH = 256
+
 data class StoredReceipt(
     val issuanceId: String,
     val requestDigest: String,
@@ -22,12 +25,14 @@ internal enum class PersistenceOutcome {
     ISSUANCE_MISSING,
     WIA_EXISTS,
     NONCE_EXISTS,
+    NONCE_CAPACITY,
     NONCE_MISSING,
     NONCE_USED,
     NONCE_EXPIRED,
     ARTIFACT_EXISTS,
     REPLAY_EXISTS,
     PREMISE_EXPIRED,
+    ARTIFACT_EXPIRED,
     CHALLENGE_EXPIRED,
     RUN_EXPIRED,
     PREMISE_CHANGED,
@@ -45,10 +50,12 @@ internal data class CommitPremises(
     val expiryOutcome: PersistenceOutcome = PersistenceOutcome.PREMISE_EXPIRED,
     val replayReservations: List<ReplayReservation> = emptyList(),
     val admissionCutoff: RunAdmissionCutoff? = null,
+    val clock: Clock? = null,
 )
 
 internal class RunAdmissionCutoff(private val clock: Clock, private val teardown: Instant) {
-    fun isClosed(): Boolean = !clock.instant().isBefore(teardown)
+    fun now(): Instant = clock.instant()
+    fun isClosed(): Boolean = !now().isBefore(teardown)
 }
 
 internal data class InvalidNoncePremise(
@@ -208,7 +215,9 @@ class PidStateStore internal constructor(private val persistence: PidPersistence
         PersistenceOutcome.ARTIFACT_EXISTS -> FailureReason.KEY_REUSE
         PersistenceOutcome.REPLAY_EXISTS -> FailureReason.REPLAY
         PersistenceOutcome.PREMISE_EXPIRED -> FailureReason.WRONG_TIME
-        PersistenceOutcome.CHALLENGE_EXPIRED, PersistenceOutcome.RUN_EXPIRED -> FailureReason.EXPIRED
+        PersistenceOutcome.ARTIFACT_EXPIRED, PersistenceOutcome.CHALLENGE_EXPIRED,
+        PersistenceOutcome.RUN_EXPIRED -> FailureReason.EXPIRED
+        PersistenceOutcome.NONCE_CAPACITY -> FailureReason.NONCE_CAPACITY
         PersistenceOutcome.PREMISE_CHANGED -> FailureReason.CONFLICT
         PersistenceOutcome.ISSUANCE_EXISTS, PersistenceOutcome.ISSUANCE_MISSING,
         PersistenceOutcome.NONCE_EXISTS, PersistenceOutcome.RECEIPT_EXISTS,
@@ -220,7 +229,9 @@ class PidStateStore internal constructor(private val persistence: PidPersistence
     })
 }
 
-internal class MemoryPidPersistence : PidPersistence {
+internal class MemoryPidPersistence(
+    private val nonceCapacity: Int = MAX_OUTSTANDING_ISSUER_NONCES,
+) : PidPersistence {
     private val transactions = linkedMapOf<String, Transaction>()
     private val wias = linkedMapOf<String, String>()
     private val nonces = linkedMapOf<String, NonceState>()
@@ -234,7 +245,7 @@ internal class MemoryPidPersistence : PidPersistence {
     private val statusLayouts = mutableMapOf<String, ByteArray>()
     private val statusReservations = mutableMapOf<Pair<String, PidConfiguration>, StatusIndexAllocation>()
     private val statusLayoutRandom = SecureRandom()
-    private val tokenIndex = mutableMapOf<TokenLookup, MutableSet<String>>()
+    private val sagaIndex = mutableMapOf<SagaLookup, MutableSet<String>>()
 
     @Synchronized override fun create(transaction: Transaction): PersistenceOutcome {
         if (transactions.containsKey(transaction.issuanceId)) return PersistenceOutcome.ISSUANCE_EXISTS
@@ -255,19 +266,22 @@ internal class MemoryPidPersistence : PidPersistence {
 
     @Synchronized override fun load(issuanceId: String): Transaction? = transactions[issuanceId]?.deepCopy()
     @Synchronized override fun allTransactions(): List<Transaction> = transactions.values.map(Transaction::deepCopy)
-    @Synchronized override fun findByRequestUri(requestUri: String): Transaction? = transactions.values.singleOrNull { it.requestUri == requestUri }?.deepCopy()
-    @Synchronized override fun findByCode(code: String): Transaction? = transactions.values.singleOrNull { it.authorizationCode == code }?.deepCopy()
+    @Synchronized override fun findByRequestUri(requestUri: String): Transaction? =
+        findByDigest(SagaLookup(LookupKind.REQUEST_URI, artifactDigest(requestUri)))
+
+    @Synchronized override fun findByCode(code: String): Transaction? =
+        findByDigest(SagaLookup(LookupKind.AUTHORIZATION_CODE, artifactDigest(code)))
     @Synchronized override fun findByAccessToken(accessToken: String): Transaction? =
-        findByToken(TokenLookup(TokenKind.ACCESS, tokenDigest(accessToken)))
+        findByDigest(SagaLookup(LookupKind.ACCESS, tokenDigest(accessToken)))
 
     @Synchronized override fun findByPoaRefreshTokenDigest(digest: String): Transaction? =
-        findByToken(TokenLookup(TokenKind.POA_REFRESH, digest))
+        findByDigest(SagaLookup(LookupKind.POA_REFRESH, digest))
 
     @Synchronized override fun findByPoaAccessToken(accessToken: String): Transaction? =
-        findByToken(TokenLookup(TokenKind.POA_ACCESS, tokenDigest(accessToken)))
+        findByDigest(SagaLookup(LookupKind.POA_ACCESS, tokenDigest(accessToken)))
 
-    private fun findByToken(key: TokenLookup): Transaction? =
-        tokenIndex[key]?.singleOrNull()?.let { transactions.getValue(it).deepCopy() }
+    private fun findByDigest(key: SagaLookup): Transaction? =
+        sagaIndex[key]?.singleOrNull()?.let { transactions.getValue(it).deepCopy() }
 
     @Synchronized override fun reserveStatus(
         transaction: Transaction,
@@ -334,7 +348,10 @@ internal class MemoryPidPersistence : PidPersistence {
 
     @Synchronized override fun createNonce(nonce: NonceState, cutoff: RunAdmissionCutoff?): PersistenceOutcome {
         if (cutoff?.isClosed() == true) return PersistenceOutcome.RUN_EXPIRED
+        val now = cutoff?.now() ?: Instant.now()
+        nonces.values.removeIf { !now.isBefore(it.expiresAt) }
         if (nonces.containsKey(nonce.value)) return PersistenceOutcome.NONCE_EXISTS
+        if (nonces.values.count { !it.used } >= nonceCapacity) return PersistenceOutcome.NONCE_CAPACITY
         nonces[nonce.value] = nonce.copy()
         return PersistenceOutcome.APPLIED
     }
@@ -444,7 +461,7 @@ internal class MemoryPidPersistence : PidPersistence {
         statusOutbox.clear()
         statusLists.clear()
         statusReservations.clear()
-        tokenIndex.clear()
+        sagaIndex.clear()
         return purged
     }
 
@@ -456,21 +473,22 @@ internal class MemoryPidPersistence : PidPersistence {
 
     private fun persist(transaction: Transaction) {
         val id = transaction.issuanceId
-        val previousKeys = transactions.put(id, transaction)?.tokenLookups().orEmpty()
-        val keys = transaction.tokenLookups()
+        val previousKeys = transactions.put(id, transaction)?.sagaLookups().orEmpty()
+        val keys = transaction.sagaLookups()
         for (key in previousKeys - keys) {
-            val ids = tokenIndex.getValue(key)
+            val ids = sagaIndex.getValue(key)
             ids.remove(id)
-            if (ids.isEmpty()) tokenIndex.remove(key)
+            if (ids.isEmpty()) sagaIndex.remove(key)
         }
-        for (key in keys - previousKeys) tokenIndex.getOrPut(key, ::mutableSetOf).add(id)
+        for (key in keys - previousKeys) sagaIndex.getOrPut(key, ::mutableSetOf).add(id)
     }
 
     private fun checkPremises(premises: CommitPremises): PersistenceOutcome? {
-        if (premises.validUntil != null && !premises.evaluatedAt.isBefore(premises.validUntil)) return premises.expiryOutcome
+        val now = premises.clock?.instant() ?: premises.evaluatedAt
+        if (premises.validUntil != null && !now.isBefore(premises.validUntil)) return premises.expiryOutcome
         val keys = premises.replayReservations.map(::replayKey)
         if (keys.distinct().size != keys.size || keys.any(replayAdmissions::contains)) return PersistenceOutcome.REPLAY_EXISTS
-        if (premises.replayReservations.any { !premises.evaluatedAt.isBefore(it.validUntil) }) return PersistenceOutcome.PREMISE_EXPIRED
+        if (premises.replayReservations.any { !now.isBefore(it.validUntil) }) return PersistenceOutcome.PREMISE_EXPIRED
         return null
     }
 
@@ -485,6 +503,8 @@ internal class R2dbcPidPersistence(
     private val database: DatabaseClient,
     private val transactions: TransactionalOperator,
     private val clock: Clock,
+    private val sagaCipher: PidSagaCipher,
+    private val nonceCapacity: Int = MAX_OUTSTANDING_ISSUER_NONCES,
 ) : PidPersistence {
     private class IdentifiedConstraint(val outcome: PersistenceOutcome) : RuntimeException(outcome.name)
 
@@ -502,26 +522,29 @@ internal class R2dbcPidPersistence(
     }
 
     override fun load(issuanceId: String): Transaction? =
-        database.sql("SELECT revision,encrypted_saga FROM pid_issuance_saga WHERE issuance_id=:id")
+        database.sql("SELECT run_id,issuance_id,revision,encrypted_saga FROM pid_issuance_saga WHERE issuance_id=:id")
             .bind("id", issuanceId).map { row, _ -> decodeSaga(row) }.one().block()
 
     override fun allTransactions(): List<Transaction> =
-        database.sql("SELECT revision,encrypted_saga FROM pid_issuance_saga")
+        database.sql("SELECT run_id,issuance_id,revision,encrypted_saga FROM pid_issuance_saga")
             .map { row, _ -> decodeSaga(row) }.all().collectList().block().orEmpty()
 
-    override fun findByRequestUri(requestUri: String): Transaction? = allTransactions().singleOrNull { it.requestUri == requestUri }
-    override fun findByCode(code: String): Transaction? = allTransactions().singleOrNull { it.authorizationCode == code }
+    override fun findByRequestUri(requestUri: String): Transaction? =
+        findByDigest("request_uri_digest=:digest", artifactDigest(requestUri))
+
+    override fun findByCode(code: String): Transaction? =
+        findByDigest("authorization_code_digest=:digest", artifactDigest(code))
     override fun findByAccessToken(accessToken: String): Transaction? =
-        findByToken("access_token_digest=:digest", tokenDigest(accessToken))
+        findByDigest("access_token_digest=:digest", tokenDigest(accessToken))
 
     override fun findByPoaRefreshTokenDigest(digest: String): Transaction? =
-        findByToken("poa_current_refresh_digest=:digest OR poa_previous_refresh_digest=:digest", digest)
+        findByDigest("poa_current_refresh_digest=:digest OR poa_previous_refresh_digest=:digest", digest)
 
     override fun findByPoaAccessToken(accessToken: String): Transaction? =
-        findByToken("poa_access_token_digest=:digest", tokenDigest(accessToken))
+        findByDigest("poa_access_token_digest=:digest", tokenDigest(accessToken))
 
-    private fun findByToken(predicate: String, digest: String): Transaction? =
-        database.sql("SELECT revision,encrypted_saga FROM pid_issuance_saga WHERE $predicate LIMIT 2")
+    private fun findByDigest(predicate: String, digest: String): Transaction? =
+        database.sql("SELECT run_id,issuance_id,revision,encrypted_saga FROM pid_issuance_saga WHERE $predicate LIMIT 2")
             .bind("digest", digest).map { row, _ -> decodeSaga(row) }.all().collectList().block()?.singleOrNull()
 
     private val statusLayoutRandom = SecureRandom()
@@ -592,7 +615,7 @@ internal class R2dbcPidPersistence(
 
     override fun rejectPartial(expected: Transaction): PersistenceOutcome = identifiedTransaction {
         database.sql("""
-            SELECT revision,encrypted_saga FROM pid_issuance_saga
+            SELECT run_id,issuance_id,revision,encrypted_saga FROM pid_issuance_saga
             WHERE issuance_id=:id AND revision=:expected AND state='READY_TO_ISSUE' FOR UPDATE
         """.trimIndent()).bind("id", expected.issuanceId).bind("expected", expected.revision)
             .map { row, _ -> decodeSaga(row) }.one()
@@ -621,16 +644,36 @@ internal class R2dbcPidPersistence(
         return outcome
     }
 
-    override fun createNonce(nonce: NonceState, cutoff: RunAdmissionCutoff?): PersistenceOutcome {
-        return identifiedTransaction {
-            reserve(NegativePremiseReservations.admission)
-                .then(reserve(NegativePremiseReservations.nonceCreation(nonce.value)))
-                .then(checkAdmissionCutoff(cutoff)).then(
-                database.sql("INSERT INTO pid_issuer_nonce(nonce,expires_at,used) VALUES(:nonce,:expiry,false) ON CONFLICT (nonce) DO NOTHING")
-                    .bind("nonce", nonce.value).bind("expiry", nonce.expiresAt).fetch().rowsUpdated()
-                    .requireOne(PersistenceOutcome.NONCE_EXISTS),
-            )
-        }
+    override fun createNonce(nonce: NonceState, cutoff: RunAdmissionCutoff?): PersistenceOutcome = transactionOutcome {
+        reserve(NegativePremiseReservations.admission)
+            .then(reserve(NegativePremiseReservations.nonceCreation(nonce.value)))
+            .then(checkAdmissionCutoff(cutoff)).then(Mono.defer {
+            val now = cutoff?.now() ?: clock.instant()
+            database.sql("""
+                WITH expired AS (
+                    SELECT nonce FROM pid_issuer_nonce WHERE expires_at <= :now
+                    ORDER BY expires_at, nonce LIMIT :batch FOR UPDATE SKIP LOCKED
+                )
+                DELETE FROM pid_issuer_nonce WHERE nonce IN (SELECT nonce FROM expired)
+            """.trimIndent()).bind("now", now).bind("batch", ISSUER_NONCE_PURGE_BATCH).fetch().rowsUpdated().then(
+                database.sql("""
+                    INSERT INTO pid_issuer_nonce(nonce,expires_at,used)
+                    SELECT :nonce,:expiry,false WHERE (
+                        SELECT count(*) FROM (
+                            SELECT 1 FROM pid_issuer_nonce WHERE NOT used AND expires_at > :now LIMIT :capacity
+                        ) active
+                    ) < :capacity
+                    ON CONFLICT (nonce) DO NOTHING
+                """.trimIndent()).bind("nonce", nonce.value).bind("expiry", nonce.expiresAt)
+                    .bind("now", now).bind("capacity", nonceCapacity).fetch().rowsUpdated(),
+            ).flatMap { inserted ->
+                if (inserted == 1L) Mono.just(PersistenceOutcome.APPLIED)
+                else database.sql("SELECT EXISTS(SELECT 1 FROM pid_issuer_nonce WHERE nonce=:nonce) AS present")
+                    .bind("nonce", nonce.value).map { row, _ ->
+                        if (row.get("present") == true) PersistenceOutcome.NONCE_EXISTS else PersistenceOutcome.NONCE_CAPACITY
+                    }.one()
+            }
+        })
     }
 
     override fun loadNonce(value: String): NonceState? = database.sql("SELECT expires_at,used FROM pid_issuer_nonce WHERE nonce=:nonce")
@@ -839,41 +882,47 @@ internal class R2dbcPidPersistence(
 
     private fun insertSaga(transaction: Transaction) = database.sql("""
         INSERT INTO pid_issuance_saga(issuance_id,profile_id,run_id,state,revision,canonical_request_digest,encrypted_saga,updated_at,
-            access_token_digest,poa_access_token_digest,poa_current_refresh_digest,poa_previous_refresh_digest)
-        VALUES(:id,:profile,:run,:state,:revision,:digest,:saga,:updated,:access,:poaAccess,:refresh,:previousRefresh)
+            access_token_digest,poa_access_token_digest,poa_current_refresh_digest,poa_previous_refresh_digest,
+            request_uri_digest,authorization_code_digest)
+        VALUES(:id,:profile,:run,:state,:revision,:digest,:saga,:updated,:access,:poaAccess,:refresh,:previousRefresh,:requestUri,:authorizationCode)
         ON CONFLICT (issuance_id) DO NOTHING
     """.trimIndent()).bind("id", transaction.issuanceId).bind("profile", CanonicalPidProfile.profileId).bind("run", transaction.runId)
         .bind("state", transaction.state.name).bind("revision", transaction.revision).bind("digest", transaction.wiaDigest)
-        .bind("saga", SagaCodec.encode(transaction)).bind("updated", clock.instant())
-        .bindTokenDigests(transaction).fetch().rowsUpdated()
+        .bind("saga", sagaCipher.encrypt(transaction)).bind("updated", clock.instant())
+        .bindSagaDigests(transaction).fetch().rowsUpdated()
 
     private fun updateSaga(transaction: Transaction, premises: CommitPremises? = null): Mono<Long> {
         val expiryPredicate = if (premises?.validUntil == null) "" else " AND clock_timestamp() < :validUntil"
         var statement = database.sql("""
             UPDATE pid_issuance_saga SET state=:state,revision=:next,encrypted_saga=:saga,updated_at=:updated,
                 access_token_digest=:access,poa_access_token_digest=:poaAccess,
-                poa_current_refresh_digest=:refresh,poa_previous_refresh_digest=:previousRefresh
+                poa_current_refresh_digest=:refresh,poa_previous_refresh_digest=:previousRefresh,
+                request_uri_digest=:requestUri,authorization_code_digest=:authorizationCode
             WHERE issuance_id=:id AND revision=:expected$expiryPredicate
         """.trimIndent()).bind("state", transaction.state.name).bind("next", transaction.revision + 1)
-            .bind("saga", SagaCodec.encode(transaction.deepCopy().also { it.revision = transaction.revision + 1 })).bind("updated", clock.instant())
+            .bind("saga", sagaCipher.encrypt(transaction.copy(revision = transaction.revision + 1))).bind("updated", clock.instant())
             .bind("id", transaction.issuanceId).bind("expected", transaction.revision)
         if (premises?.validUntil != null) statement = statement.bind("validUntil", premises.validUntil)
-        return statement.bindTokenDigests(transaction).fetch().rowsUpdated()
+        return statement.bindSagaDigests(transaction).fetch().rowsUpdated()
     }
 
-    private fun DatabaseClient.GenericExecuteSpec.bindTokenDigests(transaction: Transaction): DatabaseClient.GenericExecuteSpec =
+    private fun DatabaseClient.GenericExecuteSpec.bindSagaDigests(transaction: Transaction): DatabaseClient.GenericExecuteSpec =
         bindDigest("access", transaction.accessToken?.let(::tokenDigest))
             .bindDigest("poaAccess", transaction.poaAccessTokenSha256)
             .bindDigest("refresh", transaction.poaCurrentRefreshTokenSha256)
             .bindDigest("previousRefresh", transaction.poaPreviousRefreshTokenSha256)
+            .bindDigest("requestUri", transaction.requestUriDigest())
+            .bindDigest("authorizationCode", transaction.authorizationCodeDigest())
 
     private fun DatabaseClient.GenericExecuteSpec.bindDigest(name: String, digest: String?): DatabaseClient.GenericExecuteSpec =
         if (digest == null) bindNull(name, String::class.java) else bind(name, digest)
 
-    private fun decodeSaga(row: Row): Transaction =
-        SagaCodec.decode(row.get("encrypted_saga", ByteArray::class.java)!!).also {
-            it.revision = (row.get("revision") as Number).toLong()
-        }
+    private fun decodeSaga(row: Row): Transaction = sagaCipher.decrypt(
+        row.get("encrypted_saga", ByteArray::class.java)!!,
+        row.get("run_id", String::class.java)!!,
+        row.get("issuance_id", String::class.java)!!,
+        (row.get("revision") as Number).toLong(),
+    )
 
     private fun lockSnapshot(transaction: Transaction, missing: PersistenceOutcome): Mono<Void> =
         database.sql("SELECT revision FROM pid_issuance_saga WHERE issuance_id=:id FOR UPDATE")
@@ -973,10 +1022,12 @@ internal class R2dbcPidPersistence(
         if (changed == 1L) Mono.empty() else Mono.error(IdentifiedConstraint(outcome))
     }
 
-    private fun identifiedTransaction(operation: () -> Mono<Void>): PersistenceOutcome {
+    private fun identifiedTransaction(operation: () -> Mono<Void>): PersistenceOutcome =
+        transactionOutcome { operation().thenReturn(PersistenceOutcome.APPLIED) }
+
+    private fun transactionOutcome(operation: () -> Mono<PersistenceOutcome>): PersistenceOutcome {
         return try {
-            transactions.execute { operation() }.then().block()
-            PersistenceOutcome.APPLIED
+            transactions.execute { operation() }.single().block() ?: error("missing persistence outcome")
         } catch (failure: RuntimeException) {
             var cursor: Throwable? = failure
             var identified: IdentifiedConstraint? = null
@@ -992,20 +1043,25 @@ internal class R2dbcPidPersistence(
 private fun Transaction.hasFirstPidLegOnly(): Boolean =
     state == PairState.READY_TO_ISSUE && issued.size == 1 && PidConfiguration.MDOC in issued
 
-private enum class TokenKind { ACCESS, POA_ACCESS, POA_REFRESH }
+private enum class LookupKind { ACCESS, POA_ACCESS, POA_REFRESH, REQUEST_URI, AUTHORIZATION_CODE }
 
-private data class TokenLookup(val kind: TokenKind, val digest: String)
+private data class SagaLookup(val kind: LookupKind, val digest: String)
 
 private fun tokenDigest(accessToken: String): String = sha256Hex(accessToken.toByteArray(Charsets.US_ASCII))
 
-private fun Transaction.tokenLookups(): Set<TokenLookup> = buildSet {
-    accessToken?.let { add(TokenLookup(TokenKind.ACCESS, tokenDigest(it))) }
-    poaAccessTokenSha256?.let { add(TokenLookup(TokenKind.POA_ACCESS, it)) }
-    poaCurrentRefreshTokenSha256?.let { add(TokenLookup(TokenKind.POA_REFRESH, it)) }
-    poaPreviousRefreshTokenSha256?.let { add(TokenLookup(TokenKind.POA_REFRESH, it)) }
-}
+private fun artifactDigest(value: String): String = sha256Hex(value.toByteArray(Charsets.UTF_8))
 
-private object SagaCodec {
-    fun encode(value: Transaction): ByteArray = JSON.writeValueAsBytes(value.toNode()).copyOf()
-    fun decode(bytes: ByteArray): Transaction = Transaction.fromNode(JSON.readTree(bytes.copyOf()))
+internal fun Transaction.requestUriDigest(): String? =
+    if (state == PairState.PROOFING_PENDING) artifactDigest(requestUri) else null
+
+internal fun Transaction.authorizationCodeDigest(): String? =
+    if (state == PairState.SOURCE_PENDING) authorizationCode?.let(::artifactDigest) else null
+
+private fun Transaction.sagaLookups(): Set<SagaLookup> = buildSet {
+    requestUriDigest()?.let { add(SagaLookup(LookupKind.REQUEST_URI, it)) }
+    authorizationCodeDigest()?.let { add(SagaLookup(LookupKind.AUTHORIZATION_CODE, it)) }
+    accessToken?.let { add(SagaLookup(LookupKind.ACCESS, tokenDigest(it))) }
+    poaAccessTokenSha256?.let { add(SagaLookup(LookupKind.POA_ACCESS, it)) }
+    poaCurrentRefreshTokenSha256?.let { add(SagaLookup(LookupKind.POA_REFRESH, it)) }
+    poaPreviousRefreshTokenSha256?.let { add(SagaLookup(LookupKind.POA_REFRESH, it)) }
 }

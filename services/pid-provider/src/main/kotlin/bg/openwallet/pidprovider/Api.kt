@@ -115,7 +115,7 @@ class PidController(private val service: PidIssuanceService, @param:Qualifier("j
                 values.getValue("proof_of_age_replenishment_dpop_proof"), values.getValue("scope").split(' '),
                 values.getValue("client_id"), values.getValue("code_challenge"), values.getValue("code_challenge_method"),
                 values.getValue("redirect_uri"), values.getValue("response_type"), values.getValue("state")))
-            noStore(mapOf("request_uri" to result.requestUri, "expires_in" to 300))
+            noStore(mapOf("request_uri" to result.requestUri, "expires_in" to OAUTH_ARTIFACT_TTL_SECONDS))
         }
     }
 
@@ -440,5 +440,6 @@ class PidController(private val service: PidIssuanceService, @param:Qualifier("j
 class PidFailureAdvice {
     @ExceptionHandler(ProtocolFailure::class)
     fun protocolFailure(failure: ProtocolFailure): ResponseEntity<ErrorHttpResponse> =
-        ResponseEntity.status(HttpStatus.BAD_REQUEST).cacheControl(CacheControl.noStore()).body(ErrorHttpResponse(failure.reason.name))
+        ResponseEntity.status(if (failure.reason == FailureReason.NONCE_CAPACITY) HttpStatus.TOO_MANY_REQUESTS else HttpStatus.BAD_REQUEST)
+            .cacheControl(CacheControl.noStore()).body(ErrorHttpResponse(failure.reason.name))
 }

@@ -68,6 +68,8 @@ data class Transaction(
     val poaMaterialDigests: MutableSet<String> = mutableSetOf(),
     var poaConsentDecisionDigest: String? = null,
     var unitInvalidationEvidenceDigest: String? = null,
+    var requestUriExpiresAt: Instant? = null,
+    var authorizationCodeExpiresAt: Instant? = null,
 ) {
     fun deepCopy(): Transaction = fromNode(toNode())
 
@@ -78,6 +80,23 @@ data class Transaction(
         credentialKaDigests.clear()
         restartTargetJkt = null
         state = PairState.REJECTED
+    }
+
+    internal fun hasActivePoaAuthorization(): Boolean =
+        state == PairState.ACTIVE && pairStatus == PairStatus.VALID && poaFamilyState == PoaFamilyState.ACTIVE
+
+    internal fun revokePoaAuthorization() {
+        if (poaFamilyState != PoaFamilyState.REVOKED_PENDING_CLEANUP) poaFamilyState = PoaFamilyState.REVOKED
+        poaAccessToken = null
+        poaRotationResponse = null
+        // The same lookup is needed to finish or recover the separately committed cleanup outcome.
+        if (poaCleanupCommandDigest == null || poaGrantJti != null) {
+            poaAccessTokenSha256 = null
+            poaGrantBinding = null
+            poaGrantResponse = null
+            poaGrantExpiresAt = null
+            poaGrantJti = null
+        }
     }
 
     fun toNode(): ObjectNode {
@@ -107,6 +126,8 @@ data class Transaction(
         optional("unitInvalidationEvidenceDigest", unitInvalidationEvidenceDigest)
         optional("restartTargetJkt", restartTargetJkt); optional("activationBinding", activationBinding)
         optional("predecessorDisposition", predecessorDisposition); optional("statusOutboxCommit", statusOutboxCommit)
+        requestUriExpiresAt?.let { node.put("requestUriExpiresAt", it.toString()) }
+        authorizationCodeExpiresAt?.let { node.put("authorizationCodeExpiresAt", it.toString()) }
         accessTokenExpiresAt?.let { node.put("accessTokenExpiresAt", it.toString()) }
         poaRefreshAbsoluteExpiry?.let { node.put("poaRefreshAbsoluteExpiry", it.toString()) }
         poaRotationReplayUntil?.let { node.put("poaRotationReplayUntil", it.toString()) }
@@ -199,7 +220,9 @@ data class Transaction(
                 poaCleanupCommandDigest = optional("poaCleanupCommandDigest"),
                 poaCleanupReceiptDigest = optional("poaCleanupReceiptDigest"),
                 poaConsentDecisionDigest = optional("poaConsentDecisionDigest"),
-                unitInvalidationEvidenceDigest = optional("unitInvalidationEvidenceDigest"))
+                unitInvalidationEvidenceDigest = optional("unitInvalidationEvidenceDigest"),
+                requestUriExpiresAt = optional("requestUriExpiresAt")?.let(Instant::parse),
+                authorizationCodeExpiresAt = optional("authorizationCodeExpiresAt")?.let(Instant::parse))
             node["issued"].properties().forEach { (name, value) ->
                 val configuration = PidConfiguration.valueOf(name)
                 transaction.issued[configuration] = IssuedCredential(configuration, value["targetJkt"].asString(),

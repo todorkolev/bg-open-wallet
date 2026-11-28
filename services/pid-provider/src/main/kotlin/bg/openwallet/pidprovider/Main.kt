@@ -52,7 +52,8 @@ class PidProviderApplication {
     @Bean
     fun pidStateStore(connectionFactory: ConnectionFactory, clock: Clock): PidStateStore {
         val database = DatabaseClient.create(connectionFactory)
-        return PidStateStore(R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connectionFactory)), clock))
+        return PidStateStore(R2dbcPidPersistence(database, TransactionalOperator.create(R2dbcTransactionManager(connectionFactory)),
+            clock, sagaCipher()))
     }
 
     @Bean
@@ -136,9 +137,11 @@ class PidProviderApplication {
             attestationStatusResolver = attestationStatusResolver, plannedTeardown = plannedTeardown)
     }
 
-    @Bean fun teardownWorker(service: PidIssuanceService): PidTeardownWorker = PidTeardownWorker(service)
+    @Bean
+    fun teardownWorker(service: PidIssuanceService): PidTeardownWorker = PidTeardownWorker(service)
 
-    @Bean fun jwks(): Map<String, Any> {
+    @Bean
+    fun jwks(): Map<String, Any> {
         val key = publicKey(required("BGOW_PID_POA_ACCESS_TOKEN_PUBLIC_KEY_X509"))
         val jwk = PublicJwk.fromKey(key)
         require(jwk.crv == "P-256") { "PoA access token signing key must be P-256" }
@@ -160,7 +163,10 @@ class PidProviderApplication {
      */
     @Bean(initMethod = "migrate")
     fun migrations(): Flyway = Flyway.configure().dataSource(required("BGOW_PID_JDBC_URL"), required("BGOW_PID_DATABASE_USER"),
-        required("BGOW_PID_DATABASE_PASSWORD")).locations("classpath:db/migration").load()
+        required("BGOW_PID_DATABASE_PASSWORD")).locations("classpath:db/migration")
+        .javaMigrations(V6__Encrypt_pid_sagas(sagaCipher())).load()
+
+    private fun sagaCipher() = PidSagaCipher(decode(required("BGOW_PID_SAGA_ENCRYPTION_KEY_BASE64")))
 
     private fun keyPair(prefix: String): KeyPair = KeyPair(
         publicKey(required("${prefix}_PUBLIC_KEY_X509")),
