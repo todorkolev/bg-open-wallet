@@ -25,6 +25,7 @@ internal fun hardwareAttestationTests(): Map<String, () -> Unit> = linkedMapOf(
     "hardware-android-software-and-key-policy" to ::androidKeyPolicy,
     "hardware-android-boot-and-binding" to ::androidBootAndBinding,
     "hardware-android-certificate-path" to ::androidCertificatePath,
+    "hardware-android-environment-revocation" to ::androidEnvironmentRevocation,
     "hardware-android-app-identity" to ::androidApplicationIdentity,
     "hardware-android-holder-key-biometrics" to ::androidHolderKeyBiometrics,
     "hardware-android-strict-der" to ::androidStrictDer,
@@ -216,24 +217,21 @@ private fun androidHolderKeyBiometrics() {
         ca.android(androidDescription(hardwareAuth = auth)), challenge, verificationTime, purpose,
     )
     val none = byteArrayOf()
-    val id = explicit(502, der(0x31, integer(1234)))
     val biometric = explicit(504, integer(2))
     check(verify(none, AndroidKeyPurpose.UNIT_POP).deviceLocked)
-    check(verify(id + biometric, AndroidKeyPurpose.CREDENTIAL_HOLDER).deviceLocked)
+    check(verify(biometric, AndroidKeyPurpose.CREDENTIAL_HOLDER).deviceLocked)
     val invalid = mapOf(
-        "missing userAuthType" to id,
-        "missing userSecureId" to biometric,
-        "empty userSecureId" to (explicit(502, der(0x31, none)) + biometric),
-        "noAuthRequired" to (id + explicit(503, der(5, none)) + biometric),
-        "authTimeout" to (id + biometric + explicit(505, integer(0))),
-        "password only" to (id + explicit(504, integer(1))),
-        "password or biometric" to (id + explicit(504, integer(3))),
+        "missing userAuthType" to none,
+        "noAuthRequired" to (explicit(503, der(5, none)) + biometric),
+        "authTimeout" to (biometric + explicit(505, integer(0))),
+        "password only" to explicit(504, integer(1)),
+        "password or biometric" to explicit(504, integer(3)),
     )
     for ((scenario, auth) in invalid) {
         hardwareRejected(ANDROID_INVALID, scenario) { verify(auth, AndroidKeyPurpose.CREDENTIAL_HOLDER) }
     }
     hardwareRejected(ANDROID_INVALID, "biometrics only software-enforced") {
-        val software = sequence(id, biometric, androidAppId())
+        val software = sequence(biometric, androidAppId())
         verifier.verify(
             ca.android(androidDescription(software = software)), challenge, verificationTime, AndroidKeyPurpose.CREDENTIAL_HOLDER,
         )
@@ -265,6 +263,16 @@ private fun appleEnvironments() {
             AppleAppAttestVerifier(listOf(ca.root.certificate), APP_ID)
                 .verifyAttestation(attestation, clientDataHash, ca.appleKeyId, verificationTime)
         }
+    }
+    val enrolled = verifier.verifyAttestation(fixtures[1].second, clientDataHash, ca.appleKeyId, verificationTime)
+    val assertion = ca.appleAssertion(assertionHeader(1))
+    check(verifier.verifyAssertion(
+        assertion, clientDataHash, enrolled.leafPublicKeySpkiDer, enrolled.signCount, enrolled.environment,
+    ) == 1L)
+    hardwareRejected(APPLE_INVALID, "previously enrolled development assertion after disabling development") {
+        AppleAppAttestVerifier(listOf(ca.root.certificate), APP_ID).verifyAssertion(
+            assertion, clientDataHash, enrolled.leafPublicKeySpkiDer, enrolled.signCount, enrolled.environment,
+        )
     }
 }
 
@@ -378,10 +386,10 @@ private fun appleAssertions() {
             assertionHeader(counter, flags = 0x80) + cborMap("bundleVersion" to cborText("2"))
         }
         val assertion = ca.appleAssertion(authenticatorData, hash = hash)
-        previous = verifier.verifyAssertion(assertion, hash, enrollment.leafPublicKeySpkiDer, previous)
+        previous = verifier.verifyAssertion(assertion, hash, enrollment.leafPublicKeySpkiDer, previous, enrollment.environment)
         check(previous == counter)
         hardwareRejected("WUA_APP_ATTEST_REPLAY", "same signed counter") {
-            verifier.verifyAssertion(assertion, hash, enrollment.leafPublicKeySpkiDer, previous)
+            verifier.verifyAssertion(assertion, hash, enrollment.leafPublicKeySpkiDer, previous, enrollment.environment)
         }
     }
 }
@@ -389,6 +397,7 @@ private fun appleAssertions() {
 private fun appleAssertionRefusals() {
     val ca = AttestationTestChain()
     val verifier = AppleAppAttestVerifier(listOf(ca.root.certificate), APP_ID)
+    val environment = AppleAppAttestEnvironment.PRODUCTION
     val valid = ca.appleAssertion(assertionHeader(2))
     val invalidAssertions = mapOf(
         "wrong RP ID" to (ca.appleAssertion(assertionHeader(2, appId = "TEAM123456.bg.openwallet.wrong")) to 1L),
@@ -401,14 +410,76 @@ private fun appleAssertionRefusals() {
     )
     invalidAssertions.forEach { (scenario, fixture) ->
         hardwareRejected(ASSERTION_INVALID, scenario) {
-            verifier.verifyAssertion(fixture.first, clientDataHash, ca.spki, fixture.second)
+            verifier.verifyAssertion(fixture.first, clientDataHash, ca.spki, fixture.second, environment)
         }
     }
     hardwareRejected(ASSERTION_INVALID, "wrong challenge") {
-        verifier.verifyAssertion(valid, ByteArray(32), ca.spki, 1L)
+        verifier.verifyAssertion(valid, ByteArray(32), ca.spki, 1L, environment)
     }
     hardwareRejected(ASSERTION_INVALID, "wrong enrolled key") {
-        verifier.verifyAssertion(valid, clientDataHash, attestationKeyPair().public.encoded, 1L)
+        verifier.verifyAssertion(valid, clientDataHash, attestationKeyPair().public.encoded, 1L, environment)
+    }
+}
+
+private fun attestationEnvironment(ca: AttestationTestChain) = mapOf(
+    "BGOW_WP_HARDWARE_ATTESTATION_ENABLED" to "true",
+    "BGOW_WP_ANDROID_ATTESTATION_TRUST_ROOTS" to Base64.getEncoder().encodeToString(ca.root.certificate.encoded),
+    "BGOW_WP_ANDROID_ATTESTATION_PACKAGE_NAMES" to ANDROID_PACKAGE,
+    "BGOW_WP_ANDROID_ATTESTATION_SIGNING_CERT_SHA256" to java.util.HexFormat.of().formatHex(androidSigningDigest),
+    "BGOW_WP_APPLE_APP_ATTEST_TRUST_ROOTS" to Base64.getEncoder().encodeToString(ca.root.certificate.encoded),
+    "BGOW_WP_APPLE_APP_ATTEST_APP_ID" to APP_ID,
+)
+
+private fun androidEnvironmentRevocation() {
+    val ca = AttestationTestChain()
+    val deployment = attestationEnvironment(ca)
+    val serialsKey = "BGOW_WP_ANDROID_ATTESTATION_REVOKED_SERIALS"
+    val pathKey = "BGOW_WP_ANDROID_ATTESTATION_REVOKED_SERIALS_PATH"
+    check(hardwareDeviceEvidenceVerifierFromEnvironment(deployment - "BGOW_WP_HARDWARE_ATTESTATION_ENABLED") == null)
+    check(runCatching { hardwareDeviceEvidenceVerifierFromEnvironment(deployment) }.isFailure)
+    check(runCatching { hardwareDeviceEvidenceVerifierFromEnvironment(deployment + (serialsKey to "")) }.isFailure)
+
+    fun serial(chain: List<ByteArray>): String = (
+        CertificateFactory.getInstance("X.509").generateCertificate(chain.first().inputStream()) as X509Certificate
+    ).serialNumber.toString(16)
+    val revoked = ca.android()
+    val valid = ca.android()
+    val statusList = Files.createTempFile("wp-android-attestation-status", ".json")
+    val fileEnvironment = deployment + (pathKey to statusList.toString())
+    fun verify(verifier: HardwareDeviceEvidenceVerifier, chain: List<ByteArray>) =
+        verifier.verifyAndroid(chain, challenge, ca.spki, verificationTime, AndroidKeyPurpose.UNIT_POP)
+    try {
+        Files.writeString(statusList, """{"entries":{"${serial(revoked)}":{"status":"REVOKED","reason":"KEY_COMPROMISE"},"${serial(valid)}":{"status":"OK"}}}""")
+        val fileVerifier = checkNotNull(hardwareDeviceEvidenceVerifierFromEnvironment(fileEnvironment))
+        hardwareRejected(ANDROID_INVALID, "configured revoked leaf") { verify(fileVerifier, revoked) }
+        check(verify(fileVerifier, valid).platformVerdict == HardwarePlatformVerdict.ANDROID_HARDWARE_KEY_VERIFIED)
+
+        val intermediate = ca.intermediate.certificate.serialNumber.toString(16)
+        for (status in listOf("SUSPENDED", "UNKNOWN_STATUS")) {
+            Files.writeString(statusList, """{"entries":{"$intermediate":{"status":"$status"}}}""")
+            val verifier = checkNotNull(hardwareDeviceEvidenceVerifierFromEnvironment(fileEnvironment))
+            hardwareRejected(ANDROID_INVALID, "configured $status intermediate") { verify(verifier, valid) }
+        }
+
+        Files.writeString(statusList, """{"entries":{"$intermediate":{"status":"VALID"}}}""")
+        val combined = checkNotNull(hardwareDeviceEvidenceVerifierFromEnvironment(
+            fileEnvironment + (serialsKey to " ${serial(revoked).uppercase()}, ${serial(valid)} "),
+        ))
+        hardwareRejected(ANDROID_INVALID, "inline revoked serial combined with file") { verify(combined, valid) }
+        val inlineVerifier = checkNotNull(hardwareDeviceEvidenceVerifierFromEnvironment(
+            deployment + (serialsKey to serial(revoked)),
+        ))
+        hardwareRejected(ANDROID_INVALID, "inline revoked leaf") { verify(inlineVerifier, revoked) }
+        check(verify(inlineVerifier, valid).platformKeyEvidence != null)
+
+        for (malformed in listOf("{", """{"entries":{}}""", """{"entries":{"wrong":{"status":"OK"}}}""",
+            """{"entries":{"$intermediate":{}}}""")
+        ) {
+            Files.writeString(statusList, malformed)
+            check(runCatching { hardwareDeviceEvidenceVerifierFromEnvironment(fileEnvironment) }.isFailure)
+        }
+    } finally {
+        Files.deleteIfExists(statusList)
     }
 }
 
@@ -417,17 +488,6 @@ private fun hardwareEvidenceSeparation() {
     val android = androidVerifier(ca)
     val apple = AppleAppAttestVerifier(listOf(ca.root.certificate), APP_ID)
     val verifier = HardwareDeviceEvidenceVerifier(android, apple)
-    val deployment = mapOf(
-        "BGOW_WP_ANDROID_ATTESTATION_TRUST_ROOTS" to Base64.getEncoder().encodeToString(ca.root.certificate.encoded),
-        "BGOW_WP_ANDROID_ATTESTATION_PACKAGE_NAMES" to ANDROID_PACKAGE,
-        "BGOW_WP_ANDROID_ATTESTATION_SIGNING_CERT_SHA256" to java.util.HexFormat.of().formatHex(androidSigningDigest),
-        "BGOW_WP_APPLE_APP_ATTEST_TRUST_ROOTS" to Base64.getEncoder().encodeToString(ca.root.certificate.encoded),
-        "BGOW_WP_APPLE_APP_ATTEST_APP_ID" to APP_ID,
-    )
-    val enabled = "BGOW_WP_HARDWARE_ATTESTATION_ENABLED" to "true"
-    check(hardwareAttestationVerifier(deployment) == null)
-    check(runCatching { hardwareAttestationVerifier(mapOf(enabled)) }.isFailure)
-    check(hardwareAttestationVerifier(deployment + enabled) != null)
     val keyEvidence = verifier.verifyAndroid(ca.android(), challenge, ca.spki, verificationTime, AndroidKeyPurpose.UNIT_POP)
     check(keyEvidence.platformVerdict == HardwarePlatformVerdict.ANDROID_HARDWARE_KEY_VERIFIED)
     check(keyEvidence.platformKeyEvidence != null && keyEvidence.appIntegritySignal == null)
@@ -467,7 +527,8 @@ internal class PhysicalActivationFixture {
 
     fun apple(start: StartBootstrapResult): JsonValue.Object {
         val transcript = "bgow-user-authorization-v1\n${start.unitHandle}\n${start.deviceChallenge}"
-        val clientData = """{"challenge":"${start.deviceChallenge}","domain":"BGOW_APP_INTEGRITY_V1","operation":"enrollment","request_sha256":"${Encoding.sha256Hex(transcript.toByteArray())}","unit_handle":"${start.unitHandle}"}"""
+        val requestData = "bgow-apple-enrollment-v1\n${start.unitHandle}\n${start.deviceChallenge}\n${Encoding.sha256Hex(unitKey.public.encoded)}"
+        val clientData = """{"challenge":"${start.deviceChallenge}","domain":"BGOW_APP_INTEGRITY_V1","operation":"enrollment","request_sha256":"${Encoding.sha256Hex(requestData.toByteArray())}","unit_handle":"${start.unitHandle}"}"""
         val authData = ca.appleAuthData()
         val attestation = ca.apple(authData, nonce = sha256(authData + sha256(clientData.toByteArray())))
         return evidence(
@@ -478,6 +539,18 @@ internal class PhysicalActivationFixture {
             ),
         )
     }
+
+    fun substituteAppleUnitKey(start: StartBootstrapResult, original: JsonValue.Object): JsonValue.Object {
+        val replacement = attestationKeyPair()
+        val transcript = "bgow-user-authorization-v1\n${start.unitHandle}\n${start.deviceChallenge}"
+        return JsonValue.Object(original.fields + mapOf(
+            "public_key_spki_der" to JsonValue.StringValue(replacement.public.encoded.base64()),
+            "proof_signature" to JsonValue.StringValue(sign(replacement.private, transcript.toByteArray()).base64()),
+        ))
+    }
+
+    fun sessionProof(unitHandle: String, challengeId: String, challenge: String): String =
+        sign(unitKey.private, "bgow-unit-session-v1\n$unitHandle\n$challengeId\n$challenge".toByteArray()).base64()
 
     fun assertion(challenge: String, unitHandle: String, counter: Long, requestSha256: String): String {
         val clientData = """{"challenge":"$challenge","domain":"BGOW_APP_INTEGRITY_V1","operation":"assertion","request_sha256":"$requestSha256","unit_handle":"$unitHandle"}"""

@@ -1,5 +1,6 @@
 package bg.openwallet.walletprovider
 
+import java.security.PublicKey
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.time.Instant
@@ -62,24 +63,25 @@ internal fun HardwareDeviceEvidenceVerifier.verifyActivation(
         ).platformKeyEvidence)
         val key = publicKeyFromX509(verified.leafPublicKeySpkiDer).requireAttestationP256()
         val transcript = "bgow-physical-activate-v1\n${bootstrap.unitHandle}\n${bootstrap.deviceChallenge}"
-        verifyActivationProof(key, proof, transcript.toByteArray(Charsets.UTF_8))
+        verifyUnitKeyProof(key, proof, transcript.toByteArray(Charsets.UTF_8))
         PhysicalDeviceActivation(key.deviceKey(keyId))
     } else {
         AttestationDer(spki).single().sequence()
         val key = publicKeyFromX509(spki).requireAttestationP256()
         require(spki.contentEquals(key.encoded)) { "expected a DER P-256 SPKI" }
         val transcript = "bgow-user-authorization-v1\n${bootstrap.unitHandle}\n${bootstrap.deviceChallenge}"
-        val transcriptBytes = transcript.toByteArray(Charsets.UTF_8)
-        verifyActivationProof(key, proof, transcriptBytes)
+        verifyUnitKeyProof(key, proof, transcript.toByteArray(Charsets.UTF_8))
         val appIntegrity = requireNotNull(evidence.fields["app_integrity"] as? JsonValue.Object)
         require(appIntegrity.fields.keys == setOf("assurance_claim", "key_id", "attestation_object"))
         require(appIntegrity.requiredEvidenceString("assurance_claim") == "NONE")
-        val hash = appIntegrityClientDataHash(
-            bootstrap.deviceChallenge, "enrollment", Encoding.sha256Hex(transcriptBytes), bootstrap.unitHandle,
+        val requestData = ("bgow-apple-enrollment-v1\n${bootstrap.unitHandle}\n${bootstrap.deviceChallenge}\n" +
+            Encoding.sha256Hex(spki)).toByteArray(Charsets.UTF_8)
+        val expectedClientDataHash = appIntegrityClientDataHash(
+            bootstrap.deviceChallenge, "enrollment", Encoding.sha256Hex(requestData), bootstrap.unitHandle,
         )
         val signal = checkNotNull(verifyApple(
             decodeAttestationBase64(appIntegrity.requiredEvidenceString("attestation_object"), maxBytes = 128 * 1024),
-            hash, appIntegrity.requiredEvidenceString("key_id"), now,
+            expectedClientDataHash, appIntegrity.requiredEvidenceString("key_id"), now,
         ).appIntegritySignal)
         require(!signal.leafPublicKeySpkiDer.contentEquals(key.encoded)) { "App Attest and unit keys must be distinct" }
         PhysicalDeviceActivation(key.deviceKey(keyId), signal)
@@ -117,10 +119,10 @@ private fun ECPublicKey.deviceKey(id: String) = DeviceKey(
         Encoding.base64Url(w.affineY.toByteArray().paddedCoordinate())),
 )
 
-private fun verifyActivationProof(key: ECPublicKey, signature: ByteArray, transcript: ByteArray) {
+internal fun verifyUnitKeyProof(key: PublicKey, signature: ByteArray, transcript: ByteArray) {
     requireSignatureDer(signature)
     val verifier = Signature.getInstance("SHA256withECDSA")
     verifier.initVerify(key)
     verifier.update(transcript)
-    require(verifier.verify(signature)) { "physical device proof signature mismatch" }
+    require(verifier.verify(signature)) { "unit key proof signature mismatch" }
 }

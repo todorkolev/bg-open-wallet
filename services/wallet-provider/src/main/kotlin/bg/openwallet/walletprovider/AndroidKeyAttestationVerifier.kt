@@ -96,8 +96,7 @@ class AndroidKeyAttestationVerifier(
         ) { "hardware must generate the P-256 signing key" }
         if (expectedPurpose == AndroidKeyPurpose.CREDENTIAL_HOLDER) {
             require(503 !in hardware && 503 !in software && 505 !in hardware && 505 !in software &&
-                hardware[504]?.unsignedInteger() == BigInteger.TWO &&
-                hardware[502]?.integers()?.any { it.signum() > 0 } == true
+                hardware[504]?.unsignedInteger() == BigInteger.TWO
             ) { "hardware must enforce per-use biometric authentication" }
         }
 

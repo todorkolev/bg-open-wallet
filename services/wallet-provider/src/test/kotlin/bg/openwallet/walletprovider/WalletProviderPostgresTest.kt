@@ -58,6 +58,8 @@ fun walletProviderPostgresTest(args: Array<String>) {
         reset(database)
         testAppleAppAttestPersistence(database)
         reset(database)
+        testUnitSessionRecovery(database)
+        reset(database)
         testActivationAndIssuanceAtomicity(database)
         reset(database)
         testIndependentStatusRollover(database)
@@ -359,6 +361,23 @@ private fun testAppleAppAttestPersistence(database: EmbeddedPostgres) {
     clock.advance(Duration.ofMinutes(5))
     check(recreated.consumeAppleAppAttestChallenge(unit.unitHandle, expired.id, clock.instant()) == null)
     println("PASS postgres-app-attest-activation-rollback-challenge-consumption-counter-race")
+}
+
+private fun testUnitSessionRecovery(database: EmbeddedPostgres) {
+    val clock = PostgresClock()
+    val fixture = PhysicalActivationFixture()
+    val config = testWalletProviderConfig(clock)
+    fun newService(): WalletProviderService {
+        val store = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password, clock)
+        return WalletProviderService(
+            JdbcWalletRepository(database.jdbcUrl, database.user, database.password, lifecycleStore = store),
+            WebAuthnVerifier(clock), DeviceEvidenceVerifier(postgresDeviceAdapter.public), TestKeyOperations(), config, clock,
+            lifecycle = WalletLifecycleService(clock, store, LifecycleReceiptAuthenticator(ByteArray(32))),
+            hardwareDeviceEvidenceVerifier = fixture.verifier,
+        )
+    }
+    verifyUnitSessionRecovery(fixture, newService(), clock, config.plannedTeardown, clock::advance, ::newService)
+    println("PASS postgres-unit-session-recovery-http-after-restart")
 }
 
 private fun testActivationAndIssuanceAtomicity(database: EmbeddedPostgres) {
@@ -725,7 +744,7 @@ private fun migrate(database: EmbeddedPostgres) {
                 val migration = Files.readString(path)
                 if (path.fileName.toString() == "V6__wallet_status_rollover.sql") {
                     testStatusMigrationBackfillsIssuedReferences(database, migration)
-                    reset(database, includeAppleAttest = false)
+                    reset(database, includeHardwareTables = false)
                 } else {
                     connection.createStatement().use { it.execute(migration) }
                 }
@@ -768,11 +787,13 @@ private fun testStatusMigrationBackfillsIssuedReferences(database: EmbeddedPostg
     println("PROOF postgres-wallet-status-migration legacy-wia=preserved invalidated-legacy-ka=preserved")
 }
 
-private fun reset(database: EmbeddedPostgres, includeAppleAttest: Boolean = true) {
+private fun reset(database: EmbeddedPostgres, includeHardwareTables: Boolean = true) {
     DriverManager.getConnection(database.jdbcUrl, database.user, database.password).use { connection ->
         connection.createStatement().use {
-            val appleTables = if (includeAppleAttest) ",wallet_app_attest_challenges,wallet_app_attest_credentials" else ""
-            it.execute("TRUNCATE wp_rights_intake_inbox,wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap$appleTables")
+            val hardwareTables = if (includeHardwareTables) {
+                ",wallet_app_attest_challenges,wallet_app_attest_credentials,wp_unit_session_challenge"
+            } else ""
+            it.execute("TRUNCATE wp_rights_intake_inbox,wp_w2w_provision_attempt,wp_w2w_reader_key,wp_w2w_fixture,wp_recovery_enrollment,wp_cleanup,wp_target_key,wp_issuance_leg,wp_issuance_process,wp_status_index,wp_issuer_nonce,wp_lifecycle_outbox,wp_unit,wp_bootstrap$hardwareTables")
             it.execute("UPDATE wp_lifecycle_state SET payload=NULL WHERE singleton_id=1")
         }
     }

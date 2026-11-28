@@ -134,9 +134,16 @@ and apply Flyway migration V7 before serving these requests.
 | `BGOW_WP_ANDROID_ATTESTATION_TRUST_ROOTS` | Comma-separated Base64 DER root certificates |
 | `BGOW_WP_ANDROID_ATTESTATION_PACKAGE_NAMES` | Comma-separated Android application package names |
 | `BGOW_WP_ANDROID_ATTESTATION_SIGNING_CERT_SHA256` | Comma-separated hex SHA-256 digests of Android signing certificates |
+| `BGOW_WP_ANDROID_ATTESTATION_REVOKED_SERIALS_PATH` | Path to an Android Key Attestation status-list JSON file with non-empty `entries` |
+| `BGOW_WP_ANDROID_ATTESTATION_REVOKED_SERIALS` | Comma-separated hexadecimal certificate serial numbers to reject |
 | `BGOW_WP_APPLE_APP_ATTEST_TRUST_ROOTS` | Comma-separated Base64 DER root certificates |
 | `BGOW_WP_APPLE_APP_ATTEST_APP_ID` | Apple app ID in `TeamID.bundleID` format |
 | `BGOW_WP_APPLE_APP_ATTEST_ALLOW_DEVELOPMENT` | Optional `true` to allow development and sandbox credentials |
+
+Configure at least one Android revocation source. The provider loads both
+configured sources at startup and rejects any Android attestation chain
+containing a listed serial with a status other than `VALID` or `OK`, or a
+serial listed directly in the environment.
 
 For a physical activation, replace `device_evidence` and
 `device_evidence_signature` with `physical_device_evidence`. The server
@@ -150,7 +157,17 @@ challenge at `POST /v1/device-evidence/apple-assertion/challenge`. Submit
 `challenge_id`, `key_id`, the Base64 CBOR `assertion_object`, and optionally a
 lowercase hex `request_sha256` to `POST /v1/device-evidence/apple-assertion`.
 The server consumes the unit's challenge and accepts a verified assertion
-only if it advances the stored counter.
+only if the enrolled environment is still allowed and the assertion advances
+the stored counter.
+
+A unit can recover a bearer session by posting `unit_handle` to
+`POST /v1/unit/session/challenge`. The response contains a five-minute,
+single-use `challenge` and its `challenge_id`. Submit `unit_handle`,
+`challenge_id`, the enrolled unit `key_id`, and `proof_signature` to
+`POST /v1/unit/session/reauthenticate`. The signature is standard Base64
+encoding of the DER ECDSA-SHA256 signature over the UTF-8 transcript
+`bgow-unit-session-v1\n<unit_handle>\n<challenge_id>\n<challenge>`.
+A successful response rotates the bearer and returns the new `session_token`.
 
 ## WIA, KA, keys, and trust
 

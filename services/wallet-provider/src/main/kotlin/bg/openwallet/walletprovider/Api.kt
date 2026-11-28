@@ -101,7 +101,7 @@ fun Application.walletProviderApi(
         post("/v1/bootstrap") {
             publicResponse {
                 call.requireJsonContentType()
-                call.rejectUnexpectedRequest(setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"))
+                call.rejectUnexpectedRequest(BOOTSTRAP_AND_SESSION_HEADERS)
                 val request = call.receiveObject(setOf("attempt_id", "binding_secret"), setOf())
                 val result = service.startBootstrap(
                     StartBootstrapCommand(request.optionalString("attempt_id"), request.optionalString("binding_secret")),
@@ -120,7 +120,7 @@ fun Application.walletProviderApi(
         post("/v1/bootstrap/activate") {
             publicResponse {
                 call.requireJsonContentType()
-                call.rejectUnexpectedRequest(setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length"))
+                call.rejectUnexpectedRequest(BOOTSTRAP_AND_SESSION_HEADERS)
                 val registrationFields = setOf("attestation_object", "client_data_json")
                 val commonFields = setOf("attempt_id", "binding_secret") +
                     if (service.fullSelfCareEnabled) emptySet() else registrationFields
@@ -162,6 +162,44 @@ fun Application.walletProviderApi(
                     "session_token" to (result.sessionToken?.let(Json::quote) ?: "null"),
                     "state" to Json.quote(result.state.name),
                     "unit_handle" to Json.quote(result.unitHandle),
+                )
+            }
+        }
+        post("/v1/unit/session/challenge") {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            publicResponse {
+                call.requireJsonContentType()
+                call.rejectUnexpectedRequest(BOOTSTRAP_AND_SESSION_HEADERS)
+                val request = parseRequestObject(strictUtf8(call.receiveBoundedBody(limit = 1024)), setOf("unit_handle"))
+                val challenge = service.issueUnitSessionChallenge(request.string("unit_handle"))
+                Json.objectOf(
+                    "challenge" to Json.quote(challenge.value),
+                    "challenge_id" to Json.quote(challenge.id),
+                    "expires_at" to Json.quote(challenge.expiresAt.toString()),
+                )
+            }
+        }
+        post("/v1/unit/session/reauthenticate") {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            publicResponse {
+                call.requireJsonContentType()
+                call.rejectUnexpectedRequest(BOOTSTRAP_AND_SESSION_HEADERS)
+                val request = parseRequestObject(
+                    strictUtf8(call.receiveBoundedBody(limit = 1024)),
+                    setOf("challenge_id", "key_id", "proof_signature", "unit_handle"),
+                )
+                val session = service.reauthenticateUnitSession(
+                    request.string("unit_handle"), request.string("challenge_id"), request.string("key_id"),
+                    request.string("proof_signature"),
+                )
+                val unit = session.unit
+                Json.objectOf(
+                    "account_handle" to Json.quote(unit.accountHandle),
+                    "session_expires_at" to Json.quote(unit.sessionExpiresAt.toString()),
+                    "session_handle" to Json.quote(unit.sessionHandle),
+                    "session_token" to Json.quote(session.token),
+                    "state" to Json.quote(unit.state.name),
+                    "unit_handle" to Json.quote(unit.unitHandle),
                 )
             }
         }
@@ -922,14 +960,15 @@ private suspend fun io.ktor.server.routing.RoutingContext.internalResponse(block
     }
 }
 
-private val APPLE_ASSERTION_HEADERS =
-    setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length", "authorization")
+private val BOOTSTRAP_AND_SESSION_HEADERS =
+    setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length", "cache-control")
+private val APPLE_ASSERTION_HEADERS = BOOTSTRAP_AND_SESSION_HEADERS + "authorization"
 
 private fun WalletProviderException.stableCode(): String = when (code) {
     "WUA_REPLAY", "WUA_BINDING_FAILED", "WUA_RECOVERY_ENROLLMENT_REQUIRED", "WUA_USER_CONTROL_FAILED",
     "WUA_AMBIGUOUS_RESULT", "WUA_ACTIVATION_ATTESTATION_PROHIBITED", "WUA_WIA_WIRE_INVALID",
     "WUA_KA_WIRE_INVALID", "WUA_NONCE_BINDING_MISMATCH", "WUA_KEY_BINDING_MISMATCH",
-    "WUA_TARGET_KEY_EVIDENCE_INVALID",
+    "WUA_TARGET_KEY_EVIDENCE_INVALID", "WUA_UNIT_UNAVAILABLE",
     "WUA_ATTESTATION_EXPIRED", "WUA_ATTESTATION_REPLAY" -> code
     "WUA_NON_SYNTHETIC_ADMISSION_REJECTED", "WUA_PHYSICAL_DEVICE_EVIDENCE_INVALID",
     "WUA_ANDROID_KEY_ATTESTATION_INVALID", "WUA_ANDROID_KEY_ATTESTATION_UNAVAILABLE", "WUA_APP_ATTEST_UNAVAILABLE",
@@ -949,7 +988,8 @@ private fun WalletProviderException.stableCode(): String = when (code) {
 }
 
 private fun WalletProviderException.httpStatus(): HttpStatusCode = when (stableCode()) {
-    "WUA_BINDING_FAILED", "WUA_RECOVERY_ENROLLMENT_REQUIRED", "WUA_USER_CONTROL_FAILED" -> HttpStatusCode.Unauthorized
+    "WUA_BINDING_FAILED", "WUA_RECOVERY_ENROLLMENT_REQUIRED", "WUA_USER_CONTROL_FAILED", "WUA_UNIT_UNAVAILABLE" ->
+        HttpStatusCode.Unauthorized
     "WUA_REPLAY", "WUA_AMBIGUOUS_RESULT", "WUA_ATTESTATION_REPLAY", "WUA_APP_ATTEST_REPLAY",
     "MAX_ACTIVE_UNITS_EXCEEDED", "UNIT_KEY_CLONING_FORBIDDEN" -> HttpStatusCode.Conflict
     "WUA_NON_SYNTHETIC_ADMISSION_REJECTED", "ADDITIONAL_UNIT_PROFILE_DISABLED", "W2W_PROFILE_DISABLED", "W2W_VERIFIER_UNIT_REVOKED",

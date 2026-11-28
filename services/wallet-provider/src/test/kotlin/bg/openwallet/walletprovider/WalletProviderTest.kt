@@ -138,12 +138,7 @@ private class TestContext(
     ): Pair<ActivateCommand, List<DeviceKey>> {
         val webAuthnKey = ecKeyPair()
         activationRecoveryKeys[attemptId] = webAuthnKey
-        val clientData = Json.objectOf(
-            "challenge" to Json.quote(start.webauthnChallenge),
-            "crossOrigin" to "false",
-            "origin" to Json.quote("https://selfcare.bg-open-wallet.test"),
-            "type" to Json.quote("webauthn.create"),
-        ).toByteArray(StandardCharsets.UTF_8)
+        val clientData = webAuthnClientData(start)
         val evidenceKeys = listOf(DeviceKey(WalletProviderService.WIA_POP_HANDLE, ecKeyPair().public.toJwk()))
         val targetKeys = List(keyCount) { index -> DeviceKey("target-$index", ecKeyPair().public.toJwk()) }
         val evidence = deviceEvidence(start, evidenceKeys)
@@ -465,6 +460,42 @@ private fun activationBody(command: ActivateCommand): String {
     )
 }
 
+private fun webAuthnClientData(start: StartBootstrapResult) = Json.objectOf(
+    "challenge" to Json.quote(start.webauthnChallenge),
+    "crossOrigin" to "false",
+    "origin" to Json.quote("https://selfcare.bg-open-wallet.test"),
+    "type" to Json.quote("webauthn.create"),
+).toByteArray(StandardCharsets.UTF_8)
+
+private fun physicalActivationBody(
+    start: StartBootstrapResult,
+    evidence: JsonValue.Object,
+    includeRegistration: Boolean = true,
+): String {
+    val common = arrayOf(
+        "attempt_id" to Json.quote(start.attemptId),
+        "binding_secret" to Json.quote(start.bindingSecret),
+        "physical_device_evidence" to Json.canonical(evidence),
+    )
+    return if (includeRegistration) Json.objectOf(
+        *common,
+        "client_data_json" to Json.quote(Encoding.base64Url(webAuthnClientData(start))),
+        "attestation_object" to Json.quote(Encoding.base64Url(attestation(start, ecKeyPair(), SecureValues().id128()))),
+    ) else Json.objectOf(*common)
+}
+
+private val noStoreRequest = mapOf("Cache-Control" to "no-store")
+private fun RouteResponse.requireStatus(expected: Int): RouteResponse = apply { check(status == expected) { "$status $body" } }
+
+private fun RunningRoutes.startPhysicalBootstrap(): StartBootstrapResult {
+    val response = post("/v1/bootstrap", "{}", headers = noStoreRequest).requireStatus(200).json()
+    return StartBootstrapResult(
+        response.string("attempt_id"), response.string("binding_secret"), response.string("account_handle"),
+        response.string("unit_handle"), response.string("webauthn_challenge"), response.string("device_challenge"),
+        Instant.parse(response.string("expires_at")),
+    )
+}
+
 private fun testPhysicalActivationAndAppleAssertionRoutes() {
     val fixture = PhysicalActivationFixture()
     val context = TestContext(hardwareVerifier = fixture.verifier)
@@ -476,14 +507,9 @@ private fun testPhysicalActivationAndAppleAssertionRoutes() {
         evidence: JsonValue.Object,
         extra: Map<String, JsonValue> = emptyMap(),
     ): String {
-        val registration = Json.parse(activationBody(context, start)) as JsonValue.Object
-        return Json.canonical(JsonValue.Object(
-            registration.fields - setOf("device_evidence", "device_evidence_signature") +
-                ("physical_device_evidence" to evidence) + extra,
-        ))
+        val activation = Json.parse(physicalActivationBody(start, evidence)) as JsonValue.Object
+        return Json.canonical(JsonValue.Object(activation.fields + extra))
     }
-    fun RouteResponse.json(): JsonValue.Object = Json.parse(body) as JsonValue.Object
-    fun RouteResponse.requireStatus(expected: Int): RouteResponse = apply { check(status == expected) { "$status $body" } }
 
     val disabled = TestContext()
     RunningRoutes(disabled.service).use { routes ->
@@ -494,8 +520,11 @@ private fun testPhysicalActivationAndAppleAssertionRoutes() {
     }
 
     RunningRoutes(context.service).use { routes ->
-        val android = context.service.startBootstrap(StartBootstrapCommand())
+        val android = routes.startPhysicalBootstrap()
         val androidEvidence = fixture.android(android)
+        routes.post(activationPath, physicalActivationBody(android, androidEvidence, includeRegistration = false))
+            .requireStatus(401)
+        check(context.repository.findUnit(android.unitHandle) == null)
         routes.post(activationPath, body(android, androidEvidence, mapOf("device_evidence" to JsonValue.NullValue)))
             .requireStatus(401)
         routes.post(activationPath, body(android, androidEvidence, mapOf("unexpected" to JsonValue.NullValue)))
@@ -504,14 +533,21 @@ private fun testPhysicalActivationAndAppleAssertionRoutes() {
             .requireStatus(400)
         routes.post(activationPath, body(android, fixture.android(android, "unbound"))).requireStatus(400)
         val androidBody = body(android, androidEvidence)
-        val androidToken = routes.post(activationPath, androidBody).requireStatus(200).json().string("session_token")
+        val androidToken = routes.post(activationPath, androidBody, headers = noStoreRequest)
+            .requireStatus(200).json().string("session_token")
         val replay = routes.post(activationPath, androidBody).requireStatus(200).json()
         check(replay.fields["idempotent_replay"] == JsonValue.BooleanValue(true))
         check(replay.fields["session_token"] == JsonValue.NullValue)
         check(context.repository.findUnit(android.unitHandle)?.deviceKeys?.keys == setOf("verified-unit-key"))
 
         val apple = context.service.startBootstrap(StartBootstrapCommand())
-        val appleBody = body(apple, fixture.apple(apple))
+        val appleEvidence = fixture.apple(apple)
+        val swapped = routes.post(activationPath, body(apple, fixture.substituteAppleUnitKey(apple, appleEvidence)))
+            .requireStatus(400)
+        check(swapped.json().string("code") == "WUA_APP_ATTEST_INVALID")
+        check(context.repository.findUnit(apple.unitHandle) == null)
+        check(context.repository.findAppleAppAttestCredential(apple.unitHandle, fixture.appleKeyId) == null)
+        val appleBody = body(apple, appleEvidence)
         context.repository.failAfterActivationUnitWrite = true
         routes.post(activationPath, appleBody).requireStatus(409)
         check(context.repository.findUnit(apple.unitHandle) == null)
@@ -520,7 +556,7 @@ private fun testPhysicalActivationAndAppleAssertionRoutes() {
         val appleToken = routes.post(activationPath, appleBody).requireStatus(200).json().string("session_token")
         val credential = checkNotNull(context.repository.findAppleAppAttestCredential(apple.unitHandle, fixture.appleKeyId))
         check(credential.signCount == 0L && credential.environment == AppleAppAttestEnvironment.PRODUCTION)
-        val headers = mapOf("Authorization" to "Bearer $appleToken")
+        val headers = noStoreRequest + ("Authorization" to "Bearer $appleToken")
         fun challenge(): JsonValue.Object = routes.post(challengePath, "", contentType = null, headers = headers)
             .requireStatus(200).json()
         val defaultDigest = Encoding.sha256Hex(byteArrayOf())
@@ -558,6 +594,108 @@ private fun testPhysicalActivationAndAppleAssertionRoutes() {
         check(context.repository.findAppleAppAttestCredential(apple.unitHandle, fixture.appleKeyId)?.signCount == 2L)
         context.testClock.advance(Duration.ofDays(1))
         routes.post(challengePath, "{}", headers = headers).requireStatus(401)
+    }
+
+    SelfCareFixture(hardwareVerifier = fixture.verifier).use { full ->
+        val start = full.bootstrap
+        val body = physicalActivationBody(start, fixture.android(start), includeRegistration = false)
+        val missing = full.routes.post(activationPath, body, headers = noStoreRequest).requireStatus(401)
+        check(missing.json().string("code") == "WUA_RECOVERY_ENROLLMENT_REQUIRED")
+        check(full.context.repository.findUnit(start.unitHandle) == null)
+        full.enroll()
+        full.routes.post(activationPath, body, headers = noStoreRequest).requireStatus(200)
+    }
+}
+
+private fun testUnitSessionRecovery() {
+    val fixture = PhysicalActivationFixture()
+    val context = TestContext(hardwareVerifier = fixture.verifier)
+    verifyUnitSessionRecovery(
+        fixture, context.service, context.clock, context.config.plannedTeardown, context.testClock::advance,
+    )
+}
+
+internal fun verifyUnitSessionRecovery(
+    fixture: PhysicalActivationFixture,
+    service: WalletProviderService,
+    clock: Clock,
+    plannedTeardown: Instant,
+    advanceClock: (Duration) -> Unit,
+    reopenService: () -> WalletProviderService = { service },
+) {
+    val activationPath = "/v1/bootstrap/activate"
+    val challengePath = "/v1/unit/session/challenge"
+    val reauthenticatePath = "/v1/unit/session/reauthenticate"
+    fun requestChallenge(unitHandle: String) = Json.objectOf("unit_handle" to Json.quote(unitHandle))
+    fun RunningRoutes.bearerProbe(token: String, expected: Int) =
+        post(
+            "/v1/device-evidence/apple-assertion/challenge", "{}",
+            headers = noStoreRequest + ("Authorization" to "Bearer $token"),
+        ).requireStatus(expected)
+
+    val (start, activated, challenge) = RunningRoutes(service).use { routes ->
+        routes.post(challengePath, requestChallenge(SecureValues().id128()), headers = noStoreRequest).requireStatus(401)
+        val start = routes.startPhysicalBootstrap()
+        val activationBody = physicalActivationBody(start, fixture.apple(start))
+        val activated = routes.post(activationPath, activationBody, headers = noStoreRequest).requireStatus(200).json()
+        routes.bearerProbe(activated.string("session_token"), 200)
+        val replay = routes.post(activationPath, activationBody, headers = noStoreRequest).requireStatus(200).json()
+        check(replay.fields["idempotent_replay"] == JsonValue.BooleanValue(true))
+        check(replay.fields["session_token"] == JsonValue.NullValue)
+        check(replay.string("session_handle") == activated.string("session_handle"))
+        val response = routes.post(challengePath, requestChallenge(start.unitHandle), headers = noStoreRequest)
+            .requireStatus(200)
+        check(response.cacheControl == "no-store")
+        Triple(start, activated, response.json())
+    }
+    check(challenge.fields.keys == setOf("challenge", "challenge_id", "expires_at"))
+    check(Encoding.decodeBase64Url(challenge.string("challenge")).size == 32)
+    check(Instant.parse(challenge.string("expires_at")) == clock.instant().plusSeconds(300))
+
+    fun reauthentication(challenge: JsonValue.Object, wrongTranscript: Boolean = false): String {
+        val id = challenge.string("challenge_id")
+        val value = challenge.string("challenge")
+        return Json.objectOf(
+            "challenge_id" to Json.quote(id),
+            "key_id" to Json.quote("verified-unit-key"),
+            "proof_signature" to Json.quote(fixture.sessionProof(start.unitHandle, id, if (wrongTranscript) "wrong" else value)),
+            "unit_handle" to Json.quote(start.unitHandle),
+        )
+    }
+    RunningRoutes(reopenService()).use { routes ->
+        val proof = reauthentication(challenge)
+        val response = routes.post(reauthenticatePath, proof, headers = noStoreRequest).requireStatus(200)
+        check(response.cacheControl == "no-store")
+        val recovered = response.json()
+        val fresh = recovered.string("session_token")
+        val old = activated.string("session_token")
+        check(recovered.fields.keys == setOf(
+            "account_handle", "session_expires_at", "session_handle", "session_token", "state", "unit_handle",
+        ))
+        check(recovered.string("unit_handle") == start.unitHandle)
+        check(recovered.string("account_handle") == start.accountHandle)
+        check(recovered.string("state") == UnitState.OPERATIONAL.name)
+        check(recovered.string("session_handle") != activated.string("session_handle") && fresh != old)
+        check(Instant.parse(recovered.string("session_expires_at")) == plannedTeardown)
+        routes.bearerProbe(fresh, 200)
+        routes.bearerProbe(old, 401)
+        routes.post(reauthenticatePath, proof, headers = noStoreRequest).requireStatus(401)
+
+        fun freshChallenge() = routes.post(challengePath, requestChallenge(start.unitHandle), headers = noStoreRequest)
+            .requireStatus(200).json()
+        val badProof = freshChallenge()
+        routes.post(reauthenticatePath, reauthentication(badProof, wrongTranscript = true), headers = noStoreRequest)
+            .requireStatus(401)
+        routes.post(reauthenticatePath, reauthentication(badProof), headers = noStoreRequest).requireStatus(401)
+        routes.bearerProbe(fresh, 200)
+
+        val expiring = freshChallenge()
+        advanceClock(Duration.ofMinutes(5))
+        routes.post(reauthenticatePath, reauthentication(expiring), headers = noStoreRequest).requireStatus(401)
+        val atTeardown = freshChallenge()
+        advanceClock(Duration.between(clock.instant(), plannedTeardown))
+        routes.post(challengePath, requestChallenge(start.unitHandle), headers = noStoreRequest).requireStatus(401)
+        routes.post(reauthenticatePath, reauthentication(atTeardown), headers = noStoreRequest).requireStatus(401)
     }
 }
 
@@ -2141,8 +2279,12 @@ private class SelfCareFixture(
     private val browserGrease: Boolean = false,
     now: Instant = Instant.parse("2026-08-24T12:00:00Z"),
     clock: Clock? = null,
+    hardwareVerifier: HardwareDeviceEvidenceVerifier? = null,
 ) : AutoCloseable {
-    val context = TestContext(withLifecycle = true, executionOverlay = "SYNTHETIC_FULL_V1", now = now, clockOverride = clock)
+    val context = TestContext(
+        withLifecycle = true, executionOverlay = "SYNTHETIC_FULL_V1", now = now, clockOverride = clock,
+        hardwareVerifier = hardwareVerifier,
+    )
     val routes = RunningRoutes(context.service, context.lifecycle)
     val lifecycle = checkNotNull(context.lifecycle)
     val bootstrap = context.service.startBootstrap(StartBootstrapCommand())
@@ -2924,6 +3066,7 @@ fun main(args: Array<String>) {
     ).apply {
         putAll(hardwareAttestationTests())
         put("hardware-physical-activation-and-assertion-http", ::testPhysicalActivationAndAppleAssertionRoutes)
+        put("unit-session-recovery-http", ::testUnitSessionRecovery)
         putAll(lifecycleTests())
         putAll(fullSelfCareTests())
     }

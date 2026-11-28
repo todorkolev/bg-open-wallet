@@ -302,6 +302,53 @@ class WalletProviderService(
         )
     }
 
+    internal fun issueUnitSessionChallenge(unitHandle: String): UnitSessionChallenge {
+        val now = clock.instant()
+        requireUnitForSessionRecovery(unitHandle, now)
+        val challenge = UnitSessionChallenge(
+            unitHandle, secureValues.id128(), secureValues.challenge256(), now.plus(Duration.ofMinutes(5)),
+        )
+        if (!repository.saveUnitSessionChallenge(challenge, now)) throw WalletProviderException("WUA_AMBIGUOUS_RESULT")
+        return challenge
+    }
+
+    internal fun reauthenticateUnitSession(
+        unitHandle: String,
+        challengeId: String,
+        keyId: String,
+        proofSignature: String,
+    ): UnitSession {
+        requireId(challengeId, "WUA_BINDING_FAILED")
+        val now = clock.instant()
+        val unit = requireUnitForSessionRecovery(unitHandle, now)
+        val challenge = repository.consumeUnitSessionChallenge(unitHandle, challengeId, now)
+            ?: throw WalletProviderException("WUA_BINDING_FAILED")
+        val key = unit.deviceKeys[keyId] ?: throw WalletProviderException("WUA_BINDING_FAILED")
+        val transcript = "bgow-unit-session-v1\n$unitHandle\n$challengeId\n${challenge.value}"
+        verifyHardwareEvidence("WUA_BINDING_FAILED") {
+            verifyUnitKeyProof(
+                key.publicKey.toPublicKey(),
+                decodeAttestationBase64(proofSignature, maxBytes = 72),
+                transcript.toByteArray(StandardCharsets.UTF_8),
+            )
+        }
+        if (!clock.instant().isBefore(config.plannedTeardown)) throw WalletProviderException("WUA_UNIT_UNAVAILABLE")
+        val token = secureValues.sessionToken()
+        val rotated = repository.rotateUnitSession(
+            unitHandle, secureValues.id128(), Encoding.sha256Hex(token.toByteArray(StandardCharsets.US_ASCII)),
+            config.plannedTeardown,
+        ) ?: throw WalletProviderException("WUA_UNIT_UNAVAILABLE")
+        return UnitSession(rotated, token)
+    }
+
+    private fun requireUnitForSessionRecovery(unitHandle: String, now: Instant): UnitRecord {
+        requireId(unitHandle, "WUA_BINDING_FAILED")
+        if (!now.isBefore(config.plannedTeardown)) throw WalletProviderException("WUA_UNIT_UNAVAILABLE")
+        val unit = repository.findUnit(unitHandle) ?: throw WalletProviderException("WUA_UNIT_UNAVAILABLE")
+        if (!isActiveUnit(unit)) throw WalletProviderException("WUA_UNIT_UNAVAILABLE")
+        return unit
+    }
+
     internal fun issueAppleAppAttestChallenge(authorization: String?): AppleAppAttestChallenge {
         val now = clock.instant()
         val unit = requireActiveSession(authorization, now)
@@ -336,7 +383,9 @@ class WalletProviderService(
         val hash = appIntegrityClientDataHash(challenge.value, "assertion", requestDigest, unit.unitHandle)
         val credential = repository.findAppleAppAttestCredential(unit.unitHandle, canonicalKeyId)
             ?: throw WalletProviderException("WUA_APP_ATTEST_ASSERTION_INVALID")
-        val count = verifier.verifyAppleAssertion(assertion, hash, credential)
+        val count = verifier.verifyAppleAssertion(
+            assertion, hash, credential.publicKeySpkiDer, credential.signCount, credential.environment,
+        )
         if (!repository.advanceAppleAppAttestCounter(unit.unitHandle, canonicalKeyId, count, clock.instant())) {
             throw WalletProviderException("WUA_APP_ATTEST_REPLAY")
         }
@@ -360,12 +409,15 @@ class WalletProviderService(
         }
         val unit = repository.findUnitBySessionTokenHash(Encoding.sha256Hex(token.toByteArray(StandardCharsets.US_ASCII)))
             ?: throw WalletProviderException("WUA_BINDING_FAILED")
-        if (unit.state !in setOf(UnitState.OPERATIONAL, UnitState.VALID) ||
-            !now.isBefore(unit.sessionExpiresAt) || !now.isBefore(config.plannedTeardown) ||
-            lifecycle?.verifierUnitStates(setOf(unit.unitHandle))?.get(unit.unitHandle)?.let { it != "ACTIVE" } == true
-        ) throw WalletProviderException("WUA_BINDING_FAILED")
+        if (!now.isBefore(unit.sessionExpiresAt) || !now.isBefore(config.plannedTeardown) || !isActiveUnit(unit)) {
+            throw WalletProviderException("WUA_BINDING_FAILED")
+        }
         return unit
     }
+
+    private fun isActiveUnit(unit: UnitRecord): Boolean =
+        (unit.state == UnitState.OPERATIONAL || unit.state == UnitState.VALID) &&
+            (lifecycle == null || lifecycle.verifierUnitStates(setOf(unit.unitHandle))[unit.unitHandle] == "ACTIVE")
 
     fun registerIssuerNonce(payload: ByteArray, timestamp: String, signature: ByteArray): IssuerNonce {
         val payloadBytes = payload.copyOf()

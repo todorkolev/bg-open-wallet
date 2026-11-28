@@ -127,7 +127,9 @@ class AppleAppAttestVerifier(
         clientDataHash: ByteArray,
         enrolledLeafPublicKeySpkiDer: ByteArray,
         previousSignCount: Long,
+        enrolledEnvironment: AppleAppAttestEnvironment,
     ): Long = verifyHardwareEvidence("WUA_APP_ATTEST_ASSERTION_INVALID") {
+        if (enrolledEnvironment !in environments) throw WalletProviderException("WUA_APP_ATTEST_INVALID")
         require(assertionObject.size in 1..8192 && clientDataHash.size == 32 &&
             enrolledLeafPublicKeySpkiDer.size in 1..256 && previousSignCount in 0..MAX_COUNTER
         ) { "invalid App Attest assertion inputs" }

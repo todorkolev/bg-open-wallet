@@ -10,13 +10,10 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
-import java.security.cert.CertificateFactory
-import java.security.cert.X509Certificate
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
-import java.util.HexFormat
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -159,38 +156,6 @@ internal fun verifierWalletProvisioning(environment: Map<String, String>, overla
     )
 }
 
-internal fun hardwareAttestationVerifier(environment: Map<String, String>): HardwareDeviceEvidenceVerifier? {
-    if (environment["BGOW_WP_HARDWARE_ATTESTATION_ENABLED"] != "true") return null
-    fun required(name: String) = requireNotNull(environment[name]?.takeIf(String::isNotBlank)) { "Missing $name" }
-    fun values(name: String) = required(name).split(',').map(String::trim).also { entries ->
-        require(entries.none(String::isEmpty)) { "Empty value in $name" }
-    }
-    fun roots(name: String): List<X509Certificate> {
-        val factory = CertificateFactory.getInstance("X.509")
-        return values(name).map { value ->
-            val der = decodeAttestationBase64(value, maxBytes = 16 * 1024)
-            val certificate = factory.generateCertificate(der.inputStream()) as X509Certificate
-            require(certificate.encoded.contentEquals(der)) { "$name must contain DER certificates" }
-            certificate
-        }
-    }
-    val appleEnvironments = if (environment["BGOW_WP_APPLE_APP_ATTEST_ALLOW_DEVELOPMENT"] == "true") {
-        AppleAppAttestEnvironment.entries.toSet()
-    } else setOf(AppleAppAttestEnvironment.PRODUCTION)
-    return HardwareDeviceEvidenceVerifier(
-        android = AndroidKeyAttestationVerifier(
-            roots("BGOW_WP_ANDROID_ATTESTATION_TRUST_ROOTS"),
-            expectedPackageNames = values("BGOW_WP_ANDROID_ATTESTATION_PACKAGE_NAMES").toSet(),
-            expectedSignatureDigestsSha256 = values("BGOW_WP_ANDROID_ATTESTATION_SIGNING_CERT_SHA256").map {
-                HexFormat.of().parseHex(it)
-            }.toSet(),
-        ),
-        apple = AppleAppAttestVerifier(
-            roots("BGOW_WP_APPLE_APP_ATTEST_TRUST_ROOTS"), required("BGOW_WP_APPLE_APP_ATTEST_APP_ID"), appleEnvironments,
-        ),
-    )
-}
-
 fun main() {
     val environment = System.getenv()
     fun required(name: String): String = environment[name]?.takeIf(String::isNotBlank)
@@ -265,7 +230,7 @@ fun main() {
         clock,
         lifecycle = lifecycle,
         statusCandidates = statusLayout,
-        hardwareDeviceEvidenceVerifier = hardwareAttestationVerifier(environment),
+        hardwareDeviceEvidenceVerifier = hardwareDeviceEvidenceVerifierFromEnvironment(environment),
     )
     val port = environment["BGOW_WP_PORT"]?.toIntOrNull() ?: 8080
     val trustedProxyCidrs = environment["BGOW_SELFCARE_TRUSTED_PROXY_CIDRS"].orEmpty()

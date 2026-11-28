@@ -32,6 +32,11 @@ interface WalletRepository {
     fun findUnit(unitHandle: String): UnitRecord?
     fun findUnitByCredentialId(credentialId: String): UnitRecord?
     fun findUnitBySessionTokenHash(sessionTokenHash: String): UnitRecord?
+    fun saveUnitSessionChallenge(challenge: UnitSessionChallenge, now: Instant): Boolean = false
+    fun consumeUnitSessionChallenge(unitHandle: String, id: String, now: Instant): UnitSessionChallenge? = null
+    fun rotateUnitSession(
+        unitHandle: String, newSessionHandle: String, newSessionTokenHash: String, newSessionExpiresAt: Instant,
+    ): UnitRecord? = null
     fun commitActivation(
         attemptId: String, requestDigest: String, unit: UnitRecord, maximumActiveUnits: Int = 1,
         now: () -> Instant = { unit.activatedAt },
@@ -72,6 +77,7 @@ class InMemoryWalletRepository internal constructor(
     private val bootstraps = linkedMapOf<String, Bootstrap>()
     private val enrollments = linkedMapOf<String, WebAuthnCredential>()
     private val units = linkedMapOf<String, UnitRecord>()
+    private val unitSessionChallenges = mutableMapOf<String, UnitSessionChallenge>()
     private val appAttestCredentials = mutableMapOf<Pair<String, String>, AppleAppAttestCredential>()
     private val appAttestChallenges = mutableMapOf<String, AppleAppAttestChallenge>()
     private val nonces = linkedMapOf<String, IssuerNonce>()
@@ -214,6 +220,29 @@ class InMemoryWalletRepository internal constructor(
         bootstraps.putAll(stagedBootstraps)
         if (appAttest != null) appAttestCredentials[unit.unitHandle to appAttest.keyId] = appAttest
         ActivationCommitResult(unit, true)
+    }
+
+    override fun saveUnitSessionChallenge(challenge: UnitSessionChallenge, now: Instant): Boolean = synchronized(this) {
+        unitSessionChallenges.values.removeIf { !now.isBefore(it.expiresAt) }
+        unitSessionChallenges.putIfAbsent(challenge.id, challenge) == null
+    }
+
+    override fun consumeUnitSessionChallenge(
+        unitHandle: String, id: String, now: Instant,
+    ): UnitSessionChallenge? = synchronized(this) {
+        val challenge = unitSessionChallenges[id] ?: return@synchronized null
+        if (challenge.unitHandle != unitHandle || !now.isBefore(challenge.expiresAt)) return@synchronized null
+        unitSessionChallenges.remove(id)
+    }
+
+    override fun rotateUnitSession(
+        unitHandle: String, newSessionHandle: String, newSessionTokenHash: String, newSessionExpiresAt: Instant,
+    ): UnitRecord? = synchronized(this) {
+        val current = units[unitHandle] ?: return@synchronized null
+        if (!current.state.occupiesUnitSlot()) return@synchronized null
+        current.copy(
+            sessionHandle = newSessionHandle, sessionTokenHash = newSessionTokenHash, sessionExpiresAt = newSessionExpiresAt,
+        ).also { units[unitHandle] = it }
     }
 
     override fun saveAppleAppAttestChallenge(challenge: AppleAppAttestChallenge, now: Instant): Boolean = synchronized(this) {
@@ -609,6 +638,55 @@ class JdbcWalletRepository internal constructor(
                 throw error
             }
         }
+
+    override fun saveUnitSessionChallenge(challenge: UnitSessionChallenge, now: Instant): Boolean = connection().use {
+        it.prepareStatement("DELETE FROM wp_unit_session_challenge WHERE expires_at <= ?").use { statement ->
+            statement.setTimestamp(1, Timestamp.from(now))
+            statement.executeUpdate()
+        }
+        it.prepareStatement(
+            """INSERT INTO wp_unit_session_challenge (challenge_id, unit_handle, challenge, expires_at)
+               VALUES (?, ?, ?, ?) ON CONFLICT (challenge_id) DO NOTHING""",
+        ).use { statement ->
+            statement.setString(1, challenge.id)
+            statement.setString(2, challenge.unitHandle)
+            statement.setString(3, challenge.value)
+            statement.setTimestamp(4, Timestamp.from(challenge.expiresAt))
+            statement.executeUpdate() == 1
+        }
+    }
+
+    override fun consumeUnitSessionChallenge(
+        unitHandle: String, id: String, now: Instant,
+    ): UnitSessionChallenge? = connection().use {
+        it.prepareStatement(
+            """DELETE FROM wp_unit_session_challenge WHERE unit_handle = ? AND challenge_id = ? AND expires_at > ?
+               RETURNING challenge, expires_at""",
+        ).use { statement ->
+            statement.setString(1, unitHandle)
+            statement.setString(2, id)
+            statement.setTimestamp(3, Timestamp.from(now))
+            statement.executeQuery().use { rows ->
+                if (rows.next()) UnitSessionChallenge(unitHandle, id, rows.getString(1), rows.getTimestamp(2).toInstant())
+                else null
+            }
+        }
+    }
+
+    override fun rotateUnitSession(
+        unitHandle: String, newSessionHandle: String, newSessionTokenHash: String, newSessionExpiresAt: Instant,
+    ): UnitRecord? = connection().use {
+        it.prepareStatement(
+            """UPDATE wp_unit SET session_handle = ?, session_token_hash = ?, session_expires_at = ?
+               WHERE unit_handle = ? AND state IN ('OPERATIONAL', 'VALID') RETURNING *""",
+        ).use { statement ->
+            statement.setString(1, newSessionHandle)
+            statement.setString(2, newSessionTokenHash)
+            statement.setString(3, newSessionExpiresAt.toString())
+            statement.setString(4, unitHandle)
+            statement.executeQuery().use { rows -> if (rows.next()) unit(rows) else null }
+        }
+    }
 
     override fun saveAppleAppAttestChallenge(challenge: AppleAppAttestChallenge, now: Instant): Boolean = connection().use {
         it.prepareStatement(
@@ -1027,6 +1105,7 @@ class JdbcWalletRepository internal constructor(
         val requiredTables = setOf(
             "wp_bootstrap", "wp_unit", "wp_issuer_nonce", "wp_status_index", "wp_issuance_process",
             "wp_issuance_leg", "wp_target_key", "wp_cleanup", "wp_lifecycle_state", "wp_lifecycle_outbox",
+            "wp_unit_session_challenge",
         )
     }
 

@@ -48,6 +48,15 @@ data class UnitRecord(
     val sessionExpiresAt: Instant,
 )
 
+data class UnitSessionChallenge(
+    val unitHandle: String,
+    val id: String,
+    val value: String,
+    val expiresAt: Instant,
+)
+
+internal data class UnitSession(val unit: UnitRecord, val token: String)
+
 data class VerifiedDeviceEvidence(
     val unitHandle: String,
     val challenge: String,
