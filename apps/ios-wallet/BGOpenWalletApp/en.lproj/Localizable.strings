@@ -12,6 +12,7 @@
 "activation.device.detail" = "Confirm access to this device with its passcode or biometrics.";
 "activation.documents" = "Open documents";
 "activation.failed" = "Activation failed";
+"activation.reenrollmentRequired" = "Set up this device again";
 "activation.finish" = "Activate wallet";
 "activation.ready" = "Ready to activate";
 "activation.recovery" = "Recovery passkey";

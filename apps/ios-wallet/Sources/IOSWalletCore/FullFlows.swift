@@ -141,6 +141,43 @@ public struct PeerEngagement: Equatable, Sendable {
 
 public struct PeerDisclosure: Equatable, Sendable {
     public let ageOver18: Bool
+    public let encryptedResponse: Data?
+    let holderProof: PeerAgeHolderProof?
+
+    init(ageOver18: Bool, encryptedResponse: Data? = nil, holderProof: PeerAgeHolderProof? = nil) {
+        self.ageOver18 = ageOver18
+        self.encryptedResponse = encryptedResponse
+        self.holderProof = holderProof
+    }
+}
+
+struct PeerAgeHolderProof: Equatable, Sendable {
+    let attestation: Data
+    let publicKey: WalletECPublicKey
+    let signature: Data
+
+    static func message(qrURI: String, attestation: Data) throws -> Data {
+        try CanonicalJSON.encode([
+            "domain": "BGOW_PEER_AGE_HOLDER_V1",
+            "age_over_18": true,
+            "engagement_sha256": WalletEncoding.sha256Hex(Data(qrURI.utf8)),
+            "credential_sha256": WalletEncoding.sha256Hex(attestation),
+        ] as [String: Any])
+    }
+
+    func verify(qrURI: String) throws {
+        let message = try Self.message(qrURI: qrURI, attestation: attestation)
+        guard WalletECDSA.verifyDER(signature, data: message, publicKey: publicKey)
+        else { throw WalletIssue.invalidSignature }
+    }
+
+    var cbor: Data {
+        CborEncoding.map([
+            (CborEncoding.text("credential"), CborEncoding.bytes(attestation)),
+            (CborEncoding.text("public_key_spki_der"), CborEncoding.bytes(publicKey.spkiDER)),
+            (CborEncoding.text("proof_signature"), CborEncoding.bytes(signature)),
+        ])
+    }
 }
 
 struct PeerFlow {
@@ -162,9 +199,11 @@ struct PeerFlow {
         return PeerEngagement(qrURI: engagement.qrURI, expires: expiry)
     }
 
-    mutating func authorize(qrURI: String, trust: PeerTrust, consent: Bool, now: Date) throws -> PeerDisclosure? {
+    mutating func authorize(qrURI: String, trust: PeerTrust, consent: Bool, clock: () -> Date,
+                            makeHolderProof: (() throws -> PeerAgeHolderProof)? = nil) throws -> PeerDisclosure? {
         guard let current = holder, current.engagement.qrURI == qrURI else { throw WalletIssue.replay }
         holder = nil
+        let now = clock()
         guard now < current.expiry else { throw WalletIssue.requestExpired }
         let digest = try WalletEncoding.sha256Hex(Data(qrURI.utf8))
         var status = try issueStatus(trust, binding: digest, now: now)
@@ -173,10 +212,16 @@ struct PeerFlow {
         guard consent else { return nil }
         let peer = try WalletECDSA.generate()
         let session = try current.engagement.establish(readerSessionPublicKey: peer.publicKey)
-        var message = CborEncoding.map([(CborEncoding.text("age_over_18"), Data([0xf5]))])
+        let proof = try makeHolderProof?()
+        try proof?.verify(qrURI: qrURI)
+        try Task.checkCancellation()
+        guard clock() < current.expiry else { throw WalletIssue.requestExpired }
+        var fields = [(CborEncoding.text("age_over_18"), Data([0xf5]))]
+        if let proof { fields.append((CborEncoding.text("holder_proof"), proof.cbor)) }
+        var message = CborEncoding.map(fields)
         defer { message.eraseWalletBytes() }
-        _ = try session.encryptDeviceResponse(message)
-        return PeerDisclosure(ageOver18: true)
+        let response = try session.encryptDeviceResponse(message)
+        return PeerDisclosure(ageOver18: true, encryptedResponse: response.encoded, holderProof: proof)
     }
 
     mutating func fixture(trust: PeerTrust, now: Date) throws -> Data {

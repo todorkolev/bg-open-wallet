@@ -14,7 +14,7 @@ struct ActivationView: View {
                 WalletSectionTitle("activation.title")
                 WalletStatus(key: "activation." + model.state.snapshot.activation.rawValue, icon: "lock.shield")
                 switch model.state.snapshot.activation {
-                case .device, .failed, .cancelled:
+                case .device, .failed, .cancelled, .reenrollmentRequired:
                     WalletLabel("activation.device.detail")
                     WalletAction(key: "activation.device.action", icon: "key", disabled: model.state.isRunning()) {
                         enrollmentTask = Task {
@@ -23,8 +23,10 @@ struct ActivationView: View {
                                 enrollmentChallenge = challenge
                                 do {
                                     try Task.checkCancellation()
+                                    let keyReference = try await gateway.activationKeyReference(challenge: challenge)
                                     let evidence = try await SecureEnclaveOperationFacade.enroll(
-                                        challenge: challenge, reason: walletText("activation.device.action", language),
+                                        challenge: challenge, keyReference: keyReference,
+                                        reason: walletText("activation.device.action", language),
                                         staging: enrollmentKeys
                                     )
                                     try Task.checkCancellation()

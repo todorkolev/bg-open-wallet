@@ -76,7 +76,7 @@ struct BGOpenWalletApp: App {
                                                 hardware: SecureEnclaveOperationFacade.physicalKeys)
             #endif
             let live = LiveSyntheticHTTPGateway(transport: PinnedWalletTransport(), catalogue: liveCatalogue(storage: storage),
-                                                storage: storage)
+                                                storage: storage, enrollmentKeys: keys)
             enrollmentKeys = keys
             model = WalletViewModel(demo: demo, live: live, locale: language)
             loadFailed = false

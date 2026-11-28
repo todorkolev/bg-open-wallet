@@ -4,8 +4,7 @@ public enum AppAttestEnvironment: String, Sendable {
     case development
     case production
 
-    /// Apple distribution can override the development entitlement. Read the
-    /// environment from the returned authenticator data's fixed AAGUID field.
+    /// Read the environment from the returned authenticator data's fixed AAGUID field.
     public init(attestationObject: Data) throws {
         var reader = CoseReader(attestationObject)
         guard try reader.readHead(major: 5) == 3 else { throw AppAttestError.invalidEvidence }
@@ -173,5 +172,31 @@ public actor AppAttestEnrollment {
             keyId: keyId, assertionObjectBase64: object.base64EncodedString(),
             clientDataHashBase64: hash.base64EncodedString()
         ))
+    }
+
+    /// An existing wallet can enroll App Attest after proving possession of its stored Secure Enclave key.
+    public func authorizeUnit(challenge: String, unit: WalletUnitSummary,
+                              hardware: any PhysicalSecureEnclaveBridge) async throws -> WalletDeviceEvidence {
+        guard let reference = unit.keyReference else { throw WalletIssue.reauthentication }
+        let message = WalletDeviceEvidence.message(challenge: challenge, keyReference: reference)
+        let signing = Task.detached(priority: .userInitiated) {
+            let handle = try hardware.openUnitKey(id: reference, expectedDigest: unit.keyDigest)
+            let publicKey = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: handle))
+            return (publicKey, try hardware.signFresh(message, with: handle))
+        }
+        let (publicKey, signature) = try await withTaskCancellationHandler {
+            try await signing.value
+        } onCancel: {
+            signing.cancel()
+        }
+        let integrity: AppIntegritySignal
+        do {
+            integrity = try await assertion(challenge: challenge, unitHandle: reference, requestData: message)
+        } catch AppAttestError.notEnrolled {
+            _ = try await enroll(challenge: challenge, unitHandle: reference, requestData: message)
+            integrity = try await assertion(challenge: challenge, unitHandle: reference, requestData: message)
+        }
+        return WalletDeviceEvidence(publicKey: publicKey, signature: signature, keyReference: reference,
+                                    keyLane: .physicalSecureEnclave, appIntegrity: integrity)
     }
 }

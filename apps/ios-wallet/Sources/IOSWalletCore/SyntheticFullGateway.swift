@@ -87,9 +87,36 @@ extension SyntheticDemoGateway {
 
     public func authorizePeer(qrURI: String, trust: PeerTrust, consent: Bool) async throws -> PeerDisclosure? {
         try requireActive()
-        return try recorded(.peer, denied: !consent) {
-            _ = try activeAge()
-            return try peer.authorize(qrURI: qrURI, trust: trust, consent: consent, now: clock())
+        let hasHardwareBinding = hardware != nil || vault.ageProofs.contains { $0.hardwareKeyID != nil }
+        guard consent, hasHardwareBinding else {
+            return try recorded(.peer, denied: !consent) {
+                _ = try activeAge()
+                return try peer.authorize(qrURI: qrURI, trust: trust, consent: consent, clock: clock)
+            }
+        }
+        var flow = peer
+        defer { peer = flow }
+        do {
+            let document = try activeAge()
+            guard let hardware else { throw WalletIssue.reauthentication }
+            let issuer = membershipIssuer.key.publicKey
+            let clock = self.clock
+            return try consumeAgeHolder(activity: .peer) { ordinal, entry, keyID in
+                guard let disclosure = try flow.authorize(qrURI: qrURI, trust: trust, consent: true, clock: clock, makeHolderProof: {
+                    let handle = try hardware.openKey(id: keyID, purpose: .holder)
+                    let key = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: handle))
+                    try DemoAgeProof.verifyHolder(entry: entry, holder: key, document: document, ordinal: ordinal,
+                                                  issuer: issuer)
+                    let message = try PeerAgeHolderProof.message(qrURI: qrURI, attestation: entry.attestation)
+                    let signature = try hardware.signFresh(message, with: handle)
+                    guard document.isValid(at: clock()) else { throw WalletIssue.requestExpired }
+                    return PeerAgeHolderProof(attestation: entry.attestation, publicKey: key, signature: signature)
+                }) else { throw WalletIssue.invalidTransition }
+                return disclosure
+            }
+        } catch {
+            try record(.peer, .failure, reason: WalletIssuePresentation.code(for: error))
+            throw error
         }
     }
 

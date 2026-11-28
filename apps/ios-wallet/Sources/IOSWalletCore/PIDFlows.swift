@@ -151,9 +151,7 @@ public enum WIAProofOfPossession {
     ) throws -> Data {
         try WalletEncoding.requireVisibleASCII(clientID, bytes: 1...512, field: "WIA PoP issuer")
         try WalletEncoding.requireVisibleASCII(audience, bytes: 1...512, field: "WIA PoP audience")
-        let handle = try hardware.openKey(id: unitKeyID, purpose: .unit)
-        let spki = try hardware.publicKey(for: handle)
-        try requireContract(spki == expectedKey.spkiDER, "WIA PoP unit binding mismatch")
+        let handle = try hardware.openUnitKey(id: unitKeyID, expectedDigest: WalletEncoding.sha256Hex(expectedKey.spkiDER))
         let claims: [String: Any] = ["iss": clientID, "aud": audience, "iat": issuedAt, "jti": try walletReference()]
         return try WalletFixtureJWS.sign(type: type, claims: claims) {
             try ECDSASignatureCodec.derToRawLowS(hardware.signFresh($0, with: handle))

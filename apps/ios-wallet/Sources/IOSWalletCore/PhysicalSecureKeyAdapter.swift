@@ -9,8 +9,24 @@ public enum WalletKeyPurpose: String, Sendable, CaseIterable {
 public protocol PhysicalSecureEnclaveBridge: SecureKeyAdapter, Sendable {
     func createKey(id: String, purpose: WalletKeyPurpose) throws -> OpaqueKeyHandle
     func openKey(id: String, purpose: WalletKeyPurpose) throws -> OpaqueKeyHandle
+    func openUnitKey(id: String, expectedDigest: String) throws -> OpaqueKeyHandle
     func removeKey(id: String, purpose: WalletKeyPurpose) throws
     func signFresh(_ payload: Data, with handle: OpaqueKeyHandle) throws -> Data
+}
+
+public extension PhysicalSecureEnclaveBridge {
+    func openUnitKey(id: String, expectedDigest: String) throws -> OpaqueKeyHandle {
+        let handle = try openKey(id: id, purpose: .unit)
+        try requireUnitKeyDigest(publicKey(for: handle), expected: expectedDigest)
+        return handle
+    }
+}
+
+public enum SecureEnclaveKeyLookupError: Error, Equatable, Sendable { case notFound }
+
+private func requireUnitKeyDigest(_ spki: Data, expected: String) throws {
+    let digest = try WalletEncoding.sha256Hex(spki)
+    try requireContract(digest == expected, "hardware unit key binding mismatch")
 }
 
 /// Platform operations expose public material and signatures only. Every sign call
@@ -71,11 +87,26 @@ open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sen
 
     public final func openKey(id: String, purpose: WalletKeyPurpose) throws -> OpaqueKeyHandle {
         let tag = try Self.tag(id: id, purpose: purpose)
+        return try lock.withLock { try open(tag: tag) }
+    }
+
+    public final func openUnitKey(id: String, expectedDigest: String) throws -> OpaqueKeyHandle {
+        let tag = try Self.tag(id: id, purpose: .unit)
         return try lock.withLock {
-            try requireContract(!pendingRemoval.contains(tag), "hardware key is being removed")
-            if let key = keys[tag] { return key.handle }
-            return try register(tag: tag, spki: operations.readPublicKey(tag: tag))
+            do { return try open(tag: tag, expectedDigest: expectedDigest) }
+            catch SecureEnclaveKeyLookupError.notFound {
+                return try open(tag: "bg.openwallet.unit." + id, expectedDigest: expectedDigest)
+            }
         }
+    }
+
+    private func open(tag: String, expectedDigest: String? = nil) throws -> OpaqueKeyHandle {
+        try requireContract(!pendingRemoval.contains(tag), "hardware key is being removed")
+        let existing = keys[tag]
+        let spki = try existing?.publicKey.spkiDER ?? operations.readPublicKey(tag: tag)
+        if let expectedDigest { try requireUnitKeyDigest(spki, expected: expectedDigest) }
+        if let existing { return existing.handle }
+        return try register(tag: tag, spki: spki)
     }
 
     public final func publicKey(for handle: OpaqueKeyHandle) throws -> Data {
@@ -111,7 +142,7 @@ open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sen
     }
 
     private static func tag(id: String, purpose: WalletKeyPurpose) throws -> String {
-        try WalletEncoding.requireVisibleASCII(id, bytes: 1...96, field: "key id")
+        try WalletEncoding.requireVisibleASCII(id, bytes: 1...128, field: "key id")
         return "bg.openwallet.se.\(purpose.rawValue).\(id)"
     }
 

@@ -118,9 +118,8 @@ final class DemoPIDTransaction {
     private func provePossession(ordinal: Int, nonce: String, issuedAt: Int64, hardware: any PhysicalSecureEnclaveBridge,
                                  unit: WalletUnitSummary) throws -> String {
         guard holderKeyIDs.indices.contains(ordinal), let unitID = unit.keyReference else { throw WalletIssue.reauthentication }
-        let unitHandle = try hardware.openKey(id: unitID, purpose: .unit)
+        let unitHandle = try hardware.openUnitKey(id: unitID, expectedDigest: unit.keyDigest)
         let unitKey = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: unitHandle))
-        guard try WalletEncoding.sha256Hex(unitKey.spkiDER) == unit.keyDigest else { throw WalletIssue.reauthentication }
         let holderHandle: OpaqueKeyHandle
         if let existing = holderHandles[ordinal] {
             holderHandle = existing
@@ -409,14 +408,7 @@ enum DemoAgeProof {
             holder = key.publicKey
             sign = { try WalletECDSA.signRaw($0, with: key) }
         }
-        let claims = try WalletFixtureJWS.verify(entry.attestation, type: "synthetic-age-pool+jwt", key: issuer)
-        guard Set(claims.keys) == ["profile", "predicate", "credential", "ordinal", "exp", "holder"],
-              claims["profile"] as? String == AgePredicateRequest.profile,
-              claims["predicate"] as? String == AgePredicateRequest.name, claims["credential"] as? String == document.id,
-              try CanonicalJSON.integer(claims, "ordinal") == ordinal,
-              try CanonicalJSON.integer(claims, "exp") == Int(document.expires.timeIntervalSince1970),
-              try claims["holder"] as? String == holder.rfc7638Thumbprint
-        else { throw WalletIssue.ageRequired }
+        try verifyHolder(entry: entry, holder: holder, document: document, ordinal: ordinal, issuer: issuer)
         var payload = try CanonicalJSON.encode([
             syntheticFullProfile, AgePredicateRequest.profile, AgePredicateRequest.name,
             request.id, Int(request.expires.timeIntervalSince1970),
@@ -425,6 +417,18 @@ enum DemoAgeProof {
         var signature = try sign(payload)
         defer { signature.eraseWalletBytes() }
         guard WalletECDSA.verifyRaw(signature, data: payload, publicKey: holder) else { throw WalletIssue.ageRequired }
+    }
+
+    static func verifyHolder(entry: Entry, holder: WalletECPublicKey, document: WalletDocument, ordinal: Int,
+                             issuer: WalletECPublicKey) throws {
+        let claims = try WalletFixtureJWS.verify(entry.attestation, type: "synthetic-age-pool+jwt", key: issuer)
+        guard Set(claims.keys) == ["profile", "predicate", "credential", "ordinal", "exp", "holder"],
+              claims["profile"] as? String == AgePredicateRequest.profile,
+              claims["predicate"] as? String == AgePredicateRequest.name, claims["credential"] as? String == document.id,
+              try CanonicalJSON.integer(claims, "ordinal") == ordinal,
+              try CanonicalJSON.integer(claims, "exp") == Int(document.expires.timeIntervalSince1970),
+              try claims["holder"] as? String == holder.rfc7638Thumbprint
+        else { throw WalletIssue.ageRequired }
     }
 
     static func requireAdmitted(_ snapshot: AdmittedCatalogueSnapshot, now: Date) throws {

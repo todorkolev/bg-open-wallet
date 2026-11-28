@@ -8,7 +8,7 @@ public enum WalletRoute: Hashable, Sendable {
     case fullHub, feature(FullFeature)
 }
 
-public enum WalletActivationStep: String, Sendable { case device, recovery, ready, active, cancelled, failed }
+public enum WalletActivationStep: String, Sendable { case device, recovery, ready, active, cancelled, failed, reenrollmentRequired }
 public enum CredentialKind: String, Codable, CaseIterable, Sendable { case pid, age, membership }
 public enum PIDScenario: String, CaseIterable, Sendable { case standard, invalidNonce, deniedAuthorization, expiredAttestation }
 

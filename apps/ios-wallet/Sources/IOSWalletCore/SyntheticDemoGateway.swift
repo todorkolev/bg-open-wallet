@@ -195,7 +195,15 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         } else {
             vault = DemoVault()
         }
-        activation = vault.units.first?.keyReference == nil ? .device : .active
+        if let unit = vault.units.first, let reference = unit.keyReference {
+            if let hardware, (try? hardware.openUnitKey(id: reference, expectedDigest: unit.keyDigest)) == nil {
+                activation = .reenrollmentRequired
+            } else {
+                activation = .active
+            }
+        } else {
+            activation = .device
+        }
         journal = try Self.loadJournal(from: storage)
         try enrollmentKeys?.reconcile(committed: vault.protectedKeyReferences)
         try? Self.flushActivity(storage: storage, vault: &vault, journal: &journal)
@@ -230,7 +238,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
 
     public func clearSession() async {
         sessionRevision += 1
-        if activation != .active { activation = .device }
+        if activation != .active, activation != .reenrollmentRequired { activation = .device }
         if let reference = activationAttempt?.id { try? enrollmentKeys?.resolve(reference, committed: false) }
         activationAttempt = nil
         authorizations.removeAll()
@@ -490,21 +498,28 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
                                          holderThumbprint: projection.holderThumbprint, hardware: hardware)
             try record(.disclosure)
         case .age:
-            let ordinal = vault.ageUses
-            guard vault.ageProofs.indices.contains(ordinal), let keyID = vault.ageProofs[ordinal].hardwareKeyID
-            else { throw WalletIssue.predicateReplay }
-            let projection = try DemoCredentialProjection.age(vault.ageProofs[ordinal].attestation, document: document,
-                                                               issuer: membershipIssuer.key.publicKey)
-            try replacingHolderKeys(retiring: [keyID], keeping: []) {
+            try consumeAgeHolder(activity: .disclosure) { _, entry, keyID in
+                let projection = try DemoCredentialProjection.age(entry.attestation, document: document,
+                                                                   issuer: membershipIssuer.key.publicKey)
                 try DemoPresentation.consume(request, selected: selected, holderKeyID: keyID,
                                              holderThumbprint: projection.holderThumbprint, hardware: hardware)
-                try updateVault(.disclosure) {
-                    $0.ageProofs[ordinal].hardwareKeyID = nil
-                    $0.ageUses += 1
-                }
             }
         case .membership: throw WalletIssue.invalidTransition
         }
+    }
+
+    func consumeAgeHolder<T>(activity: ActivityKind, use: (Int, DemoAgeProof.Entry, String) throws -> T) throws -> T {
+        let ordinal = vault.ageUses
+        guard vault.ageProofs.indices.contains(ordinal), let keyID = vault.ageProofs[ordinal].hardwareKeyID
+        else { throw WalletIssue.predicateReplay }
+        let result = try use(ordinal, vault.ageProofs[ordinal], keyID)
+        try replacingHolderKeys(retiring: [keyID], keeping: []) {
+            try updateVault(activity) {
+                $0.ageProofs[ordinal].hardwareKeyID = nil
+                $0.ageUses += 1
+            }
+        }
+        return result
     }
 
     private func credentialProjection(for document: WalletDocument) throws -> DemoCredentialProjection {

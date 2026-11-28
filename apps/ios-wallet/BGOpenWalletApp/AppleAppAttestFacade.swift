@@ -17,6 +17,8 @@ struct AppleAppAttestFacade: AppAttestProvider {
         let service = DCAppAttestService.shared
         guard service.isSupported else { throw AppAttestError.unsupported }
         let object = try await service.attestKey(keyId, clientDataHash: clientDataHash)
+        // Development uses Apple's default sandbox to keep the qualification
+        // entitlement allowlist at five keys. The returned AAGUID gives the runtime environment.
         return try (object, AppAttestEnvironment(attestationObject: object))
     }
 

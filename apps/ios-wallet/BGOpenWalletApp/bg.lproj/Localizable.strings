@@ -12,6 +12,7 @@
 "activation.device.detail" = "Потвърдете достъпа си до устройството с неговия код или с биометрия.";
 "activation.documents" = "Отвори документите";
 "activation.failed" = "Активирането е неуспешно";
+"activation.reenrollmentRequired" = "Настройте устройството отново";
 "activation.finish" = "Активирай портфейла";
 "activation.ready" = "Готов за активиране";
 "activation.recovery" = "Ключ за възстановяване";

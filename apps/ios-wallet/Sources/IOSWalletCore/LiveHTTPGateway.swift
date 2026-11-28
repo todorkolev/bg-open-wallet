@@ -8,6 +8,7 @@ public protocol WalletFlowGateway: Sendable {
     func snapshot() async -> WalletSnapshot
     func clearSession() async
     func beginActivation() async throws -> String
+    func activationKeyReference(challenge: String) async throws -> String
     func submitDeviceEvidence(_ evidence: WalletDeviceEvidence) async throws
     func confirmRecovery() async throws
     func finishActivation(failBootstrap: Bool) async throws
@@ -54,6 +55,7 @@ public extension WalletFlowGateway {
     func snapshot() async -> WalletSnapshot { .empty }
     func clearSession() async {}
     func beginActivation() async throws -> String { throw WalletIssue.liveUnavailable }
+    func activationKeyReference(challenge: String) async throws -> String { challenge }
     func submitDeviceEvidence(_ evidence: WalletDeviceEvidence) async throws { throw WalletIssue.liveUnavailable }
     func confirmRecovery() async throws { throw WalletIssue.liveUnavailable }
     func finishActivation(failBootstrap: Bool) async throws { throw WalletIssue.liveUnavailable }
@@ -174,6 +176,48 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
     private let membership: (any LiveMembershipAuthorizer)?
     private let storage: any DemoWalletStorage
     private let clock: @Sendable () -> Date
+    private let enrollmentKeys: EnrollmentKeyStaging?
+
+    private struct Bootstrap: Decodable {
+        let attemptId: String
+        let bindingSecret: String
+        let deviceChallenge: String
+        let unitHandle: String
+        let accountHandle: String
+        let webauthnChallenge: String
+        let expiresAt: Date
+    }
+
+    private struct ActivationReply: Decodable {
+        let state: String
+        let unitHandle: String
+        let accountHandle: String
+        let sessionToken: String?
+        let sessionHandle: String?
+        let sessionExpiresAt: Date?
+    }
+
+    private struct AssertionChallenge: Decodable {
+        let challengeId: String
+        let challenge: String
+        let expiresAt: Date
+    }
+
+    private struct AssertionReply: Decodable {
+        let assuranceClaim: String
+        let platformVerdict: String
+        let signalRole: String
+        let signCount: Int
+    }
+
+    private var bootstrap: Bootstrap?
+    private var activationEvidence: (proof: WalletDeviceEvidence, attestation: AppAttestAttestation, digest: String)?
+    private var registration: (clientDataJSON: Data, attestationObject: Data)?
+    private var liveActivation: (reply: ActivationReply, unit: WalletUnitSummary)?
+    private var activationStep: WalletActivationStep = .device
+    private var activationRevision = 0
+    private var activationBusy = false
+    private var assertionBusy = false
 
     private struct MembershipPoll: Codable {
         let authorizationReference: String
@@ -224,18 +268,207 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
     public init(transport: any WalletHTTPTransport, catalogue: CatalogueAdmission? = nil,
                 authorizer: (any LivePresentationAuthorizer)? = nil, membership: (any LiveMembershipAuthorizer)? = nil,
                 storage: any DemoWalletStorage = EphemeralDemoWalletStorage(),
+                enrollmentKeys: EnrollmentKeyStaging? = nil,
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.transport = transport
         self.catalogue = catalogue
         self.authorizer = authorizer
         self.membership = membership
         self.storage = storage
+        self.enrollmentKeys = enrollmentKeys
         self.clock = clock
     }
 
     public func clearSession() async {
         revision += 1
+        try? resetActivation(to: .device)
+        liveActivation = nil
         await cancelDisclosure()
+    }
+
+    public func snapshot() async -> WalletSnapshot {
+        WalletSnapshot(activation: activationStep, documents: [], history: [],
+                       units: liveActivation.map { [$0.unit] } ?? [], quarantine: nil)
+    }
+
+    public func beginActivation() async throws -> String {
+        guard !activationBusy, liveActivation == nil else { throw WalletIssue.invalidTransition }
+        try resetActivation(to: .device)
+        activationBusy = true
+        defer { activationBusy = false }
+        let epoch = activationRevision
+        let response = try await request(.walletProvider, path: "/v1/bootstrap", body: Data("{}".utf8))
+        try Task.checkCancellation()
+        guard activationRevision == epoch else { throw WalletIssue.requestExpired }
+        let next = try Self.decodeProviderReply(Bootstrap.self, response)
+        guard clock() < next.expiresAt,
+              fullyMatches(next.unitHandle, "[A-Za-z0-9_-]{1,128}"),
+              [next.attemptId, next.bindingSecret, next.deviceChallenge, next.accountHandle, next.webauthnChallenge]
+                .allSatisfy({ !$0.isEmpty })
+        else { throw LiveWalletError.unexpectedResponse }
+        try enrollmentKeys?.stage(next.unitHandle)
+        bootstrap = next
+        return next.deviceChallenge
+    }
+
+    public func activationKeyReference(challenge: String) async throws -> String {
+        try currentBootstrap(deviceChallenge: challenge).unitHandle
+    }
+
+    public func activationWebAuthnChallenge(deviceChallenge: String) throws -> String {
+        try currentBootstrap(deviceChallenge: deviceChallenge).webauthnChallenge
+    }
+
+    private func currentBootstrap(deviceChallenge: String) throws -> Bootstrap {
+        guard let bootstrap, bootstrap.deviceChallenge == deviceChallenge, clock() < bootstrap.expiresAt
+        else { throw WalletIssue.requestExpired }
+        return bootstrap
+    }
+
+    public func submitDeviceEvidence(_ evidence: WalletDeviceEvidence) async throws {
+        guard activationStep == .device, let bootstrap, clock() < bootstrap.expiresAt
+        else { throw WalletIssue.requestExpired }
+        guard evidence.keyLane == .physicalSecureEnclave, evidence.keyReference == bootstrap.unitHandle,
+              let attestation = evidence.appIntegrity?.attestation
+        else { throw WalletIssue.reauthentication }
+        let digest = try evidence.verify(challenge: bootstrap.deviceChallenge)
+        try evidence.requireAppIntegrity(challenge: bootstrap.deviceChallenge, operation: .enrollment)
+        activationEvidence = (evidence, attestation, digest)
+        activationStep = .ready
+    }
+
+    public func submitWebAuthnRegistration(challenge: String, clientDataJSON: Data, attestationObject: Data) throws {
+        guard !activationBusy, let bootstrap, bootstrap.webauthnChallenge == challenge, clock() < bootstrap.expiresAt
+        else { throw WalletIssue.requestExpired }
+        guard !clientDataJSON.isEmpty, !attestationObject.isEmpty else { throw WalletIssue.invalidTransition }
+        registration = (clientDataJSON, attestationObject)
+    }
+
+    public func finishActivation(failBootstrap: Bool) async throws {
+        guard !activationBusy, liveActivation == nil else { throw WalletIssue.invalidTransition }
+        if failBootstrap {
+            try resetActivation(to: .failed)
+            throw WalletIssue.bootstrapFailed
+        }
+        activationBusy = true
+        defer { activationBusy = false }
+        let epoch = activationRevision
+        do {
+            guard let bootstrap, let evidence = activationEvidence else { throw WalletIssue.invalidTransition }
+            guard clock() < bootstrap.expiresAt else { throw WalletIssue.requestExpired }
+            var fields: [String: Any] = [
+                "attempt_id": bootstrap.attemptId,
+                "binding_secret": bootstrap.bindingSecret,
+                "physical_device_evidence": [
+                    "platform": "IOS_APP_ATTEST",
+                    "assurance_claim": "NONE",
+                    "unit_handle": bootstrap.unitHandle,
+                    "key_id": evidence.proof.keyReference,
+                    "public_key_spki_der": evidence.proof.publicKey.spkiDER.base64EncodedString(),
+                    "proof_signature": evidence.proof.signature.base64EncodedString(),
+                    "user_control": true,
+                    "app_integrity": [
+                        "assurance_claim": "NONE",
+                        "key_id": evidence.attestation.keyId,
+                        "attestation_object": evidence.attestation.attestationObjectBase64,
+                    ],
+                ],
+            ]
+            if let registration {
+                fields["client_data_json"] = WalletEncoding.base64URL(registration.clientDataJSON)
+                fields["attestation_object"] = WalletEncoding.base64URL(registration.attestationObject)
+            }
+            let response = try await request(.walletProvider, path: "/v1/bootstrap/activate", body: CanonicalJSON.encode(fields))
+            try Task.checkCancellation()
+            guard activationRevision == epoch else { throw WalletIssue.requestExpired }
+            let reply = try Self.decodeProviderReply(ActivationReply.self, response)
+            guard ["OPERATIONAL", "VALID"].contains(reply.state),
+                  reply.unitHandle == bootstrap.unitHandle, reply.accountHandle == bootstrap.accountHandle
+            else { throw LiveWalletError.unexpectedResponse }
+            if let token = reply.sessionToken {
+                try WalletEncoding.requireVisibleASCII(token, bytes: 1...16_384, field: "session token")
+            }
+            let unit = WalletUnitSummary(id: reply.unitHandle, keyDigest: evidence.digest, keyReference: reply.unitHandle)
+            try? resetActivation(to: .active, committed: true)
+            liveActivation = (reply, unit)
+        } catch {
+            if activationRevision == epoch { try? resetActivation(to: .failed) }
+            throw error
+        }
+    }
+
+    public func cancelActivation() async throws {
+        guard liveActivation == nil else { throw WalletIssue.invalidTransition }
+        try resetActivation(to: .cancelled)
+    }
+
+    public func discardActivation(challenge: String) async {
+        guard bootstrap?.deviceChallenge == challenge else { return }
+        try? resetActivation(to: .cancelled)
+    }
+
+    private func resetActivation(to step: WalletActivationStep, committed: Bool = false) throws {
+        let unit = bootstrap?.unitHandle
+        activationRevision += 1
+        bootstrap = nil
+        activationEvidence = nil
+        registration = nil
+        activationStep = step
+        if let unit { try enrollmentKeys?.resolve(unit, committed: committed) }
+    }
+
+    public func submitAppAttestAssertion(using enrollment: AppAttestEnrollment, requestData: Data = Data()) async throws {
+        guard !assertionBusy else { throw WalletIssue.invalidTransition }
+        guard let reply = liveActivation?.reply, let token = reply.sessionToken,
+              reply.sessionExpiresAt.map({ clock() < $0 }) != false
+        else { throw LiveWalletError.authorizationRequired }
+        assertionBusy = true
+        defer { assertionBusy = false }
+        let epoch = activationRevision
+        let headers = ["Authorization": "Bearer " + token]
+        let route = "/v1/device-evidence/apple-assertion"
+        let response = try await exchange(.walletProvider, path: route + "/challenge", body: Data("{}".utf8), headers: headers)
+        let challenge = try Self.decodeProviderReply(AssertionChallenge.self, response.body)
+        try requireAssertionSession(epoch, reply: reply, challenge: challenge)
+        let signal = try await enrollment.assertion(challenge: challenge.challenge, unitHandle: reply.unitHandle,
+                                                     requestData: requestData)
+        try requireAssertionSession(epoch, reply: reply, challenge: challenge)
+        guard let assertion = signal.assertion else { throw AppAttestError.invalidEvidence }
+        let body = try CanonicalJSON.encode([
+            "challenge_id": challenge.challengeId,
+            "key_id": assertion.keyId,
+            "assertion_object": assertion.assertionObjectBase64,
+            "request_sha256": WalletEncoding.sha256Hex(requestData),
+        ])
+        let result = try await exchange(.walletProvider, path: route, body: body, headers: headers)
+        try requireAssertionSession(epoch, reply: reply, challenge: challenge)
+        let verdict = try Self.decodeProviderReply(AssertionReply.self, result.body)
+        guard verdict.assuranceClaim == "NONE", verdict.platformVerdict == "UNVERIFIED",
+              verdict.signalRole == "APP_INTEGRITY_RISK_SIGNAL", verdict.signCount >= 1
+        else { throw LiveWalletError.unexpectedResponse }
+    }
+
+    private func requireAssertionSession(_ epoch: Int, reply: ActivationReply, challenge: AssertionChallenge) throws {
+        try Task.checkCancellation()
+        guard activationRevision == epoch, clock() < challenge.expiresAt,
+              reply.sessionExpiresAt.map({ clock() < $0 }) != false, !challenge.challengeId.isEmpty
+        else { throw WalletIssue.requestExpired }
+    }
+
+    private static func decodeProviderReply<T: Decodable>(_ type: T.Type, _ body: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let value = try decoder.singleValueContainer().decode(String.self)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions.insert(.withFractionalSeconds)
+            if let date = formatter.date(from: value) { return date }
+            formatter.formatOptions.remove(.withFractionalSeconds)
+            guard let date = formatter.date(from: value) else { throw LiveWalletError.unexpectedResponse }
+            return date
+        }
+        do { return try decoder.decode(type, from: body) }
+        catch { throw LiveWalletError.unexpectedResponse }
     }
 
     public func cancelDisclosure() async {

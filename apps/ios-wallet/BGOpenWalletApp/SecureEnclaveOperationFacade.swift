@@ -14,19 +14,32 @@ protocol WalletOperationSigner {
 
 @MainActor
 enum SecureEnclaveOperationFacade {
-    static func enroll(challenge: String, reason: String, staging: EnrollmentKeyStaging?,
+    static func enroll(challenge: String, keyReference: String? = nil, reason: String, staging: EnrollmentKeyStaging?,
                        signer: (any WalletOperationSigner)? = nil) async throws -> WalletDeviceEvidence {
         try await (signer ?? PlatformOperationSigner(staging: staging)).sign(
-            challenge: challenge, keyReference: challenge, reason: reason, enroll: true
+            challenge: challenge, keyReference: keyReference ?? challenge, reason: reason, enroll: true
         )
     }
 
     static func authorize(challenge: String, reason: String, unit: WalletUnitSummary?,
                           signer: (any WalletOperationSigner)? = nil) async throws -> WalletDeviceEvidence {
-        guard let reference = unit?.keyReference else { throw WalletIssue.reauthentication }
-        return try await (signer ?? PlatformOperationSigner()).sign(
+        guard let unit, let reference = unit.keyReference else { throw WalletIssue.reauthentication }
+        if let signer {
+            return try await signer.sign(challenge: challenge, keyReference: reference, reason: reason, enroll: false)
+        }
+        #if targetEnvironment(simulator)
+        return try await PlatformOperationSigner().sign(
             challenge: challenge, keyReference: reference, reason: reason, enroll: false
         )
+        #else
+        do {
+            return try await appAttest.authorizeUnit(challenge: challenge, unit: unit, hardware: physicalKeys)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw WalletIssue.reauthentication
+        }
+        #endif
     }
 
     #if os(iOS) && !targetEnvironment(simulator)
@@ -82,17 +95,11 @@ private struct PlatformOperationSigner: WalletOperationSigner {
         let signature = try key.signature(for: message).derRepresentation
         return WalletDeviceEvidence(publicKey: publicKey, signature: signature, keyReference: keyReference)
         #else
+        guard enroll, let staging else { throw WalletIssue.storage }
         let keys = SecureEnclaveOperationFacade.physicalKeys
-        let staging = self.staging
         let signing = Task.detached(priority: .userInitiated) {
-            let handle: OpaqueKeyHandle
-            if enroll {
-                guard let staging else { throw WalletIssue.storage }
-                handle = try staging.withStagedKey(keyReference) {
-                    try keys.createKey(id: keyReference, purpose: .unit)
-                }
-            } else {
-                handle = try keys.openKey(id: keyReference, purpose: .unit)
+            let handle = try staging.withStagedKey(keyReference) {
+                try keys.createKey(id: keyReference, purpose: .unit)
             }
             let publicKey = try WalletECDSA.publicKey(fromSPKI: keys.publicKey(for: handle))
             return (publicKey, try keys.signFresh(message, with: handle))
@@ -104,15 +111,9 @@ private struct PlatformOperationSigner: WalletOperationSigner {
         }
         let integrity: AppIntegritySignal
         do {
-            if enroll {
-                integrity = try await SecureEnclaveOperationFacade.appAttest.enroll(
-                    challenge: challenge, unitHandle: keyReference, requestData: message, staging: staging
-                )
-            } else {
-                integrity = try await SecureEnclaveOperationFacade.appAttest.assertion(
-                    challenge: challenge, unitHandle: keyReference, requestData: message
-                )
-            }
+            integrity = try await SecureEnclaveOperationFacade.appAttest.enroll(
+                challenge: challenge, unitHandle: keyReference, requestData: message, staging: staging
+            )
         } catch is CancellationError {
             throw CancellationError()
         } catch {

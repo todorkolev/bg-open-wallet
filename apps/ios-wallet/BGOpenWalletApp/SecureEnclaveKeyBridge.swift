@@ -95,7 +95,9 @@ private struct AppleSecureEnclaveOperations: SecureEnclaveKeyOperations {
         query[kSecReturnRef] = true
         query[kSecUseAuthenticationContext] = context
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { throw SecureEnclaveKeyLookupError.notFound }
+        guard status == errSecSuccess,
               let result, CFGetTypeID(result) == SecKeyGetTypeID() else { throw WalletIssue.reauthentication }
         let key = result as! SecKey
         try requireEnclave(key)

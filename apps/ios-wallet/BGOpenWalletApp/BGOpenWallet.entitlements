@@ -6,7 +6,5 @@
     <string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>com.apple.developer.associated-domains</key>
     <array><string>applinks:wallet.bg-open-wallet.test?mode=developer</string></array>
-    <key>com.apple.developer.devicecheck.appattest-environment</key>
-    <string>development</string>
 </dict>
 </plist>
