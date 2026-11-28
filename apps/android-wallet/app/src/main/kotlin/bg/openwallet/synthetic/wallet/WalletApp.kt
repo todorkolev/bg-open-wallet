@@ -156,6 +156,7 @@ internal fun WalletApp(
             WalletScreen.ACTIVATION -> {
                 val destination = activationReturn ?: origin
                 if (wallet?.activation?.state == WalletUnitActivationState.OPERATIONAL ||
+                    wallet?.activation?.activationSubmitted == true ||
                     wallet?.activation?.step == ActivationStep.DEVICE) screen = destination
                 else session.run(onDone = { screen = destination }) { cancelActivation() }
             }

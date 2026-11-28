@@ -22,6 +22,7 @@ import java.time.Instant
 /** UI port. Remote providers can suspend for transport without changing screen or consent state. */
 internal interface WalletFlowGateway {
     val full: FullFlowGateway
+    fun close() = Unit
     suspend fun snapshot(): WalletSnapshot
     suspend fun beginActivation(): ActivationProgress
     suspend fun confirmRecovery(): ActivationProgress
@@ -60,6 +61,7 @@ internal data class ActivationProgress(
     val expiresAt: Instant? = null,
     val sessionHandle: String? = null,
     val sessionExpiresAt: Instant? = null,
+    val activationSubmitted: Boolean = false,
 )
 
 internal enum class CredentialKind { PID, AGE, MEMBERSHIP }

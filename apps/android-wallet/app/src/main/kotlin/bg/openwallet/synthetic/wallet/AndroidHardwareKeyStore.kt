@@ -68,6 +68,16 @@ internal class AndroidHardwareKeyStore(
         }
     }
 
+    /** Resumes a locally staged activation if Android stopped before the wire request was saved. */
+    fun stageUnitActivation(unitId: String, keyId: String, challenge: ByteArray): HardwareKeyAttestation = synchronized(lock) {
+        val purpose = WalletKeyPurpose.UNIT_POP
+        val alias = alias(unitId, purpose, keyId)
+        if (!backend.contains(alias)) return@synchronized create(unitId, purpose, keyId, challenge)
+        val level = HardwareSecurityLevel.entries.firstOrNull { backend.isHardware(alias, false, it) }
+        checkNotNull(level) { "Staged hardware wallet key unavailable" }
+        PhysicalKeyAttestationParser.read(keyId, backend.publicKey(alias), level, challenge, backend.certificateChain(alias))
+    }
+
     fun sign(unitId: String, purpose: WalletKeyPurpose, keyId: String, payload: ByteArray): ByteArray {
         val alias = alias(unitId, purpose, keyId)
         if (!purpose.requiresBiometric) return synchronized(lock) {

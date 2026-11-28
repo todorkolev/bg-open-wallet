@@ -15,6 +15,8 @@
     *** destroyPhysicalWalletKey*(...);
     *** revokePhysicalUnitKeys*(...);
     *** resetPhysicalWalletKeys*(...);
+    *** authenticatedWalletProviderRequest*(...);
+    *** clearSession*(...);
     bg.openwallet.androidwallet.PhysicalAndroidKeyBridge signingKeys;
     bg.openwallet.synthetic.wallet.zkp.AgePredicateProver ageProver;
 }

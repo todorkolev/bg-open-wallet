@@ -2,6 +2,7 @@ package bg.openwallet.synthetic.wallet.net
 
 import bg.openwallet.androidwallet.*
 import bg.openwallet.synthetic.wallet.AndroidHardwareKeyStore
+import bg.openwallet.synthetic.wallet.HardwareKeyAttestation
 import bg.openwallet.synthetic.wallet.WalletKeyPurpose
 import bg.openwallet.synthetic.wallet.gateway.*
 import bg.openwallet.synthetic.wallet.json
@@ -21,7 +22,6 @@ import java.time.format.DateTimeParseException
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLException
@@ -69,6 +69,9 @@ internal class LiveSyntheticHttpGateway(
     internal val signingKeys: PhysicalAndroidKeyBridge? = null,
     internal val ageProver: AgePredicateProver? = null,
     private val physicalWalletKeys: AndroidHardwareKeyStore? = null,
+    private val recoveryRegistrar: LiveRecoveryRegistrar? = null,
+    private val fullSelfCareOverlay: Boolean = false,
+    private val activationStore: LiveActivationStateStore = InMemoryLiveActivationStateStore(),
 ) : WalletFlowGateway, FullFlowGateway {
     private val endpoints = if (settings.bases.values.all(String::isBlank)) emptyMap()
         else configuration { settings.endpoints(transport) }
@@ -82,16 +85,19 @@ internal class LiveSyntheticHttpGateway(
         }
     }
     private var activePresentation: String? = null
-    // This lock keeps an in-flight key with the attempt until it commits or is destroyed.
-    private val activationLock = Mutex()
-    private var activation = ActivationProgress(WalletUnitActivationState.INSTALLED)
-    private var pendingBootstrap: PhysicalBootstrap? = null
+    private val activationLock get() = activationStore.lock
+    private var inactiveProgress = ActivationProgress(WalletUnitActivationState.INSTALLED)
+    private val providerSession = LiveProviderSession()
+    private val walletProvider by lazy {
+        val base = endpoints[LiveService.WALLET_PROVIDER] ?: throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
+        WalletProviderTransport(base, transport.userAgent) { pinnedTls }
+    }
 
     override val full: FullFlowGateway get() = this
 
     // A live session starts empty. Demo credentials, activity and pending consent never cross the mode boundary.
     override suspend fun snapshot() = activationLock.withLock {
-        WalletSnapshot(activation, emptyList(), emptyList(), null)
+        WalletSnapshot(activationState().progress(), emptyList(), emptyList(), null)
     }
 
     private suspend fun refreshCatalogue(): CatalogueAdmission {
@@ -362,7 +368,7 @@ internal class LiveSyntheticHttpGateway(
     )
 
     internal suspend fun walletProviderReady() {
-        exchange(LiveService.WALLET_PROVIDER, "/readyz", type = null)
+        walletProvider.exchange("/readyz").requireSuccess()
     }
 
     /** The caller supplies the challenge from its authenticated Wallet Provider session. */
@@ -388,20 +394,7 @@ internal class LiveSyntheticHttpGateway(
             val evidence = withContext(Dispatchers.IO) {
                 val attestation = keys.create(unitId, purpose, keyId, challenge)
                 created = true
-                val message = "bgow-physical-activate-v1\n$unitId\n".toByteArray(Charsets.UTF_8) + attestation.attestationChallenge
-                val signature = keys.sign(unitId, purpose, keyId, message)
-                val base64 = Base64.getEncoder()
-                mapOf(
-                    "platform" to "ANDROID_KEY_ATTESTATION",
-                    "assurance_claim" to attestation.assuranceClaim.name,
-                    "unit_handle" to unitId,
-                    "key_id" to attestation.keyId,
-                    "key_purpose" to purpose.name,
-                    "public_key_spki_der" to base64.encodeToString(attestation.publicKeySpkiDer),
-                    "certificate_chain" to attestation.certificateChainBase64,
-                    "proof_signature" to base64.encodeToString(signature),
-                    "user_control" to true,
-                )
+                physicalDeviceEvidence(keys, unitId, purpose, attestation)
             }
             return submit(evidence)
         } catch (failure: Exception) {
@@ -418,6 +411,28 @@ internal class LiveSyntheticHttpGateway(
             }
             throw refusal
         }
+    }
+
+    private fun physicalDeviceEvidence(
+        keys: AndroidHardwareKeyStore,
+        unitId: String,
+        purpose: WalletKeyPurpose,
+        attestation: HardwareKeyAttestation,
+    ): Map<String, Any> {
+        val message = "bgow-physical-activate-v1\n$unitId\n".toByteArray(Charsets.UTF_8) + attestation.attestationChallenge
+        val signature = keys.sign(unitId, purpose, attestation.keyId, message)
+        val base64 = Base64.getEncoder()
+        return mapOf(
+            "platform" to "ANDROID_KEY_ATTESTATION",
+            "assurance_claim" to attestation.assuranceClaim.name,
+            "unit_handle" to unitId,
+            "key_id" to attestation.keyId,
+            "key_purpose" to purpose.name,
+            "public_key_spki_der" to base64.encodeToString(attestation.publicKeySpkiDer),
+            "certificate_chain" to attestation.certificateChainBase64,
+            "proof_signature" to base64.encodeToString(signature),
+            "user_control" to true,
+        )
     }
 
     /** Signs the supplied proof bytes, returning the DER ECDSA signature from Android Keystore. */
@@ -590,73 +605,281 @@ internal class LiveSyntheticHttpGateway(
 
     private fun unavailable(): Nothing = throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
 
-    private class PhysicalBootstrap(val attemptId: String, val bindingSecret: String, val progress: ActivationProgress)
+    private suspend fun activationState(): LiveActivationState {
+        val state = activationStore.load()
+        val pending = state.pending?.takeIf { it.discard } ?: return state
+        return discardActivation(pending, WalletUnitActivationState.FAILED_NON_OPERATIONAL)
+    }
+
+    private fun LiveActivationState.progress() = unit?.progress() ?: pending?.progress() ?: inactiveProgress
+
+    private fun PendingLiveActivation.progress() = ActivationProgress(
+        WalletUnitActivationState.INSTALLED,
+        step = if (recoveryConfirmed) ActivationStep.COMPLETE else ActivationStep.RECOVERY,
+        unitHandle = unitHandle,
+        accountHandle = accountHandle,
+        deviceChallenge = deviceChallenge,
+        webAuthnChallenge = webauthnChallenge,
+        expiresAt = expiresAt,
+        activationSubmitted = activationRequest != null,
+    )
+
+    private fun OperationalLiveUnit.progress() = ActivationProgress(
+        WalletUnitActivationState.OPERATIONAL,
+        step = ActivationStep.COMPLETE,
+        unitHandle = unitHandle,
+        accountHandle = accountHandle,
+        sessionHandle = sessionHandle,
+        sessionExpiresAt = sessionExpiresAt,
+    )
 
     override suspend fun beginActivation(): ActivationProgress = activationLock.withLock {
+        providerSession.requireOpen()
         requirePhysicalWalletKeys()
-        requireRefusal(activation.state != WalletUnitActivationState.OPERATIONAL)
-        val body = bootstrapResponse("/v1/bootstrap", emptyMap())
-        val bootstrap = PhysicalBootstrap(
-            body.wireAscii("attempt_id", 1..96),
-            body.wireAscii("binding_secret", 1..256),
-            ActivationProgress(
-                WalletUnitActivationState.INSTALLED,
-                step = ActivationStep.COMPLETE,
-                unitHandle = body.wireAscii("unit_handle", 1..96),
-                accountHandle = body.wireAscii("account_handle", 1..96),
-                deviceChallenge = body.wireAscii("device_challenge", 16..128),
-                webAuthnChallenge = body.wireAscii("webauthn_challenge", 1..128),
-                expiresAt = body.wireInstant("expires_at"),
-            ),
+        val state = activationState()
+        requireRefusal(state.unit == null)
+        state.pending?.let {
+            if (it.activationRequest != null || clock.instant().isBefore(it.expiresAt)) return@withLock it.progress()
+            discardActivation(it, WalletUnitActivationState.FAILED_NON_OPERATIONAL)
+        }
+        val body = providerResponse(walletProvider.exchange("/v1/bootstrap", json(emptyMap<String, String>())))
+        val pending = PendingLiveActivation(
+            attemptId = body.wireAscii("attempt_id", 1..96),
+            bindingSecret = body.wireAscii("binding_secret", 1..256),
+            unitHandle = body.wireAscii("unit_handle", 1..96),
+            accountHandle = body.wireAscii("account_handle", 1..96),
+            deviceChallenge = body.wireAscii("device_challenge", 16..128),
+            webauthnChallenge = body.wireAscii("webauthn_challenge", 1..128),
+            expiresAt = body.wireInstant("expires_at"),
+            fullSelfCareOverlay = fullSelfCareOverlay,
         )
-        pendingBootstrap = bootstrap
-        activation = bootstrap.progress
-        activation
+        activationStore.save(LiveActivationState(pending = pending))
+        pending.progress()
     }
 
-    override suspend fun confirmRecovery(): ActivationProgress = unavailable()
+    override suspend fun confirmRecovery(): ActivationProgress = activationLock.withLock {
+        providerSession.requireOpen()
+        val pending = activationState().pending ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        if (pending.recoveryConfirmed) return@withLock pending.progress()
+        if (!clock.instant().isBefore(pending.expiresAt)) throw LiveRefusal(LiveIssue.FLOW_UNAVAILABLE)
+        val registrar = recoveryRegistrar ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        val enrollment = try {
+            registrar.enroll(pending.attemptId, pending.unitHandle, pending.webauthnChallenge)
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            val issue = (failure as? LiveRefusal)?.issue
+            throw LiveRefusal(if (issue == LiveIssue.AUTHORIZATION_REQUIRED) issue else LiveIssue.FLOW_UNAVAILABLE)
+        }
+
+        val confirmed = when (enrollment) {
+            is LiveRecoveryEnrollment.FullSelfCareConfirmed -> {
+                requireRecovery(pending.fullSelfCareOverlay && enrollment.attemptId == pending.attemptId)
+                pending.copy(recoveryConfirmed = true)
+            }
+            is LiveRecoveryEnrollment.WebAuthn -> {
+                val client = enrollment.clientDataJson
+                val attestation = enrollment.attestationObject
+                try {
+                    requireRecovery(!pending.fullSelfCareOverlay && client.size in 1..16_384 && attestation.size in 1..32_768)
+                    val clientData = try {
+                        WalletWireJson.decodeResponseObject(client)
+                    } catch (_: Exception) {
+                        throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+                    }
+                    requireRecovery(clientData["type"] == "webauthn.create" && clientData["challenge"] == pending.webauthnChallenge)
+                    val base64 = Base64.getUrlEncoder().withoutPadding()
+                    pending.copy(
+                        recoveryConfirmed = true,
+                        clientDataJsonBase64Url = base64.encodeToString(client),
+                        attestationObjectBase64Url = base64.encodeToString(attestation),
+                    )
+                } finally {
+                    client.fill(0)
+                    attestation.fill(0)
+                }
+            }
+        }
+        requireRecovery(clock.instant().isBefore(pending.expiresAt))
+        activationStore.save(LiveActivationState(pending = confirmed))
+        confirmed.progress()
+    }
+
+    private fun requireRecovery(allowed: Boolean) {
+        if (!allowed) throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+    }
 
     override suspend fun finishActivation(failBootstrap: Boolean): ActivationProgress = activationLock.withLock {
+        providerSession.requireOpen()
         requirePhysicalWalletKeys()
-        val bootstrap = pendingBootstrap ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
-        pendingBootstrap = null
-        // The attempt is consumed locally even if the transport or provider refuses it.
-        activation = ActivationProgress(WalletUnitActivationState.FAILED_NON_OPERATIONAL, issue = ActivationIssue.BOOTSTRAP_FAILED)
-        if (failBootstrap) return@withLock activation
-
-        val unitHandle = checkNotNull(bootstrap.progress.unitHandle)
-        val accountHandle = checkNotNull(bootstrap.progress.accountHandle)
-        val challenge = checkNotNull(bootstrap.progress.deviceChallenge).toByteArray(Charsets.US_ASCII)
-        activation = withNewPhysicalDeviceEvidence(unitHandle, WalletKeyPurpose.UNIT_POP, "unit-pop-1", challenge) { evidence ->
-            val body = bootstrapResponse("/v1/bootstrap/activate", mapOf(
-                "attempt_id" to bootstrap.attemptId,
-                "binding_secret" to bootstrap.bindingSecret,
-                "physical_device_evidence" to evidence,
-            ))
-            if (body.string("state") != "OPERATIONAL" || body.wireAscii("unit_handle", 1..96) != unitHandle ||
-                body.wireAscii("account_handle", 1..96) != accountHandle
-            ) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-            ActivationProgress(
-                WalletUnitActivationState.OPERATIONAL,
-                step = ActivationStep.COMPLETE,
-                unitHandle = unitHandle,
-                accountHandle = accountHandle,
-                sessionHandle = body["session_handle"]?.let { body.wireAscii("session_handle", 1..96) },
-                sessionExpiresAt = body["session_expires_at"]?.let { body.wireInstant("session_expires_at") },
-            )
+        val state = activationState()
+        // A previous finish may have reconciled the unit before session reauthentication failed.
+        state.unit?.let {
+            requireRefusal(!failBootstrap && !hasCurrentProviderSession(it))
+            return@withLock ensureProviderSession(it).progress()
         }
-        activation
+        val pending = state.pending ?: throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        requireRefusal(pending.recoveryConfirmed)
+        if (failBootstrap) {
+            requireRefusal(pending.activationRequest == null)
+            return@withLock discardActivation(pending, WalletUnitActivationState.FAILED_NON_OPERATIONAL).progress()
+        }
+        if (pending.activationRequest == null && !clock.instant().isBefore(pending.expiresAt)) {
+            discardActivation(pending, WalletUnitActivationState.FAILED_NON_OPERATIONAL)
+            throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
+        }
+        val staged = if (pending.activationRequest == null) stageActivationRequest(pending) else pending
+        val response = walletProvider.exchange("/v1/bootstrap/activate", checkNotNull(staged.activationRequest).copyOf())
+        if (response.status == HttpURLConnection.HTTP_CONFLICT && response.body.isNotEmpty()) {
+            if (providerJson(response.body)["code"] == "WUA_AMBIGUOUS_RESULT") {
+                throw LiveRefusal(LiveIssue.SERVICE_UNAVAILABLE)
+            }
+        }
+        if (response.status in 400..499 && response.status != 429) {
+            withContext(NonCancellable) { discardActivation(staged, WalletUnitActivationState.FAILED_NON_OPERATIONAL) }
+        }
+        val body = providerResponse(response)
+        if (body["state"] != "OPERATIONAL" || body["unit_handle"] != staged.unitHandle ||
+            body["account_handle"] != staged.accountHandle
+        ) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+
+        // Commit the unit and remove the pending attempt together before trying to obtain a bearer.
+        val unit = OperationalLiveUnit(
+            staged.unitHandle, staged.accountHandle, checkNotNull(staged.keyId),
+            body["session_handle"]?.let { body.wireAscii("session_handle", 1..96) },
+            body["session_expires_at"]?.let { body.wireInstant("session_expires_at") },
+        )
+        activationStore.save(LiveActivationState(unit = unit))
+        retainProviderSession(body, unit)
+        ensureProviderSession(unit).progress()
     }
 
-    private suspend fun bootstrapResponse(path: String, request: Map<String, Any>): Map<String, Any> {
-        val body = exchange(LiveService.WALLET_PROVIDER, path, "POST", json(request)).body
-        return try {
-            WalletWireJson.decodeResponseObject(body)
+    private suspend fun stageActivationRequest(pending: PendingLiveActivation): PendingLiveActivation {
+        val keyId = pending.keyId ?: "unit-pop-1"
+        val reserved = pending.copy(keyId = keyId)
+        activationStore.save(LiveActivationState(pending = reserved))
+        val payload = try {
+            withContext(Dispatchers.IO) {
+                val keys = requirePhysicalWalletKeys()
+                val challenge = pending.deviceChallenge.toByteArray(Charsets.US_ASCII)
+                val attestation = keys.stageUnitActivation(pending.unitHandle, keyId, challenge)
+                json(buildMap {
+                    put("attempt_id", pending.attemptId)
+                    put("binding_secret", pending.bindingSecret)
+                    put("physical_device_evidence", physicalDeviceEvidence(keys, pending.unitHandle, WalletKeyPurpose.UNIT_POP, attestation))
+                    if (!pending.fullSelfCareOverlay) {
+                        put("client_data_json", checkNotNull(pending.clientDataJsonBase64Url))
+                        put("attestation_object", checkNotNull(pending.attestationObjectBase64Url))
+                    }
+                }).also { require(it.size <= 65_536) }
+            }
+        } catch (cancelled: CancellationException) {
+            // The reserved alias can be inspected and reused when the next attempt resumes.
+            throw cancelled
         } catch (_: Exception) {
-            throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
-        } finally {
-            body.fill(0)
+            discardActivation(reserved, WalletUnitActivationState.FAILED_NON_OPERATIONAL)
+            throw LiveRefusal(LiveIssue.REQUEST_REFUSED)
         }
+        return reserved.copy(activationRequest = payload).also { activationStore.save(LiveActivationState(pending = it)) }
+    }
+
+    private suspend fun discardActivation(pending: PendingLiveActivation, state: WalletUnitActivationState): LiveActivationState {
+        // A durable discard marker makes deleting the key and clearing the journal restartable.
+        if (!pending.discard && pending.keyId != null) {
+            activationStore.save(LiveActivationState(pending = pending.copy(activationRequest = null, discard = true)))
+        }
+        pending.keyId?.let { destroyPhysicalWalletKey(pending.unitHandle, WalletKeyPurpose.UNIT_POP, it) }
+        inactiveProgress = ActivationProgress(
+            state, issue = ActivationIssue.BOOTSTRAP_FAILED.takeIf { state == WalletUnitActivationState.FAILED_NON_OPERATIONAL },
+        )
+        return LiveActivationState().also(activationStore::save)
+    }
+
+    /** Authenticated JSON requests are sent only to the configured Wallet Provider. */
+    internal suspend fun authenticatedWalletProviderRequest(path: String, request: Map<String, Any>): Map<String, Any> =
+        activationLock.withLock {
+            providerSession.requireOpen()
+            val unit = activationState().unit ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+            val session = ensureProviderSession(unit)
+            val payload = json(request)
+            val bearer = providerSession.copyBearer(session.sessionHandle) ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+            val response = walletProvider.exchange(path, payload, bearer)
+            if (response.status == HttpURLConnection.HTTP_UNAUTHORIZED) providerSession.clear()
+            providerResponse(response)
+        }
+
+    private suspend fun ensureProviderSession(unit: OperationalLiveUnit): OperationalLiveUnit {
+        if (hasCurrentProviderSession(unit)) return unit
+        providerSession.clear()
+        val challenge = providerResponse(walletProvider.exchange(
+            "/v1/unit/session/challenge", json(mapOf("unit_handle" to unit.unitHandle)),
+        ))
+        val challengeId = challenge.wireAscii("challenge_id", 1..96)
+        val value = challenge.wireAscii("challenge", 1..256)
+        if (!clock.instant().isBefore(challenge.wireInstant("expires_at"))) throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        val transcript = "bgow-unit-session-v1\n${unit.unitHandle}\n$challengeId\n$value".toByteArray(Charsets.UTF_8)
+        val signature = try {
+            signPhysicalWalletProof(unit.unitHandle, WalletKeyPurpose.UNIT_POP, unit.keyId, transcript)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        } finally {
+            transcript.fill(0)
+        }
+        val request = try {
+            json(mapOf(
+                "unit_handle" to unit.unitHandle,
+                "challenge_id" to challengeId,
+                "key_id" to unit.keyId,
+                "proof_signature" to Base64.getEncoder().encodeToString(signature),
+            ))
+        } finally {
+            signature.fill(0)
+        }
+        val body = providerResponse(walletProvider.exchange("/v1/unit/session/reauthenticate", request))
+        val handle = body.wireAscii("session_handle", 1..96)
+        val expiry = body.wireInstant("session_expires_at")
+        val token = body.wireSessionToken()
+        if (!clock.instant().isBefore(expiry)) throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+        val renewed = unit.copy(sessionHandle = handle, sessionExpiresAt = expiry)
+        activationStore.save(LiveActivationState(unit = renewed))
+        providerSession.retain(handle, token)
+        return renewed
+    }
+
+    private fun retainProviderSession(body: Map<String, Any>, unit: OperationalLiveUnit) {
+        if (body["session_token"] != null) {
+            val token = body.wireSessionToken()
+            val expiry = unit.sessionExpiresAt ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            val handle = unit.sessionHandle ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+            if (clock.instant().isBefore(expiry)) providerSession.retain(handle, token)
+        }
+    }
+
+    private fun hasCurrentProviderSession(unit: OperationalLiveUnit) =
+        unit.sessionExpiresAt?.let { clock.instant().isBefore(it) } == true && providerSession.hasBearer(unit.sessionHandle)
+
+    private fun Map<String, Any>.wireSessionToken(): String =
+        wireAscii("session_token", 1..16_384).takeIf { it.matches(Regex("[A-Za-z0-9._~+/-]+=*")) }
+            ?: throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+
+    internal suspend fun clearSession() = activationLock.withLock { providerSession.clear() }
+
+    override fun close() = providerSession.close()
+
+    private fun providerResponse(response: WalletProviderTransport.Response): Map<String, Any> {
+        if (response.status != HttpURLConnection.HTTP_OK) response.body.fill(0)
+        response.requireSuccess()
+        return providerJson(response.body)
+    }
+
+    private fun providerJson(body: ByteArray): Map<String, Any> = try {
+        WalletWireJson.decodeResponseObject(body)
+    } catch (_: Exception) {
+        throw LiveRefusal(LiveIssue.MALFORMED_RESPONSE)
+    } finally {
+        body.fill(0)
     }
 
     private fun Map<String, Any>.wireAscii(name: String, length: IntRange) = string(name)
@@ -671,11 +894,10 @@ internal class LiveSyntheticHttpGateway(
 
     override suspend fun rejectActivationReplay(): ActivationProgress = unavailable()
     override suspend fun cancelActivation() = activationLock.withLock {
-        if (pendingBootstrap != null) {
-            pendingBootstrap = null
-            activation = ActivationProgress(WalletUnitActivationState.CANCELLED_NON_OPERATIONAL)
-        }
-        activation
+        val state = activationState()
+        val pending = state.pending ?: return@withLock state.progress()
+        requireRefusal(pending.activationRequest == null)
+        discardActivation(pending, WalletUnitActivationState.CANCELLED_NON_OPERATIONAL).progress()
     }
     override suspend fun beginPid(scenario: PidScenario): PidProgress {
         pidMetadata()

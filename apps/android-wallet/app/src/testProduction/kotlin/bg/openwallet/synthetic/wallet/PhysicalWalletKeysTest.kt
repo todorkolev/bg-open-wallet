@@ -5,17 +5,26 @@ import bg.openwallet.androidwallet.CatalogueCheckpointStore
 import bg.openwallet.androidwallet.WalletUnitActivationState
 import bg.openwallet.synthetic.wallet.gateway.ActivationIssue
 import bg.openwallet.synthetic.wallet.gateway.ActivationStep
+import bg.openwallet.synthetic.wallet.net.EncryptedLiveActivationStateStore
+import bg.openwallet.synthetic.wallet.net.InMemoryLiveActivationStateStore
+import bg.openwallet.synthetic.wallet.net.LiveActivationState
+import bg.openwallet.synthetic.wallet.net.LiveActivationStateStore
 import bg.openwallet.synthetic.wallet.net.LiveIssue
+import bg.openwallet.synthetic.wallet.net.LiveRecoveryEnrollment
+import bg.openwallet.synthetic.wallet.net.LiveRecoveryRegistrar
 import bg.openwallet.synthetic.wallet.net.LiveRefusal
 import bg.openwallet.synthetic.wallet.net.LiveService
 import bg.openwallet.synthetic.wallet.net.LiveSettings
 import bg.openwallet.synthetic.wallet.net.LiveSyntheticHttpGateway
 import bg.openwallet.synthetic.wallet.net.LiveTransportPolicy
 import bg.openwallet.synthetic.wallet.net.ProductionTransport
+import bg.openwallet.synthetic.wallet.storage.AesGcmWalletCipher
+import bg.openwallet.synthetic.wallet.storage.EncryptedWalletStorage
 import com.sun.net.httpserver.HttpServer
 import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.URI
+import java.nio.file.Files
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -23,9 +32,12 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECPrivateKeySpec
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneOffset
 import java.util.Base64
 import java.util.concurrent.ConcurrentLinkedQueue
+import javax.crypto.KeyGenerator
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -168,21 +180,33 @@ class PhysicalWalletKeysTest {
     }
 
     @Test
-    fun liveActivationSubmitsAttestedUnitProofAndCommitsTheBoundSession() {
+    fun liveActivationRequiresRecoveryAndAuthenticatesTheNextProviderRequest() {
         ActivationProvider().use { provider ->
             val backend = TestBackend()
-            val gateway = gateway(manager(backend), provider)
+            var registrations = 0
+            val gateway = gateway(manager(backend), provider, registrar = LiveRecoveryRegistrar { attempt, unit, challenge ->
+                registrations++
+                assertEquals("bootstrap-attempt", attempt)
+                assertEquals("wallet-unit", unit)
+                assertEquals(WEBAUTHN_CHALLENGE, challenge)
+                standardEnrollment(challenge)
+            })
+            assertEquals(WalletUnitActivationState.INSTALLED, runBlocking { gateway.snapshot().activation.state })
+            val started = runBlocking { gateway.beginActivation() }
+            assertEquals(ActivationStep.RECOVERY, started.step)
+            assertEquals("wallet-unit", started.unitHandle)
+            assertEquals("wallet-account", started.accountHandle)
+            assertEquals(DEVICE_CHALLENGE, started.deviceChallenge)
+            assertEquals(WEBAUTHN_CHALLENGE, started.webAuthnChallenge)
+            assertEquals(Instant.parse("2040-01-01T00:05:00Z"), started.expiresAt)
+            liveFailure(LiveIssue.REQUEST_REFUSED) { gateway.finishActivation() }
+            assertTrue(backend.aliases().isEmpty())
+            assertEquals(1, provider.requests.size)
+
             runBlocking {
-                assertEquals(WalletUnitActivationState.INSTALLED, gateway.snapshot().activation.state)
-                val started = gateway.beginActivation()
-                assertEquals(ActivationStep.COMPLETE, started.step)
-                assertEquals("wallet-unit", started.unitHandle)
-                assertEquals("wallet-account", started.accountHandle)
-                assertEquals(DEVICE_CHALLENGE, started.deviceChallenge)
-                assertEquals("bootstrap-webauthn-challenge", started.webAuthnChallenge)
-                assertEquals(Instant.parse("2040-01-01T00:05:00Z"), started.expiresAt)
-                assertEquals(started, gateway.snapshot().activation)
-                assertTrue(backend.aliases().isEmpty())
+                val recovered = gateway.confirmRecovery()
+                assertEquals(ActivationStep.COMPLETE, recovered.step)
+                assertEquals(recovered, gateway.confirmRecovery())
                 val active = gateway.finishActivation()
                 assertEquals(WalletUnitActivationState.OPERATIONAL, active.state)
                 assertEquals(started.unitHandle, active.unitHandle)
@@ -192,30 +216,175 @@ class PhysicalWalletKeysTest {
                 assertEquals(Instant.parse("2040-01-01T01:00:00Z"), active.sessionExpiresAt)
                 assertEquals(active, gateway.snapshot().activation)
                 assertEquals(active, gateway.cancelActivation())
+                gateway.authenticatedWalletProviderRequest(AUTHENTICATED_PATH, emptyMap())
             }
             liveFailure(LiveIssue.REQUEST_REFUSED) { gateway.finishActivation() }
-            assertEquals(listOf(false), backend.strongBoxAttempts)
+            assertEquals(1, registrations)
             assertArrayEquals(DEVICE_CHALLENGE.toByteArray(Charsets.US_ASCII), backend.generatedChallenges.single())
             assertEquals(1, backend.aliases().size)
-            val (bootstrap, activate) = provider.requests.toList()
-            assertEquals(2, provider.requests.size)
-            assertEquals(Request("/wallet_provider/v1/bootstrap", "POST", "application/json", "{}"), bootstrap)
-            assertEquals("/wallet_provider/v1/bootstrap/activate", activate.path)
-            assertEquals("POST", activate.method)
-            assertEquals("application/json", activate.contentType)
+            assertEquals(1, backend.signCount)
+            val (bootstrap, activate, authenticated) = provider.requests.toList()
+            assertEquals(3, provider.requests.size)
+            assertProviderRequest(bootstrap, "/v1/bootstrap")
+            assertEquals("{}", bootstrap.body)
+            assertProviderRequest(activate, "/v1/bootstrap/activate")
             val body = objectOf(activate.body.toByteArray())
-            assertEquals(setOf("attempt_id", "binding_secret", "physical_device_evidence"), body.keys)
+            assertEquals(setOf("attempt_id", "binding_secret", "physical_device_evidence", "client_data_json", "attestation_object"), body.keys)
             assertEquals("bootstrap-attempt", body["attempt_id"])
             assertEquals("bootstrap-secret", body["binding_secret"])
+            val base64 = Base64.getUrlEncoder().withoutPadding()
+            assertEquals(base64.encodeToString(clientData(WEBAUTHN_CHALLENGE)), body["client_data_json"])
+            assertEquals(base64.encodeToString(byteArrayOf(-1, 0)), body["attestation_object"])
             assertDeviceEvidence(body.getValue("physical_device_evidence"), "wallet-unit", "unit-pop-1")
+            assertProviderRequest(authenticated, AUTHENTICATED_PATH, bearer = "first-bearer")
+            gateway.close()
+            liveFailure(LiveIssue.FLOW_UNAVAILABLE) { gateway.authenticatedWalletProviderRequest(AUTHENTICATED_PATH, emptyMap()) }
         }
     }
 
     @Test
-    fun failedOrUnboundActivationDestroysTheStagedKeyAndConsumesTheAttempt() {
+    fun fullSelfCareOmitsRegistrationOnlyAfterConfirmationForThePendingAttempt() {
+        ActivationProvider().use { provider ->
+            var enrolledAttempt = "unrelated-attempt"
+            val gateway = gateway(
+                manager(TestBackend()), provider,
+                registrar = LiveRecoveryRegistrar { _, _, _ -> LiveRecoveryEnrollment.FullSelfCareConfirmed(enrolledAttempt) },
+                overlay = true,
+            )
+            runBlocking { gateway.beginActivation() }
+            liveFailure(LiveIssue.AUTHORIZATION_REQUIRED) { gateway.confirmRecovery() }
+            liveFailure(LiveIssue.REQUEST_REFUSED) { gateway.finishActivation() }
+            assertEquals(ActivationStep.RECOVERY, runBlocking { gateway.snapshot().activation.step })
+            enrolledAttempt = "bootstrap-attempt"
+            runBlocking {
+                assertEquals(ActivationStep.COMPLETE, gateway.confirmRecovery().step)
+                assertEquals(WalletUnitActivationState.OPERATIONAL, gateway.finishActivation().state)
+            }
+            assertEquals(
+                setOf("attempt_id", "binding_secret", "physical_device_evidence"),
+                objectOf(provider.requests.last().body.toByteArray()).keys,
+            )
+        }
+    }
+
+    @Test
+    fun absentFailedOrUnboundRecoveryEnrollmentLeavesFinishUnavailable() {
+        val cases = listOf(
+            null to LiveIssue.AUTHORIZATION_REQUIRED,
+            LiveRecoveryRegistrar { _, _, _ -> error("Registration provider unavailable") } to LiveIssue.FLOW_UNAVAILABLE,
+            LiveRecoveryRegistrar { _, _, _ -> standardEnrollment("other-challenge") } to LiveIssue.AUTHORIZATION_REQUIRED,
+        )
+        for ((registrar, issue) in cases) {
+            ActivationProvider().use { provider ->
+                val backend = TestBackend()
+                val gateway = gateway(manager(backend), provider, registrar = registrar)
+                liveFailure(LiveIssue.REQUEST_REFUSED) { gateway.confirmRecovery() }
+                runBlocking { gateway.beginActivation() }
+                liveFailure(issue) { gateway.confirmRecovery() }
+                liveFailure(LiveIssue.REQUEST_REFUSED) { gateway.finishActivation() }
+                assertEquals(ActivationStep.RECOVERY, runBlocking { gateway.snapshot().activation.step })
+                assertEquals(1, provider.requests.size)
+                assertTrue(backend.aliases().isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun lostResponseReplaysAnIdenticalRequestAfterRestartAndRecoversTheBearer() {
+        ActivationProvider().use { provider ->
+            val backend = TestBackend()
+            val spent = mutableSetOf<String>()
+            val journalFile = Files.createTempFile("activation-test", ".vault")
+            val cipher = AesGcmWalletCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
+            val vault = EncryptedWalletStorage(
+                { Files.readAllBytes(journalFile).takeIf { it.isNotEmpty() } },
+                { Files.write(journalFile, it) },
+                cipher,
+            )
+            fun journal() = EncryptedLiveActivationStateStore(vault, "provider-scope")
+            try {
+                val first = gateway(manager(backend, spent), provider, store = journal())
+                runBlocking { first.beginActivation(); first.confirmRecovery() }
+                provider.dropActivationResponse = true
+                liveFailure(LiveIssue.UNREACHABLE) { first.finishActivation() }
+                assertTrue(runBlocking { first.snapshot().activation.activationSubmitted })
+                liveFailure(LiveIssue.REQUEST_REFUSED) { first.cancelActivation() }
+                first.close()
+                val pending = checkNotNull(journal().load().pending)
+                assertTrue(pending.recoveryConfirmed)
+                assertEquals("unit-pop-1", pending.keyId)
+                assertArrayEquals(provider.requests.last().body.toByteArray(), pending.activationRequest)
+                assertEquals(1, backend.aliases().size)
+                assertEquals(1, backend.signCount)
+
+                provider.dropActivationResponse = false
+                provider.activationResponse = ("""{
+                    "state": "OPERATIONAL", "unit_handle": "wallet-unit", "account_handle": "wallet-account",
+                    "idempotent_replay": true, "session_token": null, "session_handle": "original-session",
+                    "session_expires_at": "2040-01-01T01:00:00Z"
+                }""").toByteArray()
+                val reopened = gateway(manager(backend, spent), provider, registrar = null, store = journal())
+                runBlocking {
+                    assertEquals(ActivationStep.COMPLETE, reopened.beginActivation().step)
+                    val active = reopened.finishActivation()
+                    assertEquals(WalletUnitActivationState.OPERATIONAL, active.state)
+                    assertEquals("renewed-session", active.sessionHandle)
+                    assertEquals(Instant.parse("2040-01-01T02:00:00Z"), active.sessionExpiresAt)
+                    reopened.authenticatedWalletProviderRequest(AUTHENTICATED_PATH, emptyMap())
+                }
+                assertNull(journal().load().pending)
+                assertEquals("renewed-session", journal().load().unit?.sessionHandle)
+                assertEquals(1, backend.generatedChallenges.size)
+                assertEquals(1, backend.aliases().size)
+                assertTrue(backend.destroyedAliases.isEmpty())
+                assertEquals(2, backend.signCount)
+
+                val requests = provider.requests.toList()
+                assertEquals(6, requests.size)
+                assertProviderRequest(requests[1], "/v1/bootstrap/activate")
+                assertProviderRequest(requests[2], "/v1/bootstrap/activate")
+                assertEquals(requests[1].body, requests[2].body)
+                assertReauthentication(requests[3], requests[4])
+                assertProviderRequest(requests[5], AUTHENTICATED_PATH, bearer = "renewed-bearer")
+                reopened.close()
+
+                // The operational unit survives, and the bearer must be obtained again after restart.
+                val operational = gateway(manager(backend, spent), provider, store = journal())
+                runBlocking { operational.authenticatedWalletProviderRequest(AUTHENTICATED_PATH, emptyMap()) }
+                val refreshed = provider.requests.toList().drop(6)
+                assertEquals(3, refreshed.size)
+                assertReauthentication(refreshed[0], refreshed[1])
+                assertProviderRequest(refreshed[2], AUTHENTICATED_PATH, bearer = "renewed-bearer")
+            } finally {
+                Files.delete(journalFile)
+            }
+        }
+    }
+
+    @Test
+    fun deterministicHttpRefusalDestroysTheStagedKeyAndClearsTheAttempt() {
+        ActivationProvider().use { provider ->
+            provider.activationStatus = 400
+            val backend = TestBackend().apply { entries["unrelated-key"] = null }
+            val store = InMemoryLiveActivationStateStore()
+            val gateway = gateway(manager(backend), provider, store = store)
+            runBlocking { gateway.beginActivation(); gateway.confirmRecovery() }
+            liveFailure(LiveIssue.REQUEST_REFUSED) { gateway.finishActivation() }
+            assertNull(store.load().pending)
+            assertEquals(listOf("unrelated-key"), backend.aliases())
+            assertTrue(backend.destroyedAliases.single().startsWith("bgow.physical.unit."))
+            assertEquals(WalletUnitActivationState.FAILED_NON_OPERATIONAL, runBlocking { gateway.snapshot().activation.state })
+            liveFailure(LiveIssue.REQUEST_REFUSED) { gateway.finishActivation() }
+            assertEquals(2, provider.requests.size)
+        }
+    }
+
+    @Test
+    fun transientOrUnboundActivationRepliesPreserveThePendingKeyAndRequest() {
         val responses = listOf(
-            Triple(403, emptyMap(), LiveIssue.REQUEST_REFUSED),
             Triple(503, emptyMap(), LiveIssue.SERVICE_UNAVAILABLE),
+            Triple(429, emptyMap(), LiveIssue.SERVICE_UNAVAILABLE),
+            Triple(409, mapOf("code" to "WUA_AMBIGUOUS_RESULT"), LiveIssue.SERVICE_UNAVAILABLE),
             Triple(200, mapOf("unit_handle" to "different-unit"), LiveIssue.MALFORMED_RESPONSE),
             Triple(200, mapOf("account_handle" to "different-account"), LiveIssue.MALFORMED_RESPONSE),
             Triple(200, mapOf("state" to "REVOKED"), LiveIssue.MALFORMED_RESPONSE),
@@ -224,16 +393,66 @@ class PhysicalWalletKeysTest {
             ActivationProvider().use { provider ->
                 provider.activationStatus = status
                 provider.activationResponse = json(provider.activeFields + changes)
-                val backend = TestBackend().apply { entries["unrelated-key"] = null }
-                val gateway = gateway(manager(backend), provider)
-                runBlocking { gateway.beginActivation() }
+                val backend = TestBackend()
+                val store = InMemoryLiveActivationStateStore()
+                val gateway = gateway(manager(backend), provider, store = store)
+                runBlocking { gateway.beginActivation(); gateway.confirmRecovery() }
                 liveFailure(issue) { gateway.finishActivation() }
-                assertEquals(listOf("unrelated-key"), backend.aliases())
-                assertTrue(backend.destroyedAliases.single().startsWith("bgow.physical.unit."))
-                assertEquals(WalletUnitActivationState.FAILED_NON_OPERATIONAL, runBlocking { gateway.snapshot().activation.state })
-                liveFailure(LiveIssue.REQUEST_REFUSED) { gateway.finishActivation() }
-                assertEquals(2, provider.requests.size)
+                assertEquals(1, backend.aliases().size)
+                assertTrue(backend.destroyedAliases.isEmpty())
+                assertNotNull(store.load().pending?.activationRequest)
+                assertNull(store.load().unit)
             }
+        }
+    }
+
+    @Test
+    fun replayCommitsTheUnitEvenIfReauthenticationFailsAndTheNextRequestRecoversIt() {
+        ActivationProvider().use { provider ->
+            provider.activationResponse = json(provider.activeFields - "session_token" + ("idempotent_replay" to true))
+            provider.sessionChallengeStatus = 503
+            val backend = TestBackend()
+            val store = InMemoryLiveActivationStateStore()
+            val gateway = gateway(manager(backend), provider, store = store)
+            runBlocking { gateway.beginActivation(); gateway.confirmRecovery() }
+            liveFailure(LiveIssue.SERVICE_UNAVAILABLE) { gateway.finishActivation() }
+            assertEquals(WalletUnitActivationState.OPERATIONAL, runBlocking { gateway.snapshot().activation.state })
+            assertEquals(1, backend.aliases().size)
+            assertNull(store.load().pending)
+            provider.sessionChallengeStatus = 200
+            runBlocking {
+                gateway.authenticatedWalletProviderRequest(AUTHENTICATED_PATH, emptyMap())
+                gateway.clearSession()
+                gateway.authenticatedWalletProviderRequest(AUTHENTICATED_PATH, emptyMap())
+            }
+            val resumed = provider.requests.toList().drop(3)
+            assertEquals(6, resumed.size)
+            resumed.chunked(3).forEach { (challenge, reauthenticate, authenticated) ->
+                assertReauthentication(challenge, reauthenticate)
+                assertProviderRequest(authenticated, AUTHENTICATED_PATH, bearer = "renewed-bearer")
+            }
+        }
+    }
+
+    @Test
+    fun restartAfterKeyGenerationReusesTheReservedAliasBeforeTheFirstWireRequest() {
+        ActivationProvider().use { provider ->
+            val backend = TestBackend()
+            val spent = mutableSetOf<String>()
+            val keys = manager(backend, spent)
+            val store = InMemoryLiveActivationStateStore()
+            runBlocking {
+                val first = gateway(keys, provider, store = store)
+                first.beginActivation()
+                first.confirmRecovery()
+            }
+            val reserved = checkNotNull(store.load().pending).copy(keyId = "unit-pop-1")
+            store.save(LiveActivationState(pending = reserved))
+            keys.create(reserved.unitHandle, WalletKeyPurpose.UNIT_POP, checkNotNull(reserved.keyId), DEVICE_CHALLENGE.toByteArray())
+            val restarted = gateway(manager(backend, spent), provider, store = store)
+            assertEquals(WalletUnitActivationState.OPERATIONAL, runBlocking { restarted.finishActivation().state })
+            assertEquals(1, backend.generatedChallenges.size)
+            assertEquals(1, backend.signCount)
         }
     }
 
@@ -242,7 +461,7 @@ class PhysicalWalletKeysTest {
         ActivationProvider().use { provider ->
             val backend = TestBackend().apply { signerUnavailable = true }
             val gateway = gateway(manager(backend), provider)
-            runBlocking { gateway.beginActivation() }
+            runBlocking { gateway.beginActivation(); gateway.confirmRecovery() }
             liveFailure(LiveIssue.REQUEST_REFUSED) { gateway.finishActivation() }
             assertTrue(backend.aliases().isEmpty())
             assertEquals(1, backend.destroyedAliases.size)
@@ -251,7 +470,7 @@ class PhysicalWalletKeysTest {
     }
 
     @Test
-    fun bootstrapCanBeReplacedCancelledOrAbortedBeforeGeneratingAKey() {
+    fun bootstrapCanBeResumedCancelledOrAbortedBeforeGeneratingAKey() {
         ActivationProvider().use { provider ->
             val backend = TestBackend()
             val gateway = gateway(manager(backend), provider)
@@ -259,21 +478,21 @@ class PhysicalWalletKeysTest {
             liveFailure(LiveIssue.FLOW_UNAVAILABLE) { gateway(null, provider).beginActivation() }
             liveFailure(LiveIssue.FLOW_UNAVAILABLE) { gateway(null, provider).finishActivation() }
             runBlocking {
-                assertEquals("wallet-unit", gateway.beginActivation().unitHandle)
-                provider.bootstrap = provider.bootstrap + ("unit_handle" to "replacement-unit")
-                assertEquals("replacement-unit", gateway.beginActivation().unitHandle)
+                val pending = gateway.beginActivation()
+                assertEquals(pending, gateway.beginActivation())
                 assertEquals(WalletUnitActivationState.CANCELLED_NON_OPERATIONAL, gateway.cancelActivation().state)
             }
             liveFailure(LiveIssue.REQUEST_REFUSED) { gateway.finishActivation() }
             runBlocking {
                 gateway.beginActivation()
+                gateway.confirmRecovery()
                 val failed = gateway.finishActivation(failBootstrap = true)
                 assertEquals(WalletUnitActivationState.FAILED_NON_OPERATIONAL, failed.state)
                 assertEquals(ActivationIssue.BOOTSTRAP_FAILED, failed.issue)
                 assertEquals(failed, gateway.snapshot().activation)
             }
             liveFailure(LiveIssue.REQUEST_REFUSED) { gateway.finishActivation() }
-            assertEquals(List(3) { "/wallet_provider/v1/bootstrap" }, provider.requests.map { it.path })
+            assertEquals(List(2) { "/wallet_provider/v1/bootstrap" }, provider.requests.map { it.path })
             assertTrue(backend.strongBoxAttempts.isEmpty())
         }
     }
@@ -302,22 +521,35 @@ class PhysicalWalletKeysTest {
         }
     }
 
-    @Test
-    fun acceptsNullSessionFieldsInTheProviderResponse() {
-        ActivationProvider().use { provider ->
-            provider.activationResponse = """{
-                "state": "OPERATIONAL", "unit_handle": "wallet-unit", "account_handle": "wallet-account",
-                "session_token": null, "session_handle": null, "session_expires_at": null
-            }""".toByteArray()
-            val gateway = gateway(manager(TestBackend()), provider)
-            runBlocking {
-                gateway.beginActivation()
-                val active = gateway.finishActivation()
-                assertEquals(WalletUnitActivationState.OPERATIONAL, active.state)
-                assertNull(active.sessionHandle)
-                assertNull(active.sessionExpiresAt)
-            }
-        }
+    private fun assertProviderRequest(request: Request, path: String, bearer: String? = null) {
+        assertEquals("/wallet_provider$path", request.path)
+        assertEquals("POST", request.method)
+        val allowed = setOf("host", "user-agent", "accept", "accept-encoding", "content-type", "content-length")
+        assertEquals(if (bearer == null) allowed else allowed + "authorization", request.headers.keys)
+        assertTrue(request.headers.values.all { it.size == 1 })
+        assertEquals("application/json", request.headers.getValue("content-type").single())
+        assertEquals("identity", request.headers.getValue("accept-encoding").single())
+        assertEquals(request.body.toByteArray().size.toString(), request.headers.getValue("content-length").single())
+        if (bearer != null) assertEquals("Bearer $bearer", request.headers.getValue("authorization").single())
+    }
+
+    private fun assertReauthentication(challenge: Request, reauthenticate: Request) {
+        assertProviderRequest(challenge, "/v1/unit/session/challenge")
+        assertEquals(mapOf("unit_handle" to "wallet-unit"), objectOf(challenge.body.toByteArray()))
+        assertProviderRequest(reauthenticate, "/v1/unit/session/reauthenticate")
+        val fields = objectOf(reauthenticate.body.toByteArray())
+        assertEquals(setOf("unit_handle", "challenge_id", "key_id", "proof_signature"), fields.keys)
+        assertEquals("wallet-unit", fields["unit_handle"])
+        assertEquals(SESSION_CHALLENGE_ID, fields["challenge_id"])
+        assertEquals("unit-pop-1", fields["key_id"])
+        val proof = fields["proof_signature"] as String
+        val signature = Base64.getDecoder().decode(proof)
+        assertEquals(proof, Base64.getEncoder().encodeToString(signature))
+        assertTrue(Signature.getInstance("SHA256withECDSA").run {
+            initVerify(certificate("activation-leaf").publicKey)
+            update("bgow-unit-session-v1\nwallet-unit\n$SESSION_CHALLENGE_ID\n$SESSION_CHALLENGE".toByteArray(Charsets.UTF_8))
+            verify(signature)
+        })
     }
 
     private fun assertDeviceEvidence(value: Any, unit: String, keyId: String) {
@@ -355,14 +587,21 @@ class PhysicalWalletKeysTest {
         assertEquals(issue, refusal.issue)
     }
 
-    private fun gateway(keys: AndroidHardwareKeyStore?, provider: ActivationProvider? = null) = LiveSyntheticHttpGateway(
+    private fun gateway(
+        keys: AndroidHardwareKeyStore?,
+        provider: ActivationProvider? = null,
+        registrar: LiveRecoveryRegistrar? = LiveRecoveryRegistrar { _, _, challenge -> standardEnrollment(challenge) },
+        overlay: Boolean = false,
+        store: LiveActivationStateStore = InMemoryLiveActivationStateStore(),
+    ) = LiveSyntheticHttpGateway(
         provider?.settings ?: LiveSettings(), provider?.transport ?: ProductionTransport, object : CatalogueCheckpointStore {
             override fun read(): CatalogueCheckpoint? = null
             override fun commit(expected: CatalogueCheckpoint?, checkpoint: CatalogueCheckpoint) = false
-        }, physicalWalletKeys = keys,
+        }, physicalWalletKeys = keys, recoveryRegistrar = registrar, fullSelfCareOverlay = overlay, activationStore = store,
+        clock = Clock.fixed(Instant.parse("2040-01-01T00:00:00Z"), ZoneOffset.UTC),
     )
 
-    private data class Request(val path: String, val method: String, val contentType: String?, val body: String)
+    private data class Request(val path: String, val method: String, val headers: Map<String, List<String>>, val body: String)
 
     private class ActivationProvider : AutoCloseable {
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -377,7 +616,7 @@ class PhysicalWalletKeysTest {
             "attempt_id" to "bootstrap-attempt",
             "binding_secret" to "bootstrap-secret",
             "device_challenge" to DEVICE_CHALLENGE,
-            "webauthn_challenge" to "bootstrap-webauthn-challenge",
+            "webauthn_challenge" to WEBAUTHN_CHALLENGE,
             "unit_handle" to "wallet-unit",
             "account_handle" to "wallet-account",
             "expires_at" to "2040-01-01T00:05:00Z",
@@ -388,23 +627,40 @@ class PhysicalWalletKeysTest {
             "account_handle" to "wallet-account",
             "session_handle" to "wallet-session",
             "session_expires_at" to "2040-01-01T01:00:00Z",
+            "session_token" to "first-bearer",
         )
         @Volatile var activationStatus = 200
         @Volatile var activationResponse = json(activeFields)
+        @Volatile var dropActivationResponse = false
+        @Volatile var sessionChallengeStatus = 200
 
         init {
             server.createContext("/") { exchange ->
                 exchange.use {
                     val path = exchange.requestURI.path
                     val payload = exchange.requestBody.readBytes().decodeToString()
-                    requests.add(Request(path, exchange.requestMethod, exchange.requestHeaders.getFirst("Content-Type"), payload))
+                    val headers = exchange.requestHeaders.entries.associate { (name, values) -> name.lowercase() to values.toList() }
+                    requests.add(Request(path, exchange.requestMethod, headers, payload))
+                    if (path == "/wallet_provider/v1/bootstrap/activate" && dropActivationResponse) return@use
                     val (code, response) = when (path) {
                         "/wallet_provider/v1/bootstrap" -> 200 to json(bootstrap)
                         "/wallet_provider/v1/bootstrap/activate" -> activationStatus to activationResponse
+                        "/wallet_provider/v1/unit/session/challenge" -> sessionChallengeStatus to json(mapOf(
+                            "challenge_id" to SESSION_CHALLENGE_ID,
+                            "challenge" to SESSION_CHALLENGE,
+                            "expires_at" to "2040-01-01T00:02:00Z",
+                        ))
+                        "/wallet_provider/v1/unit/session/reauthenticate" -> 200 to json(mapOf(
+                            "session_handle" to "renewed-session",
+                            "session_expires_at" to "2040-01-01T02:00:00Z",
+                            "session_token" to "renewed-bearer",
+                        ))
+                        "/wallet_provider$AUTHENTICATED_PATH" -> 200 to json(emptyMap<String, String>())
                         else -> 404 to json(emptyMap<String, String>())
                     }
                     exchange.responseHeaders.set("Content-Type", "application/json")
-                    exchange.sendResponseHeaders(code, response.size.toLong())
+                    val chunked = path == "/wallet_provider/v1/unit/session/reauthenticate"
+                    exchange.sendResponseHeaders(code, if (chunked) 0 else response.size.toLong())
                     exchange.responseBody.write(response)
                 }
             }
@@ -430,6 +686,7 @@ class PhysicalWalletKeysTest {
         var hardwareBiometric = true
         var strongBoxUnavailable = false
         var signerUnavailable = false
+        var signCount = 0
         var chainOverride: List<ByteArray>? = null
         var publicKeyOverride: ByteArray? = null
         private val signerKey = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
@@ -469,6 +726,7 @@ class PhysicalWalletKeysTest {
 
         override fun signer(alias: String) = Signature.getInstance("SHA256withECDSA").apply {
             check(!signerUnavailable)
+            signCount++
             val leaf = requireNotNull(entries[alias]).leaf
             val key = if (leaf == certificate("activation-leaf")) {
                 // Test-only scalar corresponding to the activation fixture's public key.
@@ -492,6 +750,16 @@ class PhysicalWalletKeysTest {
 
     private companion object {
         const val DEVICE_CHALLENGE = "bootstrap-device-challenge"
+        const val WEBAUTHN_CHALLENGE = "bootstrap-webauthn-challenge"
+        const val SESSION_CHALLENGE = "session-challenge-value"
+        const val SESSION_CHALLENGE_ID = "session-challenge-id"
+        const val AUTHENTICATED_PATH = "/v1/device-evidence/apple-assertion/challenge"
+
+        fun clientData(challenge: String) = json(mapOf(
+            "type" to "webauthn.create", "challenge" to challenge, "origin" to "https://selfcare.bg-open-wallet.test",
+        ))
+
+        fun standardEnrollment(challenge: String) = LiveRecoveryEnrollment.WebAuthn(clientData(challenge), byteArrayOf(-1, 0))
 
         fun challenge(start: Int = 1) = ByteArray(16) { (start + it).toByte() }
 

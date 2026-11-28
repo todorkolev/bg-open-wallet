@@ -31,6 +31,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     }
 
     override fun onCleared() {
+        closeLiveGateway()
         transition(WalletJourney.Idle)
         migration.reset()
         super.onCleared()
@@ -41,6 +42,12 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
 
     private val livePreferences = LivePreferences(application.getSharedPreferences("connection", 0))
     private var liveGateway: WalletFlowGateway? = null
+
+    private fun closeLiveGateway() {
+        liveGateway?.close()
+        liveGateway = null
+    }
+
     var connectionMode by mutableStateOf(if (SYNTHETIC_UI) livePreferences.mode() else ConnectionMode.LIVE)
         private set
     var liveSettings by mutableStateOf(livePreferences.settings())
@@ -57,7 +64,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         execute(onDone = {
             connectionMode = mode
             livePreferences.saveMode(mode)
-            liveGateway = null
+            closeLiveGateway()
             wallet = null
             transition(WalletJourney.Idle)
             migration.reset()
@@ -77,7 +84,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     fun saveConnection(settings: LiveSettings, onDone: () -> Unit) {
         execute(onDone = {
             liveSettings = settings
-            liveGateway = null
+            closeLiveGateway()
             wallet = null
             onDone()
         }, after = ::open) {

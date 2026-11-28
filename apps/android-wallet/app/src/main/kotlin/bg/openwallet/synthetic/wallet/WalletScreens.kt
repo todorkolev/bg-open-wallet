@@ -229,7 +229,7 @@ internal fun ActivationScreen(
                     }
                     ActivationStep.RECOVERY -> {
                         SectionHeading(R.string.activation_recovery_title)
-                        if (SYNTHETIC_UI) BodyText(R.string.activation_recovery_demo)
+                        BodyText(R.string.activation_recovery_demo)
                         ActionButton(R.string.activation_recovery, "recovery_enrol", !session.busy) {
                             session.run { confirmRecovery() }
                         }
@@ -240,13 +240,15 @@ internal fun ActivationScreen(
                         ActionButton(R.string.activation_finish, "activation_finish", !session.busy) {
                             session.run { finishActivation() }
                         }
-                        if (SYNTHETIC_UI) ActionButton(R.string.activation_failed_demo, "activation_fail_demo", !session.busy, secondary = true) {
+                        if (SYNTHETIC_UI && !activation.activationSubmitted) ActionButton(
+                            R.string.activation_failed_demo, "activation_fail_demo", !session.busy, secondary = true,
+                        ) {
                             session.run { finishActivation(failBootstrap = true) }
                         }
                     }
                 }
             }
-            if (activation.state != WalletUnitActivationState.CANCELLED_NON_OPERATIONAL) {
+            if (activation.state != WalletUnitActivationState.CANCELLED_NON_OPERATIONAL && !activation.activationSubmitted) {
                 ActionButton(R.string.cancel, "activation_cancel", !session.busy, secondary = true) {
                     session.run { cancelActivation() }
                 }
