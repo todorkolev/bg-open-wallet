@@ -527,7 +527,7 @@ private func storedVault(_ storage: MemoryWalletStorage) throws -> DemoVault {
     #expect(after.ageProofs[1].hardwareKeyID == issued.ageProofs[1].hardwareKeyID)
 }
 
-@Test func physicalPeerDenialAndSigningFailurePreserveThePoolEntry() async throws {
+@Test func physicalPeerDenialAndSigningFailureRetainThePoolEntry() async throws {
     let (gateway, ops, storage) = try await physicalAgeFixture()
     let original = try storedVault(storage)
     let key = try #require(original.ageProofs.first?.hardwareKeyID)
