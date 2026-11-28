@@ -356,13 +356,7 @@ fun P256PublicJwk.toPublicKey(): PublicKey {
     require(xBytes.size == 32 && yBytes.size == 32)
     val affineX = BigInteger(1, xBytes)
     val affineY = BigInteger(1, yBytes)
-    require(affineX < P256_FIELD_PRIME && affineY < P256_FIELD_PRIME)
-    val left = affineY.modPow(BigInteger.TWO, P256_FIELD_PRIME)
-    val right = affineX.modPow(BigInteger.valueOf(3), P256_FIELD_PRIME)
-        .subtract(affineX.multiply(BigInteger.valueOf(3)))
-        .add(P256_CURVE_B)
-        .mod(P256_FIELD_PRIME)
-    require(left == right) { "P-256 point is not on the curve" }
+    requireP256Point(affineX, affineY)
     val parameters = AlgorithmParameters.getInstance("EC")
     parameters.init(ECGenParameterSpec("secp256r1"))
     val spec = ECPublicKeySpec(
@@ -370,6 +364,18 @@ fun P256PublicJwk.toPublicKey(): PublicKey {
         parameters.getParameterSpec(java.security.spec.ECParameterSpec::class.java),
     )
     return KeyFactory.getInstance("EC").generatePublic(spec)
+}
+
+internal fun requireP256Point(affineX: BigInteger, affineY: BigInteger) {
+    require(affineX.signum() >= 0 && affineY.signum() >= 0 &&
+        affineX < P256_FIELD_PRIME && affineY < P256_FIELD_PRIME
+    )
+    val left = affineY.modPow(BigInteger.TWO, P256_FIELD_PRIME)
+    val right = affineX.modPow(BigInteger.valueOf(3), P256_FIELD_PRIME)
+        .subtract(affineX.multiply(BigInteger.valueOf(3)))
+        .add(P256_CURVE_B)
+        .mod(P256_FIELD_PRIME)
+    require(left == right) { "P-256 point is not on the curve" }
 }
 
 private val P256_FIELD_PRIME =
@@ -398,6 +404,7 @@ sealed interface CborValue {
         override fun hashCode(): Int = bytes.contentHashCode()
     }
     data class Text(val value: String) : CborValue
+    data class ArrayValue(val values: List<CborValue>) : CborValue
     data class MapValue(val entries: Map<CborValue, CborValue>) : CborValue {
         fun text(name: String): String = (entries[Text(name)] as? Text)?.value ?: error("missing CBOR text")
         fun bytes(name: String): ByteArray = (entries[Text(name)] as? Bytes)?.value ?: error("missing CBOR bytes")
@@ -407,18 +414,23 @@ sealed interface CborValue {
     }
 }
 
-class CborReader(bytes: ByteArray) {
+class CborReader internal constructor(bytes: ByteArray, private val strict: Boolean) {
+    constructor(bytes: ByteArray) : this(bytes, strict = false)
+
     private val bytes = bytes.copyOf()
     private var offset = 0
 
-    fun read(): CborValue {
-        val result = item()
+    fun read(): CborValue = readNext().also { finish() }
+
+    internal fun readNext(): CborValue = item(depth = 0)
+
+    internal fun finish() {
         require(offset == bytes.size) { "trailing CBOR data" }
-        return result
     }
 
-    private fun item(): CborValue {
+    private fun item(depth: Int): CborValue {
         require(offset < bytes.size) { "truncated CBOR" }
+        require(!strict || depth <= 8) { "deeply nested CBOR" }
         val initial = bytes[offset++].toInt() and 0xff
         val major = initial ushr 5
         val argument = length(initial and 0x1f)
@@ -426,26 +438,51 @@ class CborReader(bytes: ByteArray) {
             0 -> CborValue.IntegerValue(argument)
             1 -> CborValue.IntegerValue(-1L - argument)
             2 -> CborValue.Bytes(readBytes(argument))
-            3 -> CborValue.Text(readBytes(argument).toString(StandardCharsets.UTF_8))
+            3 -> CborValue.Text(readText(argument))
+            4 -> {
+                if (!strict) unsupported("unsupported CBOR major type")
+                require(argument <= 32) { "oversized CBOR array" }
+                CborValue.ArrayValue(List(argument.toInt()) { item(depth + 1) })
+            }
             5 -> {
+                require(!strict || argument <= 32) { "oversized CBOR map" }
                 val map = linkedMapOf<CborValue, CborValue>()
                 repeat(argument.toInt()) {
-                    val key = item()
+                    val key = item(depth + 1)
+                    require(!strict || key is CborValue.Text || key is CborValue.IntegerValue) {
+                        "unsupported CBOR map key"
+                    }
                     require(map[key] == null) { "duplicate CBOR map key" }
-                    map[key] = item()
+                    map[key] = item(depth + 1)
                 }
                 CborValue.MapValue(map)
             }
-            else -> error("unsupported CBOR major type")
+            else -> unsupported("unsupported CBOR major type")
         }
     }
 
-    private fun length(additional: Int): Long = when (additional) {
-        in 0..23 -> additional.toLong()
-        24 -> unsigned(1)
-        25 -> unsigned(2)
-        26 -> unsigned(4)
-        else -> error("indefinite or oversized CBOR value")
+    private fun readText(length: Long): String {
+        val encoded = readBytes(length)
+        val decoded = encoded.toString(StandardCharsets.UTF_8)
+        require(!strict || decoded.toByteArray(StandardCharsets.UTF_8).contentEquals(encoded)) { "invalid CBOR UTF-8" }
+        return decoded
+    }
+
+    private fun length(additional: Int): Long {
+        val (value, minimum) = when (additional) {
+            in 0..23 -> return additional.toLong()
+            24 -> unsigned(1) to 24L
+            25 -> unsigned(2) to 256L
+            26 -> unsigned(4) to 65536L
+            else -> unsupported("indefinite or oversized CBOR value")
+        }
+        require(!strict || value >= minimum) { "non-minimal CBOR argument" }
+        return value
+    }
+
+    private fun unsupported(message: String): Nothing {
+        if (strict) throw IllegalArgumentException(message)
+        error(message)
     }
 
     private fun unsigned(count: Int): Long {

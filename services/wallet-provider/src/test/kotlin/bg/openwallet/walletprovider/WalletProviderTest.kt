@@ -2824,6 +2824,7 @@ fun main(args: Array<String>) {
             check(counts == LedgerCounts(19, 42))
         },
     ).apply {
+        putAll(hardwareAttestationTests())
         putAll(lifecycleTests())
         putAll(fullSelfCareTests())
     }
