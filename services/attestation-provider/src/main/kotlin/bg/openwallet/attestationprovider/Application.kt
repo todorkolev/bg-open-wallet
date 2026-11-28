@@ -28,8 +28,9 @@ internal class AttestationApplication private constructor(
     tlsMaterial: TlsServerMaterial,
     bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
     port: Int = 0,
+    onResponseRelease: ((ResponseReleaseTiming) -> Unit)?,
 ) : AutoCloseable {
-    private val ingress = CanonicalH2Server(service, tlsMaterial, bindAddress, port)
+    private val ingress = CanonicalH2Server(service, tlsMaterial, bindAddress, port, onResponseRelease = onResponseRelease)
     val localPort: Int get() = ingress.localPort
     override fun close() = ingress.close()
 
@@ -39,6 +40,7 @@ internal class AttestationApplication private constructor(
             tlsMaterial: TlsServerMaterial,
             bindAddress: InetAddress = InetAddress.getLoopbackAddress(),
             port: Int = 0,
+            onResponseRelease: ((ResponseReleaseTiming) -> Unit)? = null,
         ): AttestationApplication {
             val runId = CanonicalAttestationProfile.requireRunId(configuration.runId)
             val service = AttestationService(runId, configuration.clock, configuration.teardown,
@@ -47,7 +49,7 @@ internal class AttestationApplication private constructor(
                 ProofOfAgeMdocIssuer(configuration.documentSigner, configuration.clock),
                 AttestationStateStore(configuration.statePath, configuration.clock),
                 configuration.statusLifecycle, configuration.terminalizer)
-            return AttestationApplication(service, tlsMaterial, bindAddress, port)
+            return AttestationApplication(service, tlsMaterial, bindAddress, port, onResponseRelease)
         }
     }
 }

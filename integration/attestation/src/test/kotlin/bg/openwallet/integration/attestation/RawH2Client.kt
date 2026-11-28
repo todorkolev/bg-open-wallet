@@ -124,7 +124,6 @@ internal class RawH2Client(
         writeWindowUpdate(output, 0, connectionCredit - 65_535)
         val ping = ByteBuffer.allocate(8).putLong(1).array()
         writeFrame(output, 6, 0, 0, ping)
-        var releaseStarted = System.nanoTime()
         writeFrame(output, 1, if (body.isEmpty()) 5 else 4, 1, encodeHeaders(headers))
         val requestFrames = mutableListOf<Int>()
         var offset = 0
@@ -137,14 +136,14 @@ internal class RawH2Client(
             requestConnectionWindow -= count
             requestFrames += count
             val last = offset + count == body.size
-            if (last) releaseStarted = System.nanoTime()
             writeFrame(output, 0, if (last) 1 else 0, 1, body.copyOfRange(offset, offset + count))
             offset += count
         }
         output.flush()
+        val requestCompleteNanos = System.nanoTime()
         expectPingAck(input, ping)
         val headerFrame = readFrame(input)
-        val releaseElapsedMillis = (System.nanoTime() - releaseStarted) / 1_000_000
+        val releaseElapsedMillis = (System.nanoTime() - requestCompleteNanos) / 1_000_000
         check(headerFrame.type == 1 && headerFrame.stream == 1) {
             "Expected response HEADERS on stream 1, got frame type ${headerFrame.type} on stream ${headerFrame.stream}"
         }

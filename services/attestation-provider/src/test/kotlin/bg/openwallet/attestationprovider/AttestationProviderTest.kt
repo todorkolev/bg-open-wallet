@@ -45,6 +45,8 @@ import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLContext
@@ -614,9 +616,10 @@ private fun testAcceptedUriBindings() = Fixture("accepted-uri-bindings").use { f
 
     val nonceBody = BgowPad.encode(ByteArray(0), CanonicalAttestationProfile.nonceRequestBytes, SecureRandom()).bytes()
     val noncePath = java.net.URI(fixture.service.nonceEndpoint()).rawPath
+    // A missing route must return 404 even while the body is still outstanding.
     listOf("$noncePath/extra", "$noncePath?extra=true", noncePath.replace(fixture.runId, "AAAAAAAAAAAAAAAAAAAAAA")).forEach { candidate ->
         val headers = nonceHeaders(fixture.runId).map { if (it.first == ":path") it.first to candidate else it }
-        check(fixture.client().exchange(headers, nonceBody).status == 404)
+        check(fixture.client().exchange(headers, ByteArray(0), headersOnly = true).status == 404)
     }
     val nonceWrongAuthority = nonceHeaders(fixture.runId).map { if (it.first == ":authority") it.first to "attacker.invalid" else it }
     expectHttpReason("wrong_header", fixture.client().exchange(nonceWrongAuthority, nonceBody))
@@ -626,7 +629,7 @@ private fun testAcceptedUriBindings() = Fixture("accepted-uri-bindings").use { f
     listOf("$credentialPath/extra", "$credentialPath?extra=true", credentialPath.replace(fixture.runId, "AAAAAAAAAAAAAAAAAAAAAA")).forEach { candidate ->
         val headers = credentialHeaders(fixture.runId, request.accessToken,
             fixture.dpop(request.dpopKey, request.accessToken)).map { if (it.first == ":path") it.first to candidate else it }
-        check(fixture.client().exchange(headers, request.padded.bytes()).status == 404)
+        check(fixture.client().exchange(headers, ByteArray(0), headersOnly = true).status == 404)
     }
 
     val wrongAuthorityHeaders = credentialHeaders(fixture.runId, request.accessToken,
@@ -772,22 +775,60 @@ private fun testAbsoluteExchangeDeadline(fixture: Fixture) {
         val client = RawH2Client(server.localPort, fixture.tls.root)
         val metadata = listOf(":method" to "GET", ":scheme" to "https", ":authority" to "attest.bg-open-wallet.test",
             ":path" to "/.well-known/openid-credential-issuer")
+        fun assertPermitReusable(after: String) {
+            // Socket closure can reach the peer just before the worker returns its only permit.
+            val retryDeadline = System.nanoTime() + Duration.ofSeconds(1).toNanos()
+            while (true) {
+                val result = runCatching { client.exchange(metadata, ByteArray(0), readTimeoutMillis = 1_000) }
+                if (result.getOrNull()?.status == 200) return
+                check(System.nanoTime() < retryDeadline) { "Exchange permit leaked after $after: ${result.exceptionOrNull()}" }
+                Thread.sleep(10)
+            }
+        }
         for (stall in StalledH2Exchange.entries) {
             val start = System.nanoTime()
             client.checkDeadline(metadata, fixture.runId, stall)
             val elapsed = Duration.ofNanos(System.nanoTime() - start)
             check(elapsed >= budget.minusMillis(250) && elapsed < budget.plusSeconds(2)) { "$stall closed after $elapsed" }
-            // Socket closure can reach the peer just before the worker returns its only permit.
-            val retryDeadline = System.nanoTime() + Duration.ofSeconds(1).toNanos()
-            while (true) {
-                val result = runCatching { client.exchange(metadata, ByteArray(0), readTimeoutMillis = 1_000) }
-                if (result.getOrNull()?.status == 200) break
-                check(System.nanoTime() < retryDeadline) { "Exchange permit leaked after $stall: ${result.exceptionOrNull()}" }
-                Thread.sleep(10)
-            }
+            assertPermitReusable(stall.name)
         }
+
+        val holder = fixture.command(fixture.prepare())
+        val queued = fixture.command(fixture.prepare())
+        val allocationStarted = CountDownLatch(1)
+        val finishAllocation = CountDownLatch(1)
+        val durableIntent = checkNotNull(fixture.status.allocationIntentProbe)
+        fixture.status.allocationIntentProbe = {
+            allocationStarted.countDown()
+            check(finishAllocation.await(10, TimeUnit.SECONDS)) { "Issuance holder was never released" }
+            durableIntent()
+        }
+        Executors.newVirtualThreadPerTaskExecutor().use { workers ->
+            // Hold the service lock through a direct call so only the waiting request occupies a socket permit.
+            val issuing = workers.submit<IssuanceResult> { fixture.service.credential(holder) }
+            try {
+                check(allocationStarted.await(3, TimeUnit.SECONDS)) { "Holder never entered issuance" }
+                val headers = credentialHeaders(fixture.runId, queued.accessToken, queued.dpop)
+                val start = System.nanoTime()
+                val failure = runCatching {
+                    client.exchange(headers, queued.paddedBody.bytes(), readTimeoutMillis = 4_000)
+                }.exceptionOrNull()
+                val elapsed = Duration.ofNanos(System.nanoTime() - start)
+                check(failure is IOException && failure !is SocketTimeoutException) { "Waiting exchange did not close: $failure" }
+                check(elapsed >= budget.minusMillis(250) && elapsed < budget.plusSeconds(1)) { "Waiting exchange closed after $elapsed" }
+                check(!issuing.isDone && fixture.status.allocations == 0)
+                assertPermitReusable("waiting for credential issuance")
+            } finally {
+                finishAllocation.countDown()
+            }
+            issuing.get(3, TimeUnit.SECONDS)
+        }
+        check(fixture.service.state().size == 1 && fixture.status.allocations == 1)
+        // The same request and proof can issue once retried because the expired exchange never reserved DPoP or the nonce.
+        check(!fixture.service.credential(queued).replay)
+        check(fixture.service.state().size == 2 && fixture.status.allocations == 2)
     }
-    println("PROOF absolute-exchange-deadline stalled=partial-request,inbound-control,outbound-control permit=reused")
+    println("PROOF absolute-exchange-deadline stalled=partial-request,inbound-control,outbound-control,issuance-lock permit=reused expired_issuance=absent")
 }
 
 private fun testCommitAndReplayPersistenceFailure() = Fixture("state-persistence-failure").use { fixture ->
@@ -955,9 +996,8 @@ private fun testDefectClassGuards() = Fixture("defect-classes").use { fixture ->
     }
     check("fun bytes(): ByteArray = value.copyOf()" in sources.getValue("Model.kt") &&
         "bytes.copyOf()" in sources.getValue("StateStore.kt") && "response.body.copyOfRange" in sources.getValue("H2Server.kt"))
-    check("CanonicalAttestationProfile.releaseMinimumMillis" in sources.getValue("H2Server.kt"))
-    check(sources.getValue("H2Server.kt").windowed("releaseMaximumMillis".length)
-        .count { it == "releaseMaximumMillis" } == 2)
+    check("CanonicalAttestationProfile.releaseMinimumMillis" in sources.getValue("H2Server.kt") &&
+        "CanonicalAttestationProfile.releaseMaximumMillis" in sources.getValue("H2Server.kt"))
     check("statusLifecycle.commitAssociation" in sources.getValue("AttestationService.kt"))
     check(fixture.mdoc.material.activation.isAfter(fixture.mdoc.signer.notBefore.toInstant()))
     val corruptProjection = runCatching { mdocCerts(fixture.clock.instant(), fixture.runId, ecKey(), corruptProjectionSignature = true) }

@@ -119,14 +119,15 @@ class TrustedTimeConsumer(
             // The proof was issued after the challenge was sent. This bounds its age using monotonic time.
             val maximumProofAge = Duration.ofNanos(currentMonotonicNanos - requestMonotonicNanos)
             if (expires != serverTime.plusSeconds(profile.refreshExpirySeconds) ||
-                maximumProofAge >= Duration.between(serverTime, expires)) reject(RefusalCode.REFRESH_EXPIRED)
+                maximumProofAge.isNegative || maximumProofAge >= Duration.between(serverTime, expires)) reject(RefusalCode.REFRESH_EXPIRED)
             val wallNow = wallClock.instant()
             if (Duration.between(wallNow, serverTime).abs() > Duration.ofMinutes(profile.issuedAtSkewMinutes)) reject(RefusalCode.REFRESH_SKEW)
+            val verificationUtc = serverTime.plusNanos(currentMonotonicNanos - responseMonotonicNanos)
             if (serverTime < context.runStart || serverTime < anchorIssued ||
-                serverTime >= context.teardown || serverTime >= anchorExpires) reject(RefusalCode.REFRESH_STALE)
+                verificationUtc >= context.teardown || verificationUtc >= anchorExpires) reject(RefusalCode.REFRESH_STALE)
             val previousDigest = anchorPayload.text("previous_digest")
             val head = if (chainPages.isNotEmpty()) {
-                chainVerifier.verify(chainPages, anchorSequence, anchorDigest, prior?.head, serverTime)
+                chainVerifier.verify(chainPages, anchorSequence, anchorDigest, prior?.head, verificationUtc)
             } else {
                 val linked = when {
                     anchorSequence == 0L -> previousDigest == profile.emptyChainValue && anchorDigest == expectedGenesisDigest
@@ -139,7 +140,7 @@ class TrustedTimeConsumer(
                 ) reject(RefusalCode.REFRESH_CHAIN_BREAK)
                 capturedHead
             }
-            val candidate = TrustedTimeState(serverTime, currentMonotonicNanos, anchorSequence, anchorDigest)
+            val candidate = TrustedTimeState(serverTime, responseMonotonicNanos, anchorSequence, anchorDigest)
             acceptedChallenges += expectedChallenge
             accepted = Accepted(candidate, head, currentBootEpoch)
             return candidate
@@ -167,7 +168,7 @@ class TrustedTimeConsumer(
             "HIGH" -> reject(RefusalCode.REFRESH_STALE)
             else -> reject(RefusalCode.REFRESH_STALE)
         }
-        if (elapsed > maximum) reject(RefusalCode.REFRESH_STALE)
+        if (elapsed.isNegative || elapsed > maximum) reject(RefusalCode.REFRESH_STALE)
         val now = seed.signedUtc.plus(elapsed)
         if (now >= current.head.expiresAt) reject(RefusalCode.REFRESH_STALE)
         return now

@@ -12,6 +12,7 @@ import bg.openwallet.attestationprovider.Jose
 import bg.openwallet.attestationprovider.NonceState
 import bg.openwallet.attestationprovider.ProtocolFailure as AttestProtocolFailure
 import bg.openwallet.attestationprovider.PublicJwk
+import bg.openwallet.attestationprovider.ResponseReleaseTiming
 import bg.openwallet.attestationprovider.StatusReference
 import bg.openwallet.attestationprovider.TlsServerMaterial
 import bg.openwallet.attestationprovider.UnavailableEpochTerminalizer
@@ -30,6 +31,7 @@ import java.security.SecureRandom
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 private fun testInitialAndDailyRealChain() {
@@ -48,14 +50,27 @@ private fun testInitialAndDailyRealChain() {
         wire.dailyConnectionCount == Canon.dailyConnections.size, "independent connection counts drifted")
     checkThat(wire.exactBodySizes == Canon.exactBodySizes, "independent exact body-size inventory drifted")
 
-    fun assertTiming(phase: String, response: H2Result) {
-        checkThat(response.releaseElapsedMillis in Canon.releaseMinimumMillis..Canon.releaseMaximumMillis,
-            "$phase credential response release window drifted: ${response.releaseElapsedMillis}ms")
+    val releases = LinkedBlockingQueue<ResponseReleaseTiming>()
+    fun assertTiming(phase: String, response: H2Result): Long {
+        val minimum = Duration.ofMillis(Canon.releaseMinimumMillis).toNanos()
+        val maximum = Duration.ofMillis(Canon.releaseMaximumMillis).toNanos()
+        fun assertServerRelease(endpoint: String): Long {
+            val timing = checkNotNull(releases.poll()) { "$phase $endpoint server timing missing" }
+            val elapsed = timing.responseReleaseNanos - timing.requestCompleteNanos
+            checkThat(elapsed in minimum..maximum, "$phase $endpoint server release window drifted: ${elapsed / 1_000_000}ms")
+            return elapsed
+        }
+        assertServerRelease("nonce")
+        val credentialReleaseNanos = assertServerRelease("credential")
+        checkThat(releases.isEmpty(), "$phase recorded unexpected response releases")
+        checkThat(response.releaseElapsedMillis in 0..(response.endToEndElapsedNanos / 1_000_000),
+            "$phase client release interval fell outside the full exchange: ${response.releaseElapsedMillis}ms")
         checkThat(response.endToEndElapsedNanos <= Duration.ofSeconds(30).toNanos(),
             "$phase credential exchange exceeded 30s from TCP connect through final DATA: ${response.endToEndElapsedNanos / 1_000_000}ms")
+        return credentialReleaseNanos / 1_000_000
     }
 
-    RealPoaChain("ac1-real-chain").use { chain ->
+    RealPoaChain("ac1-real-chain", onAttestationResponseRelease = { releases.add(it) }).use { chain ->
         val initial = chain.runEpoch()
         val initialResponse = checkNotNull(initial.response)
         checkThat(initial.grantResult.granted, "real PID did not grant the admitted-true predicate")
@@ -64,7 +79,7 @@ private fun testInitialAndDailyRealChain() {
         checkThat(initialResponse.body.size == Canon.credentialResponseBytes, "credential response padding drifted")
         checkThat(initialResponse.requestDataFrames == List(4) { 16_384 }, "credential request frame shape drifted")
         checkThat(initialResponse.responseDataFrames == List(64) { 16_384 }, "credential response frame shape drifted")
-        assertTiming("initial", initialResponse)
+        val initialServerReleaseMillis = assertTiming("initial", initialResponse)
         val initialDecoded = decodeIssuedBatch(initialResponse.body, initial.targetKeys, chain.mdoc.signer)
         assertDecodedOracle(initialDecoded, chain.mdoc.teardown)
         checkThat(chain.ledger.normalNames() == Canon.initialConnections, "initial epoch was not exact five-leg order")
@@ -86,7 +101,7 @@ private fun testInitialAndDailyRealChain() {
         val daily = chain.runEpoch()
         val dailyResponse = checkNotNull(daily.response)
         checkThat(dailyResponse.status == 200 && daily.grantResult.granted, "daily real chain did not issue")
-        assertTiming("daily", dailyResponse)
+        val dailyServerReleaseMillis = assertTiming("daily", dailyResponse)
         val dailyDecoded = decodeIssuedBatch(dailyResponse.body, daily.targetKeys, chain.mdoc.signer)
         assertDecodedOracle(dailyDecoded, chain.mdoc.teardown)
         checkThat(chain.service.state().map { it.generationId } == listOf(1L, 2L),
@@ -105,7 +120,8 @@ private fun testInitialAndDailyRealChain() {
             "daily epoch was not exact six-leg order")
         checkThat(chain.ledger.recoveryNames().isEmpty(), "normal epoch count included a recovery connection")
         println("PROOF AC1 real_chain=WP->PID->attest issued_mdocs_decoded=60 initial_connections=5 daily_connections=6 " +
-            "release_window=5000..5100 initial_release_ms=${initialResponse.releaseElapsedMillis} " +
+            "release_window=5000..5100 initial_server_release_ms=$initialServerReleaseMillis daily_server_release_ms=$dailyServerReleaseMillis " +
+            "initial_client_release_ms=${initialResponse.releaseElapsedMillis} daily_client_release_ms=${dailyResponse.releaseElapsedMillis} " +
             "initial_end_to_end_ms=${initialResponse.endToEndElapsedNanos / 1_000_000} " +
             "daily_end_to_end_ms=${dailyResponse.endToEndElapsedNanos / 1_000_000} no_presentation_refill=true all_30_retired=true")
     }

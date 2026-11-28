@@ -19,6 +19,7 @@ fun main(args: Array<String>) {
     val tests = linkedMapOf<String, () -> Unit>(
         "bootstrap-rotation-finalization-ac1" to ::bootstrapRotationFinalization,
         "challenge-bound-trusted-time-ac2" to ::challengeBoundTrustedTime,
+        "delayed-trusted-time-verification" to ::delayedTrustedTimeVerification,
         "refresh-head-chain-break-ac2" to ::refreshHeadChainBreak,
         "refresh-trusted-time-catch-up" to ::refreshTrustedTimeCatchUp,
         "refresh-trusted-time-signed-head-expiry" to ::refreshTrustedTimeSignedHeadExpiry,
@@ -216,6 +217,28 @@ private fun challengeBoundTrustedTime() {
             .exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
         check(consumer.diagnosticState() == seed)
     }
+}
+
+private fun delayedTrustedTimeVerification() {
+    val env = TestEnvironment.create()
+    val head = env.anchors.current()
+    val serverTime = head.expiresAt.minusSeconds(10)
+    env.clock.now = serverTime
+    val consumer = timeConsumer(env)
+    val challenge = consumer.freshChallenge()
+    val proof = env.refresh.refresh(refreshRequest(env, challenge)).bytes()
+    val receivedAt = Duration.ofSeconds(1).toNanos()
+
+    fun verifyAfter(seconds: Long) =
+        consumer.verifyAndSeed(proof, challenge, head, 0, receivedAt, receivedAt + Duration.ofSeconds(seconds).toNanos(), "boot")
+
+    check(runCatching { verifyAfter(20) }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
+    check(consumer.diagnosticState() == null)
+    verifyAfter(5)
+    check(consumer.trustedNow(receivedAt + Duration.ofSeconds(5).toNanos(), "boot", "LOW") == serverTime.plusSeconds(5))
+    val expiry = receivedAt + Duration.ofSeconds(10).toNanos()
+    check(consumer.trustedNow(expiry - 1, "boot", "LOW") == head.expiresAt.minusNanos(1))
+    check(runCatching { consumer.trustedNow(expiry, "boot", "LOW") }.exceptionOrNull().isRefusal(RefusalCode.REFRESH_STALE))
 }
 
 private fun refreshHeadChainBreak() {

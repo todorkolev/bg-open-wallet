@@ -11,6 +11,7 @@ import bg.openwallet.attestationprovider.Jcs
 import bg.openwallet.attestationprovider.Jose
 import bg.openwallet.attestationprovider.JSON
 import bg.openwallet.attestationprovider.PublicJwk as AttestJwk
+import bg.openwallet.attestationprovider.ResponseReleaseTiming
 import bg.openwallet.integration.onboarding.Canon as OnboardingCanon
 import bg.openwallet.integration.onboarding.Flow
 import bg.openwallet.integration.onboarding.MutableClock
@@ -87,6 +88,7 @@ internal class RealPoaChain(
     private val label: String,
     birthDate: String? = "1990-02-03",
     private val observeGrantTransport: Boolean = false,
+    private val onAttestationResponseRelease: ((ResponseReleaseTiming) -> Unit)? = null,
 ) : AutoCloseable {
     val clock = MutableClock(Canon.now)
     private val rootWallet = WalletFixture(clock)
@@ -139,6 +141,7 @@ internal class RealPoaChain(
             mdoc.material, statePath, status, terminalizer,
         ),
         tls.material,
+        onResponseRelease = onAttestationResponseRelease,
     )
 
     fun restart() {

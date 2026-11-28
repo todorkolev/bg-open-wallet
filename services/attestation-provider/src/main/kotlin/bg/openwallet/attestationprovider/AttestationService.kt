@@ -3,6 +3,7 @@ package bg.openwallet.attestationprovider
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import tools.jackson.databind.node.StringNode
+import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.security.PublicKey
 import java.security.SecureRandom
@@ -14,6 +15,8 @@ import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Date
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 internal class AttestationService(
     private val runId: String,
@@ -31,6 +34,8 @@ internal class AttestationService(
     private val terminalizer: EpochTerminalizer = UnavailableEpochTerminalizer,
     private val random: SecureRandom = SecureRandom(),
 ) {
+    private val issuanceLock = ReentrantLock()
+
     fun runId(): String = runId
     fun nonceEndpoint(): String = CanonicalAttestationProfile.endpoint(CanonicalAttestationProfile.nonceEndpointTemplate, runId)
     fun credentialEndpoint(): String = CanonicalAttestationProfile.endpoint(CanonicalAttestationProfile.credentialEndpointTemplate, runId)
@@ -61,7 +66,21 @@ internal class AttestationService(
         return BgowPad.encode(Jcs.encode(JSON.createObjectNode().put("c_nonce", nonce)), CanonicalAttestationProfile.nonceResponseBytes, random)
     }
 
-    @Synchronized fun credential(command: CredentialRequest): IssuanceResult {
+    fun credential(command: CredentialRequest, deadline: Long? = null): IssuanceResult {
+        if (deadline == null) {
+            issuanceLock.lockInterruptibly()
+        } else if (!issuanceLock.tryLock(requireExchangeTime(deadline), TimeUnit.NANOSECONDS)) {
+            throw SocketTimeoutException("HTTP/2 exchange deadline exceeded while waiting for credential issuance")
+        }
+        try {
+            deadline?.let(::requireExchangeTime)
+            return issueCredential(command)
+        } finally {
+            issuanceLock.unlock()
+        }
+    }
+
+    private fun issueCredential(command: CredentialRequest): IssuanceResult {
         requireLive()
         if (command.runId != runId) throw ProtocolFailure(FailureReason.WRONG_RUN)
         if (command.endpoint != credentialEndpoint()) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)

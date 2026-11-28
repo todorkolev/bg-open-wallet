@@ -5,6 +5,7 @@ import java.io.BufferedOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
@@ -23,7 +24,6 @@ import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.ExtendedSSLSession
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 
 private const val H2_DEFAULT_WINDOW = 65_535
@@ -39,6 +39,12 @@ private class RequestWireFailure(
     val requestHeaders: List<Header>, val path: String?, val completedAtNanos: Long, val genericRefusal: Boolean = false,
 ) : RuntimeException()
 
+internal data class ResponseReleaseTiming(val requestCompleteNanos: Long, val responseReleaseNanos: Long)
+
+internal fun requireExchangeTime(deadline: Long): Long = (deadline - System.nanoTime()).also {
+    if (it <= 0) throw SocketTimeoutException("HTTP/2 exchange deadline exceeded")
+}
+
 /**
  * Component-owned inner HTTP/2 ingress. TLS termination supplies the authenticated h2 connection;
  * this layer deliberately sees raw frames so HPACK/framing failures cannot bypass padded timing.
@@ -51,19 +57,15 @@ internal class CanonicalH2Server(
     private val random: SecureRandom = SecureRandom(),
     private val exchangeTimeout: Duration = Duration.ofSeconds(30),
     maxConcurrentExchanges: Int = 32,
+    private val onResponseRelease: ((ResponseReleaseTiming) -> Unit)? = null,
 ) : AutoCloseable {
-    private val server = tlsContext(tlsMaterial).serverSocketFactory.createServerSocket(port, 50, bindAddress) as SSLServerSocket
+    private val tlsSockets = tlsContext(tlsMaterial).socketFactory
+    private val server = ServerSocket(port, 50, bindAddress)
     private val running = AtomicBoolean(true)
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
     private val permits = Semaphore(maxConcurrentExchanges)
     private val deadlines = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     private val active = ConcurrentHashMap.newKeySet<Socket>()
-
-    init {
-        server.enabledProtocols = arrayOf("TLSv1.3")
-        server.enabledCipherSuites = arrayOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384")
-        server.sslParameters = server.sslParameters.apply { applicationProtocols = arrayOf("h2"); useCipherSuitesOrder = true }
-    }
 
     private val acceptor = Thread.ofVirtual().name("svc-attest-h2-accept").start {
         while (running.get()) {
@@ -76,14 +78,18 @@ internal class CanonicalH2Server(
             active.add(socket)
             executor.execute {
                 val worker = Thread.currentThread()
-                // Interrupting socket I/O on a virtual thread closes the socket, including during a blocked write.
-                val timeout = deadlines.schedule(worker::interrupt, deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+                val timeout = deadlines.schedule({
+                    // Close the underlying TCP socket without waiting for the TLS layer or the worker.
+                    closeSocket(socket)
+                    worker.interrupt()
+                }, deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
                 try {
                     handle(socket, deadline)
                 } catch (_: IOException) {
                     // TLS or transport failure before a request could be attributed.
                 } finally {
                     timeout.cancel(false)
+                    closeSocket(socket)
                     active.remove(socket)
                     permits.release()
                 }
@@ -106,28 +112,32 @@ internal class CanonicalH2Server(
     }
 
     private fun handle(socket: Socket, deadline: Long) {
-        socket.use { connection ->
-            requireExchangeTime(deadline)
-            val tls = connection as SSLSocket
+        requireExchangeTime(deadline)
+        val layered = tlsSockets.createSocket(socket, socket.inetAddress.hostAddress, socket.port, true) as SSLSocket
+        layered.use { tls ->
+            tls.useClientMode = false
             tls.enabledProtocols = arrayOf("TLSv1.3")
             tls.enabledCipherSuites = arrayOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384")
-            tls.sslParameters = tls.sslParameters.apply { applicationProtocols = arrayOf("h2"); useCipherSuitesOrder = true }
+            tls.sslParameters = tls.sslParameters.apply {
+                applicationProtocols = arrayOf("h2")
+                useCipherSuitesOrder = true
+            }
             tls.soTimeout = 5_000
             tls.startHandshake()
             val sni = (tls.session as? ExtendedSSLSession)?.requestedServerNames?.singleOrNull() as? SNIHostName
             if (tls.applicationProtocol != "h2" || sni?.asciiName != "attest.bg-open-wallet.test" || tls.session.protocol != "TLSv1.3") return
-            connection.soTimeout = 0
-            connection.tcpNoDelay = true
-            val input = BufferedInputStream(connection.getInputStream())
-            val output = BufferedOutputStream(connection.getOutputStream())
+            tls.soTimeout = 0
+            tls.tcpNoDelay = true
+            val input = BufferedInputStream(tls.getInputStream())
+            val output = BufferedOutputStream(tls.getOutputStream())
             val flow = FlowControl(input, output, deadline)
             try {
                 try {
                     val request = readRequest(flow)
-                    writeResponse(flow, route(request), request.completedAtNanos)
+                    flow.writeResponse(route(request, deadline), request.completedAtNanos)
                 } catch (failure: RequestWireFailure) {
                     val response = if (failure.genericRefusal) generic(404) else attributedFailure(failure.path, failure.requestHeaders)
-                    if (response != null) writeResponse(flow, response, failure.completedAtNanos)
+                    if (response != null) flow.writeResponse(response, failure.completedAtNanos)
                 }
             } catch (_: Exception) {
                 // An unframeable or unauthenticated message cannot be attributed; close without an oracle.
@@ -141,10 +151,6 @@ internal class CanonicalH2Server(
                 tls.session.invalidate()
             }
         }
-    }
-
-    private fun requireExchangeTime(deadline: Long) {
-        if (deadline - System.nanoTime() <= 0) throw SocketTimeoutException("HTTP/2 exchange deadline exceeded")
     }
 
     private fun readRequest(flow: FlowControl): RawRequest {
@@ -169,15 +175,18 @@ internal class CanonicalH2Server(
         }
         val body = ByteArray(declared)
         var offset = 0
-        while (offset < declared) {
+        while (true) {
             val frame = flow.readStreamFrame()
+            val receivedAt = System.nanoTime()
+            val end = offset + frame.payload.size
             if (frame.type != 0 || frame.stream != 1 || frame.flags and 8 != 0 || frame.payload.size != minOf(H2_FRAME_BYTES, declared - offset) ||
-                (frame.flags and 1 != 0) != (offset + frame.payload.size == declared)) {
-                throw RequestWireFailure(headers, path, System.nanoTime())
+                (frame.flags and 1 != 0) != (end == declared)) {
+                throw RequestWireFailure(headers, path, receivedAt)
             }
-            frame.payload.copyInto(body, offset); offset += frame.payload.size
+            frame.payload.copyInto(body, offset)
+            if (end == declared) return RawRequest(headers, body, receivedAt)
+            offset = end
         }
-        return RawRequest(headers, body, System.nanoTime())
     }
 
     private fun validateHeaderShape(headers: List<Header>) {
@@ -186,19 +195,19 @@ internal class CanonicalH2Server(
             headers.drop(4).any { it.name.startsWith(':') }) throw ProtocolFailure(FailureReason.WRONG_HEADER)
     }
 
-    private fun route(request: RawRequest): WireResponse {
+    private fun route(request: RawRequest, deadline: Long): WireResponse {
         val path = request.value(":path") ?: return generic(404)
         if (path == "/.well-known/openid-credential-issuer") {
             if (request.value(":method") != "GET" || request.value(":scheme") != "https" ||
                 request.value(":authority") != "attest.bg-open-wallet.test" || request.body.isNotEmpty()) return generic(404)
             return WireResponse(200, listOf(Header("content-type", "application/json"), Header("cache-control", "public, max-age=900, must-revalidate")), service.metadata().bytes(), false)
         }
-        if (path == java.net.URI(service.nonceEndpoint()).rawPath) return timedEndpoint(request, nonce = true)
-        if (path == java.net.URI(service.credentialEndpoint()).rawPath) return timedEndpoint(request, nonce = false)
+        if (path == java.net.URI(service.nonceEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = true)
+        if (path == java.net.URI(service.credentialEndpoint()).rawPath) return timedEndpoint(request, deadline, nonce = false)
         return generic(404)
     }
 
-    private fun timedEndpoint(request: RawRequest, nonce: Boolean): WireResponse = try {
+    private fun timedEndpoint(request: RawRequest, deadline: Long, nonce: Boolean): WireResponse = try {
         if (nonce) {
             requireHeaders(request, CanonicalAttestationProfile.nonceRequestHeaders, CanonicalAttestationProfile.nonceRequestBytes)
             padded(200, service.nonce(ExactBytes(request.body)), CanonicalAttestationProfile.nonceResponseBytes)
@@ -207,7 +216,8 @@ internal class CanonicalH2Server(
             val authorization = request.value("authorization") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
             if (!authorization.startsWith("DPoP ") || authorization.length <= 5) throw ProtocolFailure(FailureReason.WRONG_HEADER)
             val dpop = request.value("dpop") ?: throw ProtocolFailure(FailureReason.WRONG_HEADER)
-            val result = service.credential(CredentialRequest(service.runId(), service.credentialEndpoint(), authorization.substring(5), dpop, ExactBytes(request.body)))
+            val command = CredentialRequest(service.runId(), service.credentialEndpoint(), authorization.substring(5), dpop, ExactBytes(request.body))
+            val result = service.credential(command, deadline)
             padded(200, result.response, CanonicalAttestationProfile.credentialResponseBytes)
         }
     } catch (failure: ProtocolFailure) {
@@ -251,18 +261,16 @@ internal class CanonicalH2Server(
     private fun generic(status: Int): WireResponse = WireResponse(status, listOf(Header("content-type", "application/json"),
         Header("cache-control", "no-store")), Jcs.encode(JSON.createObjectNode().put("error", "not_found")), false)
 
-    private fun writeResponse(flow: FlowControl, response: WireResponse, completedAt: Long) {
-        if (response.timed) {
-            val elapsed = System.nanoTime() - completedAt
-            if (elapsed > CanonicalAttestationProfile.releaseMaximumMillis * 1_000_000) throw ReleaseDeadlineExceeded()
-            val target = CanonicalAttestationProfile.releaseMinimumMillis * 1_000_000
-            val remaining = target - elapsed
-            if (remaining > 0) Thread.sleep(remaining / 1_000_000, (remaining % 1_000_000).toInt())
-            if (System.nanoTime() - completedAt > CanonicalAttestationProfile.releaseMaximumMillis * 1_000_000) {
-                throw ReleaseDeadlineExceeded()
-            }
+    private fun awaitResponseRelease(completedAt: Long): Long {
+        val minimum = TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMinimumMillis)
+        val maximum = TimeUnit.MILLISECONDS.toNanos(CanonicalAttestationProfile.releaseMaximumMillis)
+        var now = System.nanoTime()
+        while (now - completedAt < minimum) {
+            Thread.sleep(Duration.ofNanos(minimum - (now - completedAt)))
+            now = System.nanoTime()
         }
-        flow.writeResponse(response)
+        if (now - completedAt > maximum) throw ReleaseDeadlineExceeded()
+        return now
     }
 
     /** One request per connection. Control frames can arrive during either DATA direction. */
@@ -305,11 +313,15 @@ internal class CanonicalH2Server(
             }
         }
 
-        fun writeResponse(response: WireResponse) {
+        fun writeResponse(response: WireResponse, completedAt: Long) {
             requireExchangeTime(deadline)
             val headers = listOf(Header(":status", response.status.toString())) + response.headers
-            writeFrame(output, 1, 4, H2_STREAM, encodeNeverIndexed(headers))
+            val headerBlock = encodeNeverIndexed(headers)
+            val releasedAt = if (response.timed) awaitResponseRelease(completedAt) else null
+            requireExchangeTime(deadline)
+            writeFrame(output, 1, 4, H2_STREAM, headerBlock)
             output.flush()
+            if (releasedAt != null) onResponseRelease?.invoke(ResponseReleaseTiming(completedAt, releasedAt))
             val bodySize = response.body.size
             if (bodySize == 0) writeFrame(output, 0, 1, H2_STREAM, ByteArray(0))
             var offset = 0
