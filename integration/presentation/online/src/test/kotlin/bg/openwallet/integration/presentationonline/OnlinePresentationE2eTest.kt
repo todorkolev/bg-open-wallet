@@ -207,10 +207,13 @@ private fun freshnessAndPolicyFailClosedAc2() {
     val fresh = freshTrustStatus(cacheOrchestrator)
     val monotonic = fresh.seed.state.monotonicReadingNanos
     checkThat(
-        fresh.seed.consumer.trustedNow(monotonic + Duration.ofSeconds(Canon.LOW_MAX_AGE_SECONDS).toNanos(), "boot-a", "LOW") ==
-            TRUSTED_ORIGIN.plusSeconds(Canon.LOW_MAX_AGE_SECONDS),
-        "LOW exact 24-hour boundary",
+        fresh.seed.consumer.trustedNow(monotonic + Duration.ofSeconds(Canon.LOW_MAX_AGE_SECONDS).toNanos() - 1, "boot-a", "LOW") ==
+            TRUSTED_ORIGIN.plusSeconds(Canon.LOW_MAX_AGE_SECONDS).minusNanos(1),
+        "LOW immediately before 24-hour anchor expiry",
     )
+    expectFailure<TrustRefusal>(TrustRefusalCode.REFRESH_STALE.name, { it.code == TrustRefusalCode.REFRESH_STALE }) {
+        fresh.seed.consumer.trustedNow(monotonic + Duration.ofSeconds(Canon.LOW_MAX_AGE_SECONDS).toNanos(), "boot-a", "LOW")
+    }
     expectFailure<TrustRefusal>(TrustRefusalCode.REFRESH_STALE.name, { it.code == TrustRefusalCode.REFRESH_STALE }) {
         fresh.seed.consumer.trustedNow(monotonic + Duration.ofSeconds(Canon.LOW_MAX_AGE_SECONDS).toNanos() + 1, "boot-a", "LOW")
     }
