@@ -4,9 +4,11 @@ import {
   createCipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync,
   randomBytes, sign, verify, X509Certificate,
 } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request as requestHttp } from "node:http";
 import { request } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 import { issueLivePid } from "./wallet-pid-smoke.mjs";
@@ -435,6 +437,10 @@ await check("Wallet Provider activates a real unit and PID signs and activates b
   const projection = readPidProjection();
   originalPidLayouts = projection.lists;
   assert.equal(Object.keys(originalPidLayouts).length, 2);
+  assert.deepEqual(Object.keys(projection.activations), Object.keys(originalPidLayouts));
+  for (const bitmap of Object.values(projection.activations)) {
+    assert.ok(statusValues({ bits: 1, lst: bitmap }, 1).every(value => value === 0));
+  }
   for (const list of Object.values(originalPidLayouts)) {
     const values = statusValues(list, 2);
     assert.equal(values.filter(value => value === 1).length, 2048);
@@ -455,14 +461,40 @@ await check("Wallet Provider activates a real unit and PID signs and activates b
       });
     }
   };
-  issuedPid = await issueLivePid({ runId, runtime, settings, url, call, form, post, json, status,
-    internalRequest, compose, fixtureJws, sha256, waitForWalletStatus, beforeActivation: async pending => {
-      assert.ok(pending);
-      await waitForPidStatus(1, pending.list);
-      const result = await submitPidPresentation(pending);
-      assert.equal(result.state, "INVALID");
-      assert.ok(result.findingCodes.includes("STATUS_INVALID"));
-    } });
+  let paused = false;
+  let frozen;
+  try {
+    issuedPid = await issueLivePid({ runId, runtime, settings, url, call, form, json, status,
+      internalRequest, compose, fixtureJws, sha256, waitForWalletStatus,
+      post: async (target, input, headers) => {
+        if (target.pathname.endsWith("/credential") && input.credential_configuration_id === "pid_sd_jwt_vc_v1") {
+          const previous = readPidProjection().iat;
+          await waitForFile(readPidProjection, payload => payload.iat > previous);
+          compose("pause", "pid-status");
+          paused = true;
+          frozen = runtime("pid-status/current.jws");
+        }
+        return post(target, input, headers);
+      },
+      beforeActivation: async pending => {
+        assert.ok(pending && frozen);
+        assert.deepEqual(runtime("pid-status/current.jws"), frozen);
+        const snapshot = readPidProjection();
+        assert.ok(snapshot.exp > Date.now() / 1_000);
+        assert.equal(statusValues(snapshot.lists[pending.list.uri], 2)[pending.list.idx], 0);
+        assert.equal(pidActivated(snapshot, pending.list), false);
+        const result = await submitPidPresentation(pending);
+        assert.equal(result.state, "INVALID");
+        assert.deepEqual(result.claims, {});
+        assert.ok(result.findingCodes.includes("STATUS_INVALID"));
+        compose("unpause", "pid-status");
+        paused = false;
+        await waitForPidStatus(1, pending.list, false);
+      },
+    });
+  } finally {
+    if (paused) compose("unpause", "pid-status");
+  }
 });
 
 await check("Wallet and PID status publishers retain their decoy layouts across restarts", async () => {
@@ -475,6 +507,9 @@ await check("Wallet and PID status publishers retain their decoy layouts across 
   await waitForPidStatus(0);
   const pidBefore = readPidProjection();
   assert.deepEqual(pidBefore.lists, originalPidLayouts);
+  for (const bitmap of Object.values(pidBefore.activations)) {
+    assert.equal(statusValues({ bits: 1, lst: bitmap }, 1).filter(value => value === 1).length, 1);
+  }
   compose("restart", "svc-wp", "pid-status");
   await waitForService("svc-wp");
   await waitForService("pid-status");
@@ -484,6 +519,7 @@ await check("Wallet and PID status publishers retain their decoy layouts across 
   }
   const pidAfter = await waitForFile(readPidProjection, payload => payload.iat > pidBefore.iat);
   assert.deepEqual(pidAfter.lists, pidBefore.lists);
+  assert.deepEqual(pidAfter.activations, pidBefore.activations);
 });
 
 function presentIssuedPid(request, credential = issuedPid) {
@@ -513,10 +549,15 @@ function readPidProjection() {
   return compactJws(runtime("pid-status/current.jws").toString(), key).payload;
 }
 
-async function waitForPidStatus(expected, list = issuedPid.list) {
+function pidActivated(payload, { uri, idx }) {
+  return statusValues({ bits: 1, lst: payload.activations[uri] }, 1)[idx] === 1;
+}
+
+async function waitForPidStatus(expected, list = issuedPid.list, activated = true) {
   const payload = await waitForFile(readPidProjection,
     (payload) => payload.run_id === runId && payload.exp > Date.now() / 1_000 &&
-      payload.lists[list.uri] && statusValues(payload.lists[list.uri], 2)[list.idx] === expected);
+      payload.lists[list.uri] && statusValues(payload.lists[list.uri], 2)[list.idx] === expected &&
+      pidActivated(payload, list) === activated);
   return statusValues(payload.lists[list.uri], 2);
 }
 
@@ -744,6 +785,56 @@ await check("CTR-044 Device Signing serves a 256-bit challenge and a CA-signed C
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /verify OK/);
+});
+
+await check("Device Signing serves the revoked serial and monotonic CRL on its first read after restart", async () => {
+  const path = `/device-signing/${runId}`;
+  const keys = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const spki = keys.publicKey.export({ format: "der", type: "spki" });
+  const scratch = mkdtempSync(join(tmpdir(), "bgow-device-signing-"));
+  let csr;
+  try {
+    const keyFile = join(scratch, "leaf.pem");
+    writeFileSync(keyFile, keys.privateKey.export({ format: "pem", type: "pkcs8" }), { mode: 0o600 });
+    csr = execFileSync("openssl", ["req", "-new", "-key", keyFile, "-subj", "/", "-sha256", "-outform", "DER"]);
+  } finally {
+    rmSync(scratch, { recursive: true });
+  }
+  const runFields = { run_id: runId, profile_id: "synthetic-device-signing-v1" };
+  const binding = { ...runFields, request_id: opaque(16), csr_sha256: sha256(csr).toString("hex") };
+  const { challenge } = json(await post(url("trust", path + "/challenge"), binding));
+  const proof = fixtureJws({
+    kid: sha256(spki).toString("base64url"), typ: "application/vnd.bg-open-wallet.device-certificate-challenge-proof.v1+jws",
+  }, { ...binding, certificate_challenge: challenge, domain: "BGOW_DEVICE_CERTIFICATE_CHALLENGE_V1" }, keys.privateKey);
+  const issued = json(await post(url("trust", path + "/issue"), {
+    ...runFields, request_id: binding.request_id, challenge, csr_der: csr.toString("base64url"),
+    target_spki_digest: sha256(spki).toString("hex"), compact_target_key_jws: proof,
+  }));
+  const leaf = new X509Certificate(b64(issued.leaf_der));
+  const root = new X509Certificate(b64(issued.chain[0]));
+  assert.ok(leaf.verify(root.publicKey));
+  const readCrl = async () => {
+    const { bytes } = status(await call(url("trust", path + "/crl.crl")), 200);
+    const details = spawnSync("openssl", ["crl", "-inform", "DER", "-crlnumber", "-text", "-noout", "-verify",
+      "-CAfile", ".runtime/material/device-root.pem"], { cwd: directory, input: bytes, encoding: "utf8" });
+    assert.ifError(details.error);
+    assert.equal(details.status, 0, details.stderr);
+    assert.match(details.stderr, /verify OK/);
+    const number = BigInt(details.stdout.match(/^crlNumber=(0x[0-9a-f]+)$/im)[1]);
+    const serials = [...details.stdout.matchAll(/Serial Number: ([a-f0-9]+)$/igm)].map(match => BigInt(`0x${match[1]}`));
+    return { bytes, number, serials };
+  };
+  const initial = await readCrl();
+  assert.equal(json(await post(url("trust", path + "/revoke"), {
+    ...runFields, revocation_handle: issued.revocation_handle,
+  })).status, "REVOKED");
+  const before = await readCrl();
+  assert.equal(before.number, initial.number + 1n);
+  assert.ok(before.serials.includes(BigInt(`0x${leaf.serialNumber}`)));
+  compose("restart", "svc-device-signing");
+  await waitForService("svc-device-signing");
+  const first = await readCrl();
+  assert.deepEqual(first, before);
 });
 
 await check("Real Kotlin PID Provider serves issuer metadata through Nginx", async () => {
@@ -992,6 +1083,22 @@ function providerCommands(reference, category) {
   })) };
 }
 
+await check("Operator maker rejects invalid native command shapes and leaves the journal readable", async () => {
+  const module = "rp-registrar";
+  const maker = await signIn(module, "registrar");
+  const { command } = operatorActions(module, maker);
+  const fields = { action: "SUSPEND_RP", reference: "rp-syn-egov-login", version: 1 };
+  const before = await currentOperatorTables(module, maker);
+  let nested = "not an effective time";
+  for (let depth = 0; depth < 28; depth++) nested = [nested];
+  for (const invalid of [123, nested]) {
+    const { registryCommands } = rpCommands("RP-SYN-EGOV-LOGIN", ["SUSPENDED"]);
+    registryCommands[0].body.effective_at = invalid;
+    assert.equal(json(await command(maker, fields, { registryCommands, role: "MAKER" }), 409).reason, "INVALID_APPROVAL");
+    assert.deepEqual(await currentOperatorTables(module, maker), before);
+  }
+});
+
 await check("RP checker commits canonical registration and the Verifier denies a suspended e-government RP", async () => {
   const module = "rp-registrar";
   const maker = await signIn(module, "registrar");
@@ -1177,6 +1284,23 @@ await check("SVC-INCIDENT records containment and reconciles revocation notice a
   assert.equal(dispatched.finding, "POSSIBLE_COMPROMISE");
   assert.equal(dispatched.decision, "ISOLATE_SYNTHETIC_CONTROL");
   assert.equal(dispatched.dispatch, "RECEIVED");
+});
+
+await check("Operator pending capacity is bounded per maker and an expired proposal releases its slot", async () => {
+  const module = "incident";
+  const maker = await signIn(module, "maker");
+  const checker = await signIn(module, "checker");
+  const { row, command, propose } = operatorActions(module, maker, checker);
+  const proposal = index => ({ action: "TRIAGE", reference: `INCIDENT-QUOTA-${index}`, version: 0 });
+  const expiring = await propose(proposal(0), { lifetime: 12 });
+  for (let index = 1; index < 8; index++) await propose(proposal(index));
+  assert.equal(json(await command(maker, proposal(8)), 409).reason, "BACKEND_UNAVAILABLE");
+  await delay(Math.max(0, Date.parse(expiring.expiresAt) - Date.now() + 150));
+  assert.equal(await row(checker, expiring.reference), undefined);
+  await propose(proposal(8));
+  assert.equal(json(await command(maker, proposal(9)), 409).reason, "BACKEND_UNAVAILABLE");
+  const journal = JSON.parse(runtime("operator-state/incident/incident.json"));
+  assert.ok(journal.changes.find(change => change.reference === expiring.reference).requested);
 });
 
 await check("Self-Care serves static assets and enforces Wallet Provider BFF origin and sessions", async () => {

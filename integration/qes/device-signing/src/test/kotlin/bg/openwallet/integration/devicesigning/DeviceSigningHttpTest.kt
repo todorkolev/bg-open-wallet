@@ -17,6 +17,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Files
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.cert.CertPathValidator
@@ -207,6 +208,59 @@ internal fun exerciseSigningHttp(
         }
     } finally {
         server.stop(0)
+    }
+}
+
+internal fun checkSigningRestart(runId: String, start: Instant, assertThat: (Boolean, String) -> Unit) {
+    val directory = Files.createTempDirectory("signing-authority-restart-")
+    val state = directory.resolve("authority.state")
+    try {
+        val (binding, rootDer, broker) = testRoot(runId, start, start.plus(Duration.ofDays(2)))
+        fun reopen() = SyntheticSigningAuthority(binding, rootDer, broker, statePath = state)
+        val original = reopen()
+        val factory = CertificateFactory.getInstance("X.509")
+        fun parse(bytes: ByteArray) = (factory.generateCRL(bytes.inputStream()) as X509CRL).also {
+            it.verify(original.rootCertificate.publicKey)
+        }
+        fun number(bytes: ByteArray) = org.bouncycastle.asn1.ASN1Integer.getInstance(
+            org.bouncycastle.cert.X509CRLHolder(bytes).getExtension(Extension.cRLNumber).parsedValue,
+        ).longValueExact()
+        fun enrol(): IssuedSyntheticLeaf {
+            val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+            val csr = JcaPKCS10CertificationRequestBuilder(X500Name(""), key.public)
+                .build(JcaContentSignerBuilder("SHA256withECDSA").build(key.private)).encoded
+            val id = b64Url(sha256(csr).copyOf(16))
+            val challenge = original.challenge(id, sha256Hex(csr), start)
+            val proof = challengeProof(key, key, runId, id, challenge.value, csr).toByteArray()
+            return original.issue(csr, proof, challenge, id, start)
+        }
+
+        val initial = original.crl(start)
+        val revoked = enrol()
+        val enrolled = enrol()
+        original.revoke(revoked.revocationHandle, start.plusSeconds(1))
+        val before = original.crl(start.plusSeconds(1))
+        assertThat(number(before) == number(initial) + 1, "revocation advances the CRL number")
+        assertThat(SyntheticSigningAuthority.persistedRoot(state, runId)?.contentEquals(rootDer) == true, "exact CA root restored")
+
+        val recovered = reopen()
+        DeviceSigningHttpHandler(recovered, Clock.fixed(start.plusSeconds(2), ZoneOffset.UTC))
+        val first = recovered.crl(start.plusSeconds(2))
+        assertThat(first.contentEquals(before) && parse(first).revokedCertificates.single().serialNumber == revoked.serial,
+            "first post-restart CRL preserves its bytes, number and revocation")
+        recovered.revoke(enrolled.revocationHandle, start.plusSeconds(3))
+        val next = recovered.crl(start.plusSeconds(3))
+        assertThat(number(next) == number(before) + 1 &&
+            parse(next).revokedCertificates.map { it.serialNumber }.toSet() == setOf(revoked.serial, enrolled.serial),
+            "restored enrolments can be revoked and advance the signed CRL")
+        assertThat(runCatching { SyntheticSigningAuthority.persistedRoot(state, "other-run") }.isFailure,
+            "state from another run is refused")
+        val corrupt = Files.readAllBytes(state).apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+        Files.write(state, corrupt)
+        assertThat(runCatching { reopen() }.isFailure, "corrupt state is refused before handler startup")
+    } finally {
+        Files.deleteIfExists(state)
+        Files.deleteIfExists(directory)
     }
 }
 

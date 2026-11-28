@@ -37,6 +37,11 @@ fun interface SyntheticContainmentPort {
     fun execute(executionId: UUID, decision: ContainmentDecision): ActionOutcome
 }
 
+fun interface IncidentDeliveryReceipts {
+    /** Checks the receiver's durable receipt for the original dispatch without sending a notice. */
+    fun received(dispatchId: UUID, recipient: Recipient): Boolean
+}
+
 internal fun isTerminalActionOutcome(state: String?, reason: String?): Boolean =
     state == IncidentProgressState.COMMITTED.name || reason == IncidentProgressReason.FINAL_FAILURE.name ||
         reason == IncidentProgressReason.DEADLINE_EXPIRED.name
@@ -69,6 +74,7 @@ class FullIncidentOrchestration(
     private val authority: IncidentAuthority,
     private val containment: SyntheticContainmentPort,
     private val notifications: GovernedNotificationPort,
+    private val receipts: IncidentDeliveryReceipts = IncidentDeliveryReceipts { _, _ -> false },
 ) : AutoCloseable {
     private val namespace = digestStrings("SYNTHETIC_FULL_V1", "incident-orchestration", runId)
     private val store: IncidentStateStore
@@ -192,6 +198,9 @@ class FullIncidentOrchestration(
             checkNotNull(detection)
             checkNotNull(contained)
             checkNotNull(deadline)
+            if (receipts.received(hopId, recipient)) {
+                return@execute IncidentProgress(caseId, IncidentPhase.DISPATCH, IncidentProgressState.COMMITTED)
+            }
             if (!clock().isBefore(deadline)) return@execute failed(caseId, IncidentPhase.DISPATCH, IncidentProgressReason.DEADLINE_EXPIRED)
             when (val handoff = notifications.dispatch(GovernedNotice(hopId, recipient, 1, detection.occurredAt, contained.occurredAt, deadline))) {
                 is GovernedHandoff.Pending -> IncidentProgress(caseId, IncidentPhase.DISPATCH, IncidentProgressState.PENDING)

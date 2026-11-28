@@ -226,12 +226,30 @@ services:
       <<: *jvm-health
       test: [CMD-SHELL, 'nc -z 127.0.0.1 8443']
 
+  device-signing-state-init:
+    <<: *jvm
+    user: "0:0"
+    cap_add: [CHOWN, FOWNER]
+    network_mode: none
+    networks: []
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - chmod 0700 /run/device-signing && chown ${BGOW_DEMO_UID:-1000}:${BGOW_DEMO_GID:-1000} /run/device-signing
+    volumes: [device-signing-state:/run/device-signing]
+    healthcheck: {disable: true}
+
   svc-device-signing:
     <<: *jvm
     command: [device-signing]
+    env_file:
+      - path: .runtime/wallet.env
+        required: false
     volumes:
       - ./.runtime/material/device-root.key:/run/material/device-root.key:ro
       - ./.runtime/material/device-root.pub:/run/material/device-root.pub:ro
+      - device-signing-state:/run/device-signing
+    depends_on:
+      device-signing-state-init: {condition: service_completed_successfully}
 
   svc-wp:
     <<: *jvm
@@ -412,7 +430,9 @@ services:
   psp-demo:
     <<: *web
     command: [node, packages/testkit/demo/server.mjs, payment]
-    environment: {BGOW_DEMO_BIND: 0.0.0.0}
+    environment:
+      BGOW_DEMO_BIND: 0.0.0.0
+      BGOW_PAYMENT_TRUSTED_PROXY: *edge-address
     healthcheck:
       <<: *web-health
       test: [CMD-SHELL, 'wget -q -O /dev/null --header="Host: payment.rp.bg-open-wallet.test" http://127.0.0.1:8080/']
@@ -462,6 +482,7 @@ networks:
 
 volumes:
   postgres-data: {}
+  device-signing-state: {}
   verifier-state:
     driver: local
     driver_opts:

@@ -179,18 +179,26 @@ private fun migrate() {
                         CREATE OR REPLACE VIEW public.demo_pid_status_projection AS
                         SELECT layout.list_id, layout.decoys,
                                coalesce(slots.assigned, ARRAY[]::integer[]) AS assigned,
-                               coalesce(slots.assigned_status, ARRAY[]::integer[]) AS assigned_status
+                               coalesce(slots.assigned_status, ARRAY[]::integer[]) AS assigned_status,
+                               coalesce(slots.activated, ARRAY[]::integer[]) AS activated
                         FROM public.pid_status_list_layout layout
                         LEFT JOIN LATERAL (
                             SELECT array_agg(slot.status_index ORDER BY slot.status_index) AS assigned,
                                    array_agg(CASE WHEN slot.status_value <> 0 THEN slot.status_value
-                                                  WHEN receipt.issuance_id IS NOT NULL THEN 0 ELSE 1 END
-                                             ORDER BY slot.status_index) AS assigned_status
+                                                  WHEN receipt.activated THEN 0 ELSE 1 END
+                                             ORDER BY slot.status_index) AS assigned_status,
+                                   array_agg(slot.status_index ORDER BY slot.status_index)
+                                       FILTER (WHERE receipt.activated) AS activated
                             FROM public.pid_status_publication_slot slot
                             LEFT JOIN public.pid_status_index_allocation allocation
                                 ON allocation.list_id = slot.list_id AND allocation.status_index = slot.status_index
                                 AND allocation.credential_committed
-                            LEFT JOIN public.pid_activation_receipt receipt USING (issuance_id)
+                            CROSS JOIN LATERAL (
+                                SELECT EXISTS (
+                                    SELECT 1 FROM public.pid_activation_receipt receipt
+                                    WHERE receipt.issuance_id = allocation.issuance_id
+                                ) AS activated
+                            ) receipt
                             WHERE slot.list_id = layout.list_id
                         ) slots ON true
                     """.trimIndent())

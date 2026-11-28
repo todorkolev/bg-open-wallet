@@ -41,16 +41,27 @@ internal class DemoIncidentAuthority(private val directory: Path) : AutoCloseabl
             ActionOutcome.SUCCEEDED
         },
         { notice ->
-            val receiver = directory.resolve("notifications")
-            if (!Files.isDirectory(receiver)) throw java.io.IOException("Synthetic receiver unavailable")
-            val receipt = receiver.resolve("${notice.dispatchId}.receipt")
-            if (Files.exists(receipt)) {
-                check(Files.readString(receipt) == notice.recipient.name)
-                GovernedHandoff.Committed
-            } else notification.dispatch(notice).also { result ->
-                if (result == GovernedHandoff.Committed) replaceProjection(receipt, notice.recipient.name, durable = true)
+            notification.dispatch(notice).also { result ->
+                if (result == GovernedHandoff.Committed) {
+                    replaceProjection(deliveryReceipt(notice.dispatchId), notice.recipient.name, durable = true)
+                }
             }
-        })
+        },
+        { dispatchId, recipient ->
+            val receipt = deliveryReceipt(dispatchId)
+            if (Files.notExists(receipt)) false
+            else {
+                check(Files.readString(receipt) == recipient.name)
+                true
+            }
+        },
+    )
+
+    private fun deliveryReceipt(dispatchId: UUID): Path {
+        val receiver = directory.resolve("notifications")
+        if (!Files.isDirectory(receiver)) throw java.io.IOException("Synthetic receiver unavailable")
+        return receiver.resolve("$dispatchId.receipt")
+    }
 
     fun execute(action: String, reference: String, changeRef: String, previous: JsonObject?, approval: CheckedApproval): JsonObject {
         fun command(phase: IncidentPhase) = id(changeRef, phase.name)

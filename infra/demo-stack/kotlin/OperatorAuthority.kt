@@ -10,6 +10,9 @@ import bg.openwallet.apps.operatorportal.jsonInteger
 import bg.openwallet.apps.operatorportal.jsonObject
 import bg.openwallet.apps.operatorportal.parseJson
 import bg.openwallet.apps.operatorportal.providerCategories
+import bg.openwallet.rpreg.CanonicalRpProfile
+import bg.openwallet.services.catalogue.MEMBERSHIP_ISSUER
+import bg.openwallet.services.providerregistry.RegistryAction
 import java.net.URLDecoder
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -48,6 +51,8 @@ internal class OperatorApprovalPins {
 }
 
 private val registryActions = setOf("REGISTER_RP", "SUSPEND_RP", "REINSTATE_RP", "REGISTER_PROVIDER")
+private const val maxPendingChanges = 512
+private const val maxPendingPerMaker = 8
 
 /** Validates the workforce proofs and hands each checked command to its owning module. */
 internal class DemoOperatorAuthority(private val module: OperatorModule, private val stateDirectory: Path) : AutoCloseable {
@@ -55,6 +60,11 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
     private val pins = OperatorApprovalPins()
     private val runId = run
     private val rp = if (module == OperatorModule.RP) DemoRpAuthority(stateDirectory, pins).also { it.publish() } else null
+    private val rpProfilesByReference by lazy {
+        rpProfiles.map { CanonicalRpProfile.load(it) }.flatMap { profile ->
+            profile.records.map { it.rpId to (profile.profileId to it.useCaseId) }
+        }.toMap()
+    }
     private val provider = if (module == OperatorModule.PROVIDER) DemoProviderAuthority(stateDirectory, pins) else null
     private val incident = if (module == OperatorModule.INCIDENT) DemoIncidentAuthority(stateDirectory) else null
 
@@ -82,7 +92,8 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         require(query == null)
         val changes = journal(state)
         val models = changes.filter { it["committed"] != null }.mapNotNull { it["result"]?.let(::jsonObject) }
-        val projections = changes.takeLast(200).map { change ->
+        val time = clock.instant()
+        val projections = changes.filter { it["committed"] != null || it.isPending(time) }.takeLast(200).map { change ->
             val details = jsonObject(change["details"])
             val command = details["registryDigest"]?.let {
                 mapOf("registryDigest" to it, "registryCommand" to canonical(change.getValue("registryCommands")!!).toString(Charsets.UTF_8))
@@ -137,7 +148,9 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         val proof = verifyApproval(actor, command["approval"], digest(canonical(details)), prior?.get("digest") as String?,
             time, registry, checker, originalDispatchProof)
         val makerDetails = if (registry && !checker) {
-            val canonicalCommands = canonical(checkNotNull(proof.registryCommands))
+            val commands = checkNotNull(proof.registryCommands)
+            validateRegistryProposal(action, reference, version, details["category"] as? String, commands, proof.registryProofs)
+            val canonicalCommands = canonical(commands)
             if (canonicalCommands.size > 1_200) throw OperatorRefusal("INVALID_APPROVAL")
             details + ("registryDigest" to digest(canonicalCommands))
         } else details
@@ -150,7 +163,11 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         }
         if (prior == null) {
             requireDispatchAvailable(changes, details)
-            if (changes.size >= 512) throw OperatorRefusal("BACKEND_UNAVAILABLE", 503)
+            val pendingChanges = changes.filter { it.isPending(time) }
+            if (pendingChanges.count { it["maker"] == actor.subject } >= maxPendingPerMaker) {
+                throw OperatorRefusal("BACKEND_UNAVAILABLE", 429)
+            }
+            if (pendingChanges.size >= maxPendingChanges) throw OperatorRefusal("BACKEND_UNAVAILABLE", 503)
             val until = if ("expiresAt" in details) Instant.parse(details.getValue("expiresAt") as String) else proof.expiry
             val expires = minOf(until, proof.expiry)
             val purpose = details["purpose"] as? String ?: if (module == OperatorModule.INCIDENT) "INCIDENT_RESPONSE" else "CATALOGUE_UPDATE"
@@ -211,6 +228,67 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         val updated = checkedChange + mapOf("committed" to committed, "result" to result)
         save(changes.map { if (it === prior) updated else it })
         return 200 to mapOf("state" to "COMMITTED", "reference" to reference, "auditReference" to committed.getValue("hopId"))
+    }
+
+    // Checked dispatches remain recoverable after their original approval expires.
+    private fun JsonObject.isPending(time: Instant): Boolean =
+        this["committed"] == null && (this["dispatchAuthorizedAt"] != null || time < Instant.parse(this["expires"] as String))
+
+    private fun validateRegistryProposal(
+        action: String, reference: String, version: Long, category: String?, commands: List<JsonObject>, proofs: List<String>,
+    ) {
+        try {
+            require(commands.size == proofs.size)
+            if (action == "REGISTER_PROVIDER") {
+                // The checker decides eligibility after the maker submits a well-formed proposal.
+                require(category in providerCategories && commands.size == 2)
+                val role = if (category == "DEMO_ISSUER") "DEMO_MEMBERSHIP" else category
+                val providerId = b64(hash(canonical(listOf(runId, "provider", reference))).copyOf(16))
+                val endpoint = if (role == "DEMO_MEMBERSHIP") MEMBERSHIP_ISSUER
+                    else "https://synthetic-provider.bg-open-wallet.test/registry/${digest(reference.toByteArray())}"
+                val parsed = commands.mapIndexed { index, command ->
+                    require(command.keys == setOf("command_id", "action", "expected_version", "provider_id", "role", "endpoint", "public_key_sha256"))
+                    val nativeAction = if (index == 0) RegistryAction.APPLY else RegistryAction.APPROVE
+                    val commandId = command["command_id"] as String
+                    val keyDigest = command["public_key_sha256"] as String
+                    require(command["action"] == nativeAction.name && jsonInteger(command["expected_version"]) == index.toLong() &&
+                        command["provider_id"] == providerId && command["role"] == role && command["endpoint"] == endpoint &&
+                        commandId.matches(Regex("[A-Za-z0-9_-]{22}")) && hexDigest.matches(keyDigest) &&
+                        decodeBase64Url(proofs[index]).size == 64)
+                    if (role == "DEMO_MEMBERSHIP") require(keyDigest == digest(publicKey("membership-credential-signer").encoded))
+                    commandId to keyDigest
+                }
+                require(parsed[0].first != parsed[1].first && parsed[0].second == parsed[1].second)
+            } else {
+                val (profile, useCaseId) = rpProfilesByReference[reference] ?: throw OperatorRefusal("AUTHORITY_REQUIRED")
+                val targets = when (action) {
+                    "REGISTER_RP" -> if (version == 0L) listOf("PENDING_ACTIVATION", "REGISTERED") else listOf("REGISTERED")
+                    "SUSPEND_RP" -> listOf("SUSPENDED")
+                    "REINSTATE_RP" -> listOf("REGISTERED")
+                    else -> error("Unknown registry action")
+                }
+                require(commands.size == targets.size)
+                val full = profile == "synthetic-full-v1"
+                val fields = setOf("use_case_id", "target_status", "effective_at")
+                val ids = commands.zip(targets).map { (command, target) ->
+                    require(command.keys == setOf("id", "body"))
+                    val id = command["id"] as String
+                    val body = jsonObject(command["body"])
+                    val effective = body["effective_at"] as String
+                    require(id.matches(Regex("[A-Za-z0-9_-]{16,128}")) &&
+                        body.keys == (if (full) fields + "expected_sequence" else fields) &&
+                        body["use_case_id"] == useCaseId && body["target_status"] == target &&
+                        Instant.parse(effective).truncatedTo(ChronoUnit.SECONDS).toString() == effective &&
+                        (!full || (jsonInteger(body["expected_sequence"]) ?: -1) >= 0))
+                    id
+                }
+                require(ids.distinct().size == ids.size)
+            }
+        } catch (refusal: OperatorRefusal) {
+            throw refusal
+        } catch (_: RuntimeException) {
+            throw OperatorRefusal("INVALID_APPROVAL")
+        }
     }
 
     private fun requireDispatchAvailable(changes: List<JsonObject>, details: JsonObject) {
@@ -303,6 +381,9 @@ internal class DemoOperatorAuthority(private val module: OperatorModule, private
         return (document["changes"] as List<*>).map(::jsonObject)
     }
 
-    private fun save(changes: List<JsonObject>) =
-        replaceProjection(state, json.writeValueAsString(mapOf("run" to runId, "changes" to changes)), durable = true)
+    private fun save(changes: List<JsonObject>) {
+        val serialized = json.writeValueAsString(mapOf("run" to runId, "changes" to changes))
+        parseJson(serialized.toByteArray(Charsets.UTF_8))
+        replaceProjection(state, serialized, durable = true)
+    }
 }

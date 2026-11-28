@@ -27,6 +27,7 @@ import org.bouncycastle.asn1.x509.KeyUsage
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
 import org.bouncycastle.asn1.x9.X9ObjectIdentifiers
 import org.bouncycastle.cert.X509v2CRLBuilder
+import org.bouncycastle.cert.X509CRLHolder
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -38,12 +39,14 @@ import tools.jackson.databind.node.ArrayNode
 import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.CertificateFactory
+import java.security.cert.X509CRL
 import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
@@ -120,6 +123,7 @@ class SyntheticSigningAuthority(
     rootDer: ByteArray,
     private val broker: DeviceSigningBrokerHandle,
     private val earlyRenewalAt: Instant? = null,
+    private val statePath: Path? = null,
 ) {
     private data class Challenge(val requestId: String, val csrDigest: String, val value: SyntheticSigningChallenge)
     private data class Replay(val requestId: String, val binding: String, val issued: IssuedSyntheticLeaf, val expiresAt: Instant)
@@ -144,6 +148,67 @@ class SyntheticSigningAuthority(
     private var publishedCrl: ByteArray? = null
     private var crlIssuedAt: Instant? = null
     private var crlNumber = 0L
+    private var stateAvailable = true
+
+    init {
+        statePath?.let(DeviceSigningState::read)?.let { restored ->
+            fun text(field: String) = DeviceSigningState.text(restored[field])
+            require(text("run") == runId && decodeB64Url(text("root"), "root").contentEquals(rootCertificate.encoded))
+            val entries = restored["enrolments"]
+            require(entries.isObject && restored["renewalIssued"].isBoolean)
+            for (handle in entries.propertyNames()) {
+                val entry = entries[handle]
+                require(decodeB64Url(handle, "revocation handle").size == 32 && entry.isObject &&
+                    entry.propertyNames().toSet() == setOf("serial", "notAfter", "spkiDigest"))
+                val serial = BigInteger(DeviceSigningState.text(entry["serial"]), 16)
+                val notAfter = Instant.parse(DeviceSigningState.text(entry["notAfter"]))
+                val spkiDigest = DeviceSigningState.text(entry["spkiDigest"])
+                require(serial.signum() == 1 && serial.bitLength() <= 159 && serials.add(serial) &&
+                    notAfter > runStart && notAfter <= teardown && spkiDigest.matches(HEX_DIGEST))
+                enrolments[handle] = Enrolment(serial, notAfter, spkiDigest)
+            }
+            renewalIssued = restored["renewalIssued"].asBoolean()
+            require(!renewalIssued || enrolments.size >= 2)
+            if (!restored["crl"].isNull) restoreCrl(decodeB64Url(text("crl"), "CRL"))
+        }
+    }
+
+    private fun restoreCrl(encoded: ByteArray) {
+        val crl = CertificateFactory.getInstance("X.509").generateCRL(encoded.inputStream()) as X509CRL
+        val holder = X509CRLHolder(encoded)
+        crl.verify(rootCertificate.publicKey)
+        val issuedAt = crl.thisUpdate.toInstant()
+        val number = ASN1Integer.getInstance(holder.getExtension(Extension.cRLNumber).parsedValue).longValueExact()
+        require(crl.encoded.contentEquals(encoded) && crl.version == 2 && crl.issuerX500Principal == rootCertificate.subjectX500Principal &&
+            crl.sigAlgOID == algorithm.algorithm.id && issuedAt >= runStart && issuedAt < teardown &&
+            crl.nextUpdate.toInstant() == issuedAt.plusSeconds(3600) && number > 0)
+        for (entry in crl.revokedCertificates.orEmpty()) {
+            val serial = entry.serialNumber
+            val at = entry.revocationDate.toInstant()
+            require(serial in serials && at in runStart..issuedAt && revoked.put(serial, Revocation(serial, at)) == null)
+        }
+        publishedCrl = encoded
+        crlIssuedAt = issuedAt
+        crlNumber = number
+    }
+
+    private fun persist(entries: Map<String, Enrolment>, renewed: Boolean, crl: ByteArray?) {
+        val path = statePath ?: return
+        try {
+            DeviceSigningState.replace(path, mapOf(
+                "version" to 1, "run" to runId, "root" to b64Url(rootCertificate.encoded),
+                "enrolments" to entries.mapValues { (_, entry) ->
+                    mapOf("serial" to entry.serial.toString(16), "notAfter" to entry.notAfter.toString(),
+                        "spkiDigest" to entry.spkiDigest)
+                },
+                "renewalIssued" to renewed, "crl" to crl?.let(::b64Url),
+            ))
+        } catch (failure: Exception) {
+            // An I/O error may follow the durable replacement. Resume only from disk.
+            stateAvailable = false
+            throw IllegalStateException("SIGNING_CA_STATUS_STALE", failure)
+        }
+    }
 
     @Synchronized internal fun challenge(requestId: String, csrDigest: String, now: Instant): SyntheticSigningChallenge {
         require(isRequestId(requestId) && csrDigest.matches(HEX_DIGEST)) { "CHALLENGE_BINDING_REJECTED" }
@@ -212,9 +277,12 @@ class SyntheticSigningAuthority(
         check(leaf.publicKey.encoded.contentEquals(publicKey.encoded)) { "CERTIFICATE_SPKI_REJECTED" }
         val handle = generateSequence(::randomToken).first { it !in enrolments }
         val issued = IssuedSyntheticLeaf(SyntheticCertificateChain(leaf.encoded, rootCertificate.encoded), serial, proofBinding, handle)
+        val enrolment = Enrolment(serial, leaf.notAfter.toInstant(), spkiDigest)
+        val renewed = renewalIssued || predecessorHandle != null
+        if (statePath != null) persist(enrolments + (handle to enrolment), renewed, publishedCrl)
         serials += serial
-        enrolments[handle] = Enrolment(serial, leaf.notAfter.toInstant(), spkiDigest)
-        if (predecessorHandle != null) renewalIssued = true
+        enrolments[handle] = enrolment
+        renewalIssued = renewed
         val challengedAt = Instant.ofEpochSecond(challenges.getValue(challenge).value.issuedAt)
         val entry = Replay(requestId, proofBinding, issued, challengedAt.plus(Duration.ofHours(24)))
         byChallenge[challenge] = entry
@@ -232,6 +300,7 @@ class SyntheticSigningAuthority(
 
     /** The rotation journal replays committed serials here. Publication can only add revocations. */
     @Synchronized internal fun publishCrl(now: Instant, revokedSerials: Collection<BigInteger>): ByteArray {
+        requireStateAvailable()
         require(revokedSerials.all { it in serials }) { "CERTIFICATE_REVOCATION_HANDLE_REJECTED" }
         val freshAt = crlIssuedAt
         val newSerials = revokedSerials.toSet() - revoked.keys
@@ -242,18 +311,20 @@ class SyntheticSigningAuthority(
         require(now >= runStart && now < teardown) { "CRL_TIME_REJECTED" }
         require(freshAt == null || now >= freshAt) { "CRL_TIME_REJECTED" }
         val issuedAt = now.truncatedTo(ChronoUnit.SECONDS)
+        val nextNumber = Math.incrementExact(crlNumber)
         val builder = X509v2CRLBuilder(rootName, Date.from(issuedAt))
             .setNextUpdate(Date.from(issuedAt.plusSeconds(3600)))
-            .addExtension(Extension.cRLNumber, false, ASN1Integer(crlNumber + 1))
+            .addExtension(Extension.cRLNumber, false, ASN1Integer(nextNumber))
         val additions = newSerials.associateWith { Revocation(it, issuedAt) }
         (revoked + additions).toSortedMap().values.forEach {
             builder.addCRLEntry(it.serial, Date.from(it.at), CRLReason.unspecified)
         }
         val encoded = builder.build(brokerSigner()).encoded
+        persist(enrolments, renewalIssued, encoded)
         revoked.putAll(additions)
         publishedCrl = encoded
         crlIssuedAt = issuedAt
-        crlNumber++
+        crlNumber = nextNumber
         return encoded.clone()
     }
 
@@ -364,7 +435,12 @@ class SyntheticSigningAuthority(
     }
 
     private fun requireRunOpen(now: Instant) {
+        requireStateAvailable()
         require(now >= runStart && now < teardown) { "SIGNING_CA_RUN_WINDOW_REJECTED" }
+    }
+
+    private fun requireStateAvailable() {
+        check(stateAvailable) { "SIGNING_CA_STATUS_STALE" }
     }
 
     private fun isRequestId(value: String) =
@@ -392,6 +468,13 @@ class SyntheticSigningAuthority(
     }
 
     companion object {
+        /** Reloads the run's exact CA certificate before constructing the authority. */
+        fun persistedRoot(statePath: Path, runId: String): ByteArray? =
+            DeviceSigningState.read(statePath)?.let { snapshot ->
+                require(DeviceSigningState.text(snapshot["run"]) == runId) { "SIGNING_CA_STATE_INVALID" }
+                decodeB64Url(DeviceSigningState.text(snapshot["root"]), "root")
+            }
+
         private val HEX_DIGEST = Regex("[a-f0-9]{64}")
         private val P256 = AlgorithmParameters.getInstance("EC").run {
             init(ECGenParameterSpec("secp256r1"))

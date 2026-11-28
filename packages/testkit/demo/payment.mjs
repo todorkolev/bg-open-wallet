@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import { canonicalize } from "../onboarding/oracle/evaluator/jcs.mjs";
 import {
   browserForms, escapeHtml, exactKeys, hidden, HttpError, page, viewCsp, readForm, readJson, send, sha256, viewError,
@@ -7,6 +8,10 @@ import {
 export const PAYMENT_ORIGIN = "https://payment.rp.bg-open-wallet.test";
 export const PROFILE = "synthetic-ts12-sca-v1";
 const TRANSACTION_TTL = 5 * 60_000;
+const ACTIVE_LIMIT = 1024;
+const OWNER_LIMIT = 8;
+const SOURCE_LIMIT = 64;
+const RETENTION_LIMIT = 4096;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const PAYMENT = {
@@ -75,23 +80,39 @@ function admit(input) {
 
 export function createPaymentDemo({ now = Date.now } = {}) {
   const transactions = new Map();
+  const expired = new Map();
 
-  function tick() {
-    const time = now();
-    for (const [id, record] of transactions) {
-      if (time >= record.expiresAt + TRANSACTION_TTL) transactions.delete(id);
-      else if (time >= record.expiresAt) record.transaction = undefined;
+  function tick(time = now()) {
+    for (const [id, record] of expired) {
+      if (time >= record.until) expired.delete(id);
+    }
+    for (const [id, { owner, expiresAt }] of transactions) {
+      if (time < expiresAt) continue;
+      transactions.delete(id);
+      const until = expiresAt + TRANSACTION_TTL;
+      if (time < until) expired.set(id, { owner, until });
+    }
+    while (expired.size > RETENTION_LIMIT) {
+      expired.delete(expired.keys().next().value);
     }
   }
 
   return {
     tick,
-    start(input, owner) {
+    start(input, owner, source) {
       const { transaction_type: type, payload } = admit(input);
-      tick();
+      const time = now();
+      tick(time);
       const id = payload.transaction_id;
-      if (transactions.has(id)) throw new HttpError(409);
-      if (transactions.size >= 1024) throw new HttpError(503);
+      if (transactions.has(id) || expired.has(id)) throw new HttpError(409);
+      if (transactions.size >= ACTIVE_LIMIT) throw new HttpError(503);
+      let ownerCount = 0;
+      let sourceCount = 0;
+      for (const record of transactions.values()) {
+        if (record.owner === owner) ownerCount++;
+        if (record.source === source) sourceCount++;
+      }
+      if (ownerCount >= OWNER_LIMIT || sourceCount >= SOURCE_LIMIT) throw new HttpError(429);
       const schema = definition(type);
       const authorized = {
         type: schema.type,
@@ -104,15 +125,15 @@ export function createPaymentDemo({ now = Date.now } = {}) {
         id, type, authorized, binding: sha256(encoded), schemaSha256: schema.schemaSha256,
         wallet: "PENDING", psp: "PENDING", payment: "NOT_STARTED",
       };
-      transactions.set(id, { owner, expiresAt: now() + TRANSACTION_TTL, transaction });
+      transactions.set(id, { owner, source, expiresAt: time + TRANSACTION_TTL, transaction });
       return structuredClone(transaction);
     },
     change({ id, binding, stage, outcome }, owner) {
       tick();
       const record = transactions.get(id);
+      if (!record && expired.get(id)?.owner === owner) throw new HttpError(410);
       if (!record || record.owner !== owner) throw new HttpError(403);
       const transaction = record.transaction;
-      if (!transaction) throw new HttpError(410);
       if (transaction.binding !== binding) throw new HttpError(422);
       switch (stage) {
         case "wallet":
@@ -272,7 +293,22 @@ ${Object.entries(copy.types).map(([value, label]) => `<option value="${value}">$
   return page({ lang, state, view });
 }
 
-export function createPaymentHandler({ origin = PAYMENT_ORIGIN, now = Date.now, demo = createPaymentDemo({ now }) } = {}) {
+function address(value) {
+  return typeof value === "string" ? value.replace(/^::ffff:(?=\d)/i, "") : undefined;
+}
+
+export function createPaymentHandler({
+  origin = PAYMENT_ORIGIN, now = Date.now, demo = createPaymentDemo({ now }),
+  trustedProxy = process.env.BGOW_PAYMENT_TRUSTED_PROXY,
+} = {}) {
+  if (trustedProxy !== undefined && !isIP(trustedProxy)) throw new Error("Invalid Payment proxy address");
+  const proxy = address(trustedProxy);
+  function source(request) {
+    const peer = address(request.socket.remoteAddress);
+    const client = proxy && peer === proxy ? address(request.headers["x-forwarded-for"]) : peer;
+    if (!isIP(client)) throw new HttpError(400);
+    return client;
+  }
   const browser = browserForms(origin, now, "__Host-bgow-payment-session");
   const viewHeaders = [viewCsp()];
   const sendView = (response, status, ...args) => send(response, status, render(...args), "text/html", viewHeaders);
@@ -291,14 +327,14 @@ export function createPaymentHandler({ origin = PAYMENT_ORIGIN, now = Date.now, 
       if (route.path === "/start" && request.headers["content-type"]?.split(";")[0].trim() === "application/json") {
         const owner = browser.verify(request, request.headers["x-csrf-token"]);
         csrf = request.headers["x-csrf-token"];
-        return sendView(response, 201, lang, "populated", csrf, demo.start(await readJson(request), owner));
+        return sendView(response, 201, lang, "populated", csrf, demo.start(await readJson(request), owner, source(request)));
       }
       const { csrf: submitted, ...form } = await readForm(request);
       const owner = browser.verify(request, submitted);
       csrf = submitted;
       if (route.path === "/start") {
         if (!exactKeys(form, ["profile", "transaction_type"]) || form.profile !== PROFILE) throw new HttpError(422);
-        const transaction = demo.start(fixtureRequest(form.transaction_type), owner);
+        const transaction = demo.start(fixtureRequest(form.transaction_type), owner, source(request));
         return sendView(response, 201, lang, "populated", csrf, transaction);
       }
       if (!exactKeys(form, ["id", "binding", "stage", "outcome"])) throw new HttpError(422);

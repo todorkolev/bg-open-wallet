@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { canonicalize } from "../onboarding/oracle/evaluator/jcs.mjs";
 import { sha256 } from "./http.mjs";
-import { fixtureRequest, PROFILE, TRANSACTIONS } from "./payment.mjs";
+import { createPaymentDemo, fixtureRequest, PROFILE, TRANSACTIONS } from "./payment.mjs";
 import { subject } from "./test-fixture.mjs";
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -169,4 +169,45 @@ test("expired payment sessions lose their payload and foreign browser sessions c
   assert.match(html, /<a class="recovery" href="\/\?lang=bg">Към началната страница<\/a>/);
   assert.match(html, /<a class="recovery" href="\/\?lang=en">Return to the start page<\/a>/);
   assert.doesNotMatch(html, /<form|name="csrf"|authorized-payload|Synthetic Demo Merchant|Примерен търговец/);
+});
+
+test("one browser's payment quota leaves room for another and expires independently of receipts", async (t) => {
+  const app = await subject(t, "payment");
+  const first = await app.browser();
+  const second = await app.browser();
+  const { common } = await start(first);
+  for (let index = 1; index < 8; index++) await start(first);
+  const input = { profile: PROFILE, transaction_type: "PAYMENT" };
+  assert.equal((await first.post("/start", input)).status, 429);
+  assert.equal((await first.postJson("/start", fixtureRequest("PAYMENT"))).status, 429);
+  await start(second);
+
+  app.advance(5 * 60_000);
+  assert.equal((await first.post("/outcome", { ...common, stage: "wallet", outcome: "VALID" })).status, 410);
+  assert.equal((await first.postJson("/start", fixtureRequest("PAYMENT", common.id))).status, 409);
+  await start(first);
+});
+
+test("payment source quota is shared across owners and ignores forwarding from direct clients", async (t) => {
+  const app = await subject(t, "payment");
+  const owners = await Promise.all(Array.from({ length: 9 }, () => app.browser()));
+  const input = { profile: PROFILE, transaction_type: "PAYMENT" };
+  for (const owner of owners.slice(0, 8)) {
+    for (let index = 0; index < 8; index++) await start(owner);
+  }
+  assert.equal((await owners[8].post("/start", input, { "x-forwarded-for": "192.0.2.42" })).status, 429);
+  assert.doesNotThrow(() => app.store.start(fixtureRequest("PAYMENT"), "independent-owner", "192.0.2.43"));
+});
+
+test("retained payment expiry receipts leave the full global active pool available", () => {
+  let clock = 0;
+  const demo = createPaymentDemo({ now: () => clock });
+  const open = (index) => demo.start(fixtureRequest("PAYMENT"), `owner-${index}`, `source-${index}`);
+  const first = open(0);
+  for (let index = 1; index < 1024; index++) open(index);
+  assert.throws(() => open(1024), { status: 503 });
+  clock += 5 * 60_000;
+  for (let index = 0; index < 1024; index++) open(index);
+  assert.throws(() => open(1024), { status: 503 });
+  assert.throws(() => demo.change(first, "owner-0"), { status: 410 });
 });

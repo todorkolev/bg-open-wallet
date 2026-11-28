@@ -32,9 +32,14 @@ private class FullFixture : AutoCloseable {
     val dispatchHops = mutableListOf<UUID>()
     var timeoutAfterDispatch = false
     var crashAfterDispatch = false
+    var durableReceiver = false
+    private fun receipt(id: UUID) = root.resolve("$id.receipt")
     val dispatch = GovernedNotificationPort {
         dispatchHops += it.dispatchId
         val response = adapter.dispatch(it)
+        if (durableReceiver && response == GovernedHandoff.Committed) {
+            Files.writeString(receipt(it.dispatchId), it.recipient.name)
+        }
         if (crashAfterDispatch) {
             check(response == GovernedHandoff.Committed)
             throw SimulatedDispatchCrash()
@@ -44,7 +49,10 @@ private class FullFixture : AutoCloseable {
     }
     var service = newService()
 
-    fun newService() = FullIncidentOrchestration(state, run, { now }, authority, containment, dispatch)
+    fun newService() = FullIncidentOrchestration(state, run, { now }, authority, containment, dispatch) { id, recipient ->
+        val file = receipt(id)
+        Files.exists(file) && Files.readString(file) == recipient.name
+    }
 
     fun recorded(result: FullIncidentResult, phase: IncidentPhase, state: IncidentProgressState): IncidentProgress {
         check(result is FullIncidentResult.Recorded && result.progress.phase == phase && result.progress.state == state) { result }
@@ -84,6 +92,7 @@ private class FullFixture : AutoCloseable {
         service.close()
         Files.deleteIfExists(root.resolve(JOURNAL_LOCK_FILE))
         Files.deleteIfExists(state)
+        dispatchHops.forEach { Files.deleteIfExists(receipt(it)) }
         Files.delete(root)
     }
 }
@@ -197,6 +206,28 @@ internal fun fullIncidentReservesDispatchOutcomeCapacity() {
         }
     }
     fullIncidentRecoversReservedOutcomeAfterCrash()
+    fullIncidentReconcilesDurableReceiptAfterDeadline()
+}
+
+private fun fullIncidentReconcilesDurableReceiptAfterDeadline() = FullFixture().use { f ->
+    val (case, proposal) = f.prepare()
+    f.recorded(f.approve(case, proposal), IncidentPhase.APPROVAL, IncidentProgressState.COMMITTED)
+    f.recorded(f.service.contain(UUID.randomUUID(), case), IncidentPhase.CONTAINMENT, IncidentProgressState.COMMITTED)
+    f.durableReceiver = true
+    f.crashAfterDispatch = true
+    val command = UUID.randomUUID()
+    check(runCatching { f.service.dispatch(command, case, Recipient.COMMISSION) }.exceptionOrNull() is SimulatedDispatchCrash)
+    check(f.service.audit().filter { it.phase == IncidentPhase.DISPATCH }.map { it.state } == listOf(IncidentProgressState.PENDING))
+    f.service.close()
+    f.now = f.now.plusSeconds(86_401)
+    f.service = f.newService()
+
+    val delivered = f.service.dispatch(command, case, Recipient.COMMISSION) as FullIncidentResult.Recorded
+    check(delivered.progress.state == IncidentProgressState.COMMITTED && !delivered.replayed)
+    check(f.service.dispatch(command, case, Recipient.COMMISSION) == delivered.copy(replayed = true))
+    f.recorded(f.service.dispatch(UUID.randomUUID(), case, Recipient.NATIONAL_SPOC),
+        IncidentPhase.DISPATCH, IncidentProgressState.FAILED).also { check(it.reason == IncidentProgressReason.DEADLINE_EXPIRED) }
+    check(f.dispatchHops.size == 1)
 }
 
 private fun fullIncidentRecoversReservedOutcomeAfterCrash() = FullFixture().use { f ->

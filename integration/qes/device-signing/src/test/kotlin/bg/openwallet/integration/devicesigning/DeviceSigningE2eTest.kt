@@ -134,6 +134,7 @@ private fun ctr044Http(postgres: EmbeddedPostgres) {
     checkRootRefusals(runId, START, ::checkThat)
     val authority = testSigningAuthority(runId, START, START.plus(Duration.ofDays(2)), START.plusSeconds(30))
     exerciseSigningHttp(authority, START, ::checkThat)
+    checkSigningRestart(runId, START, ::checkThat)
 }
 
 private fun deviceSigningCrlPublication() {
