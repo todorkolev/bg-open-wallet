@@ -12,7 +12,7 @@ permissions:
 jobs:
   build-foundation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - name: Check out the implementation
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -44,6 +44,13 @@ jobs:
 
       - name: Install locked manager dependencies
         run: make install-dev
+
+      - name: Provision verified offline dependency stores
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          mkdir -p "$HOME/bgow-scratch"
+          make provision-jvm-dependencies provision-go-dependencies
+          ./scripts/build/provision-android-toolchain.sh --jdk-only
 
       - name: Run the repository verification contract
         run: |

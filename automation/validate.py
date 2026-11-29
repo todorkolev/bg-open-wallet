@@ -318,10 +318,52 @@ def validate_done_history(
         return _validate_done_history(root, backlog, head, errata)
 
 
+REBASE_MAP_PATH = Path("automation/rebase-map.tsv")
+
+
+def _load_rebase_map(root: Path, head: str) -> dict[str, str]:
+    """Load verified pre-rebase -> integrated-commit SHA translations.
+
+    Each entry binds a historical pre-rebase SHA to its integrated commit in
+    ``head`` by exact Git tree SHA so rebased campaign records still undergo
+    full candidate, contract-transition and ancestry verification.
+    """
+    path = root / REBASE_MAP_PATH
+    if not path.is_file():
+        return {}
+    mapping: dict[str, str] = {}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) != 5:
+            continue
+        old_sha, new_sha, expected_tree, _task_id, _role = parts
+        if not (
+            re.fullmatch(r"[0-9a-f]{40}", old_sha)
+            and re.fullmatch(r"[0-9a-f]{40}", new_sha)
+            and re.fullmatch(r"[0-9a-f]{40}", expected_tree)
+        ):
+            continue
+        tree_proc = run_git(
+            root, "rev-parse", "--verify", f"{new_sha}^{{tree}}", check=False
+        )
+        if tree_proc.returncode != 0:
+            continue
+        if tree_proc.stdout.decode("ascii", errors="replace").strip() != expected_tree:
+            continue
+        anc = run_git(root, "merge-base", "--is-ancestor", new_sha, head, check=False)
+        if anc.returncode == 0:
+            mapping[old_sha] = new_sha
+    return mapping
+
+
 def _validate_done_history(
     root: Path, backlog: Backlog, head: str, errata: ErrataIndex
 ) -> list[str]:
     errors: list[str] = []
+    rebase_map = _load_rebase_map(root, head)
     for task in backlog.tasks.values():
         if task.is_campaign or task.status not in {"Demo Pending", "Done"}:
             continue
@@ -331,6 +373,14 @@ def _validate_done_history(
         attempt_match = EVIDENCE_PATTERNS["attempt"].search(summary)
         base = base_match.group(1) if base_match else None
         candidate = candidate_match.group(1) if candidate_match else None
+        if base in rebase_map:
+            old_anc = run_git(root, "merge-base", "--is-ancestor", base, head, check=False)
+            if old_anc.returncode != 0:
+                base = rebase_map[base]
+        if candidate in rebase_map:
+            old_anc = run_git(root, "merge-base", "--is-ancestor", candidate, head, check=False)
+            if old_anc.returncode != 0:
+                candidate = rebase_map[candidate]
         final_attempt = int(attempt_match.group(1)) if attempt_match else None
         if base is None or candidate is None or final_attempt is None:
             errors.append(f"{task.path}: task state has no replayable attempt/base/candidate evidence")

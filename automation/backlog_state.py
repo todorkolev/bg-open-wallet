@@ -12,6 +12,7 @@ import contextvars
 import hashlib
 import json
 import re
+import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -724,17 +725,22 @@ def _markdown_sources(
             yield str(path.relative_to(repo)), text
         return
 
-    raw_paths = _git(
+    raw_entries = _git(
         repo,
         "ls-tree",
         "-r",
         "-z",
-        "--name-only",
         ref,
         "--",
         directory_name,
     )
-    for raw_path in sorted(item for item in raw_paths.split(b"\0") if item):
+    md_entries: list[tuple[str, str]] = []
+    for raw_entry in raw_entries.split(b"\0"):
+        if not raw_entry:
+            continue
+        meta_bytes, sep, raw_path = raw_entry.partition(b"\t")
+        if not sep:
+            raise BacklogError("unexpected git ls-tree output")
         try:
             path = raw_path.decode("utf-8")
         except UnicodeError as exc:
@@ -743,7 +749,40 @@ def _markdown_sources(
             continue
         if Path(path).parent.as_posix() != directory_name:
             raise BacklogError(f"{path}: Markdown must be directly under {directory_name}")
-        raw = _git(repo, "show", f"{ref}:{path}")
+        meta_parts = meta_bytes.decode("ascii").split()
+        if len(meta_parts) != 3:
+            raise BacklogError(f"{path}: unexpected git ls-tree metadata")
+        md_entries.append((path, meta_parts[2]))
+    if not md_entries:
+        return
+    md_entries.sort(key=lambda item: item[0])
+    batch_input = "".join(f"{oid}\n" for _, oid in md_entries).encode("ascii")
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=repo,
+        input=batch_input,
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise BacklogError(
+            proc.stderr.decode("utf-8", errors="replace").strip()
+            or "git cat-file --batch failed"
+        )
+    stdout = proc.stdout
+    offset = 0
+    for path, _oid in md_entries:
+        newline = stdout.find(b"\n", offset)
+        if newline == -1:
+            raise BacklogError(f"{path}: truncated git cat-file header")
+        header = stdout[offset:newline].decode("ascii", errors="replace").split()
+        if len(header) != 3 or header[1] == "missing":
+            raise BacklogError(f"{path}: missing git blob in {ref}")
+        size = int(header[2])
+        body_start = newline + 1
+        body_end = body_start + size
+        raw = stdout[body_start:body_end]
+        offset = body_end + 1  # trailing LF emitted by --batch
         try:
             yield path, raw.decode("utf-8")
         except UnicodeError as exc:

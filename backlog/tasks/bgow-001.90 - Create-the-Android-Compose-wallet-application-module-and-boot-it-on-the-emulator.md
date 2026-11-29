@@ -30,6 +30,7 @@ references:
   - docs/components/app-and.md
   - docs/architecture/implementation-technology-stack.md
   - docs/upstream/README.md
+  - docs/upstream/android-ui-refresh-2026-11.md
 modified_files:
   - apps/android-wallet
   - integration/mobile/android-qualification

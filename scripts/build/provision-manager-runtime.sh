@@ -52,7 +52,7 @@ printf '%s\n' \
   'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable' \
   > /etc/apt/sources.list.d/docker.list
 apt-get update
-apt-get install --yes --no-install-recommends \
+apt-get install --yes --allow-downgrades --no-install-recommends \
   "docker-ce=${docker_package_version}" \
   "docker-ce-cli=${docker_package_version}" \
   "containerd.io=${containerd_package_version}" \

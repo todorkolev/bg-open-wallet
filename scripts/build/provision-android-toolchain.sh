@@ -19,9 +19,27 @@ readonly cmdline_sha256="0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c4
 readonly jdk_url="https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12.1%2B1/OpenJDK21U-jdk_x64_linux_hotspot_21.0.12.1_1.tar.gz"
 readonly jdk_sha256="ce79869e1307ed8ee1e2baa86a412b1eb5b75d10a01006d788a6f968bcfaee94"
 
+jdk_only=0
+case "${1:-}" in
+  "") [[ $# -eq 0 ]] || { printf >&2 'usage: %s [--jdk-only]\n' "$0"; exit 2; } ;;
+  --jdk-only) [[ $# -eq 1 ]] || { printf >&2 'usage: %s [--jdk-only]\n' "$0"; exit 2; }; jdk_only=1 ;;
+  *) printf >&2 'usage: %s [--jdk-only]\n' "$0"; exit 2 ;;
+esac
+readonly jdk_only
+
 fail() { printf >&2 'android provisioning error: %s\n' "$1"; exit 1; }
 [[ -d "$scratch_root" && ! -L "$scratch_root" ]] || fail "scratch root must be a regular directory"
 [[ "$toolchain_root" == "$scratch_root"/copies/BGOW-001.82/toolchain-* ]] || fail "unsafe toolchain root"
+
+verify_jdk_only() {
+  local target_jdk="$1"
+  docker run --rm --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --user 1000:1000 \
+    --mount "type=bind,src=$repository_root,dst=/workspace,readonly" \
+    --mount "type=bind,src=$target_jdk,dst=/toolchains/keycloak-jdk21,readonly" \
+    --entrypoint python3 "$gradle_image" -B /workspace/scripts/build/android_toolchain.py jdk21 \
+      --jdk /toolchains/keycloak-jdk21
+}
 
 verify_root() {
   docker run --rm --network none --read-only --cap-drop ALL \
@@ -33,6 +51,33 @@ verify_root() {
       --sdk /android-toolchain/sdk --jdk /android-toolchain/jdk \
       --maven /dependencies/maven --adoption /android-toolchain/adoption
 }
+
+if [[ "$jdk_only" == 1 ]]; then
+  if [[ -d "$toolchain_root/jdk" && ! -L "$toolchain_root/jdk" ]]; then
+    verify_jdk_only "$toolchain_root/jdk"
+    printf 'android_toolchain_root=%s state=existing-jdk-only lock_sha256=%s\n' "$toolchain_root" "$lock_sha256"
+    exit 0
+  fi
+  staging_dir="$(mktemp -d "$scratch_root/bgow-android-toolchain.XXXXXXXX")"
+  provisioned=0
+  cleanup() {
+    if [[ "$staging_dir" == "$scratch_root"/bgow-android-toolchain.* && -d "$staging_dir" ]]; then rm -r -- "$staging_dir"; fi
+    if [[ "$provisioned" != 1 && "$toolchain_root" == "$scratch_root"/copies/BGOW-001.82/toolchain-* && -d "$toolchain_root" ]]; then rm -r -- "$toolchain_root"; fi
+  }
+  trap cleanup EXIT
+  mkdir -p "$staging_dir/toolchain/jdk"
+  curl --fail --location --output "$staging_dir/jdk.tar.gz" "$jdk_url"
+  printf '%s  %s\n' "$jdk_sha256" "$staging_dir/jdk.tar.gz" | sha256sum --check
+  tar -xzf "$staging_dir/jdk.tar.gz" --strip-components=1 -C "$staging_dir/toolchain/jdk"
+  chmod -R a+rX "$staging_dir/toolchain"
+  verify_jdk_only "$staging_dir/toolchain/jdk"
+  mkdir -p "$(dirname -- "$toolchain_root")"
+  mv -- "$staging_dir/toolchain" "$toolchain_root"
+  verify_jdk_only "$toolchain_root/jdk"
+  provisioned=1
+  printf 'android_toolchain_root=%s state=provisioned-jdk-only lock_sha256=%s\n' "$toolchain_root" "$lock_sha256"
+  exit 0
+fi
 
 if [[ -d "$toolchain_root" && ! -L "$toolchain_root" ]]; then
   if [[ ! -d "$toolchain_root/adoption" ]]; then

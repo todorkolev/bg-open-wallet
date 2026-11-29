@@ -21,6 +21,12 @@ jobs:
           submodules: false
           persist-credentials: false
 
+      - name: Initialize pinned upstream specification submodules
+        run: |
+          git submodule update --init --depth 1 \
+            upstream/eu-digital-identity-wallet/eudi-doc-standards-and-technical-specifications \
+            upstream/eu-digital-identity-wallet/eudi-doc-attestation-rulebooks-catalog
+
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
@@ -31,7 +37,7 @@ jobs:
 
   automation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
       - name: Check out the agent automation package
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

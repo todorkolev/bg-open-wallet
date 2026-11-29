@@ -59,12 +59,12 @@ if not isinstance(jobs, dict) or set(jobs) != {"build-foundation"}:
 job = jobs["build-foundation"]
 if not isinstance(job, dict) or set(job) != {"runs-on", "timeout-minutes", "steps"}:
     fail("build-foundation job contains an unexpected service, container or field")
-if job["runs-on"] != "ubuntu-24.04" or job["timeout-minutes"] != 90:
+if job["runs-on"] != "ubuntu-24.04" or job["timeout-minutes"] != 180:
     fail("implementation CI runner or timeout changed")
 
 steps = job["steps"]
-if not isinstance(steps, list) or len(steps) != 7 or any(not isinstance(step, dict) for step in steps):
-    fail("implementation CI must contain exactly seven controlled steps")
+if not isinstance(steps, list) or len(steps) != 8 or any(not isinstance(step, dict) for step in steps):
+    fail("implementation CI must contain exactly eight controlled steps")
 expected_actions = [
     (
         "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd",
@@ -91,6 +91,12 @@ expected_runs = [
     'python -m venv .venv\necho "$PWD/.venv/bin" >> "$GITHUB_PATH"',
     "sudo ./scripts/build/provision-manager-runtime.sh\n./scripts/build/check-manager-runtime.sh",
     "make install-dev",
+    (
+        "sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL\n"
+        'mkdir -p "$HOME/bgow-scratch"\n'
+        "make provision-jvm-dependencies provision-go-dependencies\n"
+        "./scripts/build/provision-android-toolchain.sh --jdk-only"
+    ),
     "make verify\ngit diff --check",
 ]
 for step, expected in zip(steps[3:], expected_runs, strict=True):
