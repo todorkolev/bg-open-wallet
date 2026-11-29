@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "EUPL-1.2",
   "scripts": {
     "start": "java -cp \"build/operator-bff/classes:build/operator-bff/lib/*\" bg.openwallet.apps.operatorportal.OperatorBffServerKt --serve-static=true",
     "test": "cd ../.. && ./gradlew :app-operator:operatorBffTest",

@@ -1,0 +1,47 @@
+BG Open Wallet
+Copyright (c) 2026 Todor Kolev and BG Open Wallet contributors
+
+License Summary
+---------------
+Unless explicitly stated otherwise below, all source code, build tooling,
+infrastructure definitions, media assets, and accompanying documentation in
+this repository are licensed under the European Union Public Licence v. 1.2
+(EUPL-1.2). See LICENSE and LICENSES/EUPL-1.2.txt.
+
+The following embeddable SDK and shared contract/policy packages are licensed
+under the Apache License, Version 2.0 (Apache-2.0) to allow unrestricted
+integration by relying parties and ecosystem participants:
+
+- packages/rp-sdk        (see packages/rp-sdk/LICENSE)
+- packages/contracts     (see packages/contracts/LICENSE)
+- packages/policy-model  (see packages/policy-model/LICENSE)
+
+See LICENSES/Apache-2.0.txt for the full Apache-2.0 license text and
+REUSE.toml for the complete machine-readable SPDX mapping.
+
+Third-Party Attributions
+------------------------
+1. Keycloak Client-Attestation Authenticator and Mapper
+   File: services/pid-provider/abca-extension/src/main/kotlin/bg/openwallet/services/pidprovider/abca/KeycloakAbca.kt
+   Copyright (c) 2023-2026 European Commission
+   License: Apache-2.0 (LICENSES/Apache-2.0.txt)
+   Adapted from the EUDI Keycloak client-attestation authenticator and mapper.
+
+2. QR Code Generator Routines
+   File: apps/android-wallet/app/src/main/kotlin/bg/openwallet/synthetic/wallet/EngagementQr.kt
+   Copyright (c) Project Nayuki
+   License: MIT (LICENSES/MIT.txt)
+   Adapted from https://www.nayuki.io/page/qr-code-generator-library.
+
+3. Wallet Preview Sans (Cyrillic Glyph Subset Derived from Liberation Sans)
+   File: apps/ios-wallet/Sources/IOSWalletCore/DemoSigningCyrillicFont.swift
+   Digitized data copyright (c) 2010 Google Corporation (Reserved Font Names: Arimo, Tinos, Cousine)
+   Copyright (c) 2012 Red Hat, Inc. (Reserved Font Name: Liberation)
+   License: SIL Open Font License 1.1 (LICENSES/OFL-1.1.txt)
+   Derived from Liberation Sans and renamed to Wallet Preview Sans in
+   compliance with SIL OFL 1.1.
+
+4. Reference Submodules under upstream/
+   Git submodules located under upstream/ are independent third-party
+   repositories tracked solely as pinned specification and reference snapshots.
+   Each submodule remains governed by its own upstream license.

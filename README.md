@@ -252,6 +252,17 @@ open apps/ios-wallet/BGOpenWallet.xcodeproj
 ./scripts/upstreams update   # обновяване на референтните хранилища
 ```
 
+## Лиценз
+
+Проектът използва двустепенна схема с отворен код, документирана машинно в [`REUSE.toml`](REUSE.toml) и [`NOTICE`](NOTICE):
+
+| Обхват | Лиценз | Текст |
+| --- | --- | --- |
+| Приложения, сървърни услуги, адаптери, инфраструктура, инструменти и документация (`apps/`, `services/`, `adapters/`, `infra/`, `scripts/`, `docs/`, `baseline/`) | **EUPL-1.2** | [`LICENSE`](LICENSE) |
+| Вграждани клиентски SDK и споделени договори/политики (`packages/rp-sdk`, `packages/contracts`, `packages/policy-model`) | **Apache-2.0** | [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) |
+
+Адаптираните външни файлове и референтните submodules под `upstream/` запазват оригиналните си лицензи (описани в [`NOTICE`](NOTICE)).
+
 ---
 
 <sub>BG Open Wallet е независим проект с отворен код, вдъхновен от европейската рамка eIDAS 2.0. Работи с примерни данни и локални сертификати и не е официален държавен портфейл.</sub>

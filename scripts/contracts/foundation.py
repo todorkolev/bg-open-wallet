@@ -32948,7 +32948,10 @@ COMPONENT_MANIFEST_BASENAMES = ("COMPONENT.yaml", "compose.yaml")
 # register that module in the root build; it is a build-registration file at
 # the registry level, not one task's implementation bytes, which is the same
 # reason the two component-manifest basenames are admitted here.
-COMPONENT_ROOT_TOP_LEVEL_BASENAMES = COMPONENT_MANIFEST_BASENAMES + ("package.json",)
+COMPONENT_ROOT_TOP_LEVEL_BASENAMES = COMPONENT_MANIFEST_BASENAMES + (
+    "LICENSE",
+    "package.json",
+)
 # Backlog.md minor task numbers are two OR three digits: Run 1 stopped at .99
 # and Run 2 allocates .100 upward, so the two-digit-only form silently refused
 # every Run 2 owner. The major/minor shape stays exact; only the width moves.

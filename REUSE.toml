@@ -1,0 +1,46 @@
+version = 1
+SPDX-PackageName = "BG Open Wallet"
+SPDX-PackageSupplier = "Todor Kolev"
+SPDX-PackageDownloadLocation = "https://github.com/todorkolev/bg-open-wallet"
+
+# Default license for the repository: applications, services, adapters,
+# infrastructure, build/verification tooling, and accompanying documentation.
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Todor Kolev and BG Open Wallet contributors"
+SPDX-License-Identifier = "EUPL-1.2"
+
+# Embeddable SDK and shared contract/policy packages for relying parties and
+# external integrators are licensed permissively under Apache-2.0.
+[[annotations]]
+path = [
+  "packages/rp-sdk/**",
+  "packages/contracts/**",
+  "packages/policy-model/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Todor Kolev and BG Open Wallet contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Third-party adapted files retaining their original upstream licenses.
+[[annotations]]
+path = "services/pid-provider/abca-extension/src/main/kotlin/bg/openwallet/services/pidprovider/abca/KeycloakAbca.kt"
+precedence = "override"
+SPDX-FileCopyrightText = "2023-2026 European Commission"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "apps/android-wallet/app/src/main/kotlin/bg/openwallet/synthetic/wallet/EngagementQr.kt"
+precedence = "override"
+SPDX-FileCopyrightText = "Project Nayuki"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "apps/ios-wallet/Sources/IOSWalletCore/DemoSigningCyrillicFont.swift"
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2010 Google Corporation",
+  "2012 Red Hat, Inc.",
+]
+SPDX-License-Identifier = "OFL-1.1"

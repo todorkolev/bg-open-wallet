@@ -5344,22 +5344,22 @@ class SupplyChainAndClosureTests(unittest.TestCase):
         )
         self.assertEqual(
             linked["licence_disposition"],
-            "UNLICENSED_FIRST_PARTY_RECORDED_EXCEPTION",
+            "EXPLICIT_LINK_TARGET_DECLARED_LICENCE",
         )
-        self.assertEqual(linked["declared_licence"], "UNLICENSED")
+        self.assertEqual(linked["declared_licence"], "EUPL-1.2")
         npm_rows = [row for row in closure if row["ecosystem"] == "NPM"]
-        unlicensed_npm_rows = [
-            row for row in npm_rows if row["declared_licence"] == "UNLICENSED"
+        first_party_npm_rows = [
+            row for row in npm_rows if row["declared_licence"] == "EUPL-1.2"
         ]
-        # Four registered first-party workspaces, their three workspace links
-        # and the workspace root; only axe-core carries a real licence.
-        self.assertEqual(9, len(unlicensed_npm_rows))
-        self.assertTrue(all(row["exception"] for row in unlicensed_npm_rows))
+        # Four registered first-party workspaces, their four workspace links
+        # and the workspace root all declare EUPL-1.2 explicitly; axe-core carries MPL-2.0.
+        self.assertEqual(9, len(first_party_npm_rows))
+        self.assertTrue(all(not row["exception"] for row in first_party_npm_rows))
         self.assertTrue(
             all(
                 row["licence_disposition"]
-                == "UNLICENSED_FIRST_PARTY_RECORDED_EXCEPTION"
-                for row in unlicensed_npm_rows
+                in {"EXPLICIT_DECLARED_LICENCE", "EXPLICIT_LINK_TARGET_DECLARED_LICENCE"}
+                for row in first_party_npm_rows
             )
         )
         axe_core = next(
@@ -5376,8 +5376,9 @@ class SupplyChainAndClosureTests(unittest.TestCase):
         npm = next(
             row
             for row in unjustified
-            if row["ecosystem"] == "NPM" and row["declared_licence"] == "UNLICENSED"
+            if row["ecosystem"] == "NPM" and row["component_id"] == "<workspace-root>"
         )
+        npm["declared_licence"] = "UNLICENSED"
         npm["exception"] = False
         unjustified_raw = canonical.canonicalize(unjustified)
         _mapped_rejection(
@@ -5402,49 +5403,11 @@ class SupplyChainAndClosureTests(unittest.TestCase):
         npm_exceptions = [
             row for row in pack["exceptions"] if row["ecosystem"] == "NPM"
         ]
-        self.assertEqual(len(npm_exceptions), 9)
-        # Each row names the task that actually introduced it. The three rows
-        # recorded before BGOW-001.130 keep their historical binding, and the six
-        # workspace rows that task adds name it, so neither attribution can drift
-        # into the other.
+        self.assertEqual(len(npm_exceptions), 0)
         by_component = {row["component_id"]: row["producing_task"] for row in pack["exceptions"]}
-        self.assertEqual(
-            sorted(
-                component
-                for component, task in by_component.items()
-                if task == evidence.WORKSPACE_EXCEPTION_PRODUCING_TASK
-            ),
-            [
-                "apps/ios-wallet",
-                "apps/operator-portal",
-                "node_modules/@bg-open-wallet/ios-wallet",
-                "node_modules/@bg-open-wallet/operator-portal",
-                "node_modules/@bg-open-wallet/testkit",
-                "packages/testkit",
-            ],
-        )
         self.assertEqual(evidence.WORKSPACE_EXCEPTION_PRODUCING_TASK, "BGOW-001.130")
         self.assertEqual(evidence.EXCEPTION_PRODUCING_TASK, "BGOW-001.44")
-        for component in (
-            "PyYAML",
-            "<workspace-root>",
-            "build-logic/node-foundation",
-            "node_modules/@bg-open-wallet/build-foundation",
-        ):
-            self.assertEqual(
-                by_component[component],
-                evidence.EXCEPTION_PRODUCING_TASK,
-                msg=component,
-            )
-        for row in npm_exceptions:
-            justification = row["justification"].lower()
-            self.assertIn("build", justification, msg=row["component_id"])
-            self.assertRegex(
-                justification,
-                r"(?:not|never) (?:a )?distributed application artefact",
-            )
-            self.assertNotIn("no licence grant", justification)
-            self.assertNotIn("no licence text", justification)
+        self.assertEqual(by_component["PyYAML"], evidence.EXCEPTION_PRODUCING_TASK)
 
     def test_a_first_party_exception_must_justify_more_than_licence_absence(
         self,

@@ -72,8 +72,10 @@ COMPONENT_ROOT_OWNERSHIP: tuple[tuple[str, str], ...] = (
     # set also gives B10 one scaffold compose.yaml per active component root.
     # THREE of those roots are also roots this generator populates.
     ("packages/contracts/COMPONENT.yaml", "BGOW-001.02"),
+    ("packages/contracts/LICENSE", "BGOW-001.02"),
     ("packages/contracts/compose.yaml", "BGOW-001.02"),
     ("packages/policy-model/COMPONENT.yaml", "BGOW-001.02"),
+    ("packages/policy-model/LICENSE", "BGOW-001.02"),
     ("packages/policy-model/compose.yaml", "BGOW-001.02"),
     ("packages/testkit/COMPONENT.yaml", "BGOW-001.02"),
     ("packages/testkit/compose.yaml", "BGOW-001.02"),
