@@ -156,6 +156,8 @@ FULL_OVERLAY = "SYNTHETIC_FULL_V1"
 # Recompute with:
 #   git log -1 --format=%H -- docs baseline .gitmodules upstream
 SOURCE_BASE_COMMIT = "e448f7a8d6435cc9f47d1c76b99217632a439a9e"
+SOURCE_BASE_INTEGRATED_COMMIT = "c29c1b5d03fe2554d72cc046d83cd07c4ae1f821"
+SOURCE_BASE_TREE_SHA = "2c898b41c7b3c2d5f1edc8cf53dd18eb40a030ee"
 CANONICAL_SNAPSHOT_SHA256 = "eefb8164806a8fe56e4e7718aab84add8bd205ad31bdaf1c99381b2317782262"
 # The files inside the shared component roots that another task owns are no
 # longer listed here; they are declared in ownership_specs and validated by
@@ -786,8 +788,27 @@ def _validate_schema_instance(instance: Any, schema: dict[str, Any], path: str =
             _validate_schema_instance(value, schema["items"], f"{path}[{index}]")
 
 
+def _source_base_git_ref(repo: Path) -> str:
+    for candidate in (SOURCE_BASE_COMMIT, SOURCE_BASE_INTEGRATED_COMMIT):
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{candidate}^{{tree}}"],
+            cwd=repo,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if result.returncode == 0 and result.stdout.strip() == SOURCE_BASE_TREE_SHA:
+            return candidate
+    raise FoundationError(
+        f"source base commit {SOURCE_BASE_COMMIT} (or integrated equivalent "
+        f"{SOURCE_BASE_INTEGRATED_COMMIT} with tree {SOURCE_BASE_TREE_SHA}) "
+        "is missing from Git history"
+    )
+
+
 def _read(repo: Path, relative: str) -> bytes:
-    value = _git(repo, "show", f"{SOURCE_BASE_COMMIT}:{relative}", binary=True)
+    value = _git(repo, "show", f"{_source_base_git_ref(repo)}:{relative}", binary=True)
     assert isinstance(value, bytes)
     return value
 
@@ -799,7 +820,7 @@ def _source_entries(repo: Path, *pathspecs: str) -> list[tuple[str, str, str]]:
         "-r",
         "-z",
         "--full-tree",
-        SOURCE_BASE_COMMIT,
+        _source_base_git_ref(repo),
         "--",
         *pathspecs,
         binary=True,
