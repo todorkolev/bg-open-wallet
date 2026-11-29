@@ -9,6 +9,7 @@ import os
 import re
 import ssl
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -17,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 
+MAVEN_CENTRAL_PRIMARY = "https://repo1.maven.org/maven2"
 MAVEN_CENTRAL = "https://repo.maven.apache.org/maven2"
 GOOGLE_MAVEN = "https://dl.google.com/dl/android/maven2"
 GRADLE_PLUGIN_PORTAL = "https://plugins.gradle.org/m2"
@@ -202,39 +204,61 @@ def download(artifact: Artifact) -> bytes:
     )
     if artifact.name.endswith(".gradle.plugin"):
         repositories = (
-            (GOOGLE_MAVEN, GRADLE_PLUGIN_PORTAL, MAVEN_CENTRAL)
+            (GOOGLE_MAVEN, GRADLE_PLUGIN_PORTAL, MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL)
             if google_first
-            else (GRADLE_PLUGIN_PORTAL, MAVEN_CENTRAL, GOOGLE_MAVEN)
+            else (GRADLE_PLUGIN_PORTAL, MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL, GOOGLE_MAVEN)
         )
     else:
-        repositories = (GOOGLE_MAVEN, MAVEN_CENTRAL) if google_first else (MAVEN_CENTRAL, GOOGLE_MAVEN)
+        repositories = (
+            (GOOGLE_MAVEN, MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL)
+            if google_first
+            else (MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL, GOOGLE_MAVEN)
+        )
     opener = urllib.request.build_opener(
         NoRedirectHandler(), urllib.request.HTTPSHandler(context=ssl.create_default_context())
     )
     not_found: list[str] = []
+    last_error: str | None = None
     for repository in repositories:
         url = f"{repository}/{artifact.relative_path.as_posix()}"
-        request = urllib.request.Request(url, headers={"User-Agent": "bgow-verified-provisioner/1"})
-        try:
-            with opener.open(request, timeout=60) as response:
-                if response.status != 200 or response.geturl() != url:
-                    fail(f"fetch refused for coordinate {artifact.coordinate}: HTTP {response.status}")
-                declared_length = response.headers.get("Content-Length")
-                if declared_length is not None and int(declared_length) > MAX_ARTIFACT_BYTES:
-                    fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
-                data = response.read(MAX_ARTIFACT_BYTES + 1)
-        except urllib.error.HTTPError as error:
-            if error.code == 404:
-                not_found.append(url)
-                continue
-            fail(f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {error}")
-        except ProvisioningError:
-            raise
-        except (OSError, ValueError, urllib.error.URLError) as error:
-            fail(f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {error}")
-        if len(data) > MAX_ARTIFACT_BYTES:
-            fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
-        return data
+        for attempt in range(1, 4):
+            request = urllib.request.Request(url, headers={"User-Agent": "bgow-verified-provisioner/1"})
+            try:
+                with opener.open(request, timeout=60) as response:
+                    if response.status != 200 or response.geturl() != url:
+                        fail(f"fetch refused for coordinate {artifact.coordinate}: HTTP {response.status}")
+                    declared_length = response.headers.get("Content-Length")
+                    if declared_length is not None and int(declared_length) > MAX_ARTIFACT_BYTES:
+                        fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
+                    data = response.read(MAX_ARTIFACT_BYTES + 1)
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    not_found.append(url)
+                    break
+                last_error = f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {error}"
+                if error.code in {429, 500, 502, 503, 504} and attempt < 3:
+                    time.sleep(attempt)
+                    continue
+                break
+            except ProvisioningError as error:
+                if "redirect refused" in str(error):
+                    last_error = str(error)
+                    if attempt < 3:
+                        time.sleep(attempt)
+                        continue
+                    break
+                raise
+            except (OSError, ValueError, urllib.error.URLError) as error:
+                last_error = f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {error}"
+                if attempt < 3:
+                    time.sleep(attempt)
+                    continue
+                break
+            if len(data) > MAX_ARTIFACT_BYTES:
+                fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
+            return data
+    if last_error is not None:
+        fail(last_error)
     fail(f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: absent from pinned repositories {not_found}")
 
 
