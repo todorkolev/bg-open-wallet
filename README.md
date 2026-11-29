@@ -261,7 +261,7 @@ open apps/ios-wallet/BGOpenWallet.xcodeproj
 | Приложения, сървърни услуги, адаптери, инфраструктура, инструменти и документация (`apps/`, `services/`, `adapters/`, `infra/`, `scripts/`, `docs/`, `baseline/`) | **EUPL-1.2** | [`LICENSE`](LICENSE) |
 | Вграждани клиентски SDK и споделени договори/политики (`packages/rp-sdk`, `packages/contracts`, `packages/policy-model`) | **Apache-2.0** | [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt) |
 
-Адаптираните външни файлове и референтните submodules под `upstream/` запазват оригиналните си лицензи (описани в [`NOTICE`](NOTICE)).
+Адаптираните външни файлове и референтните submodules под `upstream/` запазват оригиналните си лицензи (описани в [`NOTICE`](NOTICE)). Насоките за принос и лицензиране на PR-и са описани в [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
