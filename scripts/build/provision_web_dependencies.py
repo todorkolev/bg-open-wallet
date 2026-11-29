@@ -324,20 +324,35 @@ def download(artifact: Artifact) -> bytes:
     request = urllib.request.Request(
         artifact.url, headers={"Accept-Encoding": "identity", "User-Agent": "bgow-verified-provisioner/1"}
     )
-    try:
-        with opener.open(request, timeout=90) as response:
-            if response.status != 200 or response.geturl() != artifact.url:
-                fail(f"fetch refused for coordinate {artifact.coordinate}: HTTP {response.status}")
-            declared_length = response.headers.get("Content-Length")
-            if declared_length is not None and int(declared_length) > MAX_ARTIFACT_BYTES:
-                fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
-            data = response.read(MAX_ARTIFACT_BYTES + 1)
-    except ProvisioningError:
-        raise
-    except (OSError, ValueError, urllib.error.URLError) as error:
-        fail(f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {error}")
-    if len(data) > MAX_ARTIFACT_BYTES:
-        fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
+    last_error: Exception | None = None
+    data = b""
+    for _attempt in range(3):
+        try:
+            with opener.open(request, timeout=90) as response:
+                if response.status != 200 or response.geturl() != artifact.url:
+                    fail(f"fetch refused for coordinate {artifact.coordinate}: HTTP {response.status}")
+                declared_length = response.headers.get("Content-Length")
+                if declared_length is not None and int(declared_length) > MAX_ARTIFACT_BYTES:
+                    fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_ARTIFACT_BYTES:
+                        fail(f"oversize artefact refused for coordinate {artifact.coordinate}: {artifact.filename}")
+                    chunks.append(chunk)
+                data = b"".join(chunks)
+                last_error = None
+                break
+        except ProvisioningError:
+            raise
+        except (OSError, ValueError, urllib.error.URLError) as error:
+            last_error = error
+    if last_error is not None:
+        fail(f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {last_error}")
     return verified_bytes(artifact, data)
 
 
