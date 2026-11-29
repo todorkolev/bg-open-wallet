@@ -2,23 +2,58 @@ import IOSWalletCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum HistoryCategory: String, CaseIterable {
+    case all
+    case shares
+    case signs
+    case issuance
+
+    func matches(_ kind: ActivityKind) -> Bool {
+        switch self {
+        case .all: true
+        case .shares: kind == .disclosure || kind == .peer || kind == .predicate
+        case .signs: kind == .signing || kind == .payment
+        case .issuance: kind == .issuance || kind == .deletion
+        }
+    }
+}
+
 struct HistoryView: View {
     let model: WalletViewModel
+    @Environment(\.walletLanguage) private var language
+    @State private var filter: HistoryCategory = .all
 
     var body: some View {
+        let filtered = model.state.snapshot.history.filter { filter.matches($0.kind) }
         WalletPage {
             WalletCard {
                 WalletSectionTitle("history.retention")
                 WalletLabel("history.retention.detail")
                 WalletRow(key: "history.export", icon: "lock.doc") { model.open(.historyExport) }
             }
-            if model.state.snapshot.history.isEmpty { WalletLabel("history.empty") }
-            ForEach(model.state.snapshot.history) { entry in
-                Button { model.open(.activity(entry.id)) } label: {
-                    WalletCard { ActivitySummary(entry: entry) }
+            if model.state.snapshot.history.isEmpty {
+                WalletLabel("history.empty")
+            } else {
+                if model.state.snapshot.history.count > 1 {
+                    Picker(walletText("history.filter.all", language), selection: $filter) {
+                        ForEach(HistoryCategory.allCases, id: \.self) { category in
+                            WalletLabel("history.filter." + category.rawValue).tag(category)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("history-filter")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("activity-" + entry.kind.rawValue)
+                if filtered.isEmpty {
+                    WalletLabel("history.filter.empty").foregroundStyle(.secondary)
+                } else {
+                    ForEach(filtered) { entry in
+                        Button { model.open(.activity(entry.id)) } label: {
+                            WalletCard { ActivitySummary(entry: entry) }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("activity-" + entry.kind.rawValue)
+                    }
+                }
             }
             if let quarantine = model.state.snapshot.quarantine {
                 WalletCard {
@@ -33,18 +68,41 @@ struct HistoryView: View {
     }
 }
 
-private struct ActivitySummary: View {
+struct ActivitySummary: View {
     let entry: WalletActivity
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            WalletLabel("activity." + entry.kind.rawValue).font(.headline)
-            Text(entry.date, format: .dateTime.day().month().year().hour().minute()).font(.caption).foregroundStyle(.secondary)
-            WalletStatus(key: "disposition." + entry.disposition.rawValue, icon: icon)
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: kindIcon)
+                .foregroundStyle(WalletTheme.teal)
+                .frame(width: 36, height: 36)
+                .background(WalletTheme.mint.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                WalletLabel("activity." + entry.kind.rawValue).font(.headline)
+                Text(entry.date, format: .dateTime.day().month().year().hour().minute())
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                WalletStatus(key: "disposition." + entry.disposition.rawValue, icon: dispositionIcon)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
-    private var icon: String {
+    private var kindIcon: String {
+        switch entry.kind {
+        case .activation: "lock.shield"
+        case .issuance, .deletion: "doc.text"
+        case .disclosure, .peer, .predicate: "person.badge.key"
+        case .signing: "signature"
+        case .payment: "creditcard"
+        case .rights, .recovery, .support, .report: "hand.raised"
+        case .secondDevice: "iphone.gen3"
+        case .migrationExport, .migrationImport: "arrow.left.arrow.right"
+        }
+    }
+
+    private var dispositionIcon: String {
         switch entry.disposition {
         case .success: "checkmark.circle"
         case .pending: "clock"

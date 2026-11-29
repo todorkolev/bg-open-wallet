@@ -4,15 +4,19 @@ import android.content.ContentResolver
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -22,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +37,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -42,6 +48,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private enum class HistoryFilter(@StringRes val label: Int, val tag: String) {
+    ALL(R.string.history_filter_all, "history_filter_all"),
+    SHARES(R.string.history_filter_shares, "history_filter_shares"),
+    SIGNS(R.string.history_filter_signs, "history_filter_signs"),
+    ISSUANCE(R.string.history_filter_issuance, "history_filter_issuance"),
+    ;
+
+    fun matches(type: TransactionType): Boolean = when (this) {
+        ALL -> true
+        SHARES -> type == TransactionType.Presentation
+        SIGNS -> type == TransactionType.SigningSealing
+        ISSUANCE -> type == TransactionType.CredentialIssuance ||
+            type == TransactionType.CredentialReissuance ||
+            type == TransactionType.CredentialDeletion
+    }
+}
+
 @Composable
 internal fun HistoryScreen(
     modifier: Modifier,
@@ -50,6 +73,10 @@ internal fun HistoryScreen(
     onExport: () -> Unit,
     onQuarantine: () -> Unit,
 ) {
+    var filter by rememberSaveable { mutableStateOf(HistoryFilter.ALL) }
+    val entries = remember(wallet.history, filter) {
+        wallet.history.asReversed().filter { filter.matches(it.envelope.transactionType) }
+    }
     ScreenContent(modifier) {
         ScreenHeading(R.string.tab_history, R.string.history_intro)
         Retention()
@@ -66,24 +93,33 @@ internal fun HistoryScreen(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ActionButton(R.string.history_export, "history_export", onClick = onExport)
-                GroupSurface {
-                    Column {
-                        wallet.history.asReversed().forEachIndexed { index, record ->
-                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                            val entry = record.envelope
-                            Row(
-                                Modifier.fillMaxWidth().testTag("history_entry").minimumTouch()
-                                    .clickable(role = Role.Button) { onEntry(entry.transactionIdentifier) }
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                IconTile(R.drawable.ic_history)
-                                Column(Modifier.weight(1f)) {
-                                    Text(stringResource(entry.transactionType.label()), style = MaterialTheme.typography.titleSmall)
-                                    Text("${historyDate(entry)} · ${stringResource(entry.transactionResult.label())}",
-                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (wallet.history.size > 1) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        HistoryFilter.entries.forEach { choice ->
+                            FilterChip(
+                                selected = filter == choice,
+                                onClick = { filter = choice },
+                                label = { Text(stringResource(choice.label)) },
+                                modifier = Modifier.testTag(choice.tag),
+                            )
+                        }
+                    }
+                }
+                if (entries.isEmpty()) {
+                    InfoGroup {
+                        BodyText(R.string.history_filter_empty)
+                    }
+                } else {
+                    GroupSurface {
+                        Column {
+                            entries.forEachIndexed { index, record ->
+                                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                HistoryRowItem(record, tag = "history_entry") {
+                                    onEntry(record.envelope.transactionIdentifier)
                                 }
-                                WalletIcon(R.drawable.ic_arrow_forward)
                             }
                         }
                     }
@@ -91,6 +127,71 @@ internal fun HistoryScreen(
             }
         }
     }
+}
+
+@Composable
+internal fun HistoryRowItem(record: LocalHistoryRecord, tag: String, onClick: () -> Unit) {
+    val entry = record.envelope
+    val subject = historyRecordSubject(record)
+    Row(
+        Modifier.fillMaxWidth().testTag(tag).minimumTouch()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(entry.transactionType.icon())
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                stringResource(entry.transactionType.label()),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (subject.isNotEmpty()) {
+                Text(
+                    subject,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Text(
+                "${historyDate(entry)} · ${stringResource(entry.transactionResult.label())}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        WalletIcon(R.drawable.ic_arrow_forward)
+    }
+}
+
+@Composable
+private fun historyRecordSubject(record: LocalHistoryRecord): String = when (val payload = record.payload) {
+    is PresentationPayload -> {
+        val rp = disclosureRequesterLabel(payload.relyingParty.name)?.let { stringResource(it) } ?: payload.relyingParty.name
+        val count = payload.presentedClaimIdentifiers.size
+        if (count > 0) "$rp · ${stringResource(R.string.history_claims_count, count)}" else rp
+    }
+    is SigningSealingPayload -> {
+        payload.fileName?.let { name -> signingFileNameLabel(name)?.let { stringResource(it) } ?: name }
+            ?: stringResource(payload.finalValidationOutcome.label())
+    }
+    is CredentialIssuancePayload -> payload.issuedCredentialTypes.map { credentialTypeName(it) }.distinct().joinToString()
+    is CredentialDeletionPayload -> credentialTypeName(payload.credentialType)
+    is DpaReportPayload -> payload.initiationTarget
+    is OtherTransactionPayload -> {
+        val event = payload.projectFields["project_event"]
+        if (event?.startsWith(TS10_MIGRATION_PROFILE) == true) stringResource(R.string.full_migration) else ""
+    }
+    else -> ""
+}
+
+@DrawableRes
+private fun TransactionType.icon(): Int = when (this) {
+    TransactionType.CredentialIssuance, TransactionType.CredentialReissuance, TransactionType.CredentialDeletion -> R.drawable.ic_documents
+    TransactionType.Presentation -> R.drawable.ic_share
+    TransactionType.SigningSealing -> R.drawable.ic_sign
+    TransactionType.DPAReport -> R.drawable.ic_shield_alert
+    else -> R.drawable.ic_recovery
 }
 
 @Composable

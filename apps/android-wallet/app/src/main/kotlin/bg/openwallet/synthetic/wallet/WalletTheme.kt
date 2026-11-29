@@ -11,6 +11,17 @@ internal val WalletNavy = Color(0xFF13264A)
 internal val WalletMint = Color(0xFFB7F1D8)
 internal val WalletIce = Color(0xFFE0EAFD)
 
+internal enum class ThemePreference(val key: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark"),
+    ;
+
+    companion object {
+        fun fromKey(value: String?): ThemePreference = entries.firstOrNull { it.key == value } ?: SYSTEM
+    }
+}
+
 private val Light = lightColorScheme(
     primary = Color(0xFF234477),
     onPrimary = Color.White,
@@ -58,9 +69,17 @@ private val Dark = darkColorScheme(
 )
 
 @Composable
-internal fun WalletTheme(content: @Composable () -> Unit) {
+internal fun WalletTheme(
+    preference: ThemePreference = ThemePreference.SYSTEM,
+    content: @Composable () -> Unit,
+) {
+    val dark = when (preference) {
+        ThemePreference.SYSTEM -> isSystemInDarkTheme()
+        ThemePreference.LIGHT -> false
+        ThemePreference.DARK -> true
+    }
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) Dark else Light,
+        colorScheme = if (dark) Dark else Light,
         content = content,
     )
 }

@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -73,10 +76,34 @@ internal fun DocumentsScreen(
 
 @Composable
 internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: () -> Unit) {
-    val pid = item.kind == CredentialKind.PID
-    val navy = if (pid) WalletNavy else Color(0xFF123B36)
-    val emerald = if (pid) Color(0xFF154842) else Color(0xFF15564C)
+    val startColor = when (item.kind) {
+        CredentialKind.PID -> WalletNavy
+        CredentialKind.AGE -> Color(0xFF0E4B3B)
+        CredentialKind.MEMBERSHIP -> Color(0xFF24304C)
+    }
+    val endColor = when (item.kind) {
+        CredentialKind.PID -> Color(0xFF1E3E75)
+        CredentialKind.AGE -> Color(0xFF176E57)
+        CredentialKind.MEMBERSHIP -> Color(0xFF3A4B72)
+    }
+    val ringTint = when (item.kind) {
+        CredentialKind.PID -> WalletIce.copy(alpha = .15f)
+        CredentialKind.AGE -> WalletMint.copy(alpha = .20f)
+        CredentialKind.MEMBERSHIP -> Color(0xFFFDE68A).copy(alpha = .16f)
+    }
+    val badgeLabel = when (item.kind) {
+        CredentialKind.PID -> R.string.credential_badge_pid
+        CredentialKind.AGE -> R.string.credential_badge_age
+        CredentialKind.MEMBERSHIP -> R.string.credential_badge_membership
+    }
     val expired = Instant.now().epochSecond >= item.validUntil
+    val holderName = if (item.kind == CredentialKind.PID) {
+        listOf("given_name", "family_name")
+            .mapNotNull { item.claims[it] as? bg.openwallet.androidwallet.TextDisclosureValue }
+            .joinToString(" ") { it.value }
+    } else ""
+    val initials = holderName.split(" ").filter { it.isNotBlank() }.take(2)
+        .joinToString("") { it.first().uppercaseChar().toString() }
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().testTag(when (item.kind) {
@@ -84,42 +111,119 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
             CredentialKind.AGE -> "credential_age"
             CredentialKind.MEMBERSHIP -> "credential_${item.id}"
         }),
-        shape = RoundedCornerShape(22.dp), color = navy, contentColor = Color.White,
+        shape = RoundedCornerShape(22.dp), color = startColor, contentColor = Color.White,
     ) {
         Box {
             Canvas(Modifier.matchParentSize()) {
-                drawRect(Brush.horizontalGradient(listOf(navy, emerald)))
+                drawRect(Brush.horizontalGradient(listOf(startColor, endColor)))
+                if (item.kind == CredentialKind.PID) {
+                    val stripH = 3.dp.toPx()
+                    val third = size.width / 3f
+                    drawRect(Color.White.copy(alpha = 0.72f), Offset(0f, 0f), Size(third, stripH))
+                    drawRect(Color(0xFF10B981).copy(alpha = 0.85f), Offset(third, 0f), Size(third, stripH))
+                    drawRect(Color(0xFFEF4444).copy(alpha = 0.85f), Offset(third * 2f, 0f), Size(third, stripH))
+                }
                 val center = Offset(size.width * .97f, size.height * .44f)
                 for (radius in listOf(.22f, .31f, .40f)) {
-                    drawCircle(WalletMint.copy(alpha = .16f), radius = size.width * radius, center = center,
+                    drawCircle(ringTint, radius = size.width * radius, center = center,
                         style = Stroke(1.2.dp.toPx()))
                 }
             }
-            Column(Modifier.padding(if (compact) 14.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(if (compact) 15.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         stringResource(item.kind.title()),
-                        Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+                        Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.White.copy(alpha = 0.16f),
+                        contentColor = Color.White,
+                    ) {
+                        Text(
+                            stringResource(badgeLabel),
+                            Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
-                if (pid) {
-                    val holder = listOf("given_name", "family_name").mapNotNull { item.claims[it] }
-                    Text(holder.joinToString(" ") { (it as bg.openwallet.androidwallet.TextDisclosureValue).value },
-                        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold)
-                } else if (!compact) {
-                    Text(claimValue(item.claims.values.single()), style = MaterialTheme.typography.titleLarge)
+                when (item.kind) {
+                    CredentialKind.PID -> {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                holderName,
+                                Modifier.weight(1f),
+                                style = if (compact) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (!compact && initials.isNotEmpty()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = WalletIce.copy(alpha = 0.22f),
+                                    contentColor = Color.White,
+                                ) {
+                                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                                        Text(initials, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    CredentialKind.AGE -> {
+                        if (!compact) {
+                            Text(
+                                stringResource(R.string.poa_verified_adult),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WalletMint,
+                            )
+                        }
+                    }
+                    CredentialKind.MEMBERSHIP -> {
+                        if (!compact) {
+                            Text(
+                                stringResource(R.string.full_membership_active),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WalletIce,
+                            )
+                        }
+                    }
                 }
                 if (!compact) {
                     Text(issuerDisplay(item), color = WalletMint, style = MaterialTheme.typography.bodySmall)
                 }
-                Text(
-                    if (expired) stringResource(R.string.credential_expired)
-                    else stringResource(R.string.valid_until, instantLabel(item.validUntil, dateOnly = true)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = WalletIce,
-                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (expired) stringResource(R.string.credential_expired)
+                        else stringResource(R.string.valid_until, instantLabel(item.validUntil, dateOnly = true)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WalletIce,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (expired) Color(0xFF991B1B) else Color(0xFF065F46).copy(alpha = 0.72f),
+                        contentColor = Color.White,
+                    ) {
+                        Text(
+                            stringResource(if (expired) R.string.credential_expired else R.string.credential_valid),
+                            Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
         }
     }

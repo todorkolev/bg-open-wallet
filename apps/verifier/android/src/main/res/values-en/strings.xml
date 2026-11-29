@@ -38,7 +38,7 @@
     <string name="refused">Verification refused</string>
     <string name="refusal_unset">Verifier authentication is not configured.</string>
     <string name="refusal_missing">The verifier did not provide a certificate.</string>
-    <string name="refusal_foreign">The verifier\'s certificate issuer is unrecognized</string>
+    <string name="refusal_foreign">The certificate issuer is not in the trusted issuer list.</string>
     <string name="refusal_expired">The verifier certificate has expired.</string>
     <string name="refusal_future">The verifier certificate is not yet valid.</string>
     <string name="refusal_unregistered">The verifier certificate is unregistered.</string>
@@ -52,4 +52,6 @@
     <string name="reader_auth">Verifier authentication</string>
     <string name="show_protocol_details">Show technical details</string>
     <string name="hide_protocol_details">Hide technical details</string>
+    <string name="verifier_role">Verifier</string>
+    <string name="age_badge">18+</string>
 </resources>

@@ -36,6 +36,8 @@ internal fun SettingsScreen(
     modifier: Modifier,
     locale: WalletLocale,
     onLocaleChange: (WalletLocale) -> Unit,
+    theme: ThemePreference,
+    onThemeChange: (ThemePreference) -> Unit,
     @StringRes captureStatus: Int,
     session: WalletSession,
 ) {
@@ -51,7 +53,18 @@ internal fun SettingsScreen(
                 }
             }
         }
-        ConnectionSettings(session)
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            SectionHeading(R.string.appearance_heading)
+            GroupSurface(Modifier.testTag("theme_selector")) {
+                Column(Modifier.selectableGroup()) {
+                    ThemeOption(ThemePreference.SYSTEM, R.string.theme_system, "theme_system", theme, onThemeChange)
+                    HorizontalDivider()
+                    ThemeOption(ThemePreference.LIGHT, R.string.theme_light, "theme_light", theme, onThemeChange)
+                    HorizontalDivider()
+                    ThemeOption(ThemePreference.DARK, R.string.theme_dark, "theme_dark", theme, onThemeChange)
+                }
+            }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             SectionHeading(R.string.privacy_heading)
             GroupSurface {
@@ -77,6 +90,7 @@ internal fun SettingsScreen(
                 InfoField(R.string.signing_key_boundary, stringResource(R.string.signing_key_physical))
             }
         }
+        ConnectionSettings(session)
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             SectionHeading(R.string.profile_heading)
             Text(
@@ -86,6 +100,28 @@ internal fun SettingsScreen(
             )
             BodyText(R.string.certification_status)
         }
+    }
+}
+
+@Composable
+private fun ThemeOption(
+    option: ThemePreference,
+    @StringRes label: Int,
+    tag: String,
+    selectedTheme: ThemePreference,
+    onSelect: (ThemePreference) -> Unit,
+) {
+    val selected = option == selectedTheme
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 54.dp)
+            .testTag(tag)
+            .selectable(selected = selected, onClick = { onSelect(option) }, role = Role.RadioButton)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
     }
 }
 

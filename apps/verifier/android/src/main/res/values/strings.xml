@@ -38,7 +38,7 @@
     <string name="refused">Проверката е отказана</string>
     <string name="refusal_unset">Проверяващият няма настроено удостоверяване.</string>
     <string name="refusal_missing">Проверяващият не предостави сертификат.</string>
-    <string name="refusal_foreign">Издателят на сертификата на проверяващия не е разпознат</string>
+    <string name="refusal_foreign">Издателят на сертификата не е в списъка с доверени издатели.</string>
     <string name="refusal_expired">Срокът на сертификата на проверяващия е изтекъл.</string>
     <string name="refusal_future">Сертификатът на проверяващия още не е валиден.</string>
     <string name="refusal_unregistered">Сертификатът на проверяващия не е регистриран.</string>
@@ -52,4 +52,6 @@
     <string name="reader_auth">Удостоверяване на проверяващия</string>
     <string name="show_protocol_details">Покажи технически подробности</string>
     <string name="hide_protocol_details">Скрий техническите подробности</string>
+    <string name="verifier_role">Проверяващ</string>
+    <string name="age_badge">18+</string>
 </resources>

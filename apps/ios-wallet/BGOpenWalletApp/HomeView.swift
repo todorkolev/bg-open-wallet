@@ -5,6 +5,8 @@ struct HomeView: View {
     let model: WalletViewModel
     var openRights: ((RightsFocus) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.walletLanguage) private var language
+    @State private var showServices = false
 
     var body: some View {
         let isActive = model.state.snapshot.isActive
@@ -20,21 +22,39 @@ struct HomeView: View {
                     }
                 }
             }
-            WalletSectionTitle("home.critical")
-            WalletCard {
-                ForEach(Array(CriticalFlow.allCases.enumerated()), id: \.offset) { index, flow in
-                    if index > 0 { Divider() }
-                    let entry = destination(flow)
-                    let locked = entry.requiresActivation && !isActive
-                    WalletRow(
-                        key: entry.key,
-                        icon: entry.icon,
-                        badgeKey: locked ? "home.afterActivation" : nil,
-                        disabled: locked
-                    ) {
-                        open(entry.target)
+            if isActive {
+                WalletCard {
+                    DisclosureGroup(isExpanded: $showServices) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            servicesList(isActive: isActive)
+                        }
+                        .padding(.top, 8)
+                    } label: {
+                        WalletSectionTitle("home.critical")
                     }
                 }
+            } else {
+                WalletSectionTitle("home.critical")
+                WalletCard {
+                    servicesList(isActive: isActive)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func servicesList(isActive: Bool) -> some View {
+        ForEach(Array(CriticalFlow.allCases.enumerated()), id: \.offset) { index, flow in
+            if index > 0 { Divider() }
+            let entry = destination(flow)
+            let locked = entry.requiresActivation && !isActive
+            WalletRow(
+                key: entry.key,
+                icon: entry.icon,
+                badgeKey: locked ? "home.afterActivation" : nil,
+                disabled: locked
+            ) {
+                open(entry.target)
             }
         }
     }
@@ -79,6 +99,25 @@ struct HomeView: View {
         WalletCard {
             WalletRow(key: "full.title", icon: "square.grid.2x2") { model.open(.fullHub) }
             WalletLabel("full.detail").font(.subheadline).foregroundStyle(.secondary)
+        }
+        if !model.state.snapshot.history.isEmpty {
+            HStack {
+                WalletSectionTitle("home.recentActivity")
+                Spacer()
+                Button { model.selectTab(.history) } label: {
+                    WalletLabel("home.viewAll").font(.subheadline.weight(.semibold))
+                }
+            }
+            WalletCard {
+                let recent = Array(model.state.snapshot.history.prefix(2))
+                ForEach(Array(recent.enumerated()), id: \.element.id) { index, entry in
+                    if index > 0 { Divider() }
+                    Button { model.open(.activity(entry.id)) } label: {
+                        ActivitySummary(entry: entry)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 

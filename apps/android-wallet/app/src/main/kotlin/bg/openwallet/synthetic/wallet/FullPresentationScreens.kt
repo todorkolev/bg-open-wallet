@@ -1,8 +1,11 @@
 package bg.openwallet.synthetic.wallet
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,8 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -290,7 +297,26 @@ private fun TransactionFields(fields: Map<*, *>) {
         }.format(amount)
     } else null
     if (formatted != null) {
-        Text(formatted, Modifier.testTag("payment_amount"), style = MaterialTheme.typography.headlineMedium)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(R.string.full_payload_amount),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                )
+                Text(
+                    formatted,
+                    Modifier.testTag("payment_amount"),
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
     }
     fields["payee"]?.let { TransactionField("payee", it) }
     fields.forEach { (key, value) ->
@@ -353,11 +379,35 @@ private fun PaymentType.label() = when (this) {
 
 @Composable
 internal fun PaymentPinField(pin: String, onValue: (String) -> Unit, tag: String) {
-    OutlinedTextField(pin, { if (it.length <= 6 && it.all { char -> char in '0'..'9' }) onValue(it) },
-        modifier = Modifier.fillMaxWidth().testTag(tag),
-        label = { Text(stringResource(R.string.full_pin)) },
-        supportingText = paymentPinHint?.let { hint -> { Text(stringResource(R.string.full_pin_hint, hint)) } },
-        visualTransformation = PasswordVisualTransformation(), singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(6) { index ->
+                val filled = index < pin.length
+                Box(
+                    Modifier
+                        .size(14.dp)
+                        .background(
+                            if (filled) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            CircleShape,
+                        )
+                        .border(
+                            1.5.dp,
+                            if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            CircleShape,
+                        ),
+                )
+            }
+        }
+        OutlinedTextField(pin, { if (it.length <= 6 && it.all { char -> char in '0'..'9' }) onValue(it) },
+            modifier = Modifier.fillMaxWidth().testTag(tag),
+            label = { Text(stringResource(R.string.full_pin)) },
+            supportingText = paymentPinHint?.let { hint -> { Text(stringResource(R.string.full_pin_hint, hint)) } },
+            visualTransformation = PasswordVisualTransformation(), singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        )
+    }
 }

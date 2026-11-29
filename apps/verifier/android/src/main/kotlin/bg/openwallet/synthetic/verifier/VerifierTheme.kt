@@ -32,6 +32,9 @@ private val Light = lightColorScheme(
     outlineVariant = Color(0xFFCBD5E6),
     tertiaryContainer = Color(0xFFFFEDD5),
     onTertiaryContainer = Color(0xFF583809),
+    error = Color(0xFFB91C1C),
+    errorContainer = Color(0xFFFDE8E8),
+    onErrorContainer = Color(0xFF7F1D1D),
 )
 
 private val Dark = darkColorScheme(
@@ -55,6 +58,9 @@ private val Dark = darkColorScheme(
     outlineVariant = Color(0xFF374965),
     tertiaryContainer = Color(0xFF47351D),
     onTertiaryContainer = Color(0xFFFFDFAF),
+    error = Color(0xFFFCA5A5),
+    errorContainer = Color(0xFF4B161A),
+    onErrorContainer = Color(0xFFFECACA),
 )
 
 @Composable

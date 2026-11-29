@@ -469,4 +469,24 @@
     <string name="full_units_in_use">Използвате %1$d от 2 устройства</string>
     <string name="migration_filename">Защитено копие на портфейла.jwe</string>
     <string name="signing_key_confirmation">Потвърждавате всеки подпис на това устройство.</string>
+    <string name="appearance_heading">Външен вид</string>
+    <string name="theme_system">Системна тема</string>
+    <string name="theme_light">Светла</string>
+    <string name="theme_dark">Тъмна</string>
+    <string name="recent_activity">Последни действия</string>
+    <string name="view_all">Виж всички</string>
+    <string name="credential_valid">Валиден</string>
+    <string name="credential_badge_pid">eID</string>
+    <string name="credential_badge_age">18+</string>
+    <string name="credential_badge_membership">Членство</string>
+    <string name="poa_verified_adult">Потвърдено пълнолетие</string>
+    <string name="consent_more_details">Подробности за заявителя</string>
+    <string name="consent_select_all">Избери всички</string>
+    <string name="consent_clear_all">Премахни избора</string>
+    <string name="history_filter_all">Всички</string>
+    <string name="history_filter_shares">Споделяния</string>
+    <string name="history_filter_signs">Подписи</string>
+    <string name="history_filter_issuance">Издавания</string>
+    <string name="history_filter_empty">Няма съвпадащи действия</string>
+    <string name="history_claims_count">%1$d полета</string>
 </resources>

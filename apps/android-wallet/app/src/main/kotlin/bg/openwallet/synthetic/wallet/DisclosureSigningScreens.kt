@@ -1,6 +1,7 @@
 package bg.openwallet.synthetic.wallet
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -8,21 +9,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.SyntheticSigningReceipt
@@ -72,32 +83,42 @@ internal fun ConsentScreen(
     onAllow: () -> Unit,
 ) {
     val policy = remember(request.id) { DisclosureSelection(request.claims.keys) }
+    var moreDetails by rememberSaveable(request.id) { mutableStateOf(false) }
+    val detailsState = stringResource(if (moreDetails) R.string.details_expanded else R.string.details_collapsed)
+    val allSelected = request.claims.keys.isNotEmpty() && selected.containsAll(request.claims.keys)
     Column(modifier.fillMaxSize()) {
         ScreenContent(Modifier.weight(1f)) {
             ScreenHeading(R.string.consent_title, R.string.consent_review_intro)
             InfoGroup {
-                Column(Modifier.testTag("disclosure_rp"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.testTag("disclosure_rp"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         IconTile(R.drawable.ic_shield)
-                        Column {
-                            SectionHeading(R.string.consent_rp)
-                            Text(stringResource(R.string.consent_badge), color = MaterialTheme.colorScheme.secondary,
-                                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) {
+                                Text(
+                                    stringResource(R.string.consent_badge),
+                                    Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Text(
+                                admittedLabel(request.relyingParty, disclosureRequesterLabel(request.relyingParty)),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
-                    Text(admittedLabel(request.relyingParty, disclosureRequesterLabel(request.relyingParty)), style = MaterialTheme.typography.bodyMedium)
                 }
                 HorizontalDivider()
                 ConsentFields(
                     first = {
                         InfoField(R.string.consent_purpose, admittedLabel(request.purpose, disclosurePurposeLabel(request.purpose)), "disclosure_purpose")
                     },
-                    second = {
-                        InfoField(R.string.consent_controller, admittedLabel(request.controller, disclosureControllerLabel(request.controller)), "disclosure_controller")
-                    },
-                )
-                ConsentFields(
-                    first = { InfoField(R.string.consent_recipients, request.recipients.joinToString(), "disclosure_recipients") },
                     second = {
                         val retention = if (request.retentionSeconds == 0L) {
                             stringResource(R.string.consent_no_retention)
@@ -107,7 +128,38 @@ internal fun ConsentScreen(
                         InfoField(R.string.consent_retention, retention, "disclosure_retention")
                     },
                 )
-                InfoField(R.string.consent_lawful, admittedLabel(request.lawfulBasis, disclosureLawfulBasisLabel(request.lawfulBasis)), "disclosure_lawful_basis")
+                HorizontalDivider()
+                Row(
+                    Modifier.fillMaxWidth().testTag("disclosure_more_details").minimumTouch()
+                        .clickable(role = Role.Button) { moreDetails = !moreDetails }
+                        .semantics { stateDescription = detailsState },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.consent_more_details),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    WalletIcon(
+                        R.drawable.ic_arrow_forward,
+                        modifier = Modifier.size(16.dp).rotate(if (moreDetails) -90f else 90f),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (moreDetails) {
+                    ConsentFields(
+                        first = {
+                            InfoField(R.string.consent_controller, admittedLabel(request.controller, disclosureControllerLabel(request.controller)), "disclosure_controller")
+                        },
+                        second = {
+                            InfoField(R.string.consent_recipients, request.recipients.joinToString(), "disclosure_recipients")
+                        },
+                    )
+                    InfoField(R.string.consent_lawful, admittedLabel(request.lawfulBasis, disclosureLawfulBasisLabel(request.lawfulBasis)), "disclosure_lawful_basis")
+                }
             }
             request.browser?.let { browser ->
                 InfoGroup(Modifier.testTag("disclosure_browser_handoff")) {
@@ -121,7 +173,24 @@ internal fun ConsentScreen(
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionHeading(R.string.consent_share_details)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SectionHeading(R.string.consent_share_details)
+                    if (request.claims.size > 1) {
+                        TextButton(
+                            onClick = {
+                                if (!busy) onSelection(if (allSelected) emptySet() else request.claims.keys)
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.testTag("disclosure_select_all"),
+                        ) {
+                            Text(stringResource(if (allSelected) R.string.consent_clear_all else R.string.consent_select_all))
+                        }
+                    }
+                }
                 BodyText(R.string.consent_select)
                 GroupSurface {
                     Column {

@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var model: WalletViewModel
     @Environment(\.colorScheme) private var scheme
+    @AppStorage("wallet.appearance") private var appearance = WalletAppearance.system.rawValue
     @State private var rightsFocus: RightsFocus = .overview
 
     var body: some View {
@@ -24,6 +25,7 @@ struct ContentView: View {
             }
         }
         .tint(WalletTheme.accent(scheme))
+        .preferredColorScheme(WalletAppearance(rawValue: appearance)?.colorScheme)
         .environment(\.walletLanguage, model.state.locale)
         .environment(\.locale, Locale(identifier: model.state.locale == .bg ? "bg" : "en"))
         .task { await model.refresh() }

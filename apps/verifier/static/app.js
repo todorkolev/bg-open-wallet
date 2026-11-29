@@ -240,6 +240,7 @@ async function initializePortal() {
   const copy = {
     bg: {
       skip: "Към съдържанието", brand: "Български цифров портфейл", language: "Език", title: "Проверка с портфейл", choose: "Изберете проверка", useCase: "Вид проверка",
+      stepChoose: "1. Избор", stepWallet: "2. Портфейл", stepResult: "3. Резултат",
       pid: "Вход с данни за самоличност", age: "Доказателство за навършени 18 години", membership: "Членство чрез браузър и посредник",
       membershipSite: "Към сайта за проверка на членство", start: "Продължи с портфейл", waiting: "Изчакваме портфейла",
       decline: "Избери вариант без портфейл", assisted: "Достъпна алтернатива",
@@ -266,6 +267,7 @@ async function initializePortal() {
     },
     en: {
       skip: "Skip to content", brand: "BG Open Wallet", language: "Language", title: "Verify with a wallet", choose: "Choose a verification", useCase: "Verification type",
+      stepChoose: "1. Choose", stepWallet: "2. Wallet", stepResult: "3. Result",
       pid: "Sign in with identity details", age: "Proof of age: 18 or older", membership: "Browser membership via an intermediary",
       membershipSite: "Go to the membership verification site", start: "Continue with wallet", waiting: "Waiting for the wallet",
       decline: "Choose an option without a wallet", assisted: "Accessible alternative",
@@ -377,6 +379,13 @@ async function initializePortal() {
     $("decline").hidden = ready && !canUseAlternative;
     $("decline").disabled = $("start").disabled;
     $("use-case").disabled = $("start").disabled;
+    const step = result ? 3 : active ? 2 : 1;
+    for (let i = 1; i <= 3; i++) {
+      const node = $("step-" + i);
+      if (!node) continue;
+      node.classList.toggle("active", i === step);
+      node.classList.toggle("done", i < step);
+    }
   }
 
   function setMessage(status, error) {

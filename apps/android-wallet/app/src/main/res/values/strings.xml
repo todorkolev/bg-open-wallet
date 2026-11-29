@@ -469,4 +469,24 @@
     <string name="full_units_in_use">You\'re using %1$d of 2 devices</string>
     <string name="migration_filename">Encrypted wallet copy.jwe</string>
     <string name="signing_key_confirmation">You confirm each signature on this device.</string>
+    <string name="appearance_heading">Appearance</string>
+    <string name="theme_system">System default</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="recent_activity">Recent activity</string>
+    <string name="view_all">View all</string>
+    <string name="credential_valid">Valid</string>
+    <string name="credential_badge_pid">eID</string>
+    <string name="credential_badge_age">18+</string>
+    <string name="credential_badge_membership">Member</string>
+    <string name="poa_verified_adult">Verified 18 or older</string>
+    <string name="consent_more_details">Requester and legal details</string>
+    <string name="consent_select_all">Select all</string>
+    <string name="consent_clear_all">Clear selection</string>
+    <string name="history_filter_all">All</string>
+    <string name="history_filter_shares">Shares</string>
+    <string name="history_filter_signs">Signatures</string>
+    <string name="history_filter_issuance">Issuance</string>
+    <string name="history_filter_empty">No matching activity</string>
+    <string name="history_claims_count">%1$d fields</string>
 </resources>

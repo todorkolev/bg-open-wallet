@@ -5,6 +5,7 @@ struct SettingsView: View {
     let model: WalletViewModel
     var openRights: ((RightsFocus) -> Void)? = nil
     @Environment(\.walletLanguage) private var language
+    @AppStorage("wallet.appearance") private var appearance = WalletAppearance.system.rawValue
 
     var body: some View {
         WalletPage {
@@ -20,17 +21,14 @@ struct SettingsView: View {
                 .accessibilityIdentifier("language-selector")
             }
             WalletCard {
-                WalletSectionTitle("settings.connection")
-                Picker(walletText("settings.connection", language), selection: Binding(
-                    get: { model.state.mode }, set: { mode in Task { await model.changeMode(mode) } }
-                )) {
-                    ForEach(WalletMode.allCases, id: \.self) { mode in
-                        WalletLabel("mode." + mode.rawValue).tag(mode)
+                WalletSectionTitle("settings.appearance")
+                Picker(walletText("settings.appearance", language), selection: $appearance) {
+                    ForEach(WalletAppearance.allCases, id: \.rawValue) { choice in
+                        WalletLabel("appearance." + choice.rawValue).tag(choice.rawValue)
                     }
                 }
-                .accessibilityIdentifier("connection-mode-selector")
-                WalletLabel(model.state.mode == .demo ? "settings.demo.detail" : "settings.live.detail")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("appearance-selector")
             }
             WalletCard {
                 WalletSectionTitle("settings.security")
@@ -43,6 +41,19 @@ struct SettingsView: View {
                 WalletStatus(key: "settings.backup", icon: "externaldrive.badge.minus")
                 WalletStatus(key: "settings.capture", icon: "rectangle.on.rectangle.slash")
                 WalletLabel("settings.screenshot").font(.subheadline).foregroundStyle(.secondary)
+            }
+            WalletCard {
+                WalletSectionTitle("settings.connection")
+                Picker(walletText("settings.connection", language), selection: Binding(
+                    get: { model.state.mode }, set: { mode in Task { await model.changeMode(mode) } }
+                )) {
+                    ForEach(WalletMode.allCases, id: \.self) { mode in
+                        WalletLabel("mode." + mode.rawValue).tag(mode)
+                    }
+                }
+                .accessibilityIdentifier("connection-mode-selector")
+                WalletLabel(model.state.mode == .demo ? "settings.demo.detail" : "settings.live.detail")
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
             WalletCard {
                 WalletRow(key: "rights.title", icon: "hand.raised") {

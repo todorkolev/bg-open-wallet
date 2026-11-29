@@ -83,8 +83,10 @@ private val tabs = listOf(WalletScreen.HOME, WalletScreen.DOCUMENTS, WalletScree
 internal fun WalletApp(
     session: WalletSession,
     locale: WalletLocale,
+    theme: ThemePreference,
     @StringRes captureStatus: Int,
     onLocaleChange: (WalletLocale) -> Unit,
+    onThemeChange: (ThemePreference) -> Unit,
 ) = with(session.navigation) {
     val sharePage = if (shareFromFull) WalletScreen.FULL_FLOW else WalletScreen.SHARE
     val projection = remember(locale) { ShellProjection(locale) }
@@ -248,7 +250,7 @@ internal fun WalletApp(
                         val tag = if (screen == WalletScreen.FULL_FLOW) fullDestination.tag else screen.tag
                         val modifier = Modifier.weight(1f).widthIn(max = 620.dp).testTag(tag)
                         if (screen == WalletScreen.SETTINGS) {
-                            SettingsScreen(modifier, locale, onLocaleChange, captureStatus, session)
+                            SettingsScreen(modifier, locale, onLocaleChange, theme, onThemeChange, captureStatus, session)
                         } else if (wallet == null) {
                             ScreenContent(modifier) {
                                 if (session.busy) BodyText(R.string.loading_wallet)
@@ -265,6 +267,8 @@ internal fun WalletApp(
                                     modifier, projection, wallet, ::showActivation,
                                     ::issue, ::showShare, ::openSigning, { open(WalletScreen.FULL_HUB) },
                                     { detail = it; open(WalletScreen.DOCUMENT) },
+                                    { recordId = it; open(WalletScreen.HISTORY_DETAIL) },
+                                    { screen = WalletScreen.HISTORY },
                                     { flow ->
                                         when (flow) {
                                             CriticalFlow.UNIT_ACTIVATION -> showActivation()

@@ -57,16 +57,23 @@ struct DisclosureConsentView: View {
     }
 
     private func review(_ request: WalletConsent) -> some View {
-        Group {
+        let allKeys = Set(request.claims.keys)
+        let allSelected = !allKeys.isEmpty && allKeys.isSubset(of: model.state.selection.selected)
+        return Group {
             WalletCard {
                 WalletStatus(key: "disclosure.verified", icon: "checkmark.shield.fill")
                 WalletField(key: "field.rp", value: request.relyingParty)
                 WalletField(key: "field.purpose", value: walletText("purpose." + request.purpose, language, fallback: request.purpose))
-                WalletField(key: "field.controller", value: request.controller)
-                WalletField(key: "field.recipients", value: request.recipients.joined(separator: ", "))
                 WalletField(key: "field.retention", value: request.retentionSeconds.formatted(.number) + " " + walletText("value.seconds", language))
-                if let lawfulBasis = request.lawfulBasis {
-                    WalletField(key: "field.basis", value: lawfulBasis)
+                DisclosureGroup(walletText("disclosure.moreDetails", language)) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        WalletField(key: "field.controller", value: request.controller)
+                        WalletField(key: "field.recipients", value: request.recipients.joined(separator: ", "))
+                        if let lawfulBasis = request.lawfulBasis {
+                            WalletField(key: "field.basis", value: lawfulBasis)
+                        }
+                    }
+                    .padding(.top, 8)
                 }
                 if let intermediary = request.intermediary {
                     Divider()
@@ -83,7 +90,20 @@ struct DisclosureConsentView: View {
                 }
             }
             WalletCard {
-                WalletSectionTitle("disclosure.fields")
+                HStack {
+                    WalletSectionTitle("disclosure.fields")
+                    Spacer()
+                    if request.claims.count > 1 {
+                        Button {
+                            for name in request.claims.keys {
+                                model.setClaim(name, enabled: !allSelected)
+                            }
+                        } label: {
+                            WalletLabel(allSelected ? "disclosure.clearAll" : "disclosure.selectAll")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                    }
+                }
                 ForEach(request.claims.keys.sorted(), id: \.self) { name in
                     Toggle(isOn: Binding(get: { model.state.selection.selected.contains(name) },
                                          set: { model.setClaim(name, enabled: $0) })) {

@@ -36,14 +36,34 @@ struct WalletLabel: View {
     var body: some View { Text(walletText(key, language)) }
 }
 
-enum WalletTheme {
-    static let navy = Color(red: 0.07, green: 0.17, blue: 0.27)
-    static let mint = Color(red: 0.63, green: 0.90, blue: 0.78)
-    static let teal = Color(red: 0.00, green: 0.36, blue: 0.30)
+enum WalletAppearance: String, CaseIterable {
+    case system
+    case light
+    case dark
 
-    static func accent(_ scheme: ColorScheme) -> Color { scheme == .dark ? mint : teal }
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+enum WalletTheme {
+    static let navy = Color(red: 0.075, green: 0.149, blue: 0.290)
+    static let navyLight = Color(red: 0.118, green: 0.243, blue: 0.459)
+    static let mint = Color(red: 0.718, green: 0.945, blue: 0.847)
+    static let ice = Color(red: 0.878, green: 0.918, blue: 0.992)
+    static let teal = Color(red: 0.078, green: 0.376, blue: 0.302)
+    static let emeraldStart = Color(red: 0.055, green: 0.294, blue: 0.231)
+    static let emeraldEnd = Color(red: 0.090, green: 0.431, blue: 0.341)
+    static let slateStart = Color(red: 0.141, green: 0.188, blue: 0.298)
+    static let slateEnd = Color(red: 0.227, green: 0.294, blue: 0.447)
+
+    static func accent(_ scheme: ColorScheme) -> Color { scheme == .dark ? mint : Color(red: 0.137, green: 0.267, blue: 0.467) }
     static func canvas(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.05, green: 0.09, blue: 0.14) : Color(red: 0.94, green: 0.97, blue: 0.97)
+        scheme == .dark ? Color(red: 0.063, green: 0.094, blue: 0.153) : Color(red: 0.961, green: 0.969, blue: 0.988)
     }
 }
 

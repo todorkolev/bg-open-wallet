@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -93,13 +95,26 @@ private fun VerifierHeader(language: String, setLanguage: (String) -> Unit) {
             Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.brand),
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        stringResource(R.string.brand),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = VerifierMint.copy(alpha = 0.2f),
+                        contentColor = VerifierMint,
+                    ) {
+                        Text(
+                            stringResource(R.string.verifier_role),
+                            Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
                 Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LocaleOption("БГ", "bg", R.string.language_bg, language, setLanguage)
                     LocaleOption("EN", "en", R.string.language_en, language, setLanguage)
@@ -150,17 +165,41 @@ private fun Home(fixture: ProximityFixture, onSelect: (ProximityFixture) -> Unit
             ) {
                 Row(
                     Modifier.padding(18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Glyph(Symbol.CHECK, Modifier.size(36.dp), MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text(stringResource(R.string.age_check), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = VerifierNavy,
+                        contentColor = VerifierMint,
+                    ) {
+                        Text(
+                            stringResource(R.string.age_badge),
+                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.age_check),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }
-        FixturePicker(fixture, onSelect)
         Button(onStart, Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("verifier_start_age_check")) {
             Text(stringResource(R.string.start), style = MaterialTheme.typography.labelLarge)
+        }
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Box(Modifier.padding(16.dp)) {
+                FixturePicker(fixture, onSelect)
+            }
         }
         Text(
             stringResource(R.string.data_limit),
@@ -244,6 +283,16 @@ private fun Result(check: CompletedCheck, onReset: () -> Unit) {
     }
     val titleText = stringResource(title)
     val colors = MaterialTheme.colorScheme
+    val cardContainer = when {
+        approved -> colors.secondaryContainer
+        refusal -> colors.errorContainer
+        else -> colors.tertiaryContainer
+    }
+    val cardContent = when {
+        approved -> colors.onSecondaryContainer
+        refusal -> colors.onErrorContainer
+        else -> colors.onTertiaryContainer
+    }
     Surface(
         Modifier.fillMaxWidth().testTag(if (refusal) "verifier_refusal" else "verifier_result")
             .semantics {
@@ -251,20 +300,28 @@ private fun Result(check: CompletedCheck, onReset: () -> Unit) {
                 stateDescription = titleText
             },
         shape = MaterialTheme.shapes.extraLarge,
-        color = if (approved) colors.secondaryContainer else colors.tertiaryContainer,
-        contentColor = if (approved) colors.onSecondaryContainer else colors.onTertiaryContainer,
+        color = cardContainer,
+        contentColor = cardContent,
     ) {
         Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Glyph(
-                if (approved) Symbol.CHECK else if (refusal) Symbol.REFUSE else Symbol.MINUS,
-                Modifier.size(38.dp),
-                if (approved) colors.onSecondaryContainer else colors.onTertiaryContainer,
-            )
+            Surface(
+                shape = CircleShape,
+                color = cardContent.copy(alpha = 0.14f),
+                contentColor = cardContent,
+            ) {
+                Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                    Glyph(
+                        if (approved) Symbol.CHECK else if (refusal) Symbol.REFUSE else Symbol.MINUS,
+                        Modifier.size(28.dp),
+                        cardContent,
+                    )
+                }
+            }
             Text(
                 titleText,
                 Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
             )
             Text(stringResource(detail), style = MaterialTheme.typography.bodyMedium)
         }

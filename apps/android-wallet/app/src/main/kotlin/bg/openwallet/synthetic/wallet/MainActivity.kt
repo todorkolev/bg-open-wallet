@@ -40,6 +40,9 @@ class MainActivity : ComponentActivity() {
             var locale by remember {
                 mutableStateOf(if (preferences.getString("language", null) == "en") WalletLocale.EN else WalletLocale.BG)
             }
+            var theme by remember {
+                mutableStateOf(ThemePreference.fromKey(preferences.getString("theme", null)))
+            }
             val deviceConfiguration = LocalConfiguration.current
             val walletConfiguration = remember(deviceConfiguration, locale) {
                 Configuration(deviceConfiguration).apply { setLocale(Locale.forLanguageTag(locale.languageTag)) }
@@ -52,11 +55,21 @@ class MainActivity : ComponentActivity() {
                 LocalConfiguration provides walletConfiguration,
                 LocalResources provides walletResources,
             ) {
-                WalletTheme {
-                    WalletApp(session, locale, captureStatus) { selected ->
-                        preferences.edit().putString("language", selected.languageTag).apply()
-                        locale = selected
-                    }
+                WalletTheme(theme) {
+                    WalletApp(
+                        session = session,
+                        locale = locale,
+                        theme = theme,
+                        captureStatus = captureStatus,
+                        onLocaleChange = { selected ->
+                            preferences.edit().putString("language", selected.languageTag).apply()
+                            locale = selected
+                        },
+                        onThemeChange = { selected ->
+                            preferences.edit().putString("theme", selected.key).apply()
+                            theme = selected
+                        },
+                    )
                 }
             }
         }

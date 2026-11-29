@@ -346,14 +346,31 @@ function renderTable({ kind, fields, rows }) {
     column.scope = "col";
     header.append(column);
   }
+  const okStates = new Set(["ALLOWED", "ADMITTED", "REGISTERED", "COMMITTED", "PUBLISHED", "RECEIVED", "CONFIRMED", "HANDED_OFF"]);
+  const badStates = new Set(["REFUSED", "SUSPENDED", "CANCELLED", "RP_REVOKED", "FAILED", "REJECTED", "WITHDRAWN", "REVOKE"]);
+  const warnStates = new Set(["PENDING", "PENDING_ACTIVATION", "APPLICATION_PENDING", "QUEUED", "DECISION_PENDING", "POSSIBLE_COMPROMISE", "CONTROL_DEGRADATION"]);
+  const badgeFields = new Set(["outcome", "status", "state", "admission", "publication", "approval", "dispatch"]);
   const body = table.createTBody();
   for (const row of rows) {
     const line = body.insertRow();
     fields.forEach((field, index) => {
       const value = row[field];
-      const label = index === 0 ? element("th", value) : element("td", displayValue(field, value));
-      if (index === 0) label.scope = "row";
-      line.append(label);
+      if (index === 0) {
+        const label = element("th", value);
+        label.scope = "row";
+        line.append(label);
+        return;
+      }
+      const textValue = displayValue(field, value);
+      if (badgeFields.has(field) && (okStates.has(value) || badStates.has(value) || warnStates.has(value))) {
+        const cell = element("td");
+        const pill = element("span", textValue);
+        pill.className = "badge " + (okStates.has(value) ? "badge-ok" : badStates.has(value) ? "badge-bad" : "badge-warn");
+        cell.append(pill);
+        line.append(cell);
+      } else {
+        line.append(element("td", textValue));
+      }
     });
   }
   frame.append(table);

@@ -29,34 +29,83 @@ struct DocumentCard: View {
 
     var body: some View {
         Button(action: action) {
-            WalletCard {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: icon)
-                        .foregroundStyle(WalletTheme.teal)
-                        .padding(11)
-                        .background(WalletTheme.mint, in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(.white)
+                        .padding(10)
+                        .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
-                        WalletLabel("credential." + item.kind.rawValue).font(.headline)
-                        Text(item.formats.joined(separator: " + ")).font(.caption).foregroundStyle(.secondary)
+                        WalletLabel("credential." + item.kind.rawValue)
+                            .font(.headline.bold())
+                            .foregroundStyle(.white)
+                        Text(item.formats.joined(separator: " + "))
+                            .font(.caption)
+                            .foregroundStyle(WalletTheme.ice)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.forward").font(.caption).accessibilityHidden(true)
+                    WalletLabel(badgeKey)
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(.white.opacity(0.18), in: Capsule())
+                        .foregroundStyle(.white)
                 }
-                Divider()
-                HStack(alignment: .top) {
+                Divider().overlay(.white.opacity(0.20))
+                HStack(alignment: .center) {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        WalletLabel(item.isValid(at: context.date) ? "credential.valid" : "credential.expired")
+                        let valid = item.isValid(at: context.date)
+                        WalletLabel(valid ? "credential.valid" : "credential.expired")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(valid ? Color.green.opacity(0.35) : Color.red.opacity(0.55), in: Capsule())
+                            .foregroundStyle(.white)
                     }
                     Spacer()
                     Text(item.expires.formatted(date: .abbreviated, time: .omitted))
+                        .font(.caption)
+                        .foregroundStyle(WalletTheme.ice)
                 }
-                .font(.caption)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                LinearGradient(colors: gradientColors, startPoint: .leading, endPoint: .trailing),
+                in: RoundedRectangle(cornerRadius: 22)
+            )
+            .overlay(alignment: .top) {
+                if item.kind == .pid {
+                    HStack(spacing: 0) {
+                        Color.white.opacity(0.75)
+                        Color(red: 0.06, green: 0.72, blue: 0.50).opacity(0.85)
+                        Color(red: 0.94, green: 0.27, blue: 0.27).opacity(0.85)
+                    }
+                    .frame(height: 3)
+                    .clipShape(RoundedRectangle(cornerRadius: 22))
+                }
             }
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("document-" + item.kind.rawValue)
+    }
+
+    private var gradientColors: [Color] {
+        switch item.kind {
+        case .pid: [WalletTheme.navy, WalletTheme.navyLight]
+        case .age: [WalletTheme.emeraldStart, WalletTheme.emeraldEnd]
+        case .membership: [WalletTheme.slateStart, WalletTheme.slateEnd]
+        }
+    }
+
+    private var badgeKey: String {
+        switch item.kind {
+        case .pid: "credential.badge.pid"
+        case .age: "credential.badge.age"
+        case .membership: "credential.badge.membership"
+        }
     }
 
     private var icon: String {
