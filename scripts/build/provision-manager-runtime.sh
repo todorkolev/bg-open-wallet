@@ -29,7 +29,9 @@ readonly containerd_package_version="${package_versions[1]}"
 readonly buildx_package_version="${package_versions[2]}"
 readonly compose_package_version="${package_versions[3]}"
 
-if "$script_dir/check-manager-runtime.sh" >/dev/null 2>&1; then
+if "$script_dir/check-manager-runtime.sh" >/dev/null 2>&1 \
+  && docker info --format '{{.DriverStatus}}' 2>/dev/null \
+    | grep -F -- 'io.containerd.snapshotter.v1' >/dev/null; then
   "$script_dir/check-manager-runtime.sh"
   exit 0
 fi
@@ -58,5 +60,22 @@ apt-get install --yes --allow-downgrades --no-install-recommends \
   "containerd.io=${containerd_package_version}" \
   "docker-buildx-plugin=${buildx_package_version}" \
   "docker-compose-plugin=${compose_package_version}"
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+daemon_path = Path("/etc/docker/daemon.json")
+daemon_path.parent.mkdir(parents=True, exist_ok=True)
+raw = daemon_path.read_text(encoding="utf-8").strip() if daemon_path.exists() else ""
+data = json.loads(raw) if raw else {}
+if data.get("storage-driver") == "overlay2":
+    data.pop("storage-driver", None)
+features = data.setdefault("features", {})
+features["containerd-snapshotter"] = True
+daemon_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+PY
 systemctl restart docker
+docker info --format '{{.DriverStatus}}' \
+  | grep -F -- 'io.containerd.snapshotter.v1' >/dev/null \
+  || fail "Docker daemon did not activate io.containerd.snapshotter.v1"
 "$script_dir/check-manager-runtime.sh"

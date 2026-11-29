@@ -126,21 +126,27 @@ fi
 cp "$pin" "$pin_original"
 
 # Exercise the real installer prefix without touching system package state.
-# The probe changes only its root admission and preference destination, then
-# stops immediately after the first harmless install(1) copy. Each shadow kind
-# and command is tested separately so every ignored interception is observable.
+# The probe changes only its root admission, Debian 12 os-release fixture, and
+# preference destination, then stops immediately after the first harmless
+# install(1) copy. Each shadow kind and command is tested separately so every
+# ignored interception is observable on both Debian 12 devcontainers and Ubuntu
+# 24.04 CI runners.
 readonly installer_probe="$test_root/install-manager-runtime-resolution-probe.sh"
 readonly installer_probe_output="$test_root/installed-manager-runtime.pref"
+readonly installer_probe_os_release="$test_root/debian-bookworm-os-release"
+printf '%s\n' 'ID=debian' 'VERSION_CODENAME=bookworm' >"$installer_probe_os_release"
 cp "$installer" "$installer_probe"
 sed -i \
   -e '/^\[\[ "$(\/usr\/bin\/id -u)" -eq 0 \]\]/c\: # resolution probe: skip root admission' \
+  -e "s|^\\. /etc/os-release$|. $installer_probe_os_release|" \
   -e "s|/etc/apt/preferences.d/bgow-manager-runtime.pref|$installer_probe_output|" \
   -e "/^\/usr\/bin\/install -m 0644 /a\\printf 'Installer derived architecture: %s\\\\n' \"\$native_architecture\"\\nexit 0" \
   "$installer_probe"
 [[ "$(grep -Fxc -- ': # resolution probe: skip root admission' "$installer_probe")" == "1" \
+    && "$(grep -Fxc -- ". $installer_probe_os_release" "$installer_probe")" == "1" \
     && "$(grep -Fxc -- "/usr/bin/install -m 0644 \"\$pin_path\" $installer_probe_output" "$installer_probe")" == "1" \
     && "$(grep -c '^exit 0$' "$installer_probe")" == "1" ]] \
-  || fail "installer resolution probe did not hit its three intended sites"
+  || fail "installer resolution probe did not hit its four intended sites"
 
 make_shadow_tool() {
   local command_name="$1"
