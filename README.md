@@ -11,7 +11,11 @@
 <p align="center"><sub><a href="#архитектура-и-потоци-на-данни"><strong>Архитектура</strong></a> &nbsp;·&nbsp; <a href="#екрани-от-системата">Екрани</a> &nbsp;·&nbsp; <a href="#бърз-старт">Бърз старт</a> &nbsp;·&nbsp; <a href="#сигурност-и-поверителност">Сигурност</a> &nbsp;·&nbsp; <a href="docs/README.md">Документация</a></sub></p>
 
 <p align="center">
-  <img src="media/screenshots/preview.png" width="100%" alt="Активен Android портфейл с лична карта, шофьорска книжка и ЕЗОК, екран за избирателно споделяне и проверка на място">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/screenshots/preview-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="media/screenshots/preview-light.png">
+    <img src="media/screenshots/preview-light.png" width="100%" alt="Активен Android портфейл с лична карта, шофьорска книжка и ЕЗОК, екран за избирателно споделяне и проверка на място">
+  </picture>
   <br/>
   <sub><i>Портфейл с лична карта, шофьорска книжка и ЕЗОК · Избирателно споделяне със съгласие · Проверка на място без съхранение на данни</i></sub>
 </p>
@@ -38,19 +42,31 @@ BG Open Wallet е пълна референтна реализация на ев
 ### 1. Екосистема, независими участници и протоколи
 
 <p align="center">
-  <img src="media/diagrams/ecosystem.png" width="100%" alt="Екосистема на BG Open Wallet — независими участници, граници на доверие и протоколи">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/ecosystem-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="media/diagrams/ecosystem-light.png">
+    <img src="media/diagrams/ecosystem-light.png" width="100%" alt="Екосистема на BG Open Wallet — независими участници, граници на доверие и протоколи">
+  </picture>
 </p>
 
 ### 2. Основни потоци на данни (от активиране до ZKP и офлайн проверка)
 
 <p align="center">
-  <img src="media/diagrams/workflows.png" width="100%" alt="Основни потоци на данни в BG Open Wallet — активиране и издаване, OpenID4VP, Longfellow ZKP 18+, офлайн проверка, PAdES и плащания">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/workflows-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="media/diagrams/workflows-light.png">
+    <img src="media/diagrams/workflows-light.png" width="100%" alt="Основни потоци на данни в BG Open Wallet — активиране и издаване, OpenID4VP, Longfellow ZKP 18+, офлайн проверка, PAdES и плащания">
+  </picture>
 </p>
 
 ### 3. Компонентна архитектура и защита в дълбочина
 
 <p align="center">
-  <img src="media/diagrams/architecture.png" width="100%" alt="Пълна компонентна архитектура и технологичен стек на BG Open Wallet (39 компонента, 20 интеграции)">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/diagrams/architecture-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="media/diagrams/architecture-light.png">
+    <img src="media/diagrams/architecture-light.png" width="100%" alt="Пълна компонентна архитектура и технологичен стек на BG Open Wallet (39 компонента, 20 интеграции)">
+  </picture>
 </p>
 
 ## Екрани от системата
