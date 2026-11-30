@@ -97,6 +97,7 @@ internal class CanonicalH2Server(
         }
     }
     val localPort: Int get() = server.localPort
+    internal fun availablePermits(): Int = permits.availablePermits()
 
     override fun close() {
         if (!running.getAndSet(false)) return

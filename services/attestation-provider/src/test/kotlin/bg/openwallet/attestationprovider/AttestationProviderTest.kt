@@ -780,7 +780,14 @@ private fun testAbsoluteExchangeDeadline(fixture: Fixture) {
             val retryDeadline = System.nanoTime() + Duration.ofSeconds(1).toNanos()
             while (true) {
                 val result = runCatching { client.exchange(metadata, ByteArray(0), readTimeoutMillis = 1_000) }
-                if (result.getOrNull()?.status == 200) return
+                if (result.getOrNull()?.status == 200) {
+                    val releaseDeadline = System.nanoTime() + Duration.ofSeconds(1).toNanos()
+                    while (server.availablePermits() < 1) {
+                        check(System.nanoTime() < releaseDeadline) { "Exchange permit not returned after $after" }
+                        Thread.sleep(10)
+                    }
+                    return
+                }
                 check(System.nanoTime() < retryDeadline) { "Exchange permit leaked after $after: ${result.exceptionOrNull()}" }
                 Thread.sleep(10)
             }
