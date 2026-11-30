@@ -46,9 +46,24 @@ private const val FULL_RUN = "AAAAAAAAAAAAAAAAAAAAAA"
 private const val INTERMEDIARY = "rp-syn-browser-intermediary"
 private const val FINAL_RP = "rp-syn-demo-membership-a"
 private const val AGE_RP = "rp-syn-demo-membership-b"
+private const val MDL_RP = "rp-syn-car-rental-mdl"
+private const val EHIC_RP = "rp-syn-eu-health-ehic"
 private const val INTERMEDIARY_ORIGIN = "https://egov-login.rp.bg-open-wallet.test"
 private const val MEMBERSHIP_ORIGIN = "https://membership.rp.bg-open-wallet.test"
+private const val MDL_ORIGIN = "https://car-rental.rp.bg-open-wallet.test"
+private const val EHIC_ORIGIN = "https://eu-health.rp.bg-open-wallet.test"
 private const val MEMBERSHIP_AUDIENCE = "origin:$MEMBERSHIP_ORIGIN"
+private val MDL_CLAIMS = mapOf(
+    "driving_privileges" to "B",
+    "document_number" to "BG-MDL-0001",
+    "expiry_date" to "2032-08-22",
+)
+private val EHIC_CLAIMS = mapOf(
+    "personal_administrative_number" to "SYN-0001",
+    "document_number" to "BG-EHIC-0001",
+    "authentic_source" to "NHIF-BG-SYNTHETIC",
+    "ending_date" to "2028-08-22",
+)
 private val TEST_TIME = Instant.parse("2026-08-22T22:40:00Z")
 private val PAYMENT_PAYLOAD = """{"transaction_id":"t1","payee":{"id":"example","name":"Demo payee"},"currency":"EUR","amount":5.23}"""
 
@@ -205,8 +220,126 @@ internal val fullPresentationTests = linkedMapOf<String, () -> Unit>(
             val capabilities = client.request("/api/portal/capabilities", "GET")
             check(capabilities.json()["useCases"] == listOf("RP-SYN-EGOV-LOGIN"))
             for (path in listOf(PORTAL_REQUESTS, "/api/portal/assisted/start")) {
-                val response = client.request(path, "POST", AGE_USE_CASE, portal)
-                check(response.statusCode() == 422 && response.json() == mapOf("state" to "UNSUPPORTED"))
+                for (useCase in listOf(AGE_USE_CASE, MDL_USE_CASE, EHIC_USE_CASE)) {
+                    val response = client.request(path, "POST", useCase, portal)
+                    check(response.statusCode() == 422 && response.json() == mapOf("state" to "UNSUPPORTED"))
+                }
+            }
+        }
+    } },
+    "full-mdl-and-ehic-request-minimization-and-refusals" to {
+        FullFixture().use { withoutOptional ->
+            withVerifierBff(
+                withoutOptional.backend,
+                useCases = setOf("RP-SYN-EGOV-LOGIN", "RP-SYN-CAR-RENTAL-MDL", "RP-SYN-EU-HEALTH-EHIC"),
+            ) { client ->
+                val portal = client.session()
+                for (useCase in listOf(MDL_USE_CASE, EHIC_USE_CASE)) {
+                    val response = client.request(PORTAL_REQUESTS, "POST", useCase, portal)
+                    check(response.statusCode() == 422 && response.json() == mapOf("state" to "UNSUPPORTED"))
+                }
+            }
+        }
+        FullFixture(includeOptionalDocumentActors = true).use { fixture ->
+            fixture.refuses(RefusalCode.CLAIM_NOT_ALLOWED) {
+                fixture.backend.start(PresentationIntent(MDL_CAR_RENTAL_ROUTE, setOf("driving_privileges", "birth_date")))
+            }
+            fixture.refuses(RefusalCode.CLAIM_NOT_ALLOWED) {
+                fixture.backend.start(PresentationIntent(EHIC_HEALTH_ROUTE, setOf("document_number")))
+            }
+            withVerifierBff(
+                fixture.backend,
+                useCases = setOf("RP-SYN-EGOV-LOGIN", "RP-SYN-CAR-RENTAL-MDL", "RP-SYN-EU-HEALTH-EHIC"),
+            ) { client ->
+                val portal = client.session()
+                val capabilities = client.request("/api/portal/capabilities", "GET")
+                check(capabilities.json()["useCases"] == listOf(
+                    "RP-SYN-CAR-RENTAL-MDL",
+                    "RP-SYN-EGOV-LOGIN",
+                    "RP-SYN-EU-HEALTH-EHIC",
+                ))
+
+                val mdlCreated = client.request(PORTAL_REQUESTS, "POST", MDL_USE_CASE, portal)
+                check(mdlCreated.statusCode() == 201 && mdlCreated.json()["channel"] == MDL_CAR_RENTAL_ROUTE)
+                check((mdlCreated.json()["engagement"] as String).startsWith("openid4vp://?"))
+                val mdlId = mdlCreated.json().getValue("requestId") as String
+                val mdlJar = client.request("/oid4vp/request/$mdlId", "GET").body()
+                val mdlPayload = fixture.request(mdlJar)
+                val mdlCredential = ((mdlPayload["dcql_query"] as Map<*, *>)["credentials"] as List<*>).single() as Map<*, *>
+                check(mdlCredential["id"] == "mdl" && mdlCredential["format"] == "mso_mdoc")
+                check(mdlCredential["meta"] == mapOf("doctype_value" to "org.iso.18013.5.1.mDL"))
+                check(mdlCredential["claims"] == listOf(
+                    mapOf("id" to "driving_privileges", "path" to listOf("org.iso.18013.5.1", "driving_privileges"), "intent_to_retain" to false),
+                    mapOf("id" to "document_number", "path" to listOf("org.iso.18013.5.1", "document_number"), "intent_to_retain" to false),
+                    mapOf("id" to "expiry_date", "path" to listOf("org.iso.18013.5.1", "expiry_date"), "intent_to_retain" to false),
+                ))
+                val mdlMetadata = mdlPayload["client_metadata"] as Map<*, *>
+                check((mdlMetadata["vp_formats_supported"] as Map<*, *>).keys == setOf("mso_mdoc"))
+                val mdlResponse = encryptResponse(
+                    mdlJar,
+                    CanonicalJson.bytes(mapOf("state" to mdlPayload["state"], "vp_token" to mapOf("mdl" to listOf("valid-mdl")))),
+                ).toString(US_ASCII)
+                check(client.request("/oid4vp/response/$mdlId", "POST", "response=$mdlResponse",
+                    contentType = "application/x-www-form-urlencoded").statusCode() == 200)
+                val mdlResult = client.request("$PORTAL_REQUESTS/$mdlId", "GET", session = portal).json()
+                check(mdlResult["state"] == "VALID" && mdlResult["claims"] == MDL_CLAIMS)
+                check(client.request("$PORTAL_REQUESTS/$mdlId", "GET", session = portal).statusCode() == 409)
+
+                val mdlOver = client.request(PORTAL_REQUESTS, "POST", MDL_USE_CASE, portal).json().getValue("requestId") as String
+                val mdlOverJar = client.request("/oid4vp/request/$mdlOver", "GET").body()
+                val mdlOverPayload = fixture.request(mdlOverJar)
+                val mdlOverResp = encryptResponse(
+                    mdlOverJar,
+                    CanonicalJson.bytes(mapOf("state" to mdlOverPayload["state"], "vp_token" to mapOf("mdl" to listOf("overdisclosed")))),
+                ).toString(US_ASCII)
+                check(client.request("/oid4vp/response/$mdlOver", "POST", "response=$mdlOverResp",
+                    contentType = "application/x-www-form-urlencoded").statusCode() == 200)
+                val mdlOverResult = client.request("$PORTAL_REQUESTS/$mdlOver", "GET", session = portal).json()
+                check(mdlOverResult["state"] == "INVALID" && mdlOverResult["claims"] == emptyMap<String, String>())
+
+                val ehicCreated = client.request(PORTAL_REQUESTS, "POST", EHIC_USE_CASE, portal)
+                check(ehicCreated.statusCode() == 201 && ehicCreated.json()["channel"] == EHIC_HEALTH_ROUTE)
+                check((ehicCreated.json()["engagement"] as String).startsWith("openid4vp://?"))
+                val ehicId = ehicCreated.json().getValue("requestId") as String
+                val ehicJar = client.request("/oid4vp/request/$ehicId", "GET").body()
+                val ehicPayload = fixture.request(ehicJar)
+                val ehicCredential = ((ehicPayload["dcql_query"] as Map<*, *>)["credentials"] as List<*>).single() as Map<*, *>
+                check(ehicCredential["id"] == "ehic" && ehicCredential["format"] == "dc+sd-jwt")
+                check(ehicCredential["meta"] == mapOf("vct_values" to listOf("urn:eudi:ehic:1")))
+                check(ehicCredential["claims"] == listOf(
+                    mapOf("path" to listOf("personal_administrative_number")),
+                    mapOf("path" to listOf("document_number")),
+                    mapOf("path" to listOf("authentic_source")),
+                    mapOf("path" to listOf("ending_date")),
+                ))
+                val ehicResponse = encryptResponse(
+                    ehicJar,
+                    CanonicalJson.bytes(mapOf("state" to ehicPayload["state"], "vp_token" to mapOf("ehic" to listOf("valid-ehic")))),
+                ).toString(US_ASCII)
+                check(client.request("/oid4vp/response/$ehicId", "POST", "response=$ehicResponse",
+                    contentType = "application/x-www-form-urlencoded").statusCode() == 200)
+                val ehicResult = client.request("$PORTAL_REQUESTS/$ehicId", "GET", session = portal).json()
+                check(ehicResult["state"] == "VALID" && ehicResult["claims"] == EHIC_CLAIMS)
+                check(client.request("$PORTAL_REQUESTS/$ehicId", "GET", session = portal).statusCode() == 409)
+
+                val ehicOver = client.request(PORTAL_REQUESTS, "POST", EHIC_USE_CASE, portal).json().getValue("requestId") as String
+                val ehicOverJar = client.request("/oid4vp/request/$ehicOver", "GET").body()
+                val ehicOverPayload = fixture.request(ehicOverJar)
+                val ehicOverResp = encryptResponse(
+                    ehicOverJar,
+                    CanonicalJson.bytes(mapOf("state" to ehicOverPayload["state"], "vp_token" to mapOf("ehic" to listOf("overdisclosed")))),
+                ).toString(US_ASCII)
+                check(client.request("/oid4vp/response/$ehicOver", "POST", "response=$ehicOverResp",
+                    contentType = "application/x-www-form-urlencoded").statusCode() == 200)
+                val ehicOverResult = client.request("$PORTAL_REQUESTS/$ehicOver", "GET", session = portal).json()
+                check(ehicOverResult["state"] == "INVALID" && ehicOverResult["claims"] == emptyMap<String, String>())
+
+                fixture.setStatus(MDL_RP, "SUSPENDED")
+                val mdlRevoked = client.request(PORTAL_REQUESTS, "POST", MDL_USE_CASE, portal)
+                check(mdlRevoked.statusCode() == 403 && mdlRevoked.json() == mapOf("state" to "RP_REVOKED"))
+                fixture.setStatus(EHIC_RP, "SUSPENDED")
+                val ehicRevoked = client.request(PORTAL_REQUESTS, "POST", EHIC_USE_CASE, portal)
+                check(ehicRevoked.statusCode() == 403 && ehicRevoked.json() == mapOf("state" to "RP_REVOKED"))
             }
         }
     } },
@@ -309,7 +442,10 @@ private fun slowAgeValidationDoesNotBlockOrOverwrite() {
     }
 }
 
-private class FullFixture(beforeAgeValidation: () -> Unit = {}) : AutoCloseable {
+private class FullFixture(
+    beforeAgeValidation: () -> Unit = {},
+    private val includeOptionalDocumentActors: Boolean = false,
+) : AutoCloseable {
     private val entropy = SystemEntropy()
     val clock = MutableClock(TEST_TIME)
     private val registryKey = entropy.p256KeyPair()
@@ -341,7 +477,15 @@ private class FullFixture(beforeAgeValidation: () -> Unit = {}) : AutoCloseable 
         "SYNTHETIC_DEMO_MEMBERSHIP", MEMBERSHIP_ORIGIN, 413, claims = setOf("member"), predicates = setOf("age_at_least_18"))
     private val payment = access(PAYMENT_RP_ID, "RP-SYN-TS12-PAYMENT", "payment-rp-request",
         "SYNTHETIC_TS12_SCA", PAYMENT_ORIGIN, 414, types = Ts12TransactionType.entries.map { it.id }.toSet())
-    private val access = listOf(intermediary, final, age, payment)
+    private val mdl = if (includeOptionalDocumentActors) {
+        access(MDL_RP, "RP-SYN-CAR-RENTAL-MDL", "car-rental-mdl-request",
+            "SYNTHETIC_MDL_CAR_RENTAL", MDL_ORIGIN, 415, claims = MDL_CLAIMS.keys)
+    } else null
+    private val ehic = if (includeOptionalDocumentActors) {
+        access(EHIC_RP, "RP-SYN-EU-HEALTH-EHIC", "eu-health-ehic-request",
+            "SYNTHETIC_EHIC_HEALTH", EHIC_ORIGIN, 416, claims = EHIC_CLAIMS.keys)
+    } else null
+    private val access = listOfNotNull(intermediary, final, age, payment, mdl, ehic)
     private val statuses = access.associate { it.credentials.projection.rpId to "REGISTERED" }.toMutableMap()
     private var sequence = 0L
     private var previousDigest = "0".repeat(64)
@@ -379,6 +523,34 @@ private class FullFixture(beforeAgeValidation: () -> Unit = {}) : AutoCloseable 
     val ageBuilder = builder(age)
     private val intermediaryBuilder = builder(intermediary)
     private val paymentBuilder = builder(payment)
+    private val mdlBuilder = mdl?.let(::builder)
+    private val ehicBuilder = ehic?.let(::builder)
+    private val mdlValidation = mdl?.let {
+        OnlinePresentationValidation { presentation, _ ->
+            when (presentation) {
+                "valid-mdl" -> VerifiedPresentation(ValidationObservation.SUCCESS, setOf("VALIDATED"), MDL_CLAIMS)
+                "overdisclosed" -> VerifiedPresentation(
+                    ValidationObservation.SUCCESS,
+                    setOf("VALIDATED"),
+                    MDL_CLAIMS + ("birth_date" to "1990-01-01"),
+                )
+                else -> VerifiedPresentation(ValidationObservation.POLICY_INVALID, setOf("POLICY_INVALID"))
+            }
+        }
+    }
+    private val ehicValidation = ehic?.let {
+        OnlinePresentationValidation { presentation, _ ->
+            when (presentation) {
+                "valid-ehic" -> VerifiedPresentation(ValidationObservation.SUCCESS, setOf("VALIDATED"), EHIC_CLAIMS)
+                "overdisclosed" -> VerifiedPresentation(
+                    ValidationObservation.SUCCESS,
+                    setOf("VALIDATED"),
+                    EHIC_CLAIMS + ("family_name" to "Demo"),
+                )
+                else -> VerifiedPresentation(ValidationObservation.POLICY_INVALID, setOf("POLICY_INVALID"))
+            }
+        }
+    }
     val backend = newBackend(store = store)
     val browserIntent = PresentationIntent(BROWSER_INTERMEDIARY_ROUTE, setOf("given_name", "member"))
 
@@ -388,7 +560,8 @@ private class FullFixture(beforeAgeValidation: () -> Unit = {}) : AutoCloseable 
         store: EphemeralVerifierStore = EphemeralVerifierStore(clock),
     ) = PresentationBackend(FULL_RUN, clock, OnlineRequestBuilder(clock, entropy, verifierCredentials(), byteArrayOf(9)),
         registry, pidValidation, store, entropy, FullPresentationLanes(registry, credentialVerifier, intermediary,
-            payment, connector, states, ageBuilder, proofVerifier, paymentPolicy))
+            payment, connector, states, ageBuilder, proofVerifier, paymentPolicy,
+            mdlBuilder, mdlValidation, ehicBuilder, ehicValidation))
 
     fun browser() = backend.start(browserIntent)
     fun paymentIntent(data: String = transaction(Ts12TransactionType.PAYMENT, PAYMENT_PAYLOAD)) =

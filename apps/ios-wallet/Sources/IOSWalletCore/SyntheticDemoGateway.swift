@@ -107,6 +107,12 @@ struct DemoVault: Codable {
     var pidFormats: [String: Data] = [:]
     var pidIssuerSPKI: Data?
     var pidHolderKeyIDs: [String]?
+    var mdlCredential: Data?
+    var mdlIssuerSPKI: Data?
+    var mdlHolderKeyID: String?
+    var ehicCredential: Data?
+    var ehicIssuerSPKI: Data?
+    var ehicHolderKeyID: String?
     var pendingActivity: [WalletActivity]?
     var ageUses = 0
     var ageProofs: [DemoAgeProof.Entry] = []
@@ -117,9 +123,12 @@ struct DemoVault: Codable {
     var migrationReissuance: [String: MigrationCredentialInfo] = [:]
 
     var protectedKeyReferences: Set<String> {
-        Set(units.compactMap(\.keyReference))
-            .union((pidHolderKeyIDs ?? []).map { WalletKeyPurpose.holder.rawValue + ":" + $0 })
-            .union(ageProofs.compactMap(\.hardwareKeyID).map { WalletKeyPurpose.holder.rawValue + ":" + $0 })
+        let holderIDs = (pidHolderKeyIDs ?? [])
+            + (mdlHolderKeyID.map { [$0] } ?? [])
+            + (ehicHolderKeyID.map { [$0] } ?? [])
+            + ageProofs.compactMap(\.hardwareKeyID)
+        return Set(units.compactMap(\.keyReference))
+            .union(holderIDs.map { WalletKeyPurpose.holder.rawValue + ":" + $0 })
     }
 }
 
@@ -371,6 +380,13 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
                         $0.pidHolderKeyIDs = holders
                     }
                 }
+                let now = clock()
+                let hasUsableAge = vault.documents.contains {
+                    $0.kind == .age && $0.isValid(at: now) && vault.ageUses < $0.count
+                }
+                if !hasUsableAge {
+                    _ = try issueAgeInternal(now: now)
+                }
             }
             if pid.client.state == .active { self.pid = nil }
             return pid.client.state
@@ -393,14 +409,85 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         pid = nil
     }
 
+    public func issueMDL() async throws -> WalletDocument {
+        try requireActive()
+        let now = clock()
+        guard !vault.documents.contains(where: { $0.kind == .mdl && $0.isValid(at: now) }) else {
+            throw WalletIssue.invalidTransition
+        }
+        let id = try walletReference()
+        let holderKeyID = hardware == nil ? nil : "\(id).mdl"
+        let added = holderKeyID.map { [$0] } ?? []
+        let retired = vault.mdlHolderKeyID.map { [$0] } ?? []
+        try stageHardwareKeys(added, purpose: .holder)
+        let issued: (document: WalletDocument, credential: Data, issuerSPKI: Data)
+        do {
+            issued = try DemoMDLIssuer.issue(id: id, now: now, hardware: hardware, holderKeyID: holderKeyID)
+            try replacingHolderKeys(retiring: retired, keeping: added) {
+                try updateVault(.issuance, transactionID: issued.document.id) {
+                    $0.documents.removeAll { $0.kind == .mdl }
+                    $0.documents.append(issued.document)
+                    $0.mdlCredential = issued.credential
+                    $0.mdlIssuerSPKI = issued.issuerSPKI
+                    $0.mdlHolderKeyID = holderKeyID
+                }
+            }
+        } catch {
+            try? resolveHardwareKeys(added, purpose: .holder, committed: false)
+            throw error
+        }
+        return issued.document
+    }
+
+    public func issueEHIC() async throws -> WalletDocument {
+        try requireActive()
+        let now = clock()
+        guard !vault.documents.contains(where: { $0.kind == .ehic && $0.isValid(at: now) }) else {
+            throw WalletIssue.invalidTransition
+        }
+        let id = try walletReference()
+        let holderKeyID = hardware == nil ? nil : "\(id).ehic"
+        let added = holderKeyID.map { [$0] } ?? []
+        let retired = vault.ehicHolderKeyID.map { [$0] } ?? []
+        try stageHardwareKeys(added, purpose: .holder)
+        let issued: (document: WalletDocument, credential: Data, issuerSPKI: Data)
+        do {
+            issued = try DemoEHICIssuer.issue(id: id, now: now, hardware: hardware, holderKeyID: holderKeyID)
+            try replacingHolderKeys(retiring: retired, keeping: added) {
+                try updateVault(.issuance, transactionID: issued.document.id) {
+                    $0.documents.removeAll { $0.kind == .ehic }
+                    $0.documents.append(issued.document)
+                    $0.ehicCredential = issued.credential
+                    $0.ehicIssuerSPKI = issued.issuerSPKI
+                    $0.ehicHolderKeyID = holderKeyID
+                }
+            }
+        } catch {
+            try? resolveHardwareKeys(added, purpose: .holder, committed: false)
+            throw error
+        }
+        return issued.document
+    }
+
     public func issueAge() async throws -> WalletDocument {
         try requireActive()
         let now = clock()
         guard vault.documents.contains(where: { $0.kind == .pid && $0.isValid(at: now) }) else { throw WalletIssue.pidRequired }
-        guard !vault.documents.contains(where: { $0.kind == .age && $0.isValid(at: now) }) else { throw WalletIssue.invalidTransition }
+        if let existing = vault.documents.first(where: { $0.kind == .age && $0.isValid(at: now) && vault.ageUses < $0.count }) {
+            return WalletDocument(
+                id: existing.id, kind: existing.kind, issuer: existing.issuer,
+                issuedAt: existing.issuedAt, expires: existing.expires,
+                formats: existing.formats, receipt: existing.receipt,
+                count: existing.count, remainingCount: max(0, existing.count - vault.ageUses)
+            )
+        }
+        return try issueAgeInternal(now: now)
+    }
+
+    private func issueAgeInternal(now: Date) throws -> WalletDocument {
         let document = WalletDocument(id: try walletReference(), kind: .age, issuer: "attest.bg-open-wallet.test",
-                                      issuedAt: now, expires: Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) + 86_400), formats: ["mDoc"],
-                                      receipt: nil, count: 30)
+                                      issuedAt: now, expires: Date(timeIntervalSince1970: floor(now.timeIntervalSince1970) + 86_400),
+                                      formats: ["ISO/IEC 18013-5 mDoc"], receipt: nil, count: 30, remainingCount: 30)
         let added = hardware == nil ? [] : (0..<document.count).map { "\(document.id).\($0)" }
         let retired = vault.ageProofs.compactMap(\.hardwareKeyID)
         try stageHardwareKeys(added, purpose: .holder)
@@ -426,6 +513,8 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         guard let document = vault.documents.first(where: { $0.id == id }) else { throw WalletIssue.invalidTransition }
         let retired: [String] = switch document.kind {
         case .pid: vault.pidHolderKeyIDs ?? []
+        case .mdl: vault.mdlHolderKeyID.map { [$0] } ?? []
+        case .ehic: vault.ehicHolderKeyID.map { [$0] } ?? []
         case .age: vault.ageProofs.compactMap(\.hardwareKeyID)
         case .membership: []
         }
@@ -434,6 +523,8 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
                 $0.documents.removeAll { $0.id == id }
                 $0.membership[id] = nil
                 if document.kind == .pid { $0.pidFormats = [:]; $0.pidIssuerSPKI = nil; $0.pidHolderKeyIDs = nil }
+                if document.kind == .mdl { $0.mdlCredential = nil; $0.mdlIssuerSPKI = nil; $0.mdlHolderKeyID = nil }
+                if document.kind == .ehic { $0.ehicCredential = nil; $0.ehicIssuerSPKI = nil; $0.ehicHolderKeyID = nil }
                 if document.kind == .age { $0.ageUses = 0; $0.ageProofs = [] }
             }
         }
@@ -459,20 +550,49 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         }
         let now = clock()
         let document: WalletDocument
-        if scenario == .proximity {
+        let requestedClaimsFilter: Set<String>?
+        let relyingParty: String
+        let purpose: String
+        switch scenario {
+        case .proximity:
             document = try activeAge()
-        } else {
+            requestedClaimsFilter = nil
+            relyingParty = "assisted.age-check.rp.bg-open-wallet.test"
+            purpose = "verify_age"
+        case .mdlCarRental:
+            guard let mdl = vault.documents.first(where: { $0.kind == .mdl && $0.isValid(at: now) })
+            else { throw WalletIssue.mdlRequired }
+            document = mdl
+            requestedClaimsFilter = DemoMDLIssuer.disclosureClaims
+            relyingParty = "car-rental.rp.bg-open-wallet.test"
+            purpose = "car_rental_licence_check"
+        case .ehicHealthcare:
+            guard let ehic = vault.documents.first(where: { $0.kind == .ehic && $0.isValid(at: now) })
+            else { throw WalletIssue.ehicRequired }
+            document = ehic
+            requestedClaimsFilter = DemoEHICIssuer.disclosureClaims
+            relyingParty = "eu-healthcare.rp.bg-open-wallet.test"
+            purpose = "eu_healthcare_coverage"
+        default:
             guard let pid = vault.documents.first(where: { $0.kind == .pid && $0.isValid(at: now) })
             else { throw WalletIssue.pidRequired }
             document = pid
+            requestedClaimsFilter = nil
+            relyingParty = "egov-login.rp.bg-open-wallet.test"
+            purpose = "synthetic_egov_login"
         }
         let projection = try credentialProjection(for: document)
         guard now < projection.expires else { throw WalletIssue.requestExpired }
-        let claims = projection.claims
+        let claims: [String: DisclosureValue]
+        if let filter = requestedClaimsFilter {
+            claims = projection.claims.filter { filter.contains($0.key) }
+            guard Set(claims.keys) == filter else { throw WalletIssue.invalidSignature }
+        } else {
+            claims = projection.claims
+        }
         let isBrowser = scenario == .browser
-        let relyingParty = scenario == .proximity ? "assisted.age-check.rp.bg-open-wallet.test" : "egov-login.rp.bg-open-wallet.test"
         let request = try WalletConsent(id: walletReference(), relyingParty: relyingParty,
-                                    purpose: scenario == .proximity ? "verify_age" : "synthetic_egov_login",
+                                    purpose: purpose,
                                     controller: relyingParty, recipients: [relyingParty], retentionSeconds: 300,
                                     claims: claims, intermediary: isBrowser ? BrowserIntermediary(
                                         browserOrigin: "https://egov-login.rp.bg-open-wallet.test",
@@ -523,6 +643,18 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
             try DemoPresentation.consume(request, selected: selected, holderKeyID: keyID,
                                          holderThumbprint: projection.holderThumbprint, hardware: hardware)
             try record(.disclosure)
+        case .mdl:
+            guard let keyID = vault.mdlHolderKeyID else { throw WalletIssue.reauthentication }
+            let projection = try credentialProjection(for: document)
+            try DemoPresentation.consume(request, selected: selected, holderKeyID: keyID,
+                                         holderThumbprint: projection.holderThumbprint, hardware: hardware)
+            try record(.disclosure)
+        case .ehic:
+            guard let keyID = vault.ehicHolderKeyID else { throw WalletIssue.reauthentication }
+            let projection = try credentialProjection(for: document)
+            try DemoPresentation.consume(request, selected: selected, holderKeyID: keyID,
+                                         holderThumbprint: projection.holderThumbprint, hardware: hardware)
+            try record(.disclosure)
         case .age:
             try consumeAgeHolder(activity: .disclosure) { _, entry, keyID in
                 let projection = try DemoCredentialProjection.age(entry.attestation, document: document,
@@ -552,6 +684,12 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         switch document.kind {
         case .pid:
             return try .pid(document: document, formats: vault.pidFormats, issuerSPKI: vault.pidIssuerSPKI)
+        case .mdl:
+            guard let credential = vault.mdlCredential, let spki = vault.mdlIssuerSPKI else { throw WalletIssue.invalidSignature }
+            return try .mdl(document: document, credential: credential, issuerSPKI: spki)
+        case .ehic:
+            guard let credential = vault.ehicCredential, let spki = vault.ehicIssuerSPKI else { throw WalletIssue.invalidSignature }
+            return try .ehic(document: document, credential: credential, issuerSPKI: spki)
         case .age:
             guard let attestation = vault.ageProofs.first?.attestation else { throw WalletIssue.invalidSignature }
             return try .age(attestation, document: document, issuer: membershipIssuer.key.publicKey)

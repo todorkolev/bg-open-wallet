@@ -67,6 +67,14 @@ internal class DemoMigration(
             AGE_TYPE, "mso_mdoc", listOf(MigrationIssuerIdentifier("synthetic", "age")),
             "NonQEAAProvider", credential.project().issuer, "https://attest.bg-open-wallet.test",
         )
+        is StoredCredential.Mdl -> MigrationCredentialInfo(
+            MDL_DOC_TYPE, "mso_mdoc", listOf(MigrationIssuerIdentifier("synthetic", "mdl")),
+            "QEAAProvider", credential.project().issuer, MDL_AUTHORITY,
+        )
+        is StoredCredential.Ehic -> MigrationCredentialInfo(
+            EHIC_TYPE, "dc+sd-jwt", listOf(MigrationIssuerIdentifier("synthetic", "ehic")),
+            "QEAAProvider", credential.project().issuer, EHIC_AUTHORITY,
+        )
     }
 
     private fun <T> withCore(operation: (Ts10Migration) -> T): T {

@@ -215,6 +215,121 @@ class SyntheticDemoGatewayTest {
         expectFailure<DisclosureExpired> { gateway.allowDisclosure(newRequest.id, newRequest.claims.keys) }
     }
 
+    @Test
+    fun pidActivationAutomaticallyPreparesAgePoolAndReplenishesWhenRemoved() = runBlocking<Unit> {
+        val vault = Vault()
+        val gateway = vault.open()
+        activate(gateway)
+        val pid = issuePid(gateway)
+        val credentials = gateway.snapshot().credentials
+        assertEquals(setOf(CredentialKind.PID, CredentialKind.AGE), credentials.map { it.kind }.toSet())
+        val derivedAge = credentials.single { it.kind == CredentialKind.AGE }
+        assertEquals(30, derivedAge.batchCount)
+        assertEquals(30, derivedAge.remainingCount)
+        assertEquals(1L, derivedAge.generation?.activeGenerationId)
+        assertEquals(mapOf("age_over_18" to BooleanDisclosureValue(true)), derivedAge.claims)
+        val historyCountAfterPid = gateway.snapshot().history.size
+        assertEquals(3, historyCountAfterPid)
+
+        // Calling issueProofOfAge() while a fresh 30/30 pool exists is idempotent.
+        val idempotent = gateway.issueProofOfAge()
+        assertEquals(PoaEpochState.COMMITTED, idempotent.epoch.state)
+        assertEquals(30, idempotent.epoch.issuedCredentialCount)
+        assertEquals(derivedAge, idempotent.credential)
+        assertEquals(historyCountAfterPid, gateway.snapshot().history.size)
+
+        // Removing the 18+ pool and calling issueProofOfAge() replenishes a fresh 30-item pool.
+        gateway.removeCredential(CredentialKind.AGE)
+        assertEquals(listOf(pid), gateway.snapshot().credentials)
+        val replenished = gateway.issueProofOfAge()
+        assertEquals(PoaEpochState.COMMITTED, replenished.epoch.state)
+        assertEquals(30, replenished.credential.remainingCount)
+        assertEquals(setOf(CredentialKind.PID, CredentialKind.AGE), vault.open().snapshot().credentials.map { it.kind }.toSet())
+        gateway.snapshot().history.forEach(LocalHistoryFieldOracle::verify)
+    }
+
+    @Test
+    fun mdlAndEhicIssuePersistSelectivelyDiscloseAndRefuseBeforeIssuance() = runBlocking<Unit> {
+        val clock = DemoClock()
+        val vault = Vault()
+        var gateway = vault.open(clock)
+        activate(gateway)
+
+        // Refusal before issuance.
+        assertEquals(DisclosureRequest.Refusal(DisclosureIssue.MDL_REQUIRED), gateway.requestDisclosure(RequestScenario.MDL))
+        assertEquals(DisclosureRequest.Refusal(DisclosureIssue.EHIC_REQUIRED), gateway.requestDisclosure(RequestScenario.EHIC))
+
+        // Issue mDL (ISO/IEC 18013-5 mDoc) and EHIC (SD-JWT VC).
+        val mdl = gateway.issueDrivingLicence()
+        assertEquals(CredentialKind.MDL, mdl.kind)
+        assertEquals(MDL_ISSUER, mdl.issuer)
+        assertEquals(MDL_CLAIMS, mdl.claims.keys)
+        assertEquals(TextDisclosureValue("BG284719034"), mdl.claims["document_number"])
+        assertEquals(TextDisclosureValue("AM,B"), mdl.claims["driving_privileges"])
+        assertEquals(TextDisclosureValue("BG"), mdl.claims["issuing_country"])
+
+        val ehic = gateway.issueHealthCard()
+        assertEquals(CredentialKind.EHIC, ehic.kind)
+        assertEquals(EHIC_ISSUER, ehic.issuer)
+        assertEquals(EHIC_CLAIMS, ehic.claims.keys)
+        assertEquals(TextDisclosureValue("80100001234567890123"), ehic.claims["document_number"])
+        assertEquals(TextDisclosureValue(EHIC_AUTHENTIC_SOURCE_CODE), ehic.claims["authentic_source"])
+        assertEquals(TextDisclosureValue("SYN-BG-0001"), ehic.claims["personal_administrative_number"])
+
+        // Encrypted vault must not leak plaintext claims.
+        val rawVault = String(requireNotNull(vault.bytes))
+        assertFalse(rawVault.contains("BG284719034"))
+        assertFalse(rawVault.contains("80100001234567890123"))
+
+        // Reload across vault restart and verify both credentials survive intact.
+        gateway = vault.open(clock)
+        assertEquals(listOf(mdl, ehic), gateway.snapshot().credentials)
+
+        // Selective disclosure for mDL: only driving_privileges, document_number, expiry_date.
+        val mdlConsent = gateway.requestDisclosure(RequestScenario.MDL) as DisclosureRequest.Consent
+        assertEquals(MDL_RP_AUTHORITY, mdlConsent.relyingParty)
+        assertEquals(MDL_DISCLOSURE_CLAIMS, mdlConsent.claims.keys)
+        assertFalse("family_name" in mdlConsent.claims)
+        assertFalse("given_name" in mdlConsent.claims)
+        expectFailure<IllegalArgumentException> { gateway.allowDisclosure(mdlConsent.id, setOf("document_number")) }
+        val mdlResult = gateway.allowDisclosure(mdlConsent.id, mdlConsent.claims.keys)
+        assertEquals(MDL_DISCLOSURE_CLAIMS, mdlResult.fields)
+        val mdlJwe = String(mdlResult.compactJwe).split('.')
+        assertEquals(5, mdlJwe.size)
+        assertEquals("ECDH-ES", objectOf(unb64(mdlJwe[0]))["alg"])
+        assertEquals("A256GCM", objectOf(unb64(mdlJwe[0]))["enc"])
+
+        // Selective disclosure for EHIC: only document_number, authentic_source, personal_administrative_number, ending_date.
+        val ehicConsent = gateway.requestDisclosure(RequestScenario.EHIC) as DisclosureRequest.Consent
+        assertEquals(EHIC_RP_AUTHORITY, ehicConsent.relyingParty)
+        assertEquals(EHIC_DISCLOSURE_CLAIMS, ehicConsent.claims.keys)
+        assertFalse("family_name" in ehicConsent.claims)
+        assertFalse("given_name" in ehicConsent.claims)
+        val ehicResult = gateway.allowDisclosure(ehicConsent.id, ehicConsent.claims.keys)
+        assertEquals(EHIC_DISCLOSURE_CLAIMS, ehicResult.fields)
+        val ehicJwe = String(ehicResult.compactJwe).split('.')
+        assertEquals(5, ehicJwe.size)
+
+        // Denial and expiry checks.
+        val deniedMdl = gateway.requestDisclosure(RequestScenario.MDL) as DisclosureRequest.Consent
+        gateway.denyDisclosure(deniedMdl.id)
+        val expiringEhic = gateway.requestDisclosure(RequestScenario.EHIC) as DisclosureRequest.Consent
+        clock.current = clock.current.plus(Duration.ofSeconds(300))
+        expectFailure<DisclosureExpired> { gateway.allowDisclosure(expiringEhic.id, expiringEhic.claims.keys) }
+
+        // Migration documents include MDL and EHIC as device-bound (metadata & reissue).
+        val migrationDocs = gateway.full.migrationDocuments()
+        assertFalse(migrationDocs.single { it.kind == CredentialKind.MDL }.fullTransferAvailable)
+        assertFalse(migrationDocs.single { it.kind == CredentialKind.EHIC }.fullTransferAvailable)
+
+        // Deleting MDL and EHIC causes subsequent disclosure requests to refuse cleanly.
+        gateway.removeCredential(CredentialKind.MDL)
+        gateway.removeCredential(CredentialKind.EHIC)
+        assertEquals(DisclosureRequest.Refusal(DisclosureIssue.MDL_REQUIRED), gateway.requestDisclosure(RequestScenario.MDL))
+        assertEquals(DisclosureRequest.Refusal(DisclosureIssue.EHIC_REQUIRED), gateway.requestDisclosure(RequestScenario.EHIC))
+        gateway.snapshot().history.forEach(LocalHistoryFieldOracle::verify)
+    }
+
     private suspend fun activate(gateway: SyntheticDemoGateway): ActivationReceipt {
         assertEquals(ActivationStep.RECOVERY, gateway.beginActivation().step)
         assertEquals(ActivationStep.COMPLETE, gateway.confirmRecovery().step)
@@ -232,7 +347,7 @@ class SyntheticDemoGatewayTest {
         assertTrue(gateway.snapshot().credentials.isEmpty())
         assertEquals(DisclosureRequest.Refusal(DisclosureIssue.PID_REQUIRED), gateway.requestDisclosure(RequestScenario.STANDARD))
         assertEquals(PidTransactionState.ACTIVE, gateway.advancePid().core?.state)
-        return gateway.snapshot().credentials.single()
+        return gateway.snapshot().credentials.single { it.kind == CredentialKind.PID }
     }
 
     private fun PidClientSnapshot.issuedCount() = pendingCredentialCount + activeCredentialCount

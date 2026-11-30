@@ -139,6 +139,8 @@ internal fun WalletApp(
     }
     fun issue() {
         pid = null
+        mdl = null
+        ehic = null
         age = null
         open(WalletScreen.ISSUE)
     }
@@ -289,6 +291,7 @@ internal fun WalletApp(
                                 WalletScreen.HOME -> HomeScreen(
                                     modifier, projection, wallet, ::showActivation,
                                     ::issue, ::showShare, ::openSigning, { open(WalletScreen.FULL_HUB) },
+                                    { openFull(FullDestination.PREDICATE, WalletScreen.HOME) },
                                     { detail = it; open(WalletScreen.DOCUMENT) },
                                     { recordId = it; open(WalletScreen.HISTORY_DETAIL) },
                                     {
@@ -314,9 +317,18 @@ internal fun WalletApp(
                                     { detail = it; open(WalletScreen.DOCUMENT) }, { open(WalletScreen.FULL_HUB) },
                                 )
                                 WalletScreen.DOCUMENT -> wallet.credentials.firstOrNull { it.id == detail }?.let { item ->
-                                    CredentialDetailScreen(modifier, item) {
-                                        session.run(onDone = { screen = origin }) { removeCredential(item.kind, item.id) }
-                                    }
+                                    val ageCredential = wallet.credentials.firstOrNull { it.kind == CredentialKind.AGE }
+                                    CredentialDetailScreen(
+                                        modifier = modifier,
+                                        item = item,
+                                        ageCredential = ageCredential,
+                                        busy = session.busy,
+                                        onAgeCheck = { openFull(FullDestination.PREDICATE, WalletScreen.DOCUMENT) },
+                                        onReplenishAge = { session.run { issueProofOfAge() } },
+                                        onDelete = {
+                                            session.run(onDone = { screen = origin }) { removeCredential(item.kind, item.id) }
+                                        },
+                                    )
                                 }
                                 WalletScreen.ACTIVATION -> ActivationScreen(
                                     modifier, wallet.activation, session,
@@ -328,7 +340,8 @@ internal fun WalletApp(
                                     },
                                 )
                                 WalletScreen.ISSUE -> IssueScreen(
-                                    modifier, wallet, session, pid, age, { pid = it }, { age = it },
+                                    modifier, wallet, session, pid, mdl, ehic, age,
+                                    { pid = it }, { mdl = it }, { ehic = it }, { age = it },
                                     onDocuments = {
                                         session.clearError()
                                         screen = WalletScreen.DOCUMENTS

@@ -403,7 +403,7 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     }
     try await gateway.enrollSecondDevice(challenge: second.challenge, evidence: newDevice.evidence(second.challenge), confirmedRecovery: true)
     let snapshot = await gateway.snapshot()
-    #expect(snapshot.units.count == 2 && Set(snapshot.units.map(\.keyDigest)).count == 2 && snapshot.documents.count == 1)
+    #expect(snapshot.units.count == 2 && Set(snapshot.units.map(\.keyDigest)).count == 2 && snapshot.documents.map(\.kind) == [.pid, .age])
     await #expect(throws: WalletIssue.maxUnits) { try await gateway.beginSecondDevice() }
 }
 
@@ -433,7 +433,7 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     await model.changeMode(.live)
     #expect(model.state.snapshot.documents.isEmpty && model.state.routes.isEmpty)
     await model.changeMode(.demo)
-    #expect(model.state.snapshot.documents.count == 1)
+    #expect(model.state.snapshot.documents.map(\.kind) == [.pid, .age])
 }
 
 @Test func migrationIntegratesAcrossIndependentWalletsAndRecordsHistory() async throws {
@@ -449,7 +449,7 @@ private func catalogue(_ key: WalletECDSAKey, issuer: DemoMembershipIssuer,
     let packet = try await sender.exportMigration(choices: choices, passphrase: pass,
         authorization: signer.authorize(.migration(choices), on: sender))
     let imported = try await receiver.importMigration(compact: packet.encryptedBytes, lock: packet.ownerLock, passphrase: pass)
-    #expect(imported.items.map(\.disposition) == [.pending, .success])
+    #expect(imported.items.map(\.disposition) == [.pending, .pending, .success])
     #expect(await sender.snapshot().history.first?.kind == .migrationExport)
     #expect(await receiver.snapshot().history.first?.kind == .migrationImport)
     #expect(await receiver.snapshot().documents.map(\.kind) == [.membership])
@@ -553,7 +553,101 @@ final class MemoryWalletStorage: DemoWalletStorage {
     let snapshot = await reopened.snapshot()
     #expect(snapshot.quarantine?.size == 2)
     #expect(snapshot.history.isEmpty)
-    #expect(snapshot.documents.map(\.kind) == [.pid])
+    #expect(snapshot.documents.map(\.kind) == [.pid, .age])
+}
+
+@Test func pidActivationAutomaticallyPreparesProofOfAgePoolAndIssueAgeIsIdempotent() async throws {
+    let gateway = try demo()
+    try await activate(gateway)
+    await #expect(throws: WalletIssue.ageRequired) { try await gateway.beginAgePredicate() }
+
+    try await issuePID(gateway)
+    let snapshot = await gateway.snapshot()
+    #expect(snapshot.documents.map(\.kind) == [.pid, .age])
+    let autoAge = try #require(snapshot.documents.first(where: { $0.kind == .age }))
+    #expect(autoAge.count == 30 && autoAge.remainingCount == 30)
+
+    let request = try await gateway.beginAgePredicate()
+    let proof = try await gateway.finishAgePredicate(id: request.id, consent: true)
+    #expect(proof?.satisfied == true)
+    let afterOne = try #require(await gateway.snapshot().documents.first(where: { $0.kind == .age }))
+    #expect(afterOne.remainingCount == 29)
+
+    let idempotent = try await gateway.issueAge()
+    #expect(idempotent.id == autoAge.id && idempotent.remainingCount == 29)
+
+    try await gateway.deleteDocument(autoAge.id)
+    #expect(await gateway.snapshot().documents.map(\.kind) == [.pid])
+    let refreshed = try await gateway.issueAge()
+    #expect(refreshed.id != autoAge.id && refreshed.count == 30 && refreshed.remainingCount == 30)
+}
+
+@Test func mdlAndEhicIssuePersistAndSelectivelyDiscloseWithRefusalBeforeIssuance() async throws {
+    let storage = MemoryWalletStorage()
+    let gateway = try demo(storage)
+    try await activate(gateway)
+
+    await #expect(throws: WalletIssue.mdlRequired) { try await gateway.requestDisclosure(.mdlCarRental) }
+    await #expect(throws: WalletIssue.ehicRequired) { try await gateway.requestDisclosure(.ehicHealthcare) }
+
+    let mdl = try await gateway.issueMDL()
+    let ehic = try await gateway.issueEHIC()
+    #expect(mdl.kind == .mdl && mdl.formats == ["ISO/IEC 18013-5 mDoc"])
+    #expect(ehic.kind == .ehic && ehic.formats == ["SD-JWT VC"])
+    await #expect(throws: WalletIssue.invalidTransition) { try await gateway.issueMDL() }
+    await #expect(throws: WalletIssue.invalidTransition) { try await gateway.issueEHIC() }
+
+    let reopened = try demo(storage)
+    let snapshot = await reopened.snapshot()
+    #expect(Set(snapshot.documents.map(\.kind)) == [.mdl, .ehic])
+
+    let mdlClaims = try #require(snapshot.documentClaims[mdl.id])
+    #expect(mdlClaims["family_name"] == .text("Testova"))
+    #expect(mdlClaims["given_name"] == .text("Mila"))
+    #expect(mdlClaims["document_number"] == .text("BG284719034"))
+    #expect(mdlClaims["driving_privileges"] == .text("AM, B"))
+    #expect(mdlClaims["issuing_country"] == .text("BG"))
+    #expect(mdlClaims["issue_date"] != nil && mdlClaims["expiry_date"] != nil)
+
+    let ehicClaims = try #require(snapshot.documentClaims[ehic.id])
+    #expect(ehicClaims["family_name"] == .text("Testova"))
+    #expect(ehicClaims["given_name"] == .text("Mila"))
+    #expect(ehicClaims["personal_administrative_number"] == .text("SYN-BG-0001"))
+    #expect(ehicClaims["document_number"] == .text("80100001234567890123"))
+    #expect(ehicClaims["authentic_source"] == .text("НЗОК · 1000"))
+    #expect(ehicClaims["issuing_country"] == .text("BG"))
+    #expect(ehicClaims["ending_date"] != nil)
+
+    let carRental = try await reopened.requestDisclosure(.mdlCarRental)
+    #expect(Set(carRental.claims.keys) == ["driving_privileges", "document_number", "expiry_date"])
+    #expect(carRental.claims["driving_privileges"] == .text("AM, B"))
+    #expect(carRental.claims["family_name"] == nil)
+    #expect(try await reopened.decideDisclosure(id: carRental.id, selected: Set(carRental.claims.keys), allow: true))
+
+    let healthcare = try await reopened.requestDisclosure(.ehicHealthcare)
+    #expect(Set(healthcare.claims.keys) == [
+        "document_number", "authentic_source", "personal_administrative_number", "ending_date",
+    ])
+    #expect(healthcare.claims["authentic_source"] == .text("НЗОК · 1000"))
+    #expect(healthcare.claims["family_name"] == nil)
+    #expect(try await reopened.decideDisclosure(id: healthcare.id, selected: Set(healthcare.claims.keys), allow: true))
+
+    let tamperedVault = try JSONDecoder().decode(DemoVault.self, from: #require(try storage.load(.vault)))
+    var badMDL = try #require(tamperedVault.mdlCredential)
+    badMDL[badMDL.count - 1] ^= 0xff
+    #expect(throws: WalletIssue.invalidSignature) {
+        try DemoCredentialProjection.mdl(document: mdl, credential: badMDL, issuerSPKI: #require(tamperedVault.mdlIssuerSPKI))
+    }
+    var badEHIC = try #require(tamperedVault.ehicCredential)
+    badEHIC[0] ^= 0x01
+    #expect(throws: WalletIssue.invalidSignature) {
+        try DemoCredentialProjection.ehic(document: ehic, credential: badEHIC, issuerSPKI: #require(tamperedVault.ehicIssuerSPKI))
+    }
+
+    try await reopened.deleteDocument(mdl.id)
+    try await reopened.deleteDocument(ehic.id)
+    await #expect(throws: WalletIssue.mdlRequired) { try await reopened.requestDisclosure(.mdlCarRental) }
+    await #expect(throws: WalletIssue.ehicRequired) { try await reopened.requestDisclosure(.ehicHealthcare) }
 }
 
 private struct RefusingTransport: WalletHTTPTransport {

@@ -174,6 +174,114 @@ final class DemoPIDTransaction {
     }
 }
 
+private func isoUTCDate(_ date: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter.string(from: date)
+}
+
+enum DemoMDLIssuer {
+    static let docType = "org.iso.18013.5.1.mDL"
+    static let issuerHost = "mdl.bg-open-wallet.test"
+    static let issuerURI = "https://mdl.bg-open-wallet.test"
+    static let disclosureClaims: Set<String> = ["driving_privileges", "document_number", "expiry_date"]
+
+    static func issue(id: String, now: Date, hardware: (any PhysicalSecureEnclaveBridge)?, holderKeyID: String?)
+        throws -> (document: WalletDocument, credential: Data, issuerSPKI: Data) {
+        let issuer = try WalletECDSA.generate()
+        let holderKey: WalletECPublicKey
+        if let hardware, let holderKeyID {
+            let handle = try hardware.createKey(id: holderKeyID, purpose: .holder)
+            holderKey = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: handle))
+        } else {
+            holderKey = try WalletECDSA.generate().publicKey
+        }
+        let thumbprint = try holderKey.rfc7638Thumbprint
+        let issuedSeconds = floor(now.timeIntervalSince1970)
+        let expiryEpoch = Int64(issuedSeconds) + 5 * 365 * 86_400
+        let expires = Date(timeIntervalSince1970: Double(expiryEpoch))
+        let claimsMap = CborEncoding.map([
+            (CborEncoding.text("docType"), CborEncoding.text(docType)),
+            (CborEncoding.text("family_name"), CborEncoding.text("Testova")),
+            (CborEncoding.text("given_name"), CborEncoding.text("Mila")),
+            (CborEncoding.text("document_number"), CborEncoding.text("BG284719034")),
+            (CborEncoding.text("driving_privileges"), CborEncoding.text("AM, B")),
+            (CborEncoding.text("issuing_country"), CborEncoding.text("BG")),
+            (CborEncoding.text("issue_date"), CborEncoding.text(isoUTCDate(now))),
+            (CborEncoding.text("expiry_date"), CborEncoding.text(isoUTCDate(expires))),
+            (CborEncoding.text("exp"), CborEncoding.integer(expiryEpoch)),
+            (CborEncoding.text("holder"), CborEncoding.text(thumbprint)),
+        ])
+        let credential = try CborEncoding.array(CborEncoding.bytes(claimsMap), CoseSign1.signDetached(claimsMap, key: issuer))
+        let receipt = try WalletEncoding.sha256Hex(Data(("mdl:" + WalletEncoding.sha256Hex(credential)).utf8))
+        let document = WalletDocument(
+            id: id, kind: .mdl, issuer: issuerHost, issuedAt: now, expires: expires,
+            formats: ["ISO/IEC 18013-5 mDoc"], receipt: receipt, count: 1
+        )
+        return (document, credential, issuer.publicKey.spkiDER)
+    }
+}
+
+enum DemoEHICIssuer {
+    static let vct = "urn:eudi:ehic:1"
+    static let issuerHost = "ehic.bg-open-wallet.test"
+    static let issuerURI = "https://ehic.bg-open-wallet.test"
+    static let disclosureClaims: Set<String> = [
+        "document_number", "authentic_source", "personal_administrative_number", "ending_date",
+    ]
+
+    static func issue(id: String, now: Date, hardware: (any PhysicalSecureEnclaveBridge)?, holderKeyID: String?)
+        throws -> (document: WalletDocument, credential: Data, issuerSPKI: Data) {
+        let issuer = try WalletECDSA.generate()
+        let holderKey: WalletECPublicKey
+        if let hardware, let holderKeyID {
+            let handle = try hardware.createKey(id: holderKeyID, purpose: .holder)
+            holderKey = try WalletECDSA.publicKey(fromSPKI: hardware.publicKey(for: handle))
+        } else {
+            holderKey = try WalletECDSA.generate().publicKey
+        }
+        let issuedSeconds = floor(now.timeIntervalSince1970)
+        let expiryEpoch = Int(issuedSeconds) + 2 * 365 * 86_400
+        let expires = Date(timeIntervalSince1970: Double(expiryEpoch))
+        let rawClaims: [(String, String)] = [
+            ("family_name", "Testova"),
+            ("given_name", "Mila"),
+            ("personal_administrative_number", "SYN-BG-0001"),
+            ("document_number", "80100001234567890123"),
+            ("authentic_source", "НЗОК · 1000"),
+            ("issuing_country", "BG"),
+            ("ending_date", isoUTCDate(expires)),
+        ]
+        let disclosures = try rawClaims.map { name, value in
+            WalletEncoding.base64URL(try CanonicalJSON.encode([demoChallenge(), name, value]))
+        }
+        let digests = try disclosures.map { WalletEncoding.base64URL(try WalletCrypto.sha256(Data($0.utf8))) }
+        let cnfJWK: [String: String] = [
+            "kty": "EC",
+            "crv": "P-256",
+            "x": WalletEncoding.base64URL(holderKey.x),
+            "y": WalletEncoding.base64URL(holderKey.y),
+        ]
+        var credential = try WalletFixtureJWS.sign(type: "dc+sd-jwt", claims: [
+            "iss": issuerURI,
+            "vct": vct,
+            "exp": expiryEpoch,
+            "_sd": digests,
+            "_sd_alg": "sha-256",
+            "cnf": ["jwk": cnfJWK],
+        ], key: issuer)
+        credential.append(contentsOf: ("~" + disclosures.joined(separator: "~") + "~").utf8)
+        let receipt = try WalletEncoding.sha256Hex(Data(("ehic:" + WalletEncoding.sha256Hex(credential)).utf8))
+        let document = WalletDocument(
+            id: id, kind: .ehic, issuer: issuerHost, issuedAt: now, expires: expires,
+            formats: ["SD-JWT VC"], receipt: receipt, count: 1
+        )
+        return (document, credential, issuer.publicKey.spkiDER)
+    }
+}
+
 enum DemoSigning {
     static func pdf(locale: WalletLocale = .en) -> Data {
         let text: String

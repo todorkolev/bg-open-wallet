@@ -81,11 +81,16 @@ class SignedRpRegistryProjection(
         require(envelope["payload_digest"] == sha256Hex(CanonicalJson.bytes(decision)))
         require(decision["registry_profile"] == "synthetic-rp-registry-v1" && decision["registration_certificate"] == "DISABLED")
         val records = (decision["records"] as List<*>).map { it as Map<*, *> }
-        val expected = if (profileId == "synthetic-full-v1") FULL_ACTORS.keys else setOf("rp-syn-egov-login", "rp-syn-age-check")
-        require(records.size == expected.size && records.map { it["rp_id"] }.toSet() == expected)
         if (profileId == "synthetic-full-v1") {
+            val rpIds = records.map { it["rp_id"] as? String ?: throw IllegalArgumentException("missing rp_id") }
+            val rpIdSet = rpIds.toSet()
+            require(rpIds.size == rpIdSet.size && rpIdSet.containsAll(REQUIRED_FULL_ACTORS.keys) &&
+                FULL_ACTORS.keys.containsAll(rpIdSet))
             val spki = records.map { (it["access_certificate_reference"] as Map<*, *>)["leaf_spki_sha256"] as String }
             require(spki.toSet().size == records.size)
+        } else {
+            val expected = setOf("rp-syn-egov-login", "rp-syn-age-check")
+            require(records.size == expected.size && records.map { it["rp_id"] }.toSet() == expected)
         }
         return Head(sequence, digest, issued, expiry, records)
     }
@@ -161,7 +166,7 @@ private data class FullActor(
     }
 }
 
-private val FULL_ACTORS = mapOf(
+private val REQUIRED_FULL_ACTORS = mapOf(
     "rp-syn-browser-intermediary" to FullActor("RP-SYN-BROWSER-INTERMEDIARY", "browser-intermediary-request",
         "SYNTHETIC_BROWSER_INTERMEDIARY", "https://egov-login.rp.bg-open-wallet.test",
         "browser-intermediary-request-signer", downstream = "rp-syn-demo-membership-a"),
@@ -175,3 +180,14 @@ private val FULL_ACTORS = mapOf(
         "SYNTHETIC_TS12_SCA", bg.openwallet.adapters.paymentsca.PAYMENT_ORIGIN, "payment-rp-request-signer",
         types = bg.openwallet.adapters.paymentsca.Ts12TransactionType.entries.map { it.id }.toSet()),
 )
+
+private val OPTIONAL_FULL_ACTORS = mapOf(
+    "rp-syn-car-rental-mdl" to FullActor("RP-SYN-CAR-RENTAL-MDL", "car-rental-mdl-request",
+        "SYNTHETIC_MDL_CAR_RENTAL", "https://car-rental.rp.bg-open-wallet.test", "car-rental-mdl-request-signer",
+        claims = setOf("driving_privileges", "document_number", "expiry_date")),
+    "rp-syn-eu-health-ehic" to FullActor("RP-SYN-EU-HEALTH-EHIC", "eu-health-ehic-request",
+        "SYNTHETIC_EHIC_HEALTH", "https://eu-health.rp.bg-open-wallet.test", "eu-health-ehic-request-signer",
+        claims = setOf("personal_administrative_number", "document_number", "authentic_source", "ending_date")),
+)
+
+private val FULL_ACTORS = REQUIRED_FULL_ACTORS + OPTIONAL_FULL_ACTORS

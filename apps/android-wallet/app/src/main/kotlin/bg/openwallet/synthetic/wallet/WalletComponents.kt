@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.WalletUnitActivationState
+import bg.openwallet.synthetic.wallet.gateway.CredentialKind
 
 @Composable
 internal fun ScreenContent(
@@ -395,10 +396,21 @@ internal fun Confirmation(
 }
 
 @Composable
-internal fun claimName(id: String): String = when (id) {
+internal fun claimName(id: String, kind: CredentialKind? = null): String = when (id) {
     "family_name" -> stringResource(R.string.claim_family)
     "given_name" -> stringResource(R.string.claim_given)
     "personal_administrative_number" -> stringResource(R.string.claim_number)
+    "document_number" -> stringResource(when (kind) {
+        CredentialKind.MDL -> R.string.claim_licence_number
+        CredentialKind.EHIC -> R.string.claim_card_number
+        else -> R.string.claim_document_number
+    })
+    "driving_privileges" -> stringResource(R.string.claim_driving_privileges)
+    "issuing_country" -> stringResource(if (kind == CredentialKind.EHIC) R.string.claim_country else R.string.claim_issuing_country)
+    "issue_date" -> stringResource(R.string.claim_issue_date)
+    "expiry_date" -> stringResource(R.string.claim_expiry_date)
+    "ending_date" -> stringResource(R.string.claim_ending_date)
+    "authentic_source" -> stringResource(R.string.claim_authentic_source)
     "membership_active", "member" -> stringResource(R.string.full_membership_active)
     "age_over_18", "age_at_least_18_v1" -> stringResource(R.string.claim_age)
     "sca_authentication" -> stringResource(R.string.claim_sca_authentication)
@@ -406,8 +418,16 @@ internal fun claimName(id: String): String = when (id) {
 }
 
 @Composable
-internal fun claimValue(value: bg.openwallet.androidwallet.DisclosureValue): String = when (value) {
-    is bg.openwallet.androidwallet.TextDisclosureValue -> value.value
+internal fun claimValue(value: bg.openwallet.androidwallet.DisclosureValue): String = claimValue("", value)
+
+@Composable
+internal fun claimValue(id: String, value: bg.openwallet.androidwallet.DisclosureValue): String = when (value) {
+    is bg.openwallet.androidwallet.TextDisclosureValue -> {
+        claimValueLabel(id, value.value)?.let { stringResource(it) }
+            ?: if (id == "driving_privileges") {
+                value.value.split(',').map(String::trim).filter(String::isNotEmpty).joinToString(", ")
+            } else value.value
+    }
     is bg.openwallet.androidwallet.BooleanDisclosureValue ->
         stringResource(if (value.value) R.string.boolean_true else R.string.boolean_false)
 }

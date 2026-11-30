@@ -132,6 +132,19 @@ internal class EncryptedDemoStorage(private val vault: EncryptedWalletStorage) :
                         "holders" to privateKeys.map(::b64), "holderPublic" to holderPublicKeys.map(::b64),
                         "ageMdocs" to ageMdocs.map(::b64))
                 }
+                is StoredCredential.Mdl -> with(credential) {
+                    mapOf(
+                        "kind" to kind.name, "issuer" to b64(issuerSpki),
+                        "mdoc" to b64(mdoc.encoded), "mdocRoot" to b64(mdoc.issuerRoot),
+                        "holder" to b64(holderPrivate),
+                    )
+                }
+                is StoredCredential.Ehic -> with(credential) {
+                    mapOf(
+                        "kind" to kind.name, "issuer" to b64(issuerSpki),
+                        "sdJwt" to sdJwt, "holder" to b64(holderPrivate),
+                    )
+                }
             }
         })
     })
@@ -168,6 +181,16 @@ internal class EncryptedDemoStorage(private val vault: EncryptedWalletStorage) :
                     (item["holders"] as List<*>).map { unb64(it as String) },
                     (item["holderPublic"] as? List<*>)?.map { unb64(it as String) }.orEmpty(),
                     (item["ageMdocs"] as? List<*>)?.map { unb64(it as String) }.orEmpty(),
+                )
+                CredentialKind.MDL -> StoredCredential.Mdl(
+                    unb64(text("issuer")),
+                    StoredMdoc(unb64(text("mdoc")), unb64(text("mdocRoot"))),
+                    unb64(text("holder")),
+                )
+                CredentialKind.EHIC -> StoredCredential.Ehic(
+                    unb64(text("issuer")),
+                    text("sdJwt"),
+                    unb64(text("holder")),
                 )
             }
         }

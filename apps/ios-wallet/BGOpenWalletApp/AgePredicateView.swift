@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AgePredicateView: View {
     let model: WalletViewModel
+    @Environment(\.walletLanguage) private var language
     @State private var request: AgePredicateRequest?
     @State private var approved = false
     @State private var result: AgePredicateProof?
@@ -10,6 +11,13 @@ struct AgePredicateView: View {
 
     var body: some View {
         WalletCard {
+            WalletLabel("age.privacy.description")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if let ageDoc = model.state.snapshot.documents.first(where: { $0.kind == .age }) {
+                let remaining = ageDoc.remainingCount ?? ageDoc.count
+                WalletField(key: "field.pool", value: "\(remaining.formatted()) / \(ageDoc.count.formatted())")
+            }
             if request == nil {
                 WalletAction(key: "age.begin", disabled: model.state.isRunning()) {
                     approved = false
@@ -32,6 +40,14 @@ struct AgePredicateView: View {
                 WalletStatus(key: "age.satisfied", icon: "checkmark.shield", tint: .green)
             } else if denied {
                 WalletStatus(key: "disclosure.denied", icon: "hand.raised", tint: .orange)
+            }
+        }
+        WalletCard {
+            DisclosureGroup(walletText("details.technical", language)) {
+                VStack(alignment: .leading, spacing: 10) {
+                    WalletField(key: "field.proofMethod", value: walletText("details.age.method", language))
+                }
+                .padding(.top, 8)
             }
         }
     }

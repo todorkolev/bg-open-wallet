@@ -58,8 +58,12 @@ internal fun ShareRequestScreen(
             return@ScreenContent
         }
         ScreenHeading(R.string.share_title, R.string.share_intro)
-        ActionButton(R.string.share_request, "share_request", enabled = !busy) { onRequest(RequestScenario.STANDARD) }
-        ActionButton(R.string.full_browser_start, "browser_request", enabled = !busy, secondary = true) { onRequest(RequestScenario.BROWSER) }
+        InfoGroup {
+            ActionButton(R.string.share_request, "share_request", enabled = !busy) { onRequest(RequestScenario.STANDARD) }
+            ActionButton(R.string.share_request_mdl, "share_request_mdl", enabled = !busy, secondary = true) { onRequest(RequestScenario.MDL) }
+            ActionButton(R.string.share_request_ehic, "share_request_ehic", enabled = !busy, secondary = true) { onRequest(RequestScenario.EHIC) }
+            ActionButton(R.string.full_browser_start, "browser_request", enabled = !busy, secondary = true) { onRequest(RequestScenario.BROWSER) }
+        }
         if (SYNTHETIC_UI) {
             SectionHeading(R.string.share_negative)
             InfoGroup {
@@ -204,7 +208,7 @@ internal fun ConsentScreen(
                     Column {
                         request.claims.entries.forEachIndexed { index, (id, value) ->
                             if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
-                            CheckRow(claimName(id), claimValue(value), id in selected, "disclosure_claim_$id", !busy) {
+                            CheckRow(claimName(id), claimValue(id, value), id in selected, "disclosure_claim_$id", !busy) {
                                 onSelection(if (it) selected + id else selected - id)
                             }
                         }
@@ -288,6 +292,8 @@ internal fun PresentationRefusalScreen(
         DisclosureIssue.DENIED -> R.string.refusal_denied_title
         DisclosureIssue.EXPIRED -> R.string.refusal_expired_title
         DisclosureIssue.PID_REQUIRED -> R.string.refusal_pid_title
+        DisclosureIssue.MDL_REQUIRED -> R.string.refusal_mdl_title
+        DisclosureIssue.EHIC_REQUIRED -> R.string.refusal_ehic_title
         else -> R.string.refusal_title
     }
     val body = when (refusal.issue) {
@@ -299,14 +305,26 @@ internal fun PresentationRefusalScreen(
             DisclosureIssue.OUTSIDE_REGISTRATION, DisclosureIssue.RETENTION_MISMATCH, DisclosureIssue.CORE_REFUSAL,
         )
     }
-    val issueAction = onIssue.takeIf { refusal.issue == DisclosureIssue.PID_REQUIRED }
+    val issueAction = onIssue.takeIf {
+        refusal.issue in setOf(DisclosureIssue.PID_REQUIRED, DisclosureIssue.MDL_REQUIRED, DisclosureIssue.EHIC_REQUIRED)
+    }
+    val issueLabel = when (refusal.issue) {
+        DisclosureIssue.MDL_REQUIRED -> R.string.mdl_issue
+        DisclosureIssue.EHIC_REQUIRED -> R.string.ehic_issue
+        else -> R.string.pid_issue
+    }
+    val issueTag = when (refusal.issue) {
+        DisclosureIssue.MDL_REQUIRED -> "refusal_issue_mdl"
+        DisclosureIssue.EHIC_REQUIRED -> "refusal_issue_ehic"
+        else -> "refusal_issue_pid"
+    }
     ScreenContent(modifier) {
         ScreenHeading(title, body)
         if (reportAction != null) {
             ActionButton(R.string.report_blocked, "report_blocked_request", onClick = reportAction)
         }
         if (issueAction != null) {
-            ActionButton(R.string.pid_issue, "refusal_issue_pid", onClick = issueAction)
+            ActionButton(issueLabel, issueTag, onClick = issueAction)
         }
         ActionButton(R.string.done, secondary = reportAction != null || issueAction != null, onClick = onDone)
     }

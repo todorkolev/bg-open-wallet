@@ -75,6 +75,11 @@ private func localized(_ language: String, table: String = "Localizable") throws
                       "not_applicable_synthetic", "ageatleast18v1", "bulgarian pid", "webauthn", "ts10", "ts12", "over 18"] {
         #expect(!combined.contains(forbidden))
     }
+    let primaryCombined = en.filter { $0.key != "details.age.method" }.values.joined(separator: " ").lowercased()
+        + " " + bg.filter { $0.key != "details.age.method" }.values.joined(separator: " ").lowercased()
+    for jargon in ["longfellow", "zkp", "zero-knowledge", "mdoc", "sd-jwt", "iso/iec 18013-5", "openid4vp"] {
+        #expect(!primaryCombined.contains(jargon))
+    }
 }
 
 @Test func bilingualStringsCoverDynamicClaimsAndPaymentValues() async throws {
@@ -84,6 +89,8 @@ private func localized(_ language: String, table: String = "Localizable") throws
     let gateway = try SyntheticDemoGateway(clock: { date })
     try await activate(gateway)
     try await issuePID(gateway)
+    _ = try await gateway.issueMDL()
+    _ = try await gateway.issueEHIC()
     _ = try await gateway.issueAge()
     _ = try await gateway.startMembership(issuer: .membershipA, mode: .immediate)
     let snapshot = await gateway.snapshot()

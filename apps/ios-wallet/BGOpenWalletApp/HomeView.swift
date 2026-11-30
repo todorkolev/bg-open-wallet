@@ -80,7 +80,7 @@ struct HomeView: View {
     @ViewBuilder private var active: some View {
         WalletStatus(key: "activation.active", icon: "checkmark.shield.fill", tint: .green)
         WalletSectionTitle("home.documents")
-        let visibleDocuments = model.state.snapshot.documents
+        let visibleDocuments = model.state.snapshot.documents.filter { $0.kind != .age }
         if visibleDocuments.isEmpty {
             WalletCard {
                 WalletLabel("documents.empty")
@@ -93,6 +93,7 @@ struct HomeView: View {
                 }
             }
         }
+        AgePrivacyRow(model: model, compact: true)
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 8))
         layout {
             if !visibleDocuments.isEmpty {

@@ -179,6 +179,8 @@ internal fun DisclosureIssue.label(): Int = when (this) {
     DisclosureIssue.DENIED -> R.string.refusal_denied
     DisclosureIssue.INTERMEDIARY_UNVERIFIED -> R.string.full_unverified_intermediary
     DisclosureIssue.PID_REQUIRED -> R.string.refusal_pid
+    DisclosureIssue.MDL_REQUIRED -> R.string.refusal_mdl
+    DisclosureIssue.EHIC_REQUIRED -> R.string.refusal_ehic
     DisclosureIssue.CORE_REFUSAL -> R.string.refusal_core
 }
 
@@ -193,6 +195,8 @@ internal fun nonCompletionReasonLabel(reason: String): Int? = when (reason) {
 @Composable
 internal fun credentialTypeName(type: String?): String = stringResource(when (type) {
     "urn:eudi:pid:1", "eu.europa.ec.eudi.pid.1" -> CredentialKind.PID.title()
+    "org.iso.18013.5.1.mDL" -> CredentialKind.MDL.title()
+    "urn:eudi:ehic:1" -> CredentialKind.EHIC.title()
     DisclosureMinimizer.AGE_DOCUMENT_TYPE -> CredentialKind.AGE.title()
     else -> fixtureCredentialTypeLabel(type) ?: R.string.migration_unknown_type
 })

@@ -392,4 +392,10 @@ class PresentationBackend(
     private fun refuse(reason: RefusalCode): Nothing = throw VerifierRefusal(reason)
 }
 
-private val FULL_ROUTES = setOf(BROWSER_INTERMEDIARY_ROUTE, AGE_PROOF_ROUTE, PAYMENT_SCA_ROUTE)
+private val FULL_ROUTES = setOf(
+    BROWSER_INTERMEDIARY_ROUTE,
+    AGE_PROOF_ROUTE,
+    PAYMENT_SCA_ROUTE,
+    MDL_CAR_RENTAL_ROUTE,
+    EHIC_HEALTH_ROUTE,
+)

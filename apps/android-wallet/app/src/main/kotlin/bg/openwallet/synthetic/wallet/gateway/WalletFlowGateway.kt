@@ -32,6 +32,8 @@ internal interface WalletFlowGateway {
     suspend fun beginPid(scenario: PidScenario): PidProgress
     suspend fun advancePid(): PidProgress
     suspend fun cancelPid()
+    suspend fun issueDrivingLicence(): WalletCredential
+    suspend fun issueHealthCard(): WalletCredential
     suspend fun issueProofOfAge(): ProofOfAgeResult
     suspend fun removeCredential(kind: CredentialKind, id: String? = null)
     suspend fun requestDisclosure(scenario: RequestScenario): DisclosureRequest
@@ -64,7 +66,7 @@ internal data class ActivationProgress(
     val activationSubmitted: Boolean = false,
 )
 
-internal enum class CredentialKind { PID, AGE, MEMBERSHIP }
+internal enum class CredentialKind { PID, MDL, EHIC, AGE, MEMBERSHIP }
 internal data class WalletCredential(
     val kind: CredentialKind,
     val issuer: String,
@@ -75,6 +77,7 @@ internal data class WalletCredential(
     val receiptDigest: String? = null,
     val generation: PoaGenerationSnapshot? = null,
     val batchCount: Int? = null,
+    val remainingCount: Int? = null,
     val id: String = kind.name,
 )
 
@@ -94,10 +97,15 @@ internal enum class PidIssue { AUTHENTICATED_INVALID_NONCE, DENIED_AUTHORIZATION
 internal data class PidProgress(val core: PidClientSnapshot?, val issue: PidIssue? = null)
 internal data class ProofOfAgeResult(val epoch: PoaEpochSnapshot, val credential: WalletCredential)
 
-internal enum class RequestScenario { STANDARD, OUTSIDE_REGISTRATION, EXCESSIVE_RETENTION, DOWNGRADE, UNTRUSTED, BROWSER, INTERMEDIARY_MISMATCH }
+internal enum class RequestScenario {
+    STANDARD, MDL, EHIC, OUTSIDE_REGISTRATION, EXCESSIVE_RETENTION, DOWNGRADE, UNTRUSTED, BROWSER, INTERMEDIARY_MISMATCH,
+}
 internal class DisclosureExpired : IllegalStateException()
 
-internal enum class DisclosureIssue { OUTSIDE_REGISTRATION, RETENTION_MISMATCH, CORE_REFUSAL, EXPIRED, DENIED, PID_REQUIRED, INTERMEDIARY_UNVERIFIED }
+internal enum class DisclosureIssue {
+    OUTSIDE_REGISTRATION, RETENTION_MISMATCH, CORE_REFUSAL, EXPIRED, DENIED, PID_REQUIRED, MDL_REQUIRED, EHIC_REQUIRED,
+    INTERMEDIARY_UNVERIFIED,
+}
 internal sealed interface DisclosureRequest {
     data class Consent(
         val id: String,

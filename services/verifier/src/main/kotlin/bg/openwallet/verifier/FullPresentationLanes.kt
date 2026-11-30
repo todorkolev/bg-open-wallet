@@ -25,11 +25,26 @@ import java.util.Base64
 const val BROWSER_INTERMEDIARY_ROUTE = "BROWSER_INTERMEDIARY"
 const val AGE_PROOF_ROUTE = "AGE_AT_LEAST_18_V1"
 const val PAYMENT_SCA_ROUTE = "SYNTHETIC_TS12_SCA"
+const val MDL_CAR_RENTAL_ROUTE = "SYNTHETIC_MDL_CAR_RENTAL"
+const val EHIC_HEALTH_ROUTE = "SYNTHETIC_EHIC_HEALTH"
 private const val AGE_PREDICATE = "age_at_least_18"
 private const val INTERMEDIARY_RP = "rp-syn-browser-intermediary"
 private const val MEMBERSHIP_RP = "rp-syn-demo-membership-a"
 private const val AGE_RP = "rp-syn-demo-membership-b"
+private const val MDL_RP = "rp-syn-car-rental-mdl"
+private const val MDL_DOCTYPE = "org.iso.18013.5.1.mDL"
+private const val MDL_NAMESPACE = "org.iso.18013.5.1"
+private val MDL_CLAIMS = listOf("driving_privileges", "document_number", "expiry_date")
+private const val EHIC_RP = "rp-syn-eu-health-ehic"
+private const val EHIC_VCT = "urn:eudi:ehic:1"
+private val EHIC_CLAIMS = listOf("personal_administrative_number", "document_number", "authentic_source", "ending_date")
 private const val BROWSER_PROFILE = "synthetic-browser-intermediary-v1"
+private val MDOC_VP_FORMATS_SUPPORTED: Map<String, Any?> = mapOf(
+    "mso_mdoc" to mapOf(
+        "issuerauth_alg_values" to listOf(-7),
+        "deviceauth_alg_values" to listOf(-7),
+    ),
+)
 
 class AgeProofPublicResult internal constructor(
     val profileId: String,
@@ -55,6 +70,10 @@ class FullPresentationLanes(
     private val ageSigner: OnlineRequestBuilder? = null,
     private val ageVerifier: AgeProofVerifier? = null,
     paymentAttestationPolicy: ByteArray? = null,
+    private val mdlSigner: OnlineRequestBuilder? = null,
+    private val mdlValidator: OnlinePresentationValidation? = null,
+    private val ehicSigner: OnlineRequestBuilder? = null,
+    private val ehicValidator: OnlinePresentationValidation? = null,
 ) {
     private val paymentPolicy = paymentAttestationPolicy?.let(::b64Url)
 
@@ -71,6 +90,8 @@ class FullPresentationLanes(
         BROWSER_INTERMEDIARY_ROUTE -> startBrowser(runId, intent, pid)
         PAYMENT_SCA_ROUTE -> startPayment(runId, intent)
         AGE_PROOF_ROUTE -> startAge(runId, intent)
+        MDL_CAR_RENTAL_ROUTE -> startMdl(runId, intent)
+        EHIC_HEALTH_ROUTE -> startEhic(runId, intent)
         else -> refuse(RefusalCode.UNSUPPORTED_ROUTE)
     }
 
@@ -226,6 +247,66 @@ class FullPresentationLanes(
         })
     }
 
+    private fun startMdl(runId: String, intent: PresentationIntent): Lane {
+        val builder = mdlSigner ?: refuse(RefusalCode.UNSUPPORTED_ROUTE)
+        val validator = mdlValidator ?: refuse(RefusalCode.UNSUPPORTED_ROUTE)
+        val expectedClaims = MDL_CLAIMS.toSet()
+        exact(intent, expectedClaims)
+        val registered = registered(runId, MDL_RP)
+        val scope = checkNotNull(registered.full)
+        if (builder.projection != registered) refuse(RefusalCode.RP_REVOKED)
+        if (registered.allowedClaims != expectedClaims) refuse(RefusalCode.CLAIM_NOT_ALLOWED)
+        val artifact = builder.createSigned(
+            scope.origin,
+            "direct_post.jwt",
+            queries(mdocCredential("mdl", MDL_DOCTYPE, MDL_NAMESPACE, MDL_CLAIMS)),
+            vpFormatsSupported = MDOC_VP_FORMATS_SUPPORTED,
+        )
+        return Lane(artifact, listOf(registered), null, { response ->
+            verifySingleCredentialResponse(response, "mdl", artifact, expectedClaims, validator)
+        })
+    }
+
+    private fun startEhic(runId: String, intent: PresentationIntent): Lane {
+        val builder = ehicSigner ?: refuse(RefusalCode.UNSUPPORTED_ROUTE)
+        val validator = ehicValidator ?: refuse(RefusalCode.UNSUPPORTED_ROUTE)
+        val expectedClaims = EHIC_CLAIMS.toSet()
+        exact(intent, expectedClaims)
+        val registered = registered(runId, EHIC_RP)
+        val scope = checkNotNull(registered.full)
+        if (builder.projection != registered) refuse(RefusalCode.RP_REVOKED)
+        if (registered.allowedClaims != expectedClaims) refuse(RefusalCode.CLAIM_NOT_ALLOWED)
+        val artifact = builder.createSigned(
+            scope.origin,
+            "direct_post.jwt",
+            queries(credential("ehic", EHIC_VCT, EHIC_CLAIMS)),
+        )
+        return Lane(artifact, listOf(registered), null, { response ->
+            verifySingleCredentialResponse(response, "ehic", artifact, expectedClaims, validator)
+        })
+    }
+
+    private fun verifySingleCredentialResponse(
+        response: Map<String, Any?>,
+        credentialId: String,
+        artifact: RequestArtifact,
+        expectedClaims: Set<String>,
+        validator: OnlinePresentationValidation,
+    ): VerifiedPresentation {
+        if (response.keys != setOf("state", "vp_token")) return finding(ValidationObservation.SYNTAX_INVALID)
+        val tokens = response["vp_token"] as? Map<*, *> ?: return finding(ValidationObservation.SYNTAX_INVALID)
+        if (tokens.keys != setOf(credentialId)) return finding(ValidationObservation.POLICY_INVALID)
+        val presentation = token(tokens, credentialId) ?: return finding(ValidationObservation.SYNTAX_INVALID)
+        val verified = runCatching {
+            validator.verify(presentation, OnlineResponseContext(artifact.clientId, artifact.nonce, expectedClaims))
+        }.getOrElse { return finding(ValidationObservation.DEPENDENCY_FAILURE) }
+        if (verified.observation != ValidationObservation.SUCCESS) return verified.copy(claims = emptyMap())
+        if (verified.claims.keys != expectedClaims || verified.claims.values.any { it.isBlank() || it.length > 256 }) {
+            return finding(ValidationObservation.POLICY_INVALID)
+        }
+        return verified
+    }
+
     private fun registered(runId: String, rpId: String): ProjectionBinding =
         registry.registeredBinding(runId, rpId)?.takeIf { it.rpId == rpId && it.full != null }
             ?: refuse(RefusalCode.RP_REVOKED)
@@ -236,6 +317,13 @@ class FullPresentationLanes(
 
     private fun token(tokens: Map<*, *>, name: String): String? =
         ((tokens[name] as? List<*>)?.singleOrNull() as? String)?.takeIf(String::isNotEmpty)
+
+    private fun mdocCredential(id: String, doctype: String, namespace: String, claims: List<String>): Map<String, Any?> = mapOf(
+        "id" to id,
+        "format" to "mso_mdoc",
+        "meta" to mapOf("doctype_value" to doctype),
+        "claims" to claims.map { mapOf("id" to it, "path" to listOf(namespace, it), "intent_to_retain" to false) },
+    )
 
     private fun credential(id: String, vct: String, claims: List<String>, aki: String? = null): Map<String, Any?> = buildMap {
         put("id", id)

@@ -247,6 +247,7 @@ async function initializePortal() {
       skip: "Към съдържанието", brand: "Български цифров портфейл", language: "Език", title: "Проверка с портфейл", choose: "Изберете проверка", useCase: "Вид проверка",
       stepChoose: "1. Избор", stepWallet: "2. Портфейл", stepResult: "3. Резултат",
       pid: "Вход с данни за самоличност", age: "Доказателство за навършени 18 години", membership: "Членство чрез браузър и посредник",
+      mdl: "Наем на автомобил (Шофьорска книжка)", ehic: "Здравно обслужване в ЕС (Европейска здравна карта)",
       membershipSite: "Към сайта за проверка на членство",
       membershipNote: "Тази проверка се стартира от сайта на услугата за членство.",
       start: "Продължи с портфейл", waiting: "Изчакваме портфейла",
@@ -275,7 +276,10 @@ async function initializePortal() {
       STATUS_UNKNOWN: "Статусът на удостоверението не е потвърден.",
       proof_cryptography: "Криптографско доказателство", holder_binding: "Обвързване с притежателя",
       status: "Проверка на статуса", overall: "Обща оценка", family_name: "Фамилно име", given_name: "Собствено име",
-      personal_administrative_number: "Личен административен номер", member: "Членство", yes: "Да", no: "Не",
+      personal_administrative_number: "Личен административен номер", member: "Членство",
+      driving_privileges: "Категории за управление", document_number: "Номер на документа",
+      expiry_date: "Валиден до", authentic_source: "Осигурителна институция", ending_date: "Срок на валидност",
+      yes: "Да", no: "Не",
       EXPERIMENTAL_NOT_APPROVED: "Експериментално, без одобрение",
       NOT_EVALUATED_SYNTHETIC_ONLY: "Статусът не се проверява в тестовата среда", NON_PRODUCTION: "Само за тестова среда",
     },
@@ -283,6 +287,7 @@ async function initializePortal() {
       skip: "Skip to content", brand: "BG Open Wallet", language: "Language", title: "Verify with a wallet", choose: "Choose a verification", useCase: "Verification type",
       stepChoose: "1. Choose", stepWallet: "2. Wallet", stepResult: "3. Result",
       pid: "Sign in with identity details", age: "Proof of age: 18 or older", membership: "Browser membership via an intermediary",
+      mdl: "Car rental (Driving licence)", ehic: "EU healthcare coverage (European Health Card)",
       membershipSite: "Go to the membership verification site",
       membershipNote: "This verification must be started from the membership service site.",
       start: "Continue with wallet", waiting: "Waiting for the wallet",
@@ -311,7 +316,10 @@ async function initializePortal() {
       STATUS_UNKNOWN: "Credential status could not be confirmed.",
       proof_cryptography: "Proof cryptography", holder_binding: "Holder binding",
       status: "Status evaluation", overall: "Overall assessment", family_name: "Family name", given_name: "Given name",
-      personal_administrative_number: "Personal administrative number", member: "Membership", yes: "Yes", no: "No",
+      personal_administrative_number: "Personal administrative number", member: "Membership",
+      driving_privileges: "Driving categories", document_number: "Document number",
+      expiry_date: "Expiry date", authentic_source: "Competent institution", ending_date: "Valid until",
+      yes: "Yes", no: "No",
       EXPERIMENTAL_NOT_APPROVED: "Experimental, unapproved",
       NOT_EVALUATED_SYNTHETIC_ONLY: "Status not evaluated in the test environment", NON_PRODUCTION: "Test environment only",
     },
@@ -350,7 +358,7 @@ async function initializePortal() {
       UNSUPPORTED_FORMAT: "Форматът не се поддържа.",
       UNSUPPORTED_PROFILE: "Профилът не се поддържа.",
       UNSUPPORTED_CHANNEL: "Каналът за проверка не се поддържа.",
-      UNSUPPORTED_ZKP: "Проверката с доказателство с нулево знание не се поддържа.",
+      UNSUPPORTED_ZKP: "Анонимната проверка за възраст не се поддържа.",
       UNSUPPORTED_REPRESENTATION: "Представянето не се поддържа.",
       UNSUPPORTED_PAYMENT_SCA: "Платежното потвърждение не се поддържа.",
     },
@@ -386,7 +394,7 @@ async function initializePortal() {
       UNSUPPORTED_FORMAT: "This format is not supported.",
       UNSUPPORTED_PROFILE: "This profile is not supported.",
       UNSUPPORTED_CHANNEL: "This verification channel is not supported.",
-      UNSUPPORTED_ZKP: "Zero-knowledge proof verification is not supported.",
+      UNSUPPORTED_ZKP: "Anonymous age verification is not supported.",
       UNSUPPORTED_REPRESENTATION: "This representation is not supported.",
       UNSUPPORTED_PAYMENT_SCA: "Payment authentication is not supported.",
     },
@@ -398,11 +406,15 @@ async function initializePortal() {
       pid: ["Електронна услуга за вход", "Вход в електронната услуга.", "Администратор на услугата за вход", "Електронна услуга за вход", "Фамилно име, собствено име и личен административен номер"],
       age: ["Доказателство за навършени 18 години", "Проверка само дали лицето е навършило 18 години.", "Услуга за членство Б", "Услуга за членство Б", "Навършени 18 години"],
       membership: ["Проверка на членство през браузъра", "Проверка на членството чрез собствено име и потвърждение за членство.", "Услуга за членство А", "Услуга за членство А", "Собствено име и потвърждение за членство"],
+      mdl: ["Наем на автомобил (Шофьорска книжка)", "Проверка на правоспособност за управление на автомобил (категория B).", "Примерна компания за отдаване на автомобили", "Примерна компания за отдаване на автомобили", "Категории за управление, номер на книжката и срок на валидност"],
+      ehic: ["Здравно обслужване в ЕС (Европейска здравна карта)", "Потвърждение на здравноосигурителни права при спешна медицинска помощ в ЕС.", "Примерно лечебно заведение в ЕС", "Примерно лечебно заведение в ЕС", "Номер на здравната карта, осигурителна институция, личен идентификатор и срок на валидност"],
     },
     en: {
       pid: ["e-Government Sign-In Service", "Sign in to the e-government service.", "Sign-in service controller", "e-Government Sign-In Service", "Family name, given name and personal administrative number"],
       age: ["Proof of age: 18 or older", "Verify only whether the person is 18 or older.", "Membership service B", "Membership service B", "18 or older"],
       membership: ["Browser membership verification", "Verify membership using the person's given name and membership status.", "Membership service A", "Membership service A", "Given name and confirmation of membership"],
+      mdl: ["Car rental (Driving licence)", "Verify driving licence categories and validity for vehicle rental.", "Sample Car Rental Service", "Sample Car Rental Service", "Driving categories, licence number, and expiry date"],
+      ehic: ["EU healthcare coverage (European Health Card)", "Confirm European Health Insurance Card coverage for emergency care.", "Sample EU Healthcare Provider", "Sample EU Healthcare Provider", "Health card number, competent institution, personal identifier, and expiry date"],
     },
   };
 
@@ -410,15 +422,21 @@ async function initializePortal() {
   const intermediary = "https://egov-login.rp.bg-open-wallet.test";
   const membership = "RP-SYN-DEMO-MEMBERSHIP-A";
   const age = "RP-SYN-DEMO-MEMBERSHIP-B";
+  const mdl = "RP-SYN-CAR-RENTAL-MDL";
+  const ehic = "RP-SYN-EU-HEALTH-EHIC";
   const useCases = {
     "RP-SYN-EGOV-LOGIN": "pid",
     [age]: "age",
     [membership]: "membership",
+    [mdl]: "mdl",
+    [ehic]: "ehic",
   };
   const allowedClaimsByUseCase = {
     pid: new Set(["family_name", "given_name", "personal_administrative_number"]),
     age: new Set(["age_over_18"]),
     membership: new Set(["given_name", "member"]),
+    mdl: new Set(["driving_privileges", "document_number", "expiry_date"]),
+    ehic: new Set(["personal_administrative_number", "document_number", "authentic_source", "ending_date"]),
   };
   const terminalErrors = new Set([
     "RESULT_ALREADY_DELIVERED", "REQUEST_TERMINAL", "REQUEST_NOT_FOUND", "SESSION_REJECTED",
@@ -466,13 +484,14 @@ async function initializePortal() {
   function showControls() {
     const selected = $("use-case").value;
     const otherOrigin = selected === membership && location.origin !== membershipOrigin;
-    const kind = selected === membership ? "membership" : selected === age ? "age" : "pid";
+    const kind = useCases[selected] ?? "pid";
     const fields = ["service-name", "purpose", "controller", "recipient", "attributes"];
     fields.forEach((id, index) => { $(id).textContent = disclosure[locale][kind][index]; });
     $("basis").textContent = copy[locale].basisText;
     $("retention").textContent = copy[locale].retentionText;
     $("recipient").dataset.rp = {
       pid: "rp-syn-egov-login", age: "rp-syn-demo-membership-b", membership: "rp-syn-demo-membership-a",
+      mdl: "rp-syn-car-rental-mdl", ehic: "rp-syn-eu-health-ehic",
     }[kind];
     $("intermediary-label").hidden = $("intermediary").hidden = selected !== membership;
     $("intermediary").textContent = copy[locale].intermediaryName;

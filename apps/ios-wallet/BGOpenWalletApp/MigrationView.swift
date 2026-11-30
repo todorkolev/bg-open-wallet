@@ -159,6 +159,8 @@ struct MigrationView: View {
     private func importedDocumentName(_ type: String?) -> String {
         switch type {
         case "eu.europa.ec.eudi.pid.1": walletText("credential.pid", language)
+        case "org.iso.18013.5.1.mDL": walletText("credential.mdl", language)
+        case "urn:eudi:ehic:1": walletText("credential.ehic", language)
         case DisclosureMinimizer.ageDocumentType: walletText("credential.age", language)
         case "SyntheticMembershipCredential", "urn:bg-open-wallet:synthetic:demo-membership:1":
             walletText("credential.membership", language)

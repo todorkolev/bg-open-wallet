@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { PortalVerifierClient } from "../../../packages/rp-sdk/src/index.ts";
@@ -35,4 +36,37 @@ test("SDK rejects overdisclosure, a false age predicate and claims on non-succes
   await assert.rejects(client.takeResult(requestId, age), /BACKEND_PAYLOAD_REJECTED/);
   result = { ...valid, state: "INDETERMINATE", findingCodes: ["STALE"], claims: { age_over_18: true } };
   await assert.rejects(client.takeResult(requestId, age), /NON_SUCCESS_CLAIMS_REJECTED/);
+});
+
+test("Verifier portal UI declares plain-language BG/EN copy, disclosure metadata and exact claim allowlists for car rental and EU healthcare", () => {
+  const script = readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  for (const required of [
+    '"RP-SYN-CAR-RENTAL-MDL"',
+    '"RP-SYN-EU-HEALTH-EHIC"',
+    'mdl: "Наем на автомобил (Шофьорска книжка)"',
+    'mdl: "Car rental (Driving licence)"',
+    'ehic: "Здравно обслужване в ЕС (Европейска здравна карта)"',
+    'ehic: "EU healthcare coverage (European Health Card)"',
+    'mdl: "rp-syn-car-rental-mdl"',
+    'ehic: "rp-syn-eu-health-ehic"',
+    'mdl: new Set(["driving_privileges", "document_number", "expiry_date"])',
+    'ehic: new Set(["personal_administrative_number", "document_number", "authentic_source", "ending_date"])',
+    'driving_privileges: "Категории за управление"',
+    'driving_privileges: "Driving categories"',
+    'document_number: "Номер на документа"',
+    'document_number: "Document number"',
+    'expiry_date: "Валиден до"',
+    'expiry_date: "Expiry date"',
+    'authentic_source: "Осигурителна институция"',
+    'authentic_source: "Competent institution"',
+    'ending_date: "Срок на валидност"',
+    'ending_date: "Valid until"',
+    'UNSUPPORTED_ZKP: "Анонимната проверка за възраст не се поддържа."',
+    'UNSUPPORTED_ZKP: "Anonymous age verification is not supported."',
+  ]) {
+    assert.ok(script.includes(required), `Missing portal UI entry: ${required}`);
+  }
+  assert.doesNotMatch(script, /mdl:\s*"[^"]*\bmDL\b/);
+  assert.doesNotMatch(script, /ehic:\s*"[^"]*\bEHIC\b/);
+  assert.ok(!script.includes("localStorage") && !script.includes("sessionStorage") && !script.includes("innerHTML"));
 });

@@ -7,6 +7,7 @@ import bg.openwallet.synthetic.wallet.objectOf
 import bg.openwallet.synthetic.wallet.sha
 import bg.openwallet.synthetic.wallet.unb64
 import java.math.BigInteger
+import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -14,8 +15,13 @@ import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.ECPoint
+import java.security.spec.ECPublicKeySpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 internal fun p256(): KeyPair = KeyPairGenerator.getInstance("EC").run {
     initialize(ECGenParameterSpec("secp256r1"))
@@ -26,6 +32,24 @@ internal fun privateKey(pkcs8: ByteArray): PrivateKey =
     KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(pkcs8))
 
 internal fun utc(epochSeconds: Long): String = Instant.ofEpochSecond(epochSeconds).toString()
+
+internal fun utcDate(epochSeconds: Long): LocalDate =
+    Instant.ofEpochSecond(epochSeconds).atOffset(ZoneOffset.UTC).toLocalDate()
+
+internal fun ecPublicKeyFromCoordinates(x: ByteArray, y: ByteArray): PublicKey {
+    val curve = AlgorithmParameters.getInstance("EC").run {
+        init(ECGenParameterSpec("secp256r1"))
+        getParameterSpec(ECParameterSpec::class.java)
+    }
+    return KeyFactory.getInstance("EC").generatePublic(
+        ECPublicKeySpec(ECPoint(BigInteger(1, x), BigInteger(1, y)), curve),
+    )
+}
+
+internal fun ecPublicKeyFromJwk(jwk: Map<*, *>): PublicKey {
+    require(jwk["kty"] == "EC" && jwk["crv"] == "P-256")
+    return ecPublicKeyFromCoordinates(unb64(jwk["x"] as String), unb64(jwk["y"] as String))
+}
 
 internal fun ecJwk(key: PublicKey): Map<String, String> {
     key as ECPublicKey

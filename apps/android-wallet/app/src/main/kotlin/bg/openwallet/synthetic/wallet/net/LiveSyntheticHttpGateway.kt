@@ -932,6 +932,8 @@ internal class LiveSyntheticHttpGateway(
     }
     override suspend fun advancePid(): PidProgress = unavailable()
     override suspend fun cancelPid() = Unit
+    override suspend fun issueDrivingLicence(): WalletCredential = unavailable()
+    override suspend fun issueHealthCard(): WalletCredential = unavailable()
     override suspend fun issueProofOfAge(): ProofOfAgeResult = unavailable()
     override suspend fun removeCredential(kind: CredentialKind, id: String?) = unavailable()
     override suspend fun reviewSigning(): SigningReview = unavailable()

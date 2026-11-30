@@ -129,3 +129,6 @@ internal fun paymentFixtureLabel(key: String, value: String): Int? = null
 
 @Suppress("UNUSED_PARAMETER")
 internal fun fixtureCredentialTypeLabel(type: String?): Int? = null
+
+@Suppress("UNUSED_PARAMETER")
+internal fun claimValueLabel(id: String, value: String): Int? = null

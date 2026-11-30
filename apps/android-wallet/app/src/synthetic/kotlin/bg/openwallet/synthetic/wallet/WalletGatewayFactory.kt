@@ -13,7 +13,18 @@ import bg.openwallet.synthetic.wallet.demo.RP_AUTHORITY
 import bg.openwallet.synthetic.wallet.demo.RP_NAME
 import bg.openwallet.synthetic.wallet.demo.RP_LAWFUL_BASIS
 import bg.openwallet.synthetic.wallet.demo.BROWSER_INTERMEDIARY
+import bg.openwallet.synthetic.wallet.demo.EHIC_AUTHENTIC_SOURCE_CODE
+import bg.openwallet.synthetic.wallet.demo.EHIC_ISSUER
+import bg.openwallet.synthetic.wallet.demo.EHIC_RP_AUTHORITY
+import bg.openwallet.synthetic.wallet.demo.EHIC_RP_CONTROLLER
+import bg.openwallet.synthetic.wallet.demo.EHIC_RP_NAME
+import bg.openwallet.synthetic.wallet.demo.EHIC_RP_PURPOSE
 import bg.openwallet.synthetic.wallet.demo.INTERMEDIARY_PURPOSE
+import bg.openwallet.synthetic.wallet.demo.MDL_ISSUER
+import bg.openwallet.synthetic.wallet.demo.MDL_RP_AUTHORITY
+import bg.openwallet.synthetic.wallet.demo.MDL_RP_CONTROLLER
+import bg.openwallet.synthetic.wallet.demo.MDL_RP_NAME
+import bg.openwallet.synthetic.wallet.demo.MDL_RP_PURPOSE
 import bg.openwallet.synthetic.wallet.demo.MEMBERSHIP_TYPE
 import bg.openwallet.synthetic.wallet.demo.PAYMENT_PARTY
 import bg.openwallet.synthetic.wallet.demo.PEER_PARTY
@@ -72,6 +83,8 @@ internal class WalletGatewayFactory(application: Application, @Suppress("UNUSED_
 
 internal fun WalletCredential.localizedIssuerLabel(): Int? = when (issuer) {
     PID_ISSUER -> R.string.pid_issuer_display
+    MDL_ISSUER -> R.string.mdl_issuer_display
+    EHIC_ISSUER -> R.string.ehic_issuer_display
     AGE_ISSUER -> R.string.age_issuer_display
     else -> DemoIssuer.entries.firstOrNull { it.descriptor.id == id }?.descriptor?.localizedLabel()
 }
@@ -81,11 +94,18 @@ internal suspend fun FullFlowGateway.simulatePeer(trust: PeerTrust): Boolean =
 
 internal fun disclosurePurposeLabel(value: String): Int? = when (value) {
     RP_PURPOSE -> R.string.consent_purpose_value
+    MDL_RP_PURPOSE -> R.string.consent_purpose_mdl
+    EHIC_RP_PURPOSE -> R.string.consent_purpose_ehic
     INTERMEDIARY_PURPOSE -> R.string.full_intermediary_purpose
     else -> null
 }
 
-internal fun disclosureControllerLabel(value: String): Int? = R.string.consent_controller_value.takeIf { value == RP_CONTROLLER }
+internal fun disclosureControllerLabel(value: String): Int? = when (value) {
+    RP_CONTROLLER -> R.string.consent_controller_value
+    MDL_RP_CONTROLLER -> R.string.consent_controller_mdl
+    EHIC_RP_CONTROLLER -> R.string.consent_controller_ehic
+    else -> null
+}
 
 internal fun FullIssuer.fixtureLabel(): Int? = when (this) {
     DemoIssuer.MEMBERSHIP_A.descriptor -> R.string.full_issuer_a
@@ -97,10 +117,17 @@ internal fun FullIssuer.fixtureLabel(): Int? = when (this) {
 
 internal fun disclosureRequesterLabel(value: String): Int? = when (value) {
     RP_AUTHORITY, RP_NAME -> R.string.consent_requester_value
+    MDL_RP_AUTHORITY, MDL_RP_NAME -> R.string.consent_requester_mdl
+    EHIC_RP_AUTHORITY, EHIC_RP_NAME -> R.string.consent_requester_ehic
     BROWSER_INTERMEDIARY.name -> R.string.consent_intermediary_value
     PEER_PARTY.name -> R.string.history_party_peer
     PREDICATE_PARTY.name -> R.string.history_party_predicate
     PAYMENT_PARTY.name -> R.string.history_party_payment
+    else -> null
+}
+
+internal fun claimValueLabel(id: String, value: String): Int? = when {
+    id == "authentic_source" && value == EHIC_AUTHENTIC_SOURCE_CODE -> R.string.ehic_institution_display
     else -> null
 }
 

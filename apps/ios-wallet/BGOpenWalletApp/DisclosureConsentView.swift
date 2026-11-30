@@ -48,7 +48,7 @@ struct DisclosureConsentView: View {
                     WalletLabel(browserOnly ? "full.browser.detail" : "disclosure.choose")
                     let primaryOptions: [DisclosureScenario] = browserOnly
                         ? [.browser]
-                        : (model.state.mode == .demo ? [.standard, .proximity] : [.standard])
+                        : (model.state.mode == .demo ? [.standard, .mdlCarRental, .ehicHealthcare, .proximity] : [.standard])
                     ForEach(primaryOptions, id: \.self) { scenario in
                         WalletAction(key: "disclosure." + scenario.rawValue, prominent: scenario == .standard || scenario == .browser,
                                      disabled: model.state.isRunning(.disclosure)) {

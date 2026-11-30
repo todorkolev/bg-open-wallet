@@ -15,6 +15,8 @@ internal const val PORTAL_SESSION = "/auth/portal/session"
 internal const val PID_USE_CASE = """{"useCaseId":"RP-SYN-EGOV-LOGIN"}"""
 internal const val AGE_USE_CASE = """{"useCaseId":"RP-SYN-DEMO-MEMBERSHIP-B"}"""
 internal const val MEMBERSHIP_USE_CASE = """{"useCaseId":"RP-SYN-DEMO-MEMBERSHIP-A"}"""
+internal const val MDL_USE_CASE = """{"useCaseId":"RP-SYN-CAR-RENTAL-MDL"}"""
+internal const val EHIC_USE_CASE = """{"useCaseId":"RP-SYN-EU-HEALTH-EHIC"}"""
 
 internal class VerifierBffClient(port: Int) : AutoCloseable {
     private val endpoint = "http://127.0.0.1:$port"

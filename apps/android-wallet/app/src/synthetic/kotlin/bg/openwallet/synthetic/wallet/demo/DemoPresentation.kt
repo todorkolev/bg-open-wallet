@@ -31,6 +31,18 @@ internal const val RP_PROTOCOL_ORIGIN = "https://egov-login.rp.bg-open-wallet.te
 internal const val RP_NAME = "Synthetic e-Gov Portal"
 internal const val RP_PURPOSE = "identity_authentication"
 internal const val RP_CONTROLLER = "synthetic_e_government"
+internal const val MDL_RP_ID = "rp-syn-car-rental"
+internal const val MDL_RP_AUTHORITY = "car-rental.bg-open-wallet.test"
+internal const val MDL_RP_ORIGIN = "https://car-rental.rp.bg-open-wallet.test"
+internal const val MDL_RP_NAME = "Synthetic EU Car Rental"
+internal const val MDL_RP_PURPOSE = "car_rental_licence_check"
+internal const val MDL_RP_CONTROLLER = "synthetic_car_rental"
+internal const val EHIC_RP_ID = "rp-syn-eu-clinic"
+internal const val EHIC_RP_AUTHORITY = "eu-clinic.bg-open-wallet.test"
+internal const val EHIC_RP_ORIGIN = "https://eu-clinic.rp.bg-open-wallet.test"
+internal const val EHIC_RP_NAME = "Synthetic EU Emergency Clinic"
+internal const val EHIC_RP_PURPOSE = "eu_emergency_medical_care"
+internal const val EHIC_RP_CONTROLLER = "synthetic_eu_clinic"
 internal const val BROWSER_ORIGIN = "https://browser-handoff.bg-open-wallet.test"
 internal const val INTERMEDIARY_PURPOSE = "route_identity_request"
 internal val BROWSER_INTERMEDIARY = HistoryIntermediary(
@@ -40,14 +52,20 @@ internal const val RP_LAWFUL_BASIS = "NOT_APPLICABLE_SYNTHETIC"
 internal const val REPORT_AUTHORITY = "Synthetic Bulgarian Data Protection Authority"
 internal val REPORT_SUPERVISOR = SupervisingAuthority(REPORT_AUTHORITY, "BG", "https://rights.bg-open-wallet.test")
 
+internal interface DemoDisclosureSession {
+    val requestReference: String
+    fun submit(id: String, chosen: Set<String>): Pair<DisclosureResult, LocalHistoryRecord>
+    fun deny(id: String): LocalHistoryRecord
+}
+
 /** In-process relying party. Core pins the wire authority; the registered display authority is separate. */
-internal class DemoPresentation(private val pid: StoredCredential.Pid, private val now: () -> Long) {
+internal class DemoPresentation(private val pid: StoredCredential.Pid, private val now: () -> Long) : DemoDisclosureSession {
     private val partyKey = p256()
     private val registryKey = p256()
     private val responseKey = p256()
     private val chain = SyntheticCorePrimitives.certificate(partyKey.public, reader = true)
     private val client = OnlinePresentationClient()
-    val requestReference = reference()
+    override val requestReference = reference()
     private val nonce = reference(32)
     private val state = reference(32)
     private val issuedAt = now()
@@ -172,7 +190,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         )
     }
 
-    fun submit(id: String, chosen: Set<String>): Pair<DisclosureResult, LocalHistoryRecord> {
+    override fun submit(id: String, chosen: Set<String>): Pair<DisclosureResult, LocalHistoryRecord> {
         val request = requireNotNull(validated)
         val at = now()
         require(id == requestReference && DisclosureSelection(request.requestedClaims).allows(chosen))
@@ -193,7 +211,7 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         return DisclosureResult(recipientClaims.toSet(), encrypted) to record
     }
 
-    fun deny(id: String): LocalHistoryRecord {
+    override fun deny(id: String): LocalHistoryRecord {
         require(id == requestReference)
         val claims = requireNotNull(validated).requestedClaims
         // Denial has no core authorization object. Store the canonical refusal with only claim identifiers.
@@ -270,5 +288,223 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
             shared.fill(0)
             contentKey.fill(0)
         }
+    }
+}
+
+/** Selective-disclosure relying party session for mDL (ISO 18013-5 mDoc) and EHIC (SD-JWT VC). */
+internal class DemoSelectivePresentation(
+    private val credential: StoredCredential,
+    private val now: () -> Long,
+) : DemoDisclosureSession {
+    private val partyKey = p256()
+    private val responseKey = p256()
+    private val chain = SyntheticCorePrimitives.certificate(partyKey.public, reader = true)
+    override val requestReference = reference()
+    private val nonce = reference(32)
+    private val state = reference(32)
+    private val issuedAt = now()
+    private val expiresAt = issuedAt + 300
+    private val responseKeyId = reference()
+
+    private val isMdl = credential is StoredCredential.Mdl
+    private val rpAuthority = if (isMdl) MDL_RP_AUTHORITY else EHIC_RP_AUTHORITY
+    private val rpOrigin = if (isMdl) MDL_RP_ORIGIN else EHIC_RP_ORIGIN
+    private val rpPurpose = if (isMdl) MDL_RP_PURPOSE else EHIC_RP_PURPOSE
+    private val rpController = if (isMdl) MDL_RP_CONTROLLER else EHIC_RP_CONTROLLER
+    private val credentialType = if (isMdl) MDL_DOC_TYPE else EHIC_TYPE
+    private val requestedClaims = if (isMdl) MDL_DISCLOSURE_CLAIMS else EHIC_DISCLOSURE_CLAIMS
+    private val vpKey = if (isMdl) "mdl" else "ehic"
+    private val party = if (isMdl) {
+        HistoryParty(MDL_RP_ID, "relying-party", MDL_RP_NAME, "https://$MDL_RP_AUTHORITY", "BG")
+    } else {
+        HistoryParty(EHIC_RP_ID, "relying-party", EHIC_RP_NAME, "https://$EHIC_RP_AUTHORITY", "BG")
+    }
+    private val clientId = "x509_hash:${b64(sha(chain.leafDer))}"
+    private var fetched = false
+
+    fun fetch(): DisclosureRequest {
+        val leaf = chain.leaf()
+        val root = chain.root()
+        root.verify(root.publicKey)
+        leaf.verify(root.publicKey)
+        val dcql = mapOf("credentials" to listOf(mapOf(
+            "id" to vpKey,
+            "format" to if (isMdl) "mso_mdoc" else SD_JWT_TYPE,
+            "meta" to if (isMdl) mapOf("doctype_value" to MDL_DOC_TYPE) else mapOf("vct_values" to listOf(EHIC_TYPE)),
+            "claims" to requestedClaims.sorted().map { mapOf("id" to it, "path" to listOf(it)) },
+        )))
+        val jar = jws(
+            mapOf("alg" to "ES256", "typ" to "oauth-authz-req+jwt", "x5c" to listOf(Base64.getEncoder().encodeToString(chain.leafDer))),
+            mapOf(
+                "aud" to "https://self-issued.me/v2", "client_id" to clientId, "dcql_query" to dcql,
+                "iat" to issuedAt, "exp" to expiresAt, "nonce" to nonce, "state" to state,
+                "response_mode" to "direct_post.jwt", "response_type" to "vp_token",
+                "response_uri" to "$rpOrigin/oid4vp/response/$requestReference",
+            ),
+            partyKey.private,
+        )
+        val verifiedJar = verifyJws(jar, leaf.publicKey, "oauth-authz-req+jwt")
+        require(verifiedJar["client_id"] == clientId && verifiedJar["nonce"] == nonce && verifiedJar["state"] == state)
+        val projected = credential.project()
+        val orderedClaims = linkedMapOf<String, DisclosureValue>()
+        for (claim in requestedClaims) {
+            orderedClaims[claim] = projected.claims.getValue(claim)
+        }
+        fetched = true
+        return DisclosureRequest.Consent(
+            requestReference, rpAuthority, rpPurpose, rpController,
+            listOf(rpAuthority), 0L, RP_LAWFUL_BASIS, orderedClaims,
+        )
+    }
+
+    override fun submit(id: String, chosen: Set<String>): Pair<DisclosureResult, LocalHistoryRecord> {
+        require(fetched && id == requestReference && DisclosureSelection(requestedClaims).allows(chosen))
+        val at = now()
+        val projected = credential.project()
+        if (at >= expiresAt || at >= projected.validUntil) throw DisclosureExpired()
+        val presentationToken = when (credential) {
+            is StoredCredential.Mdl -> b64(credential.present(chosen, nonce, clientId))
+            is StoredCredential.Ehic -> credential.present(chosen, nonce, clientId, at)
+            else -> error("Unsupported credential for selective presentation")
+        }
+        val encrypted = encryptResponse(presentationToken)
+        verifyAtRelyingParty(encrypted, chosen)
+        fetched = false
+        val record = LocalHistoryRecord(
+            HistoryEnvelope(reference(), utc(at), TransactionType.Presentation, TransactionResult.Completed),
+            PresentationPayload(
+                party, false, null, "$rpOrigin/registration", listOf(rpPurpose),
+                listOf("$rpOrigin/privacy"), REPORT_SUPERVISOR, listOf(credentialType),
+                chosen.sorted(), chosen.sorted(), null,
+            ),
+        )
+        return DisclosureResult(chosen.toSet(), encrypted) to record
+    }
+
+    override fun deny(id: String): LocalHistoryRecord {
+        require(fetched && id == requestReference)
+        fetched = false
+        return LocalHistoryRecord(
+            HistoryEnvelope(reference(), utc(now()), TransactionType.Presentation, TransactionResult.NotCompleted),
+            PresentationPayload(
+                party, false, null, "$rpOrigin/registration", listOf(rpPurpose),
+                listOf("$rpOrigin/privacy"), REPORT_SUPERVISOR, listOf(credentialType),
+                requestedClaims.sorted(), emptyList(), "user_denied",
+            ),
+        )
+    }
+
+    private fun encryptResponse(presentationToken: String): ByteArray {
+        val ephemeral = p256()
+        val apu = OsCsprng.next(16)
+        val iv = OsCsprng.next(12)
+        val apv = nonce.toByteArray(Charsets.UTF_8)
+        val protected = b64(json(mapOf(
+            "alg" to "ECDH-ES", "apu" to b64(apu), "apv" to b64(apv), "enc" to "A256GCM",
+            "epk" to ecJwk(ephemeral.public), "kid" to responseKeyId,
+        )))
+        val plaintext = json(mapOf("state" to state, "vp_token" to mapOf(vpKey to listOf(presentationToken))))
+        val shared = KeyAgreement.getInstance("ECDH").run {
+            init(ephemeral.private)
+            doPhase(responseKey.public, true)
+            generateSecret()
+        }
+        val cek = deriveA256GcmKey(shared, apu, apv)
+        return try {
+            val encrypted = Cipher.getInstance("AES/GCM/NoPadding").run {
+                init(Cipher.ENCRYPT_MODE, SecretKeySpec(cek, "AES"), GCMParameterSpec(128, iv))
+                updateAAD(protected.toByteArray(Charsets.US_ASCII))
+                doFinal(plaintext)
+            }
+            val ciphertext = encrypted.copyOfRange(0, encrypted.size - 16)
+            val tag = encrypted.copyOfRange(encrypted.size - 16, encrypted.size)
+            "$protected..${b64(iv)}.${b64(ciphertext)}.${b64(tag)}".toByteArray(Charsets.US_ASCII)
+        } finally {
+            plaintext.fill(0)
+            shared.fill(0)
+            cek.fill(0)
+        }
+    }
+
+    private fun verifyAtRelyingParty(compact: ByteArray, expectedClaims: Set<String>) {
+        val parts = compact.toString(Charsets.US_ASCII).split('.')
+        require(parts.size == 5 && parts[1].isEmpty())
+        val header = objectOf(unb64(parts[0]))
+        require(header["alg"] == "ECDH-ES" && header["enc"] == "A256GCM")
+        val epk = header.getValue("epk") as Map<*, *>
+        val peer = ecPublicKeyFromJwk(epk)
+        val shared = KeyAgreement.getInstance("ECDH").run {
+            init(responseKey.private)
+            doPhase(peer, true)
+            generateSecret()
+        }
+        val contentKey = deriveA256GcmKey(shared, unb64(header.getValue("apu") as String), unb64(header.getValue("apv") as String))
+        try {
+            val plaintext = Cipher.getInstance("AES/GCM/NoPadding").run {
+                init(Cipher.DECRYPT_MODE, SecretKeySpec(contentKey, "AES"), GCMParameterSpec(128, unb64(parts[2])))
+                updateAAD(parts[0].toByteArray(Charsets.US_ASCII))
+                doFinal(unb64(parts[3]) + unb64(parts[4]))
+            }
+            try {
+                val decoded = objectOf(plaintext)
+                require(decoded["state"] == state)
+                val vpToken = decoded.getValue("vp_token") as Map<*, *>
+                val token = (vpToken[vpKey] as List<*>).single() as String
+                when (credential) {
+                    is StoredCredential.Mdl -> {
+                        val disclosed = StoredMdoc.verifySelectivePresentation(
+                            unb64(token),
+                            bg.openwallet.synthetic.wallet.publicKey(credential.issuerSpki),
+                            credential.mdoc.issuerRoot,
+                            MDL_DOC_TYPE,
+                            expectedClaims,
+                            nonce,
+                            clientId,
+                        )
+                        require(disclosed.keys == expectedClaims)
+                    }
+                    is StoredCredential.Ehic -> {
+                        val segments = token.split('~')
+                        require(segments.size >= 3)
+                        val issuerJwt = segments.first()
+                        val kbJwt = segments.last()
+                        val disclosures = segments.subList(1, segments.lastIndex)
+                        val issuerPayload = verifyJws(
+                            issuerJwt,
+                            bg.openwallet.synthetic.wallet.publicKey(credential.issuerSpki),
+                            SD_JWT_TYPE,
+                        )
+                        require(issuerPayload["vct"] == EHIC_TYPE && issuerPayload["_sd_alg"] == "sha-256")
+                        val allowedDigests = (issuerPayload["_sd"] as List<*>).filterIsInstance<String>().toSet()
+                        val disclosedNames = disclosures.map { encoded ->
+                            require(b64(sha(encoded.toByteArray())) in allowedDigests)
+                            val array = SyntheticCorePrimitives.decode(unb64(encoded)) as List<*>
+                            require(array.size == 3)
+                            array[1] as String
+                        }.toSet()
+                        require(disclosedNames == expectedClaims)
+                        val holderPublic = ecPublicKeyFromJwk((issuerPayload.getValue("cnf") as Map<*, *>)["jwk"] as Map<*, *>)
+                        val kbPayload = verifyJws(kbJwt, holderPublic, "kb+jwt")
+                        val prefix = (listOf(issuerJwt) + disclosures).joinToString("~", postfix = "~")
+                        require(kbPayload["aud"] == clientId && kbPayload["nonce"] == nonce &&
+                            kbPayload["sd_hash"] == b64(sha(prefix.toByteArray())))
+                    }
+                    else -> error("Unsupported credential")
+                }
+            } finally {
+                plaintext.fill(0)
+            }
+        } finally {
+            shared.fill(0)
+            contentKey.fill(0)
+        }
+    }
+
+    private fun deriveA256GcmKey(shared: ByteArray, apu: ByteArray, apv: ByteArray): ByteArray {
+        fun lengthPrefix(value: ByteArray) = ByteBuffer.allocate(4).putInt(value.size).array() + value
+        return sha(
+            byteArrayOf(0, 0, 0, 1) + shared + lengthPrefix("A256GCM".toByteArray()) +
+                lengthPrefix(apu) + lengthPrefix(apv) + ByteBuffer.allocate(4).putInt(256).array(),
+        )
     }
 }

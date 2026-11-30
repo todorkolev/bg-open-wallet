@@ -5,25 +5,119 @@ struct DocumentsView: View {
     let model: WalletViewModel
 
     var body: some View {
+        let realDocuments = model.state.snapshot.documents.filter { $0.kind != .age }
         WalletPage {
             if !model.state.snapshot.isActive {
                 WalletCard {
                     WalletStatus(key: "error.ACTIVATION_PENDING", icon: "lock", tint: .orange)
                     WalletAction(key: "activation.start") { model.open(.activation) }
                 }
-            } else if model.state.snapshot.documents.isEmpty {
-                WalletCard {
-                    WalletLabel("documents.empty")
+            } else {
+                if realDocuments.isEmpty {
+                    WalletCard {
+                        WalletLabel("documents.empty")
+                        WalletAction(key: "quick.issue", icon: "plus") { model.open(.issuance) }
+                    }
+                } else {
+                    ForEach(realDocuments) { document in
+                        DocumentCard(item: document, claims: model.state.snapshot.documentClaims[document.id]) {
+                            model.open(.document(document.id))
+                        }
+                    }
                     WalletAction(key: "quick.issue", icon: "plus") { model.open(.issuance) }
                 }
-            } else {
-                ForEach(model.state.snapshot.documents) { document in
-                    DocumentCard(item: document, claims: model.state.snapshot.documentClaims[document.id]) {
-                        model.open(.document(document.id))
+                WalletSectionTitle("documents.privacy")
+                AgePrivacyRow(model: model, compact: false)
+            }
+        }
+    }
+}
+
+struct AgePrivacyRow: View {
+    let model: WalletViewModel
+    let compact: Bool
+    @Environment(\.walletLanguage) private var language
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = context.date
+            let ageDoc = model.state.snapshot.documents.first(where: { $0.kind == .age && $0.isValid(at: now) })
+            let hasValidPID = model.state.snapshot.documents.contains(where: { $0.kind == .pid && $0.isValid(at: now) })
+            let remaining = ageDoc.map { $0.remainingCount ?? $0.count } ?? 0
+            let isReady = ageDoc != nil && remaining > 0
+
+            WalletCard {
+                Button {
+                    if isReady {
+                        model.open(.feature(.agePredicate))
+                    } else {
+                        model.open(.issuance)
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: isReady ? "checkmark.seal.fill" : "checkmark.seal")
+                            .font(.title3)
+                            .foregroundStyle(isReady ? WalletTheme.teal : .secondary)
+                            .frame(width: 36, height: 36)
+                            .background((isReady ? WalletTheme.teal : Color.secondary).opacity(0.12),
+                                        in: RoundedRectangle(cornerRadius: 10))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            WalletLabel(compact ? "age.privacy.homeTitle" : "age.privacy.title")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(statusText(ageDoc: ageDoc, remaining: remaining, hasValidPID: hasValidPID))
+                                .font(.caption)
+                                .foregroundStyle(isReady ? WalletTheme.teal : .secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.forward")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("age-privacy-row")
+
+                if !compact {
+                    WalletLabel("age.privacy.description")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let ageDoc {
+                        Divider()
+                        Button {
+                            model.open(.document(ageDoc.id))
+                        } label: {
+                            HStack {
+                                WalletLabel("documents.detail")
+                                    .font(.caption.weight(.semibold))
+                                Spacer()
+                                Image(systemName: "chevron.forward")
+                                    .font(.caption2)
+                                    .accessibilityHidden(true)
+                            }
+                            .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("document-age")
                     }
                 }
-                WalletAction(key: "quick.issue", icon: "plus") { model.open(.issuance) }
             }
+        }
+    }
+
+    private func statusText(ageDoc: WalletDocument?, remaining: Int, hasValidPID: Bool) -> String {
+        if ageDoc != nil && remaining > 0 {
+            return String(format: walletText("age.privacy.readyCount", language), remaining)
+        } else if ageDoc != nil {
+            return walletText("age.privacy.empty", language)
+        } else if hasValidPID {
+            return walletText("age.privacy.prepare", language)
+        } else {
+            return walletText("age.privacy.autoHint", language)
         }
     }
 }
@@ -57,8 +151,20 @@ struct DocumentCard: View {
                         .font(.caption.bold())
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(.white.opacity(0.18), in: Capsule())
-                        .foregroundStyle(.white)
+                        .background(badgeBackground, in: Capsule())
+                        .foregroundStyle(badgeForeground)
+                }
+                if item.kind == .mdl && !drivingCategories.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(drivingCategories, id: \.self) { category in
+                            Text(verbatim: category)
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3)
+                                .background(.white.opacity(0.20), in: Capsule())
+                                .foregroundStyle(.white)
+                        }
+                    }
                 }
                 Divider().overlay(.white.opacity(0.20))
                 HStack(alignment: .center) {
@@ -90,6 +196,9 @@ struct DocumentCard: View {
                         Color(red: 0.94, green: 0.27, blue: 0.27).opacity(0.85)
                     }
                     .frame(height: 3)
+                } else if item.kind == .ehic {
+                    WalletTheme.ehicGold.opacity(0.90)
+                        .frame(height: 3)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 22))
@@ -99,24 +208,39 @@ struct DocumentCard: View {
         .accessibilityIdentifier(item.kind == .membership ? "document-membership-" + item.id : "document-" + item.kind.rawValue)
     }
 
+    private var holderName: String? {
+        guard let claims else { return nil }
+        let parts = ["given_name", "family_name"].compactMap { claims[$0]?.displayValue(locale: language) }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    private var drivingCategories: [String] {
+        guard let raw = claims?["driving_privileges"]?.displayValue(locale: language) else { return [] }
+        return raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
     private var subtitle: String {
         switch item.kind {
         case .membership:
             return item.issuerLocalizationKey.map { walletText($0, language, fallback: item.issuer) } ?? item.issuer
         case .pid:
-            if let claims {
-                let parts = ["given_name", "family_name"].compactMap { claims[$0]?.displayValue(locale: language) }
-                if !parts.isEmpty { return parts.joined(separator: " ") }
-            }
-            return item.formats.joined(separator: " + ")
+            return holderName ?? walletText("credential.pid.subtitle", language)
+        case .mdl:
+            return holderName ?? walletText("credential.mdl.subtitle", language)
+        case .ehic:
+            let source = claims?["authentic_source"]?.displayValue(locale: language)
+            let parts = [holderName, source].compactMap { $0 }
+            return parts.isEmpty ? walletText("credential.ehic.subtitle", language) : parts.joined(separator: " · ")
         case .age:
-            return item.formats.joined(separator: " + ")
+            return walletText("age.privacy.description", language)
         }
     }
 
     private var gradientColors: [Color] {
         switch item.kind {
         case .pid: [WalletTheme.navy, WalletTheme.navyLight]
+        case .mdl: [WalletTheme.mdlStart, WalletTheme.mdlEnd]
+        case .ehic: [WalletTheme.ehicStart, WalletTheme.ehicEnd]
         case .age: [WalletTheme.emeraldStart, WalletTheme.emeraldEnd]
         case .membership: [WalletTheme.slateStart, WalletTheme.slateEnd]
         }
@@ -125,14 +249,26 @@ struct DocumentCard: View {
     private var badgeKey: String {
         switch item.kind {
         case .pid: "credential.badge.pid"
+        case .mdl: "credential.badge.mdl"
+        case .ehic: "credential.badge.ehic"
         case .age: "credential.badge.age"
         case .membership: "credential.badge.membership"
         }
     }
 
+    private var badgeBackground: Color {
+        item.kind == .ehic ? WalletTheme.ehicGold.opacity(0.28) : .white.opacity(0.18)
+    }
+
+    private var badgeForeground: Color {
+        item.kind == .ehic ? WalletTheme.ehicGold : .white
+    }
+
     private var icon: String {
         switch item.kind {
         case .pid: "person.text.rectangle"
+        case .mdl: "car.fill"
+        case .ehic: "cross.case.fill"
         case .age: "checkmark.seal"
         case .membership: "person.2"
         }
@@ -156,6 +292,8 @@ struct IssuanceView: View {
                 WalletCard {
                     WalletSectionTitle("credential.pid")
                     WalletLabel("issuance.pid.detail")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                     if let step, step != .active {
                         WalletStatus(key: stepKey(step), icon: "clock", tint: .orange)
                         WalletAction(key: "issuance.advance", icon: "arrow.right", disabled: model.state.isRunning(.issuance)) {
@@ -181,13 +319,31 @@ struct IssuanceView: View {
                     }
                 }
                 WalletCard {
-                    WalletSectionTitle("credential.age")
+                    WalletSectionTitle("credential.mdl")
+                    WalletLabel("issuance.mdl.detail")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        ageAvailability(at: context.date)
+                        mdlAvailability(at: context.date)
+                    }
+                }
+                WalletCard {
+                    WalletSectionTitle("credential.ehic")
+                    WalletLabel("issuance.ehic.detail")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        ehicAvailability(at: context.date)
                     }
                 }
                 WalletCard {
                     WalletRow(key: "credential.membership", icon: "person.2") { model.open(.feature(.issuers)) }
+                }
+                WalletCard {
+                    WalletSectionTitle("age.privacy.title")
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        ageAvailability(at: context.date)
+                    }
                 }
             }
         }
@@ -226,15 +382,41 @@ struct IssuanceView: View {
     }
 
     @ViewBuilder
+    private func mdlAvailability(at now: Date) -> some View {
+        if model.state.snapshot.documents.contains(where: { $0.kind == .mdl && $0.isValid(at: now) }) {
+            WalletStatus(key: "credential.valid", icon: "checkmark.circle", tint: .green)
+        } else {
+            WalletAction(key: "issuance.mdl", icon: "car.fill",
+                         disabled: model.state.isRunning(.issuance)) {
+                Task { _ = await model.perform(.issuance) { try await $0.issueMDL() } }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func ehicAvailability(at now: Date) -> some View {
+        if model.state.snapshot.documents.contains(where: { $0.kind == .ehic && $0.isValid(at: now) }) {
+            WalletStatus(key: "credential.valid", icon: "checkmark.circle", tint: .green)
+        } else {
+            WalletAction(key: "issuance.ehic", icon: "cross.case.fill",
+                         disabled: model.state.isRunning(.issuance)) {
+                Task { _ = await model.perform(.issuance) { try await $0.issueEHIC() } }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func ageAvailability(at now: Date) -> some View {
         let hasValidPID = model.state.snapshot.documents.contains(where: { $0.kind == .pid && $0.isValid(at: now) })
-        if model.state.snapshot.documents.contains(where: { $0.kind == .age && $0.isValid(at: now) }) {
-            WalletStatus(key: "credential.valid", icon: "checkmark.circle", tint: .green)
+        let validAge = model.state.snapshot.documents.first(where: { $0.kind == .age && $0.isValid(at: now) })
+        let remaining = validAge.map { $0.remainingCount ?? $0.count } ?? 0
+        if validAge != nil && remaining > 0 {
+            WalletStatus(key: "issuance.age.autoReady", icon: "checkmark.seal.fill", tint: .green)
         } else {
             WalletLabel(hasValidPID ? "issuance.age.ready" : "issuance.age.detail")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            WalletAction(key: "issuance.age", icon: "plus.circle",
+            WalletAction(key: "issuance.age", icon: "arrow.clockwise", prominent: false,
                          disabled: !hasValidPID || model.state.isRunning(.issuance)) {
                 Task { _ = await model.perform(.issuance) { try await $0.issueAge() } }
             }

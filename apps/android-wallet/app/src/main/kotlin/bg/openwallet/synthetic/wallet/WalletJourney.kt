@@ -31,6 +31,8 @@ internal class WalletNavigation {
     var shareFromFull by mutableStateOf(false)
     var recordId by mutableStateOf<String?>(null)
     var pid by mutableStateOf<PidProgress?>(null)
+    var mdl by mutableStateOf<WalletCredential?>(null)
+    var ehic by mutableStateOf<WalletCredential?>(null)
     var age by mutableStateOf<ProofOfAgeResult?>(null)
     var handoffKind by mutableStateOf(HandoffKind.SELF_CARE)
 }

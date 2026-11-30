@@ -16,12 +16,34 @@ import java.security.PublicKey
 
 internal const val PID_ISSUER = "Synthetic BG PID Provider"
 internal const val AGE_ISSUER = "Synthetic BG Age Attestation Provider"
+internal const val MDL_ISSUER = "Ministry of Interior (sample issuer)"
+internal const val EHIC_ISSUER = "NHIF · European Health Insurance Card (sample issuer)"
 internal const val PID_TYPE = "urn:eudi:pid:1"
 internal const val PID_MDOC_TYPE = "eu.europa.ec.eudi.pid.1"
+internal const val MDL_DOC_TYPE = "org.iso.18013.5.1.mDL"
+internal const val EHIC_TYPE = "urn:eudi:ehic:1"
 internal const val PID_AUTHORITY = "https://pid.bg-open-wallet.test"
+internal const val MDL_AUTHORITY = "https://mdl.bg-open-wallet.test"
+internal const val EHIC_AUTHORITY = "https://ehic.bg-open-wallet.test"
 internal val PID_PROVIDER = HistoryParty("synthetic-bg-pid", "provider", PID_ISSUER, PID_AUTHORITY, "BG")
+internal val MDL_PROVIDER = HistoryParty("synthetic-bg-mdl", "provider", MDL_ISSUER, MDL_AUTHORITY, "BG")
+internal val EHIC_PROVIDER = HistoryParty("synthetic-bg-ehic", "provider", EHIC_ISSUER, EHIC_AUTHORITY, "BG")
 internal val PID_CLAIMS = setOf("family_name", "given_name", "personal_administrative_number")
-private const val PID_SD_TYPE = "dc+sd-jwt"
+internal val MDL_CLAIMS = setOf(
+    "family_name", "given_name", "document_number", "driving_privileges",
+    "issuing_country", "issue_date", "expiry_date",
+)
+internal val MDL_DISCLOSURE_CLAIMS = setOf("driving_privileges", "document_number", "expiry_date")
+internal val EHIC_CLAIMS = setOf(
+    "family_name", "given_name", "personal_administrative_number", "document_number",
+    "authentic_source", "issuing_country", "ending_date",
+)
+internal val EHIC_DISCLOSURE_CLAIMS = setOf(
+    "document_number", "authentic_source", "personal_administrative_number", "ending_date",
+)
+internal const val EHIC_AUTHENTIC_SOURCE_CODE = "BG-NHIF-1000"
+internal const val SD_JWT_TYPE = "dc+sd-jwt"
+private const val PID_SD_TYPE = SD_JWT_TYPE
 
 /** Signed on-device provider fixtures exercise the core binding checks and exact format gate. */
 internal class DemoPidTransaction(
@@ -297,13 +319,131 @@ internal sealed interface StoredCredential {
             val verified = verifiedCredentials()
             val first = verified.first()
             val pool = ProofOfAgeGenerationStore(generation(verified))
+            val available = privateKeys.count { it.isNotEmpty() }
             return WalletCredential(
                 kind, first.getValue("issuer") as String, first.getValue("iat") as Long,
                 first.getValue("exp") as Long, mapOf(DisclosureMinimizer.AGE_ATTRIBUTE to BooleanDisclosureValue(true)),
-                generation = pool.snapshot(), batchCount = verified.size,
+                generation = pool.snapshot(), batchCount = verified.size, remainingCount = available,
             )
         }
     }
+
+    data class Mdl(
+        val issuerSpki: ByteArray,
+        val mdoc: StoredMdoc,
+        val holderPrivate: ByteArray,
+    ) : StoredCredential {
+        override val kind = CredentialKind.MDL
+
+        override fun project(): WalletCredential {
+            val verified = mdoc.verify(publicKey(issuerSpki), MDL_DOC_TYPE, MDL_CLAIMS)
+            val ordered = linkedMapOf<String, DisclosureValue>()
+            for (key in MDL_CLAIMS) {
+                ordered[key] = TextDisclosureValue(verified.claims.getValue(key))
+            }
+            return WalletCredential(kind, MDL_ISSUER, verified.from, verified.until, ordered)
+        }
+
+        fun present(fields: Set<String>, nonce: String, audience: String): ByteArray =
+            mdoc.presentSelective(fields, privateKey(holderPrivate), nonce, audience, MDL_DOC_TYPE)
+    }
+
+    data class Ehic(
+        val issuerSpki: ByteArray,
+        val sdJwt: String,
+        val holderPrivate: ByteArray,
+    ) : StoredCredential {
+        override val kind = CredentialKind.EHIC
+
+        override fun project(): WalletCredential {
+            val key = publicKey(issuerSpki)
+            val sdFields = verifyJws(sdJwt.substringBefore('~'), key, SD_JWT_TYPE)
+            val decoded = disclosures()
+            val ordered = linkedMapOf<String, DisclosureValue>()
+            for (claim in EHIC_CLAIMS) {
+                ordered[claim] = TextDisclosureValue(decoded.getValue(claim).second)
+            }
+            require(decoded.keys == EHIC_CLAIMS)
+            require(sdFields["vct"] == EHIC_TYPE && sdFields["iss"] == EHIC_AUTHORITY && sdFields["issuer_name"] == EHIC_ISSUER)
+            val holderJwk = (sdFields.getValue("cnf") as Map<*, *>)["jwk"] as Map<*, *>
+            ecPublicKeyFromJwk(holderJwk)
+            return WalletCredential(
+                kind, sdFields.getValue("issuer_name") as String,
+                sdFields.getValue("iat") as Long, sdFields.getValue("exp") as Long,
+                ordered,
+            )
+        }
+
+        fun present(fields: Set<String>, nonce: String, audience: String, now: Long): String {
+            val disclosed = disclosures().filterKeys { it in fields }
+            require(disclosed.keys == fields)
+            val prefix = (listOf(sdJwt.substringBefore('~')) + disclosed.values.map { it.first }).joinToString("~", postfix = "~")
+            val binding = jws(
+                mapOf("alg" to "ES256", "typ" to "kb+jwt"),
+                mapOf("aud" to audience, "nonce" to nonce, "iat" to now, "sd_hash" to b64(sha(prefix.toByteArray()))),
+                privateKey(holderPrivate),
+            )
+            return prefix + binding
+        }
+
+        private fun disclosures(): Map<String, Pair<String, String>> {
+            val parts = sdJwt.split('~')
+            require(parts.last().isEmpty())
+            val signed = verifyJws(parts.first(), publicKey(issuerSpki), SD_JWT_TYPE)
+            val disclosures = parts.subList(1, parts.lastIndex)
+            require(signed["_sd_alg"] == "sha-256")
+            require(disclosures.map { b64(sha(it.toByteArray())) }.sorted() == signed["_sd"])
+            return disclosures.associateWith { encoded ->
+                SyntheticDisclosure.decode(encoded)
+            }.map { (encoded, disclosure) -> disclosure.first to (encoded to disclosure.second) }.toMap()
+        }
+    }
+}
+
+internal fun issueMdl(at: Long): StoredCredential.Mdl {
+    val issuer = p256()
+    val holder = p256()
+    val issued = utcDate(at)
+    val claims = linkedMapOf(
+        "family_name" to "Testova",
+        "given_name" to "Mila",
+        "document_number" to "BG284719034",
+        "driving_privileges" to "AM,B",
+        "issuing_country" to "BG",
+        "issue_date" to issued.toString(),
+        "expiry_date" to issued.plusYears(10).toString(),
+    )
+    val mdoc = StoredMdoc.issue(issuer, holder.public, claims, at, at + 86_400, MDL_DOC_TYPE)
+    return StoredCredential.Mdl(issuer.public.encoded, mdoc, holder.private.encoded).also { it.project() }
+}
+
+internal fun issueEhic(at: Long): StoredCredential.Ehic {
+    val issuer = p256()
+    val holder = p256()
+    val issued = utcDate(at)
+    val claims = linkedMapOf(
+        "family_name" to "Testova",
+        "given_name" to "Mila",
+        "personal_administrative_number" to "SYN-BG-0001",
+        "document_number" to "80100001234567890123",
+        "authentic_source" to EHIC_AUTHENTIC_SOURCE_CODE,
+        "issuing_country" to "BG",
+        "ending_date" to issued.plusYears(1).toString(),
+    )
+    val disclosures = claims.map { (name, value) -> b64(json(listOf(reference(), name, value))) }
+    val header = mapOf("alg" to "ES256", "typ" to SD_JWT_TYPE)
+    val payload = mapOf(
+        "iss" to EHIC_AUTHORITY,
+        "issuer_name" to EHIC_ISSUER,
+        "vct" to EHIC_TYPE,
+        "iat" to at,
+        "exp" to at + 86_400,
+        "_sd_alg" to "sha-256",
+        "_sd" to disclosures.map { b64(sha(it.toByteArray())) }.sorted(),
+        "cnf" to mapOf("jwk" to ecJwk(holder.public)),
+    )
+    val sdJwt = (listOf(jws(header, payload, issuer.private)) + disclosures).joinToString("~", postfix = "~")
+    return StoredCredential.Ehic(issuer.public.encoded, sdJwt, holder.private.encoded).also { it.project() }
 }
 
 private object SyntheticDisclosure {

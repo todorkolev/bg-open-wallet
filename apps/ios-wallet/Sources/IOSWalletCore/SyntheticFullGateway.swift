@@ -347,15 +347,44 @@ extension SyntheticDemoGateway {
     }
 
     private func migrationInfo(_ document: WalletDocument) -> MigrationCredentialInfo {
-        if document.kind == .membership, let issuer = FullIssuer(rawValue: document.issuer) { return membershipIssuer.info(for: issuer) }
-        let isPID = document.kind == .pid
-        return MigrationCredentialInfo(
-            credentialIdentifier: isPID ? "eu.europa.ec.eudi.pid.1" : DisclosureMinimizer.ageDocumentType,
-            format: "mso_mdoc", issuerIdentifier: [.init(type: "synthetic", identifier: isPID ? "pid" : "age")],
-            issuerType: isPID ? "PIDProvider" : "NonQEAAProvider",
-            issuerName: isPID ? "Synthetic Bulgarian PID Issuer" : "Synthetic Proof of Age Issuer",
-            supplyPointURL: isPID ? "https://pid.bg-open-wallet.test" : "https://attest.bg-open-wallet.test"
-        )
+        switch document.kind {
+        case .membership:
+            if let issuer = FullIssuer(rawValue: document.issuer) { return membershipIssuer.info(for: issuer) }
+            return MigrationCredentialInfo(
+                credentialIdentifier: DemoMembershipIssuer.type, format: "jwt_vc_json",
+                issuerIdentifier: [.init(type: "synthetic", identifier: document.issuer)],
+                issuerType: "NonQEAAProvider", issuerName: document.issuer,
+                supplyPointURL: DemoMembershipIssuer.origin
+            )
+        case .pid:
+            return MigrationCredentialInfo(
+                credentialIdentifier: "eu.europa.ec.eudi.pid.1", format: "mso_mdoc",
+                issuerIdentifier: [.init(type: "synthetic", identifier: "pid")],
+                issuerType: "PIDProvider", issuerName: "Synthetic Bulgarian PID Issuer",
+                supplyPointURL: "https://pid.bg-open-wallet.test"
+            )
+        case .mdl:
+            return MigrationCredentialInfo(
+                credentialIdentifier: DemoMDLIssuer.docType, format: "mso_mdoc",
+                issuerIdentifier: [.init(type: "synthetic", identifier: "mdl")],
+                issuerType: "QEAAProvider", issuerName: "Synthetic Bulgarian Driving Licence Issuer",
+                supplyPointURL: DemoMDLIssuer.issuerURI
+            )
+        case .ehic:
+            return MigrationCredentialInfo(
+                credentialIdentifier: DemoEHICIssuer.vct, format: "dc+sd-jwt",
+                issuerIdentifier: [.init(type: "synthetic", identifier: "ehic")],
+                issuerType: "PubEAAProvider", issuerName: "Synthetic Bulgarian Health Insurance Issuer",
+                supplyPointURL: DemoEHICIssuer.issuerURI
+            )
+        case .age:
+            return MigrationCredentialInfo(
+                credentialIdentifier: DisclosureMinimizer.ageDocumentType, format: "mso_mdoc",
+                issuerIdentifier: [.init(type: "synthetic", identifier: "age")],
+                issuerType: "NonQEAAProvider", issuerName: "Synthetic Proof of Age Issuer",
+                supplyPointURL: "https://attest.bg-open-wallet.test"
+            )
+        }
     }
 
     private func recorded<T>(_ kind: ActivityKind, denied: Bool = false, run: () throws -> T) throws -> T {

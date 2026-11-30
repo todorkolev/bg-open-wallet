@@ -241,10 +241,11 @@ private final class CapturedPresentation: @unchecked Sendable {
     #expect(try await gateway.beginPID(.standard) == .mdocPending)
     #expect(try await gateway.advancePID() == .sdJWTPending)
     #expect(try await gateway.advancePID() == .pairPending)
-    #expect(await gateway.snapshot().documents.map(\.id) == [pid.id])
+    #expect(await gateway.snapshot().documents.first(where: { $0.kind == .pid })?.id == pid.id)
     #expect(try await gateway.advancePID() == .active)
-    #expect(await gateway.snapshot().documents.count == 1)
-    #expect(await gateway.snapshot().documents.first?.id != pid.id)
+    #expect(await gateway.snapshot().documents.map(\.kind) == [.pid, .age])
+    let refreshedPID = try #require(await gateway.snapshot().documents.first(where: { $0.kind == .pid }))
+    #expect(refreshedPID.id != pid.id)
 
     let configuration = try #require(PIDContract.configurationByFormat[.sdJWTVC])
     var vault = try JSONDecoder().decode(DemoVault.self, from: #require(try storage.load(.vault)))
@@ -258,7 +259,7 @@ private final class CapturedPresentation: @unchecked Sendable {
     try storage.save(JSONEncoder().encode(vault), partition: .vault)
     let disturbed = try SyntheticDemoGateway(storage: storage, clock: clock.read)
     await #expect(throws: WalletIssue.invalidSignature) { try await disturbed.requestDisclosure(.standard) }
-    #expect(await disturbed.snapshot().documentClaims.isEmpty)
+    #expect(await disturbed.snapshot().documentClaims[refreshedPID.id] == nil)
 }
 
 private func decryptAuditPresentation(_ compact: Data, recipient: WalletECDSAKey) throws -> [String: String] {

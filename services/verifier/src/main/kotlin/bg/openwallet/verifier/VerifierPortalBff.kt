@@ -14,6 +14,8 @@ private const val PORTAL_COOKIE = "__Host-bgow-verifier"
 private const val SESSION_SECONDS = 900L
 private const val SESSION_RENEWAL_SECONDS = REQUEST_TTL_SECONDS + 15
 private const val PID_USE_CASE_ID = "RP-SYN-EGOV-LOGIN"
+private const val MDL_USE_CASE_ID = "RP-SYN-CAR-RENTAL-MDL"
+private const val EHIC_USE_CASE_ID = "RP-SYN-EU-HEALTH-EHIC"
 private const val CAPABILITIES_PATH = "/api/portal/capabilities"
 private const val ASSISTED_START = "/api/portal/assisted/start"
 private const val ASSISTED_COMPLETE = "/api/portal/assisted/complete"
@@ -25,10 +27,16 @@ private val PORTAL_INTENTS = mapOf(
     PID_USE_CASE_ID to PresentationIntent("ONLINE_OPENID4VP", ACTIVE_ROUTE_POLICIES.getValue("ONLINE_OPENID4VP").claims),
     "RP-SYN-DEMO-MEMBERSHIP-B" to PresentationIntent(AGE_PROOF_ROUTE, setOf("age_at_least_18")),
     "RP-SYN-DEMO-MEMBERSHIP-A" to PresentationIntent(BROWSER_INTERMEDIARY_ROUTE, setOf("given_name", "member")),
+    MDL_USE_CASE_ID to PresentationIntent(MDL_CAR_RENTAL_ROUTE, setOf("driving_privileges", "document_number", "expiry_date")),
+    EHIC_USE_CASE_ID to PresentationIntent(
+        EHIC_HEALTH_ROUTE,
+        setOf("personal_administrative_number", "document_number", "authentic_source", "ending_date"),
+    ),
 )
 
 internal fun configuredPortalUseCases(): Set<String> =
-    System.getenv("BGOW_VERIFIER_PORTAL_USE_CASES")?.split(',')?.toSet() ?: setOf(PID_USE_CASE_ID)
+    System.getenv("BGOW_VERIFIER_PORTAL_USE_CASES")?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)?.toSet()
+        ?: setOf(PID_USE_CASE_ID)
 
 /** The backend lock protects browser bindings and their matching verifier requests. */
 internal class PortalSessions(key: ByteArray) {

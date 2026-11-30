@@ -65,6 +65,11 @@ enum WalletTheme {
     static let teal = Color(red: 0.078, green: 0.376, blue: 0.302)
     static let emeraldStart = Color(red: 0.055, green: 0.294, blue: 0.231)
     static let emeraldEnd = Color(red: 0.090, green: 0.431, blue: 0.341)
+    static let mdlStart = Color(red: 0.420, green: 0.114, blue: 0.290)
+    static let mdlEnd = Color(red: 0.608, green: 0.173, blue: 0.400)
+    static let ehicStart = Color(red: 0.043, green: 0.306, blue: 0.635)
+    static let ehicEnd = Color(red: 0.102, green: 0.435, blue: 0.820)
+    static let ehicGold = Color(red: 0.961, green: 0.788, blue: 0.259)
     static let slateStart = Color(red: 0.141, green: 0.188, blue: 0.298)
     static let slateEnd = Color(red: 0.227, green: 0.294, blue: 0.447)
 

@@ -26,7 +26,7 @@ internal class SyntheticDemoGateway(
     private var data = storage.load()
     private var activation = DemoActivation(::now, data.wallet.receipt, data.wallet.activationState)
     private var pid: DemoPidTransaction? = null
-    private var disclosure: DemoPresentation? = null
+    private var disclosure: DemoDisclosureSession? = null
     private var signing: DemoSigning? = null
     private val handoffs = PurposeBoundHandoffPolicy()
     private var blockedReference: String? = null
@@ -68,7 +68,22 @@ internal class SyntheticDemoGateway(
         if (transaction.client?.state == PidTransactionState.PAIR_PENDING) {
             check(credential(CredentialKind.PID) == null)
             val pair = transaction.activate()
-            updateCredential(pair, transaction.history)
+            val existingAge = credential(CredentialKind.AGE) as? StoredCredential.Age
+            val needsAge = existingAge == null || !hasFullValidAgePool(existingAge)
+            val added = mutableListOf<StoredCredential>(pair)
+            val records = transaction.history.toMutableList()
+            var nextFull = data.wallet.full
+            if (needsAge) {
+                val (age, epoch) = issueAge(now())
+                added += age
+                records += poaHistoryRecord(epoch)
+                nextFull = nextFull.copy(consumedAgeOrdinal = 0)
+            }
+            val retained = if (needsAge && existingAge != null) {
+                data.wallet.credentials - existingAge
+            } else data.wallet.credentials
+            commit(data.wallet.copy(credentials = retained + added, full = nextFull), records)
+            if (needsAge && existingAge != null) existingAge.privateKeys.forEach { it.fill(0) }
             pid = null
             transaction.progress()
         } else transaction.submit()
@@ -81,16 +96,59 @@ internal class SyntheticDemoGateway(
         }
     }
 
+    override suspend fun issueDrivingLicence() = lock.withLock {
+        operational()
+        check(credential(CredentialKind.MDL) == null)
+        val at = now()
+        val mdl = issueMdl(at)
+        val record = LocalHistoryRecord(
+            HistoryEnvelope(reference(), utc(at), TransactionType.CredentialIssuance, TransactionResult.Completed),
+            CredentialIssuancePayload(
+                CredentialIssuanceKind.ISSUANCE, MDL_PROVIDER, 1, 1,
+                listOf(MDL_DOC_TYPE), listOf(MDL_DOC_TYPE), true, "$MDL_AUTHORITY/registration", null,
+            ),
+        )
+        updateCredential(mdl, listOf(record))
+        mdl.project()
+    }
+
+    override suspend fun issueHealthCard() = lock.withLock {
+        operational()
+        check(credential(CredentialKind.EHIC) == null)
+        val at = now()
+        val ehic = issueEhic(at)
+        val record = LocalHistoryRecord(
+            HistoryEnvelope(reference(), utc(at), TransactionType.CredentialIssuance, TransactionResult.Completed),
+            CredentialIssuancePayload(
+                CredentialIssuanceKind.ISSUANCE, EHIC_PROVIDER, 1, 1,
+                listOf(EHIC_TYPE), listOf(EHIC_TYPE), true, "$EHIC_AUTHORITY/registration", null,
+            ),
+        )
+        updateCredential(ehic, listOf(record))
+        ehic.project()
+    }
+
     override suspend fun issueProofOfAge() = lock.withLock {
         operational()
-        check(credential(CredentialKind.AGE) == null)
+        val existing = credential(CredentialKind.AGE) as? StoredCredential.Age
+        if (existing != null && hasFullValidAgePool(existing)) {
+            val committed = PoaEpochSnapshot(
+                PoaEpochState.COMMITTED, null, ProofOfAgeContract.initialLegs.size, 0, 0, 0,
+                ProofOfAgeContract.KEY_COUNT, ProofOfAgeContract.KEY_COUNT,
+            )
+            return@withLock ProofOfAgeResult(committed, existing.project())
+        }
         val (age, epoch) = issueAge(now())
-        val record = LocalHistoryWriters.proofOfAgeIssuance(
-            reference(), utc(now()), epoch, AGE_TYPE,
-            HistoryParty("synthetic-bg-age", "provider", AGE_ISSUER, "https://attest.bg-open-wallet.test", "BG"),
-            "https://attest.bg-open-wallet.test/registration", null,
+        val record = poaHistoryRecord(epoch)
+        val retained = if (existing != null) data.wallet.credentials - existing else data.wallet.credentials
+        commit(
+            data.wallet.copy(
+                credentials = retained + age,
+                full = data.wallet.full.copy(consumedAgeOrdinal = 0),
+            ),
+            listOf(record),
         )
-        updateCredential(age, listOf(record))
+        existing?.privateKeys?.forEach { it.fill(0) }
         ProofOfAgeResult(epoch, age.project())
     }
 
@@ -99,6 +157,8 @@ internal class SyntheticDemoGateway(
             val removed = requireNotNull(data.wallet.credentials.singleOrNull { it.kind == kind && (id == null || it.project().id == id) })
             val (type, issuer) = when (removed) {
                 is StoredCredential.Pid -> PID_TYPE to PID_PROVIDER.identifier
+                is StoredCredential.Mdl -> MDL_DOC_TYPE to MDL_PROVIDER.identifier
+                is StoredCredential.Ehic -> EHIC_TYPE to EHIC_PROVIDER.identifier
                 is StoredCredential.Age -> AGE_TYPE to "synthetic-bg-age"
                 is StoredCredential.Membership -> MEMBERSHIP_TYPE to removed.issuer.id
             }
@@ -112,6 +172,14 @@ internal class SyntheticDemoGateway(
                     removed.holderPrivate.fill(0)
                     disclosure = null
                 }
+                is StoredCredential.Mdl -> {
+                    removed.holderPrivate.fill(0)
+                    disclosure = null
+                }
+                is StoredCredential.Ehic -> {
+                    removed.holderPrivate.fill(0)
+                    disclosure = null
+                }
                 is StoredCredential.Age -> removed.privateKeys.forEach { it.fill(0) }
                 is StoredCredential.Membership -> Unit
             }
@@ -122,6 +190,26 @@ internal class SyntheticDemoGateway(
         operational()
         disclosure = null
         blockedReference = null
+        if (scenario == RequestScenario.MDL) {
+            val activeMdl = credential(CredentialKind.MDL) as? StoredCredential.Mdl
+            if (activeMdl == null || now() !in activeMdl.project().validFrom until activeMdl.project().validUntil) {
+                return@withLock DisclosureRequest.Refusal(DisclosureIssue.MDL_REQUIRED)
+            }
+            val attempt = DemoSelectivePresentation(activeMdl, ::now)
+            return@withLock attempt.fetch().also { outcome ->
+                if (outcome is DisclosureRequest.Consent) disclosure = attempt else blockedReference = attempt.requestReference
+            }
+        }
+        if (scenario == RequestScenario.EHIC) {
+            val activeEhic = credential(CredentialKind.EHIC) as? StoredCredential.Ehic
+            if (activeEhic == null || now() !in activeEhic.project().validFrom until activeEhic.project().validUntil) {
+                return@withLock DisclosureRequest.Refusal(DisclosureIssue.EHIC_REQUIRED)
+            }
+            val attempt = DemoSelectivePresentation(activeEhic, ::now)
+            return@withLock attempt.fetch().also { outcome ->
+                if (outcome is DisclosureRequest.Consent) disclosure = attempt else blockedReference = attempt.requestReference
+            }
+        }
         val activePid = credential(CredentialKind.PID) as? StoredCredential.Pid
         if (activePid == null || now() !in activePid.project().validFrom until activePid.project().validUntil) {
             return@withLock DisclosureRequest.Refusal(DisclosureIssue.PID_REQUIRED)
@@ -266,6 +354,18 @@ internal class SyntheticDemoGateway(
     private fun operational() = check(activation.progress.state == WalletUnitActivationState.OPERATIONAL)
 
     private fun credential(kind: CredentialKind) = data.wallet.credentials.singleOrNull { it.kind == kind }
+
+    private fun hasFullValidAgePool(age: StoredCredential.Age): Boolean {
+        if (age.privateKeys.size != ProofOfAgeContract.KEY_COUNT || age.privateKeys.any { it.isEmpty() }) return false
+        val projected = age.project()
+        return now() in projected.validFrom until projected.validUntil
+    }
+
+    private fun poaHistoryRecord(epoch: PoaEpochSnapshot) = LocalHistoryWriters.proofOfAgeIssuance(
+        reference(), utc(now()), epoch, AGE_TYPE,
+        HistoryParty("synthetic-bg-age", "provider", AGE_ISSUER, "https://attest.bg-open-wallet.test", "BG"),
+        "https://attest.bg-open-wallet.test/registration", null,
+    )
 
     private fun updateCredential(item: StoredCredential, records: List<LocalHistoryRecord>) =
         commit(data.wallet.copy(credentials = data.wallet.credentials + item), records)

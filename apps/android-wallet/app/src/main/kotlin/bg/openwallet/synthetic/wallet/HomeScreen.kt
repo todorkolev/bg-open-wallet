@@ -50,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.CriticalFlow
 import bg.openwallet.androidwallet.WalletUnitActivationState
+import bg.openwallet.synthetic.wallet.gateway.CredentialKind
+import bg.openwallet.synthetic.wallet.gateway.WalletCredential
 import bg.openwallet.synthetic.wallet.gateway.WalletSnapshot
 
 @Composable
@@ -62,6 +64,7 @@ internal fun HomeScreen(
     onShare: () -> Unit,
     onSign: () -> Unit,
     onFull: () -> Unit,
+    onAgeCheck: () -> Unit,
     onDocument: (String) -> Unit,
     onHistoryEntry: (String) -> Unit,
     onHistoryAll: () -> Unit,
@@ -69,6 +72,8 @@ internal fun HomeScreen(
 ) {
     val state = wallet.activation.state
     val active = state == WalletUnitActivationState.OPERATIONAL
+    val documents = wallet.credentials.filter { it.kind != CredentialKind.AGE }
+    val ageCredential = wallet.credentials.firstOrNull { it.kind == CredentialKind.AGE }
     val actions = if (active) mapOf(
         PreviewService.ISSUANCE to onIssue,
         PreviewService.DISCLOSURE to onShare,
@@ -80,12 +85,13 @@ internal fun HomeScreen(
             StatusLabel(state, "wallet_status")
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 SectionHeading(R.string.active_documents)
-                if (wallet.credentials.isEmpty()) {
+                if (documents.isEmpty()) {
                     ActionButton(R.string.add_first_document, onClick = onIssue)
-                } else wallet.credentials.forEach { item ->
+                } else documents.forEach { item ->
                     CredentialCard(item, compact = true) { onDocument(item.id) }
                 }
             }
+            AgeVerificationPrivacyRow(ageCredential, onAgeCheck)
         } else WalletSetupCard(state, onActivation)
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             SectionHeading(if (active) R.string.quick_actions else R.string.coming_later)
@@ -136,6 +142,40 @@ internal fun HomeScreen(
             }
         }
         FlowOverview(projection, active, onFlow)
+    }
+}
+
+@Composable
+private fun AgeVerificationPrivacyRow(ageCredential: WalletCredential?, onClick: () -> Unit) {
+    val remaining = ageCredential?.remainingCount ?: ageCredential?.batchCount ?: 0
+    val subtitle = when {
+        ageCredential == null -> stringResource(R.string.home_age_check_pending)
+        remaining > 0 -> stringResource(R.string.home_age_check_ready, remaining)
+        else -> stringResource(R.string.home_age_check_depleted)
+    }
+    GroupSurface {
+        Row(
+            Modifier.fillMaxWidth().testTag("home_age_verification").minimumTouch()
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconTile(R.drawable.ic_shield)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(R.string.home_age_check_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            WalletIcon(R.drawable.ic_arrow_forward)
+        }
     }
 }
 

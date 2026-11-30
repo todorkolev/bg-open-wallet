@@ -10,6 +10,12 @@ import java.time.Instant
 import java.util.Date
 
 private val REMOTE_CLAIMS = listOf("family_name", "given_name", "personal_administrative_number")
+private val DEFAULT_VP_FORMATS_SUPPORTED: Map<String, Any?> = mapOf(
+    "dc+sd-jwt" to mapOf(
+        "kb-jwt_alg_values" to listOf("ES256"),
+        "sd-jwt_alg_values" to listOf("ES256"),
+    ),
+)
 
 class OnlineRequestBuilder(
     private val clock: Clock,
@@ -54,6 +60,7 @@ class OnlineRequestBuilder(
         dcql: Map<String, Any?>,
         extra: Map<String, Any?> = emptyMap(),
         browser: Boolean = false,
+        vpFormatsSupported: Map<String, Any?> = DEFAULT_VP_FORMATS_SUPPORTED,
     ): RequestArtifact {
         val now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         validateCredentials(now)
@@ -90,12 +97,7 @@ class OnlineRequestBuilder(
                     ),
                 ),
             ),
-            "vp_formats_supported" to mapOf(
-                "dc+sd-jwt" to mapOf(
-                    "kb-jwt_alg_values" to listOf("ES256"),
-                    "sd-jwt_alg_values" to listOf("ES256"),
-                ),
-            ),
+            "vp_formats_supported" to vpFormatsSupported,
         )
         val payload = linkedMapOf<String, Any?>(
             "aud" to "https://self-issued.me/v2",

@@ -17,6 +17,8 @@ public protocol WalletFlowGateway: Sendable {
     func beginPID(_ scenario: PIDScenario) async throws -> PIDTransactionState
     func advancePID() async throws -> PIDTransactionState
     func cancelPID() async
+    func issueMDL() async throws -> WalletDocument
+    func issueEHIC() async throws -> WalletDocument
     func issueAge() async throws -> WalletDocument
     func deleteDocument(_ id: String) async throws
     func cancelDisclosure() async
@@ -65,6 +67,8 @@ public extension WalletFlowGateway {
     func beginPID(_ scenario: PIDScenario) async throws -> PIDTransactionState { throw WalletIssue.liveUnavailable }
     func advancePID() async throws -> PIDTransactionState { throw WalletIssue.liveUnavailable }
     func cancelPID() async {}
+    func issueMDL() async throws -> WalletDocument { throw WalletIssue.liveUnavailable }
+    func issueEHIC() async throws -> WalletDocument { throw WalletIssue.liveUnavailable }
     func issueAge() async throws -> WalletDocument { throw WalletIssue.liveUnavailable }
     func deleteDocument(_ id: String) async throws { throw WalletIssue.liveUnavailable }
     func cancelDisclosure() async {}

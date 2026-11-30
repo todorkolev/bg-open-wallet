@@ -1,6 +1,7 @@
 package bg.openwallet.synthetic.wallet
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -36,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.PidFormat
 import bg.openwallet.androidwallet.PidTransactionState
+import bg.openwallet.androidwallet.TextDisclosureValue
 import bg.openwallet.androidwallet.WalletUnitActivationState
 import bg.openwallet.synthetic.wallet.gateway.*
 import java.time.Instant
@@ -49,6 +52,8 @@ internal fun DocumentsScreen(
     onDetail: (String) -> Unit,
     onFull: () -> Unit,
 ) {
+    val documents = wallet.credentials.filter { it.kind != CredentialKind.AGE }
+    val ageCredential = wallet.credentials.firstOrNull { it.kind == CredentialKind.AGE }
     ScreenContent(modifier) {
         ScreenHeading(R.string.tab_documents, R.string.documents_intro)
         if (wallet.activation.state != WalletUnitActivationState.OPERATIONAL) {
@@ -59,14 +64,46 @@ internal fun DocumentsScreen(
                 ActionButton(R.string.activation_cta, "activation_start", onClick = onActivation)
             }
         } else {
-            if (wallet.credentials.isEmpty()) {
+            if (documents.isEmpty() && ageCredential == null) {
                 InfoGroup {
                     IconTile(R.drawable.ic_documents)
                     SectionHeading(R.string.documents_empty)
                     BodyText(R.string.documents_empty_body)
                 }
-            } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                wallet.credentials.forEach { item -> CredentialCard(item, compact = false) { onDetail(item.id) } }
+            } else if (documents.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    documents.forEach { item -> CredentialCard(item, compact = false) { onDetail(item.id) } }
+                }
+            }
+            if (ageCredential != null) {
+                val remaining = ageCredential.remainingCount ?: ageCredential.batchCount ?: 0
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    SectionHeading(R.string.documents_privacy_section)
+                    GroupSurface {
+                        Row(
+                            Modifier.fillMaxWidth().testTag("credential_age").minimumTouch()
+                                .clickable(role = Role.Button) { onDetail(ageCredential.id) }
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconTile(R.drawable.ic_shield)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    stringResource(R.string.documents_age_row_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    stringResource(R.string.documents_age_row_subtitle, remaining),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            WalletIcon(R.drawable.ic_arrow_forward)
+                        }
+                    }
+                }
             }
             ActionButton(R.string.add_document, "documents_issue", onClick = onIssue)
         }
@@ -78,36 +115,53 @@ internal fun DocumentsScreen(
 internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: () -> Unit) {
     val startColor = when (item.kind) {
         CredentialKind.PID -> WalletNavy
+        CredentialKind.MDL -> Color(0xFF6B1D4A)
+        CredentialKind.EHIC -> Color(0xFF0B4EA2)
         CredentialKind.AGE -> Color(0xFF0E4B3B)
         CredentialKind.MEMBERSHIP -> Color(0xFF24304C)
     }
     val endColor = when (item.kind) {
         CredentialKind.PID -> Color(0xFF1E3E75)
+        CredentialKind.MDL -> Color(0xFF9B2C66)
+        CredentialKind.EHIC -> Color(0xFF1A6FD1)
         CredentialKind.AGE -> Color(0xFF176E57)
         CredentialKind.MEMBERSHIP -> Color(0xFF3A4B72)
     }
     val ringTint = when (item.kind) {
         CredentialKind.PID -> WalletIce.copy(alpha = .15f)
+        CredentialKind.MDL -> Color(0xFFFBCFE8).copy(alpha = .16f)
+        CredentialKind.EHIC -> Color(0xFFFEF08A).copy(alpha = .16f)
         CredentialKind.AGE -> WalletMint.copy(alpha = .20f)
         CredentialKind.MEMBERSHIP -> Color(0xFFFDE68A).copy(alpha = .16f)
     }
     val badgeLabel = when (item.kind) {
         CredentialKind.PID -> R.string.credential_badge_pid
+        CredentialKind.MDL -> R.string.credential_badge_mdl
+        CredentialKind.EHIC -> R.string.credential_badge_ehic
         CredentialKind.AGE -> R.string.credential_badge_age
         CredentialKind.MEMBERSHIP -> R.string.credential_badge_membership
     }
     val expired = Instant.now().epochSecond >= item.validUntil
-    val holderName = if (item.kind == CredentialKind.PID) {
+    val holderName = if (item.kind in setOf(CredentialKind.PID, CredentialKind.MDL, CredentialKind.EHIC)) {
         listOf("given_name", "family_name")
-            .mapNotNull { item.claims[it] as? bg.openwallet.androidwallet.TextDisclosureValue }
+            .mapNotNull { item.claims[it] as? TextDisclosureValue }
             .joinToString(" ") { it.value }
     } else ""
     val initials = holderName.split(" ").filter { it.isNotBlank() }.take(2)
         .joinToString("") { it.first().uppercaseChar().toString() }
+    val mdlCategories = if (item.kind == CredentialKind.MDL) {
+        (item.claims["driving_privileges"] as? TextDisclosureValue)?.value
+            ?.split(',')?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
+    } else emptyList()
+    val ehicInstitution = if (item.kind == CredentialKind.EHIC) {
+        item.claims["authentic_source"]?.let { claimValue("authentic_source", it) }.orEmpty()
+    } else ""
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().testTag(when (item.kind) {
             CredentialKind.PID -> "credential_pid"
+            CredentialKind.MDL -> "credential_mdl"
+            CredentialKind.EHIC -> "credential_ehic"
             CredentialKind.AGE -> "credential_age"
             CredentialKind.MEMBERSHIP -> "credential_${item.id}"
         }),
@@ -122,6 +176,9 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
                     drawRect(Color.White.copy(alpha = 0.72f), Offset(0f, 0f), Size(third, stripH))
                     drawRect(Color(0xFF10B981).copy(alpha = 0.85f), Offset(third, 0f), Size(third, stripH))
                     drawRect(Color(0xFFEF4444).copy(alpha = 0.85f), Offset(third * 2f, 0f), Size(third, stripH))
+                } else if (item.kind == CredentialKind.EHIC) {
+                    val stripH = 3.dp.toPx()
+                    drawRect(Color(0xFFFFD100).copy(alpha = 0.88f), Offset(0f, 0f), Size(size.width, stripH))
                 }
                 val center = Offset(size.width * .97f, size.height * .44f)
                 for (radius in listOf(.22f, .31f, .40f)) {
@@ -176,6 +233,55 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
                             }
                         }
                     }
+                    CredentialKind.MDL -> {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                holderName,
+                                Modifier.weight(1f),
+                                style = if (compact) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (mdlCategories.isNotEmpty()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    mdlCategories.forEach { category ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Color.White.copy(alpha = 0.20f),
+                                            contentColor = Color.White,
+                                        ) {
+                                            Text(
+                                                category,
+                                                Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    CredentialKind.EHIC -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                holderName,
+                                style = if (compact) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (ehicInstitution.isNotEmpty()) {
+                                Text(
+                                    ehicInstitution,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFFEF08A),
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
                     CredentialKind.AGE -> {
                         if (!compact) {
                             Text(
@@ -198,7 +304,15 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
                     }
                 }
                 if (!compact || item.kind == CredentialKind.MEMBERSHIP) {
-                    Text(issuerDisplay(item), color = WalletMint, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        issuerDisplay(item),
+                        color = when (item.kind) {
+                            CredentialKind.MDL -> Color(0xFFFCE7F3)
+                            CredentialKind.EHIC -> Color(0xFFDBEAFE)
+                            else -> WalletMint
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 Row(
                     Modifier.fillMaxWidth(),
@@ -237,6 +351,8 @@ private fun issuerDisplay(item: WalletCredential): String =
 
 internal fun CredentialKind.title() = when (this) {
     CredentialKind.PID -> R.string.pid_card_title
+    CredentialKind.MDL -> R.string.mdl_card_title
+    CredentialKind.EHIC -> R.string.ehic_card_title
     CredentialKind.AGE -> R.string.poa_card_title
     CredentialKind.MEMBERSHIP -> R.string.full_membership_card
 }
@@ -252,7 +368,15 @@ private fun Generation(item: WalletCredential, color: Color, tag: String) {
 }
 
 @Composable
-internal fun CredentialDetailScreen(modifier: Modifier, item: WalletCredential, onDelete: () -> Unit) {
+internal fun CredentialDetailScreen(
+    modifier: Modifier,
+    item: WalletCredential,
+    ageCredential: WalletCredential?,
+    busy: Boolean,
+    onAgeCheck: () -> Unit,
+    onReplenishAge: () -> Unit,
+    onDelete: () -> Unit,
+) {
     var format by remember { mutableStateOf(PidFormat.PID_MDOC) }
     var confirm by remember { mutableStateOf(false) }
     ScreenContent(modifier) {
@@ -263,19 +387,88 @@ internal fun CredentialDetailScreen(modifier: Modifier, item: WalletCredential, 
             InfoField(R.string.credential_validity, stringResource(R.string.validity_dates,
                 instantLabel(item.validFrom), instantLabel(item.validUntil)), "credential_validity")
         }
+        if (item.kind == CredentialKind.EHIC) {
+            InfoGroup(Modifier.testTag("ehic_offline_notice")) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconTile(R.drawable.ic_shield)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        SectionHeading(R.string.ehic_offline_title)
+                        BodyText(R.string.ehic_offline_body)
+                    }
+                }
+            }
+        }
+        if (item.kind == CredentialKind.PID) {
+            val remaining = ageCredential?.remainingCount ?: ageCredential?.batchCount ?: 0
+            val total = ageCredential?.batchCount ?: 30
+            InfoGroup(Modifier.testTag("pid_age_info")) {
+                SectionHeading(R.string.documents_age_row_title)
+                BodyText(R.string.pid_age_description)
+                Text(
+                    if (ageCredential != null) stringResource(R.string.pid_age_remaining, remaining, total)
+                    else stringResource(R.string.pid_age_missing),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (ageCredential != null && remaining > 0) {
+                    ActionButton(R.string.pid_age_run_check, "pid_run_age_check", !busy, onClick = onAgeCheck)
+                } else {
+                    ActionButton(R.string.poa_refresh, "pid_replenish_age", !busy, onClick = onReplenishAge)
+                }
+            }
+        }
+        if (item.kind == CredentialKind.AGE) {
+            val remaining = item.remainingCount ?: item.batchCount ?: 0
+            val total = item.batchCount ?: 30
+            InfoGroup(Modifier.testTag("age_pool_info")) {
+                BodyText(R.string.pid_age_description)
+                Text(
+                    stringResource(R.string.pid_age_remaining, remaining, total),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (remaining > 0) {
+                    ActionButton(R.string.pid_age_run_check, "age_run_check", !busy, onClick = onAgeCheck)
+                }
+                if (remaining < total) {
+                    ActionButton(R.string.poa_refresh, "age_replenish", !busy, secondary = remaining > 0, onClick = onReplenishAge)
+                }
+            }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionHeading(R.string.claims_heading)
             InfoGroup {
                 item.claims.forEach { (id, value) ->
                     Column(Modifier.testTag("credential_claim_$id").semantics(mergeDescendants = true) {}) {
-                        Text(claimName(id), style = MaterialTheme.typography.labelMedium)
-                        Text(claimValue(value), style = MaterialTheme.typography.bodyLarge)
+                        Text(claimName(id, item.kind), style = MaterialTheme.typography.labelMedium)
+                        Text(claimValue(id, value), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
         }
         TechnicalDetails("credential_technical_details") {
             item.receiptDigest?.let { InfoField(R.string.receipt_digest, it, "pid_receipt_digest") }
+            when (item.kind) {
+                CredentialKind.MDL -> InfoField(
+                    R.string.credential_format_label,
+                    stringResource(R.string.credential_format_mdoc),
+                    "credential_format_value",
+                )
+                CredentialKind.EHIC -> InfoField(
+                    R.string.credential_format_label,
+                    stringResource(R.string.format_sd_jwt),
+                    "credential_format_value",
+                )
+                CredentialKind.AGE -> InfoField(
+                    R.string.credential_format_label,
+                    stringResource(R.string.credential_format_age_zkp),
+                    "credential_format_value",
+                )
+                else -> Unit
+            }
             Generation(item, MaterialTheme.colorScheme.onSurface, "poa_generation")
             val batchCount = item.batchCount
             if (batchCount != null && item.generation == null) {
@@ -296,7 +489,7 @@ internal fun CredentialDetailScreen(modifier: Modifier, item: WalletCredential, 
                 }
             }
             val claims = if (item.kind == CredentialKind.PID) item.pidFormatClaims[format] ?: item.claims else item.claims
-            claims.forEach { (id, value) -> InfoField(R.string.raw_claim_id, id + " · " + claimValue(value)) }
+            claims.forEach { (id, value) -> InfoField(R.string.raw_claim_id, id + " · " + claimValue(id, value)) }
         }
         ActionButton(R.string.delete_local, "credential_delete", secondary = true, destructive = true) { confirm = true }
     }
@@ -389,15 +582,24 @@ internal fun IssueScreen(
     wallet: WalletSnapshot,
     session: WalletSession,
     pid: PidProgress?,
+    mdl: WalletCredential?,
+    ehic: WalletCredential?,
     age: ProofOfAgeResult?,
     onPid: (PidProgress?) -> Unit,
+    onMdl: (WalletCredential?) -> Unit,
+    onEhic: (WalletCredential?) -> Unit,
     onAge: (ProofOfAgeResult?) -> Unit,
     onDocuments: () -> Unit,
     onIssuers: () -> Unit,
 ) {
     var demos by remember { mutableStateOf(false) }
     val hasPid = wallet.credentials.any { it.kind == CredentialKind.PID }
-    val hasAge = wallet.credentials.any { it.kind == CredentialKind.AGE }
+    val hasMdl = wallet.credentials.any { it.kind == CredentialKind.MDL }
+    val hasEhic = wallet.credentials.any { it.kind == CredentialKind.EHIC }
+    val ageCredential = wallet.credentials.firstOrNull { it.kind == CredentialKind.AGE }
+    val ageRemaining = ageCredential?.remainingCount ?: ageCredential?.batchCount ?: 0
+    val ageTotal = ageCredential?.batchCount ?: 30
+    val showAgeRefresh = age != null || (hasPid && (ageCredential == null || ageRemaining < ageTotal))
     fun start(scenario: PidScenario) = session.run(onDone = onPid) { beginPid(scenario) }
     fun next() = session.run(onDone = onPid) { advancePid() }
     ScreenContent(modifier) {
@@ -433,8 +635,9 @@ internal fun IssueScreen(
                     }
                     state == PidTransactionState.ACTIVE -> {
                         SectionHeading(R.string.pid_active, Modifier.testTag("pid_activation_result"))
+                        BodyText(R.string.pid_active_age_prepared)
                         ActionButton(R.string.activation_go_documents, "pid_documents", onClick = onDocuments)
-                        if (!hasAge) {
+                        if (!hasMdl || !hasEhic) {
                             ActionButton(R.string.add_another_document, "pid_add_another", secondary = true) { onPid(null) }
                         }
                     }
@@ -454,15 +657,36 @@ internal fun IssueScreen(
                     "pid_issue", !session.busy && !hasPid) { start(PidScenario.STANDARD) }
             }
             InfoGroup {
-                SectionHeading(R.string.poa_card_title)
-                BodyText(R.string.poa_batch_intro)
-                if (age != null) {
-                    SectionHeading(R.string.poa_issued, Modifier.testTag("poa_issuance_result"))
-                    ActionButton(R.string.activation_go_documents, "poa_documents", onClick = onDocuments)
+                SectionHeading(R.string.mdl_card_title)
+                BodyText(R.string.mdl_issue_body)
+                if (mdl != null) {
+                    SectionHeading(R.string.mdl_issued, Modifier.testTag("mdl_issuance_result"))
+                    ActionButton(R.string.activation_go_documents, "mdl_documents", onClick = onDocuments)
                 } else {
-                    ActionButton(if (hasAge) R.string.already_issued else R.string.poa_issue,
-                        "poa_issue", !session.busy && !hasAge) {
-                        session.run(onDone = onAge) { issueProofOfAge() }
+                    ActionButton(
+                        if (hasMdl) R.string.already_issued else R.string.mdl_issue,
+                        "mdl_issue",
+                        !session.busy && !hasMdl,
+                        secondary = !hasPid,
+                    ) {
+                        session.run(onDone = onMdl) { issueDrivingLicence() }
+                    }
+                }
+            }
+            InfoGroup {
+                SectionHeading(R.string.ehic_card_title)
+                BodyText(R.string.ehic_issue_body)
+                if (ehic != null) {
+                    SectionHeading(R.string.ehic_issued, Modifier.testTag("ehic_issuance_result"))
+                    ActionButton(R.string.activation_go_documents, "ehic_documents", onClick = onDocuments)
+                } else {
+                    ActionButton(
+                        if (hasEhic) R.string.already_issued else R.string.ehic_issue,
+                        "ehic_issue",
+                        !session.busy && !hasEhic,
+                        secondary = !hasPid,
+                    ) {
+                        session.run(onDone = onEhic) { issueHealthCard() }
                     }
                 }
             }
@@ -473,9 +697,28 @@ internal fun IssueScreen(
                     R.string.full_issuers_open,
                     "issue_open_catalogue",
                     !session.busy,
-                    secondary = !(hasPid && hasAge),
+                    secondary = !(hasPid && hasMdl && hasEhic),
                     onClick = onIssuers,
                 )
+            }
+            if (showAgeRefresh) {
+                InfoGroup {
+                    SectionHeading(R.string.poa_refresh_title)
+                    BodyText(R.string.poa_batch_intro)
+                    if (age != null) {
+                        SectionHeading(R.string.poa_issued, Modifier.testTag("poa_issuance_result"))
+                        ActionButton(R.string.activation_go_documents, "poa_documents", onClick = onDocuments)
+                    } else {
+                        ActionButton(
+                            R.string.poa_refresh,
+                            "poa_issue",
+                            !session.busy,
+                            secondary = true,
+                        ) {
+                            session.run(onDone = onAge) { issueProofOfAge() }
+                        }
+                    }
+                }
             }
             if (SYNTHETIC_UI) ActionButton(R.string.issuance_failures, "issuance_scenarios", secondary = true) { demos = !demos }
             if (SYNTHETIC_UI && demos) InfoGroup {

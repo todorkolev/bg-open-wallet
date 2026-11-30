@@ -202,6 +202,25 @@ iOS matrix остават promotion evidence; липсата им не се за
 Threat/data таблицата е synthetic design input за `DAT-001`/`DAT-002`,
 не production DPIA или formal privacy assessment. Draft 0.2 като цяло остава draft.
 
+## Multi-document UX и допълнителни synthetic удостоверения
+
+В `SYNTHETIC_FULL_V1` се добавят две опционални synthetic удостоверения с
+минимизирано селективно разкриване и обновен citizen-friendly wallet UX, без
+промяна в `SYNTHETIC_E2E_V1` (`CORE`) defaults или в production/certification
+gates (`SYNTHETIC_ONLY`, `production_use: PROHIBITED`):
+
+| Удостоверение / сценарий | Формат и тип | Verifier use case / route | Разрешени атрибути и UX граница |
+|---|---|---|---|
+| Шофьорска книжка (mDL) — наем на автомобил | ISO/IEC 18013-5 mDoc (`mso_mdoc`), `doctype=org.iso.18013.5.1.mDL` | `RP-SYN-CAR-RENTAL-MDL` (`SYNTHETIC_MDL_CAR_RENTAL`) | Само `driving_privileges`, `document_number`, `expiry_date` (`intent_to_retain=false`); отказва `UNSUPPORTED_ROUTE` извън изрично активиран FULL конфиг и `CLAIM_NOT_ALLOWED`/`POLICY_INVALID` при overdisclosure |
+| Европейска здравноосигурителна карта (ЕЗОК / EHIC) — спешна помощ в ЕС | SD-JWT VC (`dc+sd-jwt`), `vct=urn:eudi:ehic:1` с локален offline оглед | `RP-SYN-EU-HEALTH-EHIC` (`SYNTHETIC_EHIC_HEALTH`) | Само `personal_administrative_number`, `document_number`, `authentic_source`, `ending_date`; отказва `UNSUPPORTED_ROUTE`, когато не е конфигуриран, и не предава допълнителни данни при non-success |
+| Анонимна проверка 18+ (derived capability от PID) | `eu.europa.ec.av.1` 30-item single-use PoA mDoc pool + Longfellow `AgeAtLeast18V1` ZKP | `RP-SYN-DEMO-MEMBERSHIP-B` (`AGE_AT_LEAST_18_V1`) и proximity `age_over_18` | Криптографският механизъм, `SVC-ATTEST`/`CTR-026` issuance и single-use lifecycle остават непроменени; wallet UX автоматично подготвя pool-а след PID активиране и го показва като анонимна 18+ функция за поверителност, а не като самостоятелна физическа лична карта |
+
+Двата допълнителни RP актора (`rp-syn-car-rental-mdl` и `rp-syn-eu-health-ehic`)
+са опционални за `synthetic-full-v1` проекцията и за портала
+(`BGOW_VERIFIER_PORTAL_USE_CASES` остава по подразбиране само
+`RP-SYN-EGOV-LOGIN`). Потребителският интерфейс използва разбираем ежедневен
+език без протоколен жаргон в основните екрани.
+
 ## Забрани и inactive admission
 
 FULL disabled set е `CAP-032`, `CAP-034`, `CAP-038`, `CAP-050`, `CAP-053`;

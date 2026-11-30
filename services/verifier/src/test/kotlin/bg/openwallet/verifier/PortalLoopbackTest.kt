@@ -1,6 +1,10 @@
 package bg.openwallet.verifier
 
 import bg.openwallet.portal.PortalProxy
+import bg.openwallet.validationservice.FullCredentialTrust
+import bg.openwallet.validationservice.FullCredentialType
+import bg.openwallet.validationservice.FullIssuerBinding
+import bg.openwallet.validationservice.FullSdJwtVerifier
 import bg.openwallet.validationservice.LocalStatus
 import bg.openwallet.validationservice.PidSdJwtIssuerTrust
 import bg.openwallet.validationservice.ValidationService
@@ -129,7 +133,105 @@ private class LoopbackFixture(
         }
     }
 
-    fun backend() = PresentationBackend(RUN, clock, builder, registry, validator, stateDirectory = stateDirectory)
+    fun backend(): PresentationBackend {
+        val optional = if (progressing) optionalInteractiveLanes() else null
+        return PresentationBackend(
+            RUN,
+            clock,
+            builder,
+            optional?.first ?: registry,
+            validator,
+            fullLanes = optional?.second,
+            stateDirectory = stateDirectory,
+        )
+    }
+
+    private fun optionalInteractiveLanes(): Pair<RpRegistryProjection, FullPresentationLanes>? {
+        val enabled = configuredPortalUseCases()
+        val wantMdl = "RP-SYN-CAR-RENTAL-MDL" in enabled
+        val wantEhic = "RP-SYN-EU-HEALTH-EHIC" in enabled
+        if (!wantMdl && !wantEhic) return null
+        val at = clock.instant()
+        val rootKey = entropy.p256KeyPair()
+        val root = certificate("Synthetic Demo RP CA", "Synthetic Demo RP CA", rootKey, rootKey, true, 50, at).encoded
+        fun demoActor(
+            rpId: String,
+            namespace: String,
+            purpose: String,
+            origin: String,
+            serial: Long,
+            claims: Set<String>,
+        ): Pair<ProjectionBinding, OnlineRequestBuilder> {
+            val key = entropy.p256KeyPair()
+            val leaf = certificate("Synthetic Demo RP CA", rpId, key, rootKey, false, serial, at).encoded
+            val keyId = "$namespace-signer.${b64Url(sha256(key.public.encoded))}"
+            val binding = ProjectionBinding(
+                rpId,
+                "urn:bgow:synthetic:service:$namespace",
+                "$rpId-v1",
+                purpose,
+                "$rpId-policy-v1",
+                claims,
+                sha256Hex(leaf),
+                sha256Hex(key.public.encoded),
+                FullRpScope(origin, origin, keyId),
+            )
+            val credentials = OnlineRequestCredentials(
+                leaf,
+                listOf(leaf),
+                root,
+                LocalEs256Signer.fromPkcs8(key.private.encoded, key.public),
+                binding,
+            )
+            val actorBuilder = OnlineRequestBuilder(clock, entropy, credentials, ByteArray(20) { 1 }) { id, nonce ->
+                val pair = entropy.p256KeyPair()
+                val public = requireP256(pair.public)
+                object : OnlineResponseAgreement {
+                    override val keyId = id
+                    override val x = b64Url(fixedUnsigned(public.w.affineX))
+                    override val y = b64Url(fixedUnsigned(public.w.affineY))
+                    override fun decrypt(compact: ByteArray) = ResponseEncryption.decrypt(compact, keyId, nonce, pair.private.encoded)
+                    override fun discard() { runCatching { pair.private.destroy() } }
+                }
+            }
+            return binding to actorBuilder
+        }
+        val mdlActor = if (wantMdl) demoActor(
+            "rp-syn-car-rental-mdl",
+            "car-rental-mdl-request",
+            "SYNTHETIC_MDL_CAR_RENTAL",
+            "https://car-rental.rp.bg-open-wallet.test",
+            51,
+            setOf("driving_privileges", "document_number", "expiry_date"),
+        ) else null
+        val ehicActor = if (wantEhic) demoActor(
+            "rp-syn-eu-health-ehic",
+            "eu-health-ehic-request",
+            "SYNTHETIC_EHIC_HEALTH",
+            "https://eu-health.rp.bg-open-wallet.test",
+            52,
+            setOf("personal_administrative_number", "document_number", "authentic_source", "ending_date"),
+        ) else null
+        val bindings = listOfNotNull(mdlActor?.first, ehicActor?.first).associateBy { it.rpId }
+        val combinedRegistry = RpRegistryProjection { runId, rpId ->
+            bindings[rpId]?.takeIf { runId == RUN } ?: registry.registeredBinding(runId, rpId)
+        }
+        val fullVerifier = FullSdJwtVerifier(clock, object : FullCredentialTrust {
+            override fun issuer(type: FullCredentialType, now: Instant): FullIssuerBinding? = null
+            override fun status(type: FullCredentialType, referenceUri: String, index: Int, now: Instant) = LocalStatus.UNKNOWN
+        })
+        val failClosed = OnlinePresentationValidation { _, _ ->
+            VerifiedPresentation(ValidationObservation.UNSUPPORTED_FORMAT, setOf("UNSUPPORTED_FORMAT"))
+        }
+        return combinedRegistry to FullPresentationLanes(
+            combinedRegistry,
+            fullVerifier,
+            mdlSigner = mdlActor?.second,
+            mdlValidator = if (wantMdl) failClosed else null,
+            ehicSigner = ehicActor?.second,
+            ehicValidator = if (wantEhic) failClosed else null,
+        )
+    }
 
     fun serve() {
         Executors.newSingleThreadScheduledExecutor().use { publisher ->

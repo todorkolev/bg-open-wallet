@@ -30,6 +30,8 @@ public enum WalletIssue: String, Error, Sendable, CaseIterable {
     case cloningForbidden = "KEY_CLONING_FORBIDDEN"
     case reauthentication = "REAUTH_REQUIRED"
     case pidRequired = "PID_REQUIRED"
+    case mdlRequired = "MDL_REQUIRED"
+    case ehicRequired = "EHIC_REQUIRED"
     case outsideRegistration = "OUTSIDE_REGISTRATION"
     case retentionMismatch = "RETENTION_MISMATCH"
     case downgrade = "DOWNGRADE_REFUSED"
@@ -551,7 +553,7 @@ struct PaymentFlow {
 }
 
 public enum DisclosureScenario: String, CaseIterable, Sendable {
-    case standard, proximity, outsideRegistration, excessiveRetention, downgrade, untrusted, browser, intermediaryMismatch
+    case standard, mdlCarRental, ehicHealthcare, proximity, outsideRegistration, excessiveRetention, downgrade, untrusted, browser, intermediaryMismatch
 }
 
 public struct BrowserIntermediary: Equatable, Sendable {

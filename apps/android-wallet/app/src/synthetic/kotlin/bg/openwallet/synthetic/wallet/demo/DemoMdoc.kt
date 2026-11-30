@@ -18,31 +18,19 @@ import java.time.Instant
 
 /** Local IssuerSigned mdoc with COSE-authenticated MSO and digest-bound issuer items. */
 internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray) {
-    fun verify(issuer: PublicKey): VerifiedMdoc {
+    fun verify(
+        issuer: PublicKey,
+        expectedDocType: String = PID_MDOC_TYPE,
+        expectedClaims: Set<String> = PID_CLAIMS,
+    ): VerifiedMdoc {
         val fields = DemoCbor.decode(encoded) as Map<*, *>
         require(fields.keys == setOf("nameSpaces", "issuerAuth"))
-        val auth = fields["issuerAuth"] as DemoCbor.Tag
-        require(auth.number == 18)
-        val sign1 = auth.value as List<*>
-        require(sign1.size == 4)
-        val headers = sign1[1] as Map<*, *>
-        require(headers.keys == setOf(33L))
-        val chain = SyntheticCertificateChain(headers[33L] as ByteArray, issuerRoot)
-        val leaf = chain.leaf()
-        val root = chain.root()
-        root.verify(root.publicKey)
-        leaf.verify(root.publicKey)
-        require(leaf.publicKey.encoded.contentEquals(issuer.encoded))
-        val taggedMso = sign1[2] as ByteArray
-        val detached = DemoCbor.encode(listOf(sign1[0], emptyMap<Int, Int>(), null, sign1[3]))
-        require(CoseSign1.verifyDetached(issuer, taggedMso, detached))
-        val mso = decodeTagged(DemoCbor.decode(taggedMso))
-        require(mso["version"] == "1.0" && mso["digestAlgorithm"] == "SHA-256" && mso["docType"] == PID_MDOC_TYPE)
+        val verifiedAuth = verifyIssuerAuth(fields["issuerAuth"], issuer, issuerRoot, expectedDocType)
 
         val namespace = fields["nameSpaces"] as Map<*, *>
-        require(namespace.keys == setOf(PID_MDOC_TYPE))
-        val items = namespace[PID_MDOC_TYPE] as List<*>
-        val digests = (mso["valueDigests"] as Map<*, *>)[PID_MDOC_TYPE] as Map<*, *>
+        require(namespace.keys == setOf(expectedDocType))
+        val items = namespace[expectedDocType] as List<*>
+        val digests = (verifiedAuth.mso["valueDigests"] as Map<*, *>)[expectedDocType] as Map<*, *>
         require(digests.size == items.size)
         val claims = items.mapIndexed { ordinal, raw ->
             val item = decodeTagged(raw)
@@ -50,31 +38,116 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
             require(sha(DemoCbor.encode(raw)).contentEquals(digests[ordinal.toLong()] as ByteArray))
             item["elementIdentifier"] as String to item["elementValue"] as String
         }.toMap()
-        require(claims.keys == PID_CLAIMS)
+        require(claims.keys == expectedClaims)
+        return VerifiedMdoc(claims, verifiedAuth.validFrom, verifiedAuth.validUntil, verifiedAuth.holderJkt)
+    }
 
-        val validity = mso["validityInfo"] as Map<*, *>
-        val validFrom = decodeDate(validity["validFrom"])
-        val validUntil = decodeDate(validity["validUntil"])
-        require(validFrom == decodeDate(validity["signed"]) && validFrom < validUntil)
-        leaf.checkValidity(java.util.Date.from(Instant.ofEpochSecond(validFrom)))
-        leaf.checkValidity(java.util.Date.from(Instant.ofEpochSecond(validUntil)))
-        val deviceKey = (mso["deviceKeyInfo"] as Map<*, *>)["deviceKey"] as Map<*, *>
-        require(deviceKey[1L] == 2L && deviceKey[-1L] == 1L)
-        val jwk = mapOf("kty" to "EC", "crv" to "P-256", "x" to b64(deviceKey[-2L] as ByteArray),
-            "y" to b64(deviceKey[-3L] as ByteArray))
-        return VerifiedMdoc(claims, validFrom, validUntil, b64(sha(json(jwk))))
+    fun presentSelective(
+        fields: Set<String>,
+        holderPrivate: PrivateKey,
+        nonce: String,
+        clientId: String,
+        docType: String,
+    ): ByteArray {
+        val decoded = DemoCbor.decode(encoded) as Map<*, *>
+        val namespace = decoded["nameSpaces"] as Map<*, *>
+        val items = namespace[docType] as List<*>
+        val filtered = items.filter { raw ->
+            val item = decodeTagged(raw)
+            (item["elementIdentifier"] as String) in fields
+        }
+        val selectedIds = filtered.map { decodeTagged(it)["elementIdentifier"] as String }.toSet()
+        require(selectedIds == fields) { "Requested mDoc claims not satisfied" }
+        val deviceAuthBytes = deviceAuthenticationBytes(clientId, nonce, docType)
+        val deviceSignature = CoseSign1.signDetached(holderPrivate, deviceAuthBytes)
+        val deviceResponse = mapOf(
+            "version" to "1.0",
+            "documents" to listOf(
+                mapOf(
+                    "docType" to docType,
+                    "issuerSigned" to mapOf(
+                        "nameSpaces" to mapOf(docType to filtered),
+                        "issuerAuth" to requireNotNull(decoded["issuerAuth"]),
+                    ),
+                    "deviceSigned" to mapOf(
+                        "nameSpaces" to tagged(emptyMap<String, Any>()),
+                        "deviceAuth" to mapOf("deviceSignature" to deviceSignature),
+                    ),
+                ),
+            ),
+            "status" to 0,
+        )
+        return DemoCbor.encode(deviceResponse)
     }
 
     data class VerifiedMdoc(val claims: Map<String, String>, val from: Long, val until: Long, val holderJkt: String)
 
+    private data class VerifiedIssuerAuth(
+        val mso: Map<*, *>,
+        val validFrom: Long,
+        val validUntil: Long,
+        val holderJkt: String,
+        val devicePublicKey: PublicKey,
+    )
+
     companion object {
-        fun issue(issuer: KeyPair, holder: PublicKey, claims: Map<String, String>, from: Long, until: Long): StoredMdoc {
+        fun issue(
+            issuer: KeyPair,
+            holder: PublicKey,
+            claims: Map<String, String>,
+            from: Long,
+            until: Long,
+            docType: String = PID_MDOC_TYPE,
+        ): StoredMdoc {
             val items = claims.entries.sortedBy { it.key }.mapIndexed { ordinal, (id, value) ->
                 tagged(mapOf("digestID" to ordinal, "random" to OsCsprng.next(16), "elementIdentifier" to id, "elementValue" to value))
             }
             val cert = SyntheticCorePrimitives.certificate(issuer.public, reader = false)
-            val encoded = issueIssuerSigned(issuer.private, cert.leafDer, holder, PID_MDOC_TYPE, items, from, until)
+            val encoded = issueIssuerSigned(issuer.private, cert.leafDer, holder, docType, items, from, until)
             return StoredMdoc(encoded, cert.rootDer)
+        }
+
+        fun verifySelectivePresentation(
+            presentationBytes: ByteArray,
+            issuer: PublicKey,
+            issuerRoot: ByteArray,
+            expectedDocType: String,
+            expectedClaims: Set<String>,
+            expectedNonce: String,
+            expectedClientId: String,
+        ): Map<String, String> {
+            val response = DemoCbor.decode(presentationBytes) as Map<*, *>
+            require(response["version"] == "1.0" && response["status"] == 0L)
+            val documents = response["documents"] as List<*>
+            require(documents.size == 1)
+            val document = documents.single() as Map<*, *>
+            require(document["docType"] == expectedDocType)
+            val issuerSigned = document["issuerSigned"] as Map<*, *>
+            val verifiedAuth = verifyIssuerAuth(issuerSigned["issuerAuth"], issuer, issuerRoot, expectedDocType)
+
+            val namespace = issuerSigned["nameSpaces"] as Map<*, *>
+            require(namespace.keys == setOf(expectedDocType))
+            val items = namespace[expectedDocType] as List<*>
+            val digests = (verifiedAuth.mso["valueDigests"] as Map<*, *>)[expectedDocType] as Map<*, *>
+            val disclosed = linkedMapOf<String, String>()
+            for (raw in items) {
+                val item = decodeTagged(raw)
+                val digestId = item["digestID"] as Long
+                require((item["random"] as ByteArray).size == 16)
+                val expectedDigest = digests[digestId] as ByteArray
+                require(sha(DemoCbor.encode(raw)).contentEquals(expectedDigest))
+                val id = item["elementIdentifier"] as String
+                require(id !in disclosed)
+                disclosed[id] = item["elementValue"] as String
+            }
+            require(disclosed.keys == expectedClaims)
+
+            val deviceSigned = document["deviceSigned"] as Map<*, *>
+            val deviceAuth = deviceSigned["deviceAuth"] as Map<*, *>
+            val deviceSignature = deviceAuth["deviceSignature"] as ByteArray
+            val deviceAuthBytes = deviceAuthenticationBytes(expectedClientId, expectedNonce, expectedDocType)
+            require(CoseSign1.verifyDetached(verifiedAuth.devicePublicKey, deviceAuthBytes, deviceSignature))
+            return disclosed
         }
 
         fun issueAgeOnly(
@@ -90,6 +163,49 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
                 "elementIdentifier" to DisclosureMinimizer.AGE_ATTRIBUTE, "elementValue" to adult,
             ))
             return issueIssuerSigned(issuer.private, issuerCertificate, holder, AGE_TYPE, listOf(age), from, until)
+        }
+
+        private fun verifyIssuerAuth(
+            rawIssuerAuth: Any?,
+            issuer: PublicKey,
+            issuerRoot: ByteArray,
+            expectedDocType: String,
+        ): VerifiedIssuerAuth {
+            val auth = rawIssuerAuth as DemoCbor.Tag
+            require(auth.number == 18)
+            val sign1 = auth.value as List<*>
+            require(sign1.size == 4)
+            val headers = sign1[1] as Map<*, *>
+            require(headers.keys == setOf(33L))
+            val chain = SyntheticCertificateChain(headers[33L] as ByteArray, issuerRoot)
+            val leaf = chain.leaf()
+            val root = chain.root()
+            root.verify(root.publicKey)
+            leaf.verify(root.publicKey)
+            require(leaf.publicKey.encoded.contentEquals(issuer.encoded))
+            val taggedMso = sign1[2] as ByteArray
+            val detached = DemoCbor.encode(listOf(sign1[0], emptyMap<Int, Int>(), null, sign1[3]))
+            require(CoseSign1.verifyDetached(issuer, taggedMso, detached))
+            val mso = decodeTagged(DemoCbor.decode(taggedMso))
+            require(mso["version"] == "1.0" && mso["digestAlgorithm"] == "SHA-256" && mso["docType"] == expectedDocType)
+
+            val validity = mso["validityInfo"] as Map<*, *>
+            val validFrom = decodeDate(validity["validFrom"])
+            val validUntil = decodeDate(validity["validUntil"])
+            require(validFrom == decodeDate(validity["signed"]) && validFrom < validUntil)
+            leaf.checkValidity(java.util.Date.from(Instant.ofEpochSecond(validFrom)))
+            leaf.checkValidity(java.util.Date.from(Instant.ofEpochSecond(validUntil)))
+            val deviceKey = (mso["deviceKeyInfo"] as Map<*, *>)["deviceKey"] as Map<*, *>
+            require(deviceKey[1L] == 2L && deviceKey[-1L] == 1L)
+            val x = deviceKey[-2L] as ByteArray
+            val y = deviceKey[-3L] as ByteArray
+            val jwk = mapOf("kty" to "EC", "crv" to "P-256", "x" to b64(x), "y" to b64(y))
+            return VerifiedIssuerAuth(mso, validFrom, validUntil, b64(sha(json(jwk))), ecPublicKeyFromCoordinates(x, y))
+        }
+
+        private fun deviceAuthenticationBytes(clientId: String, nonce: String, docType: String): ByteArray {
+            val sessionTranscript = listOf(null, null, listOf("OID4VPHandover", clientId, nonce))
+            return DemoCbor.encode(tagged(listOf("DeviceAuthentication", sessionTranscript, docType, tagged(emptyMap<String, Any>()))))
         }
 
         private fun issueIssuerSigned(
@@ -119,7 +235,7 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
             val payload = DemoCbor.encode(mso)
             val detached = DemoCbor.decode(CoseSign1.signDetached(issuer, payload)) as List<*>
             val auth = listOf(detached[0], mapOf(33 to certificate), payload, detached[3])
-            val issuerAuth = if (docType == PID_MDOC_TYPE) DemoCbor.Tag(18, auth) else auth
+            val issuerAuth = if (docType == AGE_TYPE) auth else DemoCbor.Tag(18, auth)
             return DemoCbor.encode(mapOf("nameSpaces" to mapOf(docType to items), "issuerAuth" to issuerAuth))
         }
 
