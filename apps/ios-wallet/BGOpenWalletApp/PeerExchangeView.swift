@@ -11,39 +11,61 @@ struct PeerExchangeView: View {
     @State private var trust = PeerTrust.current
     @State private var confirmed = false
     @State private var result: PeerDisclosure?
+    @State private var denied = false
 
     var body: some View {
         WalletCard {
-            WalletSectionTitle("peer.trust")
-            Picker(walletText("peer.trust", language), selection: $trust) {
-                ForEach(PeerTrust.allCases, id: \.self) { trust in WalletLabel("peer.trust." + trust.rawValue).tag(trust) }
+            if model.state.mode == .demo {
+                LabeledContent(walletText("peer.trust", language)) {
+                    Picker(walletText("peer.trust", language), selection: $trust) {
+                        ForEach(PeerTrust.allCases, id: \.self) { trust in WalletLabel("peer.trust." + trust.rawValue).tag(trust) }
+                    }
+                    .labelsHidden()
+                }
             }
-            WalletAction(key: "peer.holder", icon: "qrcode", disabled: model.state.isRunning()) {
-                confirmed = false
-                result = nil
-                Task { engagement = await model.perform { try await $0.startPeer() } }
+            if engagement == nil {
+                WalletAction(key: "peer.holder", icon: "qrcode", disabled: model.state.isRunning()) {
+                    confirmed = false
+                    result = nil
+                    denied = false
+                    Task { engagement = await model.perform { try await $0.startPeer() } }
+                }
+                if model.state.mode == .demo {
+                    WalletAction(key: "peer.verifier", icon: "qrcode.viewfinder", prominent: false, disabled: model.state.isRunning()) {
+                        result = nil
+                        denied = false
+                        Task { result = await model.perform { try await $0.verifyFixturePeer(trust: trust) } }
+                    }
+                }
             }
             if let engagement {
                 if let image = qr(engagement.qrURI) {
                     Image(uiImage: image)
                         .resizable().interpolation(.none).scaledToFit().frame(maxWidth: 240, maxHeight: 240)
                         .padding(10).background(.white, in: RoundedRectangle(cornerRadius: 8))
+                        .frame(maxWidth: .infinity)
                         .accessibilityLabel(walletText("peer.qr", language))
                         .accessibilityIdentifier("peer-holder-qr")
                 }
                 WalletField(key: "field.expires", value: engagement.expires.formatted(date: .omitted, time: .shortened))
                 Toggle(isOn: $confirmed) { WalletLabel("claim.age_over_18") }
-                WalletDecision(allow: confirmed && trust == .current && !model.state.isRunning(),
+                if trust != .current {
+                    WalletStatus(key: "peer.trustWarning", icon: "exclamationmark.triangle.fill", tint: .orange)
+                }
+                WalletDecision(allow: confirmed && trust == .current,
+                               busy: model.state.isRunning(),
                                didDeny: { authorize(engagement, allow: false) },
                                didAllow: { authorize(engagement, allow: true) })
-                    .disabled(model.state.isRunning())
-            }
-            WalletAction(key: "peer.verifier", icon: "qrcode.viewfinder", prominent: false, disabled: model.state.isRunning()) {
-                Task { result = await model.perform { try await $0.verifyFixturePeer(trust: trust) } }
             }
             if result?.ageOver18 == true {
-                WalletStatus(key: "peer.verified", icon: "checkmark.shield")
+                WalletStatus(key: "peer.verified", icon: "checkmark.shield", tint: .green)
+            } else if denied {
+                WalletStatus(key: "disclosure.denied", icon: "hand.raised", tint: .orange)
             }
+        }
+        .onChange(of: trust) { _, _ in
+            result = nil
+            denied = false
         }
     }
 
@@ -51,6 +73,7 @@ struct PeerExchangeView: View {
         Task {
             let outcome = await model.perform { try await $0.authorizePeer(qrURI: engagement.qrURI, trust: trust, consent: allow) }
             result = outcome ?? nil
+            denied = !allow && model.state.issueCode == nil
             self.engagement = nil
         }
     }

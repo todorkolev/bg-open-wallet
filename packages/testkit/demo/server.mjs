@@ -2,9 +2,11 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { createMailbox, createMailboxHandler, MAILBOX_ORIGIN } from "./mailbox.mjs";
 import { createPaymentDemo, createPaymentHandler, PAYMENT_ORIGIN } from "./payment.mjs";
+import { createSmtpHandoff } from "./smtp.mjs";
 
 export function mailboxServer(options = {}) {
-  const mailbox = options.mailbox ?? createMailbox(options);
+  const handoff = options.handoff ?? createSmtpHandoff(options.env ?? process.env);
+  const mailbox = options.mailbox ?? createMailbox({ ...options, ...(handoff ? { handoff } : {}) });
   return server(createMailboxHandler({ ...options, mailbox }), mailbox.tick);
 }
 

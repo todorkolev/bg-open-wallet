@@ -1,5 +1,6 @@
 import SwiftUI
 import IOSWalletCore
+import UIKit
 
 struct WalletLanguageKey: EnvironmentKey {
     static let defaultValue = WalletLocale.en
@@ -21,11 +22,17 @@ extension EnvironmentValues {
     }
 }
 
+@MainActor
+private enum WalletLocalizationBundles {
+    static let bg: Bundle? = Bundle.main.path(forResource: "bg", ofType: "lproj").flatMap(Bundle.init(path:))
+    static let en: Bundle? = Bundle.main.path(forResource: "en", ofType: "lproj").flatMap(Bundle.init(path:))
+}
+
+@MainActor
 func walletText(_ key: String, _ language: WalletLocale, fallback: String? = nil) -> String {
-    let code = language == .bg ? "bg" : "en"
     let fallback = fallback ?? (language == .bg ? "Няма наличен текст" : "Text unavailable")
-    guard let path = Bundle.main.path(forResource: code, ofType: "lproj"), let bundle = Bundle(path: path)
-    else { return fallback }
+    let bundle = language == .bg ? WalletLocalizationBundles.bg : WalletLocalizationBundles.en
+    guard let bundle else { return fallback }
     return bundle.localizedString(forKey: key, value: fallback, table: nil)
 }
 
@@ -74,7 +81,7 @@ struct WalletPage<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) { content }
+            VStack(alignment: .leading, spacing: 16) { content }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 20)
                 .frame(maxWidth: 720)
@@ -105,25 +112,46 @@ struct WalletAction: View {
     var icon: String? = nil
     var prominent = true
     var disabled = false
+    var foreground: Color? = nil
+    var destructive = false
     let action: () -> Void
 
     var body: some View {
-        if prominent { button.buttonStyle(.borderedProminent) }
-        else { button.buttonStyle(.bordered) }
+        if prominent {
+            if destructive {
+                button.buttonStyle(.borderedProminent).tint(.red)
+            } else {
+                button.buttonStyle(.borderedProminent)
+            }
+        } else {
+            if destructive {
+                button.buttonStyle(.bordered).tint(.red)
+            } else {
+                button.buttonStyle(.bordered)
+            }
+        }
     }
 
     private var button: some View {
-        Button(action: action) {
-            HStack {
-                if let icon { Image(systemName: icon).accessibilityHidden(true) }
-                WalletLabel(key).fontWeight(.semibold)
+        Button(role: destructive ? .destructive : nil, action: action) {
+            if let foreground {
+                label.foregroundStyle(foreground)
+            } else {
+                label
             }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonBorderShape(.roundedRectangle(radius: 12))
         .disabled(disabled)
         .accessibilityIdentifier(key)
+    }
+
+    private var label: some View {
+        HStack(spacing: 6) {
+            if let icon { Image(systemName: icon).accessibilityHidden(true) }
+            WalletLabel(key).fontWeight(.semibold)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, minHeight: 44)
     }
 }
 
@@ -214,12 +242,96 @@ func isValidWalletPassphrase(_ value: String) -> Bool {
 struct WalletStatus: View {
     let key: String
     let icon: String
+    var tint: Color? = nil
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             Image(systemName: icon).accessibilityHidden(true)
             WalletLabel(key).font(.subheadline.weight(.semibold))
         }
+        .foregroundStyle(tint ?? .primary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct WalletPassphraseField: View {
+    var labelKey: String = "field.passphrase"
+    @Binding var text: String
+    var identifier: String? = nil
+    var isError = false
+    var showCounter = true
+    @Environment(\.walletLanguage) private var language
+    @State private var revealed = false
+
+    private var scalarCount: Int {
+        text.precomposedStringWithCanonicalMapping.unicodeScalars.count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                WalletLabel(labelKey)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if showCounter {
+                    Text("\(scalarCount) / 14+")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(isValidWalletPassphrase(text) ? .green : .secondary)
+                }
+            }
+            HStack(spacing: 8) {
+                Group {
+                    if revealed {
+                        TextField(walletText(labelKey, language), text: $text)
+                            .textInputAutocapitalization(.never)
+                    } else {
+                        SecureField(walletText(labelKey, language), text: $text)
+                    }
+                }
+                .textContentType(nil)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier(identifier ?? labelKey)
+                Button { revealed.toggle() } label: {
+                    Image(systemName: revealed ? "eye.slash" : "eye")
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 32, minHeight: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(walletText(revealed ? "action.hide" : "action.show", language))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(isError ? Color.red.opacity(0.08) : Color(.secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(isError ? Color.red : Color.secondary.opacity(0.35)))
+        }
+    }
+}
+
+struct WalletCopyButton: View {
+    let value: String
+    @Environment(\.walletLanguage) private var language
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = value
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
+        } label: {
+            Label(
+                walletText(copied ? "action.copied" : "action.copy", language),
+                systemImage: copied ? "checkmark" : "doc.on.doc"
+            )
+            .font(.caption.weight(.semibold))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .accessibilityIdentifier("copy-value")
     }
 }

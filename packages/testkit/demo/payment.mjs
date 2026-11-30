@@ -166,24 +166,34 @@ export function createPaymentDemo({ now = Date.now } = {}) {
 const COPY = {
   bg: {
     title: "Потвърждение на платежна операция", empty: "Изберете вид операция.", typeLabel: "Вид операция",
+    intro: "Преминете стъпка по стъпка през потвърждението в портфейла, отговора на доставчика и резултата от плащането с примерни данни.",
     populated: "",
-    error: "Заявката не може да бъде обработена.", expired: "Срокът на операцията изтече. Започнете нова.",
-    refused: "Тази операция е отказана.", start: "Започни операция",
-    review: "Данни за потвърждение", transaction: "Идентификатор на операцията",
-    another: "Започни друга операция", home: "Към началната страница", stage: "Текущ етап", next: "Следващо действие", done: "Операцията приключи",
+    error: "Заявката не може да бъде обработена.",
+    tooMany: "Достигнат е лимитът за активни операции. Изчакайте текущите да изтекат и опитайте отново.",
+    busy: "Услугата временно е натоварена. Опитайте отново след малко.",
+    expired: "Срокът на операцията изтече. Започнете нова.",
+    refused: "Тази операция е отказана.",
+    sessionExpired: "Сесията на браузъра е изтекла или е невалидна. Върнете се на началната страница, за да започнете нова.",
+    conflict: "Тази стъпка вече е изпълнена или не е валидна за текущото състояние на операцията.",
+    start: "Започни операция", transaction: "Идентификатор на операцията",
+    another: "Започни друга операция", home: "Към началната страница", stage: "Текущ етап", next: "Следващо действие", done: "Операцията е приключена",
     nextWallet: "Изберете резултат в портфейла.", nextPsp: "Отбележете отговора на доставчика.",
-    nextPayment: "Отбележете дали плащането е окончателно изпълнено.", nextDone: "Можете да започнете друга операция.",
+    nextPayment: "Отбележете дали плащането е окончателно изпълнено.", nextDone: "Няма следващи стъпки. Можете да започнете друга операция.",
     exact: "Технически данни на операцията", hash: "SHA-256 на кодираните данни",
     wallet: "Потвърждение в портфейла", psp: "Отговор от доставчика",
     payment: "Изпълнение на плащането", amount: "Сума", payee: "Получател", merchant: "Примерен търговец",
-    reference: "Справочен номер", scope: "Обхват", noPayment: "Не се извършва плащане",
+    service: "Услуга", demoService: "Примерно онлайн банкиране",
+    provider: "Доставчик", demoAisp: "Примерен преглед на сметки",
+    mandateReference: "Референция на мандата",
+    reference: "Справочен номер", serviceProvider: "Услуга / Доставчик", scope: "Обхват",
+    noPayment: "Не се извършва плащане", pspNotRequested: "Не е изпратено", paymentNotExecuted: "Не се извършва",
     types: {
       PAYMENT: "Потвърждение на плащане", LOGIN_RISK_TRANSACTION: "Вход с оценка на риска",
       ACCOUNT_ACCESS: "Достъп до сметка", E_MANDATE: "Електронен мандат",
     },
     scopes: {
-      LOGIN_RISK_TRANSACTION: "Вход в тестовата сметка", ACCOUNT_ACCESS: "Само преглед на салдото на тестовата сметка",
-      E_MANDATE: "Разрешаване на тестов мандат за периодичен директен дебит",
+      LOGIN_RISK_TRANSACTION: "Вход в примерния профил", ACCOUNT_ACCESS: "Само преглед на салдото на примерната сметка",
+      E_MANDATE: "Разрешаване на примерен мандат за периодичен директен дебит",
     },
     actions: { VALID: "Потвърди в портфейла", REFUSED: "Откажи в портфейла", CANCELLED: "Отмени заявката",
       ACK: "Отбележи потвърждение от доставчика", OUTAGE: "Отбележи недостъпен доставчик",
@@ -194,17 +204,27 @@ const COPY = {
   },
   en: {
     title: "Payment authorization", empty: "Choose the operation type.", typeLabel: "Operation type",
+    intro: "Step through wallet confirmation, provider acknowledgement, and payment settlement outcomes using sample values.",
     populated: "",
-    error: "The request could not be processed.", expired: "This operation has expired. Start a new one.",
-    refused: "The operation was refused.", start: "Start operation",
-    review: "Data to authorize", transaction: "Transaction identifier", exact: "Technical transaction details",
-    another: "Start another operation", home: "Return to the start page", stage: "Current stage", next: "Next action", done: "Operation ended",
+    error: "The request could not be processed.",
+    tooMany: "Too many active operations. Wait for existing ones to expire and try again.",
+    busy: "The service is temporarily busy. Please try again shortly.",
+    expired: "This operation has expired. Start a new one.",
+    refused: "The operation was refused.",
+    sessionExpired: "Your browser session has expired or is invalid. Return to the start page to begin again.",
+    conflict: "This step has already been completed or is not valid for the current operation state.",
+    start: "Start operation", transaction: "Transaction identifier", exact: "Technical transaction details",
+    another: "Start another operation", home: "Return to the start page", stage: "Current stage", next: "Next action", done: "Operation finished",
     nextWallet: "Choose the wallet outcome.", nextPsp: "Record the provider response.",
-    nextPayment: "Record whether the payment settled.", nextDone: "You can start another operation.",
+    nextPayment: "Record whether the payment settled.", nextDone: "No further steps. You can start another operation.",
     hash: "SHA-256 of the encoded transaction data",
     wallet: "Wallet confirmation", psp: "Provider response", payment: "Payment status",
-    amount: "Amount", payee: "Payee", merchant: "Demo Merchant", reference: "Reference", scope: "Scope",
-    noPayment: "No payment is made",
+    amount: "Amount", payee: "Payee", merchant: "Demo Merchant",
+    service: "Service", demoService: "Demo Banking",
+    provider: "Provider", demoAisp: "Demo Account Viewer",
+    mandateReference: "Mandate reference",
+    reference: "Reference", serviceProvider: "Service / Provider", scope: "Scope",
+    noPayment: "No payment is made", pspNotRequested: "Not requested", paymentNotExecuted: "Not executed",
     types: {
       PAYMENT: "Payment confirmation", LOGIN_RISK_TRANSACTION: "Risk-based login",
       ACCOUNT_ACCESS: "Account access", E_MANDATE: "Electronic mandate",
@@ -221,6 +241,7 @@ const COPY = {
   },
 };
 
+const DANGER_OUTCOMES = new Set(["REFUSED", "CANCELLED", "OUTAGE", "DECLINED"]);
 const field = (title, value) => `<dt>${title}</dt><dd>${escapeHtml(value)}</dd>`;
 
 function actionStage({ wallet, psp, payment, type }) {
@@ -235,20 +256,33 @@ function transactionDetails(copy, lang, transaction, stage) {
   const payment = transaction.type === "PAYMENT" ? payload : payload.payment_payload;
   const amount = payment && Intl.NumberFormat(lang, { style: "currency", currency: payment.currency }).format(payment.amount);
   const next = { wallet: copy.nextWallet, psp: copy.nextPsp, payment: copy.nextPayment, done: copy.nextDone };
+  const facts = [];
+  if (payment) {
+    facts.push(`<div>${field(copy.amount, amount)}</div>`, `<div>${field(copy.payee, copy.merchant)}</div>`);
+  }
+  if (transaction.type === "LOGIN_RISK_TRANSACTION") {
+    facts.push(`<div>${field(copy.service, copy.demoService)}</div>`, `<div>${field(copy.scope, copy.scopes.LOGIN_RISK_TRANSACTION)}</div>`);
+  } else if (transaction.type === "ACCOUNT_ACCESS") {
+    facts.push(`<div>${field(copy.provider, copy.demoAisp)}</div>`, `<div>${field(copy.scope, copy.scopes.ACCOUNT_ACCESS)}</div>`);
+  } else if (transaction.type === "E_MANDATE") {
+    facts.push(`<div>${field(copy.mandateReference, payload.reference_number)}</div>`, `<div>${field(copy.scope, copy.scopes.E_MANDATE)}</div>`);
+  }
+  facts.push(`<div>${field(copy.stage, copy[stage])}</div>`, `<div>${field(copy.next, next[stage])}</div>`);
   return `<section aria-labelledby="details"><h2 id="details">${copy.types[transaction.type]}</h2>
 <dl class="key-facts">
-${payment ? `<div>${field(copy.amount, amount)}</div><div>${field(copy.payee, copy.merchant)}</div>` : ""}
-<div>${field(copy.stage, copy[stage])}</div><div>${field(copy.next, next[stage])}</div></dl>
-${copy.scopes[transaction.type] ? `<p>${copy.scopes[transaction.type]}</p>` : ""}
+${facts.join("")}</dl>
 </section>`;
 }
 
 function technicalDetails(copy, transaction) {
   const { payload } = transaction.authorized;
   const payment = transaction.type === "PAYMENT" ? payload : payload.payment_payload;
+  const hasReference = Boolean(payload.reference_number ?? payment?.payee.id);
+  const identifierLabel = hasReference ? copy.reference : copy.serviceProvider;
+  const identifierValue = payload.reference_number ?? payment?.payee.id ?? payload.aisp?.domain_name ?? payload.service;
   return `<details id="technical-details"><summary>${copy.exact}</summary>
 <dl>${field(copy.transaction, transaction.id)}
-${field(copy.reference, payload.reference_number ?? payment?.payee.id ?? payload.aisp?.domain_name ?? payload.service)}
+${field(identifierLabel, identifierValue)}
 </dl>
 <pre id="authorized-payload" lang="en">${escapeHtml(canonicalize(transaction.authorized))}</pre>
 <dl>${field(copy.hash, transaction.binding)}</dl></details>`;
@@ -260,35 +294,41 @@ function outcomes(copy, lang, csrf, transaction, stage) {
 <form method="post" action="/outcome?lang=${lang}">
 ${hidden("csrf", csrf)}${hidden("id", id)}${hidden("binding", binding)}${hidden("stage", stage)}
 <fieldset><legend>${label}</legend>
-<div class="actions">${choices.map((choice) => `<button name="outcome" value="${choice}">${copy.actions[choice]}</button>`).join("")}</div>
+<div class="actions">${choices.map((choice) => `<button${DANGER_OUTCOMES.has(choice) ? ' class="danger"' : ""} name="outcome" value="${choice}">${copy.actions[choice]}</button>`).join("")}</div>
 </fieldset></form>`;
   const result = (name, value, label, description = copy.outcomes[value]) => `<div><dt>${label}</dt>
 <dd id="${name}-outcome" data-outcome="${value}">${description}</dd></div>`;
+  const pspDescription = stage === "done" && psp === "PENDING" ? copy.pspNotRequested : copy.outcomes[psp];
+  const paymentDescription = type !== "PAYMENT"
+    ? copy.noPayment
+    : stage === "done" && payment === "NOT_STARTED"
+      ? copy.paymentNotExecuted
+      : copy.outcomes[payment];
   return `<div role="status"><dl class="results">
 ${result("wallet", wallet, copy.wallet)}
-${result("psp", psp, copy.psp)}
-${result("payment", payment, copy.payment, type === "PAYMENT" ? copy.outcomes[payment] : copy.noPayment)}
+${result("psp", psp, copy.psp, pspDescription)}
+${result("payment", payment, copy.payment, paymentDescription)}
 </dl></div>
 ${controls("wallet", copy.wallet, stage === "wallet" ? ["VALID", "REFUSED", "CANCELLED"] : [])}
 ${controls("psp", copy.psp, stage === "psp" ? ["ACK", "OUTAGE"] : [])}
 ${controls("payment", copy.payment, stage === "payment" ? ["SETTLED", "DECLINED"] : [])}
-${stage === "done" ? `<a class="recovery" href="/?lang=${lang}">${copy.another}</a>` : ""}`;
+<a class="recovery" href="/?lang=${lang}">${copy.another}</a>`;
 }
 
-function render(lang, state, csrf, transaction) {
+function render(lang, state, csrf, transaction, messageKey = state) {
   const view = (lang) => {
     const copy = COPY[lang];
-    const start = csrf ? `<form method="post" action="/start?lang=${lang}">
+    const start = csrf ? `${state === "empty" ? `<p>${copy.intro}</p>\n` : ""}<form method="post" action="/start?lang=${lang}">
 ${hidden("csrf", csrf)}${hidden("profile", PROFILE)}
 <label for="transaction-type">${copy.typeLabel}</label>
-<select id="transaction-type" name="transaction_type" required>
+<div class="start-row"><select id="transaction-type" name="transaction_type" required>
 ${Object.entries(copy.types).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}
-</select> <button>${copy.start}</button></form>` : `<a class="recovery" href="/?lang=${lang}">${copy.home}</a>`;
+</select><button>${copy.start}</button></div></form>` : `<a class="recovery" href="/?lang=${lang}">${copy.home}</a>`;
     const stage = transaction ? actionStage(transaction) : undefined;
     const content = transaction
       ? transactionDetails(copy, lang, transaction, stage) + outcomes(copy, lang, csrf, transaction, stage) + technicalDetails(copy, transaction)
       : start;
-    return { title: copy.title, message: copy[state], content };
+    return { title: copy.title, message: copy[messageKey], content };
   };
   return page({ lang, state, view });
 }
@@ -349,7 +389,12 @@ export function createPaymentHandler({
       return sendView(response, 200, lang, "populated", csrf, demo.change(form, owner));
     } catch (error) {
       const { status, state } = viewError(error);
-      return sendView(response, status, lang, state, csrf);
+      const messageKey = status === 429 ? "tooMany"
+        : status === 503 ? "busy"
+        : status === 403 && !csrf ? "sessionExpired"
+        : status === 409 ? "conflict"
+        : state;
+      return sendView(response, status, lang, state, csrf, undefined, messageKey);
     }
   };
 }

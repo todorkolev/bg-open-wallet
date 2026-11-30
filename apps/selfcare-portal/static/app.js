@@ -4,22 +4,32 @@ const copy = {
     homeIntro: "Управлявайте свързаните устройства, временното блокиране, прекратяването на достъпа и прехвърлянето към ново устройство.",
     statusIntro: "Прегледайте състоянието на свързаните устройства и блокирайте или прекратете достъпа при загубено устройство.",
     recoveryIntro: "Настройте независим ключ за възстановяване, вижте указанията за прехвърляне и потвърдете активирането на ново устройство.",
+    statusSignInNote: "Влезте с независимия си ключ за достъп по-долу, за да видите състоянието на устройствата си.",
+    signedInBar: "Защитената сесия е активна.",
     noticesTitle: "Известия", supportTitle: "Техническа помощ", operationReceipt: "Номер на действието",
     noticesIntro: "За да прочетете известие за прекратен достъп, отворете пощенската кутия с еднократния код.",
     supportIntro: "За техническа помощ или сигнал за сигурност използвайте контакта, публикуван от доставчика на портфейла.",
     supportPrivacy: "Споделете само необходимото за случая. Пазете ключовете за достъп и кодовете за свързване в тайна.",
     skip: "Към съдържанието", brand: "Български цифров портфейл", language: "Език", title: "Управление на портфейла", signIn: "Вход с ключ за достъп", account: "Код на профила",
+    hint22: "22 знака (букви, цифри, „-“ или „_“).",
+    hint43: "43 знака (букви, цифри, „-“ или „_“).",
+    show: "Покажи", hide: "Скрий", showSecretLabel: "Покажи кода за свързване", hideSecretLabel: "Скрий кода за свързване",
+    copy: "Копирай", copied: "Копирано",
+    working: "Обработка…", signingOut: "Излизане…",
     prepareLogin: "Подготви вход", confirmLogin: "Потвърди с ключ за достъп", enroll: "Настройте независим ключ за възстановяване",
     enrollDetails: "Използвайте данните от започнатото активиране. Изберете ключ за достъп, който ще остане достъпен, ако загубите устройството с портфейла.",
     attempt: "Номер на активирането", secret: "Код за свързване от портфейла", prepareEnroll: "Подготви записване",
     confirmEnroll: "Създай ключ за достъп", cancel: "Отмени", units: "Устройства", logout: "Излез",
     refresh: "Обнови устройствата", selectUnit: "Устройство за действието", selectPlaceholder: "Изберете устройство",
-    action: "Действие при загубено устройство", hold: "Блокирай достъпа временно", revoke: "Спри достъпа от това устройство",
+    action: "Действие при загубено устройство", hold: "Блокирай достъпа временно", revoke: "Прекрати достъпа окончателно",
+    alreadyHeld: "Това устройство вече е временно блокирано. Можете само да прекратите достъпа окончателно.",
+    allRevoked: "Всички устройства за този профил вече са окончателно прекратени.",
     revokeDetails: "Действието засяга само избраното устройство. Окончателното прекратяване е необратимо.",
     confirmAction: "Потвърди действието с ключ за достъп", migration: "Прехвърляне към ново устройство",
     migrationDetails: "Изберете вид запис за указания. Изборът на конкретните записи и криптирането на файла за прехвърляне се извършват в стария портфейл.",
     scope: "Записи за прехвърляне", log: "Дневник на действията", deviceBound: "Удостоверение, обвързано с устройство",
     transferable: "Прехвърляемо удостоверение", mode: "Начин на прехвърляне", guidance: "Покажи указания",
+    singleModeNote: "За този вид записи се поддържа един начин на прехвърляне.",
     SELECTED_ENTRIES: "Избрани записи", METADATA_FOR_REISSUANCE: "Данни за преиздаване", FULL_TRANSFER: "Пълно прехвърляне",
     SELECT_LOG_ENTRIES_IN_SOURCE: "Изберете записи от дневника в стария портфейл.",
     SELECT_METADATA_FOR_ISSUER_REISSUANCE: "Изберете данните, нужни на издателя за преиздаване на удостоверението на новото устройство.",
@@ -37,24 +47,30 @@ const copy = {
     PENDING: "Действието се обработва.", ACTIVATION_APPROVED: "Активирането е потвърдено. Довършете го в новия портфейл.",
     home: "Управление на портфейла", rights: "Права върху личните данни", navigation: "Раздели",
     rightsIntro: "За достъп, поправка или изтриване на личните ви данни се обърнете към администратора, който ги обработва.",
-    rightsNext: "Можете да подадете искане в тестовата среда без вход или портфейл.",
+    rightsNext: "Можете да подадете искане в тестовата среда без вход или портфейл. След подаване запазете входящия номер за справка.",
     rightsController: "Администратор на личните данни", chooseController: "Изберете администратор",
     walletController: "Доставчик на портфейла", pidController: "Издател на данни за самоличност",
     egovController: "Тестова електронна услуга", submitRights: "Подай искане",
+    rightsReceiptHeading: "Подадено искане",
+    rightsReceiptSave: "Запазете входящия номер за справка при кореспонденция с администратора.",
     rightsReceived: (receipt) => `Искането е получено. Входящ номер: ${receipt}`,
     RIGHTS_CONTROLLER_REJECTED: "Изберете администратор от списъка.",
     mailboxUnavailable: "Връзката към пощенската кутия е недостъпна.",
     operation: "Резултат от действието", operationAction: "Действие", operationOutcome: "Резултат", operationNext: "Следваща стъпка",
-    mailbox: "Отвори пощенската кутия", readNotice: "Използвайте еднократния код от известието, за да го прочетете в пощенската кутия.",
+    mailbox: "Отвори пощенската кутия", readNotice: "Използвайте еднократния код от изпращача, за да прочетете известието в пощенската кутия.",
     checkStatus: "Можете да обновите списъка, за да проверите състоянието на устройството.",
     confirmTarget: (action, unit) => `Потвърждавате „${action}“ за устройство ${unit}.`,
+    confirmRevokeTarget: (action, unit) => `Внимание: потвърждавате „${action}“ за устройство ${unit}. Това действие е необратимо.`,
     PROFILE_DISABLED: "Управлението на портфейла в момента е недостъпно.",
     ASSERTION_REJECTED: "Потвърждението е отказано. Подгответе ново потвърждение.",
     ENROLLMENT_REFUSED: "Записването е отказано. Проверете данните за активиране.",
     ENROLLMENT_EXPIRED: "Срокът за записване изтече. Подгответе го отново.",
+    ACTIVATION_REFUSED: "Потвърждаването на активирането е отказано. Проверете номера на активирането и кода за свързване.",
+    ACTIVATION_EXPIRED: "Срокът за активиране изтече. Започнете ново активиране в портфейла.",
     SESSION_EXPIRED: "Защитената сесия изтече. Влезте отново.", SOURCE_RATE_LIMITED: "Твърде много опити. Опитайте по-късно.",
     UNIT_REFERENCE_REJECTED: "Обновете списъка и изберете устройство.", UNIT_TERMINAL: "Устройството вече е окончателно прекратено.",
     error: "Действието не завърши. Проверете състоянието, преди да опитате отново.",
+    passkeyWrongHost: "Ключовете за достъп работят само на адреса selfcare.bg-open-wallet.test.",
     passkeyUnavailable: "За тази стъпка е необходим браузър с поддръжка на ключове за достъп.",
   },
   en: {
@@ -62,22 +78,33 @@ const copy = {
     homeIntro: "Manage linked devices, temporary hold, access revocation and moving to a new device.",
     statusIntro: "Check the status of linked devices and temporarily hold or revoke access for a lost device.",
     recoveryIntro: "Set up an independent recovery passkey, review transfer guidance and approve activation of a new device.",
+    statusSignInNote: "Sign in with your independent passkey below to view your device statuses.",
+    signedInBar: "Protected session active.",
     noticesTitle: "Notices", supportTitle: "Technical support", operationReceipt: "Action reference",
     noticesIntro: "To read a notice of revoked access, open the mailbox with the one-time code.",
     supportIntro: "For technical help or to report a security issue, use the contact published by your wallet provider.",
     supportPrivacy: "Share only the details needed for the case. Keep passkeys and linking codes private.",
     skip: "Skip to content", brand: "BG Open Wallet", language: "Language", title: "Manage your wallet", signIn: "Sign in with a passkey", account: "Account reference",
+    hint22: "22 characters (letters, digits, “-” or “_”).",
+    hint43: "43 characters (letters, digits, “-” or “_”).",
+    show: "Show", hide: "Hide", showSecretLabel: "Show linking code", hideSecretLabel: "Hide linking code",
+    copy: "Copy", copied: "Copied",
+    working: "Working…", signingOut: "Signing out…",
     prepareLogin: "Prepare sign-in", confirmLogin: "Confirm with a passkey", enroll: "Set up an independent recovery passkey",
     enrollDetails: "Use the details from your pending activation. Choose a passkey you can still access if you lose the device that holds your wallet.",
     attempt: "Activation reference", secret: "Linking code from your wallet", prepareEnroll: "Prepare enrollment",
     confirmEnroll: "Create passkey", cancel: "Cancel", units: "Devices", logout: "Sign out",
     refresh: "Refresh devices", selectUnit: "Device for this action", selectPlaceholder: "Choose a device",
-    action: "Action for a lost device", hold: "Temporarily block access from this device", revoke: "Revoke access from this device",
+    action: "Action for a lost device", hold: "Temporarily block access from this device", revoke: "Permanently revoke access",
+    alreadyHeld: "This device is already temporarily held. Only permanent revocation is available.",
+    allRevoked: "All devices for this account have already been permanently revoked.",
     revokeDetails: "This action applies to the selected device only. Permanent revocation cannot be undone.",
     confirmAction: "Confirm the action with a passkey", migration: "Move to a new device",
     migrationDetails: "Choose a record type for guidance. Select individual records and encrypt the transfer file in your old wallet.",
     scope: "Records to move", log: "Transaction log", deviceBound: "Device-bound credential", transferable: "Transferable credential",
-    mode: "Transfer choice", guidance: "Show guidance", SELECTED_ENTRIES: "Selected entries",
+    mode: "Transfer choice", guidance: "Show guidance",
+    singleModeNote: "Only one transfer mode is supported for this record type.",
+    SELECTED_ENTRIES: "Selected entries",
     METADATA_FOR_REISSUANCE: "Metadata for reissuance", FULL_TRANSFER: "Full transfer",
     SELECT_LOG_ENTRIES_IN_SOURCE: "Select transaction log entries in your old wallet.",
     SELECT_METADATA_FOR_ISSUER_REISSUANCE: "Select the metadata the issuer needs to reissue the credential to your new device.",
@@ -95,10 +122,12 @@ const copy = {
     PENDING: "The action is still processing.", ACTIVATION_APPROVED: "Activation approved. Finish activating in the new wallet.",
     home: "Manage your wallet", rights: "Personal data rights", navigation: "Sections",
     rightsIntro: "To access, correct or delete your personal data, contact the controller that processes it.",
-    rightsNext: "You can submit a request in this test environment without signing in or using a wallet.",
+    rightsNext: "You can submit a request in this test environment without signing in or using a wallet. Save the receipt reference after submitting.",
     rightsController: "Data controller", chooseController: "Choose a controller",
     walletController: "Wallet provider", pidController: "Identity data issuer",
     egovController: "Test e-government service", submitRights: "Submit request",
+    rightsReceiptHeading: "Request submitted",
+    rightsReceiptSave: "Save this receipt reference for follow-up with the data controller.",
     rightsReceived: (receipt) => `Your request was received for review. Receipt reference: ${receipt}`,
     RIGHTS_CONTROLLER_REJECTED: "Choose a controller from the list.",
     mailboxUnavailable: "The mailbox link is unavailable.",
@@ -106,12 +135,16 @@ const copy = {
     mailbox: "Open the mailbox", readNotice: "Use the one-time code from the sender to read the notice in the mailbox.",
     checkStatus: "Refresh the device list to check the device status.",
     confirmTarget: (action, unit) => `Confirm “${action}” for device ${unit}.`,
+    confirmRevokeTarget: (action, unit) => `Warning: confirm “${action}” for device ${unit}. This cannot be undone.`,
     PROFILE_DISABLED: "Wallet management is currently unavailable.",
     ASSERTION_REJECTED: "The confirmation was refused. Prepare a new confirmation.",
     ENROLLMENT_REFUSED: "Enrollment was refused. Check your activation details.", ENROLLMENT_EXPIRED: "Enrollment expired. Prepare it again.",
+    ACTIVATION_REFUSED: "Activation approval was refused. Check your activation reference and linking code.",
+    ACTIVATION_EXPIRED: "The activation expired. Start a new activation in your wallet.",
     SESSION_EXPIRED: "Your protected session expired. Sign in again.", SOURCE_RATE_LIMITED: "Too many attempts. Try again later.",
     UNIT_REFERENCE_REJECTED: "Refresh the list and choose a device.", UNIT_TERMINAL: "This device has already been permanently revoked.",
     error: "The action could not be completed. Check the status before trying again.",
+    passkeyWrongHost: "Passkeys only work on the official selfcare.bg-open-wallet.test host.",
     passkeyUnavailable: "This step requires a browser that supports passkeys.",
   },
 };
@@ -140,6 +173,8 @@ let pageActive = true;
 let operation;
 let rightsReceipt;
 let mailboxUrl;
+const copyTimers = new Map();
+const copiedButtons = new Set();
 const pages = {
   "/": ["home", "title", "homeIntro"],
   "/status": ["status", "statusTitle", "statusIntro"],
@@ -170,12 +205,13 @@ function applyRoute(pathname, moveFocus = false) {
   if (!isPublic) {
     $("wallet-heading").dataset.copy = title;
     $("wallet-intro").dataset.copy = intro;
+    $("status-signin-note").hidden = page !== "status";
     if (page === "recovery") {
-      orderSections($("signed-out"), $("enroll-section"), $("sign-in"));
-      orderSections($("protected"), $("migration-section"), $("units-section"));
+      orderSections($("signed-out-sections"), $("enroll-section"), $("sign-in"));
+      orderSections($("protected-sections"), $("migration-section"), $("units-section"));
     } else {
-      orderSections($("signed-out"), $("sign-in"), $("enroll-section"));
-      orderSections($("protected"), $("units-section"), $("migration-section"));
+      orderSections($("signed-out-sections"), $("sign-in"), $("enroll-section"));
+      orderSections($("protected-sections"), $("units-section"), $("migration-section"));
     }
     $("sign-in").classList.toggle("section-active", page === "status");
     $("enroll-section").classList.toggle("section-active", page === "recovery");
@@ -187,6 +223,73 @@ function applyRoute(pathname, moveFocus = false) {
   if (moveFocus) $(isPublic ? page + "-heading" : "wallet-heading").focus();
 }
 
+function updateToggleButton(button) {
+  const input = $(button.getAttribute("aria-controls"));
+  const visible = input?.type === "text";
+  button.setAttribute("aria-pressed", visible ? "true" : "false");
+  button.textContent = copy[locale][visible ? "hide" : "show"];
+  button.setAttribute("aria-label", copy[locale][visible ? "hideSecretLabel" : "showSecretLabel"]);
+}
+
+function resetSecretVisibility(inputId, buttonId) {
+  const input = $(inputId);
+  const button = $(buttonId);
+  if (input) input.type = "password";
+  if (button) updateToggleButton(button);
+}
+
+function setupCodeInputs() {
+  for (const input of document.querySelectorAll(".code-input")) {
+    input.addEventListener("paste", (event) => {
+      if (input.readOnly || input.disabled) return;
+      const pasted = event.clipboardData?.getData("text");
+      if (typeof pasted !== "string") return;
+      event.preventDefault();
+      const cleaned = pasted.replace(/\s+/g, "").slice(0, input.maxLength > 0 ? input.maxLength : undefined);
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? input.value.length;
+      const merged = (input.value.slice(0, start) + cleaned + input.value.slice(end))
+        .slice(0, input.maxLength > 0 ? input.maxLength : undefined);
+      input.value = merged;
+      const caret = Math.min(start + cleaned.length, merged.length);
+      input.setSelectionRange(caret, caret);
+    });
+    input.addEventListener("input", () => {
+      const trimmed = input.value.replace(/\s+/g, "");
+      if (trimmed !== input.value) input.value = trimmed;
+    });
+  }
+  for (const button of document.querySelectorAll(".toggle-secret")) {
+    updateToggleButton(button);
+    button.addEventListener("click", () => {
+      const input = $(button.getAttribute("aria-controls"));
+      if (!input) return;
+      input.type = input.type === "password" ? "text" : "password";
+      updateToggleButton(button);
+    });
+  }
+}
+
+function bindCopyButton(buttonId, sourceId) {
+  const button = $(buttonId);
+  button.addEventListener("click", async () => {
+    const value = $(sourceId).textContent;
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      copiedButtons.add(buttonId);
+      button.textContent = copy[locale].copied;
+      clearTimeout(copyTimers.get(buttonId));
+      copyTimers.set(buttonId, setTimeout(() => {
+        copiedButtons.delete(buttonId);
+        button.textContent = copy[locale].copy;
+      }, 2000));
+    } catch {
+      // Clipboard API unavailable; code remains selectable.
+    }
+  });
+}
+
 function translate() {
   document.documentElement.lang = locale;
   document.title = copy[locale][title];
@@ -196,9 +299,15 @@ function translate() {
   $("language").lang = locale === "bg" ? "en" : "bg";
   $("language").textContent = locale === "bg" ? "English" : "Български";
   document.querySelectorAll("[data-copy]").forEach((node) => { node.textContent = copy[locale][node.dataset.copy]; });
+  for (const button of document.querySelectorAll(".toggle-secret")) updateToggleButton(button);
+  for (const buttonId of copiedButtons) {
+    const button = $(buttonId);
+    if (button) button.textContent = copy[locale].copied;
+  }
   setMessage(notice, failure);
   renderUnits();
   renderOperation();
+  renderRightsReceipt();
   renderSteps();
   renderModes();
 }
@@ -212,7 +321,7 @@ function renderMailbox() {
   $("notices-mailbox-link").hidden = !mailboxUrl;
 }
 
-async function loadMailbox() {
+async function loadMailbox(surfaceError = false) {
   try {
     const value = await send(api + "config");
     const url = new URL(value.mailboxUrl);
@@ -220,8 +329,13 @@ async function loadMailbox() {
     mailboxUrl = url;
     renderMailbox();
   } catch {
-    if (page === "notices") setMessage(undefined, "mailboxUnavailable");
+    if (page === "notices" || surfaceError) setMessage(surfaceError ? notice : undefined, "mailboxUnavailable");
   }
+}
+
+function renderRightsReceipt() {
+  $("rights-receipt").textContent = rightsReceipt ?? "";
+  $("rights-receipt-panel").hidden = !rightsReceipt;
 }
 
 $("rights-form").addEventListener("submit", (event) => {
@@ -237,11 +351,12 @@ $("rights-form").addEventListener("submit", (event) => {
       }
       if (!pageActive || page !== "rights") return;
       rightsReceipt = value.receipt;
+      renderRightsReceipt();
       setMessage("rightsReceived");
     } finally {
       controller.disabled = $("submit-rights").disabled = false;
     }
-  });
+  }, $("submit-rights"));
 });
 
 function setMessage(status, error) {
@@ -307,9 +422,14 @@ async function send(path, body, csrfToken) {
   return value;
 }
 
-async function perform(action) {
+async function perform(action, busyButton, { disableButton = false } = {}) {
   if (busy) return;
   busy = true;
+  if (busyButton) {
+    busyButton.setAttribute("aria-busy", "true");
+    if (disableButton) busyButton.disabled = true;
+  }
+  setMessage("working");
   try {
     await action();
   } catch (error) {
@@ -324,13 +444,16 @@ async function perform(action) {
     }
   } finally {
     busy = false;
+    if (busyButton) {
+      busyButton.removeAttribute("aria-busy");
+      if (disableButton) busyButton.disabled = false;
+    }
   }
 }
 
 function requirePasskeys() {
-  if (location.hostname !== rpId || !globalThis.PublicKeyCredential || !navigator.credentials) {
-    throw new Error("passkeyUnavailable");
-  }
+  if (location.hostname !== rpId) throw new Error("passkeyWrongHost");
+  if (!globalThis.PublicKeyCredential || !navigator.credentials) throw new Error("passkeyUnavailable");
 }
 
 async function assertion(issued, allowCredentials = []) {
@@ -346,10 +469,30 @@ async function assertion(issued, allowCredentials = []) {
   };
 }
 
+function setEnrollmentPrepared(prepared) {
+  $("prepare-enroll").classList.toggle("secondary", prepared);
+  $("enroll-account").readOnly = prepared;
+  $("enroll-attempt").readOnly = prepared;
+  $("enroll-secret").readOnly = prepared;
+  $("confirm-enroll").disabled = !prepared;
+  $("cancel-enroll").disabled = !prepared;
+}
+
 function clearEnrollment() {
   enrollment = undefined;
-  $("confirm-enroll").disabled = true;
-  $("cancel-enroll").disabled = true;
+  setEnrollmentPrepared(false);
+}
+
+function setLoginPrepared(prepared) {
+  $("prepare-login").classList.toggle("secondary", prepared);
+  $("login-account").readOnly = prepared;
+  $("confirm-login").disabled = !prepared;
+  $("cancel-login").disabled = !prepared;
+}
+
+function clearLogin() {
+  login = undefined;
+  setLoginPrepared(false);
 }
 
 function cancelEnrollment(issued) {
@@ -365,10 +508,16 @@ $("enroll").addEventListener("submit", (event) => {
       clearEnrollment();
       if (previous.expiresAt > Date.now()) await cancelEnrollment(previous);
     }
-    const binding = { accountReference: $("enroll-account").value, attemptId: $("enroll-attempt").value };
-    const bindingSecret = $("enroll-secret").value;
-    $("enroll-secret").value = "";
+    const accountValue = $("enroll-account").value.trim();
+    const attemptValue = $("enroll-attempt").value.trim();
+    const bindingSecret = $("enroll-secret").value.trim();
+    $("enroll-account").value = accountValue;
+    $("enroll-attempt").value = attemptValue;
+    $("enroll-secret").value = bindingSecret;
+    const binding = { accountReference: accountValue, attemptId: attemptValue };
     const issued = await send(api + "enrollment/start", { ...binding, bindingSecret });
+    $("enroll-secret").value = "";
+    resetSecretVisibility("enroll-secret", "toggle-enroll-secret");
     if (issued.state === "ENROLLED") {
       $("enroll").reset();
       $("login-account").value = binding.accountReference;
@@ -377,11 +526,10 @@ $("enroll").addEventListener("submit", (event) => {
       return;
     }
     enrollment = { ...issued, binding };
-    $("confirm-enroll").disabled = false;
-    $("cancel-enroll").disabled = false;
+    setEnrollmentPrepared(true);
     setMessage("enrollmentReady");
     $("confirm-enroll").focus();
-  });
+  }, $("prepare-enroll"), { disableButton: true });
 });
 
 $("cancel-enroll").addEventListener("click", () => void perform(async () => {
@@ -390,6 +538,7 @@ $("cancel-enroll").addEventListener("click", () => void perform(async () => {
   clearEnrollment();
   await cancelEnrollment(issued);
   setMessage("cancelled");
+  $("enroll-account").focus();
 }));
 
 $("confirm-enroll").addEventListener("click", () => void perform(async () => {
@@ -420,10 +569,11 @@ $("confirm-enroll").addEventListener("click", () => void perform(async () => {
     confirmationAuthenticatorData: proof.authenticatorData, confirmationSignature: proof.signature,
   }, issued.csrfToken);
   $("enroll").reset();
+  resetSecretVisibility("enroll-secret", "toggle-enroll-secret");
   $("login-account").value = issued.binding.accountReference;
   setMessage("enrolled");
   $("login-account").focus();
-}));
+}, $("confirm-enroll")));
 
 function clearSession() {
   clearTimeout(expiryTimer);
@@ -432,16 +582,20 @@ function clearSession() {
     clearEnrollment();
     if (pending.expiresAt > Date.now()) void cancelEnrollment(pending).catch(() => {});
   }
+  clearLogin();
   $("enroll").reset();
+  resetSecretVisibility("enroll-secret", "toggle-enroll-secret");
   session = undefined;
   inventory = [];
   steps = [];
   operation = undefined;
   renderOperation();
   $("protected").hidden = true;
+  $("signed-out").hidden = false;
   $("sign-in").hidden = false;
   $("enroll-section").hidden = false;
   $("activation").reset();
+  resetSecretVisibility("activation-secret", "toggle-activation-secret");
   renderUnits();
   renderSteps();
 }
@@ -452,24 +606,24 @@ $("login").addEventListener("submit", (event) => {
     requirePasskeys();
     if (login) {
       const previous = login;
-      login = undefined;
-      $("confirm-login").disabled = $("cancel-login").disabled = true;
+      clearLogin();
       if (previous.expiresAt > Date.now()) await send(auth + "cancel", { challenge: previous.challenge }).catch(() => {});
     }
-    const issued = await send(auth + "start", { accountReference: $("login-account").value });
+    const accountReference = $("login-account").value.trim();
+    $("login-account").value = accountReference;
+    const issued = await send(auth + "start", { accountReference });
     if (!pageActive) return;
     login = issued;
-    $("confirm-login").disabled = $("cancel-login").disabled = false;
+    setLoginPrepared(true);
     setMessage("authReady");
     $("confirm-login").focus();
-  });
+  }, $("prepare-login"), { disableButton: true });
 });
 
 $("cancel-login").addEventListener("click", () => void perform(async () => {
   const issued = login;
   if (!issued) return;
-  login = undefined;
-  $("confirm-login").disabled = $("cancel-login").disabled = true;
+  clearLogin();
   await send(auth + "cancel", { challenge: issued.challenge });
   setMessage("cancelled");
   $("login-account").focus();
@@ -478,8 +632,7 @@ $("cancel-login").addEventListener("click", () => void perform(async () => {
 $("confirm-login").addEventListener("click", () => void perform(async () => {
   const issued = login;
   if (!issued) return;
-  login = undefined;
-  $("confirm-login").disabled = $("cancel-login").disabled = true;
+  clearLogin();
   let proof;
   try {
     proof = await assertion(issued);
@@ -492,6 +645,7 @@ $("confirm-login").addEventListener("click", () => void perform(async () => {
   clearSession();
   session = nextSession;
   $("login").reset();
+  $("signed-out").hidden = true;
   $("sign-in").hidden = true;
   $("enroll-section").hidden = true;
   $("protected").hidden = false;
@@ -503,7 +657,7 @@ $("confirm-login").addEventListener("click", () => void perform(async () => {
   $("load-units").focus();
   setMessage("signedIn");
   await loadUnits(session);
-}));
+}, $("confirm-login")));
 
 async function loadUnits(current) {
   if (!current) return;
@@ -532,11 +686,13 @@ function renderUnits() {
     item.dataset.state = state;
     item.append(reference, " ", statusText);
     $("units-list").append(item);
-    if (state !== "REVOKED") unitSelect.add(new Option(unitReference, unitReference));
+    if (state !== "REVOKED") unitSelect.add(new Option(`${unitReference} (${deviceStatus(state)})`, unitReference));
   }
   if ([...unitSelect.options].some((option) => option.value === selection)) unitSelect.value = selection;
   else unitSelect.value = "";
   $("units-empty").hidden = inventory.length !== 0;
+  const allRevoked = inventory.length > 0 && unitSelect.options.length === 1;
+  $("units-all-revoked").hidden = !allRevoked;
   renderActionSummary();
   $("lifecycle").hidden = unitSelect.options.length === 1;
 }
@@ -547,9 +703,20 @@ function actionLabel(action) {
 
 function renderActionSummary() {
   const reference = $("unit").value;
+  const selectedUnit = inventory.find((unit) => unit.unitReference === reference);
+  const isHeld = selectedUnit?.state === "HELD";
+  const holdOption = $("action").querySelector('option[value="HOLD"]');
+  if (holdOption) holdOption.disabled = isHeld;
+  if (isHeld && $("action").value === "HOLD") $("action").value = "REVOKE";
+  $("hold-disabled-hint").hidden = !isHeld;
+  const isRevoke = $("action").value === "REVOKE";
   const summary = $("action-summary");
   summary.hidden = !reference;
-  summary.textContent = reference ? copy[locale].confirmTarget(actionLabel($("action").value), reference) : "";
+  summary.dataset.danger = isRevoke ? "true" : "false";
+  summary.textContent = reference
+    ? copy[locale][isRevoke ? "confirmRevokeTarget" : "confirmTarget"](actionLabel($("action").value), reference)
+    : "";
+  $("confirm-action").classList.toggle("danger", isRevoke);
   $("confirm-action").disabled = !reference || $("unit").disabled;
 }
 
@@ -568,11 +735,14 @@ $("action").addEventListener("change", renderActionSummary);
 $("load-units").addEventListener("click", () => void perform(async () => {
   await loadUnits(session);
   if (session) setMessage(inventory.length ? "loaded" : "empty");
-}));
+}, $("load-units"), { disableButton: true }));
 
 $("logout").addEventListener("click", async () => {
   const current = session;
-  if (!current) return;
+  if (!current || $("logout").disabled) return;
+  $("logout").disabled = true;
+  $("logout").setAttribute("aria-busy", "true");
+  setMessage("signingOut");
   try {
     await send(auth + "logout", {}, current.csrfToken);
     clearSession();
@@ -587,17 +757,20 @@ $("logout").addEventListener("click", async () => {
     } else {
       setMessage(undefined, code && Object.hasOwn(copy[locale], code) ? code : "error");
     }
+  } finally {
+    $("logout").disabled = false;
+    $("logout").removeAttribute("aria-busy");
   }
 });
 
-async function authorize(operation, input) {
+async function authorize(operationName, input) {
   const current = session;
   if (!current) throw new Error("SESSION_EXPIRED");
-  const issued = await send(api + operation + "/start", input, current.csrfToken);
+  const issued = await send(api + operationName + "/start", input, current.csrfToken);
   if (!pageActive || current !== session) throw new Error("SESSION_EXPIRED");
   const proof = await assertion(issued);
   if (!pageActive || current !== session) throw new Error("SESSION_EXPIRED");
-  const outcome = await send(api + operation + "/complete", proof, current.csrfToken);
+  const outcome = await send(api + operationName + "/complete", proof, current.csrfToken);
   if (!pageActive || current !== session) throw new Error("SESSION_EXPIRED");
   return outcome;
 }
@@ -616,25 +789,36 @@ $("lifecycle").addEventListener("submit", (event) => {
       const outcome = await authorize("lifecycle", { unitReference, action });
       operation = { unitReference, action, state: outcome.state, receipt: outcome.receipt };
       renderOperation();
-      if (outcome.state === "REVOKED") void loadMailbox();
       setMessage(deviceStates.has(outcome.state) ? outcome.state : "unknownStatus");
+      if (outcome.state === "REVOKED") await loadMailbox(true);
       await loadUnits(session);
     } finally {
       $("unit").disabled = $("action").disabled = false;
       renderActionSummary();
     }
-  });
+  }, $("confirm-action"));
 });
 
 $("activation").addEventListener("submit", (event) => {
   event.preventDefault();
   void perform(async () => {
-    const input = { attemptId: $("activation-attempt").value, bindingSecret: $("activation-secret").value };
-    $("activation-secret").value = "";
-    const outcome = await authorize("activation", input);
+    const attemptId = $("activation-attempt").value.trim();
+    const bindingSecret = $("activation-secret").value.trim();
+    $("activation-attempt").value = attemptId;
+    $("activation-secret").value = bindingSecret;
+    let outcome;
+    try {
+      outcome = await authorize("activation", { attemptId, bindingSecret });
+    } catch (error) {
+      if (error?.message === "ENROLLMENT_REFUSED") throw new Error("ACTIVATION_REFUSED");
+      if (error?.message === "ENROLLMENT_EXPIRED") throw new Error("ACTIVATION_EXPIRED");
+      throw error;
+    }
     $("activation").reset();
-    setMessage(outcome.state);
-  });
+    resetSecretVisibility("activation-secret", "toggle-activation-secret");
+    setMessage(Object.hasOwn(copy[locale], outcome.state) ? outcome.state : "ACTIVATION_APPROVED");
+    await loadUnits(session);
+  }, $("confirm-activation"), { disableButton: true });
 });
 
 function renderModes() {
@@ -643,6 +827,7 @@ function renderModes() {
   const options = modes[$("scope").value];
   select.replaceChildren(...options.map((mode) => new Option(copy[locale][mode], mode)));
   if (options.includes(selected)) select.value = selected;
+  $("mode-note").hidden = options.length > 1;
 }
 
 function renderSteps() {
@@ -671,7 +856,8 @@ $("migration").addEventListener("submit", (event) => {
     if (session !== current || scope !== $("scope").value || transferMode !== $("mode").value) return;
     steps = value.steps;
     renderSteps();
-  });
+    setMessage();
+  }, $("show-guidance"), { disableButton: true });
 });
 
 document.querySelector(".page-nav").addEventListener("click", (event) => {
@@ -709,12 +895,17 @@ window.addEventListener("pagehide", () => {
   pageActive = false;
   clearSession();
   clearEnrollment();
-  login = undefined;
-  $("confirm-login").disabled = $("cancel-login").disabled = true;
+  clearLogin();
   $("login").reset();
   $("enroll").reset();
+  resetSecretVisibility("enroll-secret", "toggle-enroll-secret");
+  resetSecretVisibility("activation-secret", "toggle-activation-secret");
   rightsReceipt = undefined;
+  renderRightsReceipt();
   $("rights-form").reset();
   setMessage();
 });
+setupCodeInputs();
+bindCopyButton("copy-operation-receipt", "operation-receipt");
+bindCopyButton("copy-rights-receipt", "rights-receipt");
 applyRoute(location.pathname);

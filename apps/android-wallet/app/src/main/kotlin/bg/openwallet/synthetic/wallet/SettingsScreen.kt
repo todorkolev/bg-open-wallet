@@ -6,15 +6,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,8 +27,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.WalletLocale
+import bg.openwallet.androidwallet.WalletUnitActivationState
+import bg.openwallet.synthetic.wallet.gateway.FullIssue
 import bg.openwallet.synthetic.wallet.net.ConnectionMode
 import bg.openwallet.synthetic.wallet.net.LiveService
 import bg.openwallet.synthetic.wallet.net.LiveSettings
@@ -41,7 +48,7 @@ internal fun SettingsScreen(
     @StringRes captureStatus: Int,
     session: WalletSession,
 ) {
-    ScreenContent(modifier) {
+    ScreenContent(modifier.imePadding()) {
         ScreenHeading(R.string.tab_settings, R.string.settings_intro)
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             SectionHeading(R.string.language_heading)
@@ -89,6 +96,11 @@ internal fun SettingsScreen(
             if (session.physicalKeyLane) TechnicalDetails("privacy_technical_details") {
                 InfoField(R.string.signing_key_boundary, stringResource(R.string.signing_key_physical))
             }
+        }
+        if (SYNTHETIC_UI && session.connectionMode == ConnectionMode.DEMO &&
+            session.wallet?.activation?.state == WalletUnitActivationState.OPERATIONAL
+        ) {
+            WalletPinSettings(session)
         }
         ConnectionSettings(session)
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -146,13 +158,149 @@ private fun LanguageOption(option: WalletLocale, selectedLocale: WalletLocale, o
 }
 
 @Composable
+private fun WalletPinSettings(session: WalletSession) {
+    val hasPin = session.wallet?.hasPaymentPin == true
+    var editing by remember { mutableStateOf(false) }
+    var currentPin by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var mismatch by remember { mutableStateOf(false) }
+    var currentPinError by remember { mutableStateOf<Int?>(null) }
+    var newPinError by remember { mutableStateOf<Int?>(null) }
+    var saved by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            currentPin = ""
+            newPin = ""
+            confirmPin = ""
+            session.fullActions.clearIssue()
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        SectionHeading(R.string.full_pin)
+        InfoGroup(Modifier.testTag("settings_wallet_pin")) {
+            BodyText(if (hasPin) R.string.pin_status_configured else R.string.pin_status_unset)
+            FullProblem(session.fullActions)
+            if (saved) BodyText(R.string.pin_saved)
+            if (!editing) {
+                ActionButton(
+                    if (hasPin) R.string.pin_change else R.string.pin_setup_action,
+                    "settings_pin_edit",
+                    !session.busy,
+                    secondary = true,
+                ) {
+                    session.fullActions.clearIssue()
+                    saved = false
+                    mismatch = false
+                    currentPinError = null
+                    newPinError = null
+                    editing = true
+                }
+            } else {
+                if (hasPin) {
+                    PaymentPinField(
+                        pin = currentPin,
+                        onValue = { currentPin = it; currentPinError = null },
+                        tag = "settings_pin_current",
+                        label = R.string.pin_current_label,
+                        supporting = currentPinError,
+                        isError = currentPinError != null,
+                        enabled = !session.busy,
+                        imeAction = ImeAction.Next,
+                    )
+                }
+                PaymentPinField(
+                    pin = newPin,
+                    onValue = { newPin = it; mismatch = false; newPinError = null },
+                    tag = "settings_pin_new",
+                    label = R.string.pin_new_label,
+                    supporting = newPinError,
+                    isError = newPinError != null,
+                    enabled = !session.busy,
+                    imeAction = ImeAction.Next,
+                )
+                PaymentPinField(
+                    pin = confirmPin,
+                    onValue = { confirmPin = it; mismatch = false },
+                    tag = "settings_pin_confirm",
+                    label = R.string.pin_confirm_label,
+                    supporting = R.string.pin_mismatch.takeIf { mismatch },
+                    isError = mismatch,
+                    enabled = !session.busy,
+                    imeAction = ImeAction.Done,
+                )
+                val ready = !session.busy && (!hasPin || currentPin.length == 6) && newPin.length == 6 && confirmPin.length == 6
+                ActionButton(R.string.pin_save, "settings_pin_save", ready) {
+                    if (newPin != confirmPin) {
+                        mismatch = true
+                        confirmPin = ""
+                    } else {
+                        val existing = if (hasPin) currentPin.toCharArray() else null
+                        val updated = newPin.toCharArray()
+                        currentPin = ""
+                        mismatch = false
+                        currentPinError = null
+                        newPinError = null
+                        session.fullActions.run(
+                            onDone = {
+                                newPin = ""
+                                confirmPin = ""
+                                editing = false
+                                saved = true
+                            },
+                            onProblem = { problem ->
+                                val reason = (problem as? FullFlowProblem.Operation)?.reason
+                                when (reason) {
+                                    FullIssue.MISSING_FACTOR -> {
+                                        currentPinError = R.string.pin_current_incorrect
+                                        session.fullActions.clearIssue()
+                                    }
+                                    FullIssue.PIN_LOCKED -> {
+                                        currentPinError = R.string.full_pin_locked
+                                        session.fullActions.clearIssue()
+                                    }
+                                    FullIssue.INVALID_PIN -> {
+                                        newPinError = R.string.full_pin_invalid
+                                        session.fullActions.clearIssue()
+                                    }
+                                    else -> Unit
+                                }
+                            },
+                        ) {
+                            try {
+                                configurePaymentPin(existing, updated)
+                            } finally {
+                                existing?.fill('0')
+                                updated.fill('0')
+                            }
+                        }
+                    }
+                }
+                ActionButton(R.string.cancel, "settings_pin_cancel", !session.busy, secondary = true) {
+                    currentPin = ""
+                    newPin = ""
+                    confirmPin = ""
+                    mismatch = false
+                    currentPinError = null
+                    newPinError = null
+                    session.fullActions.clearIssue()
+                    editing = false
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ConnectionSettings(session: WalletSession) {
     val mode = session.connectionMode
     val settings = session.liveSettings
     var draft by remember(mode, settings) { mutableStateOf<LiveSettings?>(null) }
     var verified by remember(mode, settings) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        SectionHeading(R.string.connection_mode)
+        SectionHeading(if (SYNTHETIC_UI) R.string.connection_mode else R.string.connection_service_heading)
         if (SYNTHETIC_UI) GroupSurface(Modifier.testTag("connection_mode")) {
             Column(Modifier.selectableGroup()) {
                 ConnectionOption(R.string.connection_demo, R.string.connection_demo_detail, "connection_demo",
@@ -215,6 +363,7 @@ private fun LiveEndpointEditor(
                     },
                     Modifier.fillMaxWidth().testTag("connection_url_${service.name.lowercase(Locale.ROOT)}"),
                     label = { Text(stringResource(service.label())) }, singleLine = true, enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                 )
             }
         }

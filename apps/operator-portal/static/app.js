@@ -47,7 +47,7 @@ const copy = {
   targetRef: ["Цел на командата", "Command target"],
   targetVersion: ["Версия на целта", "Target version"],
   targetCategory: ["Категория на доставчика", "Provider category"],
-  artifactDigest: ["Хеш на артефакта", "Artifact digest"],
+  artifactDigest: ["Отпечатък на артефакта", "Artifact digest"],
   targetExpiresAt: ["Срок на командата", "Command expiry"],
   admission: ["Допускане от проверяващата услуга", "Verifier admission"],
   category: ["Категория", "Category"],
@@ -69,13 +69,15 @@ const copy = {
   action: ["Действие", "Action"],
   purpose: ["Цел", "Purpose"],
   registryCommand: ["Команда към регистъра", "Registry command"],
-  registryDigest: ["Дайджест на командата към регистъра", "Registry command digest"],
+  registryDigest: ["Отпечатък на командата към регистъра", "Registry command digest"],
   changeDigest: ["Отпечатък на промяната (SHA-256)", "Change digest (SHA-256)"],
   expiresAt: ["Валидно до (UTC)", "Expires at (UTC)"],
   expiryExample: ["Валидно до (UTC, напр. 2026-12-01T10:00:00Z)", "Expires at (UTC, e.g. 2026-12-01T10:00:00Z)"],
   state: ["Състояние", "State"],
   command: ["Действия", "Actions"],
-  commandHelp: ["Въведете подписаното от вас одобрение за точната промяна. Нов запис започва с версия 0.",
+  commandHelp: ["Въведете подписаното от вас одобрение за точната промяна.",
+    "Enter your signed approval for the exact change."],
+  commandHelpCreate: ["Въведете подписаното от вас одобрение за точната промяна. Нов запис започва с версия 0.",
     "Enter your signed approval for the exact change. Use version 0 for a new record."],
   "submit.REGISTER_RP": ["Подай заявка за регистрация", "Submit registration request"],
   "submit.SUSPEND_RP": ["Поискай спиране на регистрацията", "Request suspension"],
@@ -198,22 +200,49 @@ const copy = {
   signingOut: ["Излизане…", "Signing out…"],
   unknownModule: ["Отворете адреса на вашия операторски модул.", "Open the address for your operator module."],
   refresh: ["Обнови записите", "Refresh records"],
+  resetFilters: ["Нулирай", "Reset filters"],
+  copy: ["Копирай", "Copy"],
+  copied: ["Копирано", "Copied"],
+  copyField: ["Копирай", "Copy"],
+  activeRoles: ["Активни роли", "Active roles"],
+  sessionUntil: ["Сесия до", "Session until"],
+  MAKER: ["Заявител (Maker)", "Maker"],
+  CHECKER: ["Одобрител (Checker)", "Checker"],
+  KEY_CUSTODIAN: ["Пазител на ключове", "Key custodian"],
+  AUDITOR: ["Одитор", "Auditor"],
+  REGISTRAR: ["Регистратор", "Registrar"],
+  hintReference: ["Уникален идентификатор на записа.", "Unique record identifier."],
+  hintDigest: ["64 малки шестнадесетични знака (0–9, a–f).", "64 lowercase hexadecimal characters (0–9, a–f)."],
+  hintExpiresAt: ["UTC формат ISO-8601, напр. 2026-12-01T10:00:00Z.", "UTC ISO-8601 format, e.g. 2026-12-01T10:00:00Z."],
+  hintApproval: ["Компактен подписан JWS токен (header.payload.signature).", "Compact signed JWS token (header.payload.signature)."],
+  SOURCE_RATE_LIMITED: ["Твърде много заявки. Изчакайте малко и опитайте отново.", "Too many requests. Wait a moment and try again."],
   CSRF_REFUSED: ["Потвърждението на сесията е невалидно. Обновете страницата.", "The session confirmation is invalid. Reload the page."],
   AUDITOR_WRITE_DENIED: ["Одиторите имат достъп само за четене.", "Auditors have read-only access."],
   ACTION_REFUSED: ["Нямате разрешение за това действие.", "You are not authorized to perform this action."],
 };
 
 const params = new URLSearchParams(location.search);
-const locale = params.get("lang") === "en" ? "en" : "bg";
+let locale = params.get("lang") === "en" ? "en" : "bg";
 const text = (key) => Object.hasOwn(copy, key) ? copy[key][locale === "bg" ? 0 : 1] : String(key);
 const enumFields = new Set([
   "action", "admission", "approval", "assessment", "category", "decision", "dispatch", "event", "execution",
   "finding", "outcome", "provenance", "publication", "purpose", "qualification", "state", "status",
   "targetCategory", "transport", "trust",
 ]);
+const monoFields = new Set([
+  "artifactDigest", "releaseDigest", "snapshotDigest", "registryDigest", "changeDigest", "hopId", "reference", "targetRef",
+]);
+const copyablePreviewFields = new Set(["targetRef", "artifactDigest", "registryDigest", "changeDigest"]);
+const createActions = new Set(["REGISTER_RP", "REGISTER_PROVIDER", "TRIAGE"]);
 const displayValue = (field, value) => enumFields.has(field) ? text(value) : String(value);
 const find = (id) => document.getElementById(id);
 const labels = { expiresAt: "expiryExample", digest: "changeDigest" };
+const fieldHints = {
+  reference: { hint: "hintReference", placeholder: "RP-EXAMPLE-01" },
+  digest: { hint: "hintDigest", placeholder: "64 hex (0-9, a-f)" },
+  expiresAt: { hint: "hintExpiresAt", placeholder: "2026-12-01T10:00:00Z" },
+  approval: { hint: "hintApproval", placeholder: "header.payload.signature" },
+};
 const hostModule = { audit: "audit", "rp-registrar": "rp-registrar", "provider-registrar": "provider-registrar",
   "incident-review": "incident", approval: "approval" };
 const pathModule = /^\/modules\/([a-z-]+)$/.exec(location.pathname)?.[1];
@@ -224,6 +253,10 @@ const auth = `/auth/${moduleId}`;
 const status = find("status");
 const login = find("sign-in-button");
 const logout = find("sign-out");
+const refreshButton = find("refresh-records");
+const roleBadges = find("role-badges");
+const sessionExpiry = find("session-expiry");
+const commandHelp = find("command-help");
 const filters = find("filters");
 const tables = find("tables");
 const commands = find("commands");
@@ -233,17 +266,30 @@ let session;
 let expiryTimer;
 let requestVersion = 0;
 let submittingCommand = false;
+let lastView = null;
+let lastReceipt = null;
+let statusState = { key: null, tone: "info" };
+let fieldHintCounter = 0;
 
-document.documentElement.lang = locale;
-for (const element of document.querySelectorAll("[data-copy]")) element.textContent = text(element.dataset.copy);
-find("module-description").hidden = !moduleId;
-find("languages").setAttribute("aria-label", text("language"));
-for (const language of ["bg", "en"]) {
-  const anchor = find(`language-${language}`);
-  const fallbackPath = location.pathname.replace(/^\/+/, "/");
-  anchor.href = `${moduleId ? `/modules/${moduleId}` : fallbackPath}?lang=${language}`;
-  if (language === locale) anchor.setAttribute("aria-current", "true");
-  else anchor.removeAttribute("aria-current");
+function updateLanguageChrome() {
+  document.documentElement.lang = locale;
+  for (const node of document.querySelectorAll("[data-copy]")) node.textContent = text(node.dataset.copy);
+  find("module-description").hidden = !moduleId;
+  find("languages").setAttribute("aria-label", text("language"));
+  for (const language of ["bg", "en"]) {
+    const anchor = find(`language-${language}`);
+    const fallbackPath = location.pathname.replace(/^\/+/, "/");
+    anchor.href = `${moduleId ? `/modules/${moduleId}` : fallbackPath}?lang=${language}`;
+    if (language === locale) anchor.setAttribute("aria-current", "true");
+    else anchor.removeAttribute("aria-current");
+  }
+  if (moduleId) {
+    find("module-title").textContent = text(moduleId);
+    find("module-description").textContent = text(`${moduleId}.help`);
+    document.title = `${text(moduleId)} | ${text("portal")}`;
+  } else {
+    document.title = `${text("portal")} | ${text("brand")}`;
+  }
 }
 
 function element(tag, content) {
@@ -252,29 +298,51 @@ function element(tag, content) {
   return node;
 }
 
-function message(key) {
+function makeCopyButton(value, fieldLabel) {
+  const button = element("button", text("copy"));
+  button.type = "button";
+  button.className = "secondary copy-btn";
+  button.setAttribute("aria-label", `${text("copyField")}: ${fieldLabel}`);
+  let timer;
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(String(value));
+      button.textContent = text("copied");
+      clearTimeout(timer);
+      timer = setTimeout(() => { button.textContent = text("copy"); }, 2000);
+    } catch {
+      // Clipboard API unavailable; text remains selectable.
+    }
+  });
+  return button;
+}
+
+function message(key, tone = "info") {
+  statusState = { key: key ?? null, tone };
   status.textContent = key ? text(key) : "";
+  if (key && tone === "error") status.dataset.tone = "error";
+  else delete status.dataset.tone;
 }
 
 async function readBoundedJson(response, limit = 524288) {
   if (!response.body) {
-    const text = await response.text();
-    if (text.length > limit) throw Object.assign(new Error("error"), { status: 502 });
-    return JSON.parse(text);
+    const bodyText = await response.text();
+    if (bodyText.length > limit) throw Object.assign(new Error("error"), { status: 502 });
+    return JSON.parse(bodyText);
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let bytes = 0;
-  let text = "";
+  let bodyText = "";
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
       if (bytes > limit) throw Object.assign(new Error("error"), { status: 502 });
-      text += decoder.decode(value, { stream: true });
+      bodyText += decoder.decode(value, { stream: true });
     }
-    return JSON.parse(text + decoder.decode());
+    return JSON.parse(bodyText + decoder.decode());
   } catch (error) {
     void reader.cancel().catch(() => {});
     throw error;
@@ -299,36 +367,73 @@ async function request(url, options = {}) {
 }
 
 function errorMessage(error) {
+  if (error.status === 429 || error.message === "SOURCE_RATE_LIMITED") return "SOURCE_RATE_LIMITED";
   if (error.status === 400) return "invalid";
   if (error.status === 403) return Object.hasOwn(copy, error.message) ? error.message : "denied";
   return "error";
 }
 
+function renderSessionMeta() {
+  roleBadges.replaceChildren();
+  if (!session) {
+    sessionExpiry.hidden = true;
+    sessionExpiry.textContent = "";
+    return;
+  }
+  roleBadges.setAttribute("aria-label", text("activeRoles"));
+  const roles = Array.isArray(session.roles) ? session.roles : [];
+  for (const role of roles) {
+    const pill = element("span", text(role));
+    pill.className = "role-badge";
+    roleBadges.append(pill);
+  }
+  if (Number.isFinite(session.expiresAtWall)) {
+    const time = new Date(session.expiresAtWall).toLocaleTimeString(locale);
+    sessionExpiry.textContent = `${text("sessionUntil")}: ${time}`;
+    sessionExpiry.hidden = false;
+  } else {
+    sessionExpiry.hidden = true;
+    sessionExpiry.textContent = "";
+  }
+}
+
+function updateCommandHelp() {
+  const hasCreate = Boolean(session?.commands?.some((command) => createActions.has(command.action)));
+  commandHelp.dataset.copy = hasCreate ? "commandHelpCreate" : "commandHelp";
+  commandHelp.textContent = text(commandHelp.dataset.copy);
+}
+
 function clearSession() {
   session?.controller.abort();
   session = undefined;
+  lastView = null;
+  lastReceipt = null;
   ++requestVersion;
   clearTimeout(expiryTimer);
+  roleBadges.replaceChildren();
+  sessionExpiry.hidden = true;
+  sessionExpiry.textContent = "";
   filters.replaceChildren();
   tables.replaceChildren();
   forms.replaceChildren();
   receipt.replaceChildren();
+  delete receipt.dataset.state;
   find("workspace").hidden = true;
   logout.hidden = true;
 }
 
-function signedOut(key, restoreFocus = false) {
+function signedOut(key, restoreFocus = false, tone = "info") {
   const restore = restoreFocus && (find("workspace").contains(document.activeElement) || document.activeElement === logout);
   clearSession();
   find("sign-in").hidden = false;
-  message(key);
+  message(key, tone);
   if (restore) login.focus();
 }
 
 function handleError(error, active) {
   if (session !== active || error.name === "AbortError") return;
-  if (error.status === 401) signedOut("expired", true);
-  else message(errorMessage(error));
+  if (error.status === 401) signedOut("expired", true, "error");
+  else message(errorMessage(error), "error");
 }
 
 function selectField(name, items, includeAll = false) {
@@ -343,12 +448,30 @@ function selectField(name, items, includeAll = false) {
   return group;
 }
 
-function showFilters(values) {
+function showFilters(values, preserved = null) {
+  filters.replaceChildren();
   filters.hidden = !Object.keys(values).length;
   if (filters.hidden) return;
   filters.setAttribute("aria-label", text("filters"));
-  for (const [key, items] of Object.entries(values)) filters.append(selectField(key, items, true));
-  filters.append(element("button", text("apply")));
+  for (const [key, items] of Object.entries(values)) {
+    const field = selectField(key, items, true);
+    const select = field.querySelector("select");
+    if (preserved && preserved.has(key)) select.value = preserved.get(key);
+    filters.append(field);
+  }
+  const actions = element("div");
+  actions.className = "filter-actions";
+  const applyButton = element("button", text("apply"));
+  applyButton.type = "submit";
+  const resetButton = element("button", text("resetFilters"));
+  resetButton.type = "button";
+  resetButton.className = "secondary";
+  resetButton.addEventListener("click", () => {
+    for (const select of filters.querySelectorAll("select")) select.value = "";
+    void loadView();
+  });
+  actions.append(applyButton, resetButton);
+  filters.append(actions);
 }
 
 function renderTable({ kind, fields, rows }) {
@@ -360,7 +483,7 @@ function renderTable({ kind, fields, rows }) {
     section.append(element("p", text("empty")));
     return section;
   }
-  section.append(element("p", `${text("records")} ${rows.length}`));
+  section.append(element("p", `${text("records")}: ${rows.length}`));
   const frame = element("div");
   frame.className = "table-wrap";
   frame.setAttribute("role", "region");
@@ -375,8 +498,8 @@ function renderTable({ kind, fields, rows }) {
     column.scope = "col";
     header.append(column);
   }
-  const okStates = new Set(["ALLOWED", "ADMITTED", "REGISTERED", "COMMITTED", "PUBLISHED", "RECEIVED", "CONFIRMED", "HANDED_OFF"]);
-  const badStates = new Set(["REFUSED", "SUSPENDED", "CANCELLED", "RP_REVOKED", "FAILED", "REJECTED", "WITHDRAWN", "REVOKE"]);
+  const okStates = new Set(["ALLOWED", "ADMITTED", "REGISTERED", "COMMITTED", "PUBLISHED", "RECEIVED", "HANDED_OFF"]);
+  const badStates = new Set(["REFUSED", "SUSPENDED", "CANCELLED", "RP_REVOKED", "FAILED", "REJECTED", "WITHDRAWN", "REVOKE", "CONFIRMED"]);
   const warnStates = new Set(["PENDING", "PENDING_ACTIVATION", "APPLICATION_PENDING", "QUEUED", "DECISION_PENDING", "POSSIBLE_COMPROMISE", "CONTROL_DEGRADATION"]);
   const badgeFields = new Set([
     "outcome", "status", "state", "admission", "publication", "approval", "dispatch",
@@ -388,8 +511,10 @@ function renderTable({ kind, fields, rows }) {
     fields.forEach((field, index) => {
       const value = row[field];
       if (index === 0) {
-        const label = element("th", value);
+        const label = element("th");
         label.scope = "row";
+        if (monoFields.has(field)) label.append(element("code", String(value)));
+        else label.textContent = String(value);
         line.append(label);
         return;
       }
@@ -399,6 +524,10 @@ function renderTable({ kind, fields, rows }) {
         const pill = element("span", textValue);
         pill.className = "badge " + (okStates.has(value) ? "badge-ok" : badStates.has(value) ? "badge-bad" : "badge-warn");
         cell.append(pill);
+        line.append(cell);
+      } else if (monoFields.has(field) || (typeof value === "string" && /^[a-f0-9]{64}$/.test(value))) {
+        const cell = element("td");
+        cell.append(element("code", textValue));
         line.append(cell);
       } else {
         line.append(element("td", textValue));
@@ -415,18 +544,27 @@ async function loadView() {
   if (!active) return;
   const version = ++requestVersion;
   const query = new URLSearchParams(new FormData(filters));
+  refreshButton.disabled = true;
+  refreshButton.setAttribute("aria-busy", "true");
   message("loading");
   try {
     const view = await request(`${api}/view?${query}`, { signal: active.controller.signal });
     if (session !== active || version !== requestVersion) return;
+    lastView = view;
     tables.replaceChildren(...view.tables.map(renderTable));
     forms.replaceChildren(...active.commands.map((command) => renderCommand(command, active, view.tables)));
     message();
   } catch (error) {
     if (version === requestVersion) {
+      lastView = null;
       tables.replaceChildren();
       forms.replaceChildren();
       handleError(error, active);
+    }
+  } finally {
+    if (version === requestVersion) {
+      refreshButton.disabled = false;
+      refreshButton.removeAttribute("aria-busy");
     }
   }
 }
@@ -435,25 +573,47 @@ function inputField(name) {
   const group = element("div");
   const labelKey = name === "approval" ? "approvalSignature" : (labels[name] ?? name);
   const label = element("label", text(labelKey));
-  const input = element("input");
-  input.name = name;
-  input.required = true;
-  if (name === "version") {
-    input.type = "number";
-    input.min = "0";
-    input.max = String(Number.MAX_SAFE_INTEGER);
-    input.step = "1";
+  const control = element(name === "approval" ? "textarea" : "input");
+  control.name = name;
+  control.required = true;
+  if (name === "approval") {
+    control.rows = 3;
+    control.maxLength = 8192;
+    control.spellcheck = false;
+    control.className = "mono";
+  } else if (name === "version") {
+    control.type = "number";
+    control.min = "0";
+    control.max = String(Number.MAX_SAFE_INTEGER);
+    control.step = "1";
   } else {
-    input.maxLength = { reference: 96, approval: 8192, digest: 64, expiresAt: 24 }[name];
-    input.spellcheck = false;
-    if (name === "digest") input.pattern = "[a-f0-9]{64}";
+    control.maxLength = { reference: 96, digest: 64, expiresAt: 24 }[name];
+    control.spellcheck = false;
+    if (name === "digest") {
+      control.pattern = "[a-f0-9]{64}";
+      control.className = "mono";
+    } else if (name === "expiresAt" || name === "reference") {
+      control.className = "mono";
+    }
   }
-  label.append(input);
+  const meta = fieldHints[name];
+  if (meta) {
+    control.placeholder = meta.placeholder;
+    const hintId = `hint-${name}-${++fieldHintCounter}`;
+    const hint = element("span", text(meta.hint));
+    hint.id = hintId;
+    hint.className = "field-hint";
+    control.setAttribute("aria-describedby", hintId);
+    label.append(control, hint);
+  } else {
+    label.append(control);
+  }
   group.append(label);
   return group;
 }
 
 function renderReceipt(result) {
+  lastReceipt = result;
   const phase = element("strong", text(result.state));
   phase.className = "receipt-state";
   receipt.dataset.state = result.state;
@@ -462,15 +622,17 @@ function renderReceipt(result) {
   if (result.reason) receipt.append(element("p", text(Object.hasOwn(copy, result.reason) ? result.reason : "receiptReasonUnknown")));
   for (const key of ["reference", "auditReference"]) {
     if (result[key]) {
-      const line = element("p", `${text(key)} `);
-      line.append(element("code", result[key]));
+      const line = element("p");
+      line.className = "receipt-line";
+      const labelText = text(key);
+      line.append(document.createTextNode(`${labelText}: `), element("code", result[key]), makeCopyButton(result[key], labelText));
       receipt.append(line);
     }
   }
   const refresh = element("button", text("refresh"));
   refresh.type = "button";
   refresh.className = "secondary";
-  refresh.addEventListener("click", loadView);
+  refresh.addEventListener("click", () => { void loadView(); });
   receipt.append(refresh);
 }
 
@@ -480,6 +642,21 @@ const recordTables = {
   APPROVE_CHANGE: "changes",
 };
 
+function eligibleRecord(action, row) {
+  if (action === "APPROVE_CHANGE") return row.state === "PENDING";
+  if (action === "SUSPEND_RP") return row.status === "REGISTERED";
+  if (action === "REINSTATE_RP") return row.status === "SUSPENDED";
+  return true;
+}
+
+function recordOptionLabel(row) {
+  const stateField = row.status !== undefined ? "status" : (row.state !== undefined ? "state" : null);
+  const parts = [row.reference];
+  if (stateField) parts.push(displayValue(stateField, row[stateField]));
+  if (row.version !== undefined) parts.push(`v${row.version}`);
+  return parts.length > 1 ? `${parts[0]} — ${parts.slice(1).join(" · ")}` : parts[0];
+}
+
 function bindRecord(form, action, rows, submit) {
   const reference = form.elements.reference;
   const version = form.elements.version;
@@ -487,13 +664,20 @@ function bindRecord(form, action, rows, submit) {
   const label = element("label", text("chooseRecord"));
   label.append(select);
   select.add(new Option(text("chooseRecord"), ""));
-  const candidates = rows.filter((row) => action !== "APPROVE_CHANGE" || row.state === "PENDING");
-  for (const row of candidates) select.add(new Option(row.reference, row.reference));
+  const candidates = rows.filter((row) => eligibleRecord(action, row));
+  for (const row of candidates) select.add(new Option(recordOptionLabel(row), row.reference));
   form.prepend(label);
   reference.readOnly = true;
+  reference.placeholder = "";
   version.readOnly = true;
   submit.disabled = true;
-  if (!candidates.length) form.prepend(element("p", text("noRecord")));
+  if (!candidates.length) {
+    form.prepend(element("p", text("noRecord")));
+    select.disabled = true;
+    for (const control of form.elements) {
+      if (control !== reference && control !== version && control !== select) control.disabled = true;
+    }
+  }
   const preview = element("dl");
   preview.className = "command-preview";
   preview.setAttribute("aria-live", "polite");
@@ -508,7 +692,14 @@ function bindRecord(form, action, rows, submit) {
       for (const field of ["action", "targetRef", "targetVersion", "targetCategory", "purpose",
         "artifactDigest", "targetExpiresAt", "registryCommand", "registryDigest", "changeDigest"]) {
         if (target?.[field] !== undefined) {
-          preview.append(element("dt", text(field)), element("dd", displayValue(field, target[field])));
+          const term = element("dt");
+          const fieldLabel = text(field);
+          term.append(element("span", fieldLabel));
+          const rawValue = displayValue(field, target[field]);
+          if (copyablePreviewFields.has(field)) term.append(makeCopyButton(rawValue, fieldLabel));
+          const def = element("dd", rawValue);
+          if (monoFields.has(field)) def.className = "mono";
+          preview.append(term, def);
         }
       }
     }
@@ -518,6 +709,7 @@ function bindRecord(form, action, rows, submit) {
 
 function renderCommand(command, active, views) {
   const detail = element("details");
+  detail.dataset.action = command.action;
   const form = element("form");
   form.autocomplete = "off";
   form.setAttribute("aria-label", text(command.action));
@@ -525,10 +717,11 @@ function renderCommand(command, active, views) {
     form.append(active.options[name] ? selectField(name, active.options[name]) : inputField(name));
   }
   const submit = element("button", text(`submit.${command.action}`));
+  submit.type = "submit";
   form.append(submit);
   const kind = recordTables[command.action];
   const target = kind ? bindRecord(form, command.action, views.find((view) => view.kind === kind)?.rows ?? [], submit) : undefined;
-  if (["REGISTER_RP", "REGISTER_PROVIDER", "TRIAGE"].includes(command.action)) form.elements.version.value = "0";
+  if (createActions.has(command.action)) form.elements.version.value = "0";
   detail.append(element("summary", text(command.action)), form);
 
   form.addEventListener("submit", async (event) => {
@@ -538,34 +731,106 @@ function renderCommand(command, active, views) {
     const body = new URLSearchParams(new FormData(form));
     body.set("action", command.action);
     body.set("csrf", active.csrf);
-    const buttons = [...forms.querySelectorAll("button")];
-    for (const button of buttons) button.disabled = true;
+    const submitButtons = [...forms.querySelectorAll('button[type="submit"]')];
+    for (const button of submitButtons) button.disabled = true;
+    submit.setAttribute("aria-busy", "true");
     if (target) target.disabled = true;
-    form.elements.approval.value = "";
     receipt.replaceChildren();
+    delete receipt.dataset.state;
+    lastReceipt = null;
     message("submitting");
     try {
       const result = await request(`${api}/changes`, { method: "POST", body, signal: active.controller.signal });
       if (session !== active) return;
       renderReceipt(result);
-      if (!target) {
-        form.reset();
-        if (["REGISTER_RP", "REGISTER_PROVIDER", "TRIAGE"].includes(command.action)) form.elements.version.value = "0";
+      if (result.state !== "FAILED") {
+        form.elements.approval.value = "";
+        if (!target) {
+          form.reset();
+          if (createActions.has(command.action)) form.elements.version.value = "0";
+        }
       }
       message();
+      if (result.state === "COMMITTED") {
+        await loadView();
+        if (session !== active) return;
+      }
+      receipt.focus();
     } catch (error) {
       handleError(error, active);
     } finally {
       submittingCommand = false;
-      if (target) target.disabled = false;
-      for (const button of buttons) {
+      submit.removeAttribute("aria-busy");
+      if (target) target.disabled = target.options.length <= 1;
+      for (const button of submitButtons) {
+        if (!button.isConnected) continue;
         const ownerForm = button.closest("form");
         const ownerTarget = ownerForm?.querySelector("select:not([name])");
-        button.disabled = Boolean(ownerTarget && !ownerTarget.value);
+        button.disabled = Boolean(ownerTarget && (ownerTarget.options.length <= 1 || !ownerTarget.value));
       }
     }
   });
   return detail;
+}
+
+function captureFormStates() {
+  const states = new Map();
+  for (const detail of forms.querySelectorAll("details[data-action]")) {
+    const form = detail.querySelector("form");
+    const targetSelect = form?.querySelector("select:not([name])");
+    const values = new Map();
+    if (form) {
+      for (const control of form.elements) {
+        if (control.name) values.set(control.name, control.value);
+      }
+    }
+    states.set(detail.dataset.action, {
+      open: detail.open,
+      target: targetSelect?.value ?? "",
+      values,
+    });
+  }
+  return states;
+}
+
+function restoreFormStates(states) {
+  for (const detail of forms.querySelectorAll("details[data-action]")) {
+    const saved = states.get(detail.dataset.action);
+    if (!saved) continue;
+    detail.open = saved.open;
+    const form = detail.querySelector("form");
+    if (!form) continue;
+    const targetSelect = form.querySelector("select:not([name])");
+    if (targetSelect && saved.target && [...targetSelect.options].some((option) => option.value === saved.target)) {
+      targetSelect.value = saved.target;
+      targetSelect.dispatchEvent(new Event("change"));
+    }
+    for (const [name, value] of saved.values) {
+      const control = form.elements[name];
+      if (control && !control.readOnly) control.value = value;
+    }
+  }
+}
+
+function switchLocale(nextLocale, href) {
+  if (nextLocale === locale) return;
+  const savedFilters = session && !filters.hidden ? new FormData(filters) : null;
+  const savedForms = session ? captureFormStates() : null;
+  locale = nextLocale;
+  history.replaceState(history.state, "", href);
+  updateLanguageChrome();
+  message(statusState.key, statusState.tone);
+  if (session) {
+    renderSessionMeta();
+    updateCommandHelp();
+    showFilters(session.filters, savedFilters);
+    if (lastView) {
+      tables.replaceChildren(...lastView.tables.map(renderTable));
+      forms.replaceChildren(...session.commands.map((command) => renderCommand(command, session, lastView.tables)));
+      if (savedForms) restoreFormStates(savedForms);
+    }
+    if (lastReceipt) renderReceipt(lastReceipt);
+  }
 }
 
 async function begin() {
@@ -582,23 +847,40 @@ async function begin() {
     const deadline = started + result.remaining * 1000;
     const remaining = deadline - performance.now();
     if (remaining <= 0) {
-      signedOut("expired");
+      signedOut("expired", false, "error");
       return;
     }
-    session = { ...result, controller: new AbortController(), deadline };
-    expiryTimer = setTimeout(() => signedOut("expired", true), remaining);
+    const expiresAtWall = Date.now() + remaining;
+    session = { ...result, controller: new AbortController(), deadline, expiresAtWall };
+    expiryTimer = setTimeout(() => signedOut("expired", true, "error"), remaining);
     find("sign-in").hidden = true;
     find("workspace").hidden = false;
     logout.hidden = false;
+    renderSessionMeta();
+    updateCommandHelp();
     showFilters(session.filters);
     commands.hidden = !session.commands.length;
     find("read-only").hidden = session.commands.length > 0;
     await loadView();
   } catch (error) {
     if (version !== requestVersion) return;
-    if (error.status === 401) signedOut(error.message === "SESSION_REFUSED" ? null : "expired");
-    else signedOut(errorMessage(error));
+    if (error.status === 401) {
+      const isInitial = error.message === "SESSION_REFUSED";
+      signedOut(isInitial ? null : "expired", false, isInitial ? "info" : "error");
+    } else {
+      signedOut(errorMessage(error), false, "error");
+    }
   }
+}
+
+refreshButton.addEventListener("click", () => { void loadView(); });
+
+for (const language of ["bg", "en"]) {
+  find(`language-${language}`).addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    switchLocale(language, event.currentTarget.href);
+  });
 }
 
 filters.addEventListener("submit", (event) => {
@@ -608,6 +890,7 @@ filters.addEventListener("submit", (event) => {
 
 login.addEventListener("click", async () => {
   login.disabled = true;
+  login.setAttribute("aria-busy", "true");
   message("loading");
   try {
     const result = await request(`${auth}/login?lang=${locale}`);
@@ -619,8 +902,9 @@ login.addEventListener("click", async () => {
     }
     location.assign(destination.href);
   } catch (error) {
-    message(errorMessage(error));
+    message(errorMessage(error), "error");
     login.disabled = false;
+    login.removeAttribute("aria-busy");
   }
 });
 
@@ -633,6 +917,7 @@ logout.addEventListener("click", async () => {
   const active = session;
   if (!active) return;
   logout.disabled = true;
+  logout.setAttribute("aria-busy", "true");
   message("signingOut");
   try {
     await request(`${auth}/logout`, { method: "POST", body: new URLSearchParams({ csrf: active.csrf }),
@@ -643,22 +928,20 @@ logout.addEventListener("click", async () => {
     handleError(error, active);
   } finally {
     logout.disabled = false;
+    logout.removeAttribute("aria-busy");
   }
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (session && performance.now() >= session.deadline) signedOut("expired", true);
+  if (session && performance.now() >= session.deadline) signedOut("expired", true, "error");
 });
 window.addEventListener("pagehide", clearSession);
 window.addEventListener("pageshow", (event) => {
   if (!event.persisted) return;
   login.disabled = false;
+  login.removeAttribute("aria-busy");
   void begin();
 });
 
-if (moduleId) {
-  find("module-title").textContent = text(moduleId);
-  find("module-description").textContent = text(`${moduleId}.help`);
-  document.title = `${text(moduleId)} | ${text("portal")}`;
-}
+updateLanguageChrome();
 void begin();

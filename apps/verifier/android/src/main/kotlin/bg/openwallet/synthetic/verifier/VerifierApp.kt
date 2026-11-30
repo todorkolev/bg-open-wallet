@@ -2,17 +2,26 @@ package bg.openwallet.synthetic.verifier
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -52,7 +61,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -68,13 +76,21 @@ internal fun VerifierApp(session: VerifierSession, language: String, setLanguage
     val screen by session.screen.collectAsState()
     BackHandler(enabled = screen !is VerifierScreen.Home, onBack = session::reset)
 
-    Scaffold(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) { insets ->
+    Scaffold(
+        modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    ) { insets ->
         Column(Modifier.fillMaxSize().padding(insets), horizontalAlignment = Alignment.CenterHorizontally) {
             VerifierHeader(language, setLanguage)
             key(screen::class) {
                 Column(
-                    Modifier.weight(1f).widthIn(max = 600.dp).fillMaxWidth()
-                        .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
+                    Modifier
+                        .weight(1f)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                        .widthIn(max = 600.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 24.dp, vertical = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     when (val page = screen) {
@@ -92,7 +108,10 @@ internal fun VerifierApp(session: VerifierSession, language: String, setLanguage
 private fun VerifierHeader(language: String, setLanguage: (String) -> Unit) {
     Surface(Modifier.fillMaxWidth(), color = VerifierNavy, contentColor = Color.White) {
         Column(
-            Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+            Modifier
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .padding(horizontal = 24.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -145,6 +164,7 @@ private fun LocaleOption(
             shape = MaterialTheme.shapes.small,
             color = if (selected) VerifierIce else VerifierNavy,
             contentColor = if (selected) VerifierNavy else VerifierIce,
+            border = if (selected) null else BorderStroke(1.dp, VerifierIce.copy(alpha = 0.45f)),
         ) {
             Text(label, Modifier.padding(horizontal = 9.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
         }
@@ -188,9 +208,11 @@ private fun Home(fixture: ProximityFixture, onSelect: (ProximityFixture) -> Unit
                     )
                 }
             }
-        }
-        Button(onStart, Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("verifier_start_age_check")) {
-            Text(stringResource(R.string.start), style = MaterialTheme.typography.labelLarge)
+            Text(
+                stringResource(R.string.data_limit),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
         Surface(
             Modifier.fillMaxWidth(),
@@ -201,11 +223,9 @@ private fun Home(fixture: ProximityFixture, onSelect: (ProximityFixture) -> Unit
                 FixturePicker(fixture, onSelect)
             }
         }
-        Text(
-            stringResource(R.string.data_limit),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Button(onStart, Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("verifier_start_age_check")) {
+            Text(stringResource(R.string.start), style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 
@@ -222,6 +242,7 @@ private fun FixturePicker(fixture: ProximityFixture, onSelect: (ProximityFixture
                 shape = MaterialTheme.shapes.medium,
             ) {
                 Text(stringResource(fixture.label()), Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
                 Glyph(Symbol.DOWN, Modifier.size(18.dp), MaterialTheme.colorScheme.primary)
             }
             DropdownMenu(
@@ -230,8 +251,16 @@ private fun FixturePicker(fixture: ProximityFixture, onSelect: (ProximityFixture
                 modifier = Modifier.semantics { testTagsAsResourceId = true },
             ) {
                 ProximityFixture.entries.forEach { option ->
+                    if (option == ProximityFixture.READER_AUTH_UNSET) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
                     DropdownMenuItem(
                         text = { Text(stringResource(option.label())) },
+                        trailingIcon = if (fixture == option) {
+                            { Glyph(Symbol.CHECK, Modifier.size(18.dp), MaterialTheme.colorScheme.primary) }
+                        } else {
+                            null
+                        },
                         onClick = {
                             onSelect(option)
                             expanded = false
@@ -250,6 +279,27 @@ private fun FixturePicker(fixture: ProximityFixture, onSelect: (ProximityFixture
 private fun Exchange(screen: VerifierScreen.Exchange, onExchange: () -> Unit, onBack: () -> Unit) {
     Column(Modifier.fillMaxWidth().testTag("verifier_exchange"), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         ScreenHeading(R.string.exchange_title, R.string.exchange_intro)
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Column(
+                Modifier.padding(16.dp).semantics(mergeDescendants = true) {},
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    stringResource(R.string.selected_scenario),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    stringResource(screen.fixture.label()),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
         if (screen.working) {
             Column(
                 Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
@@ -295,10 +345,7 @@ private fun Result(check: CompletedCheck, onReset: () -> Unit) {
     }
     Surface(
         Modifier.fillMaxWidth().testTag(if (refusal) "verifier_refusal" else "verifier_result")
-            .semantics {
-                liveRegion = LiveRegionMode.Polite
-                stateDescription = titleText
-            },
+            .semantics { liveRegion = LiveRegionMode.Polite },
         shape = MaterialTheme.shapes.extraLarge,
         color = cardContainer,
         contentColor = cardContent,
@@ -326,18 +373,20 @@ private fun Result(check: CompletedCheck, onReset: () -> Unit) {
             Text(stringResource(detail), style = MaterialTheme.typography.bodyMedium)
         }
     }
+    val erasureContainer = if (check.sessionBytesErased) colors.surfaceContainerHigh else colors.errorContainer
+    val erasureContent = if (check.sessionBytesErased) colors.onSurface else colors.onErrorContainer
     Surface(
         Modifier.fillMaxWidth().testTag("verifier_erasure_status").semantics { liveRegion = LiveRegionMode.Polite },
         shape = MaterialTheme.shapes.medium,
-        color = colors.surfaceContainerHigh,
-        contentColor = colors.onSurface,
+        color = erasureContainer,
+        contentColor = erasureContent,
     ) {
         Row(
             Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Glyph(if (check.sessionBytesErased) Symbol.CHECK else Symbol.REFUSE, Modifier.size(20.dp), colors.onSurface)
+            Glyph(if (check.sessionBytesErased) Symbol.CHECK else Symbol.REFUSE, Modifier.size(20.dp), erasureContent)
             Text(
                 stringResource(if (check.sessionBytesErased) R.string.erasure else R.string.erasure_failed),
                 style = MaterialTheme.typography.labelLarge,
@@ -363,7 +412,7 @@ private fun ProtocolDetails(stage: ExchangeStage, refusal: CheckOutcome.Refused?
         if (showDetails) {
             Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ExchangeFacts(stage, refusal)
+                    ExchangeFacts(stage, refusal, isTerminal = refusal != null)
                 }
             }
         }
@@ -371,20 +420,33 @@ private fun ProtocolDetails(stage: ExchangeStage, refusal: CheckOutcome.Refused?
 }
 
 @Composable
-private fun ExchangeFacts(stage: ExchangeStage, refusal: CheckOutcome.Refused? = null) {
+private fun ExchangeFacts(
+    stage: ExchangeStage,
+    refusal: CheckOutcome.Refused? = null,
+    isTerminal: Boolean = refusal != null,
+) {
     val readerStatus = when {
         stage >= ExchangeStage.READER_AUTH_VERIFIED -> R.string.reader_verified
         refusal != null && refusal.code != RefusalCode.EXCHANGE_FAILED -> R.string.reader_refused
+        isTerminal -> R.string.stage_not_reached
         else -> R.string.reader_waiting
     }
     Fact(
         R.string.engagement,
-        if (stage >= ExchangeStage.ENGAGEMENT_PARSED) R.string.engagement_parsed else R.string.engagement_waiting,
+        when {
+            stage >= ExchangeStage.ENGAGEMENT_PARSED -> R.string.engagement_parsed
+            isTerminal -> R.string.stage_not_reached
+            else -> R.string.engagement_waiting
+        },
     )
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Fact(
         R.string.session,
-        if (stage >= ExchangeStage.SESSION_ESTABLISHED) R.string.session_established else R.string.session_waiting,
+        when {
+            stage >= ExchangeStage.SESSION_ESTABLISHED -> R.string.session_established
+            isTerminal -> R.string.stage_not_reached
+            else -> R.string.session_waiting
+        },
     )
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Fact(R.string.reader_auth, readerStatus)

@@ -10,6 +10,98 @@ const modules = {
   approval: ["approval", "privileged.approval"],
 };
 export const MODULE_IDS = Object.keys(modules);
+export const MODULE_COPY = Object.freeze({
+  audit: {
+    bg: { title: "Одитен преглед", description: "Преглед на одитните събития и резултатите от проверките за достъп." },
+    en: { title: "Audit viewer", description: "Inspect audit events and access check outcomes." },
+  },
+  "rp-registrar": {
+    bg: { title: "Регистър на доверяващите се страни", description: "Прегледайте статуса в регистъра и решението за допускане от проверяващата услуга." },
+    en: { title: "Relying party registrar", description: "Inspect registry status and the admission decision from the verifier service." },
+  },
+  "provider-registrar": {
+    bg: { title: "Регистър на доставчиците", description: "Прегледайте регистрацията, разписката за предаване и публикуването." },
+    en: { title: "Provider registrar", description: "Review the registration, delivery receipt and publication." },
+  },
+  incident: {
+    bg: { title: "Управление на инциденти", description: "Проследете констатациите, решенията, изпълнението и изпращането на уведомления." },
+    en: { title: "Incident review", description: "Track findings, decisions, execution and dispatch." },
+  },
+  approval: {
+    bg: { title: "Одобрения на привилегировани операции", description: "Проверете предложената промяна, целта и срока ѝ преди одобрение." },
+    en: { title: "Privileged approvals", description: "Inspect the proposed change, purpose and expiry before approving." },
+  },
+});
+
+const ACCOUNT_COPY = Object.freeze({
+  maker: {
+    bg: { label: "Инициатор", description: "Подготвя и подава заявки за промени." },
+    en: { label: "Maker", description: "Prepares and submits change requests." },
+  },
+  checker: {
+    bg: { label: "Проверяващ", description: "Преглежда и одобрява подадени промени." },
+    en: { label: "Checker", description: "Reviews and approves submitted changes." },
+  },
+  "key-custodian": {
+    bg: { label: "Пазител на ключове", description: "Участва в операции с ключове и одобрения." },
+    en: { label: "Key custodian", description: "Handles privileged key operations and approvals." },
+  },
+  auditor: {
+    bg: { label: "Одитор", description: "Само преглед на одитни събития." },
+    en: { label: "Auditor", description: "Read-only access to audit events." },
+  },
+  registrar: {
+    bg: { label: "Регистратор — инициатор", description: "Подава промени в регистрите." },
+    en: { label: "Registrar maker", description: "Submits registry changes." },
+  },
+  "registrar-checker": {
+    bg: { label: "Регистратор — проверяващ", description: "Одобрява промени в регистрите." },
+    en: { label: "Registrar checker", description: "Approves registry changes." },
+  },
+  "registrar-only": {
+    bg: { label: "Само регистратор", description: "Непълна комбинация от роли — за проверка на отказ." },
+    en: { label: "Registrar only", description: "Incomplete role pair — tests access refusal." },
+  },
+});
+
+const PICKER_STYLE = `
+:root { color-scheme: light; font: 100%/1.6 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #15243b; background: #f5f7fc; }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 54rem; padding: 1.25rem 1rem 2rem; }
+header, main { border-radius: 1rem; padding: clamp(1.05rem, 3vw, 1.6rem); margin-bottom: 1rem; }
+header { background: #13264a; color: #fff; border: 1px solid #0d1b36; }
+header h1 { font-size: clamp(1.35rem, 3.8vw, 1.85rem); margin: 0 0 .35rem; line-height: 1.2; color: #fff; }
+header p { margin: 0; color: #dce8ff; }
+main { background: #fff; border: 1px solid #cbd5e6; box-shadow: 0 8px 24px rgba(19, 38, 74, .06); }
+h2 { font-size: 1.15rem; margin: 1.25rem 0 .65rem; color: #13264a; }
+section:first-of-type h2 { margin-top: 0; }
+.module-box { padding: .85rem 1rem; border-radius: .75rem; background: #f8fafe; border: 1px solid #cbd5e6; margin-bottom: 1.15rem; }
+.module-box p { margin: .25rem 0 0; color: #455470; }
+ul { list-style: none; padding: 0; margin: 0; display: grid; gap: .65rem; }
+li a { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .4rem 1rem; padding: .85rem 1rem; border-radius: .75rem; border: 1px solid #cbd5e6; background: #f8fafe; color: #15243b; text-decoration: none; }
+li a:hover { background: #dce8ff; border-color: #234477; }
+.account-main { display: flex; flex-direction: column; gap: .15rem; }
+.account-name { font-weight: 700; color: #234477; }
+.account-desc { font-size: .92rem; color: #455470; }
+.badge { display: inline-block; padding: .18rem .65rem; border-radius: 999px; font-size: .82rem; font-weight: 650; }
+.badge-allowed { background: #d8f0e7; color: #123e33; }
+.badge-refused { background: #fde8e8; color: #7f1d1d; }
+.back-link { display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 .95rem; margin-top: 1.25rem; border: 1px solid #234477; border-radius: .6rem; background: #fff; color: #234477; font-weight: 650; text-decoration: none; }
+.back-link:hover { background: #dce8ff; color: #132b52; }
+:focus-visible { outline: .2rem solid #1d6fa5; outline-offset: .2rem; }
+`;
+const PICKER_CSP = `default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'sha256-${createHash("sha256").update(PICKER_STYLE).digest("base64")}'`;
+
+function moduleAllowsRoles(id, roles) {
+  const set = new Set(roles);
+  if (set.has("AUDITOR")) return id === "audit" && set.size === 1;
+  if (id === "audit" || (set.has("MAKER") && set.has("CHECKER"))) return false;
+  if (set.has("KEY_CUSTODIAN")) return id === "approval" && set.size === 1;
+  if (id === "rp-registrar" || id === "provider-registrar") {
+    return set.has("REGISTRAR") && (set.has("MAKER") || set.has("CHECKER"));
+  }
+  return set.size === 1 && (set.has("MAKER") || set.has("CHECKER"));
+}
 const MFA_ACR = "urn:bg-open-wallet:synthetic:phishing-resistant";
 const REALM = "/realms/operators";
 const OIDC_PATH = REALM + "/protocol/openid-connect";
@@ -124,14 +216,28 @@ export function createOperatorPeers({ smoke, tls, writable = false }) {
     if (account === null) {
       const locale = params.get("kc_locale") === "en" ? "en" : "bg";
       const title = locale === "en" ? "Choose a synthetic account" : "Изберете тестов профил";
-      const links = Object.entries(ACCOUNTS).map(([name, roles]) => {
+      const mod = MODULE_COPY[config.id][locale];
+      const heading = locale === "en" ? `Signing in to: ${mod.title}` : `Вход в модул: ${mod.title}`;
+      const allowedHeading = locale === "en" ? "Authorized accounts for this module" : "Оторизирани профили за този модул";
+      const refusedHeading = locale === "en" ? "Refusal test accounts" : "Профили за проверка на отказ";
+      const allowedBadge = locale === "en" ? "Authorized" : "Разрешен";
+      const refusedBadge = locale === "en" ? "Expected refusal" : "Очакван отказ";
+      const cancelLabel = locale === "en" ? "Cancel and return to module" : "Отказ и връщане към модула";
+      const renderAccount = ([name, roles], allowed) => {
         const query = new URLSearchParams(params);
         query.set("account", name);
-        return `<li><a href="/oidc/auth?${query.toString().replaceAll("&", "&amp;")}">${name} (${roles.join(", ")})</a></li>`;
-      }).join("");
-      return reply(response, 200, `<!doctype html><html lang="${locale}"><meta charset="utf-8"><title>${title}</title><h1>${title}</h1><ul>${links}</ul></html>`, {
+        const info = ACCOUNT_COPY[name][locale];
+        const badgeClass = allowed ? "badge badge-allowed" : "badge badge-refused";
+        const badgeText = allowed ? allowedBadge : refusedBadge;
+        return `<li><a href="/oidc/auth?${query.toString().replaceAll("&", "&amp;")}"><span class="account-main"><span class="account-name">${info.label} (${roles.join(", ")})</span><span class="account-desc">${info.description}</span></span><span class="${badgeClass}">${badgeText}</span></a></li>`;
+      };
+      const entries = Object.entries(ACCOUNTS);
+      const allowedLinks = entries.filter(([, roles]) => moduleAllowsRoles(config.id, roles)).map((entry) => renderAccount(entry, true)).join("");
+      const refusedLinks = entries.filter(([, roles]) => !moduleAllowsRoles(config.id, roles)).map((entry) => renderAccount(entry, false)).join("");
+      const backHref = `${operatorOrigin(config.id, port)}${config.path}?lang=${locale}`;
+      return reply(response, 200, `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>${PICKER_STYLE}</style></head><body><header><h1>${title}</h1><p>${heading}</p></header><main><div class="module-box"><strong>${mod.title}</strong><p>${mod.description}</p></div><section aria-labelledby="allowed-accounts"><h2 id="allowed-accounts">${allowedHeading}</h2><ul>${allowedLinks}</ul></section><section aria-labelledby="refused-accounts"><h2 id="refused-accounts">${refusedHeading}</h2><ul>${refusedLinks}</ul></section><a class="back-link" href="${backHref}">${cancelLabel}</a></main></body></html>`, {
         "content-type": "text/html; charset=utf-8",
-        "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "content-security-policy": PICKER_CSP,
         "referrer-policy": "no-referrer",
       });
     }

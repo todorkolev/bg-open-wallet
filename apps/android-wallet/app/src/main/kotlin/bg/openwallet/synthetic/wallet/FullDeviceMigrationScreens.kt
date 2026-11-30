@@ -4,29 +4,53 @@ import android.app.Activity
 import android.app.KeyguardManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.*
 import bg.openwallet.synthetic.wallet.gateway.*
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, actions: FullActions, onMigration: () -> Unit) {
     var challenge by remember { mutableStateOf<String?>(null) }
+    var enrolled by remember { mutableStateOf(false) }
     ScreenContent(modifier) {
         ScreenHeading(R.string.full_device, R.string.full_device_intro)
         InfoGroup {
@@ -34,11 +58,15 @@ internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, action
             if (wallet.units.isEmpty()) BodyText(R.string.full_activation_required)
             else Text(stringResource(R.string.full_units_in_use, wallet.units.size))
         }
+        if (enrolled) {
+            Notice(R.string.full_device_enrolled_title, R.string.full_device_enrolled_body, "device_enrolled_notice")
+        }
         FullProblem(actions)
         val pending = challenge
         if (pending == null) {
-            if (wallet.units.size < 2) {
+            if (wallet.units.size == 1) {
                 ActionButton(R.string.full_device_enroll, "device_enroll", !actions.busy) {
+                    enrolled = false
                     actions.run({ challenge = it }) { beginSecondUnit() }
                 }
             }
@@ -46,34 +74,42 @@ internal fun SecondUnitScreen(modifier: Modifier, wallet: WalletSnapshot, action
             InfoGroup {
                 BodyText(R.string.full_recovery_required)
                 ActionButton(R.string.full_device_recovery, "device_recovery", !actions.busy) {
-                    actions.run({ challenge = null }) { enrollSecondUnit(pending, recoveryVerified = true) }
+                    actions.run({
+                        challenge = null
+                        enrolled = true
+                    }) { enrollSecondUnit(pending, recoveryVerified = true) }
                 }
                 ActionButton(R.string.cancel, "device_recovery_cancel", !actions.busy, secondary = true) {
                     actions.run({ challenge = null }) { clearFullSession() }
                 }
             }
         }
-        GroupSurface {
-            FullRow(R.string.full_migration, R.string.full_migration_intro, R.drawable.ic_recovery, "device_open_migration", onMigration)
-        }
-        if (wallet.units.isNotEmpty()) TechnicalDetails("device_technical_details") {
-            wallet.units.forEachIndexed { index, unit ->
-                Text(stringResource(R.string.full_unit_number, index + 1))
-                InfoField(R.string.full_unit_key, unit.keyId, "unit_key_${index + 1}")
+        if (wallet.units.isNotEmpty()) {
+            GroupSurface {
+                FullRow(R.string.full_migration, R.string.full_migration_intro, R.drawable.ic_recovery, "device_open_migration", onClick = onMigration)
             }
-            if (SYNTHETIC_UI && pending == null && wallet.units.size >= 2) {
-                ActionButton(R.string.full_device_attempt_third, "device_enroll", !actions.busy, secondary = true) {
-                    actions.run({ challenge = it }) { beginSecondUnit() }
+            TechnicalDetails("device_technical_details") {
+                wallet.units.forEachIndexed { index, unit ->
+                    Text(stringResource(R.string.full_unit_number, index + 1))
+                    InfoField(R.string.full_unit_key, unit.keyId, "unit_key_${index + 1}")
+                }
+                if (SYNTHETIC_UI && pending == null && wallet.units.size >= 2) {
+                    ActionButton(R.string.full_device_attempt_third, "device_enroll", !actions.busy, secondary = true) {
+                        actions.run({ challenge = it }) { beginSecondUnit() }
+                    }
                 }
             }
         }
     }
 }
 
+@Suppress("DEPRECATION")
 @Composable
 internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: MigrationJourney) {
     val context = LocalContext.current
     val resolver = context.contentResolver
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     val exportFilename = stringResource(R.string.migration_filename)
     val step = journey.step
     val documents = journey.documents.orEmpty()
@@ -82,9 +118,22 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
     val incoming = step as? MigrationStep.Importing
     val result = export?.result ?: incoming?.result
     var passphrase by remember { mutableStateOf("") }
+    var confirmPassphrase by remember { mutableStateOf("") }
+    var passphraseMismatch by remember { mutableStateOf(false) }
     var expectedDigest by remember { mutableStateOf("") }
+    var digestCopied by remember(export?.packet) { mutableStateOf(false) }
+    var saveStatus by remember(export?.packet) { mutableStateOf<Boolean?>(null) }
+    var sameDeviceExpanded by remember(export?.packet) { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         if (journey.documents == null) actions.run({ journey.documents = it }) { migrationDocuments() }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            passphrase = ""
+            confirmPassphrase = ""
+        }
     }
 
     val authorize = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
@@ -96,19 +145,25 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val exported = journey.step as? MigrationStep.Exported
-        if (uri != null && exported != null) actions.run({ journey.transition(exported.copy(saved = true)) }) {
-            requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(exported.packet.compact) }
+        if (uri != null && exported != null) {
+            scope.launch {
+                val ok = writeTo(resolver, uri, exported.packet.compact)
+                saveStatus = ok
+                if (ok) journey.transition(exported.copy(saved = true))
+            }
         }
     }
-    val load = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             journey.transition(MigrationStep.Importing(uri))
             expectedDigest = ""
             passphrase = ""
+            confirmPassphrase = ""
+            passphraseMismatch = false
         }
     }
 
-    ScreenContent(modifier) {
+    ScreenContent(modifier.imePadding()) {
         ScreenHeading(R.string.full_migration, R.string.full_migration_intro)
         Notice(R.string.full_migration_keys, R.string.full_migration_keys_excluded, "migration_key_exclusion")
         FullProblem(actions)
@@ -122,98 +177,240 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
             InfoGroup {
                 SectionHeading(R.string.full_migration_selection)
                 if (documents.isEmpty() && !actions.busy) BodyText(R.string.migration_no_documents)
-                for (document in documents) {
+                documents.forEachIndexed { index, document ->
+                    if (index > 0) HorizontalDivider()
                     SectionHeading(document.kind.title())
-                    CheckRow(stringResource(R.string.migration_metadata_reissue), "",
-                        choices[document.id] == MigrationChoice.METADATA_AND_REISSUE,
-                        "migration_metadata_${document.id}", !actions.busy) { enabled ->
-                        journey.choices = if (enabled) choices + (document.id to MigrationChoice.METADATA_AND_REISSUE)
-                        else choices - document.id
+                    if (document.kind == CredentialKind.MEMBERSHIP) {
+                        val issuerText = migrationIssuerLabel(document)?.let { stringResource(it) } ?: document.issuerLabel
+                        if (!issuerText.isNullOrBlank()) {
+                            Text(issuerText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
-                    if (document.fullTransferAvailable) {
-                        CheckRow(stringResource(R.string.migration_full_transfer), "",
-                            choices[document.id] == MigrationChoice.FULL_TRANSFER,
-                            "migration_full_${document.id}", !actions.busy) { enabled ->
-                            journey.choices = if (enabled) choices + (document.id to MigrationChoice.FULL_TRANSFER)
-                            else choices - document.id
+                    val current = choices[document.id]
+                    Column(Modifier.selectableGroup()) {
+                        RadioRow(
+                            title = stringResource(R.string.migration_skip),
+                            selected = current == null,
+                            tag = "migration_skip_${document.id}",
+                            enabled = !actions.busy,
+                        ) { journey.choices = choices - document.id }
+                        RadioRow(
+                            title = stringResource(R.string.migration_metadata_reissue),
+                            selected = current == MigrationChoice.METADATA_AND_REISSUE,
+                            tag = "migration_metadata_${document.id}",
+                            enabled = !actions.busy,
+                        ) { journey.choices = choices + (document.id to MigrationChoice.METADATA_AND_REISSUE) }
+                        if (document.fullTransferAvailable) {
+                            RadioRow(
+                                title = stringResource(R.string.migration_full_transfer),
+                                selected = current == MigrationChoice.FULL_TRANSFER,
+                                tag = "migration_full_${document.id}",
+                                enabled = !actions.busy,
+                            ) { journey.choices = choices + (document.id to MigrationChoice.FULL_TRANSFER) }
                         }
                     }
                 }
             }
             val title = stringResource(R.string.full_migration_reauth)
-            ActionButton(R.string.full_migration_reauth, "migration_reauth", !actions.busy && choices.isNotEmpty()) {
-                val prompt = migrationDevicePrompt(context.getSystemService(KeyguardManager::class.java), title)
-                journey.deviceLockRequired = prompt == null
-                if (prompt != null) {
-                    journey.transition(MigrationStep.Confirming(choices.toMap()))
-                    authorize.launch(prompt)
+            if (documents.isNotEmpty()) {
+                ActionButton(R.string.full_migration_reauth, "migration_reauth", !actions.busy && choices.isNotEmpty()) {
+                    val prompt = migrationDevicePrompt(context.getSystemService(KeyguardManager::class.java), title)
+                    journey.deviceLockRequired = prompt == null
+                    if (prompt != null) {
+                        journey.transition(MigrationStep.Confirming(choices.toMap()))
+                        authorize.launch(prompt)
+                    }
                 }
             }
-            ActionButton(R.string.full_migration_open, "migration_open", !actions.busy, secondary = true) {
-                load.launch("application/octet-stream")
+            ActionButton(R.string.full_migration_open, "migration_open", !actions.busy, secondary = documents.isNotEmpty()) {
+                load.launch(arrayOf("*/*"))
             }
         } else if (result == null) {
-            if (local != null && file == null) {
-                BodyText(R.string.migration_digest_share)
-                SelectionContainer {
-                    InfoField(R.string.migration_expected_digest, local.ownerLock.objectSha256, "migration_export_digest")
-                }
-                ActionButton(R.string.full_migration_save, "migration_save", !actions.busy, secondary = true) {
-                    save.launch(exportFilename)
-                }
-                if (export.saved) BodyText(R.string.full_migration_saved)
-            }
-            if (file != null) {
-                OutlinedTextField(expectedDigest, { if (it.length <= 64) expectedDigest = it },
-                    modifier = Modifier.fillMaxWidth().testTag("migration_expected_digest"),
-                    label = { Text(stringResource(R.string.migration_expected_digest)) },
-                    singleLine = true, enabled = !actions.busy,
-                )
-                BodyText(R.string.migration_digest_import)
-            }
-            androidx.compose.runtime.DisposableEffect(Unit) {
-                onDispose { passphrase = "" }
-            }
-            OutlinedTextField(passphrase, { passphrase = it },
-                modifier = Modifier.fillMaxWidth().testTag("migration_passphrase"),
-                label = { Text(stringResource(R.string.full_migration_passphrase)) },
-                supportingText = { Text(stringResource(R.string.history_export_password_help)) },
-                singleLine = true, enabled = !actions.busy,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-            )
-            val normalizedPassphrase = java.text.Normalizer.normalize(passphrase, java.text.Normalizer.Form.NFC)
-            val passphraseValid = normalizedPassphrase.codePointCount(0, normalizedPassphrase.length) in 14..128 &&
-                normalizedPassphrase.none { it in '\u0000'..'\u001f' || it in '\u007f'..'\u009f' }
             if (token != null) {
+                PassphraseField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it; passphraseMismatch = false },
+                    tag = "migration_passphrase",
+                    label = R.string.full_migration_passphrase,
+                    enabled = !actions.busy,
+                    imeAction = ImeAction.Next,
+                )
+                PassphraseField(
+                    value = confirmPassphrase,
+                    onValueChange = { confirmPassphrase = it; passphraseMismatch = false },
+                    tag = "migration_passphrase_confirm",
+                    label = R.string.passphrase_confirm_label,
+                    enabled = !actions.busy,
+                    isError = passphraseMismatch,
+                    supportingError = R.string.passphrase_mismatch.takeIf { passphraseMismatch },
+                    showCounter = false,
+                    imeAction = ImeAction.Done,
+                )
+                val passphraseValid = isValidPassphrase(passphrase) && confirmPassphrase.isNotEmpty()
                 ActionButton(R.string.full_migration_create, "migration_create", !actions.busy && passphraseValid) {
-                    val secret = passphrase.toCharArray()
-                    passphrase = ""
-                    journey.transition(MigrationStep.Selecting)
-                    actions.run({ journey.transition(MigrationStep.Exported(it)) }) {
-                        try {
-                            exportMigration(token, secret)
-                        } finally {
-                            secret.fill('0')
+                    if (passphrase != confirmPassphrase) {
+                        passphraseMismatch = true
+                        confirmPassphrase = ""
+                    } else {
+                        val secret = passphrase.toCharArray()
+                        passphrase = ""
+                        confirmPassphrase = ""
+                        passphraseMismatch = false
+                        actions.run(
+                            onDone = { journey.transition(MigrationStep.Exported(it)) },
+                            onProblem = { problem ->
+                                if (problem == FullFlowProblem.Operation(FullIssue.REAUTH_REQUIRED)) {
+                                    journey.transition(MigrationStep.Selecting)
+                                }
+                            },
+                        ) {
+                            try {
+                                exportMigration(token, secret)
+                            } finally {
+                                secret.fill('0')
+                            }
                         }
                     }
                 }
-            } else {
-                val digest = expectedDigest.lowercase(java.util.Locale.ROOT)
-                ActionButton(R.string.migration_import, "migration_import", !actions.busy && passphraseValid &&
-                    (file == null || digest.matches(Regex("[0-9a-f]{64}")))) {
+            } else if (export != null && file == null) {
+                val exportedPacket = export.packet
+                InfoGroup {
+                    BodyText(R.string.migration_digest_share)
+                    Text(
+                        stringResource(R.string.migration_expected_digest),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SelectionContainer {
+                        Text(
+                            exportedPacket.ownerLock.objectSha256,
+                            Modifier.testTag("migration_export_digest"),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(exportedPacket.ownerLock.objectSha256))
+                            digestCopied = true
+                        },
+                        modifier = Modifier.testTag("migration_copy_digest"),
+                    ) {
+                        Text(stringResource(if (digestCopied) R.string.copied else R.string.copy))
+                    }
+                }
+                ActionButton(R.string.full_migration_save, "migration_save", !actions.busy, secondary = export.saved) {
+                    save.launch(exportFilename)
+                }
+                if (export.saved) BodyText(R.string.full_migration_saved)
+                else SaveStatus(saveStatus)
+                if (SYNTHETIC_UI) {
+                    val stateText = stringResource(if (sameDeviceExpanded) R.string.details_expanded else R.string.details_collapsed)
+                    GroupSurface {
+                        Column {
+                            Row(
+                                Modifier.fillMaxWidth().testTag("migration_same_device_toggle").minimumTouch()
+                                    .clickable(role = Role.Button) { sameDeviceExpanded = !sameDeviceExpanded }
+                                    .semantics { stateDescription = stateText }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    stringResource(R.string.migration_same_device_test),
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                WalletIcon(
+                                    R.drawable.ic_arrow_forward,
+                                    modifier = Modifier.size(18.dp).rotate(if (sameDeviceExpanded) -90f else 90f),
+                                )
+                            }
+                            if (sameDeviceExpanded) {
+                                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                                Column(
+                                    Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    PassphraseField(
+                                        value = passphrase,
+                                        onValueChange = { passphrase = it },
+                                        tag = "migration_passphrase",
+                                        label = R.string.full_migration_passphrase,
+                                        enabled = !actions.busy,
+                                    )
+                                    val passphraseValid = isValidPassphrase(passphrase)
+                                    ActionButton(R.string.migration_import, "migration_import", !actions.busy && passphraseValid) {
+                                        val secret = passphrase.toCharArray()
+                                        passphrase = ""
+                                        actions.run({ imported ->
+                                            journey.transition(export.copy(result = imported))
+                                        }) {
+                                            try {
+                                                exportedPacket.compact.inputStream().use {
+                                                    importMigration(it, exportedPacket.ownerLock, secret)
+                                                }
+                                            } finally { secret.fill('0') }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (incoming != null) {
+                val importUri = incoming.uri
+                val invalidHex = expectedDigest.isNotEmpty() && !expectedDigest.all {
+                    it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F'
+                }
+                val digestValid = expectedDigest.length == 64 && !invalidHex
+                OutlinedTextField(
+                    value = expectedDigest,
+                    onValueChange = { raw ->
+                        expectedDigest = raw.trim().filter { !it.isWhitespace() }.take(64)
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("migration_expected_digest"),
+                    label = { Text(stringResource(R.string.migration_expected_digest)) },
+                    supportingText = {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (invalidHex) R.string.migration_digest_invalid_hex else R.string.migration_digest_import,
+                                ),
+                            )
+                            Text("${expectedDigest.length} / 64")
+                        }
+                    },
+                    isError = invalidHex,
+                    singleLine = true,
+                    enabled = !actions.busy,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Next,
+                    ),
+                )
+                PassphraseField(
+                    value = passphrase,
+                    onValueChange = { passphrase = it },
+                    tag = "migration_passphrase",
+                    label = R.string.full_migration_passphrase,
+                    enabled = !actions.busy,
+                )
+                val passphraseValid = isValidPassphrase(passphrase)
+                ActionButton(R.string.migration_import, "migration_import", !actions.busy && passphraseValid && digestValid) {
+                    val digest = expectedDigest.lowercase(java.util.Locale.ROOT)
                     val secret = passphrase.toCharArray()
                     passphrase = ""
                     actions.run({ imported ->
-                        if (export != null) journey.transition(export.copy(result = imported))
-                        if (incoming != null) journey.transition(incoming.copy(result = imported))
+                        journey.transition(incoming.copy(result = imported))
                     }) {
                         try {
-                            val lock = if (file == null) requireNotNull(local).ownerLock else
-                                MigrationOwnerLock(TS10_MIGRATION_PROFILE, ts10MigrationSchemaDigest, digest)
-                            val input = if (file == null) requireNotNull(local).compact.inputStream() else
-                                requireNotNull(resolver.openInputStream(file))
-                            input.use { importMigration(it, lock, secret) }
+                            val lock = MigrationOwnerLock(TS10_MIGRATION_PROFILE, ts10MigrationSchemaDigest, digest)
+                            requireNotNull(resolver.openInputStream(importUri)).use { importMigration(it, lock, secret) }
                         } finally { secret.fill('0') }
                     }
                 }
@@ -231,13 +428,21 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
             }
         }
         if (token != null || local != null || file != null) {
-            ActionButton(if (result == null) R.string.cancel else R.string.migration_done,
-                "migration_reset", !actions.busy, secondary = true) {
+            val isFinished = result != null || export?.saved == true
+            ActionButton(
+                if (isFinished) R.string.migration_done else R.string.cancel,
+                "migration_reset",
+                !actions.busy,
+                secondary = !isFinished,
+            ) {
                 actions.run({ refreshed ->
                     journey.reset()
                     journey.documents = refreshed
                     expectedDigest = ""
                     passphrase = ""
+                    confirmPassphrase = ""
+                    passphraseMismatch = false
+                    saveStatus = null
                 }) {
                     clearFullSession()
                     migrationDocuments()

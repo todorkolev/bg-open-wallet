@@ -27,10 +27,12 @@
       <a id="support-link" href="/support" data-copy="supportTitle">Техническа помощ</a>
       <a id="rights-link" href="/rights" data-copy="rights">Права върху личните данни</a>
     </nav>
+    <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
+    <p id="error" role="alert"></p>
     <section id="rights-view" aria-labelledby="rights-heading" hidden>
       <h1 id="rights-heading" tabindex="-1" data-copy="rights">Права върху личните данни</h1>
       <p data-copy="rightsIntro">За достъп, поправка или изтриване на личните ви данни се обърнете към администратора, който ги обработва.</p>
-      <p id="rights-next" data-copy="rightsNext">Можете да подадете искане в тестовата среда без вход или портфейл.</p>
+      <p id="rights-next" data-copy="rightsNext">Можете да подадете искане в тестовата среда без вход или портфейл. След подаване запазете входящия номер за справка.</p>
       <form id="rights-form" aria-describedby="rights-next">
         <label for="controller" data-copy="rightsController">Администратор на личните данни</label>
         <select id="controller" required>
@@ -41,11 +43,19 @@
         </select>
         <div class="actions"><button type="submit" id="submit-rights" data-copy="submitRights">Подай искане</button></div>
       </form>
+      <section id="rights-receipt-panel" class="feedback" aria-labelledby="rights-receipt-heading" hidden>
+        <h2 id="rights-receipt-heading" data-copy="rightsReceiptHeading">Подадено искане</h2>
+        <p data-copy="rightsReceiptSave">Запазете входящия номер за справка при кореспонденция с администратора.</p>
+        <div class="receipt-cell">
+          <code id="rights-receipt"></code>
+          <button id="copy-rights-receipt" type="button" class="secondary" data-copy="copy">Копирай</button>
+        </div>
+      </section>
     </section>
     <section id="notices-view" aria-labelledby="notices-heading" hidden>
       <h1 id="notices-heading" tabindex="-1" data-copy="noticesTitle">Известия</h1>
       <p data-copy="noticesIntro">За да прочетете известие за прекратен достъп, отворете пощенската кутия с еднократния код.</p>
-      <a id="notices-mailbox-link" hidden data-copy="mailbox">Отвори пощенската кутия</a>
+      <a id="notices-mailbox-link" class="cta-link" hidden data-copy="mailbox">Отвори пощенската кутия</a>
     </section>
     <section id="support-view" aria-labelledby="support-heading" hidden>
       <h1 id="support-heading" tabindex="-1" data-copy="supportTitle">Техническа помощ</h1>
@@ -56,13 +66,16 @@
     <h1 id="wallet-heading" tabindex="-1" data-copy="title">Управление на портфейла</h1>
     <p id="wallet-intro" class="description" data-copy="homeIntro">Управлявайте свързаните устройства, временното блокиране, прекратяването на достъпа и прехвърлянето към ново устройство.</p>
     <div id="signed-out">
+    <p id="status-signin-note" class="callout" data-copy="statusSignInNote" hidden>Влезте с независимия си ключ за достъп по-долу, за да видите състоянието на устройствата си.</p>
+    <div id="signed-out-sections">
     <section aria-labelledby="login-heading" id="sign-in">
       <h2 id="login-heading" data-copy="signIn">Вход с ключ за достъп</h2>
       <form id="login">
         <label for="login-account" data-copy="account">Код на профила</label>
-        <input id="login-account" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="username" spellcheck="false">
+        <input id="login-account" class="code-input" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="username" spellcheck="false" aria-describedby="login-account-hint">
+        <p id="login-account-hint" class="hint" data-copy="hint22">22 знака (букви, цифри, „-“ или „_“).</p>
         <div class="actions">
-          <button type="submit" data-copy="prepareLogin">Подготви вход</button>
+          <button id="prepare-login" type="submit" data-copy="prepareLogin">Подготви вход</button>
           <button id="confirm-login" type="button" data-copy="confirmLogin" disabled>Потвърди с ключ за достъп</button>
           <button id="cancel-login" type="button" class="secondary" data-copy="cancel" disabled>Отмени</button>
         </div>
@@ -73,36 +86,49 @@
       <p class="description" data-copy="enrollDetails">Използвайте данните от започнатото активиране. Изберете ключ за достъп, който ще остане достъпен, ако загубите устройството с портфейла.</p>
       <form id="enroll">
         <label for="enroll-account" data-copy="account">Код на профила</label>
-        <input id="enroll-account" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false">
+        <input id="enroll-account" class="code-input" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false" aria-describedby="enroll-account-hint">
+        <p id="enroll-account-hint" class="hint" data-copy="hint22">22 знака (букви, цифри, „-“ или „_“).</p>
         <label for="enroll-attempt" data-copy="attempt">Номер на активирането</label>
-        <input id="enroll-attempt" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false">
+        <input id="enroll-attempt" class="code-input" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false" aria-describedby="enroll-attempt-hint">
+        <p id="enroll-attempt-hint" class="hint" data-copy="hint22">22 знака (букви, цифри, „-“ или „_“).</p>
         <label for="enroll-secret" data-copy="secret">Код за свързване от портфейла</label>
-        <input id="enroll-secret" type="password" required pattern="[A-Za-z0-9_\-]{43}" maxlength="43" autocomplete="off">
+        <div class="secret-field">
+          <input id="enroll-secret" class="code-input" type="password" required pattern="[A-Za-z0-9_\-]{43}" maxlength="43" autocomplete="off" spellcheck="false" aria-describedby="enroll-secret-hint">
+          <button id="toggle-enroll-secret" type="button" class="secondary toggle-secret" aria-controls="enroll-secret" aria-pressed="false" data-copy="show">Покажи</button>
+        </div>
+        <p id="enroll-secret-hint" class="hint" data-copy="hint43">43 знака (букви, цифри, „-“ или „_“).</p>
         <div class="actions">
-          <button type="submit" data-copy="prepareEnroll">Подготви записване</button>
+          <button id="prepare-enroll" type="submit" data-copy="prepareEnroll">Подготви записване</button>
           <button id="confirm-enroll" type="button" data-copy="confirmEnroll" disabled>Създай ключ за достъп</button>
           <button id="cancel-enroll" type="button" class="secondary" data-copy="cancel" disabled>Отмени</button>
         </div>
       </form>
     </section>
     </div>
+    </div>
     <div id="protected" hidden>
+      <div id="session-bar" class="session-bar">
+        <p class="session-label" data-copy="signedInBar">Защитената сесия е активна.</p>
+        <button id="logout" type="button" class="secondary" data-copy="logout">Излез</button>
+      </div>
+      <div id="protected-sections">
       <section id="units-section" aria-labelledby="units-heading">
         <div class="section-title">
           <h2 id="units-heading" data-copy="units">Устройства</h2>
-          <button id="logout" type="button" class="secondary" data-copy="logout">Излез</button>
+          <button id="load-units" type="button" class="secondary" data-copy="refresh">Обнови устройствата</button>
         </div>
-        <button id="load-units" type="button" class="secondary" data-copy="refresh">Обнови устройствата</button>
         <ul id="units-list" class="inventory"></ul>
         <p id="units-empty" data-copy="empty" hidden>Няма устройства за този профил.</p>
+        <p id="units-all-revoked" class="hint" data-copy="allRevoked" hidden>Всички устройства за този профил вече са окончателно прекратени.</p>
         <form id="lifecycle" hidden>
           <label for="unit" data-copy="selectUnit">Устройство за действието</label>
           <select id="unit" required></select>
           <label for="action" data-copy="action">Действие при загубено устройство</label>
           <select id="action">
             <option value="HOLD" data-copy="hold">Блокирай достъпа временно</option>
-            <option value="REVOKE" data-copy="revoke">Спри достъпа от това устройство</option>
+            <option value="REVOKE" data-copy="revoke">Прекрати достъпа окончателно</option>
           </select>
+          <p id="hold-disabled-hint" class="hint" data-copy="alreadyHeld" hidden>Това устройство вече е временно блокирано. Можете само да прекратите достъпа окончателно.</p>
           <p class="description" data-copy="revokeDetails">Действието засяга само избраното устройство. Окончателното прекратяване е необратимо.</p>
           <p id="action-summary" aria-live="polite" hidden></p>
           <button type="submit" id="confirm-action" aria-describedby="action-summary" data-copy="confirmAction">Потвърди действието с ключ за достъп</button>
@@ -112,10 +138,14 @@
           <dl>
             <dt data-copy="operationAction">Действие</dt><dd id="operation-action"></dd>
             <dt data-copy="operationOutcome">Резултат</dt><dd id="operation-outcome"></dd>
-            <dt data-copy="operationReceipt">Номер на действието</dt><dd><code id="operation-receipt"></code></dd>
+            <dt data-copy="operationReceipt">Номер на действието</dt>
+            <dd class="receipt-cell">
+              <code id="operation-receipt"></code>
+              <button id="copy-operation-receipt" type="button" class="secondary" data-copy="copy">Копирай</button>
+            </dd>
             <dt data-copy="operationNext">Следваща стъпка</dt><dd id="operation-next"></dd>
           </dl>
-          <a id="mailbox-link" data-copy="mailbox" hidden>Отвори пощенската кутия</a>
+          <a id="mailbox-link" class="cta-link" data-copy="mailbox" hidden>Отвори пощенската кутия</a>
         </section>
       </section>
       <section id="migration-section" aria-labelledby="migration-heading">
@@ -129,23 +159,28 @@
             <option value="TRANSFERABLE_CREDENTIAL" data-copy="transferable">Прехвърляемо удостоверение</option>
           </select>
           <label for="mode" data-copy="mode">Начин на прехвърляне</label>
-          <select id="mode"></select>
-          <div class="actions"><button type="submit" data-copy="guidance">Покажи указания</button></div>
+          <select id="mode" aria-describedby="mode-note"></select>
+          <p id="mode-note" class="hint" data-copy="singleModeNote" hidden>За този вид записи се поддържа един начин на прехвърляне.</p>
+          <div class="actions"><button id="show-guidance" type="submit" data-copy="guidance">Покажи указания</button></div>
         </form>
         <ol id="migration-steps" hidden></ol>
         <h3 data-copy="activation">Потвърдете активирането на ново устройство</h3>
         <form id="activation">
           <label for="activation-attempt" data-copy="attempt">Номер на активирането</label>
-          <input id="activation-attempt" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false">
+          <input id="activation-attempt" class="code-input" required pattern="[A-Za-z0-9_\-]{22}" maxlength="22" autocomplete="off" spellcheck="false" aria-describedby="activation-attempt-hint">
+          <p id="activation-attempt-hint" class="hint" data-copy="hint22">22 знака (букви, цифри, „-“ или „_“).</p>
           <label for="activation-secret" data-copy="secret">Код за свързване от портфейла</label>
-          <input id="activation-secret" type="password" required pattern="[A-Za-z0-9_\-]{43}" maxlength="43" autocomplete="off">
-          <div class="actions"><button type="submit" data-copy="confirmActivation">Потвърди активирането с ключ за достъп</button></div>
+          <div class="secret-field">
+            <input id="activation-secret" class="code-input" type="password" required pattern="[A-Za-z0-9_\-]{43}" maxlength="43" autocomplete="off" spellcheck="false" aria-describedby="activation-secret-hint">
+            <button id="toggle-activation-secret" type="button" class="secondary toggle-secret" aria-controls="activation-secret" aria-pressed="false" data-copy="show">Покажи</button>
+          </div>
+          <p id="activation-secret-hint" class="hint" data-copy="hint43">43 знака (букви, цифри, „-“ или „_“).</p>
+          <div class="actions"><button id="confirm-activation" type="submit" data-copy="confirmActivation">Потвърди активирането с ключ за достъп</button></div>
         </form>
       </section>
+      </div>
     </div>
     </div>
-    <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
-    <p id="error" role="alert"></p>
   </main>
 </body>
 </html>

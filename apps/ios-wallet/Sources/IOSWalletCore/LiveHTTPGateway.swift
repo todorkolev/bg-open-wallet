@@ -43,6 +43,7 @@ public protocol WalletFlowGateway: Sendable {
                           unsignedConfirmed: Bool) async throws -> PaymentAuthorization
     func acceptPayment(_ response: PaymentAuthorization, status: PaymentStatus) async throws -> PaymentOutcome
     func cancelPayment(reviewID: String) async throws
+    func configurePaymentPIN(currentPIN: Data?, newPIN: Data) async throws
     func beginSecondDevice() async throws -> SecondDeviceEnrollment
     func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) async throws
     func cancelSecondDevice(challenge: String) async
@@ -90,6 +91,7 @@ public extension WalletFlowGateway {
                           unsignedConfirmed: Bool) async throws -> PaymentAuthorization { throw WalletIssue.liveUnavailable }
     func acceptPayment(_ response: PaymentAuthorization, status: PaymentStatus) async throws -> PaymentOutcome { throw WalletIssue.liveUnavailable }
     func cancelPayment(reviewID: String) async throws { throw WalletIssue.liveUnavailable }
+    func configurePaymentPIN(currentPIN: Data?, newPIN: Data) async throws { throw WalletIssue.liveUnavailable }
     func beginSecondDevice() async throws -> SecondDeviceEnrollment { throw WalletIssue.liveUnavailable }
     func enrollSecondDevice(challenge: String, evidence: WalletDeviceEvidence, confirmedRecovery: Bool) async throws { throw WalletIssue.liveUnavailable }
     func cancelSecondDevice(challenge: String) async {}

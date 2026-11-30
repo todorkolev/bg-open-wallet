@@ -24,6 +24,7 @@ internal interface FullFlowGateway {
     ): PaymentAuthorization
     suspend fun acceptPayment(response: PaymentAuthorization, status: PaymentStatus)
     suspend fun cancelPayment(reviewId: String)
+    suspend fun configurePaymentPin(currentPin: CharArray?, newPin: CharArray)
     suspend fun beginSecondUnit(): String
     suspend fun enrollSecondUnit(challenge: String, recoveryVerified: Boolean, clonedKeyId: String? = null)
     suspend fun migrationDocuments(): List<MigrationDocument>
@@ -38,7 +39,7 @@ internal enum class FullIssue {
     PEER_UNTRUSTED, PEER_REVOKED, PEER_REPLAY, INVALID_ENGAGEMENT, PEER_QUOTA_EXCEEDED,
     AGE_REQUIRED, PREDICATE_REPLAY, PREDICATE_UNAVAILABLE, PREDICATE_PROOF_FAILED, PREDICATE_REISSUE_REQUIRED,
     INVALID_REQUEST_SIGNATURE, INVALID_PAYMENT_REQUEST,
-    ALTERED_PAYMENT, DUPLICATE_JTI, MISSING_FACTOR, PIN_LOCKED, UNSIGNED_CONFIRMATION_REQUIRED,
+    ALTERED_PAYMENT, DUPLICATE_JTI, MISSING_FACTOR, PIN_LOCKED, INVALID_PIN, UNSIGNED_CONFIRMATION_REQUIRED,
     PSP_STATUS_UNAVAILABLE, MAX_UNITS_EXCEEDED, KEY_CLONING_FORBIDDEN, RECOVERY_REQUIRED,
     REAUTH_REQUIRED, MIGRATION_UNREADABLE, MIGRATION_UNSUPPORTED, MIGRATION_TOO_LARGE,
 }
@@ -84,7 +85,12 @@ internal data class PaymentAuthorization(val response: String)
 
 internal data class WalletUnitSummary(val keyId: String)
 internal data class MigrationPreferences(val reminders: Boolean = false)
-internal data class MigrationDocument(val id: String, val kind: CredentialKind, val fullTransferAvailable: Boolean)
+internal data class MigrationDocument(
+    val id: String,
+    val kind: CredentialKind,
+    val fullTransferAvailable: Boolean,
+    val issuerLabel: String? = null,
+)
 internal data class MigrationPacket(val compact: ByteArray, val ownerLock: MigrationOwnerLock)
 
 internal inline fun <T> validated(issue: FullIssue, block: () -> T): T =

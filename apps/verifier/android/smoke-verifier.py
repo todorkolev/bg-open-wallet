@@ -85,38 +85,38 @@ def main():
     assert re.search(r"\bSECURE\b", app_window), "FLAG_SECURE is absent on default launch"
     start_app("--ez", "bg.openwallet.debug.ALLOW_SYNTHETIC_CAPTURE", "true")
 
-    home = snapshot("verifier_home", texts=("Проверка за пълнолетие 18+",))
+    home = snapshot("verifier_home", texts=("Проверка на място", "Навършени 18 години"))
     assert "verifier_banner" not in home
     capture("verifier-home-bg.png")
     open_check(home)
     approved = result(
         "verifier_result",
-        "Пълнолетие потвърдено (18+)",
-        "Суровите данни от сесията са изтрити",
+        "Пълнолетието е потвърдено",
+        "Данните от обмена са изтрити",
     )
     assert not any("Установена сесия" in str(node.attrib) for node in approved.values())
     capture("verifier-result-bg.png")
     click(approved, "verifier_protocol_details")
-    expanded = snapshot("verifier_protocol_details", texts=("Установена сесия", "Скрий подробностите"))
+    expanded = snapshot("verifier_protocol_details", texts=("Установена сесия", "Скрий техническите подробности"))
     click(expanded, "verifier_protocol_details")
     click(snapshot("verifier_result"), "verifier_new_check")
 
     for fixture, reason in (
-        ("foreign_root", "непознат корен на доверие"),
+        ("foreign_root", "не е в списъка с доверени издатели"),
         ("reader_auth_unset", "няма настроено удостоверяване"),
         ("null_certificate", "не предостави сертификат"),
         ("expired_certificate", "сертификата на проверяващия е изтекъл"),
     ):
         open_check(scenario=fixture)
-        refused = result("verifier_refusal", "Проверката е отказана", reason, "Суровите данни от сесията са изтрити")
+        refused = result("verifier_refusal", "Проверката е отказана", reason, "Данните от обмена са изтрити")
         if fixture == "foreign_root":
             capture("verifier-refusal-bg.png")
         click(refused, "verifier_new_check")
 
     click(snapshot("verifier_home"), "verifier_locale_en")
-    home_en = snapshot("verifier_home", texts=("Age Check 18+",))
+    home_en = snapshot("verifier_home", texts=("Proximity check", "Age 18 or older"))
     open_check(home_en, scenario="under_18")
-    unconfirmed_en = result("verifier_result", "Proof of age unconfirmed", "Session bytes erased")
+    unconfirmed_en = result("verifier_result", "Age 18 or older not confirmed", "Exchange data erased")
     click(unconfirmed_en, "verifier_locale_bg")
     unconfirmed_bg = result("verifier_result", "Пълнолетието не е потвърдено")
     click(unconfirmed_bg, "verifier_new_check")

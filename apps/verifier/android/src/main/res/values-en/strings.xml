@@ -2,7 +2,7 @@
 <resources>
     <string name="brand">BG Open Wallet</string>
     <string name="app_name">BGOW Verifier</string>
-    <string name="language_bg">Bulgarian</string>
+    <string name="language_bg">Български</string>
     <string name="language_en">English</string>
     <string name="back">Back</string>
     <string name="verifier_title">Proximity check</string>
@@ -10,12 +10,13 @@
     <string name="profile">What the check verifies</string>
     <string name="age_check">Age 18 or older</string>
     <string name="demo_scenario">Sample scenario</string>
+    <string name="selected_scenario">Selected scenario</string>
     <string name="scenario_adult">Proof of age provided</string>
     <string name="scenario_underage">No proof of age</string>
     <string name="scenario_unset">Verifier authentication not configured</string>
-    <string name="scenario_null">Missing certificate</string>
-    <string name="scenario_foreign">Unrecognized certificate issuer</string>
-    <string name="scenario_expired">Expired certificate</string>
+    <string name="scenario_null">Missing verifier certificate</string>
+    <string name="scenario_foreign">Unrecognized verifier certificate issuer</string>
+    <string name="scenario_expired">Expired verifier certificate</string>
     <string name="start">Review sample check</string>
     <string name="data_limit">The result shows only whether the person is 18 or older.</string>
     <string name="exchange_title">Sample wallet exchange</string>
@@ -29,8 +30,9 @@
     <string name="session_waiting">Waiting to establish the session</string>
     <string name="session_established">Session established · ECDH / AES-GCM</string>
     <string name="reader_waiting">Waiting to verify the certificate</string>
-    <string name="reader_verified">Verifier certificate checked</string>
-    <string name="reader_refused">Reader authentication was refused</string>
+    <string name="reader_verified">Verifier certificate verified</string>
+    <string name="reader_refused">Verifier authentication was refused</string>
+    <string name="stage_not_reached">Not reached</string>
     <string name="adult_confirmed">Age 18 or older confirmed</string>
     <string name="adult_confirmed_detail">The sample wallet provided valid proof of age.</string>
     <string name="adult_unconfirmed">Age 18 or older not confirmed</string>

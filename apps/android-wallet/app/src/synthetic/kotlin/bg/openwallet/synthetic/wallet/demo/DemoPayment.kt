@@ -9,9 +9,12 @@ import bg.openwallet.synthetic.wallet.json
 import bg.openwallet.synthetic.wallet.objectOf
 import bg.openwallet.synthetic.wallet.reference
 import bg.openwallet.synthetic.wallet.sha
+import bg.openwallet.synthetic.wallet.unb64
 import java.security.MessageDigest
 import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 internal const val FULL_PROFILE = "SYNTHETIC_FULL_V1"
@@ -22,34 +25,84 @@ internal val PAYMENT_PARTY = HistoryParty(
 )
 private const val MODE = "direct_post.jwt"
 private const val CATEGORY = "sca"
+private const val PIN_PBKDF2_ITERATIONS = 100_000
+private const val PIN_KEY_BITS = 256
 
 internal class DemoPin(
     private val now: () -> Long,
     private val loadFailures: () -> List<Long>,
     private val commitFailures: (List<Long>) -> Unit,
+    private val loadPinHash: () -> StoredPinHash? = { null },
+    private val savePinHash: (StoredPinHash) -> Unit = {},
 ) {
-    private val salt = OsCsprng.next(16)
-    private val expected = DEMO_PIN.toCharArray().let {
-        try { fingerprint(it) } finally { it.fill('0') }
+    private val fallbackSalt = OsCsprng.next(16)
+    private val fallbackExpected = DEMO_PIN.toCharArray().let {
+        try { legacyFingerprint(fallbackSalt, it) } finally { it.fill('0') }
     }
+
+    fun configure(currentPin: CharArray?, newPin: CharArray) {
+        try {
+            requireFull(newPin.size == 6 && newPin.all { it in '0'..'9' }, FullIssue.INVALID_PIN)
+            if (loadPinHash() != null) {
+                requireFull(currentPin != null, FullIssue.MISSING_FACTOR)
+                check(requireNotNull(currentPin))
+            }
+            val salt = OsCsprng.next(16)
+            val derived = derive(newPin, salt)
+            try {
+                savePinHash(StoredPinHash(b64(salt), b64(derived)))
+            } finally {
+                derived.fill(0)
+            }
+        } finally {
+            currentPin?.fill('0')
+            newPin.fill('0')
+        }
+    }
+
     fun check(pin: CharArray) {
         try {
             val attemptAt = now()
             val failures = loadFailures().filter { it > attemptAt - 600 }
             requireFull(failures.size < 5, FullIssue.PIN_LOCKED)
-            val supplied = fingerprint(pin)
-            val valid = MessageDigest.isEqual(supplied, expected)
-            supplied.fill(0)
+            val stored = loadPinHash()
+            val valid = if (stored != null) {
+                val expectedHash = unb64(stored.hash)
+                val supplied = derive(pin, unb64(stored.salt))
+                try {
+                    MessageDigest.isEqual(supplied, expectedHash)
+                } finally {
+                    supplied.fill(0)
+                    expectedHash.fill(0)
+                }
+            } else {
+                val supplied = legacyFingerprint(fallbackSalt, pin)
+                try {
+                    MessageDigest.isEqual(supplied, fallbackExpected)
+                } finally {
+                    supplied.fill(0)
+                }
+            }
             if (!valid) {
                 commitFailures(failures + attemptAt)
                 throw FullRefusal(FullIssue.MISSING_FACTOR)
             }
+            if (failures.isNotEmpty()) commitFailures(emptyList())
         } finally {
             pin.fill('0')
         }
     }
 
-    private fun fingerprint(pin: CharArray): ByteArray {
+    private fun derive(pin: CharArray, salt: ByteArray): ByteArray {
+        val spec = PBEKeySpec(pin, salt, PIN_PBKDF2_ITERATIONS, PIN_KEY_BITS)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    private fun legacyFingerprint(salt: ByteArray, pin: CharArray): ByteArray {
         val bytes = ByteArray(pin.size) { pin[it].code.toByte() }
         return try { sha(salt + bytes) } finally { bytes.fill(0) }
     }

@@ -422,21 +422,69 @@ struct PaymentFlow {
         return next
     }
 
+    static let pinPBKDF2Iterations = 100_000
+
+    static func isValidPIN(_ pin: Data) -> Bool {
+        pin.count == 6 && pin.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
+    }
+
+    static func verifyPIN(_ supplied: Data, storedHash: StoredPINHash?, now: Date, failures: [Date],
+                          commitFailures: ([Date]) throws -> Void) throws {
+        let recentFailures = failures.filter { $0 > now.addingTimeInterval(-600) }
+        guard recentFailures.count < 5 else { throw WalletIssue.pinLocked }
+        let matched: Bool
+        if let storedHash {
+            var derived = try WalletCrypto.pbkdf2SHA256(password: supplied, salt: storedHash.salt,
+                                                        iterations: pinPBKDF2Iterations, bytes: 32)
+            defer { derived.eraseWalletBytes() }
+            matched = derived.count == storedHash.hash.count &&
+                zip(derived, storedHash.hash).reduce(UInt8(0), { $0 | ($1.0 ^ $1.1) }) == 0
+        } else {
+            let expected = Data(Self.fixturePIN.utf8)
+            matched = supplied.count == expected.count &&
+                zip(supplied, expected).reduce(UInt8(0), { $0 | ($1.0 ^ $1.1) }) == 0
+        }
+        guard matched else {
+            try commitFailures(recentFailures + [now])
+            throw WalletIssue.missingFactor
+        }
+        if !recentFailures.isEmpty {
+            try commitFailures([])
+        }
+    }
+
+    static func configurePIN(currentPIN: inout Data?, newPIN: inout Data, storedHash: StoredPINHash?,
+                             now: Date, failures: [Date],
+                             commitFailures: ([Date]) throws -> Void) throws -> StoredPINHash {
+        defer {
+            currentPIN?.eraseWalletBytes()
+            newPIN.eraseWalletBytes()
+        }
+        guard isValidPIN(newPIN) else { throw WalletIssue.missingFactor }
+        if let storedHash {
+            guard let suppliedCurrent = currentPIN else { throw WalletIssue.missingFactor }
+            try verifyPIN(suppliedCurrent, storedHash: storedHash, now: now, failures: failures, commitFailures: commitFailures)
+        }
+        var random = OSRandomOctets()
+        let salt = try random.next(count: 16)
+        let hash = try WalletCrypto.pbkdf2SHA256(password: newPIN, salt: salt, iterations: pinPBKDF2Iterations, bytes: 32)
+        return StoredPINHash(salt: salt, hash: hash)
+    }
+
     mutating func authorize(_ supplied: PaymentReview, hasPossession: Bool, pin: inout Data,
                             unsignedConfirmed: Bool, now: Date, failures: [Date],
+                            storedPINHash: StoredPINHash? = nil,
                             commitFailures: ([Date]) throws -> Void) throws -> PaymentAuthorization {
         defer { pin.eraseWalletBytes() }
         guard let review, let nonce, let transactionHash, now < review.expires else { clear(); throw WalletIssue.requestExpired }
         guard review == supplied else { clear(); throw WalletIssue.alteredPayment }
         guard !review.unsigned || unsignedConfirmed else { throw WalletIssue.unsignedConfirmation }
         guard hasPossession else { throw WalletIssue.missingFactor }
-        let recentFailures = failures.filter { $0 > now.addingTimeInterval(-600) }
-        guard recentFailures.count < 5 else { clear(); throw WalletIssue.pinLocked }
-        let expected = Data(Self.fixturePIN.utf8)
-        guard pin.count == expected.count, zip(pin, expected).reduce(UInt8(0), { $0 | ($1.0 ^ $1.1) }) == 0
-        else {
-            try commitFailures(recentFailures + [now])
-            throw WalletIssue.missingFactor
+        do {
+            try Self.verifyPIN(pin, storedHash: storedPINHash, now: now, failures: failures, commitFailures: commitFailures)
+        } catch WalletIssue.pinLocked {
+            clear()
+            throw WalletIssue.pinLocked
         }
         let token = try WalletFixtureJWS.sign(type: "kb+jwt", claims: [
             "aud": "https://payment.rp.bg-open-wallet.test", "nonce": nonce, "response_mode": "direct_post.jwt",

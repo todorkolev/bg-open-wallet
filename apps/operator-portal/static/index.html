@@ -39,14 +39,21 @@
       <button id="sign-in-button" type="button" data-copy="login">Вход в модула</button>
     </section>
     <div id="workspace" hidden>
+      <div id="workspace-toolbar" class="workspace-toolbar">
+        <div id="workspace-meta" class="workspace-meta">
+          <div id="role-badges" class="role-badges"></div>
+          <p id="session-expiry" class="session-expiry" hidden></p>
+        </div>
+        <button id="refresh-records" class="secondary" type="button" data-copy="refresh">Обнови записите</button>
+      </div>
       <form id="filters" class="filters" hidden></form>
       <p id="read-only" data-copy="readOnly" hidden>Този модул е достъпен само за преглед.</p>
       <div id="tables"></div>
       <section id="commands" aria-labelledby="command-title" hidden>
         <h2 id="command-title" data-copy="command">Действия</h2>
-        <p data-copy="commandHelp">Въведете подписаното от вас одобрение за точната промяна. Нов запис започва с версия 0.</p>
+        <p id="command-help" data-copy="commandHelp">Въведете подписаното от вас одобрение за точната промяна.</p>
         <div id="command-forms"></div>
-        <div id="receipt" class="receipt" role="status" aria-live="polite" aria-atomic="true"></div>
+        <div id="receipt" class="receipt" tabindex="-1" role="status" aria-live="polite" aria-atomic="true"></div>
       </section>
     </div>
   </main>

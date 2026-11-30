@@ -292,6 +292,35 @@ class SyntheticFullGatewayTest {
     }
 
     @Test
+    fun userConfiguredPaymentPinPersistsReplacesSamplePinAndRequiresCurrentPinToChange() = runBlocking {
+        val vault = Vault()
+        val wallet = vault.activated()
+        assertFalse(wallet.snapshot().hasPaymentPin)
+
+        refuse(FullIssue.INVALID_PIN) { wallet.full.configurePaymentPin(null, "1234".toCharArray()) }
+        val customPin = "739104".toCharArray()
+        wallet.full.configurePaymentPin(null, customPin)
+        assertTrue(customPin.all { it == '0' })
+        assertTrue(wallet.snapshot().hasPaymentPin)
+
+        val reopened = vault.open()
+        assertTrue(reopened.snapshot().hasPaymentPin)
+        val review = reopened.full.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+        refuse(FullIssue.MISSING_FACTOR) { reopened.full.authorizePayment(review, true, DEMO_PIN.toCharArray(), false) }
+        val response = reopened.full.authorizePayment(review, true, "739104".toCharArray(), false)
+        reopened.full.acceptPayment(response, PaymentStatus.CURRENT)
+
+        refuse(FullIssue.MISSING_FACTOR) { reopened.full.configurePaymentPin(null, "551199".toCharArray()) }
+        refuse(FullIssue.MISSING_FACTOR) { reopened.full.configurePaymentPin("000000".toCharArray(), "551199".toCharArray()) }
+        reopened.full.configurePaymentPin("739104".toCharArray(), "551199".toCharArray())
+
+        val afterChange = vault.open().full
+        val next = afterChange.startPayment(PaymentType.PAYMENT, PaymentScenario.SIGNED)
+        refuse(FullIssue.MISSING_FACTOR) { afterChange.authorizePayment(next, true, "739104".toCharArray(), false) }
+        assertNotNull(afterChange.authorizePayment(next, true, "551199".toCharArray(), false))
+    }
+
+    @Test
     fun browserRequestBindsOriginActorsAndDisjointScopesBeforeConsent() = runBlocking {
         val wallet = Vault().activated()
         wallet.beginPid(PidScenario.STANDARD)

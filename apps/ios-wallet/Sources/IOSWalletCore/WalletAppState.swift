@@ -3,8 +3,12 @@ import Observation
 
 public enum WalletMode: String, CaseIterable, Sendable { case demo, live }
 public enum WalletTab: String, CaseIterable, Hashable, Sendable { case home, documents, history, settings }
+public enum WalletRightsFocus: String, Hashable, Sendable {
+    case overview, replacement, recovery, rightsAndSupport
+}
 public enum WalletRoute: Hashable, Sendable {
-    case activation, issuance, document(String), disclosure, signing, activity(String), historyExport, rights
+    case activation, issuance, document(String), disclosure, signing, activity(String), historyExport
+    case rights(WalletRightsFocus)
     case fullHub, feature(FullFeature)
 }
 
@@ -21,6 +25,20 @@ public struct WalletDocument: Identifiable, Equatable, Codable, Sendable {
     public let formats: [String]
     public let receipt: String?
     public let count: Int
+    public let remainingCount: Int?
+
+    public init(id: String, kind: CredentialKind, issuer: String, issuedAt: Date, expires: Date,
+                formats: [String], receipt: String?, count: Int, remainingCount: Int? = nil) {
+        self.id = id
+        self.kind = kind
+        self.issuer = issuer
+        self.issuedAt = issuedAt
+        self.expires = expires
+        self.formats = formats
+        self.receipt = receipt
+        self.count = count
+        self.remainingCount = remainingCount
+    }
 
     public func isValid(at now: Date) -> Bool { issuedAt <= now && now < expires }
 
@@ -60,16 +78,19 @@ public struct WalletSnapshot: Equatable, Sendable {
     public let units: [WalletUnitSummary]
     public let quarantine: WalletQuarantine?
     public let documentClaims: [String: [String: DisclosureValue]]
+    public let hasPaymentPIN: Bool
 
     public init(activation: WalletActivationStep, documents: [WalletDocument], history: [WalletActivity],
                 units: [WalletUnitSummary], quarantine: WalletQuarantine?,
-                documentClaims: [String: [String: DisclosureValue]] = [:]) {
+                documentClaims: [String: [String: DisclosureValue]] = [:],
+                hasPaymentPIN: Bool = false) {
         self.activation = activation
         self.documents = documents
         self.history = history
         self.units = units
         self.quarantine = quarantine
         self.documentClaims = documentClaims
+        self.hasPaymentPIN = hasPaymentPIN
     }
 
     public static let empty = WalletSnapshot(activation: .device, documents: [], history: [], units: [], quarantine: nil)
@@ -207,6 +228,10 @@ public final class WalletViewModel {
     public func open(_ route: WalletRoute) {
         state.issueCode = nil
         state.routes[state.tab, default: []].append(route)
+    }
+
+    public func popToRoot(_ tab: WalletTab? = nil) {
+        state.routes[tab ?? state.tab] = []
     }
 
     public func selectTab(_ tab: WalletTab) {

@@ -3,7 +3,6 @@ import SwiftUI
 
 struct HomeView: View {
     let model: WalletViewModel
-    var openRights: ((RightsFocus) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.walletLanguage) private var language
     @State private var showServices = false
@@ -54,7 +53,7 @@ struct HomeView: View {
                 badgeKey: locked ? "home.afterActivation" : nil,
                 disabled: locked
             ) {
-                open(entry.target)
+                model.open(entry.route)
             }
         }
     }
@@ -67,9 +66,10 @@ struct HomeView: View {
                 .accessibilityHidden(true)
             WalletLabel("home.setup").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
             WalletLabel("home.setup.detail").font(.body)
-            WalletAction(key: "activation.start", icon: "lock.shield") { model.open(.activation) }
-                .tint(WalletTheme.mint)
-                .foregroundStyle(WalletTheme.navy)
+            WalletAction(key: "activation.start", icon: "lock.shield", foreground: WalletTheme.navy) {
+                model.open(.activation)
+            }
+            .tint(WalletTheme.mint)
         }
         .padding(22)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -78,9 +78,9 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var active: some View {
-        WalletStatus(key: "activation.active", icon: "checkmark.shield.fill")
+        WalletStatus(key: "activation.active", icon: "checkmark.shield.fill", tint: .green)
         WalletSectionTitle("home.documents")
-        let visibleDocuments = model.state.snapshot.documents.filter { $0.kind != .membership }
+        let visibleDocuments = model.state.snapshot.documents
         if visibleDocuments.isEmpty {
             WalletCard {
                 WalletLabel("documents.empty")
@@ -88,14 +88,18 @@ struct HomeView: View {
             }
         } else {
             ForEach(visibleDocuments) { item in
-                DocumentCard(item: item) { model.open(.document(item.id)) }
+                DocumentCard(item: item, claims: model.state.snapshot.documentClaims[item.id]) {
+                    model.open(.document(item.id))
+                }
             }
         }
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 8))
         layout {
-            WalletAction(key: "quick.issue", icon: "plus", prominent: false) { model.open(.issuance) }
-            WalletAction(key: "quick.share", icon: "person.badge.key", prominent: false) { model.open(.disclosure) }
-            WalletAction(key: "quick.sign", icon: "signature", prominent: false) { model.open(.signing) }
+            if !visibleDocuments.isEmpty {
+                quickAction(key: "quick.issue", icon: "plus") { model.open(.issuance) }
+            }
+            quickAction(key: "quick.share", icon: "person.badge.key") { model.open(.disclosure) }
+            quickAction(key: "quick.sign", icon: "signature") { model.open(.signing) }
         }
         WalletCard {
             WalletRow(key: "full.title", icon: "square.grid.2x2") { model.open(.fullHub) }
@@ -114,7 +118,7 @@ struct HomeView: View {
                 ForEach(Array(recent.enumerated()), id: \.element.id) { index, entry in
                     if index > 0 { Divider() }
                     Button { model.open(.activity(entry.id)) } label: {
-                        ActivitySummary(entry: entry)
+                        ActivitySummary(entry: entry, showChevron: true)
                     }
                     .buttonStyle(.plain)
                 }
@@ -122,28 +126,38 @@ struct HomeView: View {
         }
     }
 
-    private enum FlowTarget {
-        case route(WalletRoute)
-        case rights(RightsFocus)
-    }
-
-    private func open(_ target: FlowTarget) {
-        switch target {
-        case let .route(route): model.open(route)
-        case let .rights(focus):
-            if let openRights { openRights(focus) } else { model.open(.rights) }
+    @ViewBuilder
+    private func quickAction(key: String, icon: String, action: @escaping () -> Void) -> some View {
+        if type.isAccessibilitySize {
+            WalletAction(key: key, icon: icon, prominent: false, action: action)
+        } else {
+            Button(action: action) {
+                VStack(spacing: 6) {
+                    Image(systemName: icon)
+                        .font(.body.weight(.semibold))
+                        .accessibilityHidden(true)
+                    WalletLabel(key)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity, minHeight: 54)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.roundedRectangle(radius: 12))
+            .accessibilityIdentifier(key)
         }
     }
 
-    private func destination(_ flow: CriticalFlow) -> (key: String, icon: String, target: FlowTarget, requiresActivation: Bool) {
+    private func destination(_ flow: CriticalFlow) -> (key: String, icon: String, route: WalletRoute, requiresActivation: Bool) {
         switch flow {
-        case .unitActivation: ("flow.activation", "lock.shield", .route(.activation), false)
-        case .pidIssuanceActivation: ("flow.issuance", "person.text.rectangle", .route(.issuance), true)
-        case .onlineAuthorization: ("flow.online", "checkmark.bubble", .route(.disclosure), true)
-        case .proximityAuthorization: ("flow.proximity", "qrcode", .route(.feature(.peer)), true)
+        case .unitActivation: ("flow.activation", "lock.shield", .activation, false)
+        case .pidIssuanceActivation: ("flow.issuance", "person.text.rectangle", .issuance, true)
+        case .onlineAuthorization: ("flow.online", "checkmark.bubble", .disclosure, true)
+        case .proximityAuthorization: ("flow.proximity", "qrcode", .feature(.peer), true)
         case .lostUnitReplacement: ("flow.replacement", "iphone.gen3", .rights(.replacement), false)
         case .selfCareRecovery: ("flow.recovery", "key.horizontal", .rights(.recovery), false)
-        case .syntheticSigningValidation: ("flow.signing", "signature", .route(.signing), true)
+        case .syntheticSigningValidation: ("flow.signing", "signature", .signing, true)
         case .rightsSupportHandoff: ("flow.rights", "hand.raised", .rights(.rightsAndSupport), false)
         }
     }

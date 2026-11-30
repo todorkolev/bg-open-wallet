@@ -21,35 +21,59 @@ private enum HistoryCategory: String, CaseIterable {
 struct HistoryView: View {
     let model: WalletViewModel
     @Environment(\.walletLanguage) private var language
+    @Environment(\.colorScheme) private var scheme
     @State private var filter: HistoryCategory = .all
 
     var body: some View {
         let activeFilter: HistoryCategory = model.state.snapshot.history.count > 1 ? filter : .all
         let filtered = model.state.snapshot.history.filter { activeFilter.matches($0.kind) }
         WalletPage {
+            WalletProblem(model: model)
             WalletCard {
                 WalletSectionTitle("history.retention")
                 WalletLabel("history.retention.detail")
-                WalletRow(key: "history.export", icon: "lock.doc") { model.open(.historyExport) }
+                if !model.state.snapshot.history.isEmpty {
+                    WalletRow(key: "history.export", icon: "lock.doc") { model.open(.historyExport) }
+                }
             }
             if model.state.snapshot.history.isEmpty {
-                WalletLabel("history.empty")
+                WalletCard {
+                    WalletLabel("history.empty").foregroundStyle(.secondary)
+                }
             } else {
                 if model.state.snapshot.history.count > 1 {
-                    Picker(walletText("history.filter.all", language), selection: $filter) {
-                        ForEach(HistoryCategory.allCases, id: \.self) { category in
-                            WalletLabel("history.filter." + category.rawValue).tag(category)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(HistoryCategory.allCases, id: \.self) { category in
+                                let selected = filter == category
+                                Button { filter = category } label: {
+                                    WalletLabel("history.filter." + category.rawValue)
+                                        .font(.subheadline.weight(.semibold))
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background(
+                                            selected ? WalletTheme.accent(scheme) : Color(.secondarySystemGroupedBackground),
+                                            in: Capsule()
+                                        )
+                                        .foregroundStyle(selected ? (scheme == .dark ? WalletTheme.navy : .white) : .primary)
+                                        .overlay(Capsule().strokeBorder(selected ? .clear : .primary.opacity(0.12)))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
                         }
+                        .padding(.vertical, 2)
                     }
-                    .pickerStyle(.segmented)
                     .accessibilityIdentifier("history-filter")
                 }
                 if filtered.isEmpty {
-                    WalletLabel("history.filter.empty").foregroundStyle(.secondary)
+                    WalletCard {
+                        WalletLabel("history.filter.empty").foregroundStyle(.secondary)
+                    }
                 } else {
                     ForEach(filtered) { entry in
                         Button { model.open(.activity(entry.id)) } label: {
-                            WalletCard { ActivitySummary(entry: entry) }
+                            WalletCard { ActivitySummary(entry: entry, showChevron: true) }
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("activity-" + entry.kind.rawValue)
@@ -58,19 +82,19 @@ struct HistoryView: View {
             }
             if let quarantine = model.state.snapshot.quarantine {
                 WalletCard {
-                    WalletStatus(key: "history.quarantined", icon: "exclamationmark.shield")
+                    WalletStatus(key: "history.quarantined", icon: "exclamationmark.shield", tint: .orange)
                     WalletField(key: "field.digest", value: quarantine.digest)
                     WalletField(key: "field.bytes", value: quarantine.size.formatted())
                     WalletLabel("history.quarantine.detail")
                 }
             }
-            WalletProblem(model: model)
         }
     }
 }
 
 struct ActivitySummary: View {
     let entry: WalletActivity
+    var showChevron = false
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: kindIcon)
@@ -83,7 +107,14 @@ struct ActivitySummary: View {
                 Text(entry.date, format: .dateTime.day().month().year().hour().minute())
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                WalletStatus(key: "disposition." + entry.disposition.rawValue, icon: dispositionIcon)
+                WalletStatus(key: "disposition." + entry.disposition.rawValue, icon: dispositionIcon, tint: dispositionTint)
+            }
+            if showChevron {
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.forward")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -110,6 +141,14 @@ struct ActivitySummary: View {
         case .failure: "exclamationmark.circle"
         }
     }
+
+    private var dispositionTint: Color {
+        switch entry.disposition {
+        case .success: .green
+        case .pending: .orange
+        case .failure: .red
+        }
+    }
 }
 
 struct HistoryDetailView: View {
@@ -121,17 +160,22 @@ struct HistoryDetailView: View {
 
     var body: some View {
         WalletPage {
+            WalletProblem(model: model)
             if let entry = model.state.snapshot.history.first(where: { $0.id == id }) {
                 WalletCard {
                     ActivitySummary(entry: entry)
-                    WalletField(key: "field.reference", value: entry.id)
                     if let reason = entry.reason {
                         WalletField(key: "field.reason", value: walletText(WalletIssuePresentation.localizationKey(for: reason), language))
                     }
+                    DisclosureGroup(walletText("details.technical", language)) {
+                        WalletField(key: "field.reference", value: entry.id)
+                            .textSelection(.enabled)
+                            .padding(.top, 8)
+                    }
                 }
-                WalletAction(key: "history.delete", icon: "trash", prominent: false, disabled: model.state.isRunning()) { confirm = true }
+                WalletAction(key: "history.delete", icon: "trash", prominent: false,
+                             disabled: model.state.isRunning(), destructive: true) { confirm = true }
             }
-            WalletProblem(model: model)
         }
         .navigationTitle(walletText("history.detail", language))
         .navigationBarTitleDisplayMode(.inline)
@@ -156,29 +200,49 @@ struct HistoryExportView: View {
 
     var body: some View {
         WalletPage {
-            WalletCard {
-                WalletSectionTitle("history.export")
-                WalletLabel("history.export.detail")
-                ForEach(model.state.snapshot.history) { entry in
-                    Toggle(isOn: Binding(get: { scope.contains(entry.id) }, set: { value in
-                        if value { scope.insert(entry.id) } else { scope.remove(entry.id) }
-                    })) {
-                        WalletLabel("activity." + entry.kind.rawValue)
-                        Text(entry.date, format: .dateTime.day().month().hour().minute())
-                    }
-                }
-                SecureField(walletText("field.passphrase", language), text: $password)
-                    .textContentType(nil).autocorrectionDisabled()
-                WalletAction(key: "history.export.authorize", icon: "lock.shield",
-                             disabled: scope.isEmpty || !isValidWalletPassphrase(password) || model.state.isRunning()) { exportFile() }
-                if saved { WalletStatus(key: "file.saved", icon: "checkmark.circle") }
-            }
             WalletProblem(model: model)
+            WalletCard {
+                if model.state.snapshot.history.isEmpty {
+                    WalletStatus(key: "history.empty", icon: "clock")
+                } else {
+                    let allIDs = Set(model.state.snapshot.history.map(\.id))
+                    let allSelected = !allIDs.isEmpty && allIDs.isSubset(of: scope)
+                    HStack {
+                        WalletSectionTitle("history.export")
+                        Spacer()
+                        if model.state.snapshot.history.count > 1 {
+                            Button {
+                                scope = allSelected ? [] : allIDs
+                            } label: {
+                                WalletLabel(allSelected ? "disclosure.clearAll" : "disclosure.selectAll")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .disabled(model.state.isRunning())
+                        }
+                    }
+                    WalletLabel("history.export.detail")
+                    ForEach(model.state.snapshot.history) { entry in
+                        Toggle(isOn: Binding(get: { scope.contains(entry.id) }, set: { value in
+                            if value { scope.insert(entry.id) } else { scope.remove(entry.id) }
+                        })) {
+                            WalletLabel("activity." + entry.kind.rawValue)
+                            Text(entry.date, format: .dateTime.day().month().hour().minute())
+                        }
+                    }
+                    WalletPassphraseField(text: $password, identifier: "history-export-passphrase")
+                    WalletAction(key: "history.export.authorize", icon: "lock.shield",
+                                 disabled: scope.isEmpty || !isValidWalletPassphrase(password) || model.state.isRunning()) { exportFile() }
+                    if saved { WalletStatus(key: "file.saved", icon: "checkmark.circle", tint: .green) }
+                }
+            }
         }
         .navigationTitle(walletText("history.export", language))
         .navigationBarTitleDisplayMode(.inline)
         .fileExporter(isPresented: $saving, document: output, contentType: .data, defaultFilename: "wallet-history.jwe") { result in
-            if case .success = result { saved = true }
+            switch result {
+            case .success: saved = true
+            case let .failure(error): model.reportIssue(error)
+            }
             output = nil
         }
         .onDisappear { password = ""; output = nil }
@@ -188,6 +252,7 @@ struct HistoryExportView: View {
         let selection = scope
         let initialPassphrase = Data(password.utf8)
         password = ""
+        saved = false
         Task {
             var passphrase = initialPassphrase
             defer { passphrase.resetBytes(in: 0..<passphrase.count) }
@@ -206,12 +271,7 @@ struct HistoryExportView: View {
     }
 }
 
-enum RightsFocus: Equatable {
-    case overview
-    case replacement
-    case recovery
-    case rightsAndSupport
-
+extension WalletRightsFocus {
     var titleKey: String {
         switch self {
         case .overview: "rights.title"
@@ -247,14 +307,14 @@ enum RightsFocus: Equatable {
 
 struct RightsView: View {
     let model: WalletViewModel
-    var focus: RightsFocus = .overview
+    var focus: WalletRightsFocus = .overview
     @Environment(\.walletLanguage) private var language
     @State private var receipt: WalletHandoffResult?
 
     var body: some View {
         WalletPage {
+            WalletProblem(model: model)
             WalletCard {
-                WalletSectionTitle(focus.titleKey)
                 WalletLabel(focus.detailKey)
                 ForEach(focus.primaryHandoffs, id: \.self) { kind in
                     WalletAction(key: "rights." + kind.rawValue,
@@ -279,7 +339,6 @@ struct RightsView: View {
                 }
             }
             if let receipt { HandoffReceiptCard(receipt: receipt) }
-            WalletProblem(model: model)
         }
         .navigationTitle(walletText(focus.titleKey, language))
         .navigationBarTitleDisplayMode(.inline)
@@ -293,7 +352,12 @@ struct HandoffReceiptCard: View {
     var body: some View {
         WalletCard {
             WalletStatus(key: "rights.receipt", icon: "arrow.up.right.square")
-            WalletField(key: "field.reference", value: receipt.reference)
+            HStack(alignment: .top, spacing: 8) {
+                WalletField(key: "field.reference", value: receipt.reference)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                WalletCopyButton(value: receipt.reference)
+            }
             WalletField(key: "field.destination", value: receipt.authority)
             WalletField(key: "field.transport", value: walletText("transport." + receipt.transport.rawValue, language))
             if let disposition = receipt.disposition {

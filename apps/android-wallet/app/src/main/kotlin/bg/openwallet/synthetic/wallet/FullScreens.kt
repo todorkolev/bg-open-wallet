@@ -20,10 +20,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.CatalogueAdmissionFailure
 import bg.openwallet.androidwallet.MigrationFailure
@@ -47,9 +51,10 @@ internal enum class FullDestination(
 
 @Composable
 internal fun FullHub(modifier: Modifier, wallet: WalletSnapshot, onActivate: () -> Unit, onOpen: (FullDestination) -> Unit) {
+    val operational = wallet.activation.state == WalletUnitActivationState.OPERATIONAL
     ScreenContent(modifier) {
         ScreenHeading(R.string.full_title, R.string.full_intro)
-        if (wallet.activation.state != WalletUnitActivationState.OPERATIONAL) {
+        if (!operational) {
             InfoGroup {
                 BodyText(R.string.full_activation_required)
                 ActionButton(R.string.activation_cta, "full_activate", onClick = onActivate)
@@ -59,7 +64,13 @@ internal fun FullHub(modifier: Modifier, wallet: WalletSnapshot, onActivate: () 
             Column {
                 FullDestination.entries.forEachIndexed { index, destination ->
                     if (index != 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
-                    FullRow(destination.title, destination.summary, destination.icon, "open_${destination.tag}") { onOpen(destination) }
+                    FullRow(
+                        destination.title,
+                        destination.summary,
+                        destination.icon,
+                        "open_${destination.tag}",
+                        enabled = operational,
+                    ) { onOpen(destination) }
                 }
             }
         }
@@ -67,9 +78,22 @@ internal fun FullHub(modifier: Modifier, wallet: WalletSnapshot, onActivate: () 
 }
 
 @Composable
-internal fun FullRow(@StringRes title: Int, @StringRes description: Int, @DrawableRes icon: Int, tag: String, onClick: () -> Unit) {
+internal fun FullRow(
+    @StringRes title: Int,
+    @StringRes description: Int,
+    @DrawableRes icon: Int,
+    tag: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val tagged = Modifier.fillMaxWidth().testTag(tag)
+    val interactive = if (enabled) tagged.clickable(role = Role.Button, onClick = onClick)
+    else tagged.alpha(0.52f).semantics(mergeDescendants = true) {
+        disabled()
+        role = Role.Button
+    }
     Row(
-        Modifier.fillMaxWidth().testTag(tag).clickable(role = Role.Button, onClick = onClick).padding(12.dp),
+        interactive.padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         IconTile(icon)
@@ -77,13 +101,13 @@ internal fun FullRow(@StringRes title: Int, @StringRes description: Int, @Drawab
             Text(stringResource(title), style = MaterialTheme.typography.titleSmall)
             BodyText(description)
         }
-        WalletIcon(R.drawable.ic_arrow_forward)
+        WalletIcon(if (enabled) R.drawable.ic_arrow_forward else R.drawable.ic_lock)
     }
 }
 
 @Composable
 internal fun FullEntry(onClick: () -> Unit) {
-    GroupSurface { FullRow(R.string.full_title, R.string.full_entry, R.drawable.ic_wallet, "open_full_hub", onClick) }
+    GroupSurface { FullRow(R.string.full_title, R.string.full_entry, R.drawable.ic_wallet, "open_full_hub", onClick = onClick) }
 }
 
 internal class FullActions(private val session: WalletSession) {
@@ -116,7 +140,7 @@ internal class FullActions(private val session: WalletSession) {
 
 @Composable
 internal fun FullProblem(actions: FullActions) {
-    actions.problem?.let { Notice(R.string.refusal_title, it.label(), "full_refusal") }
+    actions.problem?.let { Notice(it.title(), it.label(), "full_refusal") }
 }
 
 @Composable
@@ -137,7 +161,13 @@ internal fun EqualDecision(prefix: String, enabled: Boolean, canAllow: Boolean, 
 }
 
 @Composable
-internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: FullActions, mode: ConnectionMode) {
+internal fun IssuerPicker(
+    modifier: Modifier,
+    wallet: WalletSnapshot,
+    actions: FullActions,
+    mode: ConnectionMode,
+    onDocuments: () -> Unit,
+) {
     var catalogue by remember { mutableStateOf(emptyList<FullIssuer>()) }
     var picked by remember { mutableStateOf<FullIssuer?>(null) }
     var progress by remember { mutableStateOf<MembershipProgress?>(null) }
@@ -174,6 +204,7 @@ internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: F
                     }
                 }
             }
+            ActionButton(R.string.catalogue_refresh, "catalogue_refresh", !actions.busy, secondary = true, onClick = ::refreshCatalogue)
         } else {
             InfoGroup {
                 SectionHeading(issuer.localizedLabel())
@@ -188,13 +219,19 @@ internal fun IssuerPicker(modifier: Modifier, wallet: WalletSnapshot, actions: F
                     }
                 } else if (result != null) {
                     Text(stringResource(R.string.full_membership_issued, result.count), Modifier.testTag("membership_issued"))
+                    ActionButton(R.string.activation_go_documents, "membership_documents", onClick = onDocuments)
                 } else {
                     val exists = wallet.credentials.any { it.id == issuer.id }
                     val choices = if (exists) listOf(MembershipMode.REISSUE) else
                         listOf(MembershipMode.IMMEDIATE, MembershipMode.DEFERRED, MembershipMode.BATCH)
-                    choices.forEach { mode ->
-                        ActionButton(mode.label(), "membership_${mode.name.lowercase(Locale.ROOT)}", !actions.busy) {
-                            actions.run({ progress = it }) { startMembership(issuer, mode) }
+                    choices.forEach { choice ->
+                        ActionButton(
+                            choice.label(),
+                            "membership_${choice.name.lowercase(Locale.ROOT)}",
+                            !actions.busy,
+                            secondary = choice == MembershipMode.DEFERRED || choice == MembershipMode.BATCH,
+                        ) {
+                            actions.run({ progress = it }) { startMembership(issuer, choice) }
                         }
                     }
                 }

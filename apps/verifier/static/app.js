@@ -247,57 +247,151 @@ async function initializePortal() {
       skip: "Към съдържанието", brand: "Български цифров портфейл", language: "Език", title: "Проверка с портфейл", choose: "Изберете проверка", useCase: "Вид проверка",
       stepChoose: "1. Избор", stepWallet: "2. Портфейл", stepResult: "3. Резултат",
       pid: "Вход с данни за самоличност", age: "Доказателство за навършени 18 години", membership: "Членство чрез браузър и посредник",
-      membershipSite: "Към сайта за проверка на членство", start: "Продължи с портфейл", waiting: "Изчакваме портфейла",
+      membershipSite: "Към сайта за проверка на членство",
+      membershipNote: "Тази проверка се стартира от сайта на услугата за членство.",
+      start: "Продължи с портфейл", waiting: "Изчакваме портфейла",
       decline: "Избери вариант без портфейл", assisted: "Достъпна алтернатива",
-      assistedHelp: "Можете да завършите демонстрацията без портфейл и без да предоставяте лични данни.",
+      assistedHelp: "Можете да продължите без портфейл и без да предоставяте лични данни.",
       completeAssisted: "Продължи без портфейл", assistedDone: "Завършихте алтернативата.", back: "Назад",
       purpose: "Цел", controller: "Деклариран администратор", recipient: "Услуга, която ще получи данните",
-      intermediary: "Посредник", attributes: "Поискани данни",
-      basis: "Законово основание за електронна идентификация", basisText: "За тази демонстрация не е декларирано законово основание.",
+      intermediary: "Посредник", intermediaryName: "Електронна услуга за вход (посредник)", attributes: "Поискани данни",
+      basis: "Законово основание за електронна идентификация", basisText: "За тази тестова услуга не е декларирано законово основание.",
       retention: "Срок за изтриване", retentionText: "Резултатът се предоставя веднъж и се изтрива до 15 минути без резервно копие.",
-      scan: "Сканирайте кода с портфейла си.", qr: "QR код за отваряне на заявката в портфейла",
-      retry: "Провери отново", pollingError: "Връзката прекъсна. Заявката остава активна до посочения час.",
+      scan: "Сканирайте QR кода с портфейла на телефона си или използвайте „Отвори в портфейла“, ако портфейлът е на това устройство.",
+      qr: "QR код за отваряне на заявката в портфейла",
+      retry: "Провери отново", tryAgain: "Опитай отново", copy: "Копирай", copied: "Копирано",
+      loadingStart: "Създаване на заявка…", loadingAssisted: "Отваряне на алтернативата…", loadingCancel: "Отменяне на заявката…",
+      pollingError: "Връзката прекъсна. Заявката остава активна до посочения час.",
       expires: "Заявката изтича в", open: "Отвори в портфейла", openBrowser: "Избери удостоверения в браузъра",
+      browserCancelled: "Изборът в браузъра беше отменен. Можете да опитате отново, докато заявката е активна.",
       payload: "Данни за QR код", cancel: "Отмени заявката", cancelled: "Заявката е отменена.", result: "Резултат", state: "Състояние",
+      reason: "Подробности", unconfirmed: "Непотвърдено",
+      validResult: "Проверката е успешна. Можете да прегледате резултата по-долу.",
       unavailable: "Връзката прекъсна. Опитайте отново.", browserUnavailable: "Браузърът не поддържа представяне на цифрови удостоверения.",
       terminal: "Заявката приключи. Създайте нова за повторна проверка.",
       PENDING: "Изчаква отговор", VALID: "Валидна", INVALID: "Невалидна", INDETERMINATE: "Резултатът не може да бъде потвърден",
       UNSUPPORTED: "Проверката не се поддържа", EXPIRED: "Срокът на заявката изтече", RP_REVOKED: "Регистрацията на проверителя е оттеглена",
-      age_at_least_18: "Навършени 18 години", STATUS_UNKNOWN: "Статусът на удостоверението не е потвърден.",
+      age_at_least_18: "Навършени 18 години", age_over_18: "Навършени 18 години",
+      STATUS_UNKNOWN: "Статусът на удостоверението не е потвърден.",
       proof_cryptography: "Криптографско доказателство", holder_binding: "Обвързване с притежателя",
       status: "Проверка на статуса", overall: "Обща оценка", family_name: "Фамилно име", given_name: "Собствено име",
       personal_administrative_number: "Личен административен номер", member: "Членство", yes: "Да", no: "Не",
       EXPERIMENTAL_NOT_APPROVED: "Експериментално, без одобрение",
-      NOT_EVALUATED_SYNTHETIC_ONLY: "Без оценка на статуса в тази демонстрация", NON_PRODUCTION: "Само за тестова среда",
+      NOT_EVALUATED_SYNTHETIC_ONLY: "Статусът не се проверява в тестовата среда", NON_PRODUCTION: "Само за тестова среда",
     },
     en: {
       skip: "Skip to content", brand: "BG Open Wallet", language: "Language", title: "Verify with a wallet", choose: "Choose a verification", useCase: "Verification type",
       stepChoose: "1. Choose", stepWallet: "2. Wallet", stepResult: "3. Result",
       pid: "Sign in with identity details", age: "Proof of age: 18 or older", membership: "Browser membership via an intermediary",
-      membershipSite: "Go to the membership verification site", start: "Continue with wallet", waiting: "Waiting for the wallet",
+      membershipSite: "Go to the membership verification site",
+      membershipNote: "This verification must be started from the membership service site.",
+      start: "Continue with wallet", waiting: "Waiting for the wallet",
       decline: "Choose an option without a wallet", assisted: "Accessible alternative",
-      assistedHelp: "You can complete this demonstration without a wallet or sharing personal data.",
+      assistedHelp: "You can continue without a wallet and without sharing personal data.",
       completeAssisted: "Continue without a wallet", assistedDone: "You completed the alternative.", back: "Back",
       purpose: "Purpose", controller: "Declared controller", recipient: "Service receiving your data",
-      intermediary: "Intermediary", attributes: "Requested information",
-      basis: "Statutory basis for electronic identification", basisText: "No statutory basis is declared for this demonstration.",
+      intermediary: "Intermediary", intermediaryName: "e-Government Sign-In Service (intermediary)", attributes: "Requested information",
+      basis: "Statutory basis for electronic identification", basisText: "No statutory basis is declared for this test service.",
       retention: "Deletion deadline", retentionText: "Delivered once and deleted within 15 minutes with no backup.",
-      scan: "Scan this code with your wallet.", qr: "QR code for opening this request in a wallet",
-      retry: "Check again", pollingError: "The connection was interrupted. The request is active until the indicated time.",
+      scan: "Scan the QR code with the wallet on your phone, or use “Open in wallet” if your wallet is on this device.",
+      qr: "QR code for opening this request in a wallet",
+      retry: "Check again", tryAgain: "Try again", copy: "Copy", copied: "Copied",
+      loadingStart: "Creating request…", loadingAssisted: "Opening alternative…", loadingCancel: "Cancelling request…",
+      pollingError: "The connection was interrupted. The request is active until the indicated time.",
       expires: "The request expires at", open: "Open in wallet", openBrowser: "Choose credentials in the browser",
+      browserCancelled: "Browser selection was cancelled. You can try again while the request is active.",
       payload: "QR payload", cancel: "Cancel request", cancelled: "Request cancelled.", result: "Result", state: "Status",
+      reason: "Details", unconfirmed: "Unconfirmed",
+      validResult: "Verification succeeded. You can review the result below.",
       unavailable: "The connection was interrupted. Try again.", browserUnavailable: "This browser does not support digital credential presentation.",
       terminal: "The request has ended. Create a new request to check again.",
       PENDING: "Awaiting a response", VALID: "Valid", INVALID: "Invalid", INDETERMINATE: "The result could not be confirmed",
       UNSUPPORTED: "Verification unavailable", EXPIRED: "The request expired", RP_REVOKED: "Verifier registration revoked",
-      age_at_least_18: "18 or older", STATUS_UNKNOWN: "Credential status could not be confirmed.",
+      age_at_least_18: "18 or older", age_over_18: "18 or older",
+      STATUS_UNKNOWN: "Credential status could not be confirmed.",
       proof_cryptography: "Proof cryptography", holder_binding: "Holder binding",
       status: "Status evaluation", overall: "Overall assessment", family_name: "Family name", given_name: "Given name",
       personal_administrative_number: "Personal administrative number", member: "Membership", yes: "Yes", no: "No",
       EXPERIMENTAL_NOT_APPROVED: "Experimental, unapproved",
-      NOT_EVALUATED_SYNTHETIC_ONLY: "Status not evaluated in this demo", NON_PRODUCTION: "Test environment only",
+      NOT_EVALUATED_SYNTHETIC_ONLY: "Status not evaluated in the test environment", NON_PRODUCTION: "Test environment only",
     },
   };
+
+  const findingCodeLabels = {
+    bg: {
+      NONCE_MISMATCH: "Еднократният код (nonce) не съвпада със заявката.",
+      AUDIENCE_MISMATCH: "Представянето е насочено към друг получател.",
+      REPLAYED: "Отговорът вече е използван.",
+      SIGNATURE_FAILED: "Подписът на удостоверението е невалиден.",
+      SIGNATURE_INVALID: "Подписът на удостоверението е невалиден.",
+      CHAIN_FAILED: "Веригата на доверие не може да бъде проверена.",
+      CHAIN_INVALID: "Веригата на доверие е невалидна.",
+      BINDING_FAILED: "Обвързването с притежателя е неуспешно.",
+      BINDING_INVALID: "Обвързването с притежателя е невалидно.",
+      DEVICE_KEY_BINDING: "Обвързването с ключа на устройството е невалидно.",
+      REVOKED: "Удостоверението е отнето.",
+      STATUS_SUSPENDED: "Удостоверението е временно спряно.",
+      STATUS_INVALID: "Статусът на удостоверението е невалиден.",
+      STATUS_UNKNOWN: "Статусът на удостоверението не е потвърден.",
+      EXPIRED: "Срокът на валидност е изтекъл.",
+      NOT_YET_VALID: "Удостоверението все още не е валидно.",
+      TIME_INVALID: "Времевите данни на удостоверението са невалидни.",
+      TIME_UNCERTAIN: "Валидността във времето не може да бъде потвърдена.",
+      TRUST_UNKNOWN: "Издателят не може да бъде потвърден като доверен.",
+      DEPENDENCY_FAILURE: "Зависима услуга за проверка е временно недостъпна.",
+      PSP_OUTAGE: "Услугата на доставчика на платежни услуги е временно недостъпна.",
+      STALE: "Данните за проверка са остарели.",
+      POLICY_INVALID: "Представянето не отговаря на политиката за проверка.",
+      SYNTAX_INVALID: "Форматът на представянето е невалиден.",
+      DISCLOSURE_DIGEST: "Разкритите данни не съвпадат с подписания отпечатък.",
+      SD_HASH: "Отпечатъкът на представянето е невалиден.",
+      WRONG_FORMAT: "Форматът на удостоверението не се поддържа.",
+      WRONG_PROFILE: "Профилът на удостоверението не съответства на заявката.",
+      UNSUPPORTED_FORMAT: "Форматът не се поддържа.",
+      UNSUPPORTED_PROFILE: "Профилът не се поддържа.",
+      UNSUPPORTED_CHANNEL: "Каналът за проверка не се поддържа.",
+      UNSUPPORTED_ZKP: "Проверката с доказателство с нулево знание не се поддържа.",
+      UNSUPPORTED_REPRESENTATION: "Представянето не се поддържа.",
+      UNSUPPORTED_PAYMENT_SCA: "Платежното потвърждение не се поддържа.",
+    },
+    en: {
+      NONCE_MISMATCH: "The response nonce does not match the request.",
+      AUDIENCE_MISMATCH: "The presentation was issued for a different recipient.",
+      REPLAYED: "This response has already been used.",
+      SIGNATURE_FAILED: "The credential signature is invalid.",
+      SIGNATURE_INVALID: "The credential signature is invalid.",
+      CHAIN_FAILED: "The trust chain could not be verified.",
+      CHAIN_INVALID: "The trust chain is invalid.",
+      BINDING_FAILED: "Holder binding verification failed.",
+      BINDING_INVALID: "Holder binding is invalid.",
+      DEVICE_KEY_BINDING: "Device key binding is invalid.",
+      REVOKED: "The credential has been revoked.",
+      STATUS_SUSPENDED: "The credential is suspended.",
+      STATUS_INVALID: "Credential status is invalid.",
+      STATUS_UNKNOWN: "Credential status could not be confirmed.",
+      EXPIRED: "The credential has expired.",
+      NOT_YET_VALID: "The credential is not yet valid.",
+      TIME_INVALID: "Credential validity period is invalid.",
+      TIME_UNCERTAIN: "Credential validity time could not be confirmed.",
+      TRUST_UNKNOWN: "The issuer trust status could not be confirmed.",
+      DEPENDENCY_FAILURE: "A verification dependency is temporarily unavailable.",
+      PSP_OUTAGE: "The payment service provider is temporarily unavailable.",
+      STALE: "Verification status data is stale.",
+      POLICY_INVALID: "The presentation does not satisfy the verification policy.",
+      SYNTAX_INVALID: "The presentation syntax is invalid.",
+      DISCLOSURE_DIGEST: "The disclosed claims do not match the signed digest.",
+      SD_HASH: "The presentation digest is invalid.",
+      WRONG_FORMAT: "The credential format is not supported.",
+      WRONG_PROFILE: "The credential profile does not match the request.",
+      UNSUPPORTED_FORMAT: "This format is not supported.",
+      UNSUPPORTED_PROFILE: "This profile is not supported.",
+      UNSUPPORTED_CHANNEL: "This verification channel is not supported.",
+      UNSUPPORTED_ZKP: "Zero-knowledge proof verification is not supported.",
+      UNSUPPORTED_REPRESENTATION: "This representation is not supported.",
+      UNSUPPORTED_PAYMENT_SCA: "Payment authentication is not supported.",
+    },
+  };
+  const informationalFindingCodes = new Set(["VALIDATED", "COMBINED_VALIDATED", "SCA_AUTHENTICATED"]);
 
   const disclosure = {
     bg: {
@@ -339,11 +433,14 @@ async function initializePortal() {
   let active;
   let result;
   let notice;
+  let noticeTone;
   let failure;
   let busy = false;
   let pollTimer;
   let expiryTimer;
   let resultTimer;
+  let copyTimer;
+  let payloadCopied = false;
   let resultDeadline = 0;
   let assisted;
   let ready = false;
@@ -358,8 +455,8 @@ async function initializePortal() {
     $("language").lang = locale === "bg" ? "en" : "bg";
     $("language").textContent = locale === "bg" ? "English" : "Български";
     document.querySelectorAll("[data-copy]").forEach((node) => { node.textContent = language[node.dataset.copy]; });
-    $("status").textContent = language[notice] ?? "";
-    $("error").textContent = language[failure] ?? "";
+    $("copy-payload").textContent = language[payloadCopied ? "copied" : "copy"];
+    applyMessage();
     if (active) $("deadline").textContent = new Date(active.expiresAt).toLocaleTimeString(locale);
     $("wallet-qr").querySelector("svg")?.setAttribute("aria-label", language.qr);
     if (result) showResult(result);
@@ -378,14 +475,15 @@ async function initializePortal() {
       pid: "rp-syn-egov-login", age: "rp-syn-demo-membership-b", membership: "rp-syn-demo-membership-a",
     }[kind];
     $("intermediary-label").hidden = $("intermediary").hidden = selected !== membership;
-    $("intermediary").textContent = disclosure[locale].pid[0];
+    $("intermediary").textContent = copy[locale].intermediaryName;
     const disclosurePanel = $("disclosure");
     disclosurePanel.hidden = !selected;
     const disclosureParent = assisted ? $("assisted") : $("request");
     if (disclosurePanel.parentElement !== disclosureParent) {
       if (assisted) $("assisted-heading").after(disclosurePanel);
-      else $("request-actions").before(disclosurePanel);
+      else $("membership-note").before(disclosurePanel);
     }
+    $("membership-note").hidden = !otherOrigin;
     $("membership-site").hidden = !otherOrigin;
     $("membership-site").href = membershipOrigin + "/?lang=" + locale + "#membership";
     $("start").hidden = otherOrigin;
@@ -400,16 +498,34 @@ async function initializePortal() {
     for (let i = 1; i <= 3; i++) {
       const node = $("step-" + i);
       if (!node) continue;
-      node.classList.toggle("active", i === step);
-      node.classList.toggle("done", i < step && (i !== 2 || !result || result.state === "VALID"));
+      const isTerminalStep = i === 3 && Boolean(result);
+      node.classList.toggle("active", i === step && !isTerminalStep);
+      node.classList.toggle("done", (i < step && (i !== 2 || !result || result.state === "VALID")) ||
+        (isTerminalStep && result.state === "VALID"));
+      node.classList.toggle("failed", isTerminalStep && result.state !== "VALID");
     }
   }
 
-  function setMessage(status, error) {
+  function applyMessage() {
+    const statusNode = $("status");
+    statusNode.textContent = copy[locale][notice] ?? "";
+    if (notice && noticeTone) statusNode.dataset.tone = noticeTone;
+    else delete statusNode.dataset.tone;
+    $("error").textContent = copy[locale][failure] ?? "";
+  }
+
+  function setMessage(status, error, tone) {
     notice = status;
+    noticeTone = tone;
     failure = error;
-    $("status").textContent = copy[locale][status] ?? "";
-    $("error").textContent = copy[locale][error] ?? "";
+    applyMessage();
+  }
+
+  function showOutcomeMessage(value) {
+    if (!value) return;
+    if (value.state === "VALID") setMessage("validResult", undefined, "ok");
+    else if (value.state === "INDETERMINATE" || value.state === "UNSUPPORTED") setMessage(value.state, undefined, "warn");
+    else setMessage(undefined, value.state);
   }
 
   async function api(path, method, body, signal) {
@@ -429,6 +545,18 @@ async function initializePortal() {
     throw new Error(reply.error);
   }
 
+  function formatFindingCodes(codes) {
+    if (!Array.isArray(codes) || codes.length === 0) return "";
+    const map = findingCodeLabels[locale];
+    const items = [];
+    for (const code of codes) {
+      if (informationalFindingCodes.has(code) || code === "STATUS_UNKNOWN") continue;
+      const text = Object.hasOwn(map, code) ? map[code] : copy[locale].unconfirmed;
+      if (!items.includes(text)) items.push(text);
+    }
+    return items.join(" ");
+  }
+
   function showResult(value) {
     const labels = copy[locale];
     const rows = { state: value.state };
@@ -437,6 +565,8 @@ async function initializePortal() {
     }
     if (value.age_at_least_18 === true) rows.age_at_least_18 = true;
     if (value.findingCodes?.includes("STATUS_UNKNOWN")) rows.status = "STATUS_UNKNOWN";
+    const formattedReasons = value.state !== "VALID" ? formatFindingCodes(value.findingCodes) : "";
+    if (formattedReasons) rows.reason = formattedReasons;
     $("findings").replaceChildren();
     for (const [key, detail] of Object.entries(rows)) {
       const term = document.createElement("dt");
@@ -444,20 +574,33 @@ async function initializePortal() {
       if (!Object.hasOwn(labels, key)) continue;
       term.textContent = labels[key];
       const isClaim = value.claims && Object.hasOwn(value.claims, key);
-      const display = isClaim ? detail : Object.hasOwn(labels, detail) ? labels[detail] : labels.unavailable;
-      definition.textContent = typeof detail === "boolean" ? labels[detail ? "yes" : "no"] : display;
+      let display;
+      if (key === "reason") display = detail;
+      else if (typeof detail === "boolean") display = labels[detail ? "yes" : "no"];
+      else if (isClaim) display = detail;
+      else if (Object.hasOwn(labels, detail)) display = labels[detail];
+      else if (Object.hasOwn(findingCodeLabels[locale], detail)) display = findingCodeLabels[locale][detail];
+      else display = labels.unconfirmed;
+      definition.textContent = display;
       term.dataset.field = key;
-      if (!isClaim || typeof detail === "boolean") definition.dataset.value = detail;
+      if (key !== "reason" && (!isClaim || typeof detail === "boolean")) definition.dataset.value = detail;
       $("findings").append(term, definition);
     }
     $("result").dataset.state = value.state;
     $("result").hidden = false;
   }
 
+  function resetCopyState() {
+    clearTimeout(copyTimer);
+    payloadCopied = false;
+    $("copy-payload").textContent = copy[locale].copy;
+  }
+
   function finish(value) {
     clearTimeout(pollTimer);
     clearTimeout(expiryTimer);
     clearTimeout(resultTimer);
+    resetCopyState();
     resultDeadline = 0;
     active?.controller.abort();
     active = undefined;
@@ -489,7 +632,7 @@ async function initializePortal() {
 
   function expire() {
     finish({ state: "EXPIRED" });
-    setMessage("EXPIRED");
+    showOutcomeMessage({ state: "EXPIRED" });
     $("result-heading").focus();
   }
 
@@ -553,7 +696,7 @@ async function initializePortal() {
         return;
       }
       finish(value);
-      setMessage(value.state);
+      showOutcomeMessage(value);
       $("result-heading").focus();
     } catch (error) {
       if (active !== request || request.cancelling) return;
@@ -619,6 +762,7 @@ async function initializePortal() {
     request.cancelling = true;
     request.controller.abort();
     $("cancel").disabled = true;
+    setMessage("loadingCancel");
     try {
       const value = await api(requestPath + "/" + request.requestId + "/cancel", "POST");
       if (active !== request) return;
@@ -629,7 +773,8 @@ async function initializePortal() {
         return;
       }
       finish(value);
-      setMessage(value?.state ?? status);
+      if (value) showOutcomeMessage(value);
+      else setMessage(status);
       $(value ? "result-heading" : "start").focus();
     } catch (error) {
       if (active !== request) return;
@@ -663,6 +808,7 @@ async function initializePortal() {
     }
     busy = true;
     showControls();
+    setMessage("loadingStart");
     try {
       ({ csrfToken: csrf } = await api("/auth/portal/session", "POST"));
       if (!pageActive) return;
@@ -670,7 +816,8 @@ async function initializePortal() {
       if (!pageActive) return;
       if (value.state !== "PENDING") {
         finish(value);
-        setMessage(value.state);
+        showOutcomeMessage(value);
+        $("result-heading").focus();
         return;
       }
       const expiresAtMs = Date.parse(value.expiresAt);
@@ -723,7 +870,7 @@ async function initializePortal() {
     $("browser").disabled = true;
     try {
       const remaining = Date.parse(request.expiresAt) - Date.now();
-      if (location.origin !== membershipOrigin || !Number.isFinite(remaining) || remaining <= 0 || remaining > 300000) throw new Error();
+      if (location.origin !== membershipOrigin || !Number.isFinite(remaining) || remaining <= 0) throw new Error();
       const signal = AbortSignal.any([request.controller.signal, AbortSignal.timeout(remaining)]);
       const credential = await navigator.credentials.get({
         digital: { requests: [{ protocol, data: { request: request.jar } }] }, mediation: "required", signal,
@@ -737,16 +884,39 @@ async function initializePortal() {
       });
       void response.body?.cancel().catch(() => {});
       if (!response.ok) throw new Error();
-    } catch {
-      if (active === request) await cancel(request, "terminal");
+    } catch (error) {
+      if (active !== request || request.cancelling) return;
+      if (error?.name === "AbortError" || error?.name === "NotAllowedError") {
+        if (Date.now() < Date.parse(request.expiresAt)) {
+          $("browser").disabled = false;
+          setMessage("browserCancelled");
+          $("browser").focus();
+        }
+        return;
+      }
+      await cancel(request, "terminal");
     }
   });
 
   $("retry").addEventListener("click", () => { if (active) void poll(active); });
+  $("copy-payload").addEventListener("click", async () => {
+    const value = $("payload").textContent;
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      payloadCopied = true;
+      $("copy-payload").textContent = copy[locale].copied;
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(resetCopyState, 2000);
+    } catch {
+      // Clipboard API unavailable; payload text remains selectable in #payload.
+    }
+  });
 
   function closeAlternative() {
     assisted = undefined;
     $("assisted").hidden = true;
+    setMessage();
     showControls();
     $("decline").focus();
   }
@@ -755,7 +925,8 @@ async function initializePortal() {
     if (!pageActive || busy || active || assisted) return;
     busy = true;
     finish();
-    setMessage();
+    setMessage("loadingAssisted");
+    showControls();
     try {
       ({ csrfToken: csrf } = await api("/auth/portal/session", "POST"));
       if (!pageActive) return;
@@ -763,6 +934,7 @@ async function initializePortal() {
       if (!pageActive) return;
       assisted = alternative;
       $("assisted").hidden = false;
+      setMessage();
       $("complete-assisted").focus();
     } catch {
       if (!pageActive) return;
@@ -784,7 +956,7 @@ async function initializePortal() {
       await api("/api/portal/assisted/complete", "POST", { reference: current.reference });
       if (!pageActive || assisted !== current) return;
       closeAlternative();
-      setMessage("assistedDone");
+      setMessage("assistedDone", undefined, "ok");
     } catch (error) {
       if (!pageActive) return;
       if (error?.message === "ASSISTED_REFERENCE_GONE") {
@@ -800,14 +972,17 @@ async function initializePortal() {
   });
 
   $("cancel").addEventListener("click", () => { if (active) void cancel(active); });
-  $("language").addEventListener("click", () => { locale = locale === "bg" ? "en" : "bg"; translate(); });
+  $("language").addEventListener("click", () => {
+    locale = locale === "bg" ? "en" : "bg";
+    const nextUrl = new URL(location.href);
+    nextUrl.searchParams.set("lang", locale);
+    history.replaceState(history.state, "", nextUrl.pathname + nextUrl.search + nextUrl.hash);
+    translate();
+  });
   $("use-case").addEventListener("change", () => {
-    if (result) {
-      finish();
-      setMessage();
-    } else {
-      showControls();
-    }
+    if (result) finish();
+    else showControls();
+    setMessage();
   });
   document.addEventListener("visibilitychange", () => {
     if (result && resultDeadline > 0 && Date.now() >= resultDeadline) {
@@ -824,24 +999,41 @@ async function initializePortal() {
     setMessage();
     csrf = undefined;
   });
-  translate();
 
-  try {
-    const capabilities = await api("/api/portal/capabilities", "GET");
-    const select = $("use-case");
-    for (const [id, label] of Object.entries(useCases)) {
-      if (!capabilities.useCases.includes(id)) continue;
-      const option = new Option(copy[locale][label], id);
-      option.dataset.copy = label;
-      select.add(option);
+  async function loadCapabilities() {
+    const retryButton = $("retry-capabilities");
+    retryButton.disabled = true;
+    $("capabilities-retry").hidden = true;
+    setMessage();
+    try {
+      const capabilities = await api("/api/portal/capabilities", "GET");
+      if (!pageActive) return;
+      const select = $("use-case");
+      select.replaceChildren();
+      for (const [id, label] of Object.entries(useCases)) {
+        if (!capabilities.useCases.includes(id)) continue;
+        const option = new Option(copy[locale][label], id);
+        option.dataset.copy = label;
+        select.add(option);
+      }
+      if ((location.origin === membershipOrigin || location.hash === "#membership") && capabilities.useCases.includes(membership)) {
+        select.value = membership;
+      }
+      canUseAlternative = capabilities.assisted === true;
+      ready = true;
+      showControls();
+    } catch {
+      if (!pageActive) return;
+      ready = false;
+      $("capabilities-retry").hidden = false;
+      setMessage(undefined, "unavailable");
+      showControls();
+    } finally {
+      retryButton.disabled = false;
     }
-    if ((location.origin === membershipOrigin || location.hash === "#membership") && capabilities.useCases.includes(membership)) {
-      select.value = membership;
-    }
-    canUseAlternative = capabilities.assisted === true;
-    ready = true;
-    showControls();
-  } catch {
-    setMessage(undefined, "unavailable");
   }
+
+  $("retry-capabilities").addEventListener("click", () => { void loadCapabilities(); });
+  translate();
+  await loadCapabilities();
 }

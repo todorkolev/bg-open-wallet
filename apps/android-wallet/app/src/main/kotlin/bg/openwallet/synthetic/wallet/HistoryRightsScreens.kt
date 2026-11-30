@@ -15,12 +15,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,16 +30,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import bg.openwallet.androidwallet.*
 import bg.openwallet.synthetic.wallet.gateway.*
@@ -52,16 +54,22 @@ private enum class HistoryFilter(@StringRes val label: Int, val tag: String) {
     ALL(R.string.history_filter_all, "history_filter_all"),
     SHARES(R.string.history_filter_shares, "history_filter_shares"),
     SIGNS(R.string.history_filter_signs, "history_filter_signs"),
-    ISSUANCE(R.string.history_filter_issuance, "history_filter_issuance"),
+    DOCUMENTS(R.string.history_filter_documents, "history_filter_issuance"),
+    OTHER(R.string.history_filter_other, "history_filter_other"),
     ;
 
     fun matches(type: TransactionType): Boolean = when (this) {
         ALL -> true
         SHARES -> type == TransactionType.Presentation
         SIGNS -> type == TransactionType.SigningSealing
-        ISSUANCE -> type == TransactionType.CredentialIssuance ||
+        DOCUMENTS -> type == TransactionType.CredentialIssuance ||
             type == TransactionType.CredentialReissuance ||
             type == TransactionType.CredentialDeletion
+        OTHER -> type != TransactionType.Presentation &&
+            type != TransactionType.SigningSealing &&
+            type != TransactionType.CredentialIssuance &&
+            type != TransactionType.CredentialReissuance &&
+            type != TransactionType.CredentialDeletion
     }
 }
 
@@ -80,7 +88,6 @@ internal fun HistoryScreen(
     }
     ScreenContent(modifier) {
         ScreenHeading(R.string.tab_history, R.string.history_intro)
-        Retention()
         if (wallet.quarantine != null) {
             Notice(R.string.history_quarantine, R.string.history_quarantine_body, "history_quarantine_notice")
             ActionButton(R.string.history_quarantine_evidence, "history_recovery_evidence", onClick = onQuarantine)
@@ -93,7 +100,7 @@ internal fun HistoryScreen(
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionButton(R.string.history_export, "history_export", onClick = onExport)
+                ActionButton(R.string.history_export, "history_export", secondary = true, onClick = onExport)
                 if (wallet.history.size > 1) {
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -127,6 +134,7 @@ internal fun HistoryScreen(
                 }
             }
         }
+        Retention()
     }
 }
 
@@ -169,8 +177,12 @@ internal fun HistoryRowItem(record: LocalHistoryRecord, tag: String, onClick: ()
 private fun historyRecordSubject(record: LocalHistoryRecord): String = when (val payload = record.payload) {
     is PresentationPayload -> {
         val rp = disclosureRequesterLabel(payload.relyingParty.name)?.let { stringResource(it) } ?: payload.relyingParty.name
-        val count = payload.presentedClaimIdentifiers.size
-        if (count > 0) "$rp · ${stringResource(R.string.history_claims_count, count)}" else rp
+        val claims = payload.presentedClaimIdentifiers
+        when {
+            claims == listOf("sca_authentication") -> "$rp · ${claimName("sca_authentication")}"
+            claims.isNotEmpty() -> "$rp · ${pluralStringResource(R.plurals.history_claims_count, claims.size, claims.size)}"
+            else -> rp
+        }
     }
     is SigningSealingPayload -> {
         payload.fileName?.let { name -> signingFileNameLabel(name)?.let { stringResource(it) } ?: name }
@@ -178,7 +190,7 @@ private fun historyRecordSubject(record: LocalHistoryRecord): String = when (val
     }
     is CredentialIssuancePayload -> payload.issuedCredentialTypes.map { credentialTypeName(it) }.distinct().joinToString()
     is CredentialDeletionPayload -> credentialTypeName(payload.credentialType)
-    is DpaReportPayload -> payload.initiationTarget
+    is DpaReportPayload -> rightsAuthorityLabel(payload.initiationTarget)?.let { stringResource(it) } ?: payload.initiationTarget
     is OtherTransactionPayload -> {
         val event = payload.projectFields["project_event"]
         if (event?.startsWith(TS10_MIGRATION_PROFILE) == true) stringResource(R.string.full_migration) else ""
@@ -230,39 +242,52 @@ internal fun HistoryDetailScreen(modifier: Modifier, record: LocalHistoryRecord,
                     val event = payload.projectFields["project_event"]
                     if (event?.startsWith(bg.openwallet.androidwallet.TS10_MIGRATION_PROFILE) == true) {
                         BodyText(R.string.full_migration)
-                        payload.nonCompletionReason?.let { reason ->
-                            MigrationReason.entries.firstOrNull { it.name == reason }?.let { BodyText(it.label()) }
-                        }
                     }
                 }
                 is CredentialDeletionPayload -> InfoField(R.string.credential_type, credentialTypeName(payload.credentialType))
-                is DpaReportPayload -> InfoField(R.string.rights_authority, payload.initiationTarget)
+                is DpaReportPayload -> {
+                    val authority = rightsAuthorityLabel(payload.initiationTarget)?.let { stringResource(it) }
+                        ?: payload.initiationTarget
+                    InfoField(R.string.rights_authority, authority)
+                }
                 else -> Unit
             }
-            if (record.payload.nonCompletionReason == "user_denied") BodyText(R.string.refusal_denied)
+            record.payload.nonCompletionReason?.let { reason ->
+                nonCompletionReasonLabel(reason)?.let { label ->
+                    InfoField(R.string.history_reason, stringResource(label), "history_non_completion_reason")
+                }
+            }
         }
         TechnicalDetails("history_technical_details") {
             InfoField(R.string.history_identifier, entry.transactionIdentifier)
             (record.payload as? SigningSealingPayload)?.let { InfoField(R.string.signing_digest, it.dtbsrDigest) }
         }
         Retention()
-        ActionButton(R.string.history_delete, "history_delete", secondary = true) { confirm = true }
+        ActionButton(R.string.history_delete, "history_delete", secondary = true, destructive = true) { confirm = true }
     }
     if (confirm) Confirmation(R.string.history_delete_title, R.string.history_delete_warning, R.string.history_delete,
-        "history_delete_confirm", { confirm = false }) { warning -> onDelete(ConsequenceWarning(true, warning)) }
+        "history_delete_confirm", destructive = true, onDismiss = { confirm = false }) { warning -> onDelete(ConsequenceWarning(true, warning)) }
 }
 
 @Composable
-internal fun HistoryExportScreen(modifier: Modifier, history: List<LocalHistoryRecord>, session: WalletSession) {
+internal fun HistoryExportScreen(
+    modifier: Modifier,
+    history: List<LocalHistoryRecord>,
+    session: WalletSession,
+    onDone: () -> Unit,
+) {
     var scope by remember { mutableStateOf(emptySet<String>()) }
     var auth by remember { mutableStateOf<String?>(null) }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var passwordMismatch by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<ExportResult?>(null) }
     var saveStatus by remember { mutableStateOf<Boolean?>(null) }
     val save = fileSaver(result?.ciphertext) { saveStatus = it }
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
             password = ""
+            confirmPassword = ""
             auth = null
         }
     }
@@ -270,18 +295,46 @@ internal fun HistoryExportScreen(modifier: Modifier, history: List<LocalHistoryR
         when (val export = result) {
             null -> {
                 ScreenHeading(R.string.history_export, R.string.history_export_intro)
+                val allIds = remember(history) { history.map { it.envelope.transactionIdentifier }.toSet() }
+                val allSelected = allIds.isNotEmpty() && scope.containsAll(allIds)
                 Column(Modifier.testTag("history_export_scope"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeading(R.string.history_export_scope)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SectionHeading(R.string.history_export_scope)
+                        if (history.size > 1) {
+                            TextButton(
+                                onClick = {
+                                    scope = if (allSelected) emptySet() else allIds
+                                    auth = null
+                                    password = ""
+                                    confirmPassword = ""
+                                    passwordMismatch = false
+                                },
+                                enabled = !session.busy,
+                                modifier = Modifier.testTag("history_export_select_all"),
+                            ) {
+                                Text(stringResource(if (allSelected) R.string.consent_clear_all else R.string.consent_select_all))
+                            }
+                        }
+                    }
                     GroupSurface {
                         Column {
-                            history.asReversed().forEach { record ->
+                            history.asReversed().forEachIndexed { index, record ->
+                                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
                                 val entry = record.envelope
                                 val id = entry.transactionIdentifier
-                                CheckRow(stringResource(entry.transactionType.label()), historyDate(entry), id in scope,
+                                val subject = historyRecordSubject(record)
+                                val subtitle = if (subject.isNotEmpty()) "$subject · ${historyDate(entry)}" else historyDate(entry)
+                                CheckRow(stringResource(entry.transactionType.label()), subtitle, id in scope,
                                     "history_export_record", !session.busy) { selected ->
                                     scope = if (selected) scope + id else scope - id
                                     auth = null
                                     password = ""
+                                    confirmPassword = ""
+                                    passwordMismatch = false
                                 }
                             }
                         }
@@ -293,27 +346,43 @@ internal fun HistoryExportScreen(modifier: Modifier, history: List<LocalHistoryR
                         session.run(onDone = { auth = it }) { reauthenticateExport(scope) }
                     }
                 } else {
-                    OutlinedTextField(
-                        password, { password = it }, Modifier.fillMaxWidth().testTag("history_export_password"),
-                        label = { Text(stringResource(R.string.history_export_password)) },
-                        supportingText = { Text(stringResource(R.string.history_export_password_help)) },
-                        singleLine = true, enabled = !session.busy,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    PassphraseField(
+                        value = password,
+                        onValueChange = { password = it; passwordMismatch = false },
+                        tag = "history_export_password",
+                        label = R.string.history_export_password,
+                        enabled = !session.busy,
+                        imeAction = ImeAction.Next,
                     )
-                    val normalized = java.text.Normalizer.normalize(password, java.text.Normalizer.Form.NFC)
-                    val valid = normalized.codePointCount(0, normalized.length) in 14..128 &&
-                        normalized.none { it in '\u0000'..'\u001f' || it in '\u007f'..'\u009f' }
+                    PassphraseField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it; passwordMismatch = false },
+                        tag = "history_export_password_confirm",
+                        label = R.string.passphrase_confirm_label,
+                        enabled = !session.busy,
+                        isError = passwordMismatch,
+                        supportingError = R.string.passphrase_mismatch.takeIf { passwordMismatch },
+                        showCounter = false,
+                        imeAction = ImeAction.Done,
+                    )
+                    val valid = isValidPassphrase(password) && confirmPassword.isNotEmpty()
                     ActionButton(R.string.history_export_make, "history_export_make", valid && !session.busy) {
-                        val secret = password.toByteArray()
-                        val grant = requireNotNull(auth)
-                        password = ""
-                        auth = null
-                        session.run(onDone = { result = it }) {
-                            try {
-                                exportHistory(grant, secret)
-                            } finally {
-                                secret.fill(0)
+                        if (password != confirmPassword) {
+                            passwordMismatch = true
+                            confirmPassword = ""
+                        } else {
+                            val secret = password.toByteArray()
+                            val grant = requireNotNull(auth)
+                            password = ""
+                            confirmPassword = ""
+                            passwordMismatch = false
+                            auth = null
+                            session.run(onDone = { result = it }) {
+                                try {
+                                    exportHistory(grant, secret)
+                                } finally {
+                                    secret.fill(0)
+                                }
                             }
                         }
                     }
@@ -324,8 +393,11 @@ internal fun HistoryExportScreen(modifier: Modifier, history: List<LocalHistoryR
                     SectionHeading(R.string.history_export_verified)
                     Text(stringResource(R.string.history_export_verified_body, export.metadata.selectedRecordIds.size))
                 }
-                ActionButton(R.string.history_export_save, "history_export_save") { save("wallet-history.jwe") }
+                ActionButton(R.string.history_export_save, "history_export_save", secondary = saveStatus == true) {
+                    save("wallet-history.jwe")
+                }
                 SaveStatus(saveStatus)
+                ActionButton(R.string.done, "history_export_done", secondary = saveStatus != true, onClick = onDone)
                 TechnicalDetails("history_export_technical_details") {
                     InfoField(R.string.history_export_encryption, "${SyntheticHistoryExport.ALG} / ${SyntheticHistoryExport.ENC}")
                 }
@@ -362,7 +434,7 @@ private fun fileSaver(bytes: ByteArray?, onSaved: (Boolean) -> Unit): (String) -
     return { name -> launcher.launch(name) }
 }
 
-private suspend fun writeTo(resolver: ContentResolver, uri: Uri, bytes: ByteArray): Boolean = withContext(Dispatchers.IO) {
+internal suspend fun writeTo(resolver: ContentResolver, uri: Uri, bytes: ByteArray): Boolean = withContext(Dispatchers.IO) {
     try {
         requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
         true
@@ -376,28 +448,54 @@ private suspend fun writeTo(resolver: ContentResolver, uri: Uri, bytes: ByteArra
 }
 
 @Composable
-private fun SaveStatus(status: Boolean?) {
+internal fun SaveStatus(status: Boolean?) {
     if (status != null) Text(
         stringResource(if (status) R.string.file_saved else R.string.file_save_failed),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = if (status) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
     )
 }
 
+@Suppress("DEPRECATION")
 @Composable
-internal fun RightsScreen(modifier: Modifier, session: WalletSession, initial: HandoffKind, onSubmitted: () -> Unit) {
+internal fun RightsScreen(
+    modifier: Modifier,
+    session: WalletSession,
+    initial: HandoffKind,
+    onSubmitted: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
     var kind by remember(initial) { mutableStateOf(initial) }
     var result by remember(initial) { mutableStateOf<HandoffResult?>(null) }
+    var copied by remember(result?.reference) { mutableStateOf(false) }
+    val authorityHost = when (kind) {
+        HandoffKind.SELF_CARE -> "selfcare.bg-open-wallet.test"
+        HandoffKind.SUPPORT -> "support.bg-open-wallet.test"
+        HandoffKind.CONTROLLER, HandoffKind.BLOCKED_REQUEST -> "rights.bg-open-wallet.test"
+    }
+    val resolvedHost = result?.transport?.authority ?: authorityHost
+    val authorityDisplay = rightsAuthorityLabel(resolvedHost)?.let { stringResource(it) }
+        ?: stringResource(kind.authorityLabel())
     ScreenContent(modifier) {
         ScreenHeading(if (initial == HandoffKind.BLOCKED_REQUEST) R.string.rights_report else R.string.rights_title,
             R.string.rights_simulated)
         if (initial != HandoffKind.BLOCKED_REQUEST) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(HandoffKind.SELF_CARE, HandoffKind.SUPPORT, HandoffKind.CONTROLLER).forEach { choice ->
-                    ActionButton(choice.label(), "rights_${choice.name.lowercase(java.util.Locale.ROOT)}",
-                        !session.busy, secondary = kind != choice) {
-                        if (kind != choice) {
-                            kind = choice
-                            result = null
+            GroupSurface {
+                Column(Modifier.selectableGroup()) {
+                    val channels = listOf(HandoffKind.SELF_CARE, HandoffKind.SUPPORT, HandoffKind.CONTROLLER)
+                    channels.forEachIndexed { index, choice ->
+                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
+                        RadioRow(
+                            title = stringResource(choice.label()),
+                            selected = kind == choice,
+                            tag = "rights_${choice.name.lowercase(java.util.Locale.ROOT)}",
+                            enabled = !session.busy,
+                        ) {
+                            if (kind != choice) {
+                                kind = choice
+                                result = null
+                            }
                         }
                     }
                 }
@@ -405,12 +503,7 @@ internal fun RightsScreen(modifier: Modifier, session: WalletSession, initial: H
         }
         InfoGroup {
             InfoField(R.string.rights_channel, stringResource(kind.label()))
-            val authority = when (kind) {
-                HandoffKind.SELF_CARE -> "selfcare.bg-open-wallet.test"
-                HandoffKind.SUPPORT -> "support.bg-open-wallet.test"
-                HandoffKind.CONTROLLER, HandoffKind.BLOCKED_REQUEST -> "rights.bg-open-wallet.test"
-            }
-            InfoField(R.string.rights_authority, result?.transport?.authority ?: authority)
+            InfoField(R.string.rights_authority, authorityDisplay)
             InfoField(R.string.rights_scope, stringResource(when (kind) {
                 HandoffKind.SELF_CARE -> R.string.scope_selfcare
                 HandoffKind.SUPPORT -> R.string.scope_support
@@ -420,16 +513,41 @@ internal fun RightsScreen(modifier: Modifier, session: WalletSession, initial: H
             if (kind == HandoffKind.BLOCKED_REQUEST) BodyText(R.string.rights_report_authority)
         }
         val receipts = result
-        if (receipts == null) ActionButton(R.string.rights_send, "rights_send", !session.busy) {
-            session.run(onDone = {
-                result = it
-                onSubmitted()
-            }) { handoff(kind) }
-        } else InfoGroup(Modifier.testTag("rights_status").semantics { liveRegion = LiveRegionMode.Polite }) {
-            InfoField(R.string.rights_reference, receipts.reference)
-            InfoField(R.string.rights_transport, stringResource(receipts.transport.transportState.label()))
-            if (receipts.controller == null) BodyText(R.string.rights_no_controller)
-            else InfoField(R.string.rights_disposition, stringResource(receipts.controller.disposition.label()))
+        if (receipts == null) {
+            ActionButton(R.string.rights_send, "rights_send", !session.busy) {
+                session.run(onDone = {
+                    result = it
+                    onSubmitted()
+                }) { handoff(kind) }
+            }
+        } else {
+            InfoGroup(Modifier.testTag("rights_status").semantics { liveRegion = LiveRegionMode.Polite }) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        InfoField(R.string.rights_reference, receipts.reference)
+                    }
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(receipts.reference))
+                            copied = true
+                        },
+                        modifier = Modifier.testTag("rights_copy_reference"),
+                    ) {
+                        Text(stringResource(if (copied) R.string.copied else R.string.copy))
+                    }
+                }
+                InfoField(R.string.rights_transport, stringResource(receipts.transport.transportState.label()))
+                if (receipts.controller == null) BodyText(R.string.rights_no_controller)
+                else InfoField(R.string.rights_disposition, stringResource(receipts.controller.disposition.label()))
+            }
+            ActionButton(R.string.done, "rights_done", onClick = onDone)
+        }
+        TechnicalDetails("rights_technical_details") {
+            InfoField(R.string.rights_authority_host, resolvedHost)
         }
     }
 }
@@ -454,4 +572,10 @@ private fun historyDate(entry: HistoryEnvelope): String = instantLabel(Instant.p
     HandoffKind.SUPPORT -> R.string.rights_support
     HandoffKind.CONTROLLER -> R.string.rights_controller
     HandoffKind.BLOCKED_REQUEST -> R.string.rights_report
+}
+
+@StringRes private fun HandoffKind.authorityLabel(): Int = when (this) {
+    HandoffKind.SELF_CARE -> R.string.rights_authority_selfcare
+    HandoffKind.SUPPORT -> R.string.rights_authority_support
+    HandoffKind.CONTROLLER, HandoffKind.BLOCKED_REQUEST -> R.string.rights_authority_dpa
 }

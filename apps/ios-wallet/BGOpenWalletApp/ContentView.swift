@@ -5,7 +5,6 @@ struct ContentView: View {
     @Bindable var model: WalletViewModel
     @Environment(\.colorScheme) private var scheme
     @AppStorage("wallet.appearance") private var appearance = WalletAppearance.system.rawValue
-    @State private var rightsFocus: RightsFocus = .overview
 
     var body: some View {
         let preferredScheme = WalletAppearance(rawValue: appearance)?.colorScheme
@@ -30,15 +29,23 @@ struct ContentView: View {
         .preferredColorScheme(preferredScheme)
         .environment(\.walletLanguage, model.state.locale)
         .environment(\.locale, Locale(identifier: model.state.locale == .bg ? "bg" : "en"))
+        .onChange(of: model.state.routes) { oldValue, newValue in
+            let tab = model.state.tab
+            let oldCount = oldValue[tab]?.count ?? 0
+            let newCount = newValue[tab]?.count ?? 0
+            if newCount < oldCount {
+                model.clearIssue()
+            }
+        }
         .task { await model.refresh() }
     }
 
     @ViewBuilder private func root(_ tab: WalletTab) -> some View {
         switch tab {
-        case .home: HomeView(model: model, openRights: openRights)
+        case .home: HomeView(model: model)
         case .documents: DocumentsView(model: model)
         case .history: HistoryView(model: model)
-        case .settings: SettingsView(model: model, openRights: openRights)
+        case .settings: SettingsView(model: model)
         }
     }
 
@@ -51,15 +58,10 @@ struct ContentView: View {
         case .signing: SigningView(model: model)
         case let .activity(id): HistoryDetailView(model: model, id: id)
         case .historyExport: HistoryExportView(model: model)
-        case .rights: RightsView(model: model, focus: rightsFocus)
+        case let .rights(focus): RightsView(model: model, focus: focus)
         case .fullHub: FullFeaturesView(model: model)
         case let .feature(feature): FullFeatureView(model: model, feature: feature)
         }
-    }
-
-    private func openRights(_ focus: RightsFocus) {
-        rightsFocus = focus
-        model.open(.rights)
     }
 
     private func local(_ key: String) -> String { walletText(key, model.state.locale) }
@@ -67,7 +69,7 @@ struct ContentView: View {
     private func icon(_ tab: WalletTab) -> String {
         switch tab {
         case .home: "house"
-        case .documents: "wallet.bifold"
+        case .documents: "wallet.pass"
         case .history: "clock.arrow.circlepath"
         case .settings: "gearshape"
         }
@@ -76,13 +78,27 @@ struct ContentView: View {
 
 struct WalletProblem: View {
     let model: WalletViewModel
+    @Environment(\.walletLanguage) private var language
 
     var body: some View {
         if let code = model.state.issueCode {
-            WalletCard {
-                WalletStatus(key: "status.refused", icon: "exclamationmark.shield.fill")
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 8) {
+                    WalletStatus(key: "status.refused", icon: "exclamationmark.shield.fill", tint: .red)
+                    Button { model.clearIssue() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                            .font(.title3)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(walletText("action.dismiss", language))
+                }
                 WalletLabel(WalletIssuePresentation.localizationKey(for: code)).font(.subheadline)
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.red.opacity(0.35)))
             .accessibilityIdentifier("wallet-refusal")
         }
     }

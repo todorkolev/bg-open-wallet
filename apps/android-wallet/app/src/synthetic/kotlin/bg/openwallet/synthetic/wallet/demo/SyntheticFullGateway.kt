@@ -24,11 +24,16 @@ internal class SyntheticFullGateway(
     private val catalogue = lazy { DemoCatalogue(clock, androidSdk, abi) }
     private val migration = lazy { DemoMigration(catalogue.value, clock, wallet, commit) }
     private val peer = lazy { DemoPeerExchange(::now) }
-    private val payment = lazy {
-        DemoPayment(::now, DemoPin(::now, { wallet().full.paymentPinFailures }) { failures ->
-            updateFull { copy(paymentPinFailures = failures) }
-        })
+    private val paymentPin = lazy {
+        DemoPin(
+            now = ::now,
+            loadFailures = { wallet().full.paymentPinFailures },
+            commitFailures = { failures -> updateFull { copy(paymentPinFailures = failures) } },
+            loadPinHash = { wallet().full.paymentPinHash },
+            savePinHash = { hash -> updateFull { copy(paymentPinHash = hash, paymentPinFailures = emptyList()) } },
+        )
     }
+    private val payment = lazy { DemoPayment(::now, paymentPin.value) }
     private var deferred: Deferred? = null
     private var holder: WalletOwnedMdocEngagement? = null
     private var predicate: PredicateRequest? = null
@@ -40,6 +45,11 @@ internal class SyntheticFullGateway(
     private data class Grant(val token: String, val choices: Map<String, MigrationChoice>, val expires: Long)
 
     override suspend fun issuerCatalogue(): List<FullIssuer> = lock.withLock { admittedIssuers() }
+
+    override suspend fun pendingMembership(issuer: FullIssuer): List<MembershipProgress> = lock.withLock {
+        val pending = deferred?.takeIf { it.issuer == issuer && now() < it.expires } ?: return@withLock emptyList()
+        listOf(MembershipProgress(pending.id, pending = true, count = 0))
+    }
 
     private fun admittedIssuers(): List<FullIssuer> {
         val source = catalogue.value
@@ -203,6 +213,18 @@ internal class SyntheticFullGateway(
 
     override suspend fun cancelPayment(reviewId: String) {
         lock.withLock { if (payment.value.cancel(reviewId)) paymentRecord(denied = true) }
+    }
+
+    override suspend fun configurePaymentPin(currentPin: CharArray?, newPin: CharArray) {
+        lock.withLock {
+            try {
+                operational()
+                paymentPin.value.configure(currentPin, newPin)
+            } finally {
+                currentPin?.fill('0')
+                newPin.fill('0')
+            }
+        }
     }
 
     override suspend fun beginSecondUnit() = lock.withLock {

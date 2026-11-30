@@ -42,19 +42,24 @@ import bg.openwallet.androidwallet.WalletLocale
 import bg.openwallet.synthetic.wallet.gateway.*
 
 @Composable
-internal fun ShareRequestScreen(modifier: Modifier, browserOnly: Boolean = false, onRequest: (RequestScenario) -> Unit) {
+internal fun ShareRequestScreen(
+    modifier: Modifier,
+    browserOnly: Boolean = false,
+    busy: Boolean = false,
+    onRequest: (RequestScenario) -> Unit,
+) {
     ScreenContent(modifier) {
         if (browserOnly) {
             ScreenHeading(R.string.full_browser, R.string.full_browser_intro)
-            ActionButton(R.string.full_browser_start, "browser_request") { onRequest(RequestScenario.BROWSER) }
-            if (SYNTHETIC_UI) ActionButton(R.string.full_browser_mismatch, "browser_mismatch", secondary = true) {
+            ActionButton(R.string.full_browser_start, "browser_request", enabled = !busy) { onRequest(RequestScenario.BROWSER) }
+            if (SYNTHETIC_UI) ActionButton(R.string.full_browser_mismatch, "browser_mismatch", enabled = !busy, secondary = true) {
                 onRequest(RequestScenario.INTERMEDIARY_MISMATCH)
             }
             return@ScreenContent
         }
         ScreenHeading(R.string.share_title, R.string.share_intro)
-        ActionButton(R.string.share_request, "share_request") { onRequest(RequestScenario.STANDARD) }
-        ActionButton(R.string.full_browser_start, "browser_request", secondary = true) { onRequest(RequestScenario.BROWSER) }
+        ActionButton(R.string.share_request, "share_request", enabled = !busy) { onRequest(RequestScenario.STANDARD) }
+        ActionButton(R.string.full_browser_start, "browser_request", enabled = !busy, secondary = true) { onRequest(RequestScenario.BROWSER) }
         if (SYNTHETIC_UI) {
             SectionHeading(R.string.share_negative)
             InfoGroup {
@@ -65,7 +70,9 @@ internal fun ShareRequestScreen(modifier: Modifier, browserOnly: Boolean = false
                     RequestScenario.UNTRUSTED to R.string.share_untrusted,
                 )
                 examples.forEach { (scenario, label) ->
-                    ActionButton(label, "request_${scenario.name.lowercase(java.util.Locale.ROOT)}", secondary = true) { onRequest(scenario) }
+                    ActionButton(label, "request_${scenario.name.lowercase(java.util.Locale.ROOT)}", enabled = !busy, secondary = true) {
+                        onRequest(scenario)
+                    }
                 }
             }
         }
@@ -155,7 +162,8 @@ internal fun ConsentScreen(
                             InfoField(R.string.consent_controller, admittedLabel(request.controller, disclosureControllerLabel(request.controller)), "disclosure_controller")
                         },
                         second = {
-                            InfoField(R.string.consent_recipients, request.recipients.joinToString(), "disclosure_recipients")
+                            val recipients = request.recipients.map { admittedLabel(it, disclosureRequesterLabel(it)) }.joinToString()
+                            InfoField(R.string.consent_recipients, recipients, "disclosure_recipients")
                         },
                     )
                     InfoField(R.string.consent_lawful, admittedLabel(request.lawfulBasis, disclosureLawfulBasisLabel(request.lawfulBasis)), "disclosure_lawful_basis")
@@ -270,25 +278,37 @@ internal fun PresentationResultScreen(modifier: Modifier, result: DisclosureResu
 
 @Composable
 internal fun PresentationRefusalScreen(
-    modifier: Modifier, refusal: DisclosureRequest.Refusal, onReport: (() -> Unit)?, onDone: () -> Unit,
+    modifier: Modifier,
+    refusal: DisclosureRequest.Refusal,
+    onReport: (() -> Unit)?,
+    onIssue: (() -> Unit)? = null,
+    onDone: () -> Unit,
 ) {
-    val body = when (refusal.issue) {
-        DisclosureIssue.OUTSIDE_REGISTRATION -> R.string.refusal_outside
-        DisclosureIssue.RETENTION_MISMATCH -> R.string.refusal_retention
-        DisclosureIssue.EXPIRED -> R.string.refusal_expired
-        DisclosureIssue.DENIED -> R.string.refusal_denied
-        DisclosureIssue.INTERMEDIARY_UNVERIFIED -> R.string.full_unverified_intermediary
-        DisclosureIssue.PID_REQUIRED -> R.string.refusal_pid
-        DisclosureIssue.CORE_REFUSAL -> refusal.core?.label() ?: R.string.refusal_core
+    val title = when (refusal.issue) {
+        DisclosureIssue.DENIED -> R.string.refusal_denied_title
+        DisclosureIssue.EXPIRED -> R.string.refusal_expired_title
+        DisclosureIssue.PID_REQUIRED -> R.string.refusal_pid_title
+        else -> R.string.refusal_title
     }
+    val body = when (refusal.issue) {
+        DisclosureIssue.CORE_REFUSAL -> refusal.core?.label() ?: R.string.refusal_core
+        else -> refusal.issue.label()
+    }
+    val reportAction = onReport.takeIf {
+        refusal.issue in setOf(
+            DisclosureIssue.OUTSIDE_REGISTRATION, DisclosureIssue.RETENTION_MISMATCH, DisclosureIssue.CORE_REFUSAL,
+        )
+    }
+    val issueAction = onIssue.takeIf { refusal.issue == DisclosureIssue.PID_REQUIRED }
     ScreenContent(modifier) {
-        ScreenHeading(R.string.refusal_title, body)
-        if (onReport != null && refusal.issue in setOf(
-                DisclosureIssue.OUTSIDE_REGISTRATION, DisclosureIssue.RETENTION_MISMATCH, DisclosureIssue.CORE_REFUSAL,
-            )) {
-            ActionButton(R.string.report_blocked, "report_blocked_request", onClick = onReport)
+        ScreenHeading(title, body)
+        if (reportAction != null) {
+            ActionButton(R.string.report_blocked, "report_blocked_request", onClick = reportAction)
         }
-        ActionButton(R.string.done, secondary = true, onClick = onDone)
+        if (issueAction != null) {
+            ActionButton(R.string.pid_issue, "refusal_issue_pid", onClick = issueAction)
+        }
+        ActionButton(R.string.done, secondary = reportAction != null || issueAction != null, onClick = onDone)
     }
 }
 
@@ -332,7 +352,7 @@ internal fun SigningResultScreen(
 ) {
     ScreenContent(modifier) {
         ScreenHeading(if (receipt == null) R.string.signing_failed else R.string.signing_complete,
-            if (receipt == null) R.string.signing_no_effect else R.string.signing_result_intro)
+            if (receipt == null) R.string.signing_failed_intro else R.string.signing_result_intro)
         InfoGroup {
             Text(stringResource((receipt?.validation ?: requireNotNull(failure)).label()), style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold)

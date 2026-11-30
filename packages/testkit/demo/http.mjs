@@ -18,6 +18,12 @@ a { color: #234477; text-underline-offset: .18em; }
 main > p[role="status"] { padding: .7rem .95rem; border-radius: .7rem; background: #dce8ff; color: #132b52; border: 1px solid #b8cff8; font-weight: 600; margin-top: 0; }
 main[data-state="refused"] > p[role="status"], main[data-state="error"] > p[role="status"], main[data-state="expired"] > p[role="status"] { background: #fde8e8; color: #7f1d1d; border-color: #f5bcbc; }
 main[data-state="populated"] > p[role="status"] { background: #d8f0e7; color: #123e33; border-color: #9ed7c2; }
+.hint { margin: .25rem 0 .4rem; font-size: .9rem; color: #455470; }
+.code-input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .02em; }
+.start-row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-top: .45rem; }
+.start-row button { margin-block: 0; }
+.notice-banner { margin-top: .85rem; padding: .7rem .95rem; border-radius: .7rem; background: #fff7e6; color: #5c3a00; border: 1px solid #e6c68a; font-weight: 550; }
+noscript { display: block; margin-top: .85rem; padding: .7rem .95rem; border-radius: .7rem; background: #fde8e8; color: #7f1d1d; border: 1px solid #f5bcbc; font-weight: 600; }
 label, dt { display: block; font-weight: 650; margin-top: .75rem; color: #15243b; }
 dd { margin-inline-start: 0; overflow-wrap: anywhere; }
 input, select, button { box-sizing: border-box; max-width: 100%; font: inherit; min-height: 2.75rem; padding: .5rem .85rem; border: 1px solid #657591; border-radius: .55rem; }
@@ -25,6 +31,8 @@ input, select { background: #fff; color: #15243b; }
 input { width: 28rem; }
 button { margin-block: .75rem .25rem; color: #fff; background: #234477; border-color: #234477; font-weight: 650; cursor: pointer; }
 button:hover:not(:disabled) { background: #1b355f; border-color: #1b355f; }
+button.danger { background: #fff; color: #7f1d1d; border-color: #991b1b; }
+button.danger:hover:not(:disabled) { background: #fde8e8; border-color: #7f1d1d; }
 button:disabled { background: #e4eaf5; color: #455470; border-color: #cbd5e6; cursor: default; }
 .actions { display: flex; flex-wrap: wrap; gap: .55rem; }
 .key-facts, .results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem 1.4rem; margin-block: .85rem; }
@@ -81,6 +89,7 @@ function equal(left, right) {
 
 export function target(request, authority) {
   if (request.headers.host !== authority) throw new HttpError(421);
+  if (request.url === "/favicon.ico") throw new HttpError(404);
   const match = /^(\/[a-z/-]*)(?:\?lang=(bg|en))?$/.exec(request.url ?? "");
   if (!match) throw new HttpError(400);
   return { path: match[1], lang: match[2] ?? "bg" };
@@ -227,6 +236,9 @@ function swapLanguage() {
   for (const link of document.querySelectorAll("[data-locale]")) {
     if (link.lang === lang) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
+  }
+  if (location.pathname === "/") {
+    history.replaceState(null, "", "/?lang=" + lang);
   }
   replacement.dispatchEvent(new Event("translated", { bubbles: true }));
 }

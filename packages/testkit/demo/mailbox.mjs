@@ -155,23 +155,30 @@ export function createMailbox({ now = Date.now, handoff = () => true } = {}) {
 const COPY = {
   bg: {
     title: "Пощенска кутия", empty: "Въведете данните за еднократен прочит, които сте получили от подателя.",
-    populated: "Известието е доставено.",
+    populated: "Еднократното известие е отворено.",
     refused: "Достъпът до известието е отказан.",
+    sessionExpired: "Достъпът до известието е отказан. Сесията на браузъра е изтекла — върнете се на началната страница и опитайте отново.",
     expired: "Срокът на еднократния код изтече. Поискайте нов код от подателя на известието.",
     error: "Заявката не може да бъде обработена.", run: "Код на сесията",
-    destination: "Адрес на пощенската кутия", challenge: "Еднократен код", read: "Прочети известието",
+    destination: "Код на пощенската кутия", challenge: "Еднократен код",
+    hint22: "22 знака", hint43: "43 знака",
+    read: "Прочети известието", checking: "Проверка…",
     heading: "Известие за прекратен достъп", notice: "Достъпът до портфейла от това устройство е окончателно прекратен.",
+    oneTimeWarning: "Това известие се показва само веднъж и не може да бъде отворено отново със същия код.",
     another: "Прочети друго известие", home: "Към началната страница",
     effect: "Прочитането на известието не възстановява портфейла.",
   },
   en: {
     title: "Mailbox", empty: "Enter the one-time reading details you received from the sender.",
-    populated: "The notice was delivered.",
+    populated: "One-time notice opened.",
     refused: "Access to the notice was refused.",
+    sessionExpired: "Access to the notice was refused. Your browser session has expired — return to the start page and try again.",
     expired: "The one-time code has expired. Ask the sender for a new code.",
-    error: "The request could not be processed.", run: "Session code", destination: "Mailbox address",
-    challenge: "One-time code", read: "Read notice", heading: "Revocation notice",
+    error: "The request could not be processed.", run: "Session code", destination: "Mailbox code",
+    challenge: "One-time code", hint22: "22 characters", hint43: "43 characters",
+    read: "Read notice", checking: "Checking…", heading: "Revocation notice",
     notice: "This device's access to the wallet has been permanently revoked.",
+    oneTimeWarning: "This notice is shown once and cannot be reopened with the same code.",
     another: "Read another notice", home: "Return to the start page",
     effect: "Reading this notice does not restore the wallet.",
   },
@@ -190,9 +197,15 @@ function enableRead() {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (button.disabled) return;
-    const body = new URLSearchParams(new FormData(form));
+    const fields = new FormData(form);
+    for (const name of ["run_id", "destination", "challenge"]) {
+      const value = fields.get(name);
+      if (typeof value === "string") fields.set(name, value.trim());
+    }
+    const body = new URLSearchParams(fields);
     form.reset();
     button.disabled = true;
+    button.textContent = form.dataset.checking;
     form.closest("main").setAttribute("aria-busy", "true");
     try {
       const result = await fetch(form.action, {
@@ -235,7 +248,18 @@ function enableRead() {
       main.removeAttribute("aria-busy");
       main.querySelector("[role=status]").textContent = form.dataset.error;
       main.dataset.state = "error";
+      const altMain = document.querySelector("#alternate")?.content?.firstElementChild;
+      const altForm = altMain?.querySelector("form");
+      if (altMain && altForm) {
+        altMain.removeAttribute("aria-busy");
+        const altStatus = altMain.querySelector("[role=status]");
+        if (altStatus) altStatus.textContent = altForm.dataset.error;
+        altMain.dataset.state = "error";
+        const altButton = altForm.querySelector("button");
+        if (altButton) altButton.textContent = altForm.dataset.read;
+      }
       main.focus();
+      button.textContent = form.dataset.read;
       button.disabled = false;
     }
   });
@@ -245,23 +269,26 @@ enableRead();
 `;
 const VIEW_CSP = [viewCsp(READ_SCRIPT), "connect-src 'self'"];
 
-function render(lang, state, csrf, notice) {
+function render(lang, state, csrf, notice, messageKey = state) {
   const view = (lang) => {
     const copy = COPY[lang];
     const content = notice
     ? `<article aria-labelledby="notice"><h2 id="notice">${copy.heading}</h2>
-<p id="notice-body">${copy.notice}</p><p>${copy.effect}</p><a class="recovery" href="/?lang=${lang}">${copy.another}</a></article>`
-    : csrf && `<form action="/read?lang=${lang}" method="post" autocomplete="off" data-error="${copy.error}">
+<p id="notice-body">${copy.notice}</p><p>${copy.effect}</p><p class="notice-banner">${copy.oneTimeWarning}</p><a class="recovery" href="/?lang=${lang}">${copy.another}</a></article>`
+    : csrf && `<form action="/read?lang=${lang}" method="post" autocomplete="off" data-error="${copy.error}" data-checking="${copy.checking}" data-read="${copy.read}">
 ${hidden("csrf", csrf)}${hidden("read_action", READ_ACTION)}
 <label for="run_id">${copy.run}</label>
-<input id="run_id" name="run_id" required minlength="22" maxlength="22" spellcheck="false" autocapitalize="off">
+<p id="run_id-hint" class="hint">${copy.hint22}</p>
+<input id="run_id" name="run_id" class="code-input" aria-describedby="run_id-hint" required minlength="22" maxlength="26" spellcheck="false" autocapitalize="off">
 <label for="destination">${copy.destination}</label>
-<input id="destination" name="destination" required minlength="22" maxlength="22" spellcheck="false" autocapitalize="off">
+<p id="destination-hint" class="hint">${copy.hint22}</p>
+<input id="destination" name="destination" class="code-input" aria-describedby="destination-hint" required minlength="22" maxlength="26" spellcheck="false" autocapitalize="off">
 <label for="challenge">${copy.challenge}</label>
-<input id="challenge" name="challenge" type="password" required minlength="43" maxlength="43" autocomplete="off" spellcheck="false">
+<p id="challenge-hint" class="hint">${copy.hint43}</p>
+<input id="challenge" name="challenge" type="password" class="code-input" aria-describedby="challenge-hint" required minlength="43" maxlength="47" autocomplete="off" spellcheck="false">
 <div><button disabled>${copy.read}</button></div></form>
 <noscript>${lang === "bg" ? "Еднократният прочит изисква JavaScript." : "One-time reading requires JavaScript."}</noscript>`;
-    return { title: copy.title, message: copy[state], content: content || `<a class="recovery" href="/?lang=${lang}">${copy.home}</a>` };
+    return { title: copy.title, message: copy[messageKey], content: content || `<a class="recovery" href="/?lang=${lang}">${copy.home}</a>` };
   };
   return page({ lang, state, view, script: READ_SCRIPT });
 }
@@ -300,7 +327,8 @@ export function createMailboxHandler({ origin = MAILBOX_ORIGIN, key, now = Date.
     } catch (error) {
       const { status, state } = viewError(error);
       if (api) return sendJson(response, status, { error: state });
-      return send(response, status, render(lang, state, csrf), "text/html", VIEW_CSP);
+      const messageKey = status === 403 && !csrf ? "sessionExpired" : state;
+      return send(response, status, render(lang, state, csrf, undefined, messageKey), "text/html", VIEW_CSP);
     }
   };
 }

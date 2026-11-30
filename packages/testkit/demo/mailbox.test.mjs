@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import net from "node:net";
 import test from "node:test";
 import { createMailbox, READ_ACTION } from "./mailbox.mjs";
+import { createSmtpHandoff, sendSmtpMail } from "./smtp.mjs";
 import { opaque } from "./http.mjs";
 import { delivered, noticeInput, subject } from "./test-fixture.mjs";
 
@@ -200,4 +202,150 @@ test("mailbox binds Origin, CSRF, authority and read action and exposes no looku
   assert.match(result.headers.get("content-security-policy"), /default-src 'none'.*frame-ancestors 'none'.*form-action 'self'/);
   for (const header of ["set-cookie", "location", "access-control-allow-origin"]) assert.equal(result.headers.get(header), null);
   assert.ok(!(await result.text()).includes(access.challenge));
+});
+
+async function startMockSmtp(t, { rejectRcpt = false } = {}) {
+  const commands = [];
+  let messageData = "";
+  const sockets = new Set();
+  let resolveDone;
+  const done = new Promise((resolve) => { resolveDone = resolve; });
+
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    let buffer = "";
+    let inData = false;
+    socket.write("220 127.0.0.1 ESMTP\r\n");
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf-8");
+      while (true) {
+        if (inData) {
+          const endIdx = buffer.indexOf("\r\n.\r\n");
+          if (endIdx === -1) break;
+          messageData = buffer.slice(0, endIdx);
+          buffer = buffer.slice(endIdx + 5);
+          inData = false;
+          socket.write("250 2.0.0 OK queued\r\n");
+          resolveDone();
+          continue;
+        }
+        const lineIdx = buffer.indexOf("\r\n");
+        if (lineIdx === -1) break;
+        const line = buffer.slice(0, lineIdx);
+        buffer = buffer.slice(lineIdx + 2);
+        commands.push(line);
+        if (/^EHLO\b/i.test(line)) {
+          socket.write("250-127.0.0.1\r\n250 AUTH PLAIN\r\n");
+        } else if (/^AUTH PLAIN\b/i.test(line)) {
+          socket.write("235 2.7.0 Authentication successful\r\n");
+        } else if (/^MAIL FROM:/i.test(line)) {
+          socket.write("250 2.1.0 OK\r\n");
+        } else if (/^RCPT TO:/i.test(line)) {
+          if (rejectRcpt) {
+            socket.write("550 5.1.1 Mailbox unavailable\r\n");
+            resolveDone();
+          } else {
+            socket.write("250 2.1.5 OK\r\n");
+          }
+        } else if (/^DATA$/i.test(line)) {
+          inData = true;
+          socket.write("354 End data with <CR><LF>.<CR><LF>\r\n");
+        } else if (/^QUIT$/i.test(line)) {
+          socket.write("221 2.0.0 Bye\r\n");
+          socket.end();
+        } else {
+          socket.write("502 Command not implemented\r\n");
+        }
+      }
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  return { port: server.address().port, commands, getMessage: () => messageData, done };
+}
+
+test("SMTP handoff delivers bilingual notice over real loopback SMTP with AUTH PLAIN", async (t) => {
+  const smtp = await startMockSmtp(t);
+  let time = start;
+  const handoff = createSmtpHandoff({
+    BGOW_SMTP_HOST: "127.0.0.1",
+    BGOW_SMTP_PORT: String(smtp.port),
+    BGOW_SMTP_FROM: "noreply@bg-open-wallet.test",
+    BGOW_SMTP_TO: "holder@bg-open-wallet.test",
+    BGOW_SMTP_USER: "demo-user",
+    BGOW_SMTP_PASS: "demo-secret",
+    BGOW_SMTP_SECURE: "plain",
+  });
+  const mailbox = createMailbox({ now: () => time, handoff });
+  const input = noticeInput(time);
+  const binding = bindingFor(input);
+  mailbox.enqueue(input);
+  mailbox.tick();
+  await smtp.done;
+  for (let i = 0; i < 20 && mailbox.receipt(binding).state === "HANDED_OFF"; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(mailbox.receipt(binding), { state: "DELIVERED", attempts: 1 });
+  const expectedAuth = `AUTH PLAIN ${Buffer.from("\0demo-user\0demo-secret", "utf-8").toString("base64")}`;
+  assert.equal(smtp.commands[0], "EHLO bg-open-wallet.local");
+  assert.equal(smtp.commands[1], expectedAuth);
+  assert.equal(smtp.commands[2], "MAIL FROM:<noreply@bg-open-wallet.test>");
+  assert.equal(smtp.commands[3], "RCPT TO:<holder@bg-open-wallet.test>");
+  assert.equal(smtp.commands[4], "DATA");
+  const message = smtp.getMessage();
+  assert.match(message, /From: <noreply@bg-open-wallet\.test>/);
+  assert.match(message, /To: <holder@bg-open-wallet\.test>/);
+  assert.match(message, /Subject: =\?UTF-8\?B\?/);
+  assert.ok(message.includes("Достъпът до портфейла от това устройство е окончателно прекратен."));
+  assert.ok(message.includes("This device's access to the wallet has been permanently revoked."));
+});
+
+test("SMTP 550 error transitions mailbox delivery to FAILED_RETRYABLE", async (t) => {
+  const smtp = await startMockSmtp(t, { rejectRcpt: true });
+  await assert.rejects(() => sendSmtpMail({
+    host: "127.0.0.1",
+    port: smtp.port,
+    from: "noreply@bg-open-wallet.test",
+    to: "missing@bg-open-wallet.test",
+    subject: "Test",
+    body: "Body",
+    secure: "plain",
+  }), /SMTP error 550/);
+
+  const smtpForMailbox = await startMockSmtp(t, { rejectRcpt: true });
+  let time = start;
+  const handoff = createSmtpHandoff({
+    BGOW_SMTP_HOST: "127.0.0.1",
+    BGOW_SMTP_PORT: String(smtpForMailbox.port),
+    BGOW_SMTP_FROM: "noreply@bg-open-wallet.test",
+    BGOW_SMTP_TO: "missing@bg-open-wallet.test",
+    BGOW_SMTP_SECURE: "plain",
+  });
+  const mailbox = createMailbox({ now: () => time, handoff });
+  const input = noticeInput(time);
+  const binding = bindingFor(input);
+  mailbox.enqueue(input);
+  mailbox.tick();
+  await smtpForMailbox.done;
+  for (let i = 0; i < 20 && mailbox.receipt(binding).state === "HANDED_OFF"; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(mailbox.receipt(binding), { state: "FAILED_RETRYABLE", attempts: 1 });
+});
+
+test("sendSmtpMail fails closed for plaintext SMTP on non-loopback hosts", async () => {
+  await assert.rejects(() => sendSmtpMail({
+    host: "smtp.example.test",
+    port: 25,
+    from: "noreply@bg-open-wallet.test",
+    to: "holder@bg-open-wallet.test",
+    subject: "Test",
+    body: "Body",
+    secure: "plain",
+  }), /Plaintext SMTP is only permitted for loopback hosts/);
 });

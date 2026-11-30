@@ -7,20 +7,33 @@ struct FullFeaturesView: View {
 
     var body: some View {
         WalletPage {
-            WalletSectionTitle("full.title")
-            if !model.state.snapshot.isActive && model.state.mode == .demo {
-                WalletStatus(key: "error.ACTIVATION_PENDING", icon: "lock")
-                WalletAction(key: "activation.start") { model.open(.activation) }
+            if !model.state.snapshot.isActive {
+                WalletCard {
+                    WalletStatus(key: "error.ACTIVATION_PENDING", icon: "lock", tint: .orange)
+                    WalletAction(key: "activation.start") { model.open(.activation) }
+                }
             }
             ForEach(FullFeature.allCases, id: \.self) { feature in
+                let demoOnly = model.state.mode == .live && isDemoOnly(feature)
                 WalletCard {
-                    WalletRow(key: "full." + feature.rawValue, icon: icon(feature)) { model.open(.feature(feature)) }
+                    WalletRow(
+                        key: "full." + feature.rawValue,
+                        icon: icon(feature),
+                        badgeKey: demoOnly ? "full.demoOnly" : nil,
+                        disabled: demoOnly
+                    ) {
+                        model.open(.feature(feature))
+                    }
                     WalletLabel("full." + feature.rawValue + ".detail").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
         }
         .navigationTitle(walletText("full.title", language))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func isDemoOnly(_ feature: FullFeature) -> Bool {
+        feature != .issuers && feature != .browser
     }
 
     private func icon(_ feature: FullFeature) -> String {
@@ -46,8 +59,8 @@ struct FullFeatureView: View {
             DisclosureConsentView(model: model, browserOnly: true)
         } else {
             WalletPage {
-                WalletSectionTitle("full." + feature.rawValue)
                 WalletLabel("full." + feature.rawValue + ".detail").foregroundStyle(.secondary)
+                WalletProblem(model: model)
                 switch feature {
                 case .issuers: IssuerPickerView(model: model)
                 case .peer: PeerExchangeView(model: model)
@@ -57,7 +70,6 @@ struct FullFeatureView: View {
                 case .migration: MigrationView(model: model)
                 case .browser: EmptyView()
                 }
-                WalletProblem(model: model)
             }
             .navigationTitle(walletText("full." + feature.rawValue, language))
             .navigationBarTitleDisplayMode(.inline)

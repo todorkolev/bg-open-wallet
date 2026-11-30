@@ -66,6 +66,17 @@ bound and owns the in-memory retries and receipt. Challenge issuance is limited
 to one per delivered notice. The deployment origin defaults to
 `https://mailbox.bg-open-wallet.test`.
 
+### Optional SMTP handoff
+
+By default, queued notices are acknowledged in memory. To hand off the
+bilingual lifecycle notice template to a real SMTP server, configure:
+
+- `BGOW_SMTP_HOST`: SMTP server hostname (enables SMTP delivery when set).
+- `BGOW_SMTP_FROM` / `BGOW_SMTP_TO`: Sender and recipient addresses (required when `BGOW_SMTP_HOST` is set).
+- `BGOW_SMTP_PORT`: Server port (defaults to `465` for `tls`, `587` otherwise).
+- `BGOW_SMTP_USER` / `BGOW_SMTP_PASS`: Optional `AUTH PLAIN` credentials.
+- `BGOW_SMTP_SECURE`: `starttls` (default), `tls` (default on port `465`), or `plain` (permitted for loopback hosts only).
+
 ## Payment
 
 ```sh

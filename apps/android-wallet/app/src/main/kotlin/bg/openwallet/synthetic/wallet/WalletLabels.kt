@@ -4,8 +4,9 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import bg.openwallet.androidwallet.*
-import bg.openwallet.synthetic.wallet.gateway.FullIssue
 import bg.openwallet.synthetic.wallet.gateway.CredentialKind
+import bg.openwallet.synthetic.wallet.gateway.DisclosureIssue
+import bg.openwallet.synthetic.wallet.gateway.FullIssue
 import bg.openwallet.synthetic.wallet.gateway.FullIssuer
 import bg.openwallet.synthetic.wallet.net.LiveIssue
 
@@ -17,6 +18,35 @@ internal sealed interface FullFlowProblem {
 }
 
 @StringRes
+internal fun FullFlowProblem.title(): Int = when (this) {
+    is FullFlowProblem.Operation -> when (reason) {
+        FullIssue.MISSING_FACTOR, FullIssue.INVALID_PIN, FullIssue.PIN_LOCKED -> R.string.error_pin_title
+        FullIssue.REQUEST_EXPIRED -> R.string.refusal_expired_title
+        FullIssue.CROSS_BORDER_ISSUANCE_BLOCKED,
+        FullIssue.PEER_UNTRUSTED, FullIssue.PEER_REVOKED, FullIssue.PEER_REPLAY, FullIssue.PEER_QUOTA_EXCEEDED,
+        FullIssue.PREDICATE_REPLAY, FullIssue.INVALID_REQUEST_SIGNATURE, FullIssue.ALTERED_PAYMENT,
+        FullIssue.DUPLICATE_JTI, FullIssue.KEY_CLONING_FORBIDDEN -> R.string.refusal_title
+        else -> R.string.error_action_unavailable
+    }
+    is FullFlowProblem.Catalogue -> when (reason) {
+        CatalogueAdmissionReason.INVALID_SIGNATURE, CatalogueAdmissionReason.DIGEST_MISMATCH,
+        CatalogueAdmissionReason.ROLLBACK, CatalogueAdmissionReason.CONFLICT,
+        CatalogueAdmissionReason.PROOF_BLOCKED -> R.string.refusal_title
+        else -> R.string.error_action_unavailable
+    }
+    is FullFlowProblem.Migration -> when (reason) {
+        MigrationReason.UNAUTHORIZED_ISSUER, MigrationReason.INVALID_SIGNATURE,
+        MigrationReason.OWNER_LOCK_MISMATCH -> R.string.refusal_title
+        MigrationReason.ISSUER_UNAVAILABLE, MigrationReason.STATUS_UNAVAILABLE -> R.string.error_connection_title
+        else -> R.string.error_action_unavailable
+    }
+    is FullFlowProblem.Connection -> when (reason) {
+        LiveIssue.FLOW_UNAVAILABLE -> R.string.error_action_unavailable
+        else -> R.string.error_connection_title
+    }
+}
+
+@StringRes
 internal fun FullFlowProblem.label(): Int = when (this) {
     is FullFlowProblem.Operation -> reason.label()
     is FullFlowProblem.Catalogue -> reason.label()
@@ -25,7 +55,7 @@ internal fun FullFlowProblem.label(): Int = when (this) {
 }
 
 @StringRes
-private fun FullIssue.label(): Int = when (this) {
+internal fun FullIssue.label(): Int = when (this) {
     FullIssue.ACTIVATION_REQUIRED -> R.string.full_activation_required
     FullIssue.CROSS_BORDER_ISSUANCE_BLOCKED -> R.string.full_foreign_blocked
     FullIssue.PEER_UNTRUSTED, FullIssue.PEER_REVOKED -> R.string.full_peer_refused
@@ -37,7 +67,9 @@ private fun FullIssue.label(): Int = when (this) {
     FullIssue.PREDICATE_REPLAY, FullIssue.PEER_REPLAY, FullIssue.DUPLICATE_JTI -> R.string.full_already_used
     FullIssue.INVALID_REQUEST_SIGNATURE -> R.string.full_bad_signature
     FullIssue.ALTERED_PAYMENT -> R.string.full_altered_payment
-    FullIssue.MISSING_FACTOR, FullIssue.PIN_LOCKED -> R.string.full_factors_failed
+    FullIssue.MISSING_FACTOR -> R.string.full_factors_failed
+    FullIssue.PIN_LOCKED -> R.string.full_pin_locked
+    FullIssue.INVALID_PIN -> R.string.full_pin_invalid
     FullIssue.PSP_STATUS_UNAVAILABLE -> R.string.full_psp_unavailable
     FullIssue.MAX_UNITS_EXCEEDED -> R.string.full_units_limit
     FullIssue.KEY_CLONING_FORBIDDEN -> R.string.full_key_cloning
@@ -138,6 +170,25 @@ internal fun RightsRequestDisposition.label(): Int = when (this) {
 
 @StringRes
 internal fun FullIssuer.localizedLabel(): Int = fixtureLabel() ?: R.string.catalogue_live_issuer
+
+@StringRes
+internal fun DisclosureIssue.label(): Int = when (this) {
+    DisclosureIssue.OUTSIDE_REGISTRATION -> R.string.refusal_outside
+    DisclosureIssue.RETENTION_MISMATCH -> R.string.refusal_retention
+    DisclosureIssue.EXPIRED -> R.string.refusal_expired
+    DisclosureIssue.DENIED -> R.string.refusal_denied
+    DisclosureIssue.INTERMEDIARY_UNVERIFIED -> R.string.full_unverified_intermediary
+    DisclosureIssue.PID_REQUIRED -> R.string.refusal_pid
+    DisclosureIssue.CORE_REFUSAL -> R.string.refusal_core
+}
+
+@StringRes
+internal fun nonCompletionReasonLabel(reason: String): Int? = when (reason) {
+    "user_denied" -> R.string.refusal_denied
+    else -> FullIssue.entries.firstOrNull { it.name == reason }?.label()
+        ?: DisclosureIssue.entries.firstOrNull { it.name == reason }?.label()
+        ?: MigrationReason.entries.firstOrNull { it.name == reason }?.label()
+}
 
 @Composable
 internal fun credentialTypeName(type: String?): String = stringResource(when (type) {

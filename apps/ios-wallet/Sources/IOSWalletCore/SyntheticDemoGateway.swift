@@ -94,6 +94,11 @@ public final class EnrollmentKeyStaging: @unchecked Sendable {
     }
 }
 
+struct StoredPINHash: Codable, Equatable, Sendable {
+    let salt: Data
+    let hash: Data
+}
+
 struct DemoVault: Codable {
     var units: [WalletUnitSummary] = []
     var documents: [WalletDocument] = []
@@ -107,6 +112,7 @@ struct DemoVault: Codable {
     var ageProofs: [DemoAgeProof.Entry] = []
     var paymentReplay: [String: Date] = [:]
     var paymentPINFailures: [Date]?
+    var paymentPINHash: StoredPINHash?
     var migrationItems: [String: MigrationImportedItem] = [:]
     var migrationReissuance: [String: MigrationCredentialInfo] = [:]
 
@@ -233,12 +239,22 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
 
     public func snapshot() async -> WalletSnapshot {
         try? flushActivity()
+        let documents = vault.documents.map { document -> WalletDocument in
+            guard document.kind == .age else { return document }
+            return WalletDocument(
+                id: document.id, kind: document.kind, issuer: document.issuer,
+                issuedAt: document.issuedAt, expires: document.expires,
+                formats: document.formats, receipt: document.receipt,
+                count: document.count, remainingCount: max(0, document.count - vault.ageUses)
+            )
+        }
         let projections = vault.documents.compactMap { document in
             (try? credentialProjection(for: document)).map { (document.id, $0.claims) }
         }
-        return WalletSnapshot(activation: activation, documents: vault.documents,
+        return WalletSnapshot(activation: activation, documents: documents,
                               history: activityEntries.reversed(), units: vault.units, quarantine: journal.quarantine,
-                              documentClaims: Dictionary(projections, uniquingKeysWith: { first, _ in first }))
+                              documentClaims: Dictionary(projections, uniquingKeysWith: { first, _ in first }),
+                              hasPaymentPIN: vault.paymentPINHash != nil)
     }
 
     public func clearSession() async {

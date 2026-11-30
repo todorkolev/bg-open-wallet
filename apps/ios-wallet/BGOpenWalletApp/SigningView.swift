@@ -10,22 +10,28 @@ struct SigningView: View {
     @State private var review: WalletSigningReview?
     @State private var result: WalletSigningResult?
     @State private var exporting = false
+    @State private var saved = false
 
     var body: some View {
         WalletPage {
+            WalletProblem(model: model)
             if let result {
                 WalletCard {
                     WalletStatus(key: validationKey(result.validation),
-                                 icon: result.validation == .valid ? "checkmark.shield" : "exclamationmark.shield")
+                                 icon: result.validation == .valid ? "checkmark.shield" : "exclamationmark.shield",
+                                 tint: validationTint(result.validation))
                     WalletLabel("signing.effect")
                     DisclosureGroup(walletText("details.technical", language)) {
                         WalletField(key: "field.digest", value: result.digest)
                             .padding(.top, 8)
                     }
+                    if saved {
+                        WalletStatus(key: "file.saved", icon: "checkmark.circle", tint: .green)
+                    }
                     if result.validation == .valid {
                         WalletAction(key: "signing.save", icon: "square.and.arrow.down") { exporting = true }
                     }
-                    WalletAction(key: "action.done") { dismiss() }
+                    WalletAction(key: "action.done", prominent: false) { dismiss() }
                 }
             } else if let review {
                 WalletCard {
@@ -48,6 +54,7 @@ struct SigningView: View {
                             .padding(.top, 8)
                     }
                     WalletAction(key: "signing.authorize", icon: "signature", disabled: model.state.isRunning(.signing)) {
+                        saved = false
                         Task {
                             result = await model.perform(.signing) { gateway in
                                 let proof = try await SecureEnclaveOperationFacade.authorize(
@@ -73,7 +80,6 @@ struct SigningView: View {
                     Task { await prepare() }
                 }
             }
-            WalletProblem(model: model)
         }
         .navigationTitle(walletText("signing.title", language))
         .navigationBarTitleDisplayMode(.inline)
@@ -81,11 +87,15 @@ struct SigningView: View {
         .onDisappear { if result == nil { Task { await model.cancelSigning() } } }
         .fileExporter(isPresented: $exporting, document: result.map { SignedPDF(bytes: $0.pdf) },
                       contentType: .pdf, defaultFilename: "signed-wallet-document.pdf") { outcome in
-            if case let .failure(error) = outcome { model.reportIssue(error) }
+            switch outcome {
+            case .success: saved = true
+            case let .failure(error): model.reportIssue(error)
+            }
         }
     }
 
     private func prepare() async {
+        saved = false
         review = await model.perform(.signing) { try await $0.reviewSigning() }
     }
 
@@ -99,6 +109,14 @@ struct SigningView: View {
         case .invalid: "signing.invalid"
         case .indeterminate: "signing.indeterminate"
         case .invalidRevoked: "signing.revoked"
+        }
+    }
+
+    private func validationTint(_ validation: TypedValidationResult) -> Color {
+        switch validation {
+        case .valid: .green
+        case .indeterminate: .orange
+        case .invalid, .invalidRevoked: .red
         }
     }
 }
@@ -145,13 +163,26 @@ private struct LocalizedSampleDocumentPreview: View {
 private struct PDFPreview: UIViewRepresentable {
     let bytes: Data
 
+    @MainActor
+    final class Coordinator {
+        var lastBytes: Data?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
         view.autoScales = true
         view.displayMode = .singlePage
         view.document = PDFDocument(data: bytes)
+        context.coordinator.lastBytes = bytes
         return view
     }
 
-    func updateUIView(_ view: PDFView, context: Context) {}
+    func updateUIView(_ view: PDFView, context: Context) {
+        if context.coordinator.lastBytes != bytes {
+            view.document = PDFDocument(data: bytes)
+            context.coordinator.lastBytes = bytes
+        }
+    }
 }

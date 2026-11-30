@@ -197,7 +197,7 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
                         }
                     }
                 }
-                if (!compact) {
+                if (!compact || item.kind == CredentialKind.MEMBERSHIP) {
                     Text(issuerDisplay(item), color = WalletMint, style = MaterialTheme.typography.bodySmall)
                 }
                 Row(
@@ -206,8 +206,10 @@ internal fun CredentialCard(item: WalletCredential, compact: Boolean, onClick: (
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (expired) stringResource(R.string.credential_expired)
-                        else stringResource(R.string.valid_until, instantLabel(item.validUntil, dateOnly = true)),
+                        stringResource(
+                            if (expired) R.string.expired_on else R.string.valid_until,
+                            instantLabel(item.validUntil, dateOnly = true),
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = WalletIce,
                     )
@@ -275,6 +277,14 @@ internal fun CredentialDetailScreen(modifier: Modifier, item: WalletCredential, 
         TechnicalDetails("credential_technical_details") {
             item.receiptDigest?.let { InfoField(R.string.receipt_digest, it, "pid_receipt_digest") }
             Generation(item, MaterialTheme.colorScheme.onSurface, "poa_generation")
+            val batchCount = item.batchCount
+            if (batchCount != null && item.generation == null) {
+                InfoField(
+                    R.string.membership_batch_count_label,
+                    stringResource(R.string.membership_batch_count_value, batchCount),
+                    "membership_batch_count",
+                )
+            }
             if (item.kind == CredentialKind.PID) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PidFormat.entries.forEach { choice ->
@@ -288,10 +298,10 @@ internal fun CredentialDetailScreen(modifier: Modifier, item: WalletCredential, 
             val claims = if (item.kind == CredentialKind.PID) item.pidFormatClaims[format] ?: item.claims else item.claims
             claims.forEach { (id, value) -> InfoField(R.string.raw_claim_id, id + " · " + claimValue(value)) }
         }
-        ActionButton(R.string.delete_local, "credential_delete", secondary = true) { confirm = true }
+        ActionButton(R.string.delete_local, "credential_delete", secondary = true, destructive = true) { confirm = true }
     }
     if (confirm) Confirmation(R.string.delete_credential_title, R.string.delete_credential_warning, R.string.delete_local,
-        "credential_delete_confirm", { confirm = false }) { onDelete() }
+        "credential_delete_confirm", destructive = true, onDismiss = { confirm = false }) { onDelete() }
 }
 
 @Composable
@@ -299,6 +309,7 @@ internal fun ActivationScreen(
     modifier: Modifier,
     activation: ActivationProgress,
     session: WalletSession,
+    @androidx.annotation.StringRes continueLabel: Int = R.string.activation_go_documents,
     onDocuments: () -> Unit,
 ) {
     ScreenContent(modifier) {
@@ -307,12 +318,17 @@ internal fun ActivationScreen(
         if (activation.state == WalletUnitActivationState.OPERATIONAL) {
             InfoGroup(Modifier.testTag("activation_outcome").semantics { liveRegion = LiveRegionMode.Polite }) {
                 SectionHeading(R.string.activation_success)
-                activation.receipt?.let { InfoField(R.string.receipt_digest, it.receiptDigest) }
+                BodyText(R.string.activation_success_body)
             }
             if (activation.issue == ActivationIssue.REPLAY_REJECTED) BodyText(R.string.activation_replay_result)
-            ActionButton(R.string.activation_go_documents, "activation_documents", onClick = onDocuments)
+            ActionButton(continueLabel, "activation_documents", onClick = onDocuments)
             if (SYNTHETIC_UI) ActionButton(R.string.activation_replay_demo, "activation_replay", !session.busy, secondary = true) {
                 session.run { rejectActivationReplay() }
+            }
+            activation.receipt?.let { receipt ->
+                TechnicalDetails("activation_technical_details") {
+                    InfoField(R.string.receipt_digest, receipt.receiptDigest)
+                }
             }
         } else {
             if (activation.issue == ActivationIssue.UNIT_REVOKED) {
@@ -323,7 +339,7 @@ internal fun ActivationScreen(
                 Notice(R.string.state_cancelled, R.string.activation_cancelled_result, "activation_outcome")
             }
             InfoGroup {
-                if (SYNTHETIC_UI) Text(stringResource(R.string.activation_step, activation.step.ordinal + 1),
+                Text(stringResource(R.string.activation_step, activation.step.ordinal + 1),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                 when (activation.step) {
                     ActivationStep.DEVICE -> {
@@ -355,7 +371,8 @@ internal fun ActivationScreen(
                     }
                 }
             }
-            if (activation.state != WalletUnitActivationState.CANCELLED_NON_OPERATIONAL &&
+            if (activation.step != ActivationStep.DEVICE &&
+                activation.state != WalletUnitActivationState.CANCELLED_NON_OPERATIONAL &&
                 activation.issue != ActivationIssue.UNIT_REVOKED && !activation.activationSubmitted
             ) {
                 ActionButton(R.string.cancel, "activation_cancel", !session.busy, secondary = true) {
@@ -376,6 +393,7 @@ internal fun IssueScreen(
     onPid: (PidProgress?) -> Unit,
     onAge: (ProofOfAgeResult?) -> Unit,
     onDocuments: () -> Unit,
+    onIssuers: () -> Unit,
 ) {
     var demos by remember { mutableStateOf(false) }
     val hasPid = wallet.credentials.any { it.kind == CredentialKind.PID }
@@ -416,6 +434,9 @@ internal fun IssueScreen(
                     state == PidTransactionState.ACTIVE -> {
                         SectionHeading(R.string.pid_active, Modifier.testTag("pid_activation_result"))
                         ActionButton(R.string.activation_go_documents, "pid_documents", onClick = onDocuments)
+                        if (!hasAge) {
+                            ActionButton(R.string.add_another_document, "pid_add_another", secondary = true) { onPid(null) }
+                        }
                     }
                 }
                 if (state in setOf(PidTransactionState.MDOC_PENDING, PidTransactionState.SD_JWT_PENDING,
@@ -444,6 +465,17 @@ internal fun IssueScreen(
                         session.run(onDone = onAge) { issueProofOfAge() }
                     }
                 }
+            }
+            InfoGroup {
+                SectionHeading(R.string.full_issuers)
+                BodyText(R.string.full_issuers_intro)
+                ActionButton(
+                    R.string.full_issuers_open,
+                    "issue_open_catalogue",
+                    !session.busy,
+                    secondary = !(hasPid && hasAge),
+                    onClick = onIssuers,
+                )
             }
             if (SYNTHETIC_UI) ActionButton(R.string.issuance_failures, "issuance_scenarios", secondary = true) { demos = !demos }
             if (SYNTHETIC_UI && demos) InfoGroup {

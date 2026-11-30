@@ -98,13 +98,19 @@ internal class EncryptedDemoStorage(private val vault: EncryptedWalletStorage) :
         put("state", value.activationState.name)
         value.receipt?.let { put("activation", listOf(it.activationRequestId, it.activationBindingDigest, it.receiptDigest)) }
         put("full", with(value.full) {
-            mapOf(
-                "units" to unitKeys, "account" to account.orEmpty(), "consumedAgeOrdinal" to consumedAgeOrdinal,
-                "reminders" to migrationPreferences.reminders.toString(), "selectedState" to selectedState,
-                "receipt" to migrationReceipt.orEmpty(), "replay" to paymentReplay, "verifierUses" to verifierUses,
-                "migrationItems" to migrationItems.mapValues { (_, entry) -> encodeMigrationItem(entry) },
-                "paymentPinFailures" to paymentPinFailures,
-            )
+            buildMap {
+                put("units", unitKeys)
+                put("account", account.orEmpty())
+                put("consumedAgeOrdinal", consumedAgeOrdinal)
+                put("reminders", migrationPreferences.reminders.toString())
+                put("selectedState", selectedState)
+                put("receipt", migrationReceipt.orEmpty())
+                put("replay", paymentReplay)
+                put("verifierUses", verifierUses)
+                put("migrationItems", migrationItems.mapValues { (_, entry) -> encodeMigrationItem(entry) })
+                put("paymentPinFailures", paymentPinFailures)
+                paymentPinHash?.let { pin -> put("paymentPinHash", mapOf("salt" to pin.salt, "hash" to pin.hash)) }
+            }
         })
         put("credentials", value.credentials.map { credential ->
             when (credential) {
@@ -184,6 +190,9 @@ internal class EncryptedDemoStorage(private val vault: EncryptedWalletStorage) :
                         require(failures.size <= 5)
                     }
                 }.orEmpty(),
+                paymentPinHash = (it["paymentPinHash"] as? Map<*, *>)?.let { pin ->
+                    StoredPinHash(pin["salt"] as String, pin["hash"] as String)
+                },
             )
         } ?: FullWalletState()
         DemoWalletData(state, receipt, credentials, full)

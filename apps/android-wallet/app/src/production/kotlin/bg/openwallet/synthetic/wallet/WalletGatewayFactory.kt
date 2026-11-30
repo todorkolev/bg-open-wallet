@@ -5,6 +5,7 @@ import bg.openwallet.androidwallet.CatalogueCheckpointStore
 import bg.openwallet.androidwallet.PhysicalAndroidKeyBridge
 import bg.openwallet.synthetic.wallet.gateway.FullFlowGateway
 import bg.openwallet.synthetic.wallet.gateway.FullIssuer
+import bg.openwallet.synthetic.wallet.gateway.MigrationDocument
 import bg.openwallet.synthetic.wallet.gateway.PeerTrust
 import bg.openwallet.synthetic.wallet.gateway.WalletCredential
 import bg.openwallet.synthetic.wallet.gateway.WalletFlowGateway
@@ -28,7 +29,6 @@ import java.util.Base64
 
 internal const val SYNTHETIC_UI = false
 internal const val BUILD_QUALIFICATION = "NOT CERTIFIED"
-internal val paymentPinHint: String? get() = null
 
 internal class WalletGatewayFactory(
     private val application: Application,
@@ -111,6 +111,12 @@ internal fun FullIssuer.fixtureLabel(): Int? = null
 
 @Suppress("UNUSED_PARAMETER")
 internal fun disclosureRequesterLabel(value: String): Int? = null
+
+@Suppress("UNUSED_PARAMETER")
+internal fun rightsAuthorityLabel(value: String): Int? = null
+
+@Suppress("UNUSED_PARAMETER")
+internal fun migrationIssuerLabel(document: MigrationDocument): Int? = null
 
 @Suppress("UNUSED_PARAMETER")
 internal fun disclosureLawfulBasisLabel(value: String): Int? = null

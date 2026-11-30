@@ -187,12 +187,34 @@ extension SyntheticDemoGateway {
             defer { payment = flow }
             return try flow.authorize(review, hasPossession: true, pin: &mutablePIN,
                                       unsignedConfirmed: unsignedConfirmed, now: clock(),
-                                      failures: vault.paymentPINFailures ?? []) { failures in
+                                      failures: vault.paymentPINFailures ?? [],
+                                      storedPINHash: vault.paymentPINHash) { failures in
                 var next = vault
                 next.paymentPINFailures = failures
                 try saveVault(next)
             }
         }
+    }
+
+    public func configurePaymentPIN(currentPIN: Data?, newPIN: Data) async throws {
+        try requireActive()
+        var mutableCurrent = currentPIN.map { $0.withUnsafeBytes { Data($0) } }
+        var mutableNew = newPIN.withUnsafeBytes { Data($0) }
+        let hash = try PaymentFlow.configurePIN(
+            currentPIN: &mutableCurrent,
+            newPIN: &mutableNew,
+            storedHash: vault.paymentPINHash,
+            now: clock(),
+            failures: vault.paymentPINFailures ?? []
+        ) { failures in
+            var next = vault
+            next.paymentPINFailures = failures
+            try saveVault(next)
+        }
+        var next = vault
+        next.paymentPINHash = hash
+        next.paymentPINFailures = []
+        try saveVault(next)
     }
 
     public func acceptPayment(_ response: PaymentAuthorization, status: PaymentStatus) async throws -> PaymentOutcome {

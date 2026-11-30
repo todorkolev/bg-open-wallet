@@ -25,6 +25,11 @@
       <li id="step-2" data-copy="stepWallet">2. Портфейл</li>
       <li id="step-3" data-copy="stepResult">3. Резултат</li>
     </ol>
+    <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
+    <p id="error" role="alert"></p>
+    <div id="capabilities-retry" class="actions" hidden>
+      <button id="retry-capabilities" type="button" data-copy="tryAgain">Опитай отново</button>
+    </div>
     <section id="request-panel" aria-labelledby="request-heading">
       <h2 id="request-heading" data-copy="choose">Изберете проверка</h2>
       <form id="request">
@@ -42,6 +47,7 @@
             <dt data-copy="retention">Срок за изтриване</dt><dd id="retention"></dd>
           </dl>
         </div>
+        <p id="membership-note" class="hint" data-copy="membershipNote" hidden>Тази проверка се стартира от сайта на услугата за членство.</p>
         <div id="request-actions" class="actions">
           <button type="submit" id="start" data-copy="start" disabled>Продължи с портфейл</button>
           <a id="membership-site" href="https://membership.rp.bg-open-wallet.test/#membership" data-copy="membershipSite" hidden>Към сайта за проверка на членство</a>
@@ -51,7 +57,7 @@
     </section>
     <section id="assisted" aria-labelledby="assisted-heading" hidden>
       <h2 id="assisted-heading" data-copy="assisted">Достъпна алтернатива</h2>
-      <p data-copy="assistedHelp">Можете да завършите демонстрацията без портфейл и без да предоставяте лични данни.</p>
+      <p data-copy="assistedHelp">Можете да продължите без портфейл и без да предоставяте лични данни.</p>
       <div class="actions">
         <button id="complete-assisted" type="button" data-copy="completeAssisted">Продължи без портфейл</button>
         <button id="leave-assisted" type="button" class="secondary" data-copy="back">Назад</button>
@@ -60,25 +66,26 @@
     <section id="engagement" aria-labelledby="engagement-heading" hidden>
       <h2 id="engagement-heading" data-copy="waiting">Изчакваме портфейла</h2>
       <p><span data-copy="expires">Заявката изтича в</span> <time id="deadline"></time></p>
-      <p id="scan" data-copy="scan" hidden>Сканирайте кода с портфейла си.</p>
+      <p id="scan" data-copy="scan" hidden>Сканирайте QR кода с портфейла на телефона си или използвайте „Отвори в портфейла“, ако портфейлът е на това устройство.</p>
       <div id="wallet-qr"></div>
       <div class="actions">
         <a id="wallet" data-copy="open" hidden>Отвори в портфейла</a>
         <button id="browser" type="button" data-copy="openBrowser" hidden>Избери удостоверения в браузъра</button>
-        <button id="retry" type="button" class="secondary" data-copy="retry" hidden>Провери отново</button>
-        <button id="cancel" type="button" class="secondary" data-copy="cancel">Отмени заявката</button>
+        <button id="retry" type="button" data-copy="retry" hidden>Провери отново</button>
+        <button id="cancel" type="button" class="secondary danger" data-copy="cancel">Отмени заявката</button>
       </div>
       <details id="wallet-payload" hidden>
         <summary data-copy="payload">Данни за QR код</summary>
-        <code id="payload"></code>
+        <div class="payload-box">
+          <code id="payload"></code>
+          <button id="copy-payload" type="button" class="secondary" data-copy="copy">Копирай</button>
+        </div>
       </details>
     </section>
     <section id="result" aria-labelledby="result-heading" hidden>
       <h2 id="result-heading" tabindex="-1" data-copy="result">Резултат</h2>
       <dl id="findings"></dl>
     </section>
-    <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
-    <p id="error" role="alert"></p>
   </main>
 </body>
 </html>

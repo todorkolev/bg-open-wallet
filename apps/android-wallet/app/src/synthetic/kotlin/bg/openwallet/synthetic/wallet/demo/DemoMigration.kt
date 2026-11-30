@@ -26,7 +26,12 @@ internal class DemoMigration(
 ) {
     fun documents(): List<MigrationDocument> = wallet().credentials.map { credential ->
         val projected = credential.project()
-        MigrationDocument(projected.id, projected.kind, DemoMigrationIssuer.canTransfer(credential))
+        MigrationDocument(
+            projected.id,
+            projected.kind,
+            DemoMigrationIssuer.canTransfer(credential),
+            issuerLabel = projected.issuer.takeIf { projected.kind == CredentialKind.MEMBERSHIP },
+        )
     }
 
     fun export(

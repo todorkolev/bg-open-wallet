@@ -106,6 +106,10 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
     var error by mutableStateOf<Int?>(null)
         private set
 
+    fun clearError() {
+        error = null
+    }
+
     init { open() }
 
     fun open() = execute(failure = R.string.vault_failed, onDone = { wallet = it }) {

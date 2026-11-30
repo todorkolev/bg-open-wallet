@@ -32,7 +32,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -91,9 +94,11 @@ internal fun WalletApp(
     val sharePage = if (shareFromFull) WalletScreen.FULL_FLOW else WalletScreen.SHARE
     val projection = remember(locale) { ShellProjection(locale) }
     val wallet = session.wallet
+    var confirmCancelActivation by remember { mutableStateOf(false) }
 
     fun open(destination: WalletScreen) {
         if (session.busy) return
+        session.clearError()
         if (screen in tabs) origin = screen
         screen = destination
     }
@@ -154,13 +159,20 @@ internal fun WalletApp(
     }
     fun back() {
         if (session.busy) return
+        session.clearError()
         when (screen) {
             WalletScreen.ACTIVATION -> {
                 val destination = activationReturn ?: origin
-                if (wallet?.activation?.state == WalletUnitActivationState.OPERATIONAL ||
-                    wallet?.activation?.activationSubmitted == true ||
-                    wallet?.activation?.step == ActivationStep.DEVICE) screen = destination
-                else session.run(onDone = { screen = destination }) { cancelActivation() }
+                val act = wallet?.activation
+                if (act?.state == WalletUnitActivationState.OPERATIONAL ||
+                    act?.state == WalletUnitActivationState.CANCELLED_NON_OPERATIONAL ||
+                    act?.issue == ActivationIssue.UNIT_REVOKED ||
+                    act?.activationSubmitted == true ||
+                    act?.step == ActivationStep.DEVICE) {
+                    screen = destination
+                } else {
+                    confirmCancelActivation = true
+                }
             }
             WalletScreen.FULL_HUB -> screen = origin
             WalletScreen.FULL_FLOW -> session.run(onDone = {
@@ -211,7 +223,12 @@ internal fun WalletApp(
                         tabs.forEach { destination ->
                             NavigationBarItem(
                                 selected = screen == destination,
-                                onClick = { if (!session.busy) screen = destination },
+                                onClick = {
+                                    if (!session.busy) {
+                                        session.clearError()
+                                        screen = destination
+                                    }
+                                },
                                 modifier = Modifier.testTag("${destination.tag}_tab"),
                                 icon = { WalletIcon(destination.icon) },
                                 label = { Text(stringResource(destination.label)) },
@@ -228,7 +245,12 @@ internal fun WalletApp(
                         tabs.forEach { destination ->
                             NavigationRailItem(
                                 selected = screen == destination,
-                                onClick = { if (!session.busy) screen = destination },
+                                onClick = {
+                                    if (!session.busy) {
+                                        session.clearError()
+                                        screen = destination
+                                    }
+                                },
                                 modifier = Modifier.testTag("${destination.tag}_tab"),
                                 icon = { WalletIcon(destination.icon) },
                                 label = { Text(stringResource(destination.label)) },
@@ -257,6 +279,7 @@ internal fun WalletApp(
                                 else {
                                     ActionButton(R.string.try_again, onClick = session::open)
                                     ActionButton(R.string.tab_settings, "open_connection_settings", secondary = true) {
+                                        session.clearError()
                                         screen = WalletScreen.SETTINGS
                                     }
                                 }
@@ -268,7 +291,12 @@ internal fun WalletApp(
                                     ::issue, ::showShare, ::openSigning, { open(WalletScreen.FULL_HUB) },
                                     { detail = it; open(WalletScreen.DOCUMENT) },
                                     { recordId = it; open(WalletScreen.HISTORY_DETAIL) },
-                                    { if (!session.busy) screen = WalletScreen.HISTORY },
+                                    {
+                                        if (!session.busy) {
+                                            session.clearError()
+                                            screen = WalletScreen.HISTORY
+                                        }
+                                    },
                                     { flow ->
                                         when (flow) {
                                             CriticalFlow.UNIT_ACTIVATION -> showActivation()
@@ -292,22 +320,39 @@ internal fun WalletApp(
                                 }
                                 WalletScreen.ACTIVATION -> ActivationScreen(
                                     modifier, wallet.activation, session,
-                                    { screen = activationReturn ?: WalletScreen.DOCUMENTS },
+                                    continueLabel = if (activationReturn == WalletScreen.FULL_HUB) R.string.activation_continue
+                                        else R.string.activation_go_documents,
+                                    onDocuments = {
+                                        session.clearError()
+                                        screen = activationReturn ?: WalletScreen.DOCUMENTS
+                                    },
                                 )
                                 WalletScreen.ISSUE -> IssueScreen(
                                     modifier, wallet, session, pid, age, { pid = it }, { age = it },
-                                    { screen = WalletScreen.DOCUMENTS },
+                                    onDocuments = {
+                                        session.clearError()
+                                        screen = WalletScreen.DOCUMENTS
+                                    },
+                                    onIssuers = { openFull(FullDestination.ISSUERS, WalletScreen.ISSUE) },
                                 )
-                                WalletScreen.SHARE -> ShareRequestScreen(modifier, onRequest = ::request)
+                                WalletScreen.SHARE -> ShareRequestScreen(modifier, busy = session.busy, onRequest = ::request)
                                 WalletScreen.FULL_HUB -> FullHub(modifier, wallet, ::showActivation) { openFull(it) }
                                 WalletScreen.FULL_FLOW -> androidx.compose.runtime.key(fullDestination) {
                                     val actions = session.fullActions
                                     when (fullDestination) {
-                                        FullDestination.ISSUERS -> IssuerPicker(modifier, wallet, actions, session.connectionMode)
+                                        FullDestination.ISSUERS -> IssuerPicker(
+                                            modifier, wallet, actions, session.connectionMode,
+                                            onDocuments = {
+                                                session.run(onDone = {
+                                                    session.fullActions.clearIssue()
+                                                    screen = WalletScreen.DOCUMENTS
+                                                }) { full.clearFullSession() }
+                                            },
+                                        )
                                         FullDestination.PEER -> PeerScreen(modifier, actions)
-                                        FullDestination.PREDICATE -> PredicateScreen(modifier, actions, session.connectionMode)
-                                        FullDestination.PAYMENT -> PaymentScreen(modifier, actions)
-                                        FullDestination.BROWSER -> ShareRequestScreen(modifier, browserOnly = true, onRequest = ::request)
+                                        FullDestination.PREDICATE -> PredicateScreen(modifier, actions, session.connectionMode, ::back)
+                                        FullDestination.PAYMENT -> PaymentScreen(modifier, wallet, actions, session.connectionMode, ::back)
+                                        FullDestination.BROWSER -> ShareRequestScreen(modifier, browserOnly = true, busy = session.busy, onRequest = ::request)
                                         FullDestination.DEVICE -> SecondUnitScreen(modifier, wallet, actions) {
                                             openFull(FullDestination.MIGRATION, fullReturn)
                                         }
@@ -342,6 +387,10 @@ internal fun WalletApp(
                                     val refusal = session.journey as WalletJourney.Refused
                                     PresentationRefusalScreen(modifier, refusal.request,
                                         onReport = if (refusal.reported) null else { { rights(HandoffKind.BLOCKED_REQUEST) } },
+                                        onIssue = {
+                                            session.transition(WalletJourney.Idle)
+                                            issue()
+                                        },
                                         onDone = {
                                             session.transition(WalletJourney.Idle)
                                             screen = sharePage
@@ -392,19 +441,36 @@ internal fun WalletApp(
                                         }
                                     }
                                 }
-                                WalletScreen.EXPORT -> HistoryExportScreen(modifier, wallet.history, session)
+                                WalletScreen.EXPORT -> HistoryExportScreen(modifier, wallet.history, session, ::back)
                                 WalletScreen.QUARANTINE -> HistoryQuarantineScreen(modifier, wallet)
-                                WalletScreen.RIGHTS -> RightsScreen(modifier, session, handoffKind) {
-                                    val refusal = session.journey as? WalletJourney.Refused
-                                    if (handoffKind == HandoffKind.BLOCKED_REQUEST && refusal != null) {
-                                        session.transition(refusal.copy(reported = true))
-                                    }
-                                }
+                                WalletScreen.RIGHTS -> RightsScreen(
+                                    modifier, session, handoffKind,
+                                    onSubmitted = {
+                                        val refusal = session.journey as? WalletJourney.Refused
+                                        if (handoffKind == HandoffKind.BLOCKED_REQUEST && refusal != null) {
+                                            session.transition(refusal.copy(reported = true))
+                                        }
+                                    },
+                                    onDone = ::back,
+                                )
                                 WalletScreen.SETTINGS -> Unit
                             }
                         }
                     }
                 }
+            }
+        }
+        if (confirmCancelActivation) {
+            val destination = activationReturn ?: origin
+            Confirmation(
+                title = R.string.activation_cancel_title,
+                body = R.string.activation_cancel_body,
+                action = R.string.activation_cancel_confirm,
+                tag = "activation_cancel_back_confirm",
+                destructive = true,
+                onDismiss = { confirmCancelActivation = false },
+            ) {
+                session.run(onDone = { screen = destination }) { cancelActivation() }
             }
         }
     }

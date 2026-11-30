@@ -24,6 +24,11 @@ internal interface DemoStorage {
     fun simulateCorruption(): DemoData
 }
 
+internal data class StoredPinHash(
+    val salt: String,
+    val hash: String,
+)
+
 internal data class FullWalletState(
     val unitKeys: List<String> = emptyList(),
     val account: String? = null,
@@ -35,4 +40,5 @@ internal data class FullWalletState(
     val verifierUses: List<Long> = emptyList(),
     val migrationItems: Map<String, StoredMigrationItem> = emptyMap(),
     val paymentPinFailures: List<Long> = emptyList(),
+    val paymentPinHash: StoredPinHash? = null,
 )

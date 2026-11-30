@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -245,7 +246,7 @@ private fun ServicePreview(service: PreviewService, onClick: (() -> Unit)?, hori
     }
     val tagged = Modifier.fillMaxWidth().testTag(service.tag)
     val action = if (onClick != null) tagged.clickable(role = Role.Button, onClick = onClick)
-        else tagged.semantics(mergeDescendants = true) {
+        else tagged.alpha(0.52f).semantics(mergeDescendants = true) {
             disabled()
             role = Role.Button
         }
@@ -314,7 +315,7 @@ private fun FlowOverview(projection: ShellProjection, active: Boolean, onFlow: (
                         )
                         if (!enabled) {
                             Text(
-                                stringResource(R.string.state_installed),
+                                stringResource(R.string.coming_later),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

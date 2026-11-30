@@ -9,11 +9,15 @@ struct ActivationView: View {
     @State private var enrollmentTask: Task<Void, Never>?
 
     var body: some View {
+        let step = model.state.snapshot.activation
         WalletPage {
+            WalletProblem(model: model)
             WalletCard {
-                WalletSectionTitle("activation.title")
-                WalletStatus(key: "activation." + model.state.snapshot.activation.rawValue, icon: "lock.shield")
-                switch model.state.snapshot.activation {
+                WalletStatus(key: "activation." + step.rawValue, icon: statusIcon(step), tint: statusTint(step))
+                if model.state.isRunning() {
+                    ProgressView(walletText("action.loading", language))
+                }
+                switch step {
                 case .device, .failed, .cancelled, .reenrollmentRequired:
                     WalletLabel("activation.device.detail")
                     WalletAction(key: "activation.device.action", icon: "key", disabled: model.state.isRunning()) {
@@ -31,8 +35,9 @@ struct ActivationView: View {
                                     )
                                     try Task.checkCancellation()
                                     try await gateway.submitDeviceEvidence(evidence)
-                                    if model.state.mode == .live { enrollmentChallenge = nil }
+                                    enrollmentChallenge = nil
                                 } catch {
+                                    enrollmentChallenge = nil
                                     await gateway.discardActivation(challenge: challenge)
                                     throw error
                                 }
@@ -45,6 +50,7 @@ struct ActivationView: View {
                         Task { await model.perform { try await $0.confirmRecovery() } }
                     }
                 case .ready:
+                    WalletLabel("activation.ready.detail")
                     WalletAction(key: "activation.finish", icon: "checkmark.shield", disabled: model.state.isRunning()) {
                         Task { await model.perform { try await $0.finishActivation(failBootstrap: false) } }
                     }
@@ -54,23 +60,47 @@ struct ActivationView: View {
                         }
                     }
                 case .active:
-                    WalletAction(key: "activation.documents", icon: "wallet.bifold") { model.selectTab(.documents) }
+                    WalletAction(key: "activation.documents", icon: "wallet.pass") {
+                        model.popToRoot()
+                        model.selectTab(.documents)
+                    }
                 }
-                if !model.state.snapshot.isActive {
+                if step == .recovery || step == .ready {
                     WalletAction(key: "action.cancel", prominent: false, disabled: model.state.isRunning()) {
                         Task { await model.perform { try await $0.cancelActivation() } }
                     }
                 }
             }
-            WalletProblem(model: model)
         }
         .navigationTitle(walletText("activation.title", language))
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear {
             enrollmentTask?.cancel()
             if let enrollmentChallenge {
+                self.enrollmentChallenge = nil
                 Task { await model.discardActivation(challenge: enrollmentChallenge) }
             }
+        }
+    }
+
+    private func statusIcon(_ step: WalletActivationStep) -> String {
+        switch step {
+        case .device: "lock.shield"
+        case .recovery: "key.horizontal"
+        case .ready: "checkmark.shield"
+        case .active: "checkmark.shield.fill"
+        case .cancelled: "xmark.circle.fill"
+        case .failed: "exclamationmark.triangle.fill"
+        case .reenrollmentRequired: "exclamationmark.shield.fill"
+        }
+    }
+
+    private func statusTint(_ step: WalletActivationStep) -> Color? {
+        switch step {
+        case .device: nil
+        case .recovery, .ready, .cancelled, .reenrollmentRequired: .orange
+        case .active: .green
+        case .failed: .red
         }
     }
 }

@@ -11,6 +11,9 @@
   --ok-bg: #d8f0e7;
   --ok-ink: #123e33;
   --ok-edge: #14604d;
+  --warn-bg: #ffedd5;
+  --warn-ink: #583809;
+  --warn-edge: #9a5b13;
   --err-bg: #fde8e8;
   --err-ink: #7f1d1d;
   --edge: #cbd5e6;
@@ -69,6 +72,16 @@ section {
   color: var(--ok-ink);
   border-color: var(--ok-edge);
 }
+.steps li.failed {
+  background: var(--err-bg);
+  color: var(--err-ink);
+  border-color: var(--error);
+}
+.hint {
+  color: var(--muted);
+  font-size: .94rem;
+  margin: .35rem 0 .75rem;
+}
 .disclosure {
   margin-block: 1.1rem;
   padding: 1rem 1.1rem;
@@ -112,10 +125,17 @@ button, #wallet, #membership-site {
   text-decoration: none;
 }
 button { cursor: pointer; }
-button:disabled { background: #e4eaf5; color: #455470; border-color: #cbd5e6; cursor: default; }
 button:not(:disabled):hover, #wallet:hover, #membership-site:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 button.secondary { background: #fff; color: var(--accent); border-color: var(--accent); }
 button.secondary:not(:disabled):hover { background: var(--accent-soft); color: var(--accent-soft-ink); }
+button.secondary.danger { background: #fff; color: var(--err-ink); border-color: #c53030; }
+button.secondary.danger:not(:disabled):hover { background: var(--err-bg); color: var(--err-ink); border-color: var(--error); }
+button:disabled, button.secondary:disabled, button.secondary.danger:disabled {
+  background: #e4eaf5;
+  color: #455470;
+  border-color: #cbd5e6;
+  cursor: not-allowed;
+}
 #language {
   background: #1e3a6d;
   color: #fff;
@@ -137,6 +157,16 @@ a { color: var(--accent); text-underline-offset: .18em; }
   border: 1px solid #b8cff8;
   font-weight: 600;
 }
+#status[data-tone="ok"]:not(:empty) {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  border-color: #9ed7c2;
+}
+#status[data-tone="warn"]:not(:empty) {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  border-color: #e2b87d;
+}
 #error:not(:empty) {
   padding: .75rem 1rem;
   border-radius: .7rem;
@@ -146,10 +176,22 @@ a { color: var(--accent); text-underline-offset: .18em; }
   font-weight: 650;
 }
 #status:empty, #error:empty { margin: 0; }
+#capabilities-retry { margin-block: .5rem 1rem; }
 #result[data-state="VALID"] { border-color: var(--ok-edge); border-inline-start-width: 5px; }
+#result[data-state="INDETERMINATE"], #result[data-state="UNSUPPORTED"] {
+  border-color: var(--warn-edge);
+  border-inline-start-width: 5px;
+}
 #result[data-state="INVALID"], #result[data-state="EXPIRED"], #result[data-state="RP_REVOKED"] {
   border-color: var(--error);
   border-inline-start-width: 5px;
+}
+.payload-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .6rem;
+  margin-top: .65rem;
 }
 dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); margin: 0; }
 dt, dd { padding: .5rem .45rem; border-bottom: 1px solid #dde5f2; overflow-wrap: anywhere; }
