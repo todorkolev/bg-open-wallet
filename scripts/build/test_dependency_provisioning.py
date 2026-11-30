@@ -111,6 +111,52 @@ class DependencyProvisioningTest(unittest.TestCase):
             ):
                 provision_dependencies.load_metadata(Path("unused.xml"))
 
+    def test_redirect_on_maven_central_falls_back_to_google_mirror(self) -> None:
+        artifact = provision_dependencies.Artifact(
+            "org.jetbrains.kotlin",
+            "kotlin-compiler-embeddable",
+            "2.2.10",
+            "kotlin-compiler-embeddable-2.2.10.jar",
+            "0" * 64,
+        )
+        seen_urls: list[str] = []
+
+        class FakeResponse:
+            status = 200
+            headers: dict[str, str] = {}
+
+            def __init__(self, url: str) -> None:
+                self._url = url
+
+            def geturl(self) -> str:
+                return self._url
+
+            def read(self, _limit: int) -> bytes:
+                return b"jar-bytes"
+
+            def __enter__(self) -> FakeResponse:
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                return None
+
+        class FakeOpener:
+            def open(self, request: object, timeout: int = 60) -> FakeResponse:
+                url = request.full_url  # type: ignore[attr-defined]
+                seen_urls.append(url)
+                if url.startswith(provision_dependencies.MAVEN_CENTRAL_GOOGLE_MIRROR):
+                    return FakeResponse(url)
+                raise provision_dependencies.ProvisioningError(f"redirect refused while fetching {url}: HTTP 301")
+
+        with mock.patch.object(provision_dependencies.urllib.request, "build_opener", return_value=FakeOpener()):
+            with mock.patch.object(provision_dependencies.time, "sleep"):
+                data = provision_dependencies.download(artifact)
+        self.assertEqual(b"jar-bytes", data)
+        self.assertTrue(
+            seen_urls[-1].startswith(provision_dependencies.MAVEN_CENTRAL_GOOGLE_MIRROR),
+            seen_urls,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

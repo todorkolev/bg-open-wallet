@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 
 MAVEN_CENTRAL_PRIMARY = "https://repo1.maven.org/maven2"
 MAVEN_CENTRAL = "https://repo.maven.apache.org/maven2"
+MAVEN_CENTRAL_GOOGLE_MIRROR = "https://maven-central.storage-download.googleapis.com/maven2"
 GOOGLE_MAVEN = "https://dl.google.com/dl/android/maven2"
 GRADLE_PLUGIN_PORTAL = "https://plugins.gradle.org/m2"
 XML_NAMESPACE = "https://schema.gradle.org/dependency-verification"
@@ -212,15 +213,15 @@ def download(artifact: Artifact) -> bytes:
     )
     if artifact.name.endswith(".gradle.plugin"):
         repositories = (
-            (GOOGLE_MAVEN, GRADLE_PLUGIN_PORTAL, MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL)
+            (GOOGLE_MAVEN, GRADLE_PLUGIN_PORTAL, MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL, MAVEN_CENTRAL_GOOGLE_MIRROR)
             if google_first
-            else (GRADLE_PLUGIN_PORTAL, MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL, GOOGLE_MAVEN)
+            else (GRADLE_PLUGIN_PORTAL, MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL, MAVEN_CENTRAL_GOOGLE_MIRROR, GOOGLE_MAVEN)
         )
     else:
         repositories = (
-            (GOOGLE_MAVEN, MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL)
+            (GOOGLE_MAVEN, MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL, MAVEN_CENTRAL_GOOGLE_MIRROR)
             if google_first
-            else (MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL, GOOGLE_MAVEN)
+            else (MAVEN_CENTRAL_PRIMARY, MAVEN_CENTRAL, MAVEN_CENTRAL_GOOGLE_MIRROR, GOOGLE_MAVEN)
         )
     opener = urllib.request.build_opener(
         NoRedirectHandler(), urllib.request.HTTPSHandler(context=ssl.create_default_context())
