@@ -7,7 +7,6 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -41,7 +40,12 @@ type plugin struct {
 
 func readCredential(path string) (credential, error) {
 	var empty credential
-	info, err := os.Stat(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return empty, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		return empty, err
 	}
@@ -49,10 +53,10 @@ func readCredential(path string) (credential, error) {
 		return empty, errors.New("bootstrap credential mode")
 	}
 	var fs syscall.Statfs_t
-	if err := syscall.Statfs(path, &fs); err != nil || fs.Type != 0x01021994 {
+	if err := syscall.Fstatfs(int(f.Fd()), &fs); err != nil || fs.Type != 0x01021994 {
 		return empty, errors.New("bootstrap credential is not on tmpfs")
 	}
-	b, err := os.ReadFile(path)
+	b, err := io.ReadAll(io.LimitReader(f, 513))
 	if err != nil {
 		return empty, err
 	}
@@ -100,6 +104,8 @@ func (p *plugin) connect(ctx context.Context) (net.Conn, credential, error) {
 	}
 	if _, err := os.Stat(file); err == nil {
 		return nil, credential{}, errors.New("retired bootstrap credential still present")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, credential{}, err
 	}
 	p.mu.Lock()
 	if p.source == nil {
@@ -256,7 +262,7 @@ func (p *plugin) GenerateKey(ctx context.Context, req *keymanagerv1.GenerateKeyR
 	}
 	pkix, fingerprint, _, err := p.call(ctx, 1, req.GetKeyId(), nil)
 	if err != nil {
-		return nil, status.Error(codes.Unavailable, fmt.Sprintf("CA key generation refused: %v", err))
+		return nil, status.Error(codes.Unavailable, "CA key generation refused")
 	}
 	return &keymanagerv1.GenerateKeyResponse{PublicKey: publicKey(req.GetKeyId(), pkix, fingerprint)}, nil
 }

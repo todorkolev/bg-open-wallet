@@ -480,7 +480,7 @@ class CborReader internal constructor(bytes: ByteArray, private val strict: Bool
 
     private fun item(depth: Int): CborValue {
         require(offset < bytes.size) { "truncated CBOR" }
-        require(!strict || depth <= 8) { "deeply nested CBOR" }
+        require(depth <= 8) { "deeply nested CBOR" }
         val initial = bytes[offset++].toInt() and 0xff
         val major = initial ushr 5
         val argument = length(initial and 0x1f)
@@ -495,7 +495,7 @@ class CborReader internal constructor(bytes: ByteArray, private val strict: Bool
                 CborValue.ArrayValue(List(argument.toInt()) { item(depth + 1) })
             }
             5 -> {
-                require(!strict || argument <= 32) { "oversized CBOR map" }
+                require(argument <= 32) { "oversized CBOR map" }
                 val map = linkedMapOf<CborValue, CborValue>()
                 repeat(argument.toInt()) {
                     val key = item(depth + 1)

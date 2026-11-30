@@ -42,8 +42,10 @@ def validate_compose_document(value: Any) -> dict[str, Any]:
     ):
         raise PolicyError("COMPOSE-NETWORK", "all and only declared networks must be internal")
     volumes = value["volumes"]
-    if set(volumes) != {"edge-token-state"}:
+    if not isinstance(volumes, dict) or set(volumes) != {"edge-token-state"}:
         raise PolicyError("COMPOSE-VOLUME", "volume inventory drift")
+    if volumes["edge-token-state"] not in ({}, None):
+        raise PolicyError("COMPOSE-VOLUME", "edge-token-state volume must not declare custom driver or host options")
     if set(value["configs"]) != ALLOWED_CONFIGS or set(value["secrets"]) != ALLOWED_SECRETS:
         raise PolicyError("COMPOSE-INPUT", "config or secret inventory drift")
     services = value["services"]
@@ -74,8 +76,13 @@ def validate_compose_document(value: Any) -> dict[str, Any]:
         if service.get("privileged", False) or service.get("pid") == "host" or service.get("network_mode") == "host":
             raise PolicyError("COMPOSE-HOST", f"{name} has host or privileged access")
         for mount in service.get("volumes", []):
-            if isinstance(mount, str) and ("docker.sock" in mount or mount.startswith("/")):
-                raise PolicyError("COMPOSE-HOST", f"{name} receives a host path or Docker socket")
+            if isinstance(mount, str):
+                if "docker.sock" in mount or mount.startswith("/"):
+                    raise PolicyError("COMPOSE-HOST", f"{name} receives a host path or Docker socket")
+                if name != "tls-edge" or mount != "edge-token-state:/run/bgow-token":
+                    raise PolicyError("COMPOSE-HOST", f"{name} declares an unauthorized volume mount")
+            else:
+                raise PolicyError("COMPOSE-HOST", f"{name} declares a non-canonical or host volume mount")
         if set(service) != exact_service_fields[name]:
             raise PolicyError("COMPOSE-SERVICE", f"{name} field set creates an undeclared input or escape")
         service_networks = set(service.get("networks", []))

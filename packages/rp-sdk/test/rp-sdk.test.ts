@@ -176,3 +176,22 @@ test("guard profile rejects persistence and TTL drift before transport", () => {
   };
   assert.throws(() => new RpVerifierClient(transport, wrong), /SESSION_GUARD_PROFILE_REJECTED/);
 });
+
+test("takeResult enforces claim allowlist and freezes VERIFIER_STATES", async () => {
+  assert.equal(Object.isFrozen(VERIFIER_STATES), true);
+  const subject = fixture();
+  let consumed = 0;
+  const guardedClient = new RpVerifierClient({
+    async start() { throw new Error("unused"); },
+    async takeResult() {
+      return { requestId: "request-1", state: "VALID", findingCodes: [], claims: { unexpected_claim: "leak" } };
+    },
+  }, {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create() {},
+    consume() { consumed += 1; },
+  });
+  await assert.rejects(guardedClient.takeResult("request-1"), /RESULT_PRIVACY_ALLOWLIST_REJECTED/);
+  assert.equal(consumed, 0);
+  void subject;
+});

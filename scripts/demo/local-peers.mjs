@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign, timingSafeEqual, verify } from "node:crypto";
 import { createServer } from "node:https";
 
 export const HOST = "127.0.0.1";
@@ -155,10 +155,14 @@ export function createOperatorPeers({ smoke, tls, writable = false }) {
     const code = input.get("code");
     const entry = codes.get(code);
     const now = seconds();
-    if (!entry || entry.exp <= now || input.get("grant_type") !== "authorization_code" ||
-        input.get("client_id") !== entry.config.audience ||
-        input.get("redirect_uri") !== `${entry.config.origin}${entry.config.auth}/callback` ||
-        createHash("sha256").update(input.get("code_verifier") ?? "").digest("base64url") !== entry.challenge) {
+  const computedChallenge = createHash("sha256").update(input.get("code_verifier") ?? "").digest();
+  const expectedChallenge = Buffer.from(entry?.challenge ?? "", "base64url");
+  const challengeMatches = computedChallenge.length === expectedChallenge.length &&
+      timingSafeEqual(computedChallenge, expectedChallenge);
+  if (!entry || entry.exp <= now || input.get("grant_type") !== "authorization_code" ||
+      input.get("client_id") !== entry.config.audience ||
+      input.get("redirect_uri") !== `${entry.config.origin}${entry.config.auth}/callback` ||
+      !challengeMatches) {
       return refuse(response, 400, "INVALID_FIXTURE_GRANT");
     }
     codes.delete(code);
@@ -210,7 +214,7 @@ export function createOperatorPeers({ smoke, tls, writable = false }) {
     reply(response, 200, projection);
   }
 
-  const server = createServer(tls, async (request, response) => {
+  const server = createServer({ ...tls, requestTimeout: 15_000, headersTimeout: 10_000 }, async (request, response) => {
     try {
       const url = new URL(request.url, "http://localhost");
       if (request.method === "POST" && url.pathname === OIDC_PATH + "/token") return await token(request, response);

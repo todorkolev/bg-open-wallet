@@ -181,13 +181,16 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
         val authorization = DisclosureAuthorization(reference(), digest, chosen, at, at + 60, true)
         val minimized = client.authorize(LocalDisclosureCache(pid.receipt, digest, pid.project().claims), request.requestedClaims,
             PID_CLAIMS, authorization, at)
-        val presentation = pid.present(minimized.attributes.keys, request.nonce, request.clientId, at)
+        val recipientClaims = browser?.let { handoff ->
+            minimized.attributes.keys.intersect(handoff.relyingPartyClaims)
+        } ?: minimized.attributes.keys
+        val presentation = pid.present(recipientClaims, request.nonce, request.clientId, at)
         val encrypted = client.encryptResponse(presentation)
-        acceptAtSyntheticPortal(encrypted, presentation)
+        acceptAtSyntheticPortal(encrypted, presentation, recipientClaims)
         client.acceptResponse(digest(encrypted))
         val record = history(authorization, minimized)
         client.terminate()
-        return DisclosureResult(minimized.attributes.keys.toSet(), encrypted) to record
+        return DisclosureResult(recipientClaims.toSet(), encrypted) to record
     }
 
     fun deny(id: String): LocalHistoryRecord {
@@ -222,7 +225,15 @@ internal class DemoPresentation(private val pid: StoredCredential.Pid, private v
 
     private fun purposes() = listOfNotNull(RP_PURPOSE, browser?.intermediaryPurpose)
 
-    private fun acceptAtSyntheticPortal(compact: ByteArray, presentation: String) {
+    private fun acceptAtSyntheticPortal(compact: ByteArray, presentation: String, expectedClaims: Set<String>) {
+        val disclosures = presentation.split('~').drop(1).dropLast(1)
+        val disclosedNames = disclosures.map { entry ->
+            val decoded = String(unb64(entry), Charsets.UTF_8)
+            val match = Regex("""^\[[^,]+,"([^"]+)",.*]$""").matchEntire(decoded)
+                ?: error("malformed SD-JWT disclosure")
+            match.groupValues[1]
+        }.toSet()
+        require(disclosedNames == expectedClaims) { "disclosed claims do not match recipient scope" }
         val parts = compact.toString(Charsets.US_ASCII).split('.')
         require(parts.size == 5 && parts[1].isEmpty())
         val header = objectOf(unb64(parts[0]))

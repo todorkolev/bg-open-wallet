@@ -17,7 +17,22 @@ owner_container=$project-owner
 checkout_id=$(printf '%s' "$PWD" | sha256sum | cut -d ' ' -f 1)
 compose=(docker compose --project-name "$project" -f runtime.demo.yml --env-file .runtime/compose.env)
 owner() {
-  docker container inspect --format '{{index .Config.Labels "bgow.demo.checkout"}} {{index .Config.Labels "bgow.demo.run"}}' "$owner_container" 2>/dev/null
+  local out err status=0
+  err=$(mktemp)
+  if out=$(docker container inspect --format '{{index .Config.Labels "bgow.demo.checkout"}} {{index .Config.Labels "bgow.demo.run"}}' "$owner_container" 2>"$err"); then
+    rm -f -- "$err"
+    printf '%s\n' "$out"
+    return 0
+  else
+    status=$?
+    if grep -qi 'No such container\|No such object' "$err"; then
+      rm -f -- "$err"
+      return 2
+    fi
+    cat "$err" >&2
+    rm -f -- "$err"
+    return "$status"
+  fi
 }
 read_run_id() {
   BGOW_RUN_ID=$(sed -n 's/^BGOW_RUN_ID=//p' .runtime/compose.env)

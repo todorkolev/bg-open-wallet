@@ -183,6 +183,7 @@ public struct ValidatedOpenID4VPRequest: Sendable {
 public enum OpenID4VPRequestValidator {
   private static let ttl: Int64 = 300
   static let claims = ["family_name", "given_name", "personal_administrative_number"]
+  private static let requestURIPrefix = "https://egov-login.rp.bg-open-wallet.test/oid4vp/request/"
   private static let headerFields: Set<String> = ["alg", "typ", "x5c"]
 
   public static func validate(
@@ -190,7 +191,16 @@ public enum OpenID4VPRequestValidator {
     trustedNow: Int64
   ) throws -> ValidatedOpenID4VPRequest {
     if jarBytes.isEmpty { throw refusal(.jarAbsent) }
-    if !requestURI.hasPrefix("https://egov-login.rp.bg-open-wallet.test/oid4vp/request/") {
+    guard requestURI.hasPrefix(requestURIPrefix) else {
+      throw refusal(.requestURIMismatch)
+    }
+    let requestID = String(requestURI.dropFirst(requestURIPrefix.count))
+    guard (1...128).contains(requestID.count),
+      requestID.unicodeScalars.allSatisfy({
+        ("A"..."Z").contains($0) || ("a"..."z").contains($0) || ("0"..."9").contains($0)
+          || $0 == "-" || $0 == "_"
+      })
+    else {
       throw refusal(.requestURIMismatch)
     }
     let compact = try parseCompact(jarBytes)
@@ -208,7 +218,8 @@ public enum OpenID4VPRequestValidator {
     guard payload["exp"] != nil else { throw refusal(.expMissing) }
     let iat = try int64(payload, "iat")
     let exp = try int64(payload, "exp")
-    if exp != iat + ttl { throw refusal(.expNotIATPlus300) }
+    let (expectedExp, overflow) = iat.addingReportingOverflow(ttl)
+    if overflow || exp != expectedExp { throw refusal(.expNotIATPlus300) }
     if iat > trustedNow { throw refusal(.iatInFuture) }
     if trustedNow >= exp { throw refusal(.requestObjectExpired) }
     let leafSPKI = try OpenID4VPX509.validate(
@@ -243,8 +254,7 @@ public enum OpenID4VPRequestValidator {
     if try string(payload, "aud") != "https://self-issued.me/v2"
       || string(payload, "response_type") != "vp_token"
       || string(payload, "response_mode") != "direct_post.jwt"
-      || !responseURI.hasPrefix(projection.responseURIPrefix)
-      || requestURI.split(separator: "/").last != responseURI.split(separator: "/").last
+      || responseURI != projection.responseURIPrefix + requestID
     {
       throw refusal(.requestProfileMismatch)
     }
@@ -678,9 +688,10 @@ public enum OpenID4VPResponseEncryptor {
       ], "kid": request.responseKeyID,
     ])
     let protected = WalletEncoding.base64URL(header)
-    let plaintext = try CanonicalJSON.encode([
+    var plaintext = try CanonicalJSON.encode([
       "state": request.state, "vp_token": ["pid": [pidPresentation]],
     ])
+    defer { plaintext.resetBytes(in: 0..<plaintext.count) }
     var shared = try WalletECDSA.sharedSecret(
       privateKey: ephemeral, peerPublicKey: request.responsePublicKey)
     defer { shared.resetBytes(in: 0..<shared.count) }

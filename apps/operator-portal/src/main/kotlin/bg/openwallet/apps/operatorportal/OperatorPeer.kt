@@ -44,10 +44,14 @@ internal class OperatorRequests {
 
 internal class OperatorPeer(
     tls: SSLContext = SSLContext.getDefault(),
-) {
+) : AutoCloseable {
     private val client = HttpClient.newBuilder()
         .sslContext(tls).sslParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.3") })
         .connectTimeout(peerTimeout).followRedirects(HttpClient.Redirect.NEVER).build()
+
+    override fun close() {
+        client.close()
+    }
 
     fun request(
         uri: URI,

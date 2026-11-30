@@ -40,7 +40,11 @@ class VerifierHttpServer(
     fun start() {
         server.start()
         cleanup.scheduleWithFixedDelay({
-            backend.purgeExpired()
+            try {
+                backend.purgeExpired()
+            } catch (_: Exception) {
+                // Keep periodic cleanup alive across transient storage/clock errors.
+            }
         }, 1, 1, TimeUnit.SECONDS)
     }
 

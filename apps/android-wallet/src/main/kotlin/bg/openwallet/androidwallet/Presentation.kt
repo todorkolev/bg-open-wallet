@@ -66,7 +66,9 @@ class DisclosureAuthorization(
         requireDigest(policyDigest, "disclosure authorization policy")
         require(this.chosenAttributes.isNotEmpty()) { "fresh disclosure choice is empty" }
         this.chosenAttributes.forEach { Encoding.requireVisibleAscii(it, 1, 128, "chosen attribute") }
-        require(issuedAt < expiresAt && expiresAt - issuedAt <= 300) { "disclosure authorization lifetime is invalid" }
+        val withinLifetime = issuedAt < expiresAt &&
+            (issuedAt > Long.MAX_VALUE - 300L || expiresAt <= issuedAt + 300L)
+        require(withinLifetime) { "disclosure authorization lifetime is invalid" }
         require(userSelected) { "fresh user choice is required" }
     }
 
@@ -178,19 +180,28 @@ class OnlinePresentationClient {
             .also { state = OnlinePresentationState.AUTHORIZED }
     }
 
+    private var encryptedResponseDigest: String? = null
+
     fun encryptResponse(
         pidPresentation: String,
         entropy: OpenId4VpEntropy = SecureOpenId4VpEntropy,
+        trustedNow: Long? = null,
     ): ByteArray {
         require(state == OnlinePresentationState.AUTHORIZED) { "online presentation is not authorized" }
+        require(trustedNow == null || trustedNow < expiresAt) { "online presentation request expired" }
         require(!responseCreated) { "online response key must be fresh and single use" }
         return OpenId4VpResponseEncryptor.encrypt(requireNotNull(validatedRequest), pidPresentation, entropy)
-            .also { responseCreated = true }
+            .also {
+                responseCreated = true
+                encryptedResponseDigest = Encoding.lowercaseHex(Encoding.sha256(it))
+            }
     }
 
     fun acceptResponse(presentationDigest: String) {
         require(state == OnlinePresentationState.AUTHORIZED) { "online presentation is not authorized" }
         requireDigest(presentationDigest, "presentation response")
+        val expected = encryptedResponseDigest
+        require(expected == null || expected == presentationDigest) { "presentation response digest mismatch" }
         state = OnlinePresentationState.RESPONDED
     }
 
@@ -559,12 +570,6 @@ class ProximityPresentationClient {
             request.sessionBinding.readerLeafCertificate,
             request.acceptedRpAccessRoot,
         )
-        val deviceSignature = deviceAuthenticationKey.sign(request.deviceAuthenticationBytes)
-        require(CoseSign1.verifyDetached(
-            request.sessionBinding.credentialDeviceAuthPublicKey,
-            request.deviceAuthenticationBytes,
-            deviceSignature,
-        )) { "DeviceSignature COSE_Sign1 verification failed" }
         val disclosure = DisclosureMinimizer.authorize(
             cache,
             request.requestedAttributes,
@@ -575,6 +580,12 @@ class ProximityPresentationClient {
         require((disclosure.attributes[DisclosureMinimizer.AGE_ATTRIBUTE] as BooleanDisclosureValue).value) {
             "age_over_18 false cannot be disclosed as success"
         }
+        val deviceSignature = deviceAuthenticationKey.sign(request.deviceAuthenticationBytes)
+        require(CoseSign1.verifyDetached(
+            request.sessionBinding.credentialDeviceAuthPublicKey,
+            request.deviceAuthenticationBytes,
+            deviceSignature,
+        )) { "DeviceSignature COSE_Sign1 verification failed" }
         pool.reserve(ordinal)
         pool.beginConsuming(ordinal)
         terminal = true

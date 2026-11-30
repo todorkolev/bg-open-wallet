@@ -44,8 +44,9 @@ class AndroidKeyAttestationVerifier(
         AndroidAttestationSecurityLevel.STRONGBOX,
     ),
     private val requireLockedVerifiedBoot: Boolean = true,
+    revokedSerialsProvider: () -> Set<BigInteger> = { revokedSerials.toSet() },
 ) {
-    private val certificates = AttestationCertificates(trustedRoots, revokedSerials)
+    private val certificates = AttestationCertificates(trustedRoots, revokedSerials, revokedSerialsProvider)
     private val securityLevels = allowedSecurityLevels.toSet()
     private val packageNames = expectedPackageNames.map { it.toByteArray(Charsets.UTF_8) }
     private val signatureDigests = expectedSignatureDigestsSha256.map(ByteArray::copyOf)

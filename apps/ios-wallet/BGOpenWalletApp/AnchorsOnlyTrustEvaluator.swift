@@ -27,18 +27,24 @@ final class PinnedWalletTransport: NSObject, URLSessionTaskDelegate, WalletHTTPT
     init(trustStore: LiveTrustStore) { self.trustStore = trustStore }
 
     func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
+        guard request.url?.scheme?.lowercased() == "https" else { throw LiveWalletError.trustRequired }
         let settings = URLSessionConfiguration.ephemeral
         settings.urlCache = nil
         settings.httpCookieStorage = nil
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
+        settings.timeoutIntervalForRequest = 10
+        settings.timeoutIntervalForResource = 15
         let session = URLSession(configuration: settings, delegate: self, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
+        let started = Date()
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.expectedContentLength <= limit,
+              http.url?.scheme?.lowercased() == "https",
               http.url?.host == request.url?.host else { throw LiveWalletError.unexpectedResponse }
         var body = Data()
         for try await byte in bytes {
+            guard Date().timeIntervalSince(started) <= 15 else { throw LiveWalletError.unexpectedResponse }
             guard body.count < limit else { throw LiveWalletError.unexpectedResponse }
             body.append(byte)
         }

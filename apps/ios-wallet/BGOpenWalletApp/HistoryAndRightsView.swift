@@ -24,7 +24,8 @@ struct HistoryView: View {
     @State private var filter: HistoryCategory = .all
 
     var body: some View {
-        let filtered = model.state.snapshot.history.filter { filter.matches($0.kind) }
+        let activeFilter: HistoryCategory = model.state.snapshot.history.count > 1 ? filter : .all
+        let filtered = model.state.snapshot.history.filter { activeFilter.matches($0.kind) }
         WalletPage {
             WalletCard {
                 WalletSectionTitle("history.retention")
@@ -167,9 +168,9 @@ struct HistoryExportView: View {
                     }
                 }
                 SecureField(walletText("field.passphrase", language), text: $password)
-                    .textContentType(.newPassword).autocorrectionDisabled()
+                    .textContentType(nil).autocorrectionDisabled()
                 WalletAction(key: "history.export.authorize", icon: "lock.shield",
-                             disabled: scope.isEmpty || password.count < 14 || model.state.isRunning()) { exportFile() }
+                             disabled: scope.isEmpty || !isValidWalletPassphrase(password) || model.state.isRunning()) { exportFile() }
                 if saved { WalletStatus(key: "file.saved", icon: "checkmark.circle") }
             }
             WalletProblem(model: model)
@@ -180,14 +181,16 @@ struct HistoryExportView: View {
             if case .success = result { saved = true }
             output = nil
         }
-        .onDisappear { password = "" }
+        .onDisappear { password = ""; output = nil }
     }
 
     private func exportFile() {
         let selection = scope
-        let passphrase = Data(password.utf8)
+        let initialPassphrase = Data(password.utf8)
         password = ""
         Task {
+            var passphrase = initialPassphrase
+            defer { passphrase.resetBytes(in: 0..<passphrase.count) }
             if let bytes = await model.perform({ gateway in
                 let challenge = try await gateway.authorizationChallenge(for: .history(selection))
                 let proof = try await SecureEnclaveOperationFacade.authorize(

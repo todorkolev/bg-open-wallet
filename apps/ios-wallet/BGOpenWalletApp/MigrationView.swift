@@ -34,9 +34,10 @@ struct MigrationView: View {
                         }
                     }
                 }
-                SecureField(walletText("field.passphrase", language), text: $password).textContentType(.newPassword)
+                SecureField(walletText("field.passphrase", language), text: $password)
+                    .textContentType(nil).autocorrectionDisabled()
                 WalletAction(key: "migration.authorize", icon: "lock.shield",
-                             disabled: password.count < 14 || choices.isEmpty || model.state.isRunning()) { exportFile() }
+                             disabled: !isValidWalletPassphrase(password) || choices.isEmpty || model.state.isRunning()) { exportFile() }
             }
             if !ownerDigest.isEmpty {
                 WalletField(key: "migration.ownerDigest", value: ownerDigest).textSelection(.enabled)
@@ -51,8 +52,9 @@ struct MigrationView: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .accessibilityIdentifier("migration-owner-digest")
             SecureField(walletText("field.passphrase", language), text: $importPassword)
+                .textContentType(nil).autocorrectionDisabled()
             WalletAction(key: "migration.open", icon: "folder",
-                         disabled: expectedDigest.utf8.count != 64 || importPassword.count < 14 || model.state.isRunning()) {
+                         disabled: expectedDigest.utf8.count != 64 || !isValidWalletPassphrase(importPassword) || model.state.isRunning()) {
                 importing = true
             }
             ForEach(results, id: \.position) { item in
@@ -68,15 +70,17 @@ struct MigrationView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             if case let .success(url) = result { importFile(url) }
         }
-        .onDisappear { password = ""; importPassword = "" }
+        .onDisappear { password = ""; importPassword = ""; output = nil }
     }
 
     private func exportFile() {
         let chosen = choices
-        let passphrase = Data(password.utf8)
+        let initialPassphrase = Data(password.utf8)
         password = ""
         saved = false
         Task {
+            var passphrase = initialPassphrase
+            defer { passphrase.resetBytes(in: 0..<passphrase.count) }
             if let packet = await model.perform({ gateway in
                 let challenge = try await gateway.authorizationChallenge(for: .migration(chosen))
                 let proof = try await SecureEnclaveOperationFacade.authorize(
@@ -93,11 +97,13 @@ struct MigrationView: View {
     }
 
     private func importFile(_ url: URL) {
-        let passphrase = Data(importPassword.utf8)
+        let initialPassphrase = Data(importPassword.utf8)
         importPassword = ""
         let expected = expectedDigest
         results = []
         Task {
+            var passphrase = initialPassphrase
+            defer { passphrase.resetBytes(in: 0..<passphrase.count) }
             if let result = await model.perform({ gateway in
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }

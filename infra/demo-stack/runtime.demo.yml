@@ -46,7 +46,7 @@ x-go: &go
   build:
     context: .runtime/go
     dockerfile: ../../Dockerfile.go
-  tmpfs: [/tmp, '/state:uid=1000,gid=1000,mode=0700']
+  tmpfs: [/tmp]
   healthcheck:
     <<: *probe
     test: [CMD-SHELL, 'nc -z 127.0.0.1 8080']
@@ -201,7 +201,7 @@ services:
     <<: *jvm
     command: [attest]
     volumes:
-      - ./.runtime/tls/workload.p12:/run/tls/workload.p12:ro
+      - ./.runtime/tls/membership-workload.p12:/run/tls/workload.p12:ro
       - ./.runtime/material/release-manifest-signer.pub:/run/material/release-manifest-signer.pub:ro
       - ./.runtime/material/membership-credential-signer.key:/run/material/membership-credential-signer.key:ro
       - ./.runtime/material/membership-authorisation-signer.pub:/run/material/membership-authorisation-signer.pub:ro
@@ -224,7 +224,7 @@ services:
       BGOW_RUN_ID: ${BGOW_RUN_ID:-}
       BGOW_TRUST_REFRESH_TRUSTED_PROXY_IP: *edge-address
     volumes:
-      - ./.runtime/tls/workload.p12:/run/tls/workload.p12:ro
+      - ./.runtime/tls/trust-workload.p12:/run/tls/workload.p12:ro
       - ./.runtime/material/trust-projection.key:/run/material/trust-projection.key:ro
       - ./.runtime/material/trust-projection.pub:/run/material/trust-projection.pub:ro
       - ./.runtime/material/trusted-time.key:/run/material/trusted-time.key:ro
@@ -339,6 +339,20 @@ services:
       <<: *probe
       test: [CMD-SHELL, 'test -s /run/pid-status/current.jws && test "$$(( $$(date +%s) - $$(stat -c %Y /run/pid-status/current.jws) ))" -lt 10']
 
+  go-state-init:
+    <<: *go
+    user: "0:0"
+    cap_add: [CHOWN, FOWNER]
+    network_mode: none
+    networks: []
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - chmod 0700 /state-transparency /state-witness && chown 1000:1000 /state-transparency /state-witness
+    volumes:
+      - transparency-state:/state-transparency
+      - witness-state:/state-witness
+    healthcheck: {disable: true}
+
   transparency:
     <<: *go
     command: [/usr/local/bin/transparency]
@@ -346,7 +360,10 @@ services:
       BGOW_TRANSPARENCY_ROOT: /state
       BGOW_TRANSPARENCY_LISTEN: :8080
       BGOW_WITNESS_ENDPOINT: http://witness:8080
+    volumes:
+      - transparency-state:/state
     depends_on:
+      go-state-init: {condition: service_completed_successfully}
       witness: {condition: service_healthy}
 
   witness:
@@ -355,6 +372,10 @@ services:
     environment:
       BGOW_WITNESS_ARCHIVE_ROOT: /state
       BGOW_WITNESS_LISTEN: :8080
+    volumes:
+      - witness-state:/state
+    depends_on:
+      go-state-init: {condition: service_completed_successfully}
 
   operator-portal:
     <<: *operator
@@ -500,6 +521,8 @@ networks:
 volumes:
   postgres-data: {}
   device-signing-state: {}
+  transparency-state: {}
+  witness-state: {}
   verifier-state:
     driver: local
     driver_opts:

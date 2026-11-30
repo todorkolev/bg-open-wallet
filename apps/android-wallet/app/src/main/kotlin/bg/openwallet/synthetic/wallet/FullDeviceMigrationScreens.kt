@@ -166,9 +166,13 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
             if (file != null) {
                 OutlinedTextField(expectedDigest, { if (it.length <= 64) expectedDigest = it },
                     modifier = Modifier.fillMaxWidth().testTag("migration_expected_digest"),
-                    label = { Text(stringResource(R.string.migration_expected_digest)) }, singleLine = true,
+                    label = { Text(stringResource(R.string.migration_expected_digest)) },
+                    singleLine = true, enabled = !actions.busy,
                 )
                 BodyText(R.string.migration_digest_import)
+            }
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose { passphrase = "" }
             }
             OutlinedTextField(passphrase, { passphrase = it },
                 modifier = Modifier.fillMaxWidth().testTag("migration_passphrase"),
@@ -186,10 +190,16 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                     val secret = passphrase.toCharArray()
                     passphrase = ""
                     journey.transition(MigrationStep.Selecting)
-                    actions.run({ journey.transition(MigrationStep.Exported(it)) }) { exportMigration(token, secret) }
+                    actions.run({ journey.transition(MigrationStep.Exported(it)) }) {
+                        try {
+                            exportMigration(token, secret)
+                        } finally {
+                            secret.fill('0')
+                        }
+                    }
                 }
             } else {
-                val digest = expectedDigest.lowercase()
+                val digest = expectedDigest.lowercase(java.util.Locale.ROOT)
                 ActionButton(R.string.migration_import, "migration_import", !actions.busy && passphraseValid &&
                     (file == null || digest.matches(Regex("[0-9a-f]{64}")))) {
                     val secret = passphrase.toCharArray()

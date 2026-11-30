@@ -238,7 +238,7 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         }
         return WalletSnapshot(activation: activation, documents: vault.documents,
                               history: activityEntries.reversed(), units: vault.units, quarantine: journal.quarantine,
-                              documentClaims: Dictionary(uniqueKeysWithValues: projections))
+                              documentClaims: Dictionary(projections, uniquingKeysWith: { first, _ in first }))
     }
 
     public func clearSession() async {
@@ -486,6 +486,11 @@ public actor SyntheticDemoGateway: WalletFlowGateway {
         else { throw WalletIssue.requestExpired }
         if let hardware {
             try discloseWithHolderKey(document, request: request, selected: selected, hardware: hardware)
+        } else if document.kind == .age {
+            let ordinal = vault.ageUses
+            guard vault.ageProofs.indices.contains(ordinal) else { throw WalletIssue.predicateReplay }
+            try consumePresentation(request, selected)
+            try updateVault(.disclosure) { $0.ageUses += 1 }
         } else {
             try consumePresentation(request, selected)
             try record(.disclosure)

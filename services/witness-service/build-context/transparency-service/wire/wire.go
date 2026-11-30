@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 )
 
@@ -36,10 +37,14 @@ type DecodeOptions struct {
 
 // DecodeJCS checks the exact release wire bytes before decoding into target.
 func DecodeJCS(data []byte, target any, options DecodeOptions) error {
-	if err := validateJCS(data, options.ScanFloat64First); err != nil {
+	value, err := validateJCSValue(data, options.ScanFloat64First)
+	if err != nil {
 		return err
 	}
 	if options.DisallowUnknownFields {
+		if err := validateExactKeys(value, reflect.TypeOf(target)); err != nil {
+			return err
+		}
 		decoder := json.NewDecoder(bytes.NewReader(data))
 		decoder.DisallowUnknownFields()
 		return decoder.Decode(target)
@@ -49,37 +54,132 @@ func DecodeJCS(data []byte, target any, options DecodeOptions) error {
 
 // ValidateJCS checks the exact release wire bytes without decoding a typed object.
 func ValidateJCS(data []byte) error {
-	return validateJCS(data, false)
+	_, err := validateJCSValue(data, false)
+	return err
 }
 
-func validateJCS(data []byte, scanFloat64First bool) error {
+func validateJCSValue(data []byte, scanFloat64First bool) (any, error) {
 	if scanFloat64First {
 		if err := rejectDuplicateMembers(json.NewDecoder(bytes.NewReader(data))); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err != nil {
-		return err
+		return nil, err
 	}
 	if decoder.Decode(new(any)) == nil {
-		return errors.New("trailing JSON value")
+		return nil, errors.New("trailing JSON value")
 	}
 	if !scanFloat64First {
 		if err := RejectDuplicateMembers(data); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	canonical, err := encodeCanonical(value)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !bytes.Equal(canonical, data) {
-		return errors.New("JSON is not exact canonical encoding")
+		return nil, errors.New("JSON is not exact canonical encoding")
+	}
+	return value, nil
+}
+
+var (
+	rawMessageType  = reflect.TypeOf(json.RawMessage(nil))
+	unmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+)
+
+func validateExactKeys(raw any, targetType reflect.Type) error {
+	if raw == nil || targetType == nil {
+		return nil
+	}
+	for targetType.Kind() == reflect.Pointer {
+		targetType = targetType.Elem()
+	}
+	if targetType == rawMessageType || targetType.Kind() == reflect.Interface {
+		return nil
+	}
+	if targetType.Implements(unmarshalerType) || reflect.PointerTo(targetType).Implements(unmarshalerType) {
+		return nil
+	}
+	switch targetType.Kind() {
+	case reflect.Struct:
+		obj, ok := raw.(map[string]any)
+		if !ok {
+			return nil
+		}
+		fields := map[string]reflect.Type{}
+		collectStructFields(targetType, fields)
+		for key, child := range obj {
+			fieldType, exists := fields[key]
+			if !exists {
+				return errors.New("unknown or case-mismatched JSON member")
+			}
+			if err := validateExactKeys(child, fieldType); err != nil {
+				return err
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		arr, ok := raw.([]any)
+		if !ok {
+			return nil
+		}
+		for _, elem := range arr {
+			if err := validateExactKeys(elem, targetType.Elem()); err != nil {
+				return err
+			}
+		}
+	case reflect.Map:
+		obj, ok := raw.(map[string]any)
+		if !ok {
+			return nil
+		}
+		for _, child := range obj {
+			if err := validateExactKeys(child, targetType.Elem()); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
+}
+
+func collectStructFields(root reflect.Type, out map[string]reflect.Type) {
+	queue := []reflect.Type{root}
+	for len(queue) > 0 {
+		structType := queue[0]
+		queue = queue[1:]
+		for i := 0; i < structType.NumField(); i++ {
+			field := structType.Field(i)
+			tag := field.Tag.Get("json")
+			if tag == "-" {
+				continue
+			}
+			name, _, _ := strings.Cut(tag, ",")
+			if field.Anonymous && name == "" {
+				ft := field.Type
+				for ft.Kind() == reflect.Pointer {
+					ft = ft.Elem()
+				}
+				if ft.Kind() == reflect.Struct {
+					queue = append(queue, ft)
+					continue
+				}
+			}
+			if field.PkgPath != "" {
+				continue
+			}
+			if name == "" {
+				name = field.Name
+			}
+			if _, exists := out[name]; !exists {
+				out[name] = field.Type
+			}
+		}
+	}
 }
 
 func encodeCanonical(value any) ([]byte, error) {

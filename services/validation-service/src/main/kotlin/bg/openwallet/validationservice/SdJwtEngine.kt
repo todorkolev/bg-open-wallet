@@ -71,7 +71,9 @@ internal object SdJwtEngine {
             sdDigests.all { it.matches(Regex("^[A-Za-z0-9_-]{43}$")) }, FindingDimension.BINDING,
             FindingCode.DISCLOSURE_DIGEST, ValidationObservation.BINDING_INVALID, "_sd digests are not sorted unique SHA-256")
         val disclosureClaims = linkedMapOf<String, JsonValue>()
-        disclosures.filter(String::isNotEmpty).forEach { encoded ->
+        requireRule(disclosures.all(String::isNotEmpty), FindingDimension.SYNTAX, FindingCode.DISCLOSURE_DIGEST,
+            ValidationObservation.SYNTAX_INVALID, "empty SD-JWT disclosure segment is prohibited")
+        disclosures.forEach { encoded ->
             budget.check()
             val raw = Encoding.decodeB64Url(encoded, 65_536)
             val value = exactJcsArray(raw)

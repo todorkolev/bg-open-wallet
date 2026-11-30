@@ -34,7 +34,7 @@ class TrustedTimeAnchorService(
     internal fun requirePrivateSigningAllowed() = operationSeal.requireOpen()
 
     @Synchronized fun heartbeatIfDue(): Boolean {
-        val now = clock.instant()
+        val now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         if (operationSeal.isSealed() || now < context.runStart || now >= context.teardown || engine.isFinalized()) return false
         val head = engine.all().last()
         if (now < head.issuedAt.plus(Duration.ofMinutes(profile.trustedTime.heartbeatMinutes))) return false

@@ -13,6 +13,8 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Instant
 import java.util.Arrays
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -59,8 +61,8 @@ private class BootstrapCredential(
 
     @Synchronized fun retire() {
         if (!active.compareAndSet(true, false)) error("bootstrap endpoint already retired")
-        Files.delete(path)
         Files.writeString(retired, "retired\n", StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+        Files.deleteIfExists(path)
         Arrays.fill(digest, 0.toByte())
     }
 
@@ -87,6 +89,10 @@ class BootstrapCaServer(
     private val credential = BootstrapCredential(credentialFile, runId, retired)
     private val socket = tls.serverSocketFactory.createServerSocket() as SSLServerSocket
     private val running = AtomicBoolean(true)
+    private val admission = Semaphore(8)
+    private val workers = Executors.newFixedThreadPool(8) { runnable ->
+        Thread(runnable, "bootstrap-ca-worker").apply { isDaemon = true }
+    }
     private val publicSpki = bootstrapCaPublicSpki(token)
     private val fingerprint = sha256(publicSpki).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
@@ -102,7 +108,28 @@ class BootstrapCaServer(
                 if (!running.get()) return
                 throw failure
             }
-            try { peer.use(::handle) } catch (_: IOException) { /* malformed peers cannot stop the listener */ }
+            if (!admission.tryAcquire()) {
+                runCatching { peer.close() }
+                continue
+            }
+            try {
+                workers.execute {
+                    try {
+                        peer.use(::handle)
+                    } catch (_: IOException) {
+                        /* malformed peers cannot stop the listener */
+                    } catch (_: KeyBrokerRefusalException) {
+                        /* refused peers cannot stop the listener */
+                    } catch (_: IllegalArgumentException) {
+                        /* malformed peer input cannot stop the listener */
+                    } finally {
+                        admission.release()
+                    }
+                }
+            } catch (_: Exception) {
+                admission.release()
+                runCatching { peer.close() }
+            }
         }
     }
 
@@ -155,8 +182,11 @@ class BootstrapCaServer(
                     if (identity != "spiffe://bg-open-wallet.test/ops-keys") error("first SVID is not broker")
                     credential.retire()
                     output.writeByte(0)
+                    output.flush()
+                    runCatching { peer.close() }
                     running.set(false)
-                    socket.close()
+                    runCatching { socket.close() }
+                    return
                 }
                 else -> error("unknown CA operation")
             }
@@ -169,7 +199,7 @@ class BootstrapCaServer(
     private fun existingKeyId(): String = existingKeyIdOrNull() ?: error("SPIRE key not generated")
     private fun existingKeyIdOrNull(): String? = keyIdFile.takeIf(Files::isRegularFile)?.let(Files::readString)
 
-    override fun close() { running.set(false); socket.close(); token.close() }
+    override fun close() { running.set(false); runCatching { socket.close() }; workers.shutdownNow(); token.close() }
 }
 
 internal fun DataInputStream.readFrame(): ByteArray {

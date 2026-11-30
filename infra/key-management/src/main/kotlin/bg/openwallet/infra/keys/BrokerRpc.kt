@@ -485,6 +485,7 @@ class BrokerRpcServer(
 
 private const val WIRE_MAGIC = 0x42474b31
 private const val MAX_BYTES = 16 * 1024 * 1024
+private const val MAX_CIPHERTEXT_BYTES = MAX_BYTES + 16 // AES-GCM 16-byte authentication tag
 private const val MAC_TAG_BYTES = 32       // HMAC-SHA-256
 private const val MAX_LINK_BYTES = 16_384    // the anchor verifier's own limit (a real anchor is under 1 KiB)
 private const val MAX_GENESIS_BYTES = 262_144
@@ -496,8 +497,8 @@ private const val MAX_CHAIN_BYTES = 4 shl 20
 private val CHAIN_PRODUCERS = listOf("spiffe://bg-open-wallet.test/ops-platform", "spiffe://bg-open-wallet.test/svc-trust")
 private val GENESIS_NAMES = listOf("PROJECTION_RP_REGISTRY", "STATUS_PID_PAIR_SNAPSHOT", "TRUSTED_TIME_SIGNED_ANCHOR")
 
-private fun DataOutputStream.writeBounded(value: ByteArray) {
-    require(value.size <= MAX_BYTES)
+private fun DataOutputStream.writeBounded(value: ByteArray, limit: Int = MAX_BYTES) {
+    require(value.size <= limit)
     writeInt(value.size)
     write(value)
 }
@@ -510,12 +511,12 @@ private fun DataInputStream.readBounded(limit: Int = MAX_BYTES): ByteArray {
 
 private fun DataOutputStream.writeWrapped(value: OpaqueWrappedObject) {
     writeUTF(value.logicalKeyId); writeUTF(value.keyVersionId)
-    writeBounded(value.objectNonce); writeBounded(value.ciphertext)
+    writeBounded(value.objectNonce); writeBounded(value.ciphertext, MAX_CIPHERTEXT_BYTES)
     writeBounded(value.wrappingNonce); writeBounded(value.wrappedDek)
 }
 
 private fun DataInputStream.readWrapped() = OpaqueWrappedObject(
-    readUTF(), readUTF(), readBounded(), readBounded(), readBounded(), readBounded(),
+    readUTF(), readUTF(), readBounded(), readBounded(MAX_CIPHERTEXT_BYTES), readBounded(), readBounded(),
 )
 
 private fun DataOutputStream.writeApprovals(approvals: Set<Approval>) {

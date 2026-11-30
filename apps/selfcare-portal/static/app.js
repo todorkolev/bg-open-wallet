@@ -136,6 +136,7 @@ let steps = [];
 let notice;
 let failure;
 let busy = false;
+let pageActive = true;
 let operation;
 let rightsReceipt;
 let mailboxUrl;
@@ -234,6 +235,7 @@ $("rights-form").addEventListener("submit", (event) => {
       if (value.controller !== selected || value.state !== "intake" || !/^[A-Za-z0-9_-]{43}$/.test(value.receipt)) {
         throw new Error("error");
       }
+      if (!pageActive || page !== "rights") return;
       rightsReceipt = value.receipt;
       setMessage("rightsReceived");
     } finally {
@@ -264,6 +266,33 @@ function timeout(issued) {
   return left;
 }
 
+async function readBoundedJson(response, limit = 131072) {
+  if (!response.body) {
+    const text = await response.text();
+    if (text.length > limit) throw new Error("error");
+    return JSON.parse(text);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) throw new Error("error");
+      text += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function send(path, body, csrfToken) {
   const headers = {};
   const method = body === undefined ? "GET" : "POST";
@@ -273,7 +302,7 @@ async function send(path, body, csrfToken) {
     method, headers, body: body === undefined ? undefined : JSON.stringify(body),
     credentials: path === api + "rights" || path === api + "config" ? "omit" : "same-origin", redirect: "error", cache: "no-store",
   });
-  const value = await response.json();
+  const value = await readBoundedJson(response);
   if (!response.ok) throw new Error(value.error);
   return value;
 }
@@ -398,6 +427,12 @@ $("confirm-enroll").addEventListener("click", () => void perform(async () => {
 
 function clearSession() {
   clearTimeout(expiryTimer);
+  if (enrollment) {
+    const pending = enrollment;
+    clearEnrollment();
+    if (pending.expiresAt > Date.now()) void cancelEnrollment(pending).catch(() => {});
+  }
+  $("enroll").reset();
   session = undefined;
   inventory = [];
   steps = [];
@@ -415,9 +450,15 @@ $("login").addEventListener("submit", (event) => {
   event.preventDefault();
   void perform(async () => {
     requirePasskeys();
-    login = undefined;
-    $("confirm-login").disabled = $("cancel-login").disabled = true;
-    login = await send(auth + "start", { accountReference: $("login-account").value });
+    if (login) {
+      const previous = login;
+      login = undefined;
+      $("confirm-login").disabled = $("cancel-login").disabled = true;
+      if (previous.expiresAt > Date.now()) await send(auth + "cancel", { challenge: previous.challenge }).catch(() => {});
+    }
+    const issued = await send(auth + "start", { accountReference: $("login-account").value });
+    if (!pageActive) return;
+    login = issued;
     $("confirm-login").disabled = $("cancel-login").disabled = false;
     setMessage("authReady");
     $("confirm-login").focus();
@@ -439,7 +480,17 @@ $("confirm-login").addEventListener("click", () => void perform(async () => {
   if (!issued) return;
   login = undefined;
   $("confirm-login").disabled = $("cancel-login").disabled = true;
-  session = await send(auth + "complete", await assertion(issued));
+  let proof;
+  try {
+    proof = await assertion(issued);
+  } catch (error) {
+    await send(auth + "cancel", { challenge: issued.challenge }).catch(() => {});
+    throw error;
+  }
+  const nextSession = await send(auth + "complete", proof);
+  if (!pageActive || !Number.isFinite(nextSession.expiresAt)) return;
+  clearSession();
+  session = nextSession;
   $("login").reset();
   $("sign-in").hidden = true;
   $("enroll-section").hidden = true;
@@ -476,8 +527,10 @@ function renderUnits() {
     const item = document.createElement("li");
     const reference = document.createElement("code");
     reference.textContent = unitReference;
+    const statusText = document.createElement("span");
+    statusText.textContent = deviceStatus(state);
     item.dataset.state = state;
-    item.append(reference, deviceStatus(state));
+    item.append(reference, " ", statusText);
     $("units-list").append(item);
     if (state !== "REVOKED") unitSelect.add(new Option(unitReference, unitReference));
   }
@@ -517,21 +570,36 @@ $("load-units").addEventListener("click", () => void perform(async () => {
   if (session) setMessage(inventory.length ? "loaded" : "empty");
 }));
 
-$("logout").addEventListener("click", () => void perform(async () => {
-  if (!session) return;
-  await send(auth + "logout", {}, session.csrfToken);
-  clearSession();
-  setMessage("signedOut");
-  $("login-account").focus();
-}));
+$("logout").addEventListener("click", async () => {
+  const current = session;
+  if (!current) return;
+  try {
+    await send(auth + "logout", {}, current.csrfToken);
+    clearSession();
+    $("login-account").focus();
+    setMessage("signedOut");
+  } catch (error) {
+    const code = error?.message;
+    if (["SESSION_REJECTED", "SESSION_EXPIRED"].includes(code)) {
+      clearSession();
+      $("login-account").focus();
+      setMessage("signedOut");
+    } else {
+      setMessage(undefined, code && Object.hasOwn(copy[locale], code) ? code : "error");
+    }
+  }
+});
 
 async function authorize(operation, input) {
   const current = session;
   if (!current) throw new Error("SESSION_EXPIRED");
   const issued = await send(api + operation + "/start", input, current.csrfToken);
+  if (!pageActive || current !== session) throw new Error("SESSION_EXPIRED");
   const proof = await assertion(issued);
-  if (current !== session) throw new Error("SESSION_EXPIRED");
-  return send(api + operation + "/complete", proof, current.csrfToken);
+  if (!pageActive || current !== session) throw new Error("SESSION_EXPIRED");
+  const outcome = await send(api + operation + "/complete", proof, current.csrfToken);
+  if (!pageActive || current !== session) throw new Error("SESSION_EXPIRED");
+  return outcome;
 }
 
 $("lifecycle").addEventListener("submit", (event) => {
@@ -629,7 +697,16 @@ $("language").addEventListener("click", () => {
   history.replaceState(history.state, "", location.pathname + "?lang=" + locale);
   translate();
 });
+document.addEventListener("visibilitychange", () => {
+  if (session && Date.now() >= session.expiresAt) {
+    clearSession();
+    setMessage(undefined, "SESSION_EXPIRED");
+    $("login-account").focus();
+  }
+});
+window.addEventListener("pageshow", () => { pageActive = true; });
 window.addEventListener("pagehide", () => {
+  pageActive = false;
   clearSession();
   clearEnrollment();
   login = undefined;

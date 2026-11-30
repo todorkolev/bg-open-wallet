@@ -414,12 +414,10 @@ class SyntheticSupportReporting(
             requirePreviewAndAuthorization(request)
             stages += PipelineStage.PREVIEW_AND_ATTACHMENT_AUTHORIZATION
 
-            // The public intake gateway decides the abuse limit here: after the
-            // deliberate preview and its attachment authorization, and before any
-            // content work, request-key claim or handle creation. A refused
-            // submission therefore claims no request key and the same preview,
-            // authorization and request id stay retryable in the next window.
-            admitIntake()
+            // The public intake gateway checks the abuse limit here before any
+            // content work so exhausted windows fail closed at stage 1, while
+            // only genuinely admitted submissions spend the shared window budget.
+            checkIntakeCapacity()
 
             enforceAllowlistAndSize(request)
             stages += PipelineStage.ALLOWLIST
@@ -440,6 +438,12 @@ class SyntheticSupportReporting(
             val requestDigest = requestDigest(request)
             if (acceptedRequestKeys.putIfAbsent(requestKey.value, requestDigest) != null) {
                 throw RequestRefused(SupportRefusal.REPLAY)
+            }
+            try {
+                admitIntake()
+            } catch (refused: RequestRefused) {
+                acceptedRequestKeys.remove(requestKey.value, requestDigest)
+                throw refused
             }
             val handle = createHandle()
             val now = clock()
@@ -559,6 +563,15 @@ class SyntheticSupportReporting(
      *
      * Only an admitted submission spends budget; a refusal costs nothing.
      */
+    private fun checkIntakeCapacity() {
+        val windowIndex = Math.floorDiv(clock().epochSecond, intakeRateLimit.window.seconds)
+        synchronized(intakeRateState) {
+            if (intakeWindowIndex == windowIndex && intakeWindowAdmitted >= intakeRateLimit.maxAdmittedPerWindow) {
+                throw RequestRefused(SupportRefusal.RATE_LIMITED)
+            }
+        }
+    }
+
     private fun admitIntake() {
         val windowIndex = Math.floorDiv(clock().epochSecond, intakeRateLimit.window.seconds)
         synchronized(intakeRateState) {

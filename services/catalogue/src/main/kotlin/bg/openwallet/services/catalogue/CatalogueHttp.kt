@@ -54,11 +54,27 @@ class HttpsCatalogueFixtureSource(private val client: HttpClient) : CatalogueFix
         if (uri.host != "catalogue.fixture.bg-open-wallet.test" || !syntheticHttpsEndpoint(uri.toString())) {
             refuse(CatalogueReason.SOURCE_NOT_ALLOWED)
         }
-        val request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5)).GET().build()
+        val timeout = Duration.ofSeconds(5)
+        val deadline = System.nanoTime() + timeout.toNanos()
+        val request = HttpRequest.newBuilder(uri).timeout(timeout).GET().build()
         val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
         return response.body().use { body ->
             if (response.statusCode() != 200) refuse(CatalogueReason.SOURCE_NOT_ALLOWED)
-            body.readNBytes(MAX_STORED_BYTES.toInt() + 1)
+            val guard = bodyReadTimeouts.schedule({ runCatching { body.close() } },
+                maxOf(0L, deadline - System.nanoTime()), java.util.concurrent.TimeUnit.NANOSECONDS)
+            try {
+                val bytes = body.readNBytes(MAX_STORED_BYTES.toInt() + 1)
+                if (System.nanoTime() - deadline >= 0) throw java.net.http.HttpTimeoutException("catalogue response timed out")
+                bytes
+            } finally {
+                guard.cancel(false)
+            }
         }
+    }
+
+    private companion object {
+        val bodyReadTimeouts = java.util.concurrent.ScheduledThreadPoolExecutor(1) { task ->
+            Thread.ofPlatform().daemon().name("catalogue-body-timeout").unstarted(task)
+        }.apply { removeOnCancelPolicy = true }
     }
 }

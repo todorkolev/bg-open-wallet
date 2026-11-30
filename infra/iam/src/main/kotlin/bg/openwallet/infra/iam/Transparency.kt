@@ -31,16 +31,26 @@ internal object Rfc6962Log {
     }
 
     fun verifyInclusion(record: ByteArray, leafIndex: Int, treeSize: Int, proof: List<ByteArray>, expectedRoot: ByteArray): Boolean {
-        if (leafIndex !in 0 until treeSize) return false
+        if (treeSize <= 0 || leafIndex !in 0 until treeSize || expectedRoot.size != 32) return false
+        if (proof.any { it.size != 32 }) return false
         var hash = leafHash(record)
-        var index = leafIndex
-        var last = treeSize - 1
-        proof.forEach { sibling ->
-            hash = if (index % 2 == 1 || index == last) nodeHash(sibling, hash) else nodeHash(hash, sibling)
-            index /= 2
-            last /= 2
+        var fn = leafIndex
+        var sn = treeSize - 1
+        for (sibling in proof) {
+            if (sn == 0) return false
+            if ((fn and 1) == 1 || fn == sn) {
+                hash = nodeHash(sibling, hash)
+                while ((fn and 1) == 0 && fn != 0) {
+                    fn = fn ushr 1
+                    sn = sn ushr 1
+                }
+            } else {
+                hash = nodeHash(hash, sibling)
+            }
+            fn = fn ushr 1
+            sn = sn ushr 1
         }
-        return hash.contentEquals(expectedRoot)
+        return sn == 0 && hash.contentEquals(expectedRoot)
     }
 
     private fun rootHashes(hashes: List<ByteArray>): ByteArray {

@@ -9,6 +9,8 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.time.Instant
+import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -27,6 +29,10 @@ class NormalCaServer(
     private val verifier = WorkloadIdentityVerifier(trustRoot, Instant::now)
     private val socket = tls.serverSocketFactory.createServerSocket() as SSLServerSocket
     private val running = AtomicBoolean(true)
+    private val admission = Semaphore(8)
+    private val workers = Executors.newFixedThreadPool(8) { runnable ->
+        Thread(runnable, "normal-ca-worker").apply { isDaemon = true }
+    }
     private val publicSpki = token.loadExistingP256(CA_KEY)
     private val fingerprint = MessageDigest.getInstance("SHA-256").digest(publicSpki)
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
@@ -45,7 +51,28 @@ class NormalCaServer(
                 if (!running.get()) return
                 throw failure
             }
-            try { peer.use(::handle) } catch (_: IOException) { /* malformed peers cannot stop the listener */ }
+            if (!admission.tryAcquire()) {
+                runCatching { peer.close() }
+                continue
+            }
+            try {
+                workers.execute {
+                    try {
+                        peer.use(::handle)
+                    } catch (_: IOException) {
+                        /* malformed peers cannot stop the listener */
+                    } catch (_: KeyBrokerRefusalException) {
+                        /* unauthenticated or refused peers cannot stop the listener */
+                    } catch (_: IllegalArgumentException) {
+                        /* malformed peer input cannot stop the listener */
+                    } finally {
+                        admission.release()
+                    }
+                }
+            } catch (_: Exception) {
+                admission.release()
+                runCatching { peer.close() }
+            }
         }
     }
 
@@ -90,5 +117,5 @@ class NormalCaServer(
         output.flush()
     }
 
-    override fun close() { running.set(false); socket.close() }
+    override fun close() { running.set(false); runCatching { socket.close() }; workers.shutdownNow() }
 }

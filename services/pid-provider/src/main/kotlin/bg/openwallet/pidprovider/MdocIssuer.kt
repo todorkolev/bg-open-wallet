@@ -154,7 +154,9 @@ class MdocIssuer(
         requireBoundSigningKey(material.keyPair, ds.publicKey, FailureReason.SIGNER_UNAVAILABLE)
         if (iaca.basicConstraints != 0 || ds.basicConstraints >= 0 ||
             ds.issuerX500Principal != iaca.subjectX500Principal || crl.issuerX500Principal != iaca.subjectX500Principal ||
+            crl.thisUpdate == null || crl.thisUpdate.toInstant().isAfter(now) ||
             crl.nextUpdate == null || !crl.nextUpdate.toInstant().isAfter(now) ||
+            crl.nextUpdate.toInstant().isAfter(crl.thisUpdate.toInstant().plusSeconds(24 * 60 * 60L)) ||
             crl.nextUpdate.toInstant().isAfter(now.plusSeconds(24 * 60 * 60L)) || crl.isRevoked(ds) ||
             material.activation.isBefore(iaca.notBefore.toInstant()) || material.activation.isBefore(ds.notBefore.toInstant()) ||
             !material.activation.isBefore(material.teardown)) throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)

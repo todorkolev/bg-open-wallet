@@ -45,11 +45,13 @@ class TrustedTimeRefreshService(
             reject(RefusalCode.REFRESH_CAPACITY)
         }
         val head = anchors.current()
+        val wireNow = now.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val wireExpiresAt = wireNow.plusSeconds(profile.refreshExpirySeconds)
         val expiresAt = now.plusSeconds(profile.refreshExpirySeconds)
         val payload = JSON.createObjectNode().put("profile_id", context.profileId).put("run_id", context.runId)
             .put("client_challenge", challenge).put("anchor_sequence", head.sequence)
-            .put("anchor_digest", sha256Hex(head.compact.bytes())).put("server_time", now.toString())
-            .put("expires_at", expiresAt.toString())
+            .put("anchor_digest", sha256Hex(head.compact.bytes())).put("server_time", wireNow.toString())
+            .put("expires_at", wireExpiresAt.toString())
         val compact = sign(payload)
         if (compact.bytes().size > profile.refreshResponseMaximumBytes) reject(RefusalCode.SIGNER_UNAVAILABLE)
         usedChallenges += challenge
@@ -153,6 +155,12 @@ class TrustedTimeConsumer(
             val verificationUtc = serverTime.plusNanos(currentMonotonicNanos - responseMonotonicNanos)
             if (serverTime < context.runStart || serverTime < anchorIssued ||
                 verificationUtc >= context.teardown || verificationUtc >= anchorExpires) reject(RefusalCode.REFRESH_STALE)
+            if (prior != null && prior.bootEpoch == currentBootEpoch) {
+                if (currentMonotonicNanos < prior.seed.monotonicReadingNanos) reject(RefusalCode.REFRESH_REBOOT)
+                if (responseMonotonicNanos < prior.seed.monotonicReadingNanos) reject(RefusalCode.REFRESH_ROLLBACK)
+                val priorAtCurrent = prior.seed.signedUtc.plusNanos(currentMonotonicNanos - prior.seed.monotonicReadingNanos)
+                if (verificationUtc < priorAtCurrent) reject(RefusalCode.REFRESH_ROLLBACK)
+            }
             val previousDigest = anchorPayload.text("previous_digest")
             val head = if (chainPages.isNotEmpty()) {
                 chainVerifier.verify(chainPages, anchorSequence, anchorDigest, prior?.head, verificationUtc)

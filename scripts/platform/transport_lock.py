@@ -150,7 +150,11 @@ def certificate_spki(der: bytes) -> bytes:
         tag, length, start = der[offset], der[offset + 1], offset + 2
         if length & 0x80:
             count = length & 0x7F
+            if count == 0 or start + count > end or der[start] == 0:
+                raise PolicyError("LOCK-BINDING", "transport root is not DER")
             length, start = int.from_bytes(der[start:start + count], "big"), start + count
+            if length < 0x80:
+                raise PolicyError("LOCK-BINDING", "transport root is not DER")
         if start + length > end:
             raise PolicyError("LOCK-BINDING", "transport root is not DER")
         return tag, start, start + length
@@ -158,7 +162,9 @@ def certificate_spki(der: bytes) -> bytes:
     tag, body, end = tlv(0, len(der))
     if tag != 0x30 or end != len(der):
         raise PolicyError("LOCK-BINDING", "transport root is not one DER certificate")
-    _, offset, tbs_end = tlv(body, end)
+    tbs_tag, offset, tbs_end = tlv(body, end)
+    if tbs_tag != 0x30:
+        raise PolicyError("LOCK-BINDING", "transport root has invalid tbsCertificate")
     fields = []
     while offset < tbs_end:
         field = tlv(offset, tbs_end)

@@ -1,9 +1,11 @@
 package bg.openwallet.pidprovider
 
+import tools.jackson.core.JacksonException
+import tools.jackson.core.StreamReadFeature
+import tools.jackson.core.json.JsonFactory
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.node.ObjectNode
-import tools.jackson.core.JacksonException
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.AlgorithmParameters
@@ -19,7 +21,7 @@ import java.security.interfaces.ECPublicKey
 import java.time.Instant
 import java.util.Base64
 
-internal val JSON: ObjectMapper = ObjectMapper()
+internal val JSON: ObjectMapper = ObjectMapper(JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
 internal val B64: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
 internal val B64D: Base64.Decoder = Base64.getUrlDecoder()
 

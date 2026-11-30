@@ -37,9 +37,24 @@ func run() error {
 	if _, err := publisher.Recover(); err != nil {
 		return err
 	}
+	if err := publisher.PurgeJournals(time.Now()); err != nil {
+		return err
+	}
 	server := &http.Server{Addr: address, Handler: transparency.NewRuntimeHandler(publisher), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second}
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	purgeTicker := time.NewTicker(time.Hour)
+	defer purgeTicker.Stop()
+	go func() {
+		for {
+			select {
+			case <-stop.Done():
+				return
+			case now := <-purgeTicker.C:
+				_ = publisher.PurgeJournals(now)
+			}
+		}
+	}()
 	result := make(chan error, 1)
 	go func() { result <- server.ListenAndServe() }()
 	select {

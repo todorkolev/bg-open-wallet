@@ -14,5 +14,7 @@ if [ "${1:-}" = operator-reads ]; then
     -Dsun.net.httpserver.maxReqTime=15 -Dsun.net.httpserver.maxRspTime=15 -Djdk.httpserver.maxConnections=256 \
     -cp "$classpath" bg.openwallet.demostack.MainKt "$@"
 fi
-exec java -XX:ActiveProcessorCount=2 -Xmx384m -Djava.io.tmpdir=/tmp \
-  --enable-native-access=ALL-UNNAMED -cp "$classpath" bg.openwallet.demostack.MainKt "$@"
+exec java -XX:ActiveProcessorCount=2 -Xmx384m -XX:-UsePerfData -XX:+DisableAttachMechanism \
+  -Djava.io.tmpdir=/tmp -Dsun.net.httpserver.maxReqTime=15 -Dsun.net.httpserver.maxRspTime=15 \
+  -Djdk.httpserver.maxConnections=256 --enable-native-access=ALL-UNNAMED \
+  -cp "$classpath" bg.openwallet.demostack.MainKt "$@"

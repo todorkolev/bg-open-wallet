@@ -77,14 +77,16 @@ class PairSnapshotPublisher(
         }
         val previousDigest = chain.currentOrNull()?.compact?.bytes()?.let(::sha256Hex) ?: "0".repeat(64)
         if (previousDigest != (expectedPriorDigest ?: "0".repeat(64))) throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
+        val issuedAt = at.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val expiresAt = issuedAt.plus(Duration.ofHours(24))
         val payload = JSON.createObjectNode().put("profile_id", profileId).put("run_id", runId).put("sequence", sequence)
-            .put("issued_at", at.toString()).put("expires_at", at.plus(Duration.ofHours(24)).toString())
+            .put("issued_at", issuedAt.toString()).put("expires_at", expiresAt.toString())
             .put("previous_digest", previousDigest)
             .set("pid_mdoc_lists", rows(mdoc)).set("pid_sd_jwt_vc_lists", rows(sdJwt))
         val compact = CompactJwsCodec(signer).sign(
             payload, "application/vnd.bg-open-wallet.pid-status-snapshot.v1+jws", statusHeader = false,
         )
-        val head = PairSnapshotHead(sequence, at, at.plus(Duration.ofHours(24)), previousDigest, compact)
+        val head = PairSnapshotHead(sequence, issuedAt, expiresAt, previousDigest, compact)
         if (!chain.compareAndSwap(expectedPriorDigest, head)) throw StatusRefusal(RefusalCode.SNAPSHOT_CAS_CONFLICT)
         return head
     }

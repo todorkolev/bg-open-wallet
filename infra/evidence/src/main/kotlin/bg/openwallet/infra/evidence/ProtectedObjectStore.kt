@@ -202,6 +202,7 @@ class ProtectedObjectStore(
     private val receipts = LinkedHashMap<String, ProtectedDeletionReceipt>()
     private val accessAudit = mutableListOf<ProtectedAccessAudit>()
 
+    @Synchronized
     fun submit(
         objectClass: String,
         runId: OpaqueReference,
@@ -217,7 +218,15 @@ class ProtectedObjectStore(
         }
         val retentionFields = retentionFields(resolvedClass, createdAt, retention)
         val keyId = keyId(contentAddress.value)
-        val aad = authenticatedData(contentAddress.value, runId.value, resolvedClass)
+        val aad = authenticatedData(
+            contentAddress.value,
+            runId.value,
+            resolvedClass,
+            createdAt,
+            retentionFields.retentionUntil,
+            retentionFields.plannedTeardown,
+            retentionFields.lastManifestExpiry,
+        )
         val wrapped = try {
             broker.wrap(
                 svid = evidenceSvid,
@@ -253,6 +262,7 @@ class ProtectedObjectStore(
     fun publicObject(@Suppress("UNUSED_PARAMETER") contentAddress: String): ConstantNotFoundResponse =
         ConstantNotFoundResponse.INSTANCE
 
+    @Synchronized
     fun read(request: ProtectedAccessRequest, now: Instant): ProtectedObjectResponse {
         if (!now.isBefore(request.capabilityExpiresAt)) {
             rejectProtected(ProtectedObjectRejectionReason.STALE_CAPABILITY)
@@ -286,7 +296,15 @@ class ProtectedObjectStore(
                 wrapped = record.wrappedObject,
                 purpose = CUSTODY_PURPOSE,
                 domain = CUSTODY_DOMAIN,
-                authenticatedData = authenticatedData(record.contentAddress, record.runId, record.objectClass),
+                authenticatedData = authenticatedData(
+                    record.contentAddress,
+                    record.runId,
+                    record.objectClass,
+                    record.createdAt,
+                    record.retentionUntil,
+                    record.plannedTeardown,
+                    record.lastManifestExpiry,
+                ),
                 maximumPlaintextBytes = record.objectClass.maximumPlaintextBytes,
             )
         } catch (_: KeyBrokerRefusalException) {
@@ -302,12 +320,14 @@ class ProtectedObjectStore(
         return ProtectedObjectResponse(plaintext).also { plaintext.fill(0) }
     }
 
+    @Synchronized
     fun snapshot(): ProtectedObjectSnapshot = ProtectedObjectSnapshot(records.values, receipts.values)
 
     /**
      * Validates every encrypted record before atomically publishing it. A
      * destroyed/missing custody key is authoritative even for a stale snapshot.
      */
+    @Synchronized
     fun restore(snapshot: ProtectedObjectSnapshot): ProtectedRestoreOutcome {
         val candidateRecords = LinkedHashMap(records)
         snapshot.activeRecords.forEach { candidate ->
@@ -357,30 +377,41 @@ class ProtectedObjectStore(
         return ProtectedRestoreOutcome(restored, refused)
     }
 
+    @Synchronized
     fun reconcileRetention(now: Instant): ProtectedRetentionOutcome {
         val due = records.values.filter { !it.retentionUntil.isAfter(now) }
-        val deleted = due.map { record ->
-            val status = broker.status(record.wrappedObject.logicalKeyId)
-            if (status == KeyStatus.CURRENT) {
-                broker.destroyForCryptoErasure(
-                    evidenceSvid,
-                    record.wrappedObject.logicalKeyId,
-                    CUSTODY_PURPOSE,
-                    CUSTODY_DOMAIN,
-                )
+        val deleted = mutableListOf<ProtectedDeletionReceipt>()
+        var firstFailure: Exception? = null
+        for (record in due) {
+            try {
+                val status = broker.status(record.wrappedObject.logicalKeyId)
+                if (status == KeyStatus.CURRENT) {
+                    broker.destroyForCryptoErasure(
+                        evidenceSvid,
+                        record.wrappedObject.logicalKeyId,
+                        CUSTODY_PURPOSE,
+                        CUSTODY_DOMAIN,
+                    )
+                }
+                val receipt = issueDeletionReceipt(record, now)
+                records.remove(record.contentAddress)
+                receipts.putIfAbsent(record.contentAddress, receipt)
+                deleted += receipts.getValue(record.contentAddress)
+            } catch (failure: Exception) {
+                if (firstFailure == null) firstFailure = failure else firstFailure.addSuppressed(failure)
             }
-            val receipt = issueDeletionReceipt(record, now)
-            records.remove(record.contentAddress)
-            receipts.putIfAbsent(record.contentAddress, receipt)
-            receipts.getValue(record.contentAddress)
         }
+        firstFailure?.let { throw it }
         return ProtectedRetentionOutcome(deleted, records.keys.toList())
     }
 
+    @Synchronized
     fun record(contentAddress: String): ProtectedObjectRecord? = records[contentAddress]
 
+    @Synchronized
     fun receipt(contentAddress: String): ProtectedDeletionReceipt? = receipts[contentAddress]
 
+    @Synchronized
     fun accessHistory(): List<ProtectedAccessAudit> = accessAudit.toList()
 
     /**
@@ -414,7 +445,15 @@ class ProtectedObjectStore(
                 candidate.wrappedObject,
                 CUSTODY_PURPOSE,
                 CUSTODY_DOMAIN,
-                authenticatedData(candidate.contentAddress, candidate.runId, candidate.objectClass),
+                authenticatedData(
+                    candidate.contentAddress,
+                    candidate.runId,
+                    candidate.objectClass,
+                    candidate.createdAt,
+                    candidate.retentionUntil,
+                    candidate.plannedTeardown,
+                    candidate.lastManifestExpiry,
+                ),
                 candidate.objectClass.maximumPlaintextBytes,
             )
         } catch (_: KeyBrokerRefusalException) {
@@ -539,9 +578,19 @@ class ProtectedObjectStore(
         contentAddress: String,
         runId: String,
         objectClass: ProtectedObjectClass,
-    ): ByteArray = listOf(contentAddress, runId, objectClass.wireName)
-        .joinToString("\u0000")
-        .toByteArray(Charsets.UTF_8)
+        createdAt: Instant,
+        retentionUntil: Instant,
+        plannedTeardown: Instant?,
+        lastManifestExpiry: Instant?,
+    ): ByteArray = listOf(
+        contentAddress,
+        runId,
+        objectClass.wireName,
+        createdAt.toString(),
+        retentionUntil.toString(),
+        plannedTeardown?.toString().orEmpty(),
+        lastManifestExpiry?.toString().orEmpty(),
+    ).joinToString("\u0000").toByteArray(Charsets.UTF_8)
 
     private fun keyId(contentAddress: String): String = "syn-evidence-object-$contentAddress"
 

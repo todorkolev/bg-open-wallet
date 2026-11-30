@@ -10,6 +10,7 @@ import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.BodyExtractors
 import reactor.core.publisher.Mono
+import reactor.core.scheduler.Schedulers
 import java.nio.charset.StandardCharsets
 
 private const val MAX_REQUEST_BYTES = 65_536
@@ -41,8 +42,12 @@ class RpRegistryHttpHandler(
     fun successors(request: ServerRequest): Mono<ServerResponse> = guarded {
         requireRetrievalRequest(request)
         if (request.pathVariable("run_id") != context.runId) throw RegistryRefusal(RefusalCode.WRONG_RP)
-        val after = request.pathVariable("after_sequence").toLongOrNull() ?: throw RegistryRefusal(RefusalCode.WRONG_BODY)
-        val target = request.pathVariable("target_head_sequence").toLongOrNull() ?: throw RegistryRefusal(RefusalCode.WRONG_BODY)
+        val after = request.pathVariable("after_sequence").toLongOrNull()
+            ?.takeIf { it >= -1 && it < Long.MAX_VALUE }
+            ?: throw RegistryRefusal(RefusalCode.WRONG_BODY)
+        val target = request.pathVariable("target_head_sequence").toLongOrNull()
+            ?.takeIf { it >= 0 }
+            ?: throw RegistryRefusal(RefusalCode.WRONG_BODY)
         jsonResponse(HttpStatus.OK, service.chainPage(after + 1, target), profile.chainResponseMediaType)
     }
 
@@ -77,24 +82,28 @@ class RpRegistryHttpHandler(
                 throw RegistryRefusal(RefusalCode.WRONG_ACCEPT)
             }
             DataBufferUtils.join(request.body(BodyExtractors.toDataBuffers()), MAX_REQUEST_BYTES)
-                .flatMap { buffer ->
-                    val bytes = ByteArray(buffer.readableByteCount())
-                    buffer.read(bytes)
-                    DataBufferUtils.release(buffer)
-                    action(bytes.copyOf())
+                .map { buffer ->
+                    try {
+                        val bytes = ByteArray(buffer.readableByteCount())
+                        buffer.read(bytes)
+                        bytes
+                    } finally {
+                        DataBufferUtils.release(buffer)
+                    }
                 }
-                .switchIfEmpty(Mono.defer { action(ByteArray(0)) })
+                .defaultIfEmpty(ByteArray(0))
+                .publishOn(Schedulers.boundedElastic())
+                .flatMap { bytes -> action(bytes.copyOf()) }
                 .onErrorResume(::failureResponse)
         } catch (failure: Throwable) {
             failureResponse(failure)
         }
     }
 
-    private fun guarded(action: () -> Mono<ServerResponse>): Mono<ServerResponse> = try {
-        action().onErrorResume(::failureResponse)
-    } catch (failure: Throwable) {
-        failureResponse(failure)
-    }
+    private fun guarded(action: () -> Mono<ServerResponse>): Mono<ServerResponse> =
+        Mono.defer { action() }
+            .subscribeOn(Schedulers.boundedElastic())
+            .onErrorResume(::failureResponse)
 
     private fun requireMethod(request: ServerRequest, vararg allowed: HttpMethod) {
         if (request.method() !in allowed) throw RegistryRefusal(RefusalCode.WRONG_METHOD)

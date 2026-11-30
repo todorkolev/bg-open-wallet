@@ -11,7 +11,7 @@ private const val MEMBERSHIP_VCT = "urn:bg-open-wallet:synthetic:demo-membership
 private const val SCA_VCT = "urn:bg-open-wallet:synthetic:sca:1"
 
 enum class FullCredentialType(val vct: String, val issuerOrigin: String, val maximumLifetime: Duration) {
-    MEMBERSHIP(MEMBERSHIP_VCT, "https://membership.issuer.bg-open-wallet.test", Duration.ofDays(30)),
+    MEMBERSHIP(MEMBERSHIP_VCT, "https://membership.issuer.bg-open-wallet.test", Duration.ofHours(24)),
     PSP_SCA(SCA_VCT, "https://aspsp.bg-open-wallet.test", Duration.ofHours(24)),
 }
 

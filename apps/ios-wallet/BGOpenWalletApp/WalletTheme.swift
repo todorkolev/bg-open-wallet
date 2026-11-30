@@ -190,6 +190,7 @@ struct WalletField: View {
 
 struct WalletDecision: View {
     let allow: Bool
+    var busy: Bool = false
     let didDeny: () -> Void
     let didAllow: () -> Void
     @Environment(\.dynamicTypeSize) private var size
@@ -197,9 +198,16 @@ struct WalletDecision: View {
     var body: some View {
         let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
-            WalletAction(key: "action.deny", prominent: false, action: didDeny)
-            WalletAction(key: "action.allow", prominent: false, disabled: !allow, action: didAllow)
+            WalletAction(key: "action.deny", prominent: false, disabled: busy, action: didDeny)
+            WalletAction(key: "action.allow", prominent: false, disabled: !allow || busy, action: didAllow)
         }
+    }
+}
+
+func isValidWalletPassphrase(_ value: String) -> Bool {
+    let scalars = value.precomposedStringWithCanonicalMapping.unicodeScalars
+    return (14...128).contains(scalars.count) && scalars.allSatisfy { scalar in
+        !(0x00...0x1f).contains(scalar.value) && !(0x7f...0x9f).contains(scalar.value)
     }
 }
 

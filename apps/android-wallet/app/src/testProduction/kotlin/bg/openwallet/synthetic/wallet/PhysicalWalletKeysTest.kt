@@ -535,6 +535,7 @@ class PhysicalWalletKeysTest {
     fun deterministicHttpRefusalDestroysTheStagedKeyAndClearsTheAttempt() {
         ActivationProvider().use { provider ->
             provider.activationStatus = 400
+            provider.activationResponse = json(mapOf("error" to "WUA_INVALID_REQUEST"))
             val backend = TestBackend().apply { entries["unrelated-key"] = null }
             val store = InMemoryLiveActivationStateStore()
             val gateway = gateway(manager(backend), provider, store = store)

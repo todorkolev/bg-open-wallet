@@ -125,13 +125,15 @@ internal class WalletProviderTransport(
     private fun BufferedInputStream.response(requireJson: Boolean): Response {
         val status = STATUS.matchEntire(line())?.groupValues?.get(1)?.toInt()
             ?: malformed()
-        // Activation's conflict response can report a server-side ambiguous commit.
-        if (status != 200 && status != 409) return Response(status, byteArrayOf())
+        // Activation rejection responses carry a JSON error code/error body (including 409 ambiguous commit).
+        if (status !in setOf(200, 400, 401, 403, 409, 410, 422)) return Response(status, byteArrayOf())
         val headers = mutableMapOf<String, MutableList<String>>()
         repeat(64) {
             val line = line()
             if (line.isEmpty()) {
-                return Response(status, readBody(headers, requireJson = requireJson && status == 200))
+                val body = if (status == 200) readBody(headers, requireJson = requireJson)
+                    else runCatching { readBody(headers, requireJson = false) }.getOrDefault(byteArrayOf())
+                return Response(status, body)
             }
             val name = line.substringBefore(':')
             if (name == line || !HEADER_NAME.matches(name)) malformed()

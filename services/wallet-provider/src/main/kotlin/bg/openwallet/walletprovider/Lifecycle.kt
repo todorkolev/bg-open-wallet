@@ -639,7 +639,9 @@ class WalletLifecycleService internal constructor(
 
     @Synchronized
     internal fun requireIssuanceAllowed(unitHandle: String) {
-        requireAcceptsNewObligations(loadSnapshot(), unitHandle)
+        val snapshot = loadSnapshot()
+        val unit = requireAcceptsNewObligations(snapshot, unitHandle)
+        if (snapshot.selfCareState(unit) == "HELD") throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
     }
 
     @Synchronized

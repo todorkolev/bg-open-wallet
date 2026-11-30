@@ -557,8 +557,19 @@ class BoundedResultStore(private val clock: () -> Instant) {
     fun put(key: String, value: PersistedResult) {
         require(value.expiresAt <= value.createdAt.plus(Duration.ofMinutes(15)))
         values.compute(key) { _, existing ->
-            require(existing == null || existing == value) { "conflicting transaction replay" }
-            value
+            if (existing == null) {
+                value
+            } else {
+                require(
+                    existing.transactionId == value.transactionId &&
+                        existing.sourceProfileId == value.sourceProfileId &&
+                        existing.sourceSchemaVersion == value.sourceSchemaVersion &&
+                        existing.authorizationDigest == value.authorizationDigest &&
+                        existing.issuanceBindingDigest == value.issuanceBindingDigest &&
+                        existing.provenanceDigest == value.provenanceDigest,
+                ) { "conflicting transaction replay" }
+                existing
+            }
         }
     }
 

@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -250,7 +251,10 @@ internal fun PaymentScreen(modifier: Modifier, actions: FullActions) {
                 GroupSurface {
                     CheckRow(stringResource(R.string.full_payment_possession), "", possession, "payment_possession", !actions.busy) { possession = it }
                 }
-                PaymentPinField(pin, { pin = it }, "payment_pin")
+                androidx.compose.runtime.DisposableEffect(Unit) {
+                    onDispose { pin = "" }
+                }
+                PaymentPinField(pin, { pin = it }, "payment_pin", enabled = !actions.busy)
             }
         }
         if (pending != null) Surface(tonalElevation = 2.dp) {
@@ -272,7 +276,13 @@ internal fun PaymentScreen(modifier: Modifier, actions: FullActions) {
                         review = null
                         possession = false
                         unsignedConfirmed = false
-                    }) { authorizePayment(pending, confirmedPossession, supplied, confirmedUnsigned) }
+                    }) {
+                        try {
+                            authorizePayment(pending, confirmedPossession, supplied, confirmedUnsigned)
+                        } finally {
+                            supplied.fill('0')
+                        }
+                    }
                 }
                 ActionButton(R.string.cancel, "payment_cancel", !actions.busy, secondary = true, modifier = Modifier.weight(1f)) {
                     pin = ""
@@ -320,8 +330,9 @@ private fun TransactionFields(fields: Map<*, *>) {
     }
     fields["payee"]?.let { TransactionField("payee", it) }
     fields.forEach { (key, value) ->
-        if (key != "payee" && (formatted == null || key !in setOf("amount", "currency"))) {
-            TransactionField(key as String, requireNotNull(value))
+        val name = key as? String ?: return@forEach
+        if (name != "payee" && value != null && (formatted == null || name !in setOf("amount", "currency"))) {
+            TransactionField(name, value)
         }
     }
 }
@@ -378,10 +389,11 @@ private fun PaymentType.label() = when (this) {
 }
 
 @Composable
-internal fun PaymentPinField(pin: String, onValue: (String) -> Unit, tag: String) {
+internal fun PaymentPinField(pin: String, onValue: (String) -> Unit, tag: String, enabled: Boolean = true) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                .clearAndSetSemantics {},
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -406,8 +418,8 @@ internal fun PaymentPinField(pin: String, onValue: (String) -> Unit, tag: String
             modifier = Modifier.fillMaxWidth().testTag(tag),
             label = { Text(stringResource(R.string.full_pin)) },
             supportingText = paymentPinHint?.let { hint -> { Text(stringResource(R.string.full_pin_hint, hint)) } },
-            visualTransformation = PasswordVisualTransformation(), singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            visualTransformation = PasswordVisualTransformation(), singleLine = true, enabled = enabled,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, autoCorrectEnabled = false),
         )
     }
 }

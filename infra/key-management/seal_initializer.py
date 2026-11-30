@@ -2,6 +2,7 @@
 """One-use, seal-only SoftHSM2 bootstrap. Secret bytes never enter argv/env/logs."""
 
 import argparse
+import hashlib
 import os
 import pty
 import re
@@ -19,15 +20,25 @@ MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 SOFTHSM_CONFIG = Path(__file__).resolve().parent / "softhsm-seal.conf"
 
 
-def secret_dir(path: Path) -> None:
+def secret_dir(path: Path) -> int:
     resolved = path.resolve(strict=False)
     if not str(resolved).startswith("/dev/shm/"):
         raise RuntimeError("seal secret directory must be below /dev/shm")
-    if subprocess.check_output(["stat", "-f", "-c", "%T", "/dev/shm"], text=True).strip() != "tmpfs":
-        raise RuntimeError("seal secret directory is not tmpfs")
     path.mkdir(mode=0o700)
-    if stat.S_IMODE(path.stat().st_mode) != 0o700:
-        raise RuntimeError("seal secret directory mode is not 0700")
+    dir_fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        dir_stat = os.fstat(dir_fd)
+        if not stat.S_ISDIR(dir_stat.st_mode) or stat.S_IMODE(dir_stat.st_mode) != 0o700:
+            raise RuntimeError("seal secret directory mode is not 0700")
+        fs_type = subprocess.check_output(
+            ["stat", "-f", "-c", "%T", f"/proc/self/fd/{dir_fd}"], text=True, pass_fds=(dir_fd,)
+        ).strip()
+        if fs_type != "tmpfs":
+            raise RuntimeError("seal secret directory is not tmpfs")
+        return dir_fd
+    except BaseException:
+        os.close(dir_fd)
+        raise
 
 
 def run_with_tty(command: list[str], pin: bytes, prompts: int) -> bytes:
@@ -83,30 +94,44 @@ def docker_command(volume: str, entrypoint: str, args: list[str]) -> list[str]:
     ]
 
 
+def seal_token_label(run_id: str) -> str:
+    readable = f"{run_id}-openbao-seal"
+    if len(readable) <= 32:
+        return readable
+    return "bgow" + hashlib.sha256(readable.encode("ascii")).hexdigest()[:28]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--volume", required=True)
     parser.add_argument("--secret-dir", type=Path, required=True)
     args = parser.parse_args()
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", args.run_id):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", args.run_id):
         raise RuntimeError("invalid run ID")
     if not re.fullmatch(r"bgow-[a-z0-9_-]{1,90}-seal", args.volume):
         raise RuntimeError("invalid seal volume name")
     if subprocess.run(["docker", "volume", "inspect", args.volume], capture_output=True).returncode == 0:
         raise RuntimeError("seal volume already exists; whole-run rebuild required")
-    secret_dir(args.secret_dir)
+    dir_fd = secret_dir(args.secret_dir)
     pin_file = args.secret_dir / "openbao-seal-pin"
     pin = os.urandom(32).hex().encode("ascii")
-    descriptor = os.open(pin_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(pin)
-    if stat.S_IMODE(pin_file.stat().st_mode) != 0o600:
-        raise RuntimeError("seal PIN file mode is not 0600")
-    label = f"{args.run_id}-openbao-seal"
-    subprocess.run(["docker", "volume", "create", "--label", "bgow.owner=BGOW-001.151", args.volume],
-                   check=True, stdout=subprocess.DEVNULL)
+    pin_written = False
     try:
+        descriptor = os.open(
+            "openbao-seal-pin",
+            os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=dir_fd,
+        )
+        pin_written = True
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(pin)
+            if stat.S_IMODE(os.fstat(handle.fileno()).st_mode) != 0o600:
+                raise RuntimeError("seal PIN file mode is not 0600")
+        label = seal_token_label(args.run_id)
+        subprocess.run(["docker", "volume", "create", "--label", "bgow.owner=BGOW-001.151", args.volume],
+                       check=True, stdout=subprocess.DEVNULL)
         run_with_tty(docker_command(args.volume, "/usr/bin/softhsm2-util",
                                     ["--init-token", "--free", "--label", label]), pin, 4)
         run_with_tty(docker_command(args.volume, "/usr/bin/pkcs11-tool",
@@ -118,11 +143,23 @@ def main() -> None:
                                                  "--list-objects"]), pin, 1)
         if inventory.count(b"Secret Key Object") != 1 or b"never extractable" not in inventory or b"always sensitive" not in inventory:
             raise RuntimeError("seal token inventory failed; whole-run rebuild required")
-        (args.secret_dir / "initialized").touch(mode=0o600, exist_ok=False)
+        init_fd = os.open(
+            "initialized",
+            os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=dir_fd,
+        )
+        os.close(init_fd)
         print(f"seal_initialized={label} volume={args.volume} pin_file={pin_file}")
     except BaseException:
-        pin_file.unlink(missing_ok=True)
+        if pin_written:
+            try:
+                os.unlink("openbao-seal-pin", dir_fd=dir_fd)
+            except FileNotFoundError:
+                pass
         raise
+    finally:
+        os.close(dir_fd)
 
 
 if __name__ == "__main__":

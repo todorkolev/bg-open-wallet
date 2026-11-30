@@ -236,7 +236,7 @@ private fun FixturePicker(fixture: ProximityFixture, onSelect: (ProximityFixture
                             onSelect(option)
                             expanded = false
                         },
-                        modifier = Modifier.testTag("verifier_fixture_${option.name.lowercase()}").semantics {
+                        modifier = Modifier.testTag("verifier_fixture_${option.name.lowercase(java.util.Locale.ROOT)}").semantics {
                             selected = fixture == option
                         },
                     )

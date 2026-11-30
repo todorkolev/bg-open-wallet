@@ -58,8 +58,8 @@ public enum DeterministicAppTar {
             try requireContract(!headerBytes.allSatisfy { $0 == 0 }, "ustar contains an early zero header")
             let member = try parseHeader(headerBytes)
             offset += blockSize
-            let payloadEnd = offset + member.contents.count
-            try requireContract(payloadEnd <= contentEnd, "ustar payload exceeds archive bounds")
+            try requireContract(member.size >= 0 && member.size <= contentEnd - offset, "ustar payload exceeds archive bounds")
+            let payloadEnd = offset + member.size
             let payload = Data(bytes[offset..<payloadEnd])
             let parsed = ArchiveMember(path: member.path, kind: member.kind, contents: payload)
             let normalizedHeader = try header(for: parsed)
@@ -83,8 +83,8 @@ public enum DeterministicAppTar {
         let members = try verify(bytes)
         let manager = FileManager.default
         try requireContract(!manager.fileExists(atPath: destination.path), "extraction destination must be new")
+        try manager.createDirectory(at: destination, withIntermediateDirectories: false)
         do {
-            try manager.createDirectory(at: destination, withIntermediateDirectories: false)
             for member in members {
                 let target = destination.appendingPathComponent(member.path, isDirectory: member.kind == .directory)
                 try requireContract(target.path.hasPrefix(destination.path + "/"), "archive path escaped destination")
@@ -152,7 +152,7 @@ public enum DeterministicAppTar {
         return Data(bytes)
     }
 
-    private static func parseHeader(_ header: Data) throws -> ArchiveMember {
+    private static func parseHeader(_ header: Data) throws -> (path: String, kind: ArchiveMemberKind, size: Int) {
         let bytes = [UInt8](header)
         try requireContract(Data(bytes[257..<263]) == Data([0x75, 0x73, 0x74, 0x61, 0x72, 0]), "PAX/GNU/non-ustar header rejected")
         try requireContract(Data(bytes[263..<265]) == Data([0x30, 0x30]), "wrong ustar version")
@@ -163,7 +163,7 @@ public enum DeterministicAppTar {
         try requireContract(type == 0x30 || type == 0x35, "closed ustar type allowlist rejects links and extensions")
         let size = try readOctal(bytes, offset: 124, count: 12, field: "size")
         if type == 0x35 { try requireContract(size == 0, "directory has nonzero size") }
-        return ArchiveMember(path: path, kind: type == 0x35 ? .directory : .regularFile, contents: Data(repeating: 0, count: size))
+        return (path: path, kind: type == 0x35 ? .directory : .regularFile, size: size)
     }
 
     private static func splitUSTARPath(_ path: String) throws -> (name: String, prefix: String) {
@@ -280,8 +280,9 @@ public enum PhysicalIPAContract {
         try requireContract(centralOffset + centralSize == end, "IPA central directory extent mismatch")
 
         var localOffset = 0
-        var localRows = [(String, Data, Bool)]()
+        var localRows = [(path: String, payload: Data, directory: Bool, headerOffset: UInt32, crc: UInt32, size: UInt32)]()
         while localOffset < centralOffset {
+            let entryHeaderOffset = UInt32(localOffset)
             try requireContract(read32(bytes, localOffset) == 0x04034b50, "IPA local header is invalid")
             let flags = read16(bytes, localOffset + 6)
             let method = read16(bytes, localOffset + 8)
@@ -307,7 +308,7 @@ public enum PhysicalIPAContract {
             let payload = Data(bytes[payloadStart..<payloadEnd])
             try requireContract(crc32(payload) == crc, "IPA CRC mismatch")
             if directory { try requireContract(payload.isEmpty, "IPA directory contains data") }
-            localRows.append((path, payload, directory))
+            localRows.append((path, payload, directory, entryHeaderOffset, crc, UInt32(uncompressed)))
             localOffset = payloadEnd
         }
         try requireContract(localOffset == centralOffset && localRows.count == entryCount, "IPA local entry count mismatch")
@@ -316,24 +317,34 @@ public enum PhysicalIPAContract {
         for row in localRows {
             try requireContract(read32(bytes, centralCursor) == 0x02014b50, "IPA central header is invalid")
             try requireContract(read16(bytes, centralCursor + 8) == 0 && read16(bytes, centralCursor + 10) == 0, "IPA central flags/method drift")
+            try requireContract(read16(bytes, centralCursor + 12) == 0 && read16(bytes, centralCursor + 14) == 0, "IPA central timestamps are not normalized")
+            try requireContract(read32(bytes, centralCursor + 16) == row.crc, "IPA central CRC mismatch")
+            try requireContract(read32(bytes, centralCursor + 20) == row.size && read32(bytes, centralCursor + 24) == row.size, "IPA central size mismatch")
             let nameLength = Int(read16(bytes, centralCursor + 28))
             let extraLength = Int(read16(bytes, centralCursor + 30))
             let commentLength = Int(read16(bytes, centralCursor + 32))
+            let externalAttributes = read32(bytes, centralCursor + 38)
+            let unixFileType = (externalAttributes >> 16) & 0o170000
+            if unixFileType != 0 {
+                let expectedType: UInt32 = row.directory ? 0o040000 : 0o100000
+                try requireContract(unixFileType == expectedType, "IPA central file type mismatch or symlink rejected")
+            }
+            try requireContract(read32(bytes, centralCursor + 42) == row.headerOffset, "IPA central local-header offset mismatch")
             try requireContract(extraLength == 0 && commentLength == 0, "IPA central extras/comments are prohibited")
             let nameStart = centralCursor + 46
             let nameEnd = nameStart + nameLength
             try requireContract(nameEnd <= end, "IPA central name exceeds directory")
-            let expectedName = row.2 ? row.0 + "/" : row.0
+            let expectedName = row.directory ? row.path + "/" : row.path
             try requireContract(Data(expectedName.utf8) == bytes[nameStart..<nameEnd], "IPA local/central path mismatch")
             centralCursor = nameEnd
         }
         try requireContract(centralCursor == end, "IPA has unaccounted central-directory bytes")
-        let paths = localRows.map(\.0)
+        let paths = localRows.map(\.path)
         try requireContract(Set(paths).count == paths.count, "IPA contains duplicate paths")
         try requireContract(paths == paths.sorted { Data($0.utf8).lexicographicallyPrecedes(Data($1.utf8)) }, "IPA paths are not deterministic")
-        let roots = localRows.filter { $0.2 && $0.0.split(separator: "/").count == 2 && $0.0.hasPrefix("Payload/") && $0.0.hasSuffix(".app") }
+        let roots = localRows.filter { $0.directory && $0.path.split(separator: "/").count == 2 && $0.path.hasPrefix("Payload/") && $0.path.hasSuffix(".app") }
         try requireContract(roots.count == 1, "IPA must contain one Payload/*.app root")
-        try requireContract(paths.allSatisfy { $0 == "Payload" || $0 == roots[0].0 || $0.hasPrefix(roots[0].0 + "/") }, "IPA member is outside its single app root")
+        try requireContract(paths.allSatisfy { $0 == "Payload" || $0 == roots[0].path || $0.hasPrefix(roots[0].path + "/") }, "IPA member is outside its single app root")
     }
 
     private static func read16(_ data: Data, _ offset: Int) -> UInt16 {

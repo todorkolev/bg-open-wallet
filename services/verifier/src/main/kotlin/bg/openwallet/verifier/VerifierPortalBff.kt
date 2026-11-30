@@ -210,8 +210,12 @@ internal class VerifierPortalBff(
             reject(403, "BROWSER_ORIGIN_MISMATCH")
         }
         val request = synchronized(backend) {
-            if (session.requests.size >= 32) reject(429, "REQUEST_LIMIT_REACHED")
-            if (!backend.clock.instant().plusSeconds(REQUEST_TTL_SECONDS).isBefore(session.expiresAt)) {
+            val now = backend.clock.instant()
+            if (session.requests.size >= 32) {
+                session.requests.values.removeIf { !now.isBefore(it) }
+                if (session.requests.size >= 32) reject(429, "REQUEST_LIMIT_REACHED")
+            }
+            if (!now.plusSeconds(REQUEST_TTL_SECONDS).isBefore(session.expiresAt)) {
                 reject(401, "SESSION_EXPIRING")
             }
             backend.start(intent).also {

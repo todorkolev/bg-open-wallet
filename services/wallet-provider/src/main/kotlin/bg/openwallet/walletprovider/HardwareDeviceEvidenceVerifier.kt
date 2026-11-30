@@ -3,6 +3,8 @@ package bg.openwallet.walletprovider
 import java.math.BigInteger
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.time.Instant
@@ -26,6 +28,7 @@ public fun hardwareDeviceEvidenceVerifierFromEnvironment(environment: Map<String
     val appleEnvironments = if (environment["BGOW_WP_APPLE_APP_ATTEST_ALLOW_DEVELOPMENT"] == "true") {
         AppleAppAttestEnvironment.entries.toSet()
     } else setOf(AppleAppAttestEnvironment.PRODUCTION)
+    val revokedSerialsProvider = androidRevokedSerialsProvider(environment)
     return HardwareDeviceEvidenceVerifier(
         android = AndroidKeyAttestationVerifier(
             roots("BGOW_WP_ANDROID_ATTESTATION_TRUST_ROOTS"),
@@ -33,7 +36,7 @@ public fun hardwareDeviceEvidenceVerifierFromEnvironment(environment: Map<String
             expectedSignatureDigestsSha256 = values("BGOW_WP_ANDROID_ATTESTATION_SIGNING_CERT_SHA256").map {
                 HexFormat.of().parseHex(it)
             }.toSet(),
-            revokedSerials = androidRevokedSerials(environment),
+            revokedSerialsProvider = revokedSerialsProvider,
         ),
         apple = AppleAppAttestVerifier(
             roots("BGOW_WP_APPLE_APP_ATTEST_TRUST_ROOTS"), required("BGOW_WP_APPLE_APP_ATTEST_APP_ID"), appleEnvironments,
@@ -45,23 +48,53 @@ private const val ANDROID_REVOKED_SERIALS = "BGOW_WP_ANDROID_ATTESTATION_REVOKED
 private const val ANDROID_REVOKED_SERIALS_PATH = "BGOW_WP_ANDROID_ATTESTATION_REVOKED_SERIALS_PATH"
 private val hexSerialPattern = Regex("[0-9a-fA-F]+")
 
-private fun androidRevokedSerials(environment: Map<String, String>): Set<BigInteger> {
-    val path = environment[ANDROID_REVOKED_SERIALS_PATH]?.takeIf(String::isNotBlank)
+private fun parseAndroidRevocationFile(filePath: Path): Set<BigInteger> {
+    val content = try {
+        Files.readString(filePath)
+    } catch (error: Exception) {
+        throw IllegalArgumentException("Failed to read $ANDROID_REVOKED_SERIALS_PATH", error)
+    }
+    val document = Json.parse(content) as? JsonValue.Object
+    val entries = document?.fields?.get("entries") as? JsonValue.Object
+    require(entries != null && entries.fields.isNotEmpty()) { "Expected non-empty entries in $ANDROID_REVOKED_SERIALS_PATH" }
+    return buildSet {
+        entries.fields.forEach { (hex, entry) ->
+            val serial = parseAndroidSerial(hex)
+            val status = (entry as? JsonValue.Object)?.fields?.get("status") as? JsonValue.StringValue
+            require(status != null) { "Missing or invalid status in $ANDROID_REVOKED_SERIALS_PATH" }
+            if (status.value != "VALID" && status.value != "OK") add(serial)
+        }
+    }
+}
+
+private fun androidRevokedSerialsProvider(environment: Map<String, String>): () -> Set<BigInteger> {
+    val path = environment[ANDROID_REVOKED_SERIALS_PATH]?.takeIf(String::isNotBlank)?.let(Path::of)
     val inlineSerials = environment[ANDROID_REVOKED_SERIALS]?.takeIf(String::isNotBlank)
     require(path != null || inlineSerials != null) { "Missing $ANDROID_REVOKED_SERIALS_PATH or $ANDROID_REVOKED_SERIALS" }
-    return buildSet {
-        if (path != null) {
-            val document = Json.parse(Files.readString(Path.of(path))) as? JsonValue.Object
-            val entries = document?.fields?.get("entries") as? JsonValue.Object
-            require(entries != null && entries.fields.isNotEmpty()) { "Expected non-empty entries in $ANDROID_REVOKED_SERIALS_PATH" }
-            entries.fields.forEach { (hex, entry) ->
-                val serial = parseAndroidSerial(hex)
-                val status = (entry as? JsonValue.Object)?.fields?.get("status") as? JsonValue.StringValue
-                require(status != null) { "Missing or invalid status in $ANDROID_REVOKED_SERIALS_PATH" }
-                if (status.value != "VALID" && status.value != "OK") add(serial)
-            }
-        }
+    val staticSerials = buildSet {
         inlineSerials?.split(',')?.forEach { add(parseAndroidSerial(it.trim())) }
+    }
+    if (path == null) {
+        return { staticSerials }
+    }
+    val lock = Any()
+    fun readStamp(): Pair<FileTime, Long> = try {
+        val attrs = Files.readAttributes(path, BasicFileAttributes::class.java)
+        attrs.lastModifiedTime() to attrs.size()
+    } catch (error: Exception) {
+        throw IllegalArgumentException("Failed to stat $ANDROID_REVOKED_SERIALS_PATH", error)
+    }
+    var cachedStamp = readStamp()
+    var cachedSerials = staticSerials + parseAndroidRevocationFile(path)
+    return {
+        synchronized(lock) {
+            val currentStamp = readStamp()
+            if (currentStamp != cachedStamp) {
+                cachedSerials = staticSerials + parseAndroidRevocationFile(path)
+                cachedStamp = currentStamp
+            }
+            cachedSerials
+        }
     }
 }
 

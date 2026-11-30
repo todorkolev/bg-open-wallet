@@ -223,7 +223,12 @@ async function keyboardOrderAudit(chrome, label) {
 }
 
 async function reflowZoomContrastAudit(chrome, profile, label) {
+  await chrome.cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280, height: 900, deviceScaleFactor: 1, mobile: false,
+  }, chrome.sessionId);
+  await chrome.cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 }, chrome.sessionId);
   const beforeText = await evaluate(chrome, "document.body.innerText");
+  try {
   await chrome.cdp.send("Emulation.setDeviceMetricsOverride", {
     width: profile.reflow, height: 1200, deviceScaleFactor: 2, mobile: false,
   }, chrome.sessionId);
@@ -265,6 +270,12 @@ async function reflowZoomContrastAudit(chrome, profile, label) {
     return failures;
   })()`);
   assert(contrast.length === 0, `CONTRAST_FAILURE:${label}:${JSON.stringify(contrast)}`);
+  } finally {
+    await chrome.cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 }, chrome.sessionId);
+    await chrome.cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1280, height: 900, deviceScaleFactor: 1, mobile: false,
+    }, chrome.sessionId);
+  }
 }
 
 async function accessibilityTreeAudit(chrome, label) {

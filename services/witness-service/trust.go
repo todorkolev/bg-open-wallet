@@ -149,20 +149,26 @@ func resolveTrustedKeySet(capsuleBytes []byte, expectedPin string, history map[s
 	if err != nil {
 		return KeySet{}, resolvedTrust{}, err
 	}
-	initialSigner, err := findP256Row(bootstrap.KeyHistory, "trust-projection-signer", bootstrap.InitialTrustProjectionSignerKeyVersionID, bootstrap.RunStart)
+	initialSigner, err := findP256Row(bootstrap.KeyHistory, "trust-projection-signer", "", bootstrap.RunStart)
 	if err != nil {
 		return KeySet{}, resolvedTrust{}, fmt.Errorf("initial projection signer: %w", err)
 	}
+	if initialSigner.VersionID != bootstrap.InitialTrustProjectionSignerKeyVersionID {
+		return KeySet{}, resolvedTrust{}, errors.New("initial projection signer version mismatch")
+	}
 	var previousDigest = strings.Repeat("0", 64)
 	var previousRows = bootstrap.KeyHistory
+	var previousIssued time.Time
+	genesisReleaseRows := make(map[string]keyHistoryRow, len(requiredReleaseKeyIDs))
 	var head parsedProjection
 	for index, encoded := range chain {
 		var signer *ecdsa.PublicKey
 		var version string
+		var rotatedFromNext bool
 		if index == 0 {
 			signer, version = initialSigner.Public, initialSigner.VersionID
 		} else {
-			_, _, unsignedPayload, splitErr := splitJWS(encoded, projectionType)
+			_, unsignedHeader, unsignedPayload, splitErr := splitJWS(encoded, projectionType)
 			var unsignedEnvelope projectionEnvelope
 			if splitErr != nil || decodeExactJCS(unsignedPayload, &unsignedEnvelope) != nil {
 				return KeySet{}, resolvedTrust{}, errors.New("projection envelope cannot resolve prior signer")
@@ -171,17 +177,34 @@ func resolveTrustedKeySet(capsuleBytes []byte, expectedPin string, history map[s
 			if timeErr != nil {
 				return KeySet{}, resolvedTrust{}, timeErr
 			}
-			row, findErr := findP256Row(previousRows, "trust-projection-signer", "", signerAt)
+			row, wasNext, findErr := resolveTrustProjectionSigner(previousRows, unsignedHeader.Kid, signerAt)
 			if findErr != nil {
 				return KeySet{}, resolvedTrust{}, fmt.Errorf("projection signer transition: %w", findErr)
 			}
-			signer, version = row.Public, row.VersionID
+			signer, version, rotatedFromNext = row.Public, row.VersionID, wasNext
 		}
 		parsed, verifyErr := verifyProjection(encoded, signer, version, capsule.RunID, bootstrapDigest, uint64(index), previousDigest)
 		if verifyErr != nil {
 			return KeySet{}, resolvedTrust{}, verifyErr
 		}
+		parsedIssued, issuedErr := parseTime(parsed.wire.IssuedAt)
+		if issuedErr != nil {
+			return KeySet{}, resolvedTrust{}, issuedErr
+		}
+		if index > 0 && !parsedIssued.After(previousIssued) {
+			return KeySet{}, resolvedTrust{}, errors.New("projection issuance timestamp is not strictly increasing")
+		}
+		if err := verifyNonRotatingReleaseKeys(bootstrap.KeyHistory, genesisReleaseRows, parsed.payload.KeyHistory); err != nil {
+			return KeySet{}, resolvedTrust{}, err
+		}
+		if rotatedFromNext {
+			cur, curErr := findP256Row(parsed.payload.KeyHistory, "trust-projection-signer", "", parsed.wire.IssuedAt)
+			if curErr != nil || cur.VersionID != version || cur.ActivationSequence != parsed.wire.Sequence {
+				return KeySet{}, resolvedTrust{}, errors.New("rotated projection signer is not CURRENT with matching activation sequence")
+			}
+		}
 		head = parsed
+		previousIssued = parsedIssued
 		previousRows = parsed.payload.KeyHistory
 		previousDigest = digest(encoded)
 	}
@@ -225,8 +248,8 @@ func verifyBootstrap(compact []byte, expectedPin, runID string) (bootstrapResolv
 			return bootstrapResolved{}, bootstrapSignerKey{}, errors.New("bootstrap monotonic genesis digest missing")
 		}
 	}
-	row, err := findP256Row(wire.KeyHistory, "synthetic-run-bootstrap-signer", header.Kid, generated)
-	if err != nil || row.SPKISHA != expectedPin {
+	row, err := findP256Row(wire.KeyHistory, "synthetic-run-bootstrap-signer", "", generated)
+	if err != nil || row.VersionID != header.Kid || row.SPKISHA != expectedPin {
 		return bootstrapResolved{}, bootstrapSignerKey{}, errors.New("bootstrap signer row does not match external pin")
 	}
 	if err := verifyJWSParts(parts, row.Public); err != nil {
@@ -290,7 +313,7 @@ func verifyProjection(compact []byte, signer *ecdsa.PublicKey, version, runID, b
 	}
 	issued, err1 := parseTime(envelope.IssuedAt)
 	expires, err2 := parseTime(envelope.ExpiresAt)
-	if err1 != nil || err2 != nil || envelope.ProfileID != ProfileID || envelope.RunID != runID || envelope.Sequence != sequence || envelope.PreviousDigest != previousDigest || !expires.Equal(issued.Add(24*time.Hour)) || envelope.PayloadDigest != digest(envelope.Payload) {
+	if err1 != nil || err2 != nil || envelope.ProfileID != ProfileID || envelope.RunID != runID || envelope.Sequence != sequence || envelope.PreviousDigest != previousDigest || !expires.After(issued) || expires.After(issued.Add(24*time.Hour)) || envelope.PayloadDigest != digest(envelope.Payload) {
 		return parsedProjection{}, errors.New("projection envelope chain, time, or payload digest mismatch")
 	}
 	var projected projectionPayload
@@ -357,6 +380,108 @@ type resolvedP256Row struct {
 	VersionID, SPKISHA  string
 	NotBefore, NotAfter time.Time
 	State               KeyState
+	ActivationSequence  uint64
+}
+
+func resolveTrustProjectionSigner(rows []keyHistoryRow, kid string, at time.Time) (resolvedP256Row, bool, error) {
+	var current, next *keyHistoryRow
+	for i := range rows {
+		if rows[i].LogicalKeyID != "trust-projection-signer" {
+			continue
+		}
+		switch rows[i].State {
+		case Current:
+			if current != nil {
+				return resolvedP256Row{}, false, errors.New("duplicate CURRENT trust-projection-signer row")
+			}
+			current = &rows[i]
+		case Next:
+			if next != nil {
+				return resolvedP256Row{}, false, errors.New("duplicate NEXT trust-projection-signer row")
+			}
+			next = &rows[i]
+		}
+	}
+	if current != nil && current.KeyVersionID == kid {
+		public, spki, before, after, err := parseP256Row(*current)
+		if err != nil || !inside(at, before, after) {
+			return resolvedP256Row{}, false, errors.New("CURRENT trust-projection-signer material or interval invalid")
+		}
+		return resolvedP256Row{public, current.KeyVersionID, spki, before, after, current.State, current.ActivationSequence}, false, nil
+	}
+	if next != nil && next.KeyVersionID == kid {
+		public, spki, before, after, err := parseP256Row(*next)
+		if err != nil || !inside(at, before, after) {
+			return resolvedP256Row{}, false, errors.New("NEXT trust-projection-signer material or interval invalid")
+		}
+		return resolvedP256Row{public, next.KeyVersionID, spki, before, after, next.State, next.ActivationSequence}, true, nil
+	}
+	return resolvedP256Row{}, false, errors.New("projection signer kid matches neither CURRENT nor NEXT row")
+}
+
+func keyMaterialEqual(a, b keyHistoryRow, checkStateAndExpiry bool) bool {
+	if a.KeyVersionID != b.KeyVersionID || a.SPKISHA != b.SPKISHA ||
+		a.Algorithm != b.Algorithm || !bytes.Equal(a.PublicJWK, b.PublicJWK) ||
+		a.CertificateDERSHA != b.CertificateDERSHA ||
+		a.ValidFrom != b.ValidFrom || a.ValidUntil != b.ValidUntil ||
+		a.SigningNotBefore != b.SigningNotBefore {
+		return false
+	}
+	if checkStateAndExpiry && (a.SigningNotAfter != b.SigningNotAfter || a.State != b.State) {
+		return false
+	}
+	return true
+}
+
+func verifyNonRotatingReleaseKeys(bootstrapRows []keyHistoryRow, genesisReleaseRows map[string]keyHistoryRow, projectionRows []keyHistoryRow) error {
+	projectionByID := make(map[string][]keyHistoryRow, len(projectionRows))
+	for _, row := range projectionRows {
+		projectionByID[row.LogicalKeyID] = append(projectionByID[row.LogicalKeyID], row)
+	}
+	bootstrapByID := make(map[string]keyHistoryRow, len(bootstrapRows))
+	for _, row := range bootstrapRows {
+		if row.LogicalKeyID == "trust-projection-signer" {
+			continue
+		}
+		if _, dup := bootstrapByID[row.LogicalKeyID]; dup {
+			return errors.New("duplicate non-projection key row in bootstrap")
+		}
+		bootstrapByID[row.LogicalKeyID] = row
+	}
+	for logicalID, base := range bootstrapByID {
+		rows := projectionByID[logicalID]
+		if logicalID == "synthetic-run-bootstrap-signer" {
+			if len(rows) == 0 {
+				continue
+			}
+			if len(rows) != 1 || !keyMaterialEqual(rows[0], base, false) {
+				return errors.New("projection altered bootstrap signer key material")
+			}
+			continue
+		}
+		if len(rows) != 1 {
+			return errors.New("projection missing or duplicating bootstrap-bound key row")
+		}
+		if !keyMaterialEqual(rows[0], base, true) {
+			return errors.New("projection altered bootstrap-bound non-rotating key material")
+		}
+	}
+	initializeGenesis := len(genesisReleaseRows) == 0
+	for _, id := range requiredReleaseKeyIDs {
+		rows := projectionByID[id]
+		if len(rows) != 1 {
+			return errors.New("projection missing or duplicating required release key row")
+		}
+		if initializeGenesis {
+			genesisReleaseRows[id] = rows[0]
+			continue
+		}
+		base := genesisReleaseRows[id]
+		if !keyMaterialEqual(rows[0], base, false) || rows[0].SigningNotAfter != base.SigningNotAfter {
+			return errors.New("projection altered non-rotating release key material across chain")
+		}
+	}
+	return nil
 }
 
 func findP256Row(rows []keyHistoryRow, logical, version string, at any) (resolvedP256Row, error) {
@@ -383,7 +508,7 @@ func findP256Row(rows []keyHistoryRow, logical, version string, at any) (resolve
 	if err != nil || !inside(instant, before, after) {
 		return resolvedP256Row{}, errors.New("P-256 row material or interval invalid")
 	}
-	return resolvedP256Row{public, found.KeyVersionID, spki, before, after, found.State}, nil
+	return resolvedP256Row{public, found.KeyVersionID, spki, before, after, found.State, found.ActivationSequence}, nil
 }
 
 func parseP256Row(row keyHistoryRow) (*ecdsa.PublicKey, string, time.Time, time.Time, error) {

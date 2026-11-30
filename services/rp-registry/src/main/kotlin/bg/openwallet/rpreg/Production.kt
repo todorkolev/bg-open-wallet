@@ -13,6 +13,7 @@ import java.net.http.HttpTimeoutException
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
@@ -25,8 +26,11 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 private const val MAX_COUNTERPART_RESPONSE_BYTES = 1_048_576
 private val COUNTERPART_TIMEOUT = Duration.ofSeconds(10)
@@ -346,9 +350,19 @@ private class LockedStateFile(private val path: Path) {
         return Files.readAllBytes(path).also { require(it.contentEquals(Jcs.encodeRaw(it))) { "state is not canonical JCS" } }
     }
 
-    private fun <T> locked(action: () -> T): T = FileChannel.open(
-        lockPath, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE,
-    ).use { channel -> channel.lock().use { action() } }
+    private fun <T> locked(action: () -> T): T {
+        val guard = locks.computeIfAbsent(lockPath.toAbsolutePath().normalize()) { ReentrantLock() }
+        return guard.withLock {
+            require(!Files.isSymbolicLink(lockPath)) { "lock path cannot be a symbolic link" }
+            FileChannel.open(
+                lockPath, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS,
+            ).use { channel -> channel.lock().use { action() } }
+        }
+    }
+
+    private companion object {
+        private val locks = ConcurrentHashMap<Path, ReentrantLock>()
+    }
 }
 
 private fun encodeRegistry(namespace: ProjectionNamespace, state: PersistedRegistry): ByteArray {

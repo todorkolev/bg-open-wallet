@@ -113,7 +113,8 @@ struct BGOpenWalletApp: App {
               let encoded = info?["BGOWLiveReleaseKeySPKI"] as? String,
               let spki = Data(base64Encoded: encoded), let key = try? WalletECDSA.publicKey(fromSPKI: spki)
         else { return nil }
+        guard let keyFingerprint = try? WalletEncoding.sha256Hex(key.spkiDER) else { return nil }
         return CatalogueAdmission(runID: runID, releaseKey: key,
-                                  checkpoints: WalletPlatformCatalogueCheckpoints(storage: storage))
+                                  checkpoints: WalletPlatformCatalogueCheckpoints(storage: storage, runID: runID, releaseKeyFingerprint: keyFingerprint))
     }
 }

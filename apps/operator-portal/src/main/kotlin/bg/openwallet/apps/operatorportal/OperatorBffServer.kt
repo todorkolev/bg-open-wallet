@@ -169,14 +169,14 @@ internal class OperatorBffServer(
             path == "${config.api}/view" && method == "GET" -> authenticated(request) { session ->
                 val parameters = uniqueFields(request.query())
                 val tables = try { backend.read(session.identity, parameters, session.requests) } finally {
-                    synchronized(state) { assertCurrent(request.sessionKey!!, session) }
+                    synchronized(state) { assertCurrent(request.sessionKey!!, session, rotatedInFlight = true) }
                 }
                 response.json(200, mapOf("tables" to tables))
             }
             path == "${config.api}/changes" && method == "POST" -> authenticated(request) { session ->
                 val fields = checkedMutation(request, session)
                 val receipt = try { backend.submit(session.identity, fields, session.requests) } finally {
-                    synchronized(state) { assertCurrent(request.sessionKey!!, session) }
+                    synchronized(state) { assertCurrent(request.sessionKey!!, session, rotatedInFlight = true) }
                 }
                 response.json(receipt.status, receipt.data)
             }
@@ -185,8 +185,13 @@ internal class OperatorBffServer(
     }
 
     private fun login(request: Request, response: Response, source: InetAddress) {
+        val fetchSite = request.exchange.requestHeaders.single("Sec-Fetch-Site")
+        if (fetchSite != null && fetchSite != "same-origin" && fetchSite != "none") {
+            throw OperatorRefusal("ORIGIN_REFUSED")
+        }
         val locale = if (request.query()["lang"] == listOf("en")) "en" else "bg"
         val login = OperatorLogin(randomCredential(), randomCredential(), randomCredential(), locale)
+        val transactionId = randomCredential()
         synchronized(state) {
             val now = now()
             sweep(now)
@@ -196,9 +201,9 @@ internal class OperatorBffServer(
                 throw OperatorRefusal("SOURCE_RATE_LIMITED", 429)
             }
             val prior = request.sessionKey?.takeIf(sessions::containsKey)
-            transactions[login.state] = Transaction(login, now + LOGIN_TTL, prior, source)
+            transactions[transactionId] = Transaction(login, now + LOGIN_TTL, prior, source)
         }
-        response.cookie(config.transactionCookie, login.state, LOGIN_TTL, "Lax")
+        response.cookie(config.transactionCookie, transactionId, LOGIN_TTL, "Lax")
         val location = oidc.authorization(login)
         if (request.exchange.requestHeaders.single("Accept") == "application/json") {
             response.json(200, mapOf("authorizationUrl" to location))
@@ -252,17 +257,19 @@ internal class OperatorBffServer(
             }
             action(session)
         } catch (failure: OperatorRefusal) {
-            request.sessionRefused = failure.status == 401
+            request.sessionRefused = failure.status == 401 && failure.code != "SESSION_ROTATED"
             throw failure
         }
     }
 
-    private fun assertCurrent(key: String, session: Session) {
+    private fun assertCurrent(key: String, session: Session, rotatedInFlight: Boolean = false) {
         if (session.expiry <= now()) {
             sessions.remove(key)?.requests?.close()
             throw OperatorRefusal(session.expiryReason, 401)
         }
-        if (sessions[key] !== session) throw OperatorRefusal("SESSION_REFUSED", 401)
+        if (sessions[key] !== session) {
+            throw OperatorRefusal(if (rotatedInFlight) "SESSION_ROTATED" else "SESSION_REFUSED", 401)
+        }
     }
 
     private fun sessionView(session: Session): JsonObject = mapOf(
@@ -277,6 +284,8 @@ internal class OperatorBffServer(
 
     private fun checkedMutation(request: Request, session: Session): Map<String, String> {
         if (request.exchange.requestHeaders["Origin"] != listOf(config.origin)) throw OperatorRefusal("ORIGIN_REFUSED")
+        val fetchSite = request.exchange.requestHeaders.single("Sec-Fetch-Site")
+        if (fetchSite != null && fetchSite != "same-origin") throw OperatorRefusal("ORIGIN_REFUSED")
         val fields = request.form()
         synchronized(state) { assertCurrent(request.sessionKey!!, session) }
         val csrf = fields["csrf"]?.singleOrNull()
@@ -325,7 +334,7 @@ internal class OperatorBffServer(
         fun query(): Map<String, List<String>> = fields(exchange.requestURI.rawQuery.orEmpty(), 8_192)
 
         fun form(): Map<String, List<String>> {
-            if (exchange.requestHeaders.single("Content-Type")?.substringBefore(';') != FORM_MEDIA) {
+            if (exchange.requestHeaders.single("Content-Type")?.substringBefore(';')?.trim()?.lowercase() != FORM_MEDIA) {
                 throw OperatorRefusal("INVALID_INPUT", 400)
             }
             val limit = 18_000

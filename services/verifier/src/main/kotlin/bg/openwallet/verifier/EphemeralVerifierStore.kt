@@ -160,7 +160,10 @@ class EphemeralVerifierStore(
         )
         onCommit()
         results[requestId] = ResultSlot(result)
-        if (retainEvidence) evidence += EvidenceRecord(resultDigest, outcome)
+        if (retainEvidence) {
+            evidence += EvidenceRecord(resultDigest, outcome)
+            while (evidence.size > MAX_RETAINED_EVIDENCE) evidence.removeAt(0)
+        }
         return result.copy(findingCodes = result.findingCodes.toSet())
     }
 
@@ -242,3 +245,5 @@ class EphemeralVerifierStore(
         artifact.discardKey()
     }
 }
+
+private const val MAX_RETAINED_EVIDENCE = 4096

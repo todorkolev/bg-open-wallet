@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import {
   browserForms, exactKeys, hidden, HttpError, isOpaque, machineAuthorized,
   opaque, page, readForm, readJson, viewCsp, send, sendJson, sha256, viewError,
@@ -125,7 +126,10 @@ export function createMailbox({ now = Date.now, handoff = () => true } = {}) {
     issue(binding) {
       tick();
       const record = records.get(noticeKey(binding));
-      if (record?.state !== "DELIVERED" || record.payload.challenge) throw new HttpError(409);
+      const existing = record?.payload?.challenge;
+      if (record?.state !== "DELIVERED" || (existing && (existing.consumed || now() < existing.expiresAt))) {
+        throw new HttpError(409);
+      }
       const challenge = opaque(32);
       const expiresAt = Math.min(now() + CHALLENGE_TTL, record.payloadUntil);
       record.payload.challenge = { digest: challengeDigest(binding, challenge), expiresAt };
@@ -136,7 +140,10 @@ export function createMailbox({ now = Date.now, handoff = () => true } = {}) {
       const record = records.get(noticeKey(binding));
       const expected = record?.payload?.challenge;
       if (!validBinding(binding) || !isOpaque(challenge, 32) || !expected || expected.consumed
-          || challengeDigest(binding, challenge) !== expected.digest) throw new HttpError(403);
+          || typeof expected.digest !== "string"
+          || !timingSafeEqual(Buffer.from(challengeDigest(binding, challenge), "hex"), Buffer.from(expected.digest, "hex"))) {
+        throw new HttpError(403);
+      }
       if (now() >= expected.expiresAt) throw new HttpError(410);
       expected.consumed = true;
       expected.digest = undefined;
@@ -177,11 +184,12 @@ function enableRead() {
   const form = document.querySelector("main form");
   if (!form) return;
   const button = form.querySelector("button");
-  if (!button.disabled && form.dataset.ready) return;
+  if (form.dataset.ready) return;
   button.disabled = false;
   form.dataset.ready = "true";
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (button.disabled) return;
     const body = new URLSearchParams(new FormData(form));
     form.reset();
     button.disabled = true;
@@ -190,10 +198,36 @@ function enableRead() {
       const result = await fetch(form.action, {
         method: "POST", body, cache: "no-store", credentials: "same-origin", redirect: "error",
       });
-      const doc = new DOMParser().parseFromString(await result.text(), "text/html");
+      const reader = result.body ? result.body.getReader() : null;
+      let html = "";
+      if (reader) {
+        const decoder = new TextDecoder("utf-8", { fatal: true });
+        let bytes = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            bytes += value.byteLength;
+            if (bytes > 131072) throw new Error("oversized mailbox response");
+            html += decoder.decode(value, { stream: true });
+          }
+          html += decoder.decode();
+        } catch (err) {
+          void reader.cancel().catch(() => {});
+          throw err;
+        } finally {
+          reader.releaseLock();
+        }
+      } else {
+        html = await result.text();
+        if (html.length > 131072) throw new Error("oversized mailbox response");
+      }
+      const doc = new DOMParser().parseFromString(html, "text/html");
       const main = doc.querySelector("main");
+      const alternate = doc.querySelector("#alternate");
+      if (!main || !alternate) throw new Error("malformed mailbox response");
       document.querySelector("main").replaceWith(main);
-      document.querySelector("#alternate").replaceWith(doc.querySelector("#alternate"));
+      document.querySelector("#alternate").replaceWith(alternate);
       enableRead();
       main.focus();
     } catch {

@@ -27,7 +27,13 @@ if [[ -e .runtime/started ]]; then
 fi
 random_token() { node -p 'require("node:crypto").randomBytes(Number(process.argv[1])).toString("base64url")' "$1"; }
 if [[ ! -f .runtime/compose.env ]]; then
-  if [[ -n $(owner || true) ]]; then
+  owner_status=0
+  existing_owner=$(owner) || owner_status=$?
+  if [[ $owner_status -ne 0 && $owner_status -ne 2 ]]; then
+    printf '%s\n' 'Unable to inspect demo project ownership on the selected Docker daemon.' >&2
+    exit "$owner_status"
+  fi
+  if [[ $owner_status -eq 0 && -n "$existing_owner" ]]; then
     printf '%s\n' 'Another checkout owns the demo project on the selected Docker daemon.' >&2
     exit 1
   fi
@@ -57,8 +63,13 @@ BGOW_DEMO_HTTPS_PORT=${BGOW_DEMO_HTTPS_PORT:-443}
 ENV
 fi
 read_run_id
-current_owner=$(owner || true)
-if [[ -z $current_owner ]]; then
+owner_status=0
+current_owner=$(owner) || owner_status=$?
+if [[ $owner_status -ne 0 && $owner_status -ne 2 ]]; then
+  printf '%s\n' 'Unable to inspect demo project ownership on the selected Docker daemon.' >&2
+  exit "$owner_status"
+fi
+if [[ $owner_status -eq 2 ]]; then
   # Refuse an unowned project left by a runner that predates the lease.
   for resource in container network volume; do
     list_flags=(-q)
@@ -175,11 +186,11 @@ done
 
 # JVM services match the bind mount owner. Nginx receives only supplementary
 # access to its own TLS key, which remains inaccessible to other host users.
-chmod 0600 .runtime/material/*.key .runtime/material/rp-access.p12 .runtime/tls/workload.p12
+chmod 0600 .runtime/material/*.key .runtime/material/rp-access.p12 .runtime/tls/membership-workload.p12 .runtime/tls/trust-workload.p12
 chmod 0640 .runtime/tls/edge.key
 if [[ $(id -u) == 0 ]]; then
   chown -R "$BGOW_DEMO_UID:$BGOW_DEMO_GID" .runtime/{material,wallet-material,wallet-status,pid-status,rp-projection,operator-state}
-  chown "$BGOW_DEMO_UID:$BGOW_DEMO_GID" .runtime/tls/workload.p12
+  chown "$BGOW_DEMO_UID:$BGOW_DEMO_GID" .runtime/tls/membership-workload.p12 .runtime/tls/trust-workload.p12
 fi
 # Setgid checkouts can give the key a different group from the JVM mounts.
 BGOW_EDGE_KEY_GID=$(stat -c '%g' .runtime/tls/edge.key)

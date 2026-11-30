@@ -1014,3 +1014,13 @@ func cloneInput(input VerifyInput) VerifyInput {
 	}
 	return clone
 }
+
+func TestVerifyInclusionRejectsOversizedProof(t *testing.T) {
+	leaf := []byte("synthetic-leaf-0")
+	root := LeafHash(leaf)
+	smuggled := LeafHash([]byte("hidden-subtree"))
+	forgedRoot := NodeHash(smuggled, root)
+	if err := VerifyInclusion(leaf, 0, 1, [][32]byte{smuggled}, forgedRoot); err == nil {
+		t.Fatal("VerifyInclusion accepted oversized proof with extra trailing hash")
+	}
+}

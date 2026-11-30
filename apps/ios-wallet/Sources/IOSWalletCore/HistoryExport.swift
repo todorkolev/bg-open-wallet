@@ -80,10 +80,12 @@ public enum SyntheticHistoryExport {
         write: (Data) throws -> Void
     ) throws {
         try validate(metadata)
-        let password = try validatedPassword(passwordUTF8)
+        var password = try validatedPassword(passwordUTF8)
+        defer { password.eraseWalletBytes() }
         let p2s = try random.next(count: 16)
         let iv = try random.next(count: 12)
-        let contentKey = try random.next(count: 16)
+        var contentKey = try random.next(count: 16)
+        defer { contentKey.eraseWalletBytes() }
         try requireContract(p2s.count == 16, "CSPRNG returned wrong p2s size")
         try requireContract(iv.count == 12, "CSPRNG returned wrong IV size")
         try requireContract(contentKey.count == 16, "CSPRNG returned wrong CEK size")
@@ -103,17 +105,19 @@ public enum SyntheticHistoryExport {
         ])
         try requireContract(header.count <= maximumHeaderBytes, "protected header exceeds limit")
         let protectedSegment = WalletEncoding.base64URL(header)
-        let plaintext = try CanonicalJSON.encode([
+        var plaintext = try CanonicalJSON.encode([
             "schema_version": metadata.schemaVersion,
             "profile_id": metadata.profileID,
             "created_at": metadata.createdAt,
             "selected_record_ids": metadata.selectedRecordIDs,
         ])
+        defer { plaintext.eraseWalletBytes() }
         try requireContract(plaintext.count <= maximumPlaintextBytes, "plaintext exceeds limit")
 
-        let keyEncryptionKey = try WalletCrypto.pbkdf2SHA256(
+        var keyEncryptionKey = try WalletCrypto.pbkdf2SHA256(
             password: password, salt: pbes2SaltInput(p2s: p2s), iterations: iterationCount, bytes: 16
         )
+        defer { keyEncryptionKey.eraseWalletBytes() }
         let wrappedKey = try WalletCrypto.aesWrap(key: keyEncryptionKey, plaintextKey: contentKey)
         let encrypted = try WalletCrypto.aesGCMEncrypt(
             key: contentKey, iv: iv, aad: Data(protectedSegment.utf8), plaintext: plaintext
@@ -183,14 +187,20 @@ public enum SyntheticHistoryExport {
         let tag = try WalletEncoding.decodeBase64URL(segments[4], field: "authentication tag")
         try requireContract(tag.count == 16, "authentication tag must be 128 bits")
 
-        let password = try validatedPassword(passwordProvider())
-        let keyEncryptionKey = try WalletCrypto.pbkdf2SHA256(
+        var rawPassword = try passwordProvider()
+        defer { rawPassword.eraseWalletBytes() }
+        var password = try validatedPassword(rawPassword)
+        defer { password.eraseWalletBytes() }
+        var keyEncryptionKey = try WalletCrypto.pbkdf2SHA256(
             password: password, salt: pbes2SaltInput(p2s: p2s), iterations: iterationCount, bytes: 16
         )
-        let contentKey = try WalletCrypto.aesUnwrap(key: keyEncryptionKey, wrappedKey: wrappedKey)
-        let plaintextBytes = try WalletCrypto.aesGCMDecrypt(
+        defer { keyEncryptionKey.eraseWalletBytes() }
+        var contentKey = try WalletCrypto.aesUnwrap(key: keyEncryptionKey, wrappedKey: wrappedKey)
+        defer { contentKey.eraseWalletBytes() }
+        var plaintextBytes = try WalletCrypto.aesGCMDecrypt(
             key: contentKey, iv: iv, aad: Data(segments[0].utf8), ciphertext: ciphertext, tag: tag
         )
+        defer { plaintextBytes.eraseWalletBytes() }
         try requireContract(plaintextBytes.count <= maximumPlaintextBytes, "plaintext exceeds limit")
         let plaintext = try CanonicalJSON.parseObject(plaintextBytes, field: "plaintext")
         try requireContract(Set(plaintext.keys) == plaintextFields, "plaintext fields are not exact")

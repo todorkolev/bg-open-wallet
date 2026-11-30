@@ -129,3 +129,22 @@ test("uncertain browser forward terminates once without retry", async () => {
   assert.equal(calls, 2);
   assert.deepEqual(terminated, [requestId]);
 });
+
+test("browser forward rejects oversized JAR stream even when content-length is small", async () => {
+  const terminated: string[] = [];
+  const oversized = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(40_000).fill(0x61));
+      controller.enqueue(new Uint8Array(40_000).fill(0x61));
+      controller.close();
+    },
+  });
+  const send = (async () => new Response(oversized, {
+    status: 200,
+    headers: { "content-type": "application/oauth-authz-req+jwt", "content-length": "12" },
+  })) as typeof fetch;
+  await assert.rejects(forwardBrowserPresentation(browserSession, {
+    async get() { throw new Error("must not invoke credentials.get"); },
+  }, async (id) => { terminated.push(id); }, { origin, fetch: send, now: () => now }), /BROWSER_PRESENTATION_TERMINAL/);
+  assert.deepEqual(terminated, [requestId]);
+});

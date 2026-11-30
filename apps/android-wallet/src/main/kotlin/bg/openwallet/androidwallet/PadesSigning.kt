@@ -313,14 +313,14 @@ private class PdfSignatureTemplate private constructor(
             }
             val marker = "/ByteRange [0000000000 0000000000 0000000000 0000000000]"
                 .toByteArray(StandardCharsets.US_ASCII)
-            val markerOffset = indexOf(template, marker)
+            val markerOffset = indexOf(template, marker, prefix.size)
             require(markerOffset >= 0)
             range.toByteArray(StandardCharsets.US_ASCII).copyInto(template, markerOffset + "/ByteRange [".length)
             return signature
         }
 
-        private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
-            for (offset in 0..haystack.size - needle.size) {
+        private fun indexOf(haystack: ByteArray, needle: ByteArray, startIndex: Int = 0): Int {
+            for (offset in startIndex..haystack.size - needle.size) {
                 if (needle.indices.all { haystack[offset + it] == needle[it] }) return offset
             }
             return -1

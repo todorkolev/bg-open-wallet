@@ -301,6 +301,12 @@ extension SyntheticDemoGateway {
                     next.migrationItems[marker] = refused
                     return refused
                 }
+                if next.documents.contains(where: { $0.id == fields.id }) {
+                    let refused = MigrationImportedItem(position: item.position, credentialType: item.credentialType,
+                                                        disposition: .failure, reason: .storageFailure)
+                    next.migrationItems[marker] = refused
+                    return refused
+                }
                 let document = WalletDocument(id: fields.id, kind: .membership, issuer: provider.rawValue,
                                               issuedAt: clock(), expires: fields.expires, formats: ["JWT VC JSON"], receipt: nil, count: 1)
                 next.documents.append(document)

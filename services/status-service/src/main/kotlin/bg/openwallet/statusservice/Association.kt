@@ -86,17 +86,25 @@ class LifecycleCascadeService(
         return repository.register(association)
     }
 
-    fun checkDue(at: Instant): List<CascadeResult> = repository.due(at).mapNotNull { due ->
-        if (at > due.deadline) throw StatusRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED)
-        val association = due.association
-        val wia = runCatching { upstream.status(association.wia) }.getOrDefault(UpstreamState.UNVERIFIABLE)
-        val ka = runCatching { upstream.status(association.ka) }.getOrDefault(UpstreamState.UNVERIFIABLE)
-        if (wia == UpstreamState.VALID && ka == UpstreamState.VALID) {
-            repository.completeValidCheck(association.associationId, at)
-            null
-        } else {
-            repository.cascade(association, at)
+    fun checkDue(at: Instant): List<CascadeResult> {
+        var firstFailure: StatusRefusal? = null
+        val results = repository.due(at).mapNotNull { due ->
+            if (at > due.deadline) {
+                if (firstFailure == null) firstFailure = StatusRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED)
+                return@mapNotNull null
+            }
+            val association = due.association
+            val wia = runCatching { upstream.status(association.wia) }.getOrDefault(UpstreamState.UNVERIFIABLE)
+            val ka = runCatching { upstream.status(association.ka) }.getOrDefault(UpstreamState.UNVERIFIABLE)
+            if (wia == UpstreamState.VALID && ka == UpstreamState.VALID) {
+                repository.completeValidCheck(association.associationId, at)
+                null
+            } else {
+                repository.cascade(association, at)
+            }
         }
+        firstFailure?.let { throw it }
+        return results
     }
 }
 

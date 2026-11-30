@@ -1,12 +1,14 @@
 package transparency
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	releasewire "bg.openwallet/services/transparency-service/wire"
 )
@@ -37,7 +39,12 @@ func NewRuntimeHandler(publisher *Publisher) http.Handler {
 			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
-		decoder := json.NewDecoder(http.MaxBytesReader(response, request.Body, maximumRequestBytes))
+		body, err := io.ReadAll(http.MaxBytesReader(response, request.Body, maximumRequestBytes))
+		if err != nil || releasewire.RejectDuplicateMembers(body) != nil {
+			http.Error(response, "request rejected", http.StatusBadRequest)
+			return
+		}
+		decoder := json.NewDecoder(bytes.NewReader(body))
 		decoder.DisallowUnknownFields()
 		var wire PublishHTTPRequest
 		if decoder.Decode(&wire) != nil || decoder.Decode(new(any)) != io.EOF {
@@ -89,5 +96,11 @@ func NewRuntimeHandler(publisher *Publisher) http.Handler {
 		response.Header().Set("ETag", strconv.Quote(head.ManifestDigest))
 		_ = json.NewEncoder(response).Encode(head)
 	})
-	return mux
+	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if strings.Contains(request.URL.Path, "//") {
+			http.NotFound(response, request)
+			return
+		}
+		mux.ServeHTTP(response, request)
+	})
 }

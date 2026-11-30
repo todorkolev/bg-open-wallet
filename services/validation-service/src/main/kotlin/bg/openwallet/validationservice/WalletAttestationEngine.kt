@@ -16,6 +16,9 @@ internal object WalletAttestationEngine {
         verifyAttestation(wia, "oauth-client-attestation+jwt", root, now, signerTrust.wiaSpkis)
         wia.payload.exact("client_status", "cnf", "exp", "sub", "wallet_link", "wallet_name",
             "wallet_solution_certification_information", "wallet_version")
+        val cnf = wia.payload.obj("cnf")
+        cnf.exact("jwk")
+        publicJwk(cnf.obj("jwk"))
         requireRule(wia.payload.string("sub") == request.expectedClientId, FindingDimension.BINDING,
             FindingCode.BINDING_FAILED, ValidationObservation.BINDING_INVALID, "WIA client binding mismatch")
         requireRule("nonce" !in wia.payload.members && "iss" !in wia.payload.members, FindingDimension.POLICY,

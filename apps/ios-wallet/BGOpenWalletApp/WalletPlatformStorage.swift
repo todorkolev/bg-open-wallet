@@ -18,7 +18,7 @@ final class WalletPlatformStorage: DemoWalletStorage {
         storagePolicy.isExcludedFromBackup = true
         try destination.setResourceValues(storagePolicy)
         directory = destination
-        key = try Self.keychainKey()
+        key = try Self.keychainKey(in: destination)
     }
 
     func load(_ partition: DemoWalletPartition) throws -> Data? {
@@ -60,7 +60,7 @@ final class WalletPlatformStorage: DemoWalletStorage {
         Data(("bg.openwallet.demo.v1:" + partition.rawValue).utf8)
     }
 
-    private static func keychainKey() throws -> SymmetricKey {
+    private static func keychainKey(in directory: URL) throws -> SymmetricKey {
         let identity: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword, kSecAttrService: "bg.openwallet.synthetic",
             kSecAttrAccount: "demo-wallet-storage", kSecAttrSynchronizable: false,
@@ -69,12 +69,19 @@ final class WalletPlatformStorage: DemoWalletStorage {
         lookup[kSecReturnData] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(lookup as CFDictionary, &result)
-        if status == errSecSuccess, let bytes = result as? Data, bytes.count == 32 { return SymmetricKey(data: bytes) }
+        if status == errSecSuccess, var bytes = result as? Data, bytes.count == 32 {
+            defer { bytes.resetBytes(in: 0..<bytes.count) }
+            return SymmetricKey(data: bytes)
+        }
         guard status == errSecItemNotFound else { throw WalletIssue.storage }
+        let existing = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        if existing.contains(where: { $0.hasSuffix(".sealed") }) { throw WalletIssue.storage }
         let key = SymmetricKey(size: .bits256)
+        var raw = key.withUnsafeBytes { Data($0) }
+        defer { raw.resetBytes(in: 0..<raw.count) }
         var attributes = identity
         attributes[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        attributes[kSecValueData] = key.withUnsafeBytes { Data($0) }
+        attributes[kSecValueData] = raw
         guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw WalletIssue.storage }
         return key
     }
@@ -82,22 +89,35 @@ final class WalletPlatformStorage: DemoWalletStorage {
 
 final class WalletPlatformCatalogueCheckpoints: CatalogueCheckpointStore {
     private let storage: WalletPlatformStorage
+    private let scopeKey: String
     private let lock = NSLock()
 
-    init(storage: WalletPlatformStorage) { self.storage = storage }
+    init(storage: WalletPlatformStorage, runID: String = "", releaseKeyFingerprint: String = "") {
+        self.storage = storage
+        self.scopeKey = "\(runID)|\(releaseKeyFingerprint)"
+    }
 
-    func read() throws -> CatalogueCheckpoint? { try lock.withLock { try load() } }
+    func read() throws -> CatalogueCheckpoint? { try lock.withLock { try loadAll()[scopeKey] } }
 
     func commit(expected: CatalogueCheckpoint?, next: CatalogueCheckpoint) throws -> Bool {
         try lock.withLock {
-            guard try load() == expected else { return false }
-            try storage.save(JSONEncoder().encode(next), partition: .catalogue)
+            var all = try loadAll()
+            guard all[scopeKey] == expected else { return false }
+            all[scopeKey] = next
+            try storage.save(JSONEncoder().encode(all), partition: .catalogue)
             return true
         }
     }
 
-    private func load() throws -> CatalogueCheckpoint? {
-        guard let bytes = try storage.load(.catalogue) else { return nil }
-        return try JSONDecoder().decode(CatalogueCheckpoint.self, from: bytes)
+    private func loadAll() throws -> [String: CatalogueCheckpoint] {
+        guard let bytes = try storage.load(.catalogue) else { return [:] }
+        if let map = try? JSONDecoder().decode([String: CatalogueCheckpoint].self, from: bytes) {
+            return map
+        }
+        let legacy = try JSONDecoder().decode(CatalogueCheckpoint.self, from: bytes)
+        let legacyKey = (legacy.runID == nil && legacy.releaseKeyFingerprint == nil)
+            ? scopeKey
+            : "\(legacy.runID ?? "")|\(legacy.releaseKeyFingerprint ?? "")"
+        return [legacyKey: legacy]
     }
 }

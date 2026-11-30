@@ -2,9 +2,12 @@
 set -eu
 
 export PGPASSWORD=$POSTGRES_PASSWORD
-psql -X -h postgres -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
-    --set=keycloak_password="$KC_DB_PASSWORD" --set=wallet_password="$BGOW_WP_DATABASE_PASSWORD" \
-    --set=pid_status_password="$BGOW_PID_STATUS_DATABASE_PASSWORD" --set=pid_password="$BGOW_PID_DATABASE_PASSWORD" --set=migration_password="$BGOW_DEMO_MIGRATION_PASSWORD" <<'SQL'
+psql -X -h postgres -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
+\getenv keycloak_password KC_DB_PASSWORD
+\getenv wallet_password BGOW_WP_DATABASE_PASSWORD
+\getenv pid_status_password BGOW_PID_STATUS_DATABASE_PASSWORD
+\getenv pid_password BGOW_PID_DATABASE_PASSWORD
+\getenv migration_password BGOW_DEMO_MIGRATION_PASSWORD
 -- Commit closed roles before CREATE DATABASE, which cannot run in a transaction.
 BEGIN;
 SELECT format('CREATE ROLE %I NOLOGIN', role_name)

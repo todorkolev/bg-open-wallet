@@ -232,6 +232,7 @@ const receipt = find("receipt");
 let session;
 let expiryTimer;
 let requestVersion = 0;
+let submittingCommand = false;
 
 document.documentElement.lang = locale;
 for (const element of document.querySelectorAll("[data-copy]")) element.textContent = text(element.dataset.copy);
@@ -239,7 +240,8 @@ find("module-description").hidden = !moduleId;
 find("languages").setAttribute("aria-label", text("language"));
 for (const language of ["bg", "en"]) {
   const anchor = find(`language-${language}`);
-  anchor.href = `${moduleId ? `/modules/${moduleId}` : location.pathname}?lang=${language}`;
+  const fallbackPath = location.pathname.replace(/^\/+/, "/");
+  anchor.href = `${moduleId ? `/modules/${moduleId}` : fallbackPath}?lang=${language}`;
   if (language === locale) anchor.setAttribute("aria-current", "true");
   else anchor.removeAttribute("aria-current");
 }
@@ -254,6 +256,33 @@ function message(key) {
   status.textContent = key ? text(key) : "";
 }
 
+async function readBoundedJson(response, limit = 524288) {
+  if (!response.body) {
+    const text = await response.text();
+    if (text.length > limit) throw Object.assign(new Error("error"), { status: 502 });
+    return JSON.parse(text);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) throw Object.assign(new Error("error"), { status: 502 });
+      text += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function request(url, options = {}) {
   const response = await fetch(url, {
     credentials: "same-origin",
@@ -262,7 +291,7 @@ async function request(url, options = {}) {
     headers: { Accept: "application/json" },
     ...options,
   });
-  const data = await response.json();
+  const data = await readBoundedJson(response);
   if (!response.ok && !(response.status === 409 && data.state === "FAILED")) {
     throw Object.assign(new Error(data.error), { status: response.status });
   }
@@ -349,7 +378,10 @@ function renderTable({ kind, fields, rows }) {
   const okStates = new Set(["ALLOWED", "ADMITTED", "REGISTERED", "COMMITTED", "PUBLISHED", "RECEIVED", "CONFIRMED", "HANDED_OFF"]);
   const badStates = new Set(["REFUSED", "SUSPENDED", "CANCELLED", "RP_REVOKED", "FAILED", "REJECTED", "WITHDRAWN", "REVOKE"]);
   const warnStates = new Set(["PENDING", "PENDING_ACTIVATION", "APPLICATION_PENDING", "QUEUED", "DECISION_PENDING", "POSSIBLE_COMPROMISE", "CONTROL_DEGRADATION"]);
-  const badgeFields = new Set(["outcome", "status", "state", "admission", "publication", "approval", "dispatch"]);
+  const badgeFields = new Set([
+    "outcome", "status", "state", "admission", "publication", "approval", "dispatch",
+    "finding", "decision", "execution", "transport",
+  ]);
   const body = table.createTBody();
   for (const row of rows) {
     const line = body.insertRow();
@@ -501,11 +533,14 @@ function renderCommand(command, active, views) {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (session !== active || submit.disabled) return;
+    if (session !== active || submit.disabled || submittingCommand) return;
+    submittingCommand = true;
     const body = new URLSearchParams(new FormData(form));
     body.set("action", command.action);
     body.set("csrf", active.csrf);
-    submit.disabled = true;
+    const buttons = [...forms.querySelectorAll("button")];
+    for (const button of buttons) button.disabled = true;
+    if (target) target.disabled = true;
     form.elements.approval.value = "";
     receipt.replaceChildren();
     message("submitting");
@@ -521,7 +556,13 @@ function renderCommand(command, active, views) {
     } catch (error) {
       handleError(error, active);
     } finally {
-      submit.disabled = false;
+      submittingCommand = false;
+      if (target) target.disabled = false;
+      for (const button of buttons) {
+        const ownerForm = button.closest("form");
+        const ownerTarget = ownerForm?.querySelector("select:not([name])");
+        button.disabled = Boolean(ownerTarget && !ownerTarget.value);
+      }
     }
   });
   return detail;
@@ -570,11 +611,22 @@ login.addEventListener("click", async () => {
   message("loading");
   try {
     const result = await request(`${auth}/login?lang=${locale}`);
-    location.assign(result.authorizationUrl);
+    const destination = new URL(result.authorizationUrl);
+    const isLoopbackHttp = destination.protocol === "http:" &&
+      (destination.hostname === "127.0.0.1" || destination.hostname === "[::1]" || destination.hostname === "localhost");
+    if ((destination.protocol !== "https:" && !isLoopbackHttp) || destination.username || destination.password) {
+      throw new Error("invalid");
+    }
+    location.assign(destination.href);
   } catch (error) {
     message(errorMessage(error));
     login.disabled = false;
   }
+});
+
+const logoutChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("bgow-operator-session") : null;
+logoutChannel?.addEventListener("message", (event) => {
+  if (event.data?.type === "logout" && session) signedOut("signedOut", false);
 });
 
 logout.addEventListener("click", async () => {
@@ -585,6 +637,7 @@ logout.addEventListener("click", async () => {
   try {
     await request(`${auth}/logout`, { method: "POST", body: new URLSearchParams({ csrf: active.csrf }),
       signal: active.controller.signal });
+    try { logoutChannel?.postMessage({ type: "logout" }); } catch {}
     if (session === active) signedOut("signedOut", true);
   } catch (error) {
     handleError(error, active);

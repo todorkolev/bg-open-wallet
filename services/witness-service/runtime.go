@@ -1,6 +1,7 @@
 package witness
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -152,8 +153,12 @@ func NewRuntimeHandler(runtime *RuntimeVerifier) http.Handler {
 			http.Error(response, "request rejected", http.StatusBadRequest)
 			return
 		}
-		reader := http.MaxBytesReader(response, request.Body, maximumRequestBytes)
-		decoder := json.NewDecoder(reader)
+		body, err := io.ReadAll(http.MaxBytesReader(response, request.Body, maximumRequestBytes))
+		if err != nil || releasewire.RejectDuplicateMembers(body) != nil {
+			http.Error(response, "request rejected", http.StatusBadRequest)
+			return
+		}
+		decoder := json.NewDecoder(bytes.NewReader(body))
 		decoder.DisallowUnknownFields()
 		var wire VerifyHTTPRequest
 		if decoder.Decode(&wire) != nil || decoder.Decode(new(any)) != io.EOF {
@@ -190,7 +195,7 @@ func NewRuntimeHandler(runtime *RuntimeVerifier) http.Handler {
 		verified, err := runtime.verifyAndArchive(request.Context(), VerifyInput{ManifestBytes: manifest, BundleBytes: bundleBytes, CapsuleBytes: capsule, ExpectedBootstrapSPKI: wire.ExpectedBootstrapSPKI, ProjectionHistory: history, ConsistencyPath: path, DurableAt: durableAt})
 		if err != nil {
 			switch {
-			case errors.Is(err, errTrustNotConfigured):
+			case errors.Is(err, errTrustNotConfigured), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 				http.Error(response, "witness unavailable", http.StatusServiceUnavailable)
 			case errors.Is(err, errArchiveUnavailable):
 				http.Error(response, "archive unavailable", http.StatusInternalServerError)

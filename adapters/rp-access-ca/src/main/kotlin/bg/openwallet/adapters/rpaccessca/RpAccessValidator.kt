@@ -269,23 +269,28 @@ class RpAccessValidator(
             if (enforcement.crlFreshness && (crl.nextUpdate == null || Duration.between(crl.thisUpdate.toInstant(), crl.nextUpdate.toInstant()) > MAX_CRL_VALIDITY || now < crl.thisUpdate.toInstant() || now >= crl.nextUpdate.toInstant())) {
                 return ValidationResult.invalid(ValidationFinding.STALE_CRL)
             }
-            var acceptedCrlHead: Triple<String, BigInteger, String>? = null
+            val leafRevoked = enforcement.status && crl.isRevoked(leaf)
+            val leafExpired = enforcement.time && (now < leaf.notBefore.toInstant() || now >= leaf.notAfter.toInstant())
             if (crlNumber != null) {
                 val namespace = "$expectedProfileId\u0000$expectedRunId\u0000${presentedRoot.subjectX500Principal.name}"
                 val digest = sha256(crlDerSnapshot)
-                val highest = highestCrl[namespace]
-                if (enforcement.crlRollback && highest != null && (crlNumber < highest.first || crlNumber == highest.first && digest != highest.second)) {
-                    return ValidationResult.invalid(ValidationFinding.CRL_ROLLBACK)
-                }
-                acceptedCrlHead = Triple(namespace, crlNumber, digest)
-            }
-            if (enforcement.status && crl.isRevoked(leaf)) return ValidationResult.invalid(ValidationFinding.REVOKED)
-            if (enforcement.time && (now < leaf.notBefore.toInstant() || now >= leaf.notAfter.toInstant())) return ValidationResult.invalid(ValidationFinding.EXPIRED)
-            acceptedCrlHead?.let { (namespace, number, digest) ->
+                var rollback = false
                 highestCrl.compute(namespace) { _, current ->
-                    if (current == null || number > current.first) number to digest else current
+                    if (enforcement.crlRollback && current != null &&
+                        (crlNumber < current.first || (crlNumber == current.first && digest != current.second))
+                    ) {
+                        rollback = true
+                        current
+                    } else if (!leafRevoked && !leafExpired && (current == null || crlNumber > current.first)) {
+                        crlNumber to digest
+                    } else {
+                        current
+                    }
                 }
+                if (rollback) return ValidationResult.invalid(ValidationFinding.CRL_ROLLBACK)
             }
+            if (leafRevoked) return ValidationResult.invalid(ValidationFinding.REVOKED)
+            if (leafExpired) return ValidationResult.invalid(ValidationFinding.EXPIRED)
             return ValidationResult.valid()
         } catch (_: Exception) {
             // No semantically malformed presenter-supplied certificate, CRL or extension

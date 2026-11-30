@@ -242,8 +242,9 @@ internal fun CredentialKind.title() = when (this) {
 @Composable
 private fun Generation(item: WalletCredential, color: Color, tag: String) {
     val generation = item.generation ?: return
+    val batchCount = item.batchCount ?: return
     Text(
-        stringResource(R.string.age_generation, generation.activeGenerationId, requireNotNull(item.batchCount)),
+        stringResource(R.string.age_generation, generation.activeGenerationId, batchCount),
         Modifier.testTag(tag), color = color, style = MaterialTheme.typography.bodySmall,
     )
 }
@@ -284,7 +285,7 @@ internal fun CredentialDetailScreen(modifier: Modifier, item: WalletCredential, 
                     }
                 }
             }
-            val claims = if (item.kind == CredentialKind.PID) item.pidFormatClaims.getValue(format) else item.claims
+            val claims = if (item.kind == CredentialKind.PID) item.pidFormatClaims[format] ?: item.claims else item.claims
             claims.forEach { (id, value) -> InfoField(R.string.raw_claim_id, id + " · " + claimValue(value)) }
         }
         ActionButton(R.string.delete_local, "credential_delete", secondary = true) { confirm = true }

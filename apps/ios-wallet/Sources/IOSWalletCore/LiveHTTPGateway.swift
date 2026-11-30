@@ -418,8 +418,12 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         let response = try await exchange(.walletProvider, path: "/v1/bootstrap/activate", body: body,
                                           allowActivationRejection: true)
         if response.status != 200 {
-            let error = try? JSONSerialization.jsonObject(with: response.body) as? [String: String]
-            guard error?["code"] != "WUA_AMBIGUOUS_RESULT" else { throw LiveWalletError.unexpectedResponse }
+            let error = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any]
+            let code = (error?["code"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+                ?? (error?["error"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+            guard Self.isActivationRejection(response.status), let code, code != "WUA_AMBIGUOUS_RESULT" else {
+                throw LiveWalletError.unexpectedResponse
+            }
             try discardPending(state, to: .failed)
             throw LiveWalletError.unexpectedResponse
         }
@@ -519,8 +523,8 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
     }
 
     private static func isActivationRejection(_ status: Int) -> Bool {
-        // Timeouts, retry responses and client disconnects leave the commit outcome unknown.
-        (400..<500).contains(status) && ![408, 425, 429, 499].contains(status)
+        // Only recognized provider rejection statuses conclusively resolve an attempt; route 404s and timeouts leave it unknown.
+        [400, 401, 403, 409, 410, 422].contains(status)
     }
 
     private func validatedSession(_ session: Session) throws -> Session {
@@ -665,6 +669,12 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
               snapshot.membershipModes.contains(mode.rawValue) else { throw WalletIssue.invalidIssuanceMode }
         var offer = try await request(.membership, path: "/credential-offer", body: CanonicalJSON.encode(["mode": mode.rawValue]))
         defer { offer.eraseWalletBytes() }
+        let offerFields = try parseResponse(offer)
+        if let offeredIssuer = offerFields["credential_issuer"] {
+            guard offeredIssuer as? String == "https://" + issuer.authority else {
+                throw LiveWalletError.unexpectedResponse
+            }
+        }
         let nonce = try parseResponse(await request(.membership, path: "/nonce", body: Data()))
         let proofs = try await membership.authorize(offer: offer, nonce: CanonicalJSON.string(nonce, "c_nonce"), mode: mode)
         try requireMembershipSession(epoch)
@@ -675,7 +685,10 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
             guard let authorization = proofs.deferredAuthorizationReference,
                   fullyMatches(authorization, "[A-Za-z0-9_-]{1,128}") else { throw LiveWalletError.authorizationRequired }
         }
-        var headers = try Self.membershipHeaders(accessToken: proofs.accessToken, dpop: proofs.dpop)
+        var headers = try Self.membershipHeaders(
+            accessToken: proofs.accessToken, dpop: proofs.dpop,
+            expectedHtu: "https://\(LiveWalletService.membership.rawValue)/credential"
+        )
         try WalletEncoding.requireVisibleASCII(proofs.attestation, bytes: 1...32_768, field: "wallet attestation")
         headers["OAuth-Client-Attestation"] = proofs.attestation
         let response = try await exchange(.membership, path: "/credential",
@@ -764,7 +777,10 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         guard try requireDeferredMembership(pending, in: current) == keyID else { throw LiveWalletError.trustRequired }
         let now = clock()
         guard now < poll.expiresAt else { throw WalletIssue.requestExpired }
-        let headers = try Self.membershipHeaders(accessToken: approved.accessToken, dpop: approved.dpop)
+        let headers = try Self.membershipHeaders(
+            accessToken: approved.accessToken, dpop: approved.dpop,
+            expectedHtu: "https://\(LiveWalletService.membership.rawValue)/deferred_credential"
+        )
         var nextPoll = poll
         nextPoll.nextPollAt = min(now.addingTimeInterval(TimeInterval(poll.interval)), poll.expiresAt)
         var next = pending
@@ -773,6 +789,14 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         let response = try await exchange(.membership, path: "/deferred_credential",
                                           body: CanonicalJSON.encode(["transaction_id": reference]),
                                           headers: headers, statuses: [200, 202, 400, 401])
+        if response.status == 401 {
+            guard clock() < poll.expiresAt else { throw WalletIssue.requestExpired }
+            if !response.body.isEmpty, let bodyFields = try? parseResponse(response.body),
+               let code = bodyFields["error"] as? String, code != "invalid_token" {
+                throw LiveWalletError.unexpectedResponse
+            }
+            throw LiveWalletError.authorizationRequired
+        }
         let fields = try parseResponse(response.body)
         if response.status == 200 {
             let credentials = try parseCredentials(fields)
@@ -824,9 +848,10 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
             try setPendingMembership(nil)
             throw WalletIssue.invalidIssuanceMode
         }
+        let now = clock()
         do {
             for credential in credentials {
-                try Self.verifyMembershipCredential(credential, issuer: issuer, key: key, keyID: keyID)
+                try Self.verifyMembershipCredential(credential, issuer: issuer, key: key, keyID: keyID, now: now)
             }
         } catch {
             try setPendingMembership(nil)
@@ -857,7 +882,7 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
     }
 
     private static func verifyMembershipCredential(_ credential: String, issuer: String,
-                                                    key: WalletECPublicKey, keyID: String) throws {
+                                                    key: WalletECPublicKey, keyID: String, now: Date) throws {
         let parts = credential.split(separator: "~", omittingEmptySubsequences: false)
         // The membership profile issues exactly one disclosed Boolean and no key-binding JWT at issuance.
         guard parts.count == 3, parts[2].isEmpty else { throw WalletIssue.invalidSignature }
@@ -868,6 +893,15 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
               claims["_sd_alg"] as? String == "sha-256", claims["_sd"] as? [String] == [digest],
               claims["member"] == nil
         else { throw WalletIssue.invalidSignature }
+        let nowEpoch = Int(now.timeIntervalSince1970)
+        if claims["exp"] != nil {
+            let exp = try CanonicalJSON.integer(claims, "exp")
+            guard nowEpoch < exp else { throw WalletIssue.requestExpired }
+        }
+        if claims["iat"] != nil {
+            let iat = try CanonicalJSON.integer(claims, "iat")
+            guard iat <= nowEpoch + 5 else { throw WalletIssue.invalidSignature }
+        }
 
         let disclosure = try WalletEncoding.decodeBase64URL(String(parts[1]), field: "membership disclosure")
         guard let item = try JSONSerialization.jsonObject(with: disclosure) as? [Any], item.count == 3,
@@ -942,9 +976,19 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         return interval
     }
 
-    private static func membershipHeaders(accessToken: String, dpop: String) throws -> [String: String] {
+    private static func membershipHeaders(accessToken: String, dpop: String, expectedHtu: String) throws -> [String: String] {
         try WalletEncoding.requireVisibleASCII(accessToken, bytes: 1...16_384, field: "access token")
         try WalletEncoding.requireVisibleASCII(dpop, bytes: 1...32_768, field: "DPoP proof")
+        let parts = dpop.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count == 3 {
+            let payload = try CanonicalJSON.parseObject(
+                WalletEncoding.decodeBase64URL(String(parts[1]), field: "DPoP payload"),
+                field: "DPoP payload"
+            )
+            guard (try? CanonicalJSON.string(payload, "htm")) == "POST",
+                  (try? CanonicalJSON.string(payload, "htu")) == expectedHtu
+            else { throw LiveWalletError.authorizationRequired }
+        }
         return ["Authorization": "DPoP " + accessToken, "DPoP": dpop]
     }
 
@@ -1048,9 +1092,12 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         request.setValue(accept, forHTTPHeaderField: "Accept")
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         let result = try await transport.exchange(request, limit: limit)
+        if service == .walletProvider && result.status == 401 { providerSession = nil }
         if allowActivationRejection, Self.isActivationRejection(result.status) { return result }
         let actual = result.contentType?.split(separator: ";").first.map { $0.lowercased() }
-        guard statuses.contains(result.status), result.body.count <= limit, accept == nil || actual == accept
+        let allowEmptyUnauthorized = result.status == 401 && statuses.contains(401) && result.body.isEmpty
+        guard statuses.contains(result.status), result.body.count <= limit,
+              accept == nil || actual == accept || allowEmptyUnauthorized
         else { throw LiveWalletError.unexpectedResponse }
         return result
     }

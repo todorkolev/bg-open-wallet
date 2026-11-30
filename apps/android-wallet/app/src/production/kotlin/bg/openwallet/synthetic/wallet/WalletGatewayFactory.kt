@@ -58,7 +58,7 @@ internal class WalletGatewayFactory(
     internal fun liveGateway(
         settings: LiveSettings,
         checkpointStore: CatalogueCheckpointStore = checkpoints.scope(settings.runId, settings.releasePin()?.encoded),
-        physicalWalletKeys: AndroidHardwareKeyStore = walletKeys,
+        physicalWalletKeys: AndroidHardwareKeyStore = keyScope(settings)?.let(walletKeys::scoped) ?: walletKeys,
         signingKeys: PhysicalAndroidKeyBridge? = this.signingKeys,
         ageProver: AgePredicateProver? = this.ageProver,
         deferredMembership: LiveDeferredMembership? = this.deferredMembership,
@@ -72,10 +72,14 @@ internal class WalletGatewayFactory(
         activationStore = activationStore,
     )
 
-    private fun activationStore(settings: LiveSettings): LiveActivationStateStore {
-        if (settings.bases.values.all(String::isBlank)) return InMemoryLiveActivationStateStore()
+    private fun keyScope(settings: LiveSettings): String? {
+        if (settings.bases.values.all(String::isBlank)) return null
         val provider = settings.endpoints(ProductionTransport).getValue(LiveService.WALLET_PROVIDER)
-        val scope = "${provider.toASCIIString()}\n${settings.runId}"
+        return "${provider.toASCIIString()}\n${settings.runId}"
+    }
+
+    private fun activationStore(settings: LiveSettings): LiveActivationStateStore {
+        val scope = keyScope(settings) ?: return InMemoryLiveActivationStateStore()
         val id = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(scope.toByteArray(Charsets.UTF_8)))
         return EncryptedLiveActivationStateStore(

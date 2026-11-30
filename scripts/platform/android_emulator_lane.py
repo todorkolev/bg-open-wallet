@@ -8,7 +8,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -129,33 +131,42 @@ def zygote_pid(sdk: Path, serial: str) -> str:
 
 
 def install_ca(sdk: Path, serial: str, run_id: str, root_pem: Path, subject_hash: str) -> None:
+    check(re.fullmatch(r"[a-z0-9]{8,32}", run_id) is not None and
+          re.fullmatch(r"[0-9a-f]{8}", subject_hash) is not None,
+          "EMULATOR_CA_INPUT_INVALID")
     adb(sdk, serial, "root")
     ready(sdk, serial)
     location = f"/data/local/tmp/bgow-{run_id}"
     ca_file = f"{APEX_CA}/{subject_hash}.0"
+    q_ca = shlex.quote(ca_file)
     check(adb(sdk, serial, "shell",
-              f"if [ -e {ca_file} ]; then echo present; else echo absent; fi").strip() == "absent",
+              f"if [ -e {q_ca} ]; then echo present; else echo absent; fi").strip() == "absent",
           "EMULATOR_CA_HASH_COLLISION")
-    adb(sdk, serial, "shell", "mkdir", "-p", f"{location}/cacerts")
+    adb(sdk, serial, "shell", "mkdir", "-p", shlex.quote(f"{location}/cacerts"))
     adb(sdk, serial, "push", str(root_pem), f"{location}/root.pem")
-    adb(sdk, serial, "shell", "cp", "-a", f"{APEX_CA}/.", f"{location}/cacerts/")
-    adb(sdk, serial, "shell", "cp", f"{location}/root.pem", f"{location}/cacerts/{subject_hash}.0")
-    adb(sdk, serial, "shell", "chmod", "644", f"{location}/cacerts/{subject_hash}.0")
+    adb(sdk, serial, "shell", "cp", "-a", shlex.quote(f"{APEX_CA}/."), shlex.quote(f"{location}/cacerts/"))
+    adb(sdk, serial, "shell", "cp", shlex.quote(f"{location}/root.pem"), shlex.quote(f"{location}/cacerts/{subject_hash}.0"))
+    adb(sdk, serial, "shell", "chmod", "644", shlex.quote(f"{location}/cacerts/{subject_hash}.0"))
     zygote = zygote_pid(sdk, serial)
     adb(sdk, serial, "shell", "nsenter", "-t", zygote, "-m", "--", "mount", "--bind",
-        f"{location}/cacerts", APEX_CA)
+        shlex.quote(f"{location}/cacerts"), APEX_CA)
     remote = adb(sdk, serial, "shell", "nsenter", "-t", zygote, "-m", "--",
-                 "sha256sum", ca_file).split()[0]
+                 "sha256sum", q_ca).split()[0]
     check(remote == hashlib.sha256(root_pem.read_bytes()).hexdigest(), "EMULATOR_CA_INSTALL_BYTES")
 
 
 def remove_ca(sdk: Path, serial: str, run_id: str, subject_hash: str) -> None:
+    check(re.fullmatch(r"[a-z0-9]{8,32}", run_id) is not None and
+          re.fullmatch(r"[0-9a-f]{8}", subject_hash) is not None,
+          "EMULATOR_CA_INPUT_INVALID")
     location = f"/data/local/tmp/bgow-{run_id}"
     zygote = zygote_pid(sdk, serial)
     adb(sdk, serial, "shell", "nsenter", "-t", zygote, "-m", "--", "umount", APEX_CA)
-    adb(sdk, serial, "shell", "rm", "-rf", location)
+    adb(sdk, serial, "shell", "rm", "-rf", shlex.quote(location))
+    q_loc = shlex.quote(location)
+    q_ca = shlex.quote(f"{APEX_CA}/{subject_hash}.0")
     check(adb(sdk, serial, "shell",
-              f"if [ -e {location} ] || [ -e {APEX_CA}/{subject_hash}.0 ]; then echo present; else echo absent; fi").strip() == "absent",
+              f"if [ -e {q_loc} ] || [ -e {q_ca} ]; then echo present; else echo absent; fi").strip() == "absent",
           "EMULATOR_CA_RESIDUE")
 
 
@@ -163,8 +174,8 @@ def probe_network(sdk: Path, serial: str, apk: Path, host: str, address: str, ro
     adb(sdk, serial, "install", "-g", "--no-incremental", str(apk))
     adb(sdk, serial, "logcat", "-c")
     adb(sdk, serial, "shell", "am", "start", "-n", f"{PROBE_PACKAGE}/.BleProbeActivity",
-        "--es", "role", "network", "--es", "rootsha", root_der_sha,
-        "--es", "host", host, "--es", "address", address)
+        "--es", "role", "network", "--es", "rootsha", shlex.quote(root_der_sha),
+        "--es", "host", shlex.quote(host), "--es", "address", shlex.quote(address))
     return log_until(sdk, serial, (f"DNS_RESULT host={host} address={address}",
                                    f"OS_CA_FOUND sha256={root_der_sha}"))
 
@@ -199,11 +210,11 @@ def start(args: argparse.Namespace) -> None:
     free = shutil.disk_usage(run_dir.parent).free
     check(free >= (10 + args.count * 6) * 1024**3, "EMULATOR_DISK_RESERVE")
     require_kvm()
+    lock_sha, packages = pins(sdk)
     acceleration = execute(sdk / "emulator/emulator", "-accel-check")
     kvm_line = next((line.strip() for line in acceleration.splitlines()
                      if line.strip().startswith("KVM")), "")
     check("installed and usable" in kvm_line, "EMULATOR_KVM_ACCELERATION")
-    lock_sha, packages = pins(sdk)
     subject_hash, root_der_sha = ca_identity(args.root_pem)
     run_dir.mkdir(parents=True, mode=0o700)
     avd_home = run_dir / "avd"
@@ -233,16 +244,22 @@ def start(args: argparse.Namespace) -> None:
             execute(sdk / "cmdline-tools/latest/bin/avdmanager", "create", "avd",
                     "-n", name, "-k", "system-images;android-37.0;google_apis;x86_64",
                     "--force", input="no\n")
-            log = (run_dir / f"{name}.log").open("w")
-            process = subprocess.Popen(
-                [str(sdk / "emulator/emulator"), "-avd", name,
-                 "-port", str(args.port_base + index * 2), "-no-window",
-                 "-no-audio", "-no-boot-anim", "-no-snapshot", "-accel", "on",
-                 "-gpu", "swiftshader_indirect", "-dns-server", args.dns_server],
-                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-            state["instances"].append({"name": name, "serial": serial, "pid": process.pid})
+            with (run_dir / f"{name}.log").open("w") as log:
+                process = subprocess.Popen(
+                    [str(sdk / "emulator/emulator"), "-avd", name,
+                     "-port", str(args.port_base + index * 2), "-no-window",
+                     "-no-audio", "-no-boot-anim", "-no-snapshot", "-accel", "on",
+                     "-gpu", "swiftshader_indirect", "-dns-server", args.dns_server],
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            start_ticks = _proc_start_ticks(process.pid)
+            state["instances"].append({
+                "name": name,
+                "serial": serial,
+                "pid": process.pid,
+                **({"start_ticks": start_ticks} if start_ticks is not None else {}),
+            })
             state_path.write_text(json.dumps(state, sort_keys=True))
             identity = ready(sdk, serial, process)
             state["instances"][-1]["identity"] = identity
@@ -280,6 +297,56 @@ def start(args: argparse.Namespace) -> None:
         raise
 
 
+def _proc_start_ticks(pid: int) -> str | None:
+    try:
+        raw = (Path("/proc") / str(pid) / "stat").read_text()
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        return None
+    rparen = raw.rfind(")")
+    if rparen < 0:
+        return None
+    fields = raw[rparen + 2:].split()
+    return fields[19] if len(fields) > 19 else None
+
+
+def _is_owned_process(pid: int, name: str, expected_start_ticks: str | None) -> bool:
+    try:
+        raw_cmdline = (Path("/proc") / str(pid) / "cmdline").read_bytes()
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        return False
+    if name.encode() not in raw_cmdline:
+        return False
+    if expected_start_ticks is not None:
+        current_ticks = _proc_start_ticks(pid)
+        if current_ticks != expected_start_ticks:
+            return False
+    return True
+
+
+def _terminate_owned_process(pid: int, name: str, expected_start_ticks: str | None) -> None:
+    if not _is_owned_process(pid, name, expected_start_ticks):
+        return
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if not _is_owned_process(pid, name, expected_start_ticks):
+            return
+        time.sleep(0.5)
+    if _is_owned_process(pid, name, expected_start_ticks):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if not _is_owned_process(pid, name, expected_start_ticks):
+                return
+            time.sleep(0.2)
+
+
 def stop(run_dir: Path, *, allow_partial: bool = False) -> Path:
     check(not run_dir.is_symlink(), "EMULATOR_RUN_SYMLINK")
     state_path = run_dir / "state.json"
@@ -294,33 +361,49 @@ def stop(run_dir: Path, *, allow_partial: bool = False) -> Path:
     for instance in state["instances"]:
         serial = instance["serial"]
         check(re.fullmatch(r"emulator-[0-9]+", serial) is not None, "EMULATOR_STATE_SERIAL")
+        pid = instance["pid"]
+        check(isinstance(pid, int) and not isinstance(pid, bool) and pid > 0, "EMULATOR_STATE_PID")
+        start_ticks = instance.get("start_ticks")
         try:
             if "identity" in instance:
                 identities.append(instance["identity"])
-            if adb(sdk, serial, "get-state", timeout=10).strip() == "device":
+            owned_process = _is_owned_process(pid, instance["name"], start_ticks)
+            adb_online = False
+            if owned_process:
                 try:
-                    remove_ca(sdk, serial, state["run_id"], state["root_hash"])
-                except Exception as error:
-                    if not allow_partial:
-                        errors.append(f"CA_RESIDUE:{serial}:{error}")
+                    adb_online = adb(sdk, serial, "get-state", timeout=10).strip() == "device"
+                except Exception:
+                    adb_online = False
+            if owned_process and adb_online:
                 try:
-                    adb(sdk, serial, "uninstall", PROBE_PACKAGE, timeout=30)
-                except Exception as error:
-                    if not allow_partial:
-                        errors.append(f"APK_RESIDUE:{serial}:{error}")
-                adb(sdk, serial, "emu", "kill", timeout=20)
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
-                devices = execute(sdk / "platform-tools/adb", "devices")
-                if serial not in devices:
-                    break
-                time.sleep(1)
-            check(serial not in execute(sdk / "platform-tools/adb", "devices"),
-                  f"EMULATOR_ADB_RESIDUE:{serial}")
-            command_line = Path("/proc") / str(instance["pid"]) / "cmdline"
-            if command_line.exists():
-                check(instance["name"].encode() not in command_line.read_bytes(),
-                      f"EMULATOR_PROCESS_RESIDUE:{serial}")
+                    avd_name = adb(sdk, serial, "emu", "avd", "name", timeout=10).splitlines()
+                    check(avd_name and avd_name[0].strip() == instance["name"], f"EMULATOR_AVD_MISMATCH:{serial}")
+                    try:
+                        remove_ca(sdk, serial, state["run_id"], state["root_hash"])
+                    except Exception as error:
+                        if not allow_partial:
+                            errors.append(f"CA_RESIDUE:{serial}:{error}")
+                    try:
+                        adb(sdk, serial, "uninstall", PROBE_PACKAGE, timeout=30)
+                    except Exception as error:
+                        if not allow_partial:
+                            errors.append(f"APK_RESIDUE:{serial}:{error}")
+                    adb(sdk, serial, "emu", "kill", timeout=20)
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline:
+                        devices = execute(sdk / "platform-tools/adb", "devices")
+                        if serial not in devices:
+                            break
+                        time.sleep(1)
+                    check(serial not in execute(sdk / "platform-tools/adb", "devices"),
+                          f"EMULATOR_ADB_RESIDUE:{serial}")
+                finally:
+                    if _is_owned_process(pid, instance["name"], start_ticks):
+                        _terminate_owned_process(pid, instance["name"], start_ticks)
+            elif owned_process:
+                _terminate_owned_process(pid, instance["name"], start_ticks)
+            check(not _is_owned_process(pid, instance["name"], start_ticks),
+                  f"EMULATOR_PROCESS_RESIDUE:{serial}")
         except Exception as error:
             errors.append(f"EMULATOR_TEARDOWN:{serial}:{error}")
     check(not errors, ";".join(errors))

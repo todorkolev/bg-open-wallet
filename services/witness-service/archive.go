@@ -187,6 +187,9 @@ func (a *Archive) Gossip(peer TreeHead, observedAt time.Time) error {
 	if err := decodeExactJCS(encoded, &record); err != nil {
 		return err
 	}
+	if validateArchiveIntegrity(&record) != nil || record.Origin != peer.Origin || record.TreeSize != peer.Size {
+		return errors.New("archived checkpoint failed integrity validation")
+	}
 	peerRoot := hex.EncodeToString(peer.Root[:])
 	if record.RootHash != peerRoot {
 		finding := Finding{Class: "SPLIT_VIEW", Origin: peer.Origin, TreeSize: peer.Size, FirstRoot: record.RootHash, SecondRoot: peerRoot, ObservedAt: observedAt.UTC().Format("2006-01-02T15:04:05Z")}
@@ -201,13 +204,18 @@ func (a *Archive) Recover(origin string) ([]TreeHead, error) {
 	if a.lock == nil {
 		return nil, os.ErrClosed
 	}
+	heads, _, err := a.recoverLocked(origin)
+	return heads, err
+}
+
+func (a *Archive) recoverLocked(origin string) ([]TreeHead, []archiveRecord, error) {
 	directory := filepath.Dir(a.historyPath(origin, 1))
 	entries, err := os.ReadDir(directory)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	type item struct {
 		record archiveRecord
@@ -217,23 +225,23 @@ func (a *Archive) Recover(origin string) ([]TreeHead, error) {
 	for _, entry := range entries {
 		if target, ok := stagingTarget(entry); ok && isHistoryRecordName(target) {
 			if err := os.Remove(filepath.Join(directory, entry.Name())); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			continue
 		}
 		if !entry.Type().IsRegular() || !isHistoryRecordName(entry.Name()) {
-			return nil, errors.New("archive contains unexpected filesystem entry")
+			return nil, nil, errors.New("archive contains unexpected filesystem entry")
 		}
 		encoded, err := os.ReadFile(filepath.Join(directory, entry.Name()))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var record archiveRecord
 		if err := decodeExactJCS(encoded, &record); err != nil {
-			return nil, errors.New("archive record failed exact recovery validation")
+			return nil, nil, errors.New("archive record failed exact recovery validation")
 		}
 		if validateArchiveIntegrity(&record) != nil || record.Origin != origin || releasewire.RequireDigest(record.ManifestDigest) != nil || releasewire.RequireDigest(record.NoteDigest) != nil || releasewire.RequireDigest(record.RootHash) != nil || validateAcceptedReleaseShape(record.Accepted) != nil || record.Accepted.ManifestDigest != record.ManifestDigest {
-			return nil, errors.New("archive record failed exact recovery validation")
+			return nil, nil, errors.New("archive record failed exact recovery validation")
 		}
 		rootBytes, _ := hex.DecodeString(record.RootHash)
 		var root [32]byte
@@ -241,15 +249,18 @@ func (a *Archive) Recover(origin string) ([]TreeHead, error) {
 		items = append(items, item{record: record, head: TreeHead{Origin: origin, Size: record.TreeSize, Root: root}})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].head.Size < items[j].head.Size })
+	if len(items) > 0 && items[0].record.PreviousSize != nil {
+		return nil, nil, errors.New("genesis archive record cannot declare a predecessor")
+	}
 	for i := 1; i < len(items); i++ {
 		current := items[i]
 		previous := items[i-1]
 		if current.record.PreviousSize == nil || *current.record.PreviousSize != previous.head.Size || current.record.PreviousRoot != hex.EncodeToString(previous.head.Root[:]) {
-			return nil, errors.New("archive recovery found a gap or wrong predecessor")
+			return nil, nil, errors.New("archive recovery found a gap or wrong predecessor")
 		}
 		path, err := decodeHashPath(current.record.ConsistencyPath)
 		if err != nil || VerifyConsistency(previous.head.Size, current.head.Size, previous.head.Root, current.head.Root, path) != nil {
-			return nil, errors.New("archive recovery found a fork or invalid consistency proof")
+			return nil, nil, errors.New("archive recovery found a fork or invalid consistency proof")
 		}
 	}
 	if len(items) > 0 {
@@ -258,14 +269,16 @@ func (a *Archive) Recover(origin string) ([]TreeHead, error) {
 			history[i] = items[i].record.Accepted
 		}
 		if _, err := validateAcceptedHistory(history, history[0].ApplicationID, history[0].SignerIdentity); err != nil {
-			return nil, errors.New("archive recovery found invalid accepted release history")
+			return nil, nil, errors.New("archive recovery found invalid accepted release history")
 		}
 	}
 	heads := make([]TreeHead, len(items))
+	records := make([]archiveRecord, len(items))
 	for i := range items {
 		heads[i] = items[i].head
+		records[i] = items[i].record
 	}
-	return heads, nil
+	return heads, records, nil
 }
 
 // VerificationPredecessor returns the archived predecessor for an idempotent
@@ -274,21 +287,16 @@ func (a *Archive) VerificationPredecessor(origin, manifestDigest string) (*Prede
 	if releasewire.RequireDigest(manifestDigest) != nil {
 		return nil, errors.New("manifest digest invalid")
 	}
-	heads, err := a.Recover(origin)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lock == nil {
+		return nil, os.ErrClosed
+	}
+	heads, records, err := a.recoverLocked(origin)
 	if err != nil || len(heads) == 0 {
 		return nil, err
 	}
 	latest := heads[len(heads)-1]
-	records := make([]archiveRecord, len(heads))
-	for index, head := range heads {
-		encoded, err := os.ReadFile(a.historyPath(origin, head.Size))
-		if err != nil {
-			return nil, err
-		}
-		if decodeExactJCS(encoded, &records[index]) != nil {
-			return nil, errors.New("archive record invalid")
-		}
-	}
 	record := records[len(records)-1]
 	if record.ManifestDigest != manifestDigest {
 		history := make([]AcceptedRelease, len(records))
@@ -299,6 +307,9 @@ func (a *Archive) VerificationPredecessor(origin, manifestDigest string) (*Prede
 	}
 	if record.PreviousSize == nil {
 		return nil, nil
+	}
+	if len(records) < 2 {
+		return nil, errors.New("archived predecessor missing")
 	}
 	raw, err := hex.DecodeString(record.PreviousRoot)
 	if err != nil || len(raw) != 32 {

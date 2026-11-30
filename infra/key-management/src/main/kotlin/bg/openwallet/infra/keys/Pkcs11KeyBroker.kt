@@ -485,7 +485,9 @@ class Pkcs11KeyBroker(
                 if (nonces.size != nonces.toSet().size || nonces.any {
                     runCatching { Base64.getDecoder().decode(it).size != 12 }.getOrDefault(true)
                 }) error("invalid consumed nonce history")
-                if (status != KeyStatus.DESTROYED && !(absentOk && objectAbsent(objectId))) {
+                if (status == KeyStatus.DESTROYED) {
+                    token.destroyIfPresent(objectId)
+                } else if (!(absentOk && objectAbsent(objectId))) {
                     token.loadExistingSecret(objectId, definition.keyClass == KeyClass.HMAC_SHA256)
                 }
                 envelopeVersionIds += versionId
@@ -851,6 +853,7 @@ class Pkcs11KeyBroker(
     }
 
     override fun sign(svid: WorkloadSvid, keyId: String, purpose: String, domain: String, payload: ByteArray): OpaqueSignature {
+        if (keyId == CA_KEY) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
         val key = keys[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         return synchronized(key) {
         authorised(svid, keyId, purpose, domain)
@@ -1197,11 +1200,25 @@ class Pkcs11KeyBroker(
     }
 
     override fun destroyForCryptoErasure(svid: WorkloadSvid, keyId: String, purpose: String, domain: String): Boolean {
-        val key = authorised(svid, keyId, purpose, domain)
-        if (key.definition.keyClass != KeyClass.PER_RECORD_AEAD_AES256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
-        if (!key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-        endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
-        return true
+        val existing = keys[keyId]
+        if (existing != null) {
+            val key = authorised(svid, keyId, purpose, domain)
+            if (key.definition.keyClass != KeyClass.PER_RECORD_AEAD_AES256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+            if (!key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+            endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
+            return true
+        }
+        val pendingLife = lives[keyId]?.takeIf { it.end == null && it.keyClass == KeyClass.PER_RECORD_AEAD_AES256 }
+        if (pendingLife != null) {
+            val definition = resolveRecord(keyId, purpose, domain)
+            if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) {
+                refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
+            }
+            endLife(pendingLife, KeyLifeEnd.DESTROYED)
+            return true
+        }
+        authorised(svid, keyId, purpose, domain)
+        refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
     }
 
     override fun rotateEnvelope(
@@ -1266,12 +1283,14 @@ class Pkcs11KeyBroker(
                 if (!identityMatches(svid, domain, ring.definition) ||
                     !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER")) return false
                 if (ring.current.key.status.get() == KeyStatus.DESTROYED) return false
-                try {
-                    token.destroy(ring.current.tokenObjectId)
-                    ring.retired?.let { token.destroyIfPresent(it.tokenObjectId) }
-                } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+                val retiredObjectId = ring.retired?.tokenObjectId
                 ring.current.key.status.set(KeyStatus.DESTROYED)
                 ring.retired?.key?.status?.set(KeyStatus.DESTROYED)
+                persistEnvelope(keyId, ring)
+                try {
+                    token.destroyIfPresent(ring.current.tokenObjectId)
+                    retiredObjectId?.let { token.destroyIfPresent(it) }
+                } catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
                 ring.retired = null
                 ring.retiredUntil = null
                 persistEnvelope(keyId, ring)

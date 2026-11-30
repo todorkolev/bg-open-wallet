@@ -278,7 +278,7 @@ class ConnectedRun:
             'plugin "kms" "pkcs11" {\n  command = "openbao-plugin-kms-pkcs11"\n'
             '  sha256sum = "55245882727535579e710672f0eae1bcdddc846006db857baaa6e09e33d40faf"\n}\n'
             f'seal "pkcs11" {{\n  lib = "/usr/lib/softhsm/libsofthsm2.so"\n'
-            f'  token_label = "{self.run}-openbao-seal"\n'
+            f'  token_label = "{broker_token_label(self.run, "openbao-seal")}"\n'
             '  pin = "file:///run/secrets/openbao-seal-pin"\n'
             '  key_label = "syn-openbao-seal"\n  mechanism = "0x1087"\n}\n'
             'storage "raft" {\n  path = "/bao/data"\n  node_id = "nonseal-pin-drive"\n}\n'
@@ -1720,7 +1720,7 @@ def main() -> None:
             return
         supply_broker, _ = run.brokers["supply-chain-tooling"]
         if args.focus == "partition_escape":
-            seal_label = run.run + "-openbao-seal"
+            seal_label = broker_token_label(run.run, "openbao-seal")
             workload_label = broker_token_label(run.run, "workload-identity")
             supply_label = broker_token_label(run.run, "supply-chain-tooling")
             def exact_visible_token(output: str, expected: str, forbidden: tuple[str, ...]) -> None:

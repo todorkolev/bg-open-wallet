@@ -52,8 +52,7 @@ class IsolatedAgeCircuitEngine @JvmOverloads constructor(
         val exited = process.onExit()
         // Multipaz extracts its JNI library here. Reap it even when the JVM is killed.
         exited.thenRun {
-            Files.newDirectoryStream(scratch).use { files -> files.forEach { Files.deleteIfExists(it) } }
-            Files.deleteIfExists(scratch)
+            runCatching { scratch.toFile().deleteRecursively() }
         }
         try {
             // Drain cancellation through the coordinator even if the worker stops reading its input.

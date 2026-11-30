@@ -21,9 +21,9 @@ private const val MAX_CHAIN_BYTES = 64 * 1024
 internal class AttestationCertificates(
     trustedRoots: List<X509Certificate>,
     revokedSerials: Set<BigInteger> = emptySet(),
+    private val revokedSerialsProvider: () -> Set<BigInteger> = { revokedSerials.toSet() },
 ) {
     private val roots = trustedRoots.toList()
-    private val revoked = revokedSerials.toSet()
 
     init {
         require(roots.isNotEmpty() && roots.all { it.basicConstraints >= 0 && it.permitsKeyUsage(5) }) {
@@ -32,6 +32,7 @@ internal class AttestationCertificates(
     }
 
     fun verify(chain: List<ByteArray>, now: Instant, evidenceOid: String): X509Certificate {
+        val revoked = revokedSerialsProvider()
         require(chain.size in 2..8 && chain.sumOf { it.size.toLong() } <= MAX_CHAIN_BYTES) {
             "attestation chain exceeds size limits"
         }

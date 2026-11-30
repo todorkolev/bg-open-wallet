@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	releasewire "bg.openwallet/services/transparency-service/wire"
@@ -22,9 +23,10 @@ type WitnessClient struct {
 
 func NewWitnessClient(endpoint string, client *http.Client) (*WitnessClient, error) {
 	parsed, err := url.Parse(endpoint)
-	if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" || client == nil {
+	if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || client == nil {
 		return nil, errors.New("exact witness endpoint and HTTP client are required")
 	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
 	return &WitnessClient{endpoint: parsed.String(), client: client}, nil
 }
 

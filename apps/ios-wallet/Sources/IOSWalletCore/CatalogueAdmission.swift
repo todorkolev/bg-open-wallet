@@ -41,6 +41,24 @@ public struct CatalogueCheckpoint: Equatable, Codable, Sendable {
     public let digest: String
     public let releaseIssuedAt: Date
     public let releaseDigest: String
+    public let runID: String?
+    public let releaseKeyFingerprint: String?
+
+    public init(
+        version: Int,
+        digest: String,
+        releaseIssuedAt: Date,
+        releaseDigest: String,
+        runID: String? = nil,
+        releaseKeyFingerprint: String? = nil
+    ) {
+        self.version = version
+        self.digest = digest
+        self.releaseIssuedAt = releaseIssuedAt
+        self.releaseDigest = releaseDigest
+        self.runID = runID
+        self.releaseKeyFingerprint = releaseKeyFingerprint
+    }
 }
 
 public protocol CatalogueCheckpointStore: Sendable {
@@ -150,6 +168,10 @@ public actor CatalogueAdmission {
         let next = snapshot.checkpoint
         guard next.version >= max(1, minimumVersion) else { throw CatalogueAdmissionError.rollback }
         guard let prior else { return }
+        if (prior.runID != nil && prior.runID != next.runID) ||
+            (prior.releaseKeyFingerprint != nil && prior.releaseKeyFingerprint != next.releaseKeyFingerprint) {
+            return
+        }
         guard next.version >= prior.version, next.releaseIssuedAt >= prior.releaseIssuedAt
         else { throw CatalogueAdmissionError.rollback }
         if next.version == prior.version {
@@ -213,8 +235,14 @@ public actor CatalogueAdmission {
         let lifecycle = try CanonicalJSON.string(state, "state")
         guard ["APPROVED", "WITHDRAWN"].contains(lifecycle) else { throw CatalogueAdmissionError.unknown }
         let migrationDigest = try Self.migrationDigest(index)
-        let checkpoint = CatalogueCheckpoint(version: version, digest: try WalletEncoding.sha256Hex(input.profileIndex),
-                                             releaseIssuedAt: issued, releaseDigest: releaseDigest)
+        let checkpoint = CatalogueCheckpoint(
+            version: version,
+            digest: try WalletEncoding.sha256Hex(input.profileIndex),
+            releaseIssuedAt: issued,
+            releaseDigest: releaseDigest,
+            runID: runID,
+            releaseKeyFingerprint: try WalletEncoding.sha256Hex(releaseKey.spkiDER)
+        )
         return AdmittedCatalogueSnapshot(
             checkpoint: checkpoint, validFrom: max(issued, from), validUntil: min(expiry, until),
             migrationSchemaDigest: migrationDigest, membershipIssuer: definition.issuer, membershipKeyID: definition.key,

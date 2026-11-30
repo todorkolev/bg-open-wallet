@@ -7,7 +7,7 @@ export const VERIFIER_OUTCOMES = Object.freeze([
 
 export type VerifierOutcome = (typeof VERIFIER_OUTCOMES)[number];
 
-export const VERIFIER_STATES = [
+export const VERIFIER_STATES = Object.freeze([
   "VALID",
   "SYNTAX_INVALID",
   "SIGNATURE_INVALID",
@@ -29,7 +29,7 @@ export const VERIFIER_STATES = [
   "UNSUPPORTED_ZKP",
   "UNSUPPORTED_REPRESENTATION",
   "UNSUPPORTED_PAYMENT_SCA",
-] as const;
+] as const);
 
 export type VerifierState = (typeof VERIFIER_STATES)[number];
 
@@ -44,6 +44,7 @@ export interface SessionGuard {
   readonly profile: SessionGuardProfile;
   create(requestId: string, expiresAt: string): void;
   consume(requestId: string): void;
+  isActive?(requestId: string): boolean;
 }
 
 export interface StartRequest {
@@ -178,6 +179,28 @@ export function mapVerifierState(state: VerifierState): VerifierOutcome {
   }
 }
 
+interface BoundRequest {
+  readonly claims: ReadonlySet<string>;
+  readonly expiresAtMs: number;
+}
+
+const GUARD_BINDINGS = new WeakMap<SessionGuard, Map<string, BoundRequest>>();
+
+function guardBindingsFor(guard: SessionGuard): Map<string, BoundRequest> {
+  let map = GUARD_BINDINGS.get(guard);
+  if (!map) {
+    map = new Map<string, BoundRequest>();
+    GUARD_BINDINGS.set(guard, map);
+  }
+  return map;
+}
+
+function pruneExpiredBindings(map: Map<string, BoundRequest>, nowMs: number): void {
+  for (const [id, entry] of map) {
+    if (entry.expiresAtMs <= nowMs) map.delete(id);
+  }
+}
+
 export class RpVerifierClient {
   private readonly transport: VerifierTransport;
   private readonly guard: SessionGuard;
@@ -193,21 +216,71 @@ export class RpVerifierClient {
 
   async start(request: StartRequest): Promise<StartResponse> {
     requireExactStartRequest(request);
-    const response = await this.transport.start(Object.freeze({
-      channel: request.channel,
-      requestedClaims: Object.freeze([...request.requestedClaims]),
-    }));
+    const channel = request.channel;
+    const requestedClaims = Object.freeze([...request.requestedClaims]);
+    const frozenRequest: StartRequest = Object.freeze({ channel, requestedClaims });
+    const response = await this.transport.start(frozenRequest);
     this.guard.create(response.requestId, response.expiresAt);
+    const bindings = guardBindingsFor(this.guard);
+    const nowMs = Date.now();
+    pruneExpiredBindings(bindings, nowMs);
+    const parsedExpiry = Date.parse(response.expiresAt);
+    const ttlMs = (this.guard.profile.resultTtlSeconds || 900) * 1000;
+    const expiresAtMs = Number.isFinite(parsedExpiry) ? Math.max(parsedExpiry, nowMs + ttlMs) : nowMs + ttlMs;
+    bindings.set(response.requestId, { claims: new Set(requestedClaims), expiresAtMs });
     return Object.freeze({ ...response });
   }
 
   async takeResult(requestId: string): Promise<RpResult> {
+    if (typeof this.guard.isActive === "function" && !this.guard.isActive(requestId)) {
+      throw new Error("RESULT_BINDING_REJECTED");
+    }
+    const bindings = guardBindingsFor(this.guard);
+    const nowMs = Date.now();
+    const existing = bindings.get(requestId);
+    if (existing && existing.expiresAtMs <= nowMs) {
+      bindings.delete(requestId);
+      throw new Error("RESULT_BINDING_REJECTED");
+    }
+    pruneExpiredBindings(bindings, nowMs);
+    const bound = bindings.get(requestId);
     const response = await this.transport.takeResult(requestId);
+    if (typeof response !== "object" || response === null || Array.isArray(response)) {
+      throw new Error("RESULT_SHAPE_REJECTED");
+    }
     if (response.requestId !== requestId) throw new Error("RESULT_BINDING_REJECTED");
+    if (!Array.isArray(response.findingCodes) || response.findingCodes.some((code) => typeof code !== "string") ||
+        typeof response.claims !== "object" || response.claims === null || Array.isArray(response.claims)) {
+      throw new Error("RESULT_SHAPE_REJECTED");
+    }
     if (Object.hasOwn(response, "ageProof") || Object.hasOwn(response, "age_at_least_18") ||
         Object.hasOwn(response.claims, "age_at_least_18")) throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
     const outcome = mapVerifierState(response.state);
+    const claimEntries = Object.entries(response.claims);
+    const allowedClaims = bound?.claims ?? new Set(Object.values(ACTIVE_ROUTE_CLAIMS).flat());
+    for (const [key, value] of claimEntries) {
+      if (!allowedClaims.has(key)) throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
+      const expectedType = key === "age_over_18" ? "boolean" : "string";
+      if (typeof value !== expectedType) throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
+    }
+    if (outcome === "VALID") {
+      if (bound) {
+        if (claimEntries.length !== bound.claims.size) throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
+      } else {
+        if (claimEntries.length === 0) throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
+        const keys = claimEntries.map(([key]) => key);
+        const matchesRoute = Object.values(ACTIVE_ROUTE_CLAIMS).some((routeClaims) =>
+          keys.length === routeClaims.length && routeClaims.every((claim) => keys.includes(claim)));
+        if (!matchesRoute) throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
+      }
+      for (const [key, value] of claimEntries) {
+        if (key === "age_over_18" ? value !== true : typeof value !== "string" || value.length === 0 || value.length > 256) {
+          throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
+        }
+      }
+    }
     this.guard.consume(requestId);
+    bindings.delete(requestId);
     const result: RpResult = {
       requestId,
       outcome,

@@ -80,13 +80,14 @@ struct HomeView: View {
     @ViewBuilder private var active: some View {
         WalletStatus(key: "activation.active", icon: "checkmark.shield.fill")
         WalletSectionTitle("home.documents")
-        if model.state.snapshot.documents.isEmpty {
+        let visibleDocuments = model.state.snapshot.documents.filter { $0.kind != .membership }
+        if visibleDocuments.isEmpty {
             WalletCard {
                 WalletLabel("documents.empty")
                 WalletAction(key: "quick.issue", icon: "plus") { model.open(.issuance) }
             }
         } else {
-            ForEach(model.state.snapshot.documents.filter { $0.kind != .membership }) { item in
+            ForEach(visibleDocuments) { item in
                 DocumentCard(item: item) { model.open(.document(item.id)) }
             }
         }

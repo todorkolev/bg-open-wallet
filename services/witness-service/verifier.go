@@ -413,7 +413,7 @@ func verify(in VerifyInput, checkArchivedHead func(TreeHead) error) (Verificatio
 		if binding.ProfileID != manifest.ProfileID || binding.RunID != manifest.RunID || binding.Domain != row.Domain || binding.CheckpointDigest != checkpointHash || binding.NoteDigest != digest(note) || binding.CosignatureHash != digest(line) {
 			return Verification{}, fmt.Errorf("witness %s exact-byte binding mismatch", row.Domain)
 		}
-		if witnessedAt.Before(integratedAt) || witnessedAt.After(manifest.ExpiresAt) || !inside(witnessedAt, keys.RunStart, keys.RunEnd) || !inside(witnessedAt, pair.Project.NotBefore, pair.Project.NotAfter) || !inside(witnessedAt, pair.External.NotBefore, pair.External.NotAfter) {
+		if witnessedAt.Before(integratedAt) || witnessedAt.After(in.DurableAt) || witnessedAt.After(manifest.ExpiresAt) || !inside(witnessedAt, keys.RunStart, keys.RunEnd) || !inside(witnessedAt, pair.Project.NotBefore, pair.Project.NotAfter) || !inside(witnessedAt, pair.External.NotBefore, pair.External.NotAfter) {
 			return Verification{}, fmt.Errorf("witness %s time outside order, key interval, or run", row.Domain)
 		}
 		if err := verifyCosignature(line, noteBody(note), witnessedAt, pair.External); err != nil {

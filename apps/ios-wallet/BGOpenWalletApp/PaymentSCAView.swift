@@ -31,10 +31,15 @@ struct PaymentSCAView: View {
                 if review.unsigned {
                     Toggle(isOn: $confirmedUnsigned) { WalletLabel("payment.unsignedConfirm") }
                 }
-                SecureField(walletText("payment.pin", language), text: $pin)
-                    .keyboardType(.numberPad).textContentType(nil)
+                SecureField(walletText("payment.pin", language), text: Binding(
+                    get: { pin },
+                    set: { pin = String($0.filter { $0.isASCII && $0.isNumber }.prefix(6)) }
+                ))
+                    .keyboardType(.numberPad).textContentType(nil).autocorrectionDisabled()
                     .accessibilityIdentifier("payment-pin")
-                WalletLabel("payment.demoPIN").font(.caption).foregroundStyle(.secondary)
+                if model.state.mode == .demo {
+                    WalletLabel("payment.demoPIN").font(.caption).foregroundStyle(.secondary)
+                }
                 WalletAction(key: "payment.authenticate", icon: "lock.shield",
                              disabled: model.state.isRunning() || pin.count != 6 || (review.unsigned && !confirmedUnsigned)) {
                     authenticate(review)
@@ -79,9 +84,11 @@ struct PaymentSCAView: View {
     }
 
     private func authenticate(_ review: PaymentReview) {
-        let suppliedPIN = Data(pin.utf8)
+        let initialPIN = Data(pin.utf8)
         pin = ""
         Task {
+            var suppliedPIN = initialPIN
+            defer { suppliedPIN.resetBytes(in: 0..<suppliedPIN.count) }
             authorization = await model.perform { gateway in
                 let challenge = try await gateway.authorizationChallenge(for: .payment(review.id))
                 let proof = try await SecureEnclaveOperationFacade.authorize(

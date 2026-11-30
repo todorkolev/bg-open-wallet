@@ -104,6 +104,8 @@ object SecureOpenId4VpEntropy : OpenId4VpEntropy {
 
 object OpenId4VpRequestValidator {
     private const val TTL = 300L
+    private const val REQUEST_URI_PREFIX = "https://egov-login.rp.bg-open-wallet.test/oid4vp/request/"
+    private val REQUEST_ID_PATTERN = Regex("^[A-Za-z0-9_-]{1,128}$")
     private val claims = listOf("family_name", "given_name", "personal_administrative_number")
     private val headerFields = setOf("alg", "typ", "x5c")
 
@@ -115,7 +117,11 @@ object OpenId4VpRequestValidator {
         trustedNow: Long,
     ): ValidatedOpenId4VpRequest {
         if (jarBytes.isEmpty()) reject(OpenId4VpRejection.JAR_ABSENT)
-        if (!requestUri.startsWith("https://egov-login.rp.bg-open-wallet.test/oid4vp/request/")) {
+        if (!requestUri.startsWith(REQUEST_URI_PREFIX)) {
+            reject(OpenId4VpRejection.REQUEST_URI_MISMATCH)
+        }
+        val requestId = requestUri.removePrefix(REQUEST_URI_PREFIX)
+        if (!REQUEST_ID_PATTERN.matches(requestId)) {
             reject(OpenId4VpRejection.REQUEST_URI_MISMATCH)
         }
         val compact = parseCompact(jarBytes)
@@ -158,7 +164,7 @@ object OpenId4VpRequestValidator {
         val responseUri = payload.string("response_uri")
         if (payload.string("aud") != "https://self-issued.me/v2" || payload.string("response_type") != "vp_token" ||
             payload.string("response_mode") != "direct_post.jwt" ||
-            !responseUri.startsWith(projection.responseUriPrefix) || requestUri.substringAfterLast('/') != responseUri.substringAfterLast('/')) {
+            responseUri != projection.responseUriPrefix + requestId) {
             reject(OpenId4VpRejection.REQUEST_PROFILE_MISMATCH)
         }
         validateDcql(payload.objectValue("dcql_query"), projection)
@@ -468,6 +474,7 @@ object OpenId4VpResponseEncryptor {
             "$protected..${Encoding.base64Url(iv)}.${Encoding.base64Url(ciphertext)}.${Encoding.base64Url(tag)}"
                 .toByteArray(StandardCharsets.US_ASCII)
         } finally {
+            plaintext.fill(0)
             cek.fill(0)
         }
     }

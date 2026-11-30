@@ -25,6 +25,9 @@ func VerifyInclusion(leaf []byte, index, size uint64, proof [][32]byte, root [32
 	fn, sn := index, size-1
 	r := LeafHash(leaf)
 	for _, p := range proof {
+		if sn == 0 {
+			return errors.New("oversized inclusion proof")
+		}
 		if fn&1 == 1 || fn == sn {
 			r = NodeHash(p, r)
 			for fn&1 == 0 && fn != 0 {

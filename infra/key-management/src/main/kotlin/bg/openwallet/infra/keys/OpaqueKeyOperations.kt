@@ -111,7 +111,7 @@ data class RunHorizon(
         // One of the two selected synthetic profiles; the running broker additionally requires its own selection.
         require((profileId == "onboarding-synthetic-v1" && executionOverlay == "SYNTHETIC_E2E_V1") ||
             (profileId == "synthetic-full-v1" && executionOverlay == "SYNTHETIC_FULL_V1"))
-        require(runId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")))
+        require(runId.matches(Regex("[A-Za-z0-9_-]{1,64}")))
         require(generatedAt.nano == 0 && runStart.nano == 0 && expiresAt.nano == 0)
         require(generatedAt < runStart && runStart < expiresAt)
         require(Duration.between(generatedAt, runStart) <= Duration.ofMinutes(15))

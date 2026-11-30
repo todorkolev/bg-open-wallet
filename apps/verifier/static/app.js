@@ -229,7 +229,12 @@ export function walletQrSvg(engagement, label) {
   for (const [y, row] of matrix.entries()) {
     for (const [x, dark] of row.entries()) if (dark) modules.push(`M${x + 4} ${y + 4}h1v1h-1z`);
   }
-  const accessibleLabel = label.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+  const accessibleLabel = label
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
   return `<svg class="wallet-qr" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="220" height="220" shape-rendering="crispEdges" role="img" aria-label="${accessibleLabel}"><rect width="${size}" height="${size}" fill="#fff"/><path fill="#151515" d="${modules.join("")}"/></svg>`;
 }
 
@@ -316,7 +321,15 @@ async function initializePortal() {
     [age]: "age",
     [membership]: "membership",
   };
-  const terminalErrors = new Set(["RESULT_ALREADY_DELIVERED", "REQUEST_TERMINAL", "REQUEST_NOT_FOUND", "SESSION_REJECTED"]);
+  const allowedClaimsByUseCase = {
+    pid: new Set(["family_name", "given_name", "personal_administrative_number"]),
+    age: new Set(["age_over_18"]),
+    membership: new Set(["given_name", "member"]),
+  };
+  const terminalErrors = new Set([
+    "RESULT_ALREADY_DELIVERED", "REQUEST_TERMINAL", "REQUEST_NOT_FOUND", "SESSION_REJECTED",
+    "RESPONSE_ENCRYPTION_INVALID", "BROWSER_ORIGIN_MISMATCH",
+  ]);
   const protocol = "openid4vp-v1-signed";
   const requestPath = "/api/portal/requests";
   const $ = (id) => document.getElementById(id);
@@ -330,6 +343,8 @@ async function initializePortal() {
   let busy = false;
   let pollTimer;
   let expiryTimer;
+  let resultTimer;
+  let resultDeadline = 0;
   let assisted;
   let ready = false;
   let canUseAlternative = false;
@@ -379,12 +394,14 @@ async function initializePortal() {
     $("decline").hidden = ready && !canUseAlternative;
     $("decline").disabled = $("start").disabled;
     $("use-case").disabled = $("start").disabled;
+    const progress = $("progress-steps");
+    if (progress) progress.hidden = Boolean(assisted);
     const step = result ? 3 : active ? 2 : 1;
     for (let i = 1; i <= 3; i++) {
       const node = $("step-" + i);
       if (!node) continue;
       node.classList.toggle("active", i === step);
-      node.classList.toggle("done", i < step);
+      node.classList.toggle("done", i < step && (i !== 2 || !result || result.state === "VALID"));
     }
   }
 
@@ -403,15 +420,21 @@ async function initializePortal() {
       method, headers, signal, credentials: "same-origin", redirect: "error", cache: "no-store",
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (response.status === 204) return;
-    const reply = await response.json();
+    if (response.status === 204) {
+      void response.body?.cancel().catch(() => {});
+      return;
+    }
+    const reply = JSON.parse(await readBoundedText(response, 65536));
     if (response.ok || reply.state) return reply;
     throw new Error(reply.error);
   }
 
   function showResult(value) {
     const labels = copy[locale];
-    const rows = { state: value.state, ...value.findings, ...value.claims };
+    const rows = { state: value.state };
+    for (const [key, detail] of Object.entries({ ...value.findings, ...value.claims })) {
+      if (key !== "state") rows[key] = detail;
+    }
     if (value.age_at_least_18 === true) rows.age_at_least_18 = true;
     if (value.findingCodes?.includes("STATUS_UNKNOWN")) rows.status = "STATUS_UNKNOWN";
     $("findings").replaceChildren();
@@ -434,6 +457,8 @@ async function initializePortal() {
   function finish(value) {
     clearTimeout(pollTimer);
     clearTimeout(expiryTimer);
+    clearTimeout(resultTimer);
+    resultDeadline = 0;
     active?.controller.abort();
     active = undefined;
     $("wallet-qr").replaceChildren();
@@ -449,8 +474,16 @@ async function initializePortal() {
     result = value;
     $("result").hidden = !value;
     if (!value) delete $("result").dataset.state;
-    if (value) showResult(value);
-    else $("findings").replaceChildren();
+    if (value) {
+      showResult(value);
+      resultDeadline = Date.now() + 15 * 60 * 1000;
+      resultTimer = setTimeout(() => {
+        finish();
+        setMessage("terminal");
+      }, 15 * 60 * 1000);
+    } else {
+      $("findings").replaceChildren();
+    }
     showControls();
   }
 
@@ -458,6 +491,47 @@ async function initializePortal() {
     finish({ state: "EXPIRED" });
     setMessage("EXPIRED");
     $("result-heading").focus();
+  }
+
+  const nonSuccessStates = new Set(["INVALID", "INDETERMINATE", "UNSUPPORTED", "EXPIRED", "RP_REVOKED"]);
+
+  function validateResultForRequest(value, request) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    if (value.requestId !== undefined && value.requestId !== request.requestId) return false;
+    const key = useCases[request.useCaseId];
+    const allowedClaims = allowedClaimsByUseCase[key];
+    if (!allowedClaims) return false;
+    if (value.age_at_least_18 !== undefined) {
+      const f = value.findings;
+      return value.requestId === request.requestId && key === "age" &&
+        value.state === "INDETERMINATE" && value.age_at_least_18 === true && value.claims === undefined &&
+        value.profile_id === "bg.openwallet.zkp.age-over-18.mdoc" && value.profile_version === 1 &&
+        Boolean(f && typeof f === "object" && !Array.isArray(f) &&
+          Object.keys(f).length === 4 &&
+          f.proof_cryptography === "VALID" && f.holder_binding === "EXPERIMENTAL_NOT_APPROVED" &&
+          f.status === "NOT_EVALUATED_SYNTHETIC_ONLY" && f.overall === "NON_PRODUCTION");
+    }
+    if (value.findings !== undefined) return false;
+    if (value.state !== "VALID") {
+      if (!nonSuccessStates.has(value.state)) return false;
+      return value.claims === undefined ||
+        (typeof value.claims === "object" && value.claims !== null && !Array.isArray(value.claims) &&
+          Object.keys(value.claims).length === 0);
+    }
+    if (key === "age") return false;
+    if (value.requestId !== request.requestId) return false;
+    if (!value.claims || typeof value.claims !== "object" || Array.isArray(value.claims)) return false;
+    const entries = Object.entries(value.claims);
+    if (entries.length !== allowedClaims.size) return false;
+    for (const [claimKey, claimValue] of entries) {
+      if (!allowedClaims.has(claimKey)) return false;
+      if (claimKey === "age_over_18" || claimKey === "member") {
+        if (claimValue !== true) return false;
+      } else if (typeof claimValue !== "string" || claimValue.length === 0 || claimValue.length > 256) {
+        return false;
+      }
+    }
+    return true;
   }
 
   async function poll(request) {
@@ -471,6 +545,11 @@ async function initializePortal() {
       if (value.state === "PENDING") {
         setMessage("PENDING");
         pollTimer = setTimeout(() => poll(request), 1200);
+        return;
+      }
+      if (!validateResultForRequest(value, request)) {
+        finish();
+        setMessage(undefined, "unavailable");
         return;
       }
       finish(value);
@@ -490,16 +569,47 @@ async function initializePortal() {
     }
   }
 
-  async function signedRequest(request) {
+  async function readBoundedText(response, limit) {
+    if (!response.body) {
+      const text = await response.text();
+      if (text.length > limit) throw new Error("unavailable");
+      return text;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let bytes = 0;
+    let text = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > limit) throw new Error("unavailable");
+        text += decoder.decode(value, { stream: true });
+      }
+      return text + decoder.decode();
+    } catch (error) {
+      void reader.cancel().catch(() => {});
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  async function signedRequest(request, remaining) {
     const expected = intermediary + "/oid4vp/request/" + request.requestId;
-    if (request.engagement !== expected) throw new Error("unavailable");
+    if (request.engagement !== expected || !Number.isFinite(remaining) || remaining <= 0) throw new Error("unavailable");
+    const signal = AbortSignal.any([request.controller.signal, AbortSignal.timeout(Math.ceil(remaining))]);
     const response = await fetch(expected, {
-      credentials: "omit", cache: "no-store", redirect: "error", signal: request.controller.signal,
+      credentials: "omit", cache: "no-store", redirect: "error", signal,
     });
     const length = Number(response.headers.get("content-length"));
     if (!response.ok || response.headers.get("content-type") !== "application/oauth-authz-req+jwt" ||
-        !Number.isSafeInteger(length) || length < 1 || length > 65536) throw new Error("unavailable");
-    const jar = await response.text();
+        !Number.isSafeInteger(length) || length < 1 || length > 65536) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error("unavailable");
+    }
+    const jar = await readBoundedText(response, 65536);
     if (jar.length !== length || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(jar)) throw new Error("unavailable");
     return jar;
   }
@@ -512,6 +622,12 @@ async function initializePortal() {
     try {
       const value = await api(requestPath + "/" + request.requestId + "/cancel", "POST");
       if (active !== request) return;
+      if (value && !validateResultForRequest(value, request)) {
+        finish();
+        setMessage(undefined, "unavailable");
+        $("start").focus();
+        return;
+      }
       finish(value);
       setMessage(value?.state ?? status);
       $(value ? "result-heading" : "start").focus();
@@ -549,6 +665,7 @@ async function initializePortal() {
     showControls();
     try {
       ({ csrfToken: csrf } = await api("/auth/portal/session", "POST"));
+      if (!pageActive) return;
       const value = await api(requestPath, "POST", { useCaseId });
       if (!pageActive) return;
       if (value.state !== "PENDING") {
@@ -556,11 +673,21 @@ async function initializePortal() {
         setMessage(value.state);
         return;
       }
-      const request = { ...value, controller: new AbortController() };
+      const expiresAtMs = Date.parse(value.expiresAt);
+      if (typeof value.requestId !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.requestId) || !Number.isFinite(expiresAtMs)) {
+        throw new Error("unavailable");
+      }
+      const request = { ...value, useCaseId, controller: new AbortController() };
       active = request;
+      const remaining = expiresAtMs - Date.now();
+      if (remaining <= 0) {
+        expire();
+        return;
+      }
+      expiryTimer = setTimeout(expire, remaining);
       if (value.channel === "BROWSER_INTERMEDIARY") {
-        request.jar = await signedRequest(request);
-        if (active !== request) return;
+        request.jar = await signedRequest(request, remaining);
+        if (!pageActive || active !== request) return;
         $("browser").hidden = false;
         $("browser").disabled = false;
       } else {
@@ -575,11 +702,10 @@ async function initializePortal() {
         $("wallet-payload").hidden = false;
       }
       $("deadline").dateTime = request.expiresAt;
-      $("deadline").textContent = new Date(request.expiresAt).toLocaleTimeString(locale);
+      $("deadline").textContent = new Date(expiresAtMs).toLocaleTimeString(locale);
       $("engagement").hidden = false;
       setMessage("PENDING");
       (value.channel === "BROWSER_INTERMEDIARY" ? $("browser") : $("wallet")).focus();
-      expiryTimer = setTimeout(expire, Math.max(0, Date.parse(request.expiresAt) - Date.now()));
       pollTimer = setTimeout(() => poll(request), 1200);
     } catch {
       if (!pageActive) return;
@@ -597,7 +723,7 @@ async function initializePortal() {
     $("browser").disabled = true;
     try {
       const remaining = Date.parse(request.expiresAt) - Date.now();
-      if (location.origin !== membershipOrigin || remaining <= 0 || remaining > 300000) throw new Error();
+      if (location.origin !== membershipOrigin || !Number.isFinite(remaining) || remaining <= 0 || remaining > 300000) throw new Error();
       const signal = AbortSignal.any([request.controller.signal, AbortSignal.timeout(remaining)]);
       const credential = await navigator.credentials.get({
         digital: { requests: [{ protocol, data: { request: request.jar } }] }, mediation: "required", signal,
@@ -609,6 +735,7 @@ async function initializePortal() {
         method: "POST", body: new URLSearchParams({ response: compact }),
         redirect: "error", credentials: "omit", cache: "no-store", signal,
       });
+      void response.body?.cancel().catch(() => {});
       if (!response.ok) throw new Error();
     } catch {
       if (active === request) await cancel(request, "terminal");
@@ -631,12 +758,14 @@ async function initializePortal() {
     setMessage();
     try {
       ({ csrfToken: csrf } = await api("/auth/portal/session", "POST"));
+      if (!pageActive) return;
       const alternative = await api("/api/portal/assisted/start", "POST", { useCaseId: $("use-case").value });
       if (!pageActive) return;
       assisted = alternative;
       $("assisted").hidden = false;
       $("complete-assisted").focus();
     } catch {
+      if (!pageActive) return;
       setMessage(undefined, "unavailable");
     } finally {
       busy = false;
@@ -646,15 +775,24 @@ async function initializePortal() {
 
   $("leave-assisted").addEventListener("click", closeAlternative);
   $("complete-assisted").addEventListener("click", async (event) => {
+    const current = assisted;
+    if (!pageActive || !current) return;
     const button = event.currentTarget;
     button.disabled = true;
     $("leave-assisted").disabled = true;
     try {
-      await api("/api/portal/assisted/complete", "POST", { reference: assisted.reference });
+      await api("/api/portal/assisted/complete", "POST", { reference: current.reference });
+      if (!pageActive || assisted !== current) return;
       closeAlternative();
       setMessage("assistedDone");
-    } catch {
-      setMessage(undefined, "unavailable");
+    } catch (error) {
+      if (!pageActive) return;
+      if (error?.message === "ASSISTED_REFERENCE_GONE") {
+        closeAlternative();
+        setMessage(undefined, "EXPIRED");
+      } else {
+        setMessage(undefined, "unavailable");
+      }
     } finally {
       button.disabled = false;
       $("leave-assisted").disabled = false;
@@ -663,7 +801,20 @@ async function initializePortal() {
 
   $("cancel").addEventListener("click", () => { if (active) void cancel(active); });
   $("language").addEventListener("click", () => { locale = locale === "bg" ? "en" : "bg"; translate(); });
-  $("use-case").addEventListener("change", showControls);
+  $("use-case").addEventListener("change", () => {
+    if (result) {
+      finish();
+      setMessage();
+    } else {
+      showControls();
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (result && resultDeadline > 0 && Date.now() >= resultDeadline) {
+      finish();
+      setMessage("terminal");
+    }
+  });
   window.addEventListener("pageshow", () => { pageActive = true; });
   window.addEventListener("pagehide", () => {
     pageActive = false;

@@ -209,26 +209,51 @@ class EvidenceBatchStore(
      * object.
      */
     @Synchronized
-    fun restore(snapshot: Collection<StoredEvidence>): RestoreOutcome {
+    fun restore(snapshot: Collection<StoredEvidence>, now: Instant? = null): RestoreOutcome {
         val restored = mutableListOf<String>()
         val refused = mutableListOf<String>()
         val stagedRecords = LinkedHashMap(records)
         val stagedSuccessors = LinkedHashMap(successors)
+        val stagedDeleted = LinkedHashSet(deletionJournal)
+        val stagedExpired = LinkedHashMap<String, StoredEvidence>()
+        val stagedExpiredSuccessors = LinkedHashSet<String>()
+        if (now != null) {
+            val expiredExisting = stagedRecords.values.filter { !it.retentionUntil.isAfter(now) }
+            expiredExisting.forEach { existing ->
+                stagedRecords.remove(existing.contentAddress)
+                stagedDeleted += existing.contentAddress
+                stagedExpired[existing.contentAddress] = existing
+                if (existing.supersedesDigest != EvidenceProfile.NO_SUPERSEDED_OBJECT) {
+                    stagedSuccessors[existing.supersedesDigest] = existing.contentAddress
+                    stagedExpiredSuccessors += existing.supersedesDigest
+                }
+            }
+        }
         snapshot.forEach { candidate ->
             when {
-                candidate.contentAddress in deletionJournal -> refused += candidate.contentAddress
+                candidate.contentAddress in stagedDeleted -> refused += candidate.contentAddress
                 candidate.contentAddress in stagedRecords -> {
                     if (!sameStored(stagedRecords.getValue(candidate.contentAddress), candidate)) {
                         refuse(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH)
                     }
                 }
                 else -> {
-                    validateRestored(candidate, stagedRecords, stagedSuccessors)
-                    stagedRecords[candidate.contentAddress] = candidate
-                    if (candidate.supersedesDigest != EvidenceProfile.NO_SUPERSEDED_OBJECT) {
-                        stagedSuccessors[candidate.supersedesDigest] = candidate.contentAddress
+                    validateRestored(candidate, stagedRecords, stagedSuccessors, stagedExpired, stagedExpiredSuccessors)
+                    if (now != null && !candidate.retentionUntil.isAfter(now)) {
+                        stagedDeleted += candidate.contentAddress
+                        stagedExpired[candidate.contentAddress] = candidate
+                        if (candidate.supersedesDigest != EvidenceProfile.NO_SUPERSEDED_OBJECT) {
+                            stagedSuccessors[candidate.supersedesDigest] = candidate.contentAddress
+                            stagedExpiredSuccessors += candidate.supersedesDigest
+                        }
+                        refused += candidate.contentAddress
+                    } else {
+                        stagedRecords[candidate.contentAddress] = candidate
+                        if (candidate.supersedesDigest != EvidenceProfile.NO_SUPERSEDED_OBJECT) {
+                            stagedSuccessors[candidate.supersedesDigest] = candidate.contentAddress
+                        }
+                        restored += candidate.contentAddress
                     }
-                    restored += candidate.contentAddress
                 }
             }
         }
@@ -236,6 +261,7 @@ class EvidenceBatchStore(
         records.putAll(stagedRecords)
         successors.clear()
         successors.putAll(stagedSuccessors)
+        deletionJournal.addAll(stagedDeleted)
         return RestoreOutcome(restored, refused)
     }
 
@@ -243,6 +269,8 @@ class EvidenceBatchStore(
         candidate: StoredEvidence,
         stagedRecords: Map<String, StoredEvidence>,
         stagedSuccessors: Map<String, String>,
+        stagedExpired: Map<String, StoredEvidence>,
+        stagedExpiredSuccessors: Set<String>,
     ) {
         if (candidate.batchClass != batchClass) refuse(EvidenceStoreRejectionReason.WRONG_BATCH_CLASS)
         if (batchClass.requiresCounterpartArtefact) {
@@ -284,8 +312,9 @@ class EvidenceBatchStore(
             refuse(EvidenceStoreRejectionReason.PREDECESSOR_RETENTION_EXPIRED)
         }
         val predecessor = stagedRecords[predecessorAddress]
+            ?: stagedExpired[predecessorAddress]
             ?: refuse(EvidenceStoreRejectionReason.UNKNOWN_PREDECESSOR)
-        if (predecessorAddress in stagedSuccessors) {
+        if (predecessorAddress in stagedSuccessors || predecessorAddress in stagedExpiredSuccessors) {
             refuse(EvidenceStoreRejectionReason.PREDECESSOR_ALREADY_SUPERSEDED)
         }
         if (candidate.lineageId != predecessor.lineageId) {

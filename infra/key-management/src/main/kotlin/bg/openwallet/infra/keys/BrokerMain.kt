@@ -25,7 +25,7 @@ fun main() {
     KeySelection.fromProfileId(profileId)
     val runId = required("BGOW_RUN_ID")
     val domain = required("BGOW_BROKER_DOMAIN")
-    require(runId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")))
+    require(runId.matches(Regex("[A-Za-z0-9_-]{1,64}")))
     require(domain.matches(Regex("[a-z][a-z0-9-]{0,63}")))
     val state = Path.of(required("BGOW_BROKER_STATE_DIR"))
     if (System.getenv("BGOW_BROKER_MODE") == "spire-bootstrap") {
@@ -43,6 +43,9 @@ fun main() {
     }
     require(System.getenv("BGOW_BROKER_MODE") == "normal") { "unknown broker mode" }
     require(Files.isRegularFile(state.resolve("bootstrap-retired"))) { "first live SPIRE SVID is required" }
+    System.getenv("BGOW_BOOTSTRAP_CREDENTIAL_FILE")?.takeIf(String::isNotBlank)?.let {
+        Files.deleteIfExists(Path.of(it))
+    }
     val catalogue = KeyCatalogue.loadSelected(Path.of("/opt/bgow"), profileId)
     require(catalogue.declaresDomain(domain)) { "undeclared token domain for the selected profile" }
     val trustRoot = CertificateFactory.getInstance("X.509")

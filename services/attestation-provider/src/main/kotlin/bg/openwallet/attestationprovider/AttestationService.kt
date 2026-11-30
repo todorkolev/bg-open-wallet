@@ -86,10 +86,10 @@ internal class AttestationService(
         if (command.endpoint != credentialEndpoint()) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
         val now = clock.instant()
         val requestBytes = BgowPad.decode(command.paddedBody, CanonicalAttestationProfile.credentialRequestBytes)
-        val requestDigest = sha256Hex(requestBytes)
+        val requestDigest = sha256Hex(command.paddedBody.bytes())
         val request = try { JSON.readTree(requestBytes.copyOf()) as? ObjectNode } catch (_: Exception) { null }
             ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
-        if (containsProhibitedAssociationMember(request)) throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (containsProhibitedAssociationMember(request) || request.has("key_attestation")) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val configuration = request["credential_configuration_id"]?.asString()
         if (configuration != CanonicalAttestationProfile.configurationId) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val grantCompact = request["proof_of_age_derivation_grant"]?.takeIf { it.isString }?.asString()
@@ -98,6 +98,7 @@ internal class AttestationService(
         val dpopJkt = verifyDpop(command.dpop, command.accessToken, command.endpoint, accessToken.dpopJkt, now)
         val grant = verifyGrant(grantCompact, now)
         val proofs = request["proofs"] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+        if (proofs.propertyNames().toSet() != setOf("jwt")) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val jwt = proofs["jwt"]
         if (!jwt.isArray || jwt.size() != 1 || jwt[0] !is StringNode) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val verified = verifyProof(jwt[0].asString(), now)
@@ -114,7 +115,7 @@ internal class AttestationService(
         if (!verified.proofExpiresAt.isAfter(now) || !grant.expiresAt.isAfter(now)) throw ProtocolFailure(FailureReason.EXPIRED)
         store.bindNonce(verified.nonce, requestDigest)
 
-        val generationId = (store.committedGenerations().maxOfOrNull(BatchRecord::generationId) ?: 0L) + 1L
+        val generationId = (store.snapshot().maxOfOrNull(BatchRecord::generationId) ?: 0L) + 1L
         val proposedAssociationId = store.allocationIntent(grant.jti)?.associationId ?: randomB64(16, random)
         val associationId = store.beginAllocation(AllocationIntent(grant.jti, requestDigest, proposedAssociationId)).associationId
         val batchValidUntil = minOf(now.plus(CanonicalAttestationProfile.validityDays, ChronoUnit.DAYS), teardown,
@@ -126,7 +127,7 @@ internal class AttestationService(
         val credentials = verified.keys.mapIndexed { ordinal, key -> mdocIssuer.issue(key, references[ordinal], now) }
         val association = StatusAssociation(CanonicalAttestationProfile.profileId, runId, associationId, wiaStatus,
             verified.kaStatus, references.toList(), now, references.maxOf(StatusReference::validUntil))
-        val prior = store.committedGenerations().filter { it.retiredAt == null }.maxByOrNull(BatchRecord::generationId)
+        val prior = store.committedGenerations().filter { it.dpopJkt == dpopJkt && it.retiredAt == null }.maxByOrNull(BatchRecord::generationId)
             ?.let { RetirementCommand(runId, it.generationId, it.association.references.toList()) }
         val preparedReceipt = statusLifecycle.prepareAssociation(association, prior)
         if (prior == null && preparedReceipt != "NONE") throw ProtocolFailure(FailureReason.STATUS_UNAVAILABLE)
@@ -146,16 +147,31 @@ internal class AttestationService(
         verifyEvidence(evidence.commitDigest, evidence.committedAt, evidence.signature,
             statusCommitDigest(associationDigest, preparedReceipt), statusEvidenceKey)
         store.associate(grant.jti, sha256Hex(evidence.signature.bytes()), evidence.retirementAuthorizationReceipt)
-        store.commit(grant.jti, now)
+        val commitNow = clock.instant()
+        if (!commitNow.isBefore(teardown) || !commitNow.isBefore(accessToken.expiresAt) ||
+            !commitNow.isBefore(grant.expiresAt) || !commitNow.isBefore(liveNonce.expiresAt) ||
+            !commitNow.isBefore(verified.proofExpiresAt)) {
+            store.findByGrant(grant.jti)?.let(::terminalizeUnclaimed)
+            throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+        }
+        store.commit(grant.jti, commitNow)
         return IssuanceResult(ExactBytes(response.bytes()), false)
     }
 
-    fun confirmCutover(generationId: Long, at: Instant = clock.instant()) = store.cutover(generationId, at)
+    fun confirmCutover(generationId: Long, at: Instant = clock.instant()) {
+        requireLive()
+        if (!at.isBefore(teardown)) throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+        store.cutover(generationId, at)
+    }
 
     fun retireDueGenerations(now: Instant = clock.instant()): Int {
         requireLive()
         var count = 0
-        store.committedGenerations().filter { it.cutoverAt != null && it.retiredAt == null && !now.isBefore(it.cutoverAt!!.plusSeconds(120)) }
+        val dueCommitted = store.committedGenerations()
+            .filter { it.cutoverAt != null && it.retiredAt == null && !now.isBefore(it.cutoverAt!!.plusSeconds(120)) }
+        val dueTerminal = store.snapshot()
+            .filter { it.phase == BatchPhase.TERMINAL && it.retiredAt == null && it.statusEvidenceDigest != null }
+        (dueCommitted + dueTerminal).distinctBy(BatchRecord::generationId)
             .sortedBy(BatchRecord::generationId).forEach { generation ->
                 val command = RetirementCommand(runId, generation.generationId, generation.association.references.toList())
                 val evidence = statusLifecycle.retire(command); val digest = retirementDigest(command)
@@ -163,6 +179,19 @@ internal class AttestationService(
                 store.markRetired(generation.generationId, evidence.committedAt); count++
             }
         return count
+    }
+
+    private fun terminalizeUnclaimed(record: BatchRecord) {
+        store.terminal(record.grantJti)
+        if (record.retiredAt == null && record.statusEvidenceDigest != null) {
+            runCatching {
+                val command = RetirementCommand(runId, record.generationId, record.association.references.toList())
+                val evidence = statusLifecycle.retire(command)
+                val digest = retirementDigest(command)
+                verifyEvidence(evidence.commandDigest, evidence.committedAt, evidence.signature, digest, statusEvidenceKey)
+                store.markRetired(record.generationId, evidence.committedAt)
+            }
+        }
     }
 
     internal fun state(): List<BatchRecord> = store.snapshot()
@@ -308,7 +337,10 @@ internal class AttestationService(
         catch (_: CertificateException) { throw ProtocolFailure(FailureReason.WRONG_KEY) }
         try { certificate.checkValidity(Date.from(clock.instant())); certificate.verify(walletAuthority) }
         catch (_: Exception) { throw ProtocolFailure(FailureReason.WRONG_KEY) }
-        if (certificate.subjectX500Principal == certificate.issuerX500Principal) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        if (certificate.subjectX500Principal == certificate.issuerX500Principal ||
+            certificate.basicConstraints != -1 ||
+            certificate.keyUsage?.getOrNull(0) != true ||
+            certificate.hasUnsupportedCriticalExtension()) throw ProtocolFailure(FailureReason.WRONG_KEY)
         return certificate.publicKey
     }
 
@@ -322,12 +354,15 @@ internal class AttestationService(
         if (record.bindingDigest.isBlank() || record.requestDigest != requestDigest || record.dpopJkt != dpopJkt ||
             record.accessTokenJti != accessToken.jti || record.epochId != accessToken.epochId ||
             record.accessTokenExpiresAt != accessToken.expiresAt) throw ProtocolFailure(FailureReason.CONFLICT)
-        if (record.phase == BatchPhase.TERMINAL || record.replayed || !now.isBefore(record.accessTokenExpiresAt) ||
-            !now.isBefore(record.grantExpiresAt) ||
-            !now.isBefore(record.nonceExpiresAt) || !now.isBefore(record.proofExpiresAt)) throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+        if (record.phase == BatchPhase.TERMINAL || record.replayed) throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+        if (!now.isBefore(record.accessTokenExpiresAt) || !now.isBefore(record.grantExpiresAt) ||
+            !now.isBefore(record.nonceExpiresAt) || !now.isBefore(record.proofExpiresAt)) {
+            terminalizeUnclaimed(record)
+            throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+        }
         var newlyCommitted = false
         if (record.phase == BatchPhase.PREPARED) {
-            val prior = store.committedGenerations().filter { it.generationId < record.generationId && it.retiredAt == null }
+            val prior = store.committedGenerations().filter { it.dpopJkt == dpopJkt && it.generationId < record.generationId && it.retiredAt == null }
                 .maxByOrNull(BatchRecord::generationId)?.let { RetirementCommand(runId, it.generationId, it.association.references) }
             val evidence = statusLifecycle.commitAssociation(record.association, prior, record.retirementReceipt)
             val digest = associationDigest(record.association)
@@ -338,17 +373,25 @@ internal class AttestationService(
         }
         val associated = store.findByGrant(record.grantJti) ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (associated.phase == BatchPhase.ASSOCIATED) {
-            store.commit(record.grantJti, now)
+            val commitNow = clock.instant()
+            if (!commitNow.isBefore(teardown) || !commitNow.isBefore(associated.accessTokenExpiresAt) ||
+                !commitNow.isBefore(associated.grantExpiresAt) || !commitNow.isBefore(associated.nonceExpiresAt) ||
+                !commitNow.isBefore(associated.proofExpiresAt)) {
+                terminalizeUnclaimed(associated)
+                throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+            }
+            store.commit(record.grantJti, commitNow)
             newlyCommitted = true
         }
         val committed = store.findByGrant(record.grantJti) ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (newlyCommitted) return IssuanceResult(ExactBytes(committed.response.bytes()), false)
         val firstSlot = committed.committedAt!!.truncatedTo(ChronoUnit.MINUTES).plusSeconds(60)
         if (now.isBefore(firstSlot) || !now.isBefore(firstSlot.plusSeconds(60))) {
-            store.terminal(record.grantJti); throw ProtocolFailure(FailureReason.TERMINAL_GONE)
+            terminalizeUnclaimed(committed); throw ProtocolFailure(FailureReason.TERMINAL_GONE)
         }
+        val replayResponse = ExactBytes(committed.response.bytes())
         store.markReplayed(record.grantJti)
-        return IssuanceResult(ExactBytes(committed.response.bytes()), true)
+        return IssuanceResult(replayResponse, true)
     }
 
     private fun terminalizeInvalidNonce(accessToken: VerifiedAccessToken, grant: VerifiedGrant, kaDigest: String, now: Instant) {

@@ -261,7 +261,7 @@ class MembershipIssuer(
 
     private fun reserveDpop(jti: String, token: MembershipToken, now: Instant) {
         room(dpopUses.size)
-        if (dpopUses.putIfAbsent("${token.dpopJkt}.$jti", minOf(now.plusSeconds(65), token.expires)) != null) {
+        if (dpopUses.putIfAbsent("${token.dpopJkt}.$jti", minOf(now.plusSeconds(66), token.expires)) != null) {
             membershipRefusal(MembershipFailure.REPLAY)
         }
     }

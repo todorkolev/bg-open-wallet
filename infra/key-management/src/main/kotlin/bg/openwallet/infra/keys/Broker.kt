@@ -56,6 +56,7 @@ class TypedKeyBroker(
     private val destroyedKeys = ConcurrentHashMap.newKeySet<String>()
     private val agreements = ConcurrentHashMap<String, AgreementLease>()
     private val provisioningLock = Any()
+    private val keyLifecycleLock = Any()
     private var workloadTrustRoot: X509Certificate? = null
     private var workloadIssuer: WorkloadSvidIssuer? = null
 
@@ -141,10 +142,12 @@ class TypedKeyBroker(
         val definition = resolvePerRecordDefinition(keyId, purpose, domain)
         val identity = verifiedSpiffeId(svid)
         if (identity != authorisedSpiffeId(definition)) refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
-        if (keyId in destroyedKeys) refused(KeyBrokerRefusalReason.KEY_REUSE)
-
         val custody = createStored(definition)
-        if (keys.putIfAbsent(keyId, custody) != null) refused(KeyBrokerRefusalReason.KEY_REUSE)
+        synchronized(keyLifecycleLock) {
+            if (keyId in destroyedKeys || keys.putIfAbsent(keyId, custody) != null) {
+                refused(KeyBrokerRefusalReason.KEY_REUSE)
+            }
+        }
         try {
             val custodyMaterial = custody.material as? KeyMaterial.Symmetric
                 ?: refused(KeyBrokerRefusalReason.WRONG_OPERATION)
@@ -357,16 +360,18 @@ class TypedKeyBroker(
         purpose: String,
         domain: String,
     ): Boolean {
-        val key = authorised(svid, keyId, purpose, domain, KeyBrokerEnforcement())
-        if (key.definition.keyClass != KeyClass.PER_RECORD_AEAD_AES256) {
-            refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+        synchronized(keyLifecycleLock) {
+            val key = authorised(svid, keyId, purpose, domain, KeyBrokerEnforcement())
+            if (key.definition.keyClass != KeyClass.PER_RECORD_AEAD_AES256) {
+                refused(KeyBrokerRefusalReason.WRONG_OPERATION)
+            }
+            if (!key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.DESTROYED)) {
+                refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+            }
+            destroyedKeys += keyId
+            keys.remove(keyId, key)
+            return true
         }
-        if (!key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.DESTROYED)) {
-            refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-        }
-        keys.remove(keyId, key)
-        destroyedKeys += keyId
-        return true
     }
 
     /** The MAC-30 replacement ring exists only in the token-backed execution unit. */
@@ -386,15 +391,17 @@ class TypedKeyBroker(
     }
 
     override fun destroy(svid: WorkloadSvid, keyId: String, domain: String, approvals: Set<Approval>): Boolean {
-        val key = keys[keyId] ?: return false
-        if (!identityMatches(svid, domain, key.definition) || !distinctApproval(approvals, "KEY_CUSTODIAN", "CHECKER")) return false
-        while (true) {
-            val current = key.status.get()
-            if (current == KeyStatus.DESTROYED) return false
-            if (key.status.compareAndSet(current, KeyStatus.DESTROYED)) {
-                keys.remove(keyId, key)
-                destroyedKeys += keyId
-                return true
+        synchronized(keyLifecycleLock) {
+            val key = keys[keyId] ?: return false
+            if (!identityMatches(svid, domain, key.definition) || !distinctApproval(approvals, "KEY_CUSTODIAN", "CHECKER")) return false
+            while (true) {
+                val current = key.status.get()
+                if (current == KeyStatus.DESTROYED) return false
+                if (key.status.compareAndSet(current, KeyStatus.DESTROYED)) {
+                    destroyedKeys += keyId
+                    keys.remove(keyId, key)
+                    return true
+                }
             }
         }
     }

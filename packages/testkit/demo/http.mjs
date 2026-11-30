@@ -96,6 +96,7 @@ export function send(response, status, body, type = "text/html", additions = [])
     "Content-Security-Policy": [...CSP, ...additions].join("; "),
     "Cache-Control": "no-store",
     "Referrer-Policy": "strict-origin",
+    "Strict-Transport-Security": "max-age=31536000",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
   });
@@ -105,7 +106,7 @@ export function send(response, status, body, type = "text/html", additions = [])
 export const sendJson = (response, status, value) => send(response, status, JSON.stringify(value), "application/json");
 
 export async function readBody(request, type) {
-  if (request.headers["content-type"]?.split(";")[0].trim() !== type) throw new HttpError(415);
+  if (request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== type) throw new HttpError(415);
   const chunks = [];
   let size = 0;
   // Keep the socket alive long enough to send a generic 413 on an oversized body.
@@ -156,8 +157,13 @@ export function browserForms(origin, now, cookieName) {
   const sign = (value) => createHmac("sha256", key).update(value).digest("base64url");
 
   function session(request) {
-    const token = request.headers.cookie?.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
-    const match = /^([A-Za-z0-9_-]{43})\.(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(token ?? "");
+    const matches = (request.headers.cookie ?? "")
+      .split(";")
+      .map((part) => part.trim())
+      .filter((part) => part.startsWith(`${cookieName}=`));
+    if (matches.length !== 1) return;
+    const token = matches[0].slice(cookieName.length + 1);
+    const match = /^([A-Za-z0-9_-]{43})\.(\d{1,15})\.([A-Za-z0-9_-]{43})$/.exec(token);
     if (!match) return;
     const [, id, expires, signature] = match;
     if (now() < Number(expires) && equal(signature, sign(`${id}.${expires}`))) return token;

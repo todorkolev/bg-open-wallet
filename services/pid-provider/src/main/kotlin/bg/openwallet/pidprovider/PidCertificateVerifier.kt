@@ -81,7 +81,12 @@ internal class PidCertificateVerifier(
         val statusDeadline = verifyStatus(jws.payload["client_status"], AttestationSignerRole.WIA, attestationProfile.wiaStatusUri, runId)
         Jose.exact(jws.payload["cnf"] as ObjectNode, setOf("jwk"), FailureReason.WRONG_BODY)
         val artifactExpiresAt = minOf(expires, signerDeadline)
-        return VerifiedWia(PublicJwk.from(jws.payload["cnf"]["jwk"]), artifactExpiresAt, minOf(artifactExpiresAt, statusDeadline))
+        val cnfJwk = try {
+            PublicJwk.from(jws.payload["cnf"]["jwk"])
+        } catch (_: IllegalArgumentException) {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        return VerifiedWia(cnfJwk, artifactExpiresAt, minOf(artifactExpiresAt, statusDeadline))
     }
 
     private fun verifyAttestationSignature(jws: CompactJws, role: AttestationSignerRole): Instant {
@@ -172,7 +177,12 @@ internal class PidCertificateVerifier(
         (0 until 30).forEach { index ->
             val presented = attested[index] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_KEY)
             Jose.exact(presented, setOf("crv", "kty", "x", "y"), FailureReason.WRONG_HEADER)
-            if (PublicJwk.from(presented) != keys[index]) throw ProtocolFailure(FailureReason.WRONG_KEY)
+            val presentedJwk = try {
+                PublicJwk.from(presented)
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+            if (presentedJwk != keys[index]) throw ProtocolFailure(FailureReason.WRONG_KEY)
         }
         if (ka.payload["nonce"].asString().isBlank()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         return validity
@@ -184,15 +194,33 @@ internal class PidCertificateVerifier(
         Jose.exact(jws.payload, setOf("aud", "iat", "nonce"), FailureReason.WRONG_BODY)
         if (jws.header["alg"].asString() != "ES256" || jws.header["typ"].asString() != CanonicalPidProfile.credentialProofType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
         if (jws.payload["aud"].asString() != CanonicalPidProfile.credentialIssuer) throw ProtocolFailure(FailureReason.WRONG_ENDPOINT)
-        val proofJwk = PublicJwk.from(jws.header["jwk"])
-        Jose.verify(jws, proofJwk.publicKey())
+        val proofJwk = try {
+            PublicJwk.from(jws.header["jwk"])
+        } catch (_: IllegalArgumentException) {
+            throw ProtocolFailure(FailureReason.WRONG_HEADER)
+        }
+        val proofKey = try {
+            proofJwk.publicKey()
+        } catch (_: IllegalArgumentException) {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        Jose.verify(jws, proofKey)
         val ka = Jose.decode(jws.header["key_attestation"].asString())
         Jose.exact(ka.header, setOf("alg", "typ", "x5c"), FailureReason.WRONG_HEADER)
         Jose.exact(ka.payload, setOf("attested_keys", "certification", "exp", "iat", "key_storage", "key_storage_status", "nonce", "user_authentication"), FailureReason.WRONG_BODY)
         if (ka.header["alg"].asString() !in setOf("ES256", "ES384", "ES512") || ka.header["typ"].asString() != CanonicalPidProfile.kaType) throw ProtocolFailure(FailureReason.WRONG_HEADER)
         val signerDeadline = verifyAttestationSignature(ka, AttestationSignerRole.KA)
         val validity = verifyKaProfile(ka.payload, runId, signerDeadline)
-        if (ka.payload["attested_keys"].size() != 1 || PublicJwk.from(ka.payload["attested_keys"][0]) != proofJwk) throw ProtocolFailure(FailureReason.WRONG_KEY)
+        val attestedKey = if (ka.payload["attested_keys"].size() == 1) {
+            try {
+                PublicJwk.from(ka.payload["attested_keys"][0])
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_KEY)
+            }
+        } else {
+            throw ProtocolFailure(FailureReason.WRONG_KEY)
+        }
+        if (attestedKey != proofJwk) throw ProtocolFailure(FailureReason.WRONG_KEY)
         if (ka.payload["nonce"].asString() != jws.payload["nonce"].asString()) throw ProtocolFailure(FailureReason.WRONG_BODY)
         val iat = Instant.ofEpochSecond(jws.payload["iat"].longValue())
         if (iat.isBefore(clock.instant().minusSeconds(60)) || iat.isAfter(clock.instant().plusSeconds(5))) throw ProtocolFailure(FailureReason.WRONG_TIME)

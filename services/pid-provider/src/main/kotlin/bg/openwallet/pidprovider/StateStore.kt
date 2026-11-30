@@ -629,6 +629,7 @@ internal class R2dbcPidPersistence(
             .flatMap { current ->
                 current.rejectIssuance()
                 updateSaga(current).requireOne(PersistenceOutcome.SNAPSHOT_CHANGED)
+                    .then(updatePublicationStatus(current.runId, current.issuanceId, PairStatus.INVALID))
             }
     }
 
@@ -644,6 +645,10 @@ internal class R2dbcPidPersistence(
             invalidNoncePremise?.let { invalid -> chain = chain.then(assertInvalidNonce(invalid, premises)) }
             premises?.let { commit -> chain = chain.then(guardPremises(commit)).then(insertReplays(commit.replayReservations)) }
             chain.then(updateSaga(transaction, premises).requireOne(premises?.expiryOutcome ?: PersistenceOutcome.SNAPSHOT_CHANGED))
+                .let { update ->
+                    if (transaction.state == PairState.REJECTED) update.then(updatePublicationStatus(transaction.runId, transaction.issuanceId, PairStatus.INVALID))
+                    else update
+                }
         }
         if (outcome == PersistenceOutcome.APPLIED) transaction.revision += 1
         return outcome

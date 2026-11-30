@@ -25,6 +25,7 @@ if [ "${upstream%%:*}" = https ]; then
     cat > "$tls_config" <<TLS
 proxy_ssl_protocols TLSv1.3;
 proxy_ssl_verify on;
+proxy_ssl_verify_depth 2;
 proxy_ssl_server_name on;
 proxy_ssl_trusted_certificate $ca_file;
 TLS

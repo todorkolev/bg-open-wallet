@@ -8,6 +8,8 @@ struct ContentView: View {
     @State private var rightsFocus: RightsFocus = .overview
 
     var body: some View {
+        let preferredScheme = WalletAppearance(rawValue: appearance)?.colorScheme
+        let effectiveScheme = preferredScheme ?? scheme
         TabView(selection: Binding(get: { model.state.tab }, set: { model.selectTab($0) })) {
             ForEach(WalletTab.allCases, id: \.self) { tab in
                 NavigationStack(path: Binding(
@@ -24,8 +26,8 @@ struct ContentView: View {
                 .tag(tab)
             }
         }
-        .tint(WalletTheme.accent(scheme))
-        .preferredColorScheme(WalletAppearance(rawValue: appearance)?.colorScheme)
+        .tint(WalletTheme.accent(effectiveScheme))
+        .preferredColorScheme(preferredScheme)
         .environment(\.walletLanguage, model.state.locale)
         .environment(\.locale, Locale(identifier: model.state.locale == .bg ? "bg" : "en"))
         .task { await model.refresh() }

@@ -466,7 +466,23 @@ def _sha256(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
+def _require_no_symlink_under(path: Path, boundary: Path, error_code: str) -> None:
+    resolved_boundary = boundary.resolve()
+    current = resolved_boundary
+    try:
+        relative = path.relative_to(boundary)
+    except ValueError as exc:
+        raise PolicyError(error_code, str(path)) from exc
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise PolicyError(error_code, str(current))
+
+
 def _safe_delete_tree(path: Path, boundary: Path) -> None:
+    if boundary.is_symlink():
+        raise PolicyError("CLIENT-REMOVE-BOUNDARY", str(boundary))
+    _require_no_symlink_under(path, boundary, "CLIENT-REMOVE-BOUNDARY")
     resolved_boundary = boundary.resolve()
     resolved = path.resolve()
     if resolved == resolved_boundary or resolved_boundary not in resolved.parents:
@@ -718,7 +734,11 @@ class ScopedClientInstaller:
             load_profile()["synthetic_transport"]["exact_https_dns_authorities"]
         ):
             raise PolicyError("CLIENT-INSTALL-TRUST", "validated authority set drifted")
-        run_root = self.sandbox_root / "bgow-client-state" / trust.run_id
+        state_root = self.sandbox_root / "bgow-client-state"
+        if state_root.is_symlink():
+            raise PolicyError("CLIENT-INSTALL-SYMLINK", str(state_root))
+        run_root = state_root / trust.run_id
+        _require_no_symlink_under(run_root, self.sandbox_root, "CLIENT-INSTALL-SYMLINK")
         if run_root.exists():
             raise PolicyError("CLIENT-INSTALL-EXISTS", str(run_root))
         written: list[Path] = []
@@ -783,11 +803,13 @@ class ScopedClientInstaller:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", run_id):
             raise PolicyError("CLIENT-REMOVE-RUN", "unsafe run identifier")
         state_root = self.sandbox_root / "bgow-client-state"
+        if state_root.is_symlink():
+            raise PolicyError("CLIENT-REMOVE-BOUNDARY", str(state_root))
         run_root = state_root / run_id
-        _safe_delete_tree(run_root, state_root)
+        _safe_delete_tree(run_root, self.sandbox_root)
         if run_root.exists():
             raise PolicyError("CLIENT-REMOVE-RESIDUE", str(run_root))
-        if state_root.is_dir() and not any(state_root.iterdir()):
+        if state_root.is_dir() and not state_root.is_symlink() and not any(state_root.iterdir()):
             state_root.rmdir()
 
 

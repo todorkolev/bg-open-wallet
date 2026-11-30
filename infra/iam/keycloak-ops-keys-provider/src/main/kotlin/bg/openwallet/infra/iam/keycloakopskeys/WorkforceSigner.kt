@@ -115,6 +115,11 @@ internal class WorkforceSigner(
                 accepted = next
                 return next
             }
+            if (next.current == old.current && next.previous == null && old.previous != null) {
+                require(old.previousUntil != null && !now.isBefore(old.previousUntil))
+                accepted = next
+                return next
+            }
             require(next.current.generation - 1 == old.current.generation && next.previous == old.current)
             require(next.current.kid != old.previous?.kid)
             // Keep enough overlap for any token minted immediately before the rotation.

@@ -9,6 +9,7 @@ import org.springframework.web.reactive.function.BodyExtractors
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import reactor.core.publisher.Mono
+import reactor.core.scheduler.Schedulers
 import tools.jackson.databind.node.ObjectNode
 import java.net.InetAddress
 
@@ -45,14 +46,22 @@ class TrustPublicationHttpHandler(
         val accept = request.headers().firstHeader(HttpHeaders.ACCEPT)
         if (accept != null && accept != profile.refreshResponseMediaType && accept != "*/*") throw TrustRefusal(RefusalCode.WRONG_ACCEPT)
         val source = refreshSource(request)
-        DataBufferUtils.join(request.body(BodyExtractors.toDataBuffers()), 65_536).flatMap { buffer ->
-            val bytes = ByteArray(buffer.readableByteCount())
-            buffer.read(bytes)
-            DataBufferUtils.release(buffer)
-            val proof = refresh.refresh(bytes, source)
-            ServerResponse.ok().header(HttpHeaders.CONTENT_TYPE, profile.refreshResponseMediaType)
-                .header(HttpHeaders.CACHE_CONTROL, "no-store").bodyValue(proof.bytes())
-        }.switchIfEmpty(Mono.defer { failureResponse(TrustRefusal(RefusalCode.WRONG_BODY)) }).onErrorResume(::failureResponse)
+        DataBufferUtils.join(request.body(BodyExtractors.toDataBuffers()), 65_536)
+            .map { buffer ->
+                try {
+                    val bytes = ByteArray(buffer.readableByteCount())
+                    buffer.read(bytes)
+                    bytes
+                } finally {
+                    DataBufferUtils.release(buffer)
+                }
+            }
+            .publishOn(Schedulers.boundedElastic())
+            .flatMap { bytes ->
+                val proof = refresh.refresh(bytes, source)
+                ServerResponse.ok().header(HttpHeaders.CONTENT_TYPE, profile.refreshResponseMediaType)
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store").bodyValue(proof.bytes())
+            }.switchIfEmpty(Mono.defer { failureResponse(TrustRefusal(RefusalCode.WRONG_BODY)) }).onErrorResume(::failureResponse)
     }
 
     private fun refreshSource(request: ServerRequest): InetAddress? {
@@ -93,9 +102,20 @@ class TrustPublicationHttpHandler(
 
     private fun requireOrigin(request: ServerRequest) {
         val uri = request.uri()
-        if (!uri.scheme.equals(profile.retrievalOrigin.scheme, true) || !uri.host.equals(profile.retrievalOrigin.host, true)) {
+        val requestPort = effectivePort(uri.scheme, uri.port)
+        val expectedPort = effectivePort(profile.retrievalOrigin.scheme, profile.retrievalOrigin.port)
+        if (!uri.scheme.equals(profile.retrievalOrigin.scheme, true) ||
+            !uri.host.equals(profile.retrievalOrigin.host, true) ||
+            requestPort != expectedPort) {
             throw TrustRefusal(RefusalCode.WRONG_ORIGIN)
         }
+    }
+
+    private fun effectivePort(scheme: String?, port: Int): Int = when {
+        port > 0 -> port
+        scheme.equals("https", true) -> 443
+        scheme.equals("http", true) -> 80
+        else -> -1
     }
 
     private fun sequence(value: String): Long =
@@ -126,9 +146,10 @@ class TrustPublicationHttpHandler(
         if (request.method() != method) throw TrustRefusal(RefusalCode.WRONG_METHOD)
     }
 
-    private fun guarded(action: () -> Mono<ServerResponse>): Mono<ServerResponse> = try {
-        action().onErrorResume(::failureResponse)
-    } catch (failure: Throwable) { failureResponse(failure) }
+    private fun guarded(action: () -> Mono<ServerResponse>): Mono<ServerResponse> =
+        Mono.defer { action() }
+            .subscribeOn(Schedulers.boundedElastic())
+            .onErrorResume(::failureResponse)
 
     private fun failureResponse(failure: Throwable): Mono<ServerResponse> = when (failure) {
         is TrustRefusal -> {

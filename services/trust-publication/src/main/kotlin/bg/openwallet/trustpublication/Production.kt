@@ -4,11 +4,15 @@ import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 import java.time.Clock
+import kotlin.concurrent.withLock
 
 /**
  * Production composition deliberately has no source-fetch, catalogue or provider-registry client.
@@ -170,6 +174,17 @@ private class LockedChainFile(private val path: Path) {
         FileChannel.open(requireNotNull(path.parent), StandardOpenOption.READ).use { it.force(true) }
         true
     }
-    private fun <T> locked(action: () -> T): T = FileChannel.open(lockPath, StandardOpenOption.CREATE,
-        StandardOpenOption.READ, StandardOpenOption.WRITE).use { channel -> channel.lock().use { action() } }
+    private fun <T> locked(action: () -> T): T {
+        val guard = locks.computeIfAbsent(lockPath.toAbsolutePath().normalize()) { ReentrantLock() }
+        return guard.withLock {
+            require(!Files.isSymbolicLink(lockPath)) { "lock path cannot be a symbolic link" }
+            FileChannel.open(
+                lockPath, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS,
+            ).use { channel -> channel.lock().use { action() } }
+        }
+    }
+
+    private companion object {
+        private val locks = ConcurrentHashMap<Path, ReentrantLock>()
+    }
 }

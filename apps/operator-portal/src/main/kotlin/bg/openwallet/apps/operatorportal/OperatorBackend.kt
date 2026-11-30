@@ -176,9 +176,10 @@ internal class OperatorBackend(
         val auditReference = (result["auditReference"] as? String)?.takeIf(hopId::matches)
         val rawReason = result["reason"]
         val reason = (rawReason as? String)?.takeIf { it in refusals }
+        val submittedReference = fields.getValue("reference")
         return when {
             action == "APPROVE_CHANGE" && response.status == 200 && result["state"] == "COMMITTED" &&
-                reference != null && auditReference != null && ("reason" !in result || reason == "LOCAL_DISCOVERY_ONLY") ->
+                reference == submittedReference && auditReference != null && ("reason" !in result || reason == "LOCAL_DISCOVERY_ONLY") ->
                 receipt(200, "COMMITTED", reference, auditReference, reason)
             response.status == 202 && result["state"] == "PENDING" && reference != null &&
                 ("reason" !in result || reason != null && reason != "LOCAL_DISCOVERY_ONLY") ->

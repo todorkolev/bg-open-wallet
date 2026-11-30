@@ -268,7 +268,7 @@ internal fun WalletApp(
                                     ::issue, ::showShare, ::openSigning, { open(WalletScreen.FULL_HUB) },
                                     { detail = it; open(WalletScreen.DOCUMENT) },
                                     { recordId = it; open(WalletScreen.HISTORY_DETAIL) },
-                                    { screen = WalletScreen.HISTORY },
+                                    { if (!session.busy) screen = WalletScreen.HISTORY },
                                     { flow ->
                                         when (flow) {
                                             CriticalFlow.UNIT_ACTIVATION -> showActivation()

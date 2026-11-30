@@ -102,6 +102,7 @@ struct DisclosureConsentView: View {
                             WalletLabel(allSelected ? "disclosure.clearAll" : "disclosure.selectAll")
                                 .font(.subheadline.weight(.semibold))
                         }
+                        .disabled(model.state.isRunning(.disclosure))
                     }
                 }
                 ForEach(request.claims.keys.sorted(), id: \.self) { name in
@@ -110,11 +111,18 @@ struct DisclosureConsentView: View {
                         WalletField(key: "claim." + name, value: request.claims[name]?.displayValue(locale: language) ?? "",
                                     fallbackLabel: walletText("claim.unknown", language))
                     }
+                    .disabled(model.state.isRunning(.disclosure))
                     .accessibilityIdentifier("disclosure-claim-" + name)
                 }
             }
-            WalletDecision(allow: model.state.selection.allows && !model.state.isRunning(.disclosure),
-                           didDeny: { Task { _ = await model.decideDisclosure(allow: false); outcome = false } },
+            WalletDecision(allow: model.state.selection.allows,
+                           busy: model.state.isRunning(.disclosure),
+                           didDeny: {
+                               Task {
+                                   _ = await model.decideDisclosure(allow: false)
+                                   if model.state.issueCode == nil { outcome = false }
+                               }
+                           },
                            didAllow: { Task { if await model.decideDisclosure(allow: true) { outcome = true } } })
         }
     }

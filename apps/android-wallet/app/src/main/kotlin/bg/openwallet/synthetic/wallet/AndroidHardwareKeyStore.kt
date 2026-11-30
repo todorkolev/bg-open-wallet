@@ -40,6 +40,7 @@ internal class AndroidHardwareKeyStore(
     private val backend: HardwareKeyBackend,
     private val consumeChallenge: (String) -> Boolean,
     private val authenticate: (Signature) -> Unit,
+    private val keyScope: String? = null,
 ) {
     constructor(context: Context, prompt: PlatformSigningPrompt) : this(
         AndroidHardwareKeyBackend(context),
@@ -51,6 +52,9 @@ internal class AndroidHardwareKeyStore(
         },
         prompt::authenticate,
     )
+
+    fun scoped(scope: String): AndroidHardwareKeyStore =
+        AndroidHardwareKeyStore(backend, consumeChallenge, authenticate, scope)
 
     fun create(
         unitId: String,
@@ -73,20 +77,30 @@ internal class AndroidHardwareKeyStore(
         val purpose = WalletKeyPurpose.UNIT_POP
         val alias = alias(unitId, purpose, keyId)
         if (!backend.contains(alias)) return@synchronized create(unitId, purpose, keyId, challenge)
-        val level = HardwareSecurityLevel.entries.firstOrNull { backend.isHardware(alias, false, it) }
-        checkNotNull(level) { "Staged hardware wallet key unavailable" }
-        PhysicalKeyAttestationParser.read(keyId, backend.publicKey(alias), level, challenge, backend.certificateChain(alias))
+        val candidates = HardwareSecurityLevel.entries.filter { backend.isHardware(alias, false, it) }
+        check(candidates.isNotEmpty()) { "Staged hardware wallet key unavailable" }
+        val spki = backend.publicKey(alias)
+        val chain = backend.certificateChain(alias)
+        var lastError: Exception? = null
+        for (level in candidates) {
+            try {
+                return@synchronized PhysicalKeyAttestationParser.read(keyId, spki, level, challenge, chain)
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        throw checkNotNull(lastError) { "Staged hardware wallet key unavailable" }
     }
 
     fun sign(unitId: String, purpose: WalletKeyPurpose, keyId: String, payload: ByteArray): ByteArray {
-        val alias = alias(unitId, purpose, keyId)
         if (!purpose.requiresBiometric) return synchronized(lock) {
-            checkedSigner(alias, purpose).signPayload(payload)
+            checkedSigner(resolveSigningAlias(unitId, purpose, keyId), purpose).signPayload(payload)
         }
         val message = payload.copyOf()
-        val signature = synchronized(lock) {
-            check(alias !in pending) { "Holder key authorization is already in progress" }
-            checkedSigner(alias, purpose).also { pending[alias] = it }
+        val (alias, signature) = synchronized(lock) {
+            val resolved = resolveSigningAlias(unitId, purpose, keyId)
+            check(resolved !in pending) { "Holder key authorization is already in progress" }
+            resolved to checkedSigner(resolved, purpose).also { pending[resolved] = it }
         }
         try {
             authenticate(signature)
@@ -101,12 +115,21 @@ internal class AndroidHardwareKeyStore(
         }
     }
 
-    fun destroy(unitId: String, purpose: WalletKeyPurpose, keyId: String) = synchronized(lock) {
-        destroyAliases(listOf(alias(unitId, purpose, keyId)))
+    fun destroy(unitId: String, purpose: WalletKeyPurpose, keyId: String, includeLegacy: Boolean = true) = synchronized(lock) {
+        val targets = buildList {
+            add(alias(unitId, purpose, keyId))
+            if (includeLegacy && keyScope != null) add(legacyAlias(unitId, purpose, keyId))
+        }
+        destroyAliases(targets)
     }
 
     fun destroyUnit(unitId: String) = synchronized(lock) {
-        val prefixes = WalletKeyPurpose.entries.map { unitPrefix(unitId, it) }
+        val prefixes = WalletKeyPurpose.entries.flatMap { purpose ->
+            buildList {
+                add(unitPrefix(unitId, purpose))
+                if (keyScope != null) add(legacyUnitPrefix(unitId, purpose))
+            }
+        }
         destroyAliases(backend.aliases().filter { alias -> prefixes.any(alias::startsWith) })
     }
 
@@ -132,11 +155,28 @@ internal class AndroidHardwareKeyStore(
         failure?.let { throw it }
     }
 
+    private fun resolveSigningAlias(unitId: String, purpose: WalletKeyPurpose, keyId: String): String {
+        val scopedAlias = alias(unitId, purpose, keyId)
+        if (keyScope != null && !backend.contains(scopedAlias)) {
+            val legacy = legacyAlias(unitId, purpose, keyId)
+            if (backend.contains(legacy)) return legacy
+        }
+        return scopedAlias
+    }
+
     private fun alias(unitId: String, purpose: WalletKeyPurpose, keyId: String): String =
         unitPrefix(unitId, purpose) + digestIdentifier(keyId)
 
-    private fun unitPrefix(unitId: String, purpose: WalletKeyPurpose): String =
+    private fun legacyUnitPrefix(unitId: String, purpose: WalletKeyPurpose): String =
         purpose.aliasPrefix + digestIdentifier(unitId) + "."
+
+    private fun legacyAlias(unitId: String, purpose: WalletKeyPurpose, keyId: String): String =
+        legacyUnitPrefix(unitId, purpose) + digestIdentifier(keyId)
+
+    private fun unitPrefix(unitId: String, purpose: WalletKeyPurpose): String {
+        val scopePrefix = keyScope?.let { digest(it.toByteArray(Charsets.UTF_8)) + "." }.orEmpty()
+        return purpose.aliasPrefix + scopePrefix + digestIdentifier(unitId) + "."
+    }
 
     private fun digestIdentifier(value: String): String {
         require(value.length in 1..96 && value.all { it in '!'..'~' }) { "Invalid wallet key identifier" }

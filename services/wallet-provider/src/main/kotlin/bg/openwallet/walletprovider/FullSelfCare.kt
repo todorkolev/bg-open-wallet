@@ -87,6 +87,9 @@ internal class FullSelfCare(
         val now = clock.instant()
         val windowStart = now.minus(Duration.ofMinutes(15))
         rightsSourceAttempts.entries.removeIf { !it.value.last().isAfter(windowStart) }
+        if (rightsSourceAttempts.size >= MAX_TRACKED_SOURCES && source !in rightsSourceAttempts) {
+            throw SelfCareRejected("SOURCE_RATE_LIMITED")
+        }
         val attempts = rightsSourceAttempts[source].orEmpty().filter { it.isAfter(windowStart) }
         if (attempts.size >= 20) throw SelfCareRejected("SOURCE_RATE_LIMITED")
         val receipt = secureValues.sessionToken()
@@ -104,8 +107,12 @@ internal class FullSelfCare(
         enrollments.values.removeIf { !now.isBefore(it.expiresAt) }
         val windowStart = now.minus(Duration.ofMinutes(15))
         enrollmentSourceAttempts.entries.removeIf { it.value.last().isBefore(windowStart) }
+        if (enrollmentSourceAttempts.size >= MAX_TRACKED_SOURCES && source !in enrollmentSourceAttempts) {
+            throw SelfCareRejected("SOURCE_RATE_LIMITED")
+        }
         val attempts = enrollmentSourceAttempts[source].orEmpty().filter { it.isAfter(windowStart) }
         if (attempts.size >= 20) throw SelfCareRejected("SOURCE_RATE_LIMITED")
+        if (enrollments.size >= MAX_PENDING_ENROLLMENTS) throw SelfCareRejected("SOURCE_RATE_LIMITED")
         enrollmentSourceAttempts[source] = attempts + now
 
         val attempt = request.string("attemptId")
@@ -179,6 +186,7 @@ internal class FullSelfCare(
 
     private fun beginLogin(request: JsonValue.Object, source: String): String {
         purgeExpired()
+        if (logins.size >= MAX_PENDING_LOGINS) throw SelfCareRejected("SOURCE_RATE_LIMITED")
         val account = request.string("accountReference")
         if (!isOpaqueId(account)) throw SelfCareRejected("ASSERTION_REJECTED")
         // Unknown and not-yet-activated accounts receive the same challenge envelope.
@@ -201,6 +209,8 @@ internal class FullSelfCare(
         val assertion = assertion(request, login.target, login.challenge, source)
         authenticate { lifecycle.confirmSelfCareAssertion(assertion) }
         sessions.remove(authorization?.takeIf { it.startsWith("Bearer ") }?.substringAfter("Bearer "))
+        purgeExpired()
+        if (sessions.size >= MAX_ACTIVE_SESSIONS) throw SelfCareRejected("SOURCE_RATE_LIMITED")
         val token = secureValues.sessionToken()
         val csrf = secureValues.sessionToken()
         val expiresAt = clock.instant().plusSeconds(SELFCARE_SESSION_SECONDS)
@@ -303,8 +313,16 @@ internal class FullSelfCare(
 
     private fun purgeExpired() {
         val now = clock.instant()
+        enrollments.values.removeIf { !now.isBefore(it.expiresAt) }
         logins.values.removeIf { !now.isBefore(it.challenge.expiresAt) }
         sessions.values.removeIf { !now.isBefore(it.expiresAt) }
+    }
+
+    private companion object {
+        const val MAX_TRACKED_SOURCES = 4096
+        const val MAX_PENDING_ENROLLMENTS = 2048
+        const val MAX_PENDING_LOGINS = 4096
+        const val MAX_ACTIVE_SESSIONS = 4096
     }
 
     private fun newAssertionChallenge(target: Target, source: String) = try {

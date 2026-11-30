@@ -84,7 +84,8 @@ function readSession(value: unknown, now: number, profile: VerifierExecutionProf
     full && channel === "AGE_AT_LEAST_18_V1" ? "https://membership.rp.bg-open-wallet.test" :
     full && channel === "SYNTHETIC_TS12_SCA" ? "https://payment.rp.bg-open-wallet.test" : null;
   if (origin !== null) {
-    if (typeof engagement !== "string" || !engagement.startsWith("openid4vp://?")) throw new Error("BACKEND_PAYLOAD_REJECTED");
+    if (typeof engagement !== "string" || !engagement.startsWith("openid4vp://?") ||
+        /[\x00-\x1f\x7f#]/.test(engagement)) throw new Error("BACKEND_PAYLOAD_REJECTED");
     const url = new URL(engagement);
     if (url.hash) throw new Error("BACKEND_PAYLOAD_REJECTED");
     const query = url.searchParams;
@@ -120,8 +121,14 @@ export class PortalVerifierClient {
 
   async start(request: StartRequest): Promise<PortalSession> {
     requireExactStartRequest(request, this.#profile);
-    const session = readSession(await this.#transport.start(request), this.#now(), this.#profile);
-    if (session.channel !== request.channel) throw new Error("BACKEND_PAYLOAD_REJECTED");
+    const expectedChannel = request.channel;
+    const frozenRequest: StartRequest = Object.freeze({
+      channel: expectedChannel,
+      requestedClaims: Object.freeze([...request.requestedClaims]),
+      ...(request.transactionData !== undefined ? { transactionData: request.transactionData } : {}),
+    });
+    const session = readSession(await this.#transport.start(frozenRequest), this.#now(), this.#profile);
+    if (session.channel !== expectedChannel) throw new Error("BACKEND_PAYLOAD_REJECTED");
     return session;
   }
 
@@ -135,12 +142,14 @@ export class PortalVerifierClient {
   async takeResult(requestId: string, request: StartRequest): Promise<RpResult> {
     requireRequestId(requestId);
     requireExactStartRequest(request, this.#profile);
+    const expectedChannel = request.channel;
+    const expectedClaims = Object.freeze([...request.requestedClaims]);
     const response = await this.#transport.takeResult(requestId);
     if (response === null) throw new VerifierBackendError("RESULT_PENDING", 202);
     const wire = record(response);
     const { requestId: id, state, findingCodes, claims } = wire;
     if (id !== requestId) throw new Error("RESULT_BINDING_REJECTED");
-    const ageRoute = request.channel === "AGE_AT_LEAST_18_V1";
+    const ageRoute = expectedChannel === "AGE_AT_LEAST_18_V1";
     if (Object.hasOwn(wire, "age_at_least_18")) {
       if (!ageRoute) throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
       return readAgeProof(requestId, wire);
@@ -160,11 +169,11 @@ export class PortalVerifierClient {
       return Object.freeze({ requestId, outcome, findingCodes: Object.freeze([...findingCodes]) });
     }
     const keys = Object.keys(wireClaims);
-    if (keys.length !== request.requestedClaims.length || keys.some((key) => !request.requestedClaims.includes(key))) {
+    if (keys.length !== expectedClaims.length || keys.some((key) => !expectedClaims.includes(key))) {
       throw new Error("RESULT_PRIVACY_ALLOWLIST_REJECTED");
     }
     const minimized: Record<string, string | boolean> = {};
-    for (const key of request.requestedClaims) {
+    for (const key of expectedClaims) {
       const entry = wireClaims[key];
       if ((key === "age_over_18" || key === "member") ? entry !== true : typeof entry !== "string" || entry.length === 0 || entry.length > 256) {
         throw new Error("BACKEND_PAYLOAD_REJECTED");

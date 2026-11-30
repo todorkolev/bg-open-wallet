@@ -21,9 +21,11 @@ issue() {
 }
 
 issue edge 'DNS:*.bg-open-wallet.test,DNS:*.rp.bg-open-wallet.test,DNS:*.operator.bg-open-wallet.test,DNS:membership.issuer.bg-open-wallet.test'
-issue workload 'DNS:trust.bg-open-wallet.test,DNS:membership.issuer.bg-open-wallet.test'
-openssl pkcs12 -export -in "$tls/workload.pem" -inkey "$tls/workload.key" -out "$tls/workload.p12" -passout pass:
-rm -- "$tls/root.key" "$tls/workload.key" "$tls/workload.pem"
+issue membership-workload 'DNS:membership.issuer.bg-open-wallet.test'
+issue trust-workload 'DNS:trust.bg-open-wallet.test'
+openssl pkcs12 -export -in "$tls/membership-workload.pem" -inkey "$tls/membership-workload.key" -out "$tls/membership-workload.p12" -passout pass:
+openssl pkcs12 -export -in "$tls/trust-workload.pem" -inkey "$tls/trust-workload.key" -out "$tls/trust-workload.p12" -passout pass:
+rm -- "$tls/root.key" "$tls/membership-workload.key" "$tls/membership-workload.pem" "$tls/trust-workload.key" "$tls/trust-workload.pem"
 chmod 0644 "$tls/root-ca.pem" "$tls/edge.pem"
 mv -T -- "$tls" .runtime/tls
 trap - EXIT

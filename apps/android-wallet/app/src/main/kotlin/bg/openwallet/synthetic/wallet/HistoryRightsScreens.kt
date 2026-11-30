@@ -74,8 +74,9 @@ internal fun HistoryScreen(
     onQuarantine: () -> Unit,
 ) {
     var filter by rememberSaveable { mutableStateOf(HistoryFilter.ALL) }
-    val entries = remember(wallet.history, filter) {
-        wallet.history.asReversed().filter { filter.matches(it.envelope.transactionType) }
+    val activeFilter = if (wallet.history.size > 1) filter else HistoryFilter.ALL
+    val entries = remember(wallet.history, activeFilter) {
+        wallet.history.asReversed().filter { activeFilter.matches(it.envelope.transactionType) }
     }
     ScreenContent(modifier) {
         ScreenHeading(R.string.tab_history, R.string.history_intro)
@@ -259,6 +260,12 @@ internal fun HistoryExportScreen(modifier: Modifier, history: List<LocalHistoryR
     var result by remember { mutableStateOf<ExportResult?>(null) }
     var saveStatus by remember { mutableStateOf<Boolean?>(null) }
     val save = fileSaver(result?.ciphertext) { saveStatus = it }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            password = ""
+            auth = null
+        }
+    }
     ScreenContent(modifier.imePadding()) {
         when (val export = result) {
             null -> {
@@ -302,7 +309,13 @@ internal fun HistoryExportScreen(modifier: Modifier, history: List<LocalHistoryR
                         val grant = requireNotNull(auth)
                         password = ""
                         auth = null
-                        session.run(onDone = { result = it }) { exportHistory(grant, secret) }
+                        session.run(onDone = { result = it }) {
+                            try {
+                                exportHistory(grant, secret)
+                            } finally {
+                                secret.fill(0)
+                            }
+                        }
                     }
                 }
             }

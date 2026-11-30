@@ -71,16 +71,43 @@ class CataloguePublication(
         } finally {
             Files.deleteIfExists(scratch)
         }
+        cacheReference(target, next.reference)
         next
     }
 
+    private data class CachedReference(val mtimeNanos: Long, val size: Long, val reference: String)
+    private val verifiedHistoryReferences = LinkedHashMap<Path, CachedReference>()
+
+    private fun cacheReference(path: Path, reference: String) {
+        val attrs = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        verifiedHistoryReferences[path] = CachedReference(attrs.lastModifiedTime().toInstant().nano + attrs.lastModifiedTime().toInstant().epochSecond * 1_000_000_000L, attrs.size(), reference)
+    }
+
+    private fun cachedReferenceFor(path: Path): String {
+        val attrs = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        if (!attrs.isRegularFile) refuse(CatalogueReason.INVALID_DOCUMENT)
+        val stamp = attrs.lastModifiedTime().toInstant().nano + attrs.lastModifiedTime().toInstant().epochSecond * 1_000_000_000L
+        val cached = verifiedHistoryReferences[path]
+        if (cached != null && cached.mtimeNanos == stamp && cached.size == attrs.size()) {
+            return cached.reference
+        }
+        val reference = readRecord(path).second.reference
+        verifiedHistoryReferences[path] = CachedReference(stamp, attrs.size(), reference)
+        return reference
+    }
+
     fun read(snapshotReference: String? = null): CatalogueEnvelope = locked {
-        val (envelope, record) = head() ?: refuse(CatalogueReason.MISSING)
+        val allFiles = files()
+        val headPath = allFiles.lastOrNull() ?: refuse(CatalogueReason.MISSING)
+        val (envelope, record) = readRecord(headPath)
         val now = clock.instant()
+        if (record.version < minimumVersion) refuse(CatalogueReason.ROLLBACK)
         if (now < record.releaseIssuedAt) refuse(CatalogueReason.NOT_YET_EFFECTIVE)
         record.requireCurrent(now)
         if (snapshotReference == null || snapshotReference == record.reference) return@locked envelope
-        if (files().dropLast(1).any { readRecord(it).second.reference == snapshotReference }) {
+        val historical = allFiles.dropLast(1)
+        verifiedHistoryReferences.keys.retainAll(allFiles.toSet())
+        if (historical.any { cachedReferenceFor(it) == snapshotReference }) {
             refuse(CatalogueReason.SUPERSEDED)
         }
         refuse(CatalogueReason.UNKNOWN)

@@ -39,7 +39,13 @@ private val STATUS_PATH = Regex("/poa/v1/[A-Za-z0-9_-]{22}/[^/]+")
 internal class ProximityWire(private val eraser: ProximitySessionEraser) {
     fun parseQr(uri: String): ParsedEngagement {
         require(uri.startsWith("mdoc:") && uri.length <= 1024)
-        val encoded = eraser.own(Base64.getUrlDecoder().decode(uri.substring(5)), BufferKind.ENGAGEMENT)
+        val payload = uri.substring(5)
+        require(payload.isNotEmpty() && payload.length % 4 != 1 && payload.all {
+            it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_'
+        })
+        val decoded = Base64.getUrlDecoder().decode(payload)
+        require(Base64.getUrlEncoder().withoutPadding().encodeToString(decoded) == payload)
+        val encoded = eraser.own(decoded, BufferKind.ENGAGEMENT)
         val reader = Cursor(encoded)
         reader.expect(0xa3, 0x00)
         reader.expectText(WalletOwnedMdocEngagement.DEVICE_ENGAGEMENT_VERSION)
@@ -176,7 +182,11 @@ internal class ProximityWire(private val eraser: ProximitySessionEraser) {
         admittedIaca.checkValidity(at)
         signer.checkValidity(at)
         require(admittedIaca.basicConstraints == 0 && admittedIaca.keyUsage?.getOrNull(5) == true)
-        require(signer.basicConstraints < 0 && signer.keyUsage?.getOrNull(0) == true)
+        require(admittedIaca.subjectX500Principal == admittedIaca.issuerX500Principal &&
+            admittedIaca.sigAlgOID == "1.2.840.10045.4.3.2")
+        admittedIaca.verify(admittedIaca.publicKey)
+        require(signer.basicConstraints < 0 && signer.keyUsage?.getOrNull(0) == true &&
+            signer.sigAlgOID == "1.2.840.10045.4.3.2")
         require(signer.issuerX500Principal == admittedIaca.subjectX500Principal && !signer.hasUnsupportedCriticalExtension())
         signer.verify(admittedIaca.publicKey)
 

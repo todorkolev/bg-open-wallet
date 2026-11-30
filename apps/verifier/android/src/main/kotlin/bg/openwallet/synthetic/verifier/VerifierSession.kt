@@ -30,11 +30,23 @@ internal sealed interface VerifierScreen {
 }
 
 internal class VerifierSession : ViewModel() {
-    private val verifier by lazy { SyntheticProximityVerifier.prepareDemo() }
+    private var cachedVerifier: SyntheticProximityVerifier? = null
+    private var cachedVerifierCreatedAtMs: Long = 0L
     private val diagnostics = VerifierDiagnostics(Build.VERSION.SDK_INT)
     private val current = MutableStateFlow<VerifierScreen>(VerifierScreen.Home(ProximityFixture.ADULT))
     val screen = current.asStateFlow()
     private var resultExpiry: Job? = null
+    private var resultDeadlineRealtimeMs: Long = 0L
+
+    private fun activeVerifier(): SyntheticProximityVerifier {
+        val now = System.currentTimeMillis()
+        val existing = cachedVerifier
+        if (existing != null && now >= cachedVerifierCreatedAtMs && now - cachedVerifierCreatedAtMs < 12L * 60 * 60 * 1000) return existing
+        return SyntheticProximityVerifier.prepareDemo().also {
+            cachedVerifier = it
+            cachedVerifierCreatedAtMs = now
+        }
+    }
 
     fun select(fixture: ProximityFixture) {
         if (current.value is VerifierScreen.Home) current.value = VerifierScreen.Home(fixture)
@@ -52,12 +64,16 @@ internal class VerifierSession : ViewModel() {
         viewModelScope.launch {
             val check = withContext(Dispatchers.IO) {
                 try {
-                    verifier.check(exchange.fixture) { stage ->
-                        current.update { state -> (state as VerifierScreen.Exchange).copy(stage = stage) }
+                    activeVerifier().check(exchange.fixture) { stage ->
+                        current.update { state -> (state as? VerifierScreen.Exchange)?.copy(stage = stage) ?: state }
                     }
                 } catch (_: GeneralSecurityException) {
                     failedExchange()
+                } catch (_: IllegalArgumentException) {
+                    failedExchange()
                 } catch (_: IllegalStateException) {
+                    failedExchange()
+                } catch (_: java.io.IOException) {
                     failedExchange()
                 } catch (_: java.security.ProviderException) {
                     failedExchange()
@@ -68,11 +84,27 @@ internal class VerifierSession : ViewModel() {
                 is CheckOutcome.Refused -> VerifierDiagnostics.HealthCode.EXCHANGE_REFUSED
             })
             current.value = VerifierScreen.Result(check)
-            resultExpiry = viewModelScope.launch {
-                delay(15 * 60 * 1000L)
-                reset()
-            }
+            resultDeadlineRealtimeMs = android.os.SystemClock.elapsedRealtime() + 15 * 60 * 1000L
+            scheduleResultExpiry()
         }
+    }
+
+    private fun scheduleResultExpiry() {
+        resultExpiry?.cancel()
+        resultExpiry = viewModelScope.launch {
+            while (true) {
+                val remaining = resultDeadlineRealtimeMs - android.os.SystemClock.elapsedRealtime()
+                if (remaining <= 0L) break
+                delay(remaining)
+            }
+            reset()
+        }
+    }
+
+    fun expireResultIfDue() {
+        if (current.value !is VerifierScreen.Result) return
+        if (android.os.SystemClock.elapsedRealtime() >= resultDeadlineRealtimeMs) reset()
+        else scheduleResultExpiry()
     }
 
     fun reset() {
@@ -80,12 +112,13 @@ internal class VerifierSession : ViewModel() {
         if (exchange?.working == true) return
         resultExpiry?.cancel()
         resultExpiry = null
+        resultDeadlineRealtimeMs = 0L
         current.value = VerifierScreen.Home(exchange?.fixture ?: ProximityFixture.ADULT)
     }
 
     private fun failedExchange() = CompletedCheck(
         CheckOutcome.Refused(RefusalCode.EXCHANGE_FAILED),
-        (current.value as VerifierScreen.Exchange).stage,
+        (current.value as? VerifierScreen.Exchange)?.stage ?: ExchangeStage.WAITING,
         sessionBytesErased = false,
     )
 }

@@ -70,9 +70,9 @@ class TrustProjectionService(
     }
 
     @Synchronized fun heartbeatIfDue(): Boolean {
-        val now = clock.instant()
+        val now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         if (operationSeal.isSealed() || now < context.runStart || now >= context.teardown || engine.isFinalized()) return false
-        if (now == cutover) { rotateIfDue(); return true }
+        if (now == cutover) return rotateIfDue() != null
         val head = engine.all().last()
         if (now < head.issuedAt.plus(Duration.ofMinutes(profile.projection.heartbeatMinutes))) return false
         heartbeat(now)
@@ -81,7 +81,7 @@ class TrustProjectionService(
 
     @Synchronized fun rotateIfDue(): ProjectionHead? {
         operationSeal.requireOpen()
-        val now = clock.instant()
+        val now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         if (engine.all().any { it.issuedAt >= cutover && it.signerKeyVersionId == successorSigner.keyVersionId }) return null
         if (now < cutover) return null
         if (now != cutover) {

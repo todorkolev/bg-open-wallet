@@ -200,6 +200,7 @@ class PresentationBackend(
             binding.policyVersion != "$rpId-policy-v1" || (online && binding != requestBuilder.projection)
         ) refuse(RefusalCode.RP_REVOKED)
         purgeExpired()
+        if (sessions.size >= 4096) refuse(RefusalCode.REQUEST_TERMINAL)
         val artifact = if (online) requestBuilder.create(intent.requestedClaims) else null
         val requestId = artifact?.requestId ?: b64Url(entropy.bytes(32))
         check(requestId !in sessions && requestKey(requestId) !in terminated)

@@ -294,7 +294,15 @@ ${Object.entries(copy.types).map(([value, label]) => `<option value="${value}">$
 }
 
 function address(value) {
-  return typeof value === "string" ? value.replace(/^::ffff:(?=\d)/i, "") : undefined;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.replace(/^::ffff:(?=\d)/i, "").toLowerCase();
+}
+
+function forwardedClient(header) {
+  if (typeof header !== "string") return undefined;
+  const parts = header.split(",").map((part) => part.trim()).filter(Boolean);
+  return parts.length > 0 ? address(parts[parts.length - 1]) : undefined;
 }
 
 export function createPaymentHandler({
@@ -305,7 +313,7 @@ export function createPaymentHandler({
   const proxy = address(trustedProxy);
   function source(request) {
     const peer = address(request.socket.remoteAddress);
-    const client = proxy && peer === proxy ? address(request.headers["x-forwarded-for"]) : peer;
+    const client = proxy && peer === proxy ? forwardedClient(request.headers["x-forwarded-for"]) : peer;
     if (!isIP(client)) throw new HttpError(400);
     return client;
   }
@@ -324,7 +332,7 @@ export function createPaymentHandler({
       }
       if (request.method !== "POST" || !["/start", "/outcome"].includes(route.path)) throw new HttpError(404);
       browser.checkOrigin(request);
-      if (route.path === "/start" && request.headers["content-type"]?.split(";")[0].trim() === "application/json") {
+      if (route.path === "/start" && request.headers["content-type"]?.split(";")[0].trim().toLowerCase() === "application/json") {
         const owner = browser.verify(request, request.headers["x-csrf-token"]);
         csrf = request.headers["x-csrf-token"];
         return sendView(response, 201, lang, "populated", csrf, demo.start(await readJson(request), owner, source(request)));

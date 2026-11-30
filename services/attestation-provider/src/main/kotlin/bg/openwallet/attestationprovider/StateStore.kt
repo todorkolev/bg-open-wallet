@@ -125,13 +125,24 @@ internal class AttestationStateStore(
 
     @Synchronized fun terminal(jti: String) {
         val record = batches[jti] ?: return
-        record.phase = BatchPhase.TERMINAL; record.replayed = true; record.response = ExactBytes(ByteArray(0)); persist()
+        val purged = record.copy(
+            phase = BatchPhase.TERMINAL,
+            replayed = true,
+            response = ExactBytes(ByteArray(0)),
+            credentials = emptyList(),
+        )
+        persist(purged)
+        batches[jti] = purged
     }
 
     @Synchronized fun markReplayed(jti: String) {
         val record = batches[jti] ?: throw ProtocolFailure(FailureReason.CONFLICT)
         if (record.replayed) throw ProtocolFailure(FailureReason.TERMINAL_GONE)
-        val replayed = record.copy(replayed = true)
+        val replayed = record.copy(
+            replayed = true,
+            response = ExactBytes(ByteArray(0)),
+            credentials = emptyList(),
+        )
         persist(replayed)
         batches[jti] = replayed
     }
@@ -209,15 +220,22 @@ internal class AttestationStateStore(
             val association = StatusAssociation(associationNode["profile_id"].asString(), associationNode["run_id"].asString(),
                 associationNode["association_id"].asString(), upstream("wia"), upstream("ka"), refs,
                 instant(associationNode["created_at"]), instant(associationNode["expires_at"]))
+            val phase = BatchPhase.valueOf(row["phase"].asString())
+            val replayed = row["replayed"].asBoolean()
+            val rawResponse = row["response"].asString()
+            val response = when {
+                rawResponse.isEmpty() && (phase == BatchPhase.TERMINAL || replayed) -> ExactBytes(ByteArray(0))
+                else -> ExactBytes(decodeBase64Url(rawResponse))
+            }
             val record = BatchRecord(row["binding_digest"].asString(), row["request_digest"].asString(), row["grant_jti"].asString(),
                 instant(row["grant_expires_at"]), row["access_token_jti"].asString(),
                 instant(row["access_token_expires_at"]), row["epoch_id"].asString(),
                 row["wia_digest"].asString(), row["ka_digest"].asString(), row["nonce"].asString(),
                 instant(row["nonce_expires_at"]), instant(row["proof_expires_at"]), row["dpop_jkt"].asString(), association,
                 row["generation_id"].asLong(), (0 until row["credentials"].size()).map { ExactBytes(decodeBase64Url(row["credentials"][it].asString())) },
-                ExactBytes(decodeBase64Url(row["response"].asString())), BatchPhase.valueOf(row["phase"].asString()),
+                response, phase,
                 text(row, "status_evidence_digest"), row["retirement_receipt"].asString(), time(row, "committed_at"),
-                row["replayed"].asBoolean(), time(row, "cutover_at"), time(row, "retired_at"))
+                replayed, time(row, "cutover_at"), time(row, "retired_at"))
             batches[record.grantJti] = record
         }
         val now = clock.instant()

@@ -76,6 +76,7 @@ type Head struct {
 	Sequence       uint64 `json:"sequence"`
 	ManifestDigest string `json:"manifest_digest"`
 	PreviousDigest string `json:"previous_digest"`
+	BundleDigest   string `json:"bundle_sha256,omitempty"`
 }
 
 type Publisher struct {
@@ -330,7 +331,7 @@ func (p *Publisher) beginOrFinishLocked(ctx context.Context, request PublishRequ
 	if err := promoteReleaseObject(bundleStage, bundlePath, hasBundle, request.CrashAt, "bundle"); err != nil {
 		return Head{}, err
 	}
-	head := Head{SchemaVersion: 1, Sequence: verification.Sequence, ManifestDigest: manifestDigest, PreviousDigest: verification.PreviousDigest}
+	head := Head{SchemaVersion: 1, Sequence: verification.Sequence, ManifestDigest: manifestDigest, PreviousDigest: verification.PreviousDigest, BundleDigest: digest(request.Bundle)}
 	headBytes, err := releasewire.MarshalJCS(head)
 	if err != nil {
 		return Head{}, err
@@ -410,6 +411,10 @@ func (p *Publisher) Recover() ([]Head, error) {
 	if err != nil || !exists {
 		return nil, err
 	}
+	immutableCurrent, err := p.readHead(current.ManifestDigest)
+	if err != nil || immutableCurrent != current {
+		return nil, errors.New("current release head does not match immutable head record")
+	}
 	chain := []Head{}
 	seen := map[string]bool{}
 	for {
@@ -422,6 +427,9 @@ func (p *Publisher) Recover() ([]Head, error) {
 		}
 		chain = append(chain, current)
 		if current.PreviousDigest == zeroDigest {
+			if current.Sequence != 0 {
+				return nil, errors.New("release head chain truncated before sequence zero")
+			}
 			break
 		}
 		current, err = p.predecessor(current)
@@ -464,6 +472,13 @@ func (p *Publisher) Bundle(manifestDigest string) ([]byte, error) {
 	if err != nil || digest(manifest) != manifestDigest {
 		return nil, errors.New("bundle has no exact manifest at its digest path")
 	}
+	head, err := p.readHead(manifestDigest)
+	if err != nil {
+		return nil, errors.New("bundle has no committed immutable release head")
+	}
+	if head.BundleDigest != "" && digest(value) != head.BundleDigest {
+		return nil, errors.New("bundle digest does not match immutable release head")
+	}
 	return value, nil
 }
 
@@ -494,6 +509,9 @@ func (p *Publisher) PurgeJournals(now time.Time) error {
 				}
 			}
 		}
+		if err := syncDirectory(directory); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -506,8 +524,10 @@ func (p *Publisher) validateHeadObjectsLocked(head Head) error {
 	if err != nil || digest(manifest) != head.ManifestDigest {
 		return errors.New("current release head manifest missing or corrupt")
 	}
-	if _, err := p.Bundle(head.ManifestDigest); err != nil {
+	if bundle, err := p.Bundle(head.ManifestDigest); err != nil {
 		return errors.New("current release head bundle missing, misbound, or corrupt")
+	} else if head.BundleDigest != "" && digest(bundle) != head.BundleDigest {
+		return errors.New("current release head bundle digest mismatch")
 	}
 	return nil
 }

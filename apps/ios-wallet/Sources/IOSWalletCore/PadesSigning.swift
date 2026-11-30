@@ -179,7 +179,7 @@ public final class SyntheticDeviceSigningClient {
     public func finalize() throws -> SyntheticSigningReceipt {
         try requireContract(state == .signed, "synthetic signed document is not ready for validation")
         state = .finalized
-        if var proof = compactChallengeProof { proof.resetBytes(in: proof.indices) }
+        compactChallengeProof?.eraseWalletBytes()
         compactChallengeProof = nil
         return SyntheticSigningReceipt(
             profileID: Self.profileID,
@@ -298,7 +298,7 @@ private struct PDFSignatureTemplate {
     static func extract(_ pdf: Data) throws -> (content: Data, cms: Data) {
         let bytes = Data(pdf)
         guard let text = String(data: bytes, encoding: .ascii),
-              let match = try Self.match(#"/ByteRange \[([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+)\] /Contents (<[a-fA-F0-9]+>)"#, in: text),
+              let match = try Self.lastMatch(#"/ByteRange \[([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+)\] /Contents (<[a-fA-F0-9]+>)"#, in: text),
               let gap = Range(match.range(at: 5), in: text) else {
             throw WalletContractError.rejected("PDF signature ByteRange and Contents are absent")
         }
@@ -379,6 +379,10 @@ private struct PDFSignatureTemplate {
 
     private static func match(_ pattern: String, in text: String) throws -> NSTextCheckingResult? {
         try NSRegularExpression(pattern: pattern).firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text))
+    }
+
+    private static func lastMatch(_ pattern: String, in text: String) throws -> NSTextCheckingResult? {
+        try NSRegularExpression(pattern: pattern).matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).last
     }
 
     private static func capture(_ index: Int, _ match: NSTextCheckingResult, in text: String) -> String? {

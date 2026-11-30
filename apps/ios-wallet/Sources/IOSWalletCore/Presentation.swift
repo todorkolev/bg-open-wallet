@@ -115,7 +115,8 @@ public final class DisclosureAuthorization {
         for attribute in chosenAttributes {
             try WalletEncoding.requireVisibleASCII(attribute, bytes: 1...128, field: "chosen attribute")
         }
-        try requireContract(issuedAt < expiresAt && expiresAt - issuedAt <= 300, "disclosure authorization lifetime is invalid")
+        let (lifetime, overflow) = expiresAt.subtractingReportingOverflow(issuedAt)
+        try requireContract(!overflow && lifetime >= 1 && lifetime <= 300, "disclosure authorization lifetime is invalid")
         try requireContract(userSelected, "fresh user choice is required")
         self.authorizationID = authorizationID
         self.policyDigest = policyDigest
@@ -239,20 +240,33 @@ public final class OnlinePresentationClient {
         return disclosure
     }
 
-    public func encryptResponse(pidPresentation: String, random: inout some RandomOctets) throws -> Data {
+    private var encryptedResponseDigest: String?
+
+    public func encryptResponse(
+        pidPresentation: String,
+        random: inout some RandomOctets,
+        trustedNow: Int64? = nil
+    ) throws -> Data {
         try requireContract(state == .authorized, "online presentation is not authorized")
+        if let trustedNow {
+            try requireContract(trustedNow < expiresAt, "online presentation request expired")
+        }
         try requireContract(!responseCreated, "online response key must be fresh and single use")
         guard let validatedRequest else { throw WalletContractError.rejected("validated request is absent") }
         let response = try OpenID4VPResponseEncryptor.encrypt(
             request: validatedRequest, pidPresentation: pidPresentation, random: &random
         )
         responseCreated = true
+        encryptedResponseDigest = try WalletEncoding.sha256Hex(response)
         return response
     }
 
     public func acceptResponse(presentationDigest: String) throws {
         try requireContract(state == .authorized, "online presentation is not authorized")
         try requireDigest(presentationDigest, field: "presentation response")
+        if let expected = encryptedResponseDigest {
+            try requireContract(presentationDigest == expected, "presentation response digest mismatch")
+        }
         state = .responded
     }
 
@@ -604,14 +618,6 @@ public final class ProximityPresentationClient {
             acceptedRPAccessRoot: request.acceptedRPAccessRoot,
             now: trustedDate
         )
-        let deviceSignature = try deviceAuthenticationSigner.sign(request.deviceAuthenticationBytes)
-        try requireContract(
-            CoseSign1.verifyDetached(
-                deviceSignature, payload: request.deviceAuthenticationBytes,
-                publicKey: request.sessionBinding.credentialDeviceAuthPublicKey
-            ),
-            "DeviceSignature COSE_Sign1 verification failed"
-        )
         let disclosure = try DisclosureMinimizer.authorize(
             cache: cache, requestedAttributes: request.requestedAttributes,
             allowlistedAttributes: [DisclosureMinimizer.ageAttribute],
@@ -620,6 +626,14 @@ public final class ProximityPresentationClient {
         guard case .boolean(true) = disclosure.attributes[DisclosureMinimizer.ageAttribute] else {
             throw WalletContractError.rejected("age_over_18 false cannot be disclosed as success")
         }
+        let deviceSignature = try deviceAuthenticationSigner.sign(request.deviceAuthenticationBytes)
+        try requireContract(
+            CoseSign1.verifyDetached(
+                deviceSignature, payload: request.deviceAuthenticationBytes,
+                publicKey: request.sessionBinding.credentialDeviceAuthPublicKey
+            ),
+            "DeviceSignature COSE_Sign1 verification failed"
+        )
         try pool.reserve(ordinal: ordinal)
         try pool.beginConsuming(ordinal: ordinal)
         terminal = true

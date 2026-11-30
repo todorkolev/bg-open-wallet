@@ -405,7 +405,7 @@ internal class LiveSyntheticHttpGateway(
             }
             if (created) withContext(NonCancellable + Dispatchers.IO) {
                 try {
-                    keys.destroy(unitId, purpose, keyId)
+                    keys.destroy(unitId, purpose, keyId, includeLegacy = false)
                 } catch (cleanup: Exception) {
                     refusal.addSuppressed(cleanup)
                 }
@@ -444,8 +444,13 @@ internal class LiveSyntheticHttpGateway(
         payload: ByteArray,
     ): ByteArray = withContext(Dispatchers.IO) { requirePhysicalWalletKeys().sign(unitId, purpose, keyId, payload) }
 
-    internal suspend fun destroyPhysicalWalletKey(unitId: String, purpose: WalletKeyPurpose, keyId: String) =
-        withContext(Dispatchers.IO) { requirePhysicalWalletKeys().destroy(unitId, purpose, keyId) }
+    internal suspend fun destroyPhysicalWalletKey(
+        unitId: String,
+        purpose: WalletKeyPurpose,
+        keyId: String,
+        includeLegacy: Boolean = true,
+    ) =
+        withContext(Dispatchers.IO) { requirePhysicalWalletKeys().destroy(unitId, purpose, keyId, includeLegacy) }
 
     internal suspend fun revokePhysicalUnitKeys(unitId: String) =
         withContext(Dispatchers.IO) { requirePhysicalWalletKeys().destroyUnit(unitId) }
@@ -737,14 +742,15 @@ internal class LiveSyntheticHttpGateway(
         }
         val staged = if (pending.activationRequest == null) stageActivationRequest(pending) else pending
         val response = walletProvider.exchange("/v1/bootstrap/activate", checkNotNull(staged.activationRequest).copyOf())
-        if (response.status == HttpURLConnection.HTTP_CONFLICT && response.body.isNotEmpty()) {
-            if (providerJson(response.body)["code"] == "WUA_AMBIGUOUS_RESULT") {
+        if (response.status in 400..499) {
+            val parsedError = runCatching { if (response.body.isNotEmpty()) providerJson(response.body) else null }.getOrNull()
+            val errorCode = (parsedError?.get("code") as? String)?.takeIf(String::isNotBlank)
+                ?: (parsedError?.get("error") as? String)?.takeIf(String::isNotBlank)
+            val recognizedRejectionStatus = response.status in setOf(400, 401, 403, 409, 410, 422)
+            if (errorCode == "WUA_AMBIGUOUS_RESULT" || !recognizedRejectionStatus || errorCode == null) {
                 throw LiveRefusal(LiveIssue.SERVICE_UNAVAILABLE)
             }
-        }
-        when (response.status) {
-            408, 425, 429, 499 -> throw LiveRefusal(LiveIssue.SERVICE_UNAVAILABLE)
-            in 400..499 -> withContext(NonCancellable) {
+            withContext(NonCancellable) {
                 discardActivation(staged, WalletUnitActivationState.FAILED_NON_OPERATIONAL)
             }
         }
@@ -805,10 +811,11 @@ internal class LiveSyntheticHttpGateway(
         revoked: Boolean = false,
     ): LiveActivationState {
         // A durable discard marker makes deleting the key and clearing the journal restartable.
+        pending.activationRequest?.fill(0)
         if (!pending.discard && pending.keyId != null) {
             activationStore.save(LiveActivationState(pending = pending.copy(activationRequest = null, discard = true), revoked = revoked))
         }
-        pending.keyId?.let { destroyPhysicalWalletKey(pending.unitHandle, WalletKeyPurpose.UNIT_POP, it) }
+        pending.keyId?.let { destroyPhysicalWalletKey(pending.unitHandle, WalletKeyPurpose.UNIT_POP, it, includeLegacy = false) }
         inactiveProgress = ActivationProgress(
             state, issue = ActivationIssue.BOOTSTRAP_FAILED.takeIf { state == WalletUnitActivationState.FAILED_NON_OPERATIONAL },
         )

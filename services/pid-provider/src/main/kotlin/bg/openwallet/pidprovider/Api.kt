@@ -271,26 +271,32 @@ class PidController @Autowired constructor(
         if (!authorization.startsWith("DPoP ") || authorization.length <= 5) throw ProtocolFailure(FailureReason.WRONG_HEADER)
         val accessToken = authorization.substring(5)
         fun reject(reason: FailureReason): Nothing = rejectCredential(runId, endpoint, method, accessToken, dpop, reason)
-        if (endpoint != service.credentialEndpoint(runId)) {
-            reject(FailureReason.WRONG_ENDPOINT)
-        }
-        if (method != "POST") reject(FailureReason.WRONG_HEADER)
         val transferEncodingValues = exchange.request.headers[HttpHeaders.TRANSFER_ENCODING]
         val transferEncoding = transferEncodingValues?.singleOrNull()
-        if (exactHeader(exchange, HttpHeaders.CONTENT_TYPE) != MediaType.APPLICATION_JSON_VALUE ||
-            exactHeader(exchange, HttpHeaders.ACCEPT) != MediaType.APPLICATION_JSON_VALUE ||
-            exchange.request.headers[HttpHeaders.CONTENT_ENCODING] != null ||
-            (transferEncodingValues != null && (transferEncoding == null || !transferEncoding.equals("chunked", ignoreCase = true))) ||
-            exchange.request.headers[HttpHeaders.COOKIE] != null) {
-            reject(FailureReason.WRONG_HEADER)
-        }
+        val contentTypeHeader = exactHeader(exchange, HttpHeaders.CONTENT_TYPE)
+        val acceptHeader = exactHeader(exchange, HttpHeaders.ACCEPT)
+        val hasContentEncoding = exchange.request.headers[HttpHeaders.CONTENT_ENCODING] != null
+        val hasCookie = exchange.request.headers[HttpHeaders.COOKIE] != null
         val contentLengthValues = exchange.request.headers[HttpHeaders.CONTENT_LENGTH]
         val declaredLength = contentLengthValues?.singleOrNull()?.toLongOrNull()
-        if (contentLengthValues != null && (declaredLength == null || declaredLength < 0L)) reject(FailureReason.WRONG_HEADER)
-        if (declaredLength != null && declaredLength > MAX_CREDENTIAL_REQUEST_BYTES) reject(FailureReason.WRONG_BODY)
 
-        return credentialRequestBytes(exchange)
+        return Mono.fromRunnable<Unit> {
+            if (endpoint != service.credentialEndpoint(runId)) {
+                reject(FailureReason.WRONG_ENDPOINT)
+            }
+            if (method != "POST") reject(FailureReason.WRONG_HEADER)
+            if (contentTypeHeader != MediaType.APPLICATION_JSON_VALUE ||
+                acceptHeader != MediaType.APPLICATION_JSON_VALUE ||
+                hasContentEncoding ||
+                (transferEncodingValues != null && (transferEncoding == null || !transferEncoding.equals("chunked", ignoreCase = true))) ||
+                hasCookie) {
+                reject(FailureReason.WRONG_HEADER)
+            }
+            if (contentLengthValues != null && (declaredLength == null || declaredLength < 0L)) reject(FailureReason.WRONG_HEADER)
+            if (declaredLength != null && declaredLength > MAX_CREDENTIAL_REQUEST_BYTES) reject(FailureReason.WRONG_BODY)
+        }.subscribeOn(Schedulers.boundedElastic()).then(credentialRequestBytes(exchange))
             .onErrorResume { failure -> Mono.fromCallable<ByteArray> {
+                if (failure is ProtocolFailure) throw failure
                 try {
                     reject(FailureReason.WRONG_BODY)
                 } catch (protocol: ProtocolFailure) {

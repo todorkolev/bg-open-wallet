@@ -448,7 +448,11 @@ class PidIssuanceService(
             val key = keyNodes[index] as? ObjectNode ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
             Jose.exact(key, setOf("crv", "kty", "x", "y"), FailureReason.WRONG_BODY)
             if (key.any { !it.isString }) throw ProtocolFailure(FailureReason.WRONG_BODY)
-            PublicJwk.from(key)
+            try {
+                PublicJwk.from(key)
+            } catch (_: IllegalArgumentException) {
+                throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
         }
         val keyThumbprints = keys.map(PublicJwk::thumbprint)
         val kaCompact = request["ka_compact_jwt"].asString()
@@ -701,7 +705,6 @@ class PidIssuanceService(
         }
         if (transaction.state !in setOf(PairState.ISSUED_PENDING_ACTIVATION, PairState.ACTIVE)) throw ProtocolFailure(FailureReason.CONFLICT)
         val challenge = transaction.activation ?: throw ProtocolFailure(FailureReason.PENDING)
-        if (!clock.instant().isBefore(challenge.expiresAt)) throw ProtocolFailure(FailureReason.EXPIRED)
         val expectedKeys = listOf(transaction.issued.getValue(PidConfiguration.MDOC).targetJkt,
             transaction.issued.getValue(PidConfiguration.SD_JWT).targetJkt)
         var exactPayload: ByteArray? = null
@@ -719,12 +722,15 @@ class PidIssuanceService(
         }
         if (prior != null) {
             if (prior.issuanceId != transaction.issuanceId || prior.requestDigest != binding) throw ProtocolFailure(FailureReason.CONFLICT)
-            if (transaction.activationBinding != binding || transaction.receipt != prior.result) throw ProtocolFailure(FailureReason.CONFLICT)
+            if (transaction.activationBinding != binding || transaction.receipt?.receipt != prior.result.receipt) throw ProtocolFailure(FailureReason.CONFLICT)
             if (!clock.instant().isBefore(prior.result.expiresAt)) throw ProtocolFailure(FailureReason.EXPIRED)
             return prior.result.copy(idempotent = true)
         }
+        val now = clock.instant()
+        if (!now.isBefore(challenge.expiresAt)) throw ProtocolFailure(FailureReason.EXPIRED)
+        requireAdmissionOpen()
         if (transaction.state != PairState.ISSUED_PENDING_ACTIVATION) throw ProtocolFailure(FailureReason.CONFLICT)
-        val activatedAt = clock.instant()
+        val activatedAt = now.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         val statusCommit = when (transaction.reissuanceKind) {
             ReissuanceKind.INITIAL -> CanonicalPidProfile.initialStatusOutboxReference
             ReissuanceKind.ORDINARY_REISSUANCE -> randomB64(16)
@@ -780,7 +786,7 @@ class PidIssuanceService(
             }
         }
         store.activateAtomically(transaction, predecessor, command.idempotencyKey, binding, result,
-            CommitPremises(clock.instant(), challenge.expiresAt, PersistenceOutcome.CHALLENGE_EXPIRED))
+            CommitPremises(clock.instant(), minOf(challenge.expiresAt, teardownAt), PersistenceOutcome.CHALLENGE_EXPIRED))
         return result
     }
 

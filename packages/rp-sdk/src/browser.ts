@@ -38,8 +38,11 @@ export async function forwardBrowserPresentation(
     const request = await environment.fetch(session.engagement, options);
     const length = Number(request.headers.get("content-length"));
     if (!request.ok || request.headers.get("content-type") !== JAR_TYPE ||
-        !Number.isSafeInteger(length) || length <= 0 || length > MAX_BODY) throw new Error("REQUEST_JAR_REJECTED");
-    const jar = await request.text();
+        !Number.isSafeInteger(length) || length <= 0 || length > MAX_BODY) {
+      void request.body?.cancel().catch(() => {});
+      throw new Error("REQUEST_JAR_REJECTED");
+    }
+    const jar = await readBoundedAscii(request, MAX_BODY);
     if (jar.length !== length || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(jar)) {
       throw new Error("REQUEST_JAR_REJECTED");
     }
@@ -52,6 +55,7 @@ export async function forwardBrowserPresentation(
     const reply = await environment.fetch(callback, {
       ...options, method: "POST", body: new URLSearchParams({ response: compact }),
     });
+    void reply.body?.cancel().catch(() => {});
     if (!reply.ok) throw new Error("BROWSER_FORWARD_REFUSED");
   } catch {
     try { await terminate(session.requestId); } catch { /* verifier expiry closes unreachable sessions */ }
@@ -68,4 +72,31 @@ function encryptedReply(value: unknown): string {
     throw new Error("BROWSER_ENCRYPTED_RESPONSE_REQUIRED");
   }
   return value.data.response;
+}
+
+async function readBoundedAscii(response: Response, maxBytes: number): Promise<string> {
+  if (response.body === null) {
+    const text = await response.text();
+    if (text.length > maxBytes) throw new Error("REQUEST_JAR_REJECTED");
+    return text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) throw new Error("REQUEST_JAR_REJECTED");
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } catch (failure) {
+    void reader.cancel().catch(() => {});
+    throw failure;
+  } finally {
+    reader.releaseLock();
+  }
 }

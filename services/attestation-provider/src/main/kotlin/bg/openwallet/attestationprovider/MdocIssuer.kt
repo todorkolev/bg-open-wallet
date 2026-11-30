@@ -153,7 +153,9 @@ class ProofOfAgeMdocIssuer(
             iaca.checkValidity(Date.from(now)); signer.checkValidity(Date.from(now)); signer.verify(iaca.publicKey); crl.verify(iaca.publicKey)
             requireBoundKey(material.keyPair, signer)
             if (iaca.basicConstraints != 0 || signer.basicConstraints >= 0 || signer.issuerX500Principal != iaca.subjectX500Principal ||
-                crl.issuerX500Principal != iaca.subjectX500Principal || crl.nextUpdate == null || !crl.nextUpdate.toInstant().isAfter(now) ||
+                crl.issuerX500Principal != iaca.subjectX500Principal || crl.thisUpdate == null || crl.thisUpdate.toInstant().isAfter(now) ||
+                crl.nextUpdate == null || !crl.nextUpdate.toInstant().isAfter(now) ||
+                crl.nextUpdate.toInstant().isAfter(crl.thisUpdate.toInstant().plusSeconds(86400)) ||
                 crl.nextUpdate.toInstant().isAfter(now.plusSeconds(86400)) || crl.isRevoked(signer) ||
                 material.activation.isBefore(signer.notBefore.toInstant()) || material.activation.isBefore(iaca.notBefore.toInstant())) {
                 throw ProtocolFailure(FailureReason.SIGNER_UNAVAILABLE)
