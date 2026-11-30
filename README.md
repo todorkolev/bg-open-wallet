@@ -4,28 +4,54 @@
 
 <h1 align="center">BG Open Wallet</h1>
 
-<p align="center"><strong>Отворен български портфейл за цифрова самоличност по eIDAS 2.0.</strong></p>
+<p align="center"><strong>Отворена референтна екосистема за български цифров портфейл по eIDAS 2.0.</strong></p>
 
-<p align="center"><sub>Android · iOS · Kotlin (JVM 25) · Go · Longfellow ZKP</sub></p>
+<p align="center"><sub>Android (Jetpack Compose) · iOS (Swift 6 / SwiftUI) · Kotlin (JVM 25) · Go · Longfellow ZKP · PostgreSQL 18</sub></p>
 
-<p align="center"><sub><a href="#бърз-старт"><strong>Бърз старт</strong></a> &nbsp;·&nbsp; <a href="#екрани-от-системата">Екрани</a> &nbsp;·&nbsp; <a href="#архитектура">Архитектура</a> &nbsp;·&nbsp; <a href="docs/README.md">Документация</a></sub></p>
+<p align="center"><sub><a href="#архитектура-и-потоци-на-данни"><strong>Архитектура</strong></a> &nbsp;·&nbsp; <a href="#екрани-от-системата">Екрани</a> &nbsp;·&nbsp; <a href="#бърз-старт">Бърз старт</a> &nbsp;·&nbsp; <a href="#сигурност-и-поверителност">Сигурност</a> &nbsp;·&nbsp; <a href="docs/README.md">Документация</a></sub></p>
 
 <p align="center">
-  <img src="media/screenshots/preview.png" width="100%" alt="Активен Android портфейл, уеб проверител с QR код и екран за избор на данни за споделяне">
+  <img src="media/screenshots/preview.png" width="100%" alt="Активен Android портфейл с лична карта, шофьорска книжка и ЕЗОК, екран за избирателно споделяне и проверка на място">
   <br/>
-  <sub><i>Активен Android портфейл, уеб проверител с OpenID4VP QR код и избирателно споделяне на данни</i></sub>
+  <sub><i>Портфейл с лична карта, шофьорска книжка и ЕЗОК · Избирателно споделяне със съгласие · Проверка на място без съхранение на данни</i></sub>
 </p>
 
-BG Open Wallet е референтна реализация на цялата екосистема за цифрова самоличност — мобилни портфейли за Android и iOS, мобилен и уеб проверител, портали за граждани и оператори и сървърна инфраструктура. Ключовете и документите остават на устройството, а потребителят избира точно кои данни да сподели.
+BG Open Wallet е пълна референтна реализация на европейската екосистема за цифрова самоличност — независими участници с ясно разделени граници на доверие: мобилни портфейли за Android и iOS, доставчик на портфейла, издатели на документи, онлайн и офлайн проверители, портали за граждани и оператори, битови статус списъци и публичен криптографски регистър за прозрачност. Ключовете и документите остават на устройството, а гражданинът избира точно кои данни да сподели.
+
+| | | | |
+| :---: | :---: | :---: | :---: |
+| **39 компонента**<br/><sub>20 дефинирани интеграции</sub> | **Android + iOS**<br/><sub>StrongBox · Secure Enclave · 0 външни зависимости в iOS</sub> | **Нативен Longfellow ZKP**<br/><sub>Анонимно 18+ без дата на раждане и без проследяване</sub> | **Изолация по дизайн**<br/><sub>4 PostgreSQL 18 бази · Go Merkle лог · PKCS#11</sub> |
 
 ## Какво включва
 
-- **Мобилни портфейли за Android и iOS.** Jetpack Compose и SwiftUI с хардуерно защитени ключове без изнасяне в Android Keystore / StrongBox (Android Key Attestation) и iOS Secure Enclave (Apple App Attest).
-- **Дигитални документи и избирателно споделяне.** Лична карта (PID), шофьорска книжка (ISO/IEC 18013-5 mDL) и Европейска здравна карта (ЕЗОК / EHIC, SD-JWT VC) — издаване през OpenID4VCI, онлайн проверка през OpenID4VP и проверка на място чрез QR код.
-- **Доказателство за пълнолетие (18+) без дата на раждане.** Автоматично подготвяно от личната карта чрез еднократни `eu.europa.ec.av.1` удостоверения — нативно Longfellow Zero-Knowledge доказателство на Android с изолиран сървърен верификатор и хардуерно защитено P-256 доказателство на iOS.
-- **Подписване, плащания и прехвърляне.** Подписване на PDF документи (PAdES), двуфакторно потвърждение на плащания, локална криптирана история и прехвърляне на второ устройство.
-- **Проверител на място и уеб портали.** Android проверител по ISO/IEC 18013-5, уеб проверител, портал за управление на портфейла, операторски портал и пощенска кутия за известия.
-- **Цялостна сървърна инфраструктура.** Услуги на Kotlin (JVM 25) и Go (криптографски регистър за прозрачност), PostgreSQL 18 с четири отделни бази, Keycloak с WebAuthn и Nginx с TLS 1.3.
+- **Мобилни портфейли за Android и iOS.** Jetpack Compose и SwiftUI (Swift 6 без външни зависимости) с неизносими хардуерни ключове в Android Keystore / StrongBox (Android Key Attestation) и iOS Secure Enclave (Apple App Attest).
+- **Дигитални документи и избирателно споделяне.** Лична карта (PID — mDoc + SD-JWT VC), шофьорска книжка (ISO/IEC 18013-5 mDL) и Европейска здравна карта (ЕЗОК / EHIC — SD-JWT VC с офлайн преглед) — издаване през OpenID4VCI, онлайн проверка през OpenID4VP и проверка на място чрез QR код.
+- **Анонимна проверка за пълнолетие (18+).** Автоматично подготвяна от личната карта чрез пакет от 30 еднократни `eu.europa.ec.av.1` удостоверения — нативно Longfellow Zero-Knowledge доказателство (`longfellow-libzk-v1`) на Android с изолиран сървърен верификатор и хардуерно защитено P-256 доказателство на iOS.
+- **Подписване, плащания и прехвърляне.** Подписване на PDF документи (PAdES), двуфакторно потвърждение на плащания (TS12 SCA със заключване на устройството + личен 6-цифрен ПИН), локална криптирана история и прехвърляне на второ устройство (TS10 JWE).
+- **Проверители и уеб портали (WCAG 2.2 AA).** Android проверител на място (ISO/IEC 18013-5), уеб проверител (вход, наем на кола, ЕЗОК, 18+), портал за самообслужване, операторски портал с 5 изолирани модула и пощенска кутия за еднократни известия с реален RFC 5321 SMTP транспорт.
+- **Цялостна сървърна инфраструктура.** Домейн услуги на Kotlin (JVM 25), криптографски регистър за прозрачност и свидетел на Go, четири отделни PostgreSQL 18 бази, Keycloak 26 с WebAuthn и изолиран Longfellow ZKP sandbox.
+
+## Архитектура и потоци на данни
+
+Системата не е монолит зад един прокси сървър, а екосистема от **независими участници** — Гражданин (на устройството), Доставчик на портфейла, Издатели на документи, Доверяващи се услуги / Проверители и споделен слой за доверие и прозрачност. Издателите никога не научават къде гражданинът използва документите си, а проверителите получават само изрично одобрените полета.
+
+### 1. Екосистема, независими участници и протоколи
+
+<p align="center">
+  <img src="media/diagrams/ecosystem.png" width="100%" alt="Екосистема на BG Open Wallet — независими участници, граници на доверие и протоколи">
+</p>
+
+### 2. Основни потоци на данни (от активиране до ZKP и офлайн проверка)
+
+<p align="center">
+  <img src="media/diagrams/workflows.png" width="100%" alt="Основни потоци на данни в BG Open Wallet — активиране и издаване, OpenID4VP, Longfellow ZKP 18+, офлайн проверка, PAdES и плащания">
+</p>
+
+### 3. Компонентна архитектура и защита в дълбочина
+
+<p align="center">
+  <img src="media/diagrams/architecture.png" width="100%" alt="Пълна компонентна архитектура и технологичен стек на BG Open Wallet (39 компонента, 20 интеграции)">
+</p>
 
 ## Екрани от системата
 
@@ -35,63 +61,56 @@ BG Open Wallet е референтна реализация на цялата е
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/home-active-bg.png" width="260" alt="Активен портфейл"/><br/><sub><i>Активен портфейл</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/consent-bg.png" width="260" alt="Избор на данни за споделяне"/><br/><sub><i>Избор на данни за споделяне</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/home-active-bg.png" width="250" alt="Активен портфейл с лична карта, шофьорска книжка и ЕЗОК"/><br/><sub><i>Активен портфейл · 3 документа + 18+</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/consent-bg.png" width="250" alt="Избор на данни за споделяне"/><br/><sub><i>Избирателно споделяне на данни</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/zkp-longfellow-native-bg.png" width="250" alt="Анонимна проверка 18+ с Longfellow ZKP"/><br/><sub><i>Анонимна проверка 18+ (Longfellow ZKP)</i></sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/zkp-longfellow-native-bg.png" width="260" alt="Доказателство 18+ без дата на раждане"/><br/><sub><i>Доказателство 18+ (Longfellow ZKP)</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/signing-bg.png" width="260" alt="Подписване на PDF документ"/><br/><sub><i>Подписване на PDF (PAdES)</i></sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/payment-sca-bg.png" width="260" alt="Потвърждение на плащане с два фактора"/><br/><sub><i>Потвърждение на плащане</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/android-verifier/verifier-result-bg.png" width="260" alt="Потвърдено пълнолетие на място"/><br/><sub><i>Проверка на място · 18+ потвърдено</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/signing-bg.png" width="250" alt="Подписване на PDF документ"/><br/><sub><i>Подписване на PDF (PAdES)</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/payment-sca-bg.png" width="250" alt="Потвърждение на плащане с два фактора и 6-цифрен ПИН"/><br/><sub><i>Потвърждение на плащане (2FA + ПИН)</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-verifier/verifier-result-bg.png" width="250" alt="Потвърдено пълнолетие на място"/><br/><sub><i>Проверка на място · 18+ потвърдено</i></sub></td>
   </tr>
 </table>
 
-### Уеб портали
-
-<p align="center">
-  <img src="media/screenshots/web-portals/verifier-waiting-bg.png" width="100%" alt="Уеб проверител — QR код и връзка за портфейла">
-  <br/>
-  <sub><i>Уеб проверител · OpenID4VP заявка с QR код и връзка за същото устройство</i></sub>
-</p>
-
-<p align="center">
-  <img src="media/screenshots/web-portals/operator-audit-bg.png" width="100%" alt="Операторски портал — одитен преглед">
-  <br/>
-  <sub><i>Операторски портал · преглед на одитните събития и регистъра на доверяващите се услуги</i></sub>
-</p>
-
-<details>
-<summary><b>Още екрани — Android портфейл, проверител на място и уеб портали</b></summary>
-<br/>
-
-#### Android портфейл — активиране, документи и настройки
+### Уеб портали и демо услуги
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/home-setup-bg.png" width="260" alt="Начален екран преди активиране"/><br/><sub><i>Начало · преди активиране</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/home-setup-en.png" width="260" alt="Начален екран на английски"/><br/><sub><i>Начален екран на английски</i></sub></td>
+    <td align="center" width="50%"><img src="media/screenshots/web-portals/verifier-home-bg.png" width="100%" alt="Уеб проверител — избор на проверка с ясна цел и срок за изтриване"/><br/><sub><i>Уеб проверител · ясни цел, получател и срок за изтриване</i></sub></td>
+    <td align="center" width="50%"><img src="media/screenshots/web-portals/operator-audit-bg.png" width="100%" alt="Операторски портал — одитен преглед"/><br/><sub><i>Операторски портал · одитен преглед и контрол на ролите</i></sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/activation-bg.png" width="260" alt="Активиране на портфейла"/><br/><sub><i>Активиране и възстановяване</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/settings-bg.png" width="260" alt="Настройки за поверителност"/><br/><sub><i>Защита на данните</i></sub></td>
+    <td align="center" width="50%"><img src="media/screenshots/web-portals/selfcare-migration-bg.png" width="100%" alt="Портал за самообслужване — възстановяване и прехвърляне"/><br/><sub><i>Портал за самообслужване · ключ за възстановяване и замяна</i></sub></td>
+    <td align="center" width="50%"><img src="media/screenshots/web-portals/psp-demo-bg.png" width="100%" alt="Потвърждение на плащане в реално време"/><br/><sub><i>Потвърждение на плащане · етапи и статус в реално време</i></sub></td>
+  </tr>
+</table>
+
+<details>
+<summary><b>Още екрани — документи, настройки, второ устройство, проверител на място и пощенска кутия</b></summary>
+<br/>
+
+#### Android портфейл — документи, активиране и разширени функции
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/documents-bg.png" width="240" alt="Лична карта, шофьорска книжка и ЕЗОК"/><br/><sub><i>Лична карта, шофьорска книжка и ЕЗОК</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/pid-detail-bg.png" width="240" alt="Преглед на лична карта и статус 18+"/><br/><sub><i>Лична карта и анонимно 18+</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/history-bg.png" width="240" alt="Локална история и криптиран експорт"/><br/><sub><i>Локална история и експорт</i></sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/documents-bg.png" width="260" alt="Дигитални документи"/><br/><sub><i>Лична карта, шофьорска книжка и ЕЗОК</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/pid-detail-bg.png" width="260" alt="Преглед на лични данни"/><br/><sub><i>Преглед на документ</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/full-hub-bg.png" width="240" alt="Разширени функции"/><br/><sub><i>Разширени функции</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/second-device-migration-bg.png" width="240" alt="Второ устройство и прехвърляне"/><br/><sub><i>Второ устройство и прехвърляне</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/w2w-proximity-bg.png" width="240" alt="Обмен между портфейли"/><br/><sub><i>Обмен между портфейли (QR)</i></sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/history-bg.png" width="260" alt="Локална история и криптиран експорт"/><br/><sub><i>Локална история и експорт</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/full-hub-bg.png" width="260" alt="Разширени функции"/><br/><sub><i>Разширени функции</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/settings-bg.png" width="240" alt="Настройки за поверителност"/><br/><sub><i>Настройки и поверителност</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/activation-bg.png" width="240" alt="Активиране на портфейла"/><br/><sub><i>Активиране и възстановяване</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/issuer-picker-bg.png" width="240" alt="Каталог на издателите"/><br/><sub><i>Каталог на издателите</i></sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/issuer-picker-bg.png" width="260" alt="Каталог на издателите"/><br/><sub><i>Каталог на издателите</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/w2w-proximity-bg.png" width="260" alt="Обмен между портфейли"/><br/><sub><i>Обмен между портфейли (QR)</i></sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/second-device-migration-bg.png" width="260" alt="Второ устройство и прехвърляне"/><br/><sub><i>Второ устройство и прехвърляне</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/android-wallet/zkp-age18-bg.png" width="260" alt="Заявка за потвърждение на пълнолетие"/><br/><sub><i>Заявка за пълнолетие 18+</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/home-setup-bg.png" width="240" alt="Начален екран преди активиране"/><br/><sub><i>Начало · преди активиране</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/home-setup-en.png" width="240" alt="Начален екран на английски"/><br/><sub><i>Начален екран (English)</i></sub></td>
+    <td align="center" width="33%"><img src="media/screenshots/android-wallet/zkp-age18-bg.png" width="240" alt="Съгласие за анонимна проверка 18+"/><br/><sub><i>Съгласие за проверка 18+</i></sub></td>
   </tr>
 </table>
 
@@ -99,37 +118,23 @@ BG Open Wallet е референтна реализация на цялата е
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="media/screenshots/android-verifier/verifier-home-bg.png" width="260" alt="Проверка на възраст на място"/><br/><sub><i>Проверка на място · 18+</i></sub></td>
-    <td align="center" width="50%"><img src="media/screenshots/android-verifier/verifier-refusal-bg.png" width="260" alt="Отказ поради непознат издател"/><br/><sub><i>Отказ при непознат издател</i></sub></td>
+    <td align="center" width="50%"><img src="media/screenshots/android-verifier/verifier-home-bg.png" width="250" alt="Проверка на възраст на място"/><br/><sub><i>Проверка на място · 18+</i></sub></td>
+    <td align="center" width="50%"><img src="media/screenshots/android-verifier/verifier-refusal-bg.png" width="250" alt="Отказ поради непознат издател"/><br/><sub><i>Отказ при непознат издател</i></sub></td>
   </tr>
 </table>
 
-#### Уеб портали
+#### Допълнителни уеб екрани
 
-<p align="center">
-  <img src="media/screenshots/web-portals/verifier-home-bg.png" width="100%" alt="Уеб проверител — начало"><br/>
-  <sub><i>Уеб проверител · ясни цел, получател и срок за изтриване</i></sub>
-</p>
-<p align="center">
-  <img src="media/screenshots/web-portals/operator-registrar-bg.png" width="100%" alt="Операторски портал — регистър на услугите"><br/>
-  <sub><i>Операторски портал · регистър на доверяващите се услуги</i></sub>
-</p>
-<p align="center">
-  <img src="media/screenshots/web-portals/selfcare-home-bg.png" width="100%" alt="Портал за управление — ключ за възстановяване"><br/>
-  <sub><i>Портал за управление · независим ключ за възстановяване</i></sub>
-</p>
-<p align="center">
-  <img src="media/screenshots/web-portals/selfcare-migration-bg.png" width="100%" alt="Портал за управление — прехвърляне"><br/>
-  <sub><i>Портал за управление · прехвърляне към ново устройство</i></sub>
-</p>
-<p align="center">
-  <img src="media/screenshots/web-portals/mailbox-viewer-bg.png" width="100%" alt="Пощенска кутия за известия"><br/>
-  <sub><i>Известия · достъп с еднократен код</i></sub>
-</p>
-<p align="center">
-  <img src="media/screenshots/web-portals/psp-demo-bg.png" width="100%" alt="Потвърждение на плащане"><br/>
-  <sub><i>Потвърждение на плащане · проследяване на статуса в реално време</i></sub>
-</p>
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="media/screenshots/web-portals/verifier-waiting-bg.png" width="100%" alt="Уеб проверител — QR код и връзка за портфейла"/><br/><sub><i>Уеб проверител · OpenID4VP заявка с QR код</i></sub></td>
+    <td align="center" width="50%"><img src="media/screenshots/web-portals/operator-registrar-bg.png" width="100%" alt="Операторски портал — регистър на услугите"/><br/><sub><i>Операторски портал · регистър на доверяващите се услуги</i></sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="media/screenshots/web-portals/selfcare-home-bg.png" width="100%" alt="Портал за управление — вход с ключ за достъп"/><br/><sub><i>Портал за управление · вход с ключ за достъп</i></sub></td>
+    <td align="center" width="50%"><img src="media/screenshots/web-portals/mailbox-viewer-bg.png" width="100%" alt="Пощенска кутия за известия"/><br/><sub><i>Известия · достъп с еднократен код и SMTP поддръжка</i></sub></td>
+  </tr>
+</table>
 
 </details>
 
@@ -137,26 +142,8 @@ BG Open Wallet е референтна реализация на цялата е
 
 - **Платформа:** SwiftUI за iOS 17+, написан изцяло на Swift 6 без външни зависимости.
 - **Хардуерна сигурност:** Secure Enclave (P-256) за ключовете и Apple App Attest за атестация на устройството.
-- **Възможности:** Активиране и възстановяване, лична карта, шофьорска книжка, Европейска здравна карта (ЕЗОК), анонимна проверка 18+, избирателно споделяне, подписване на PDF (PAdES), локална криптирана история, каталог на издателите, обмен между портфейли, потвърждаване на плащания и прехвърляне на второ устройство.
+- **Възможности:** Активиране и възстановяване, лична карта, шофьорска книжка, Европейска здравна карта (ЕЗОК), анонимна проверка 18+, избирателно споделяне, подписване на PDF (PAdES), локална криптирана история, каталог на издателите, обмен между портфейли, потвърждаване на плащания с личен ПИН и прехвърляне на второ устройство.
 - **Проект за Xcode:** [`apps/ios-wallet/BGOpenWallet.xcodeproj`](apps/ios-wallet/BGOpenWallet.xcodeproj) — отваря се директно на macOS с Xcode.
-
-## Архитектура
-
-Nginx служи като единствена публична входна точка през TLS 1.3 и обслужва статичните уеб портали, докато услугите на Kotlin обработват сесиите, атестацията на устройствата, издаването и проверката на документи. PostgreSQL 18 поддържа четири отделни бази (Keycloak, Wallet Provider, ABCA и PID) с изолирани роли. Сървърната проверка на Longfellow ZKP доказателствата се изпълнява в отделен ресурсно ограничен процес, а услугите на Go поддържат публичен криптографски регистър за прозрачност и независимо свидетелстване.
-
-<p align="center">
-  <img src="media/diagrams/topology.png" width="100%" alt="Мрежова и сървърна топология на BG Open Wallet">
-</p>
-
-<details>
-<summary><b>Пълна архитектура на екосистемата (39 компонента · 20 интеграции)</b></summary>
-<br/>
-
-<p align="center">
-  <img src="media/diagrams/architecture.png" width="100%" alt="Пълна архитектура на екосистемата BG Open Wallet">
-</p>
-
-</details>
 
 ## Бърз старт
 
@@ -173,7 +160,7 @@ node scripts/demo/run-synthetic-stack.mjs --smoke   # кратка провер�
 
 ### 2. Пълен локален стек с Docker
 
-Стартира цялата сървърна среда — Nginx с TLS 1.3, PostgreSQL 18, Keycloak, Kotlin и Go услуги. Изисква Docker Compose v2.24+, JDK 25, Node.js 24, Python 3, OpenSSL 3, `flock` и GNU `tar`.
+Стартира цялата сървърна среда — PostgreSQL 18 (4 бази), Keycloak, Kotlin и Go услуги и Nginx с TLS 1.3. Изисква Docker Compose v2.24+, JDK 25, Node.js 24, Python 3, OpenSSL 3, `flock` и GNU `tar`.
 
 ```sh
 ./infra/demo-stack/up.sh
@@ -200,10 +187,10 @@ open apps/ios-wallet/BGOpenWallet.xcodeproj
 
 ## Сигурност и поверителност
 
-- **Хардуерна защита на ключовете.** Криптографските ключове се генерират и пазят в Android Keystore / StrongBox и iOS Secure Enclave без възможност за изнасяне, с проверка на Android Key Attestation и Apple App Attest на сървъра; продукционната версия на Android портфейла се компилира отделно от тестовата с DEX проверка.
-- **Мрежова граница и уеб портали.** Външният трафик минава единствено през Nginx с TLS 1.3 (TLS 1.2 се отхвърля, `/internal/*` връща `404`), а услугите на Kotlin управляват сесиите със защитени `HttpOnly; Secure; SameSite` бисквитки и защита срещу CSRF.
-- **Разделени данни и права.** PostgreSQL 18 поддържа четири отделни бази за Keycloak, Wallet Provider, ABCA и PID с отделни роли с ограничени права. Операторският достъп е разделен по роли и защитен с Keycloak и WebAuthn.
-- **Zero-Knowledge доказателства.** На Android Longfellow създава доказателство за пълнолетие (18+) на устройството без разкриване на рождена дата или ЕГН. Сървърът го проверява в изолиран процес с ограничени ресурси. iOS използва хардуерно защитено доказателство за притежание на ключ P-256.
+- **Хардуерна защита на ключовете.** Криптографските ключове се генерират и пазят в Android Keystore / StrongBox и iOS Secure Enclave без възможност за изнасяне, с проверка на Android Key Attestation и Apple App Attest на сървъра; продукционната версия на Android портфейла се компилира отделно от тестовата с DEX проверка (`0` тестови маркера).
+- **Zero-Knowledge доказателства без проследяване.** На Android Longfellow (`longfellow-libzk-v1`) създава доказателство за пълнолетие (18+) на устройството без разкриване на рождена дата, ЕГН или подпис на издателя. Сървърът го проверява в изолиран процес с ограничени ресурси (512 MiB RAM, 5 s CPU).
+- **Разделени данни, права и прозрачност.** PostgreSQL 18 поддържа четири отделни бази (Keycloak, Wallet Provider, ABCA и PID) с изолирани роли; операторският достъп е разделен по роли и защитен с Keycloak WebAuthn; Go услугите поддържат публичен Merkle регистър за прозрачност и независимо свидетелстване.
+- **Мрежова граница и уеб портали.** Nginx с TLS 1.3 (TLS 1.2 се отхвърля, `/internal/*` връща `404`), а BFF услугите управляват сесиите със защитени `HttpOnly; Secure; SameSite` бисквитки, строг CSP и защита срещу CSRF.
 - **Поверителност на устройството.** Забрана за системни и облачни резервни копия, защита срещу заснемане на екрана, без копиране на чувствителни данни в клипборда, криптиран експорт на историята и незабавно изчистване на временните данни след проверка на място.
 
 ## Структура на хранилището
@@ -212,19 +199,15 @@ open apps/ios-wallet/BGOpenWallet.xcodeproj
 |---|---|
 | [`apps/`](apps) | Портфейли за Android и iOS, Android проверител на място, уеб проверител, операторски портал и портал за управление |
 | [`services/`](services) | Сървърни услуги на Kotlin (издаване, проверка, валидация, доверителен слой, каталог, регистри и инциденти) и Go услуги за прозрачност |
-| [`adapters/`](adapters) | Адаптери за електронна идентификация, трансгранично съпоставяне, известия, плащания и удостоверителни услуги |
+| [`adapters/`](adapters) | Адаптери за електронна идентификация, трансгранично съпоставяне, известия (вкл. SMTP), плащания и удостоверителни услуги |
 | [`packages/`](packages) | Споделени модели и политики, TypeScript SDK за доверяващи се услуги (`rp-sdk`) и помощни инструменти |
-| [`infra/`](infra) | Локален Docker стек, настройки за Keycloak, управление на ключове и одитна инфраструктура |
+| [`infra/`](infra) | Локален Docker стек, настройки за Keycloak, управление на ключове (PKCS#11) и одитна инфраструктура |
 | [`docs/`](docs/README.md) | Архитектура, потребителски сценарии, сигурност и нормативен анализ |
 | [`baseline/`](baseline/README.md) | Нормативна рамка, версии на стандартите и тестови профили |
 
 ## Допълнителна документация
 
 Всичко необходимо за първо запознаване е описано по-горе. Пълната архитектурна, техническа и нормативна документация е организирана в [`docs/`](docs/README.md):
-
-<details>
-<summary><b>Пълен указател на документацията</b></summary>
-<br/>
 
 | Тема | Връзка |
 |---|---|
@@ -239,8 +222,6 @@ open apps/ios-wallet/BGOpenWallet.xcodeproj
 | План за разработка | [Доставка](docs/delivery/README.md) · [Работни пакети](docs/delivery/work-packages.md) |
 | Европейски референтни хранилища | [Преглед](docs/upstream/README.md) · [Структура на upstream/](upstream/README.md) |
 | Примерни тестови профили | [Пълен профил](baseline/test-profiles/synthetic-full-v1.yaml) · [Начален профил](baseline/test-profiles/onboarding-synthetic-v1.yaml) |
-
-</details>
 
 ### Европейски референтни хранилища
 
