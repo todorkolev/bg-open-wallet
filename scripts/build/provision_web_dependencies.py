@@ -11,6 +11,7 @@ import os
 import re
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -317,6 +318,14 @@ def verified_bytes(artifact: Artifact, data: bytes) -> bytes:
     return data
 
 
+def _retry_delay(attempt: int, error: Exception) -> float:
+    if isinstance(error, urllib.error.HTTPError) and error.headers is not None:
+        retry_after = error.headers.get("Retry-After")
+        if retry_after is not None and retry_after.strip().isdigit():
+            return min(max(float(int(retry_after.strip())), 1.0), 30.0)
+    return float(min(2 ** attempt, 30))
+
+
 def download(artifact: Artifact) -> bytes:
     opener = urllib.request.build_opener(
         NoRedirectHandler(), urllib.request.HTTPSHandler(context=ssl.create_default_context())
@@ -326,7 +335,8 @@ def download(artifact: Artifact) -> bytes:
     )
     last_error: Exception | None = None
     data = b""
-    for _attempt in range(3):
+    max_attempts = 6
+    for attempt in range(max_attempts):
         try:
             with opener.open(request, timeout=90) as response:
                 if response.status != 200 or response.geturl() != artifact.url:
@@ -349,8 +359,18 @@ def download(artifact: Artifact) -> bytes:
                 break
         except ProvisioningError:
             raise
+        except urllib.error.HTTPError as error:
+            last_error = error
+            if error.code in {408, 429, 500, 502, 503, 504} and attempt + 1 < max_attempts:
+                time.sleep(_retry_delay(attempt, error))
+                continue
+            break
         except (OSError, ValueError, urllib.error.URLError) as error:
             last_error = error
+            if attempt + 1 < max_attempts:
+                time.sleep(_retry_delay(attempt, error))
+                continue
+            break
     if last_error is not None:
         fail(f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {last_error}")
     return verified_bytes(artifact, data)

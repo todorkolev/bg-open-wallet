@@ -197,6 +197,14 @@ def manifest_digest(catalog_path: Path, metadata_path: Path) -> str:
     return digest.hexdigest()
 
 
+def _retry_delay(attempt: int, error: Exception | None = None) -> float:
+    if isinstance(error, urllib.error.HTTPError) and error.headers is not None:
+        retry_after = error.headers.get("Retry-After")
+        if retry_after is not None and retry_after.strip().isdigit():
+            return min(max(float(int(retry_after.strip())), 1.0), 30.0)
+    return float(min(2 ** (attempt - 1), 16))
+
+
 def download(artifact: Artifact) -> bytes:
     google_first = (
         artifact.group in {"com.android", "com.google.android", "com.google.testing.platform"}
@@ -219,9 +227,10 @@ def download(artifact: Artifact) -> bytes:
     )
     not_found: list[str] = []
     last_error: str | None = None
+    max_attempts = 5
     for repository in repositories:
         url = f"{repository}/{artifact.relative_path.as_posix()}"
-        for attempt in range(1, 4):
+        for attempt in range(1, max_attempts + 1):
             request = urllib.request.Request(url, headers={"User-Agent": "bgow-verified-provisioner/1"})
             try:
                 with opener.open(request, timeout=60) as response:
@@ -236,22 +245,22 @@ def download(artifact: Artifact) -> bytes:
                     not_found.append(url)
                     break
                 last_error = f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {error}"
-                if error.code in {429, 500, 502, 503, 504} and attempt < 3:
-                    time.sleep(attempt)
+                if error.code in {408, 429, 500, 502, 503, 504} and attempt < max_attempts:
+                    time.sleep(_retry_delay(attempt, error))
                     continue
                 break
             except ProvisioningError as error:
                 if "redirect refused" in str(error):
                     last_error = str(error)
-                    if attempt < 3:
-                        time.sleep(attempt)
+                    if attempt < max_attempts:
+                        time.sleep(_retry_delay(attempt))
                         continue
                     break
                 raise
             except (OSError, ValueError, urllib.error.URLError) as error:
                 last_error = f"fetch failed for coordinate {artifact.coordinate}: {artifact.filename}: {error}"
-                if attempt < 3:
-                    time.sleep(attempt)
+                if attempt < max_attempts:
+                    time.sleep(_retry_delay(attempt))
                     continue
                 break
             if len(data) > MAX_ARTIFACT_BYTES:
