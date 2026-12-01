@@ -736,8 +736,13 @@ class SyntheticSupportReporting(
             if ("EXIF{" in text) {
                 throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
             }
-            val cleaned = redactText(text)
-            StoredAttachment(attachment.id, attachment.mediaType, cleaned.toByteArray(charset))
+            val (postStripText, finalCharset) = if (iterations > 0 && charset != Charsets.UTF_8) {
+                decodeAttachmentText(attachment.mediaType, text.toByteArray(charset))
+            } else {
+                text to charset
+            }
+            val cleaned = redactText(postStripText)
+            StoredAttachment(attachment.id, attachment.mediaType, cleaned.toByteArray(finalCharset))
         }
         return redacted.copy(payload = redacted.payload.copy(attachments = strippedAttachments))
     }

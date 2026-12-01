@@ -1199,6 +1199,31 @@ private fun testUtf8PlainTextAttachmentRedactionRegression() {
     requireThat(storedFallback.contentEquals(expectedFallback)) {
         "malformed UTF-8 text/plain fallback did not preserve prefix or redact ASCII email"
     }
+
+    // 4. Re-decode as UTF-8 after EXIF stripping when non-UTF-8 bytes lived inside EXIF{...} or split a multi-byte char.
+    val exifInvalidBytes = "user@пример.бг EXIF{".toByteArray(Charsets.UTF_8) +
+        byteArrayOf(0xFF.toByte()) +
+        "}".toByteArray(Charsets.UTF_8)
+    val exifSplitCharBytes = "user@".toByteArray(Charsets.UTF_8) +
+        byteArrayOf(0xD0.toByte()) +
+        "EXIF{gps=1}".toByteArray(Charsets.US_ASCII) +
+        byteArrayOf(0xBF.toByte()) +
+        "ример.бг".toByteArray(Charsets.UTF_8)
+    listOf("exif-invalid.txt" to exifInvalidBytes, "exif-split.txt" to exifSplitCharBytes).forEachIndexed { idx, (name, raw) ->
+        val s = service()
+        val att = SuppliedAttachment(
+            id = name,
+            mediaType = "text/plain",
+            content = raw,
+            metadata = emptyMap(),
+            contentClass = SuppliedContentClass.USER_SELECTED_ATTACHMENT,
+        )
+        val acc = accepted(s.submit(request(s, "request-post-strip-utf8-$idx", suppliedAttachments = listOf(att))))
+        val stored = requireNotNull(s.snapshot(acc.handle)?.payload).attachments.single().content().toString(Charsets.UTF_8)
+        requireThat("пример.бг" !in stored && "user@" !in stored && "[REDACTED]" in stored) {
+            "post-EXIF-strip UTF-8 email bypass survived in $name: $stored"
+        }
+    }
 }
 
 private fun testControlMatrixClosure() {
