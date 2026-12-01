@@ -452,6 +452,16 @@ internal fun resultExpiryGovernedByResultTtl() {
         check(failure is VerifierRefusal && failure.code == RefusalCode.RESULT_EXPIRED) {
             "expected RESULT_EXPIRED at 900s result TTL, got $failure"
         }
+
+        // 4. Advance past request.expiresAt + REPLAY_TTL_SECONDS (300 + 86_400 = 86_700s), still before
+        //    result.expiresAt + REPLAY_TTL_SECONDS (910 + 86_400 = 87_310s): deliveredResultExpiry keeps
+        //    pollableResultId as RESULT_ALREADY_DELIVERED instead of falling back to REQUEST_NOT_FOUND.
+        clock.advance(85_900) // now t=86_810s (in (86_700, 87_310))
+        backend.purgeExpired()
+        val postRequestWindowTake = runCatching { backend.takeResult(pollableResultId) }.exceptionOrNull()
+        check(postRequestWindowTake is VerifierRefusal && postRequestWindowTake.code == RefusalCode.RESULT_ALREADY_DELIVERED) {
+            "expected RESULT_ALREADY_DELIVERED past request.expiresAt + REPLAY_TTL_SECONDS, got $postRequestWindowTake"
+        }
     }
 }
 

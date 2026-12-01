@@ -288,9 +288,9 @@ class Pkcs11KeyBroker(
      * compare-and-swap, failure cleanup and expiry all end here. The token object goes first, then the durable
      * record, so a crash between them leaves only a recorded key without an object (refused, never reused).
      */
-    private fun endLife(life: KeyLife, how: KeyLifeEnd) {
+    private fun endLife(life: KeyLife, how: KeyLifeEnd): Boolean {
         synchronized(lifeLock) {
-            if (life.end != null) return
+            if (life.end != null) return false
             try { token.destroyIfPresent(life.keyId) }
             catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
             keys.remove(life.keyId)?.status?.set(KeyStatus.DESTROYED)
@@ -298,6 +298,7 @@ class Pkcs11KeyBroker(
             life.end = how
             pending -= life.keyId
             persistLife(life)
+            return true
         }
     }
 
@@ -1287,9 +1288,8 @@ class Pkcs11KeyBroker(
             if (lease.digest.get() != ciphertextDigestHex || !ciphertextDigestHex.matches(Regex("[0-9a-f]{64}"))) {
                 refused(KeyBrokerRefusalReason.CIPHERTEXT_ALREADY_BOUND)
             }
-            if (!key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.DESTROYED)) return false
-            endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
-            return true
+            if (key.status.get() != KeyStatus.CURRENT) return false
+            return endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
         }
     }
 
@@ -1298,8 +1298,8 @@ class Pkcs11KeyBroker(
         if (existing != null) {
             val key = authorised(svid, keyId, purpose, domain)
             if (key.definition.keyClass != KeyClass.PER_RECORD_AEAD_AES256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
-            if (!key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
+            if (key.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+            if (!endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
             return true
         }
         val pendingLife = lives[keyId]?.takeIf { it.end == null && it.keyClass == KeyClass.PER_RECORD_AEAD_AES256 }
@@ -1400,9 +1400,14 @@ class Pkcs11KeyBroker(
             if (!identityMatches(svid, domain, key.definition) ||
                 !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId, key.versionId)) return false
             if (key.tokenObjectId == nextTrustObjectId) {
-                temporal?.abort()
+                if (temporal?.phase() == TemporalPhase.SEALED) {
+                    refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                }
                 try { token.destroyPrivateRetainingPublic(nextTrustObjectId) }
                 catch (failure: Exception) { refused(KeyBrokerRefusalReason.AUTHENTICATION_FAILED, failure) }
+                if (temporal != null && temporal.phase() != TemporalPhase.ABORTED) {
+                    temporal.abort()
+                }
                 key.status.set(KeyStatus.DESTROYED)
                 return true
             }
