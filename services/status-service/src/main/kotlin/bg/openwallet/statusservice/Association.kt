@@ -54,7 +54,7 @@ class InMemoryAssociationRepository : AssociationRepository {
             val lastCheck = lastChecks.getValue(association.associationId)
             val deadline = lastCheck.plus(LIFECYCLE_CASCADE_SLA)
             DueAssociation(association, deadline).takeIf { !lastCheck.isAfter(checkCutoff) }
-        }.take(limit)
+        }.sortedWith(compareBy<DueAssociation> { it.deadline }.thenBy { it.association.associationId }).take(limit)
     }
 
     @Synchronized override fun completeValidCheck(associationId: String, at: Instant) {

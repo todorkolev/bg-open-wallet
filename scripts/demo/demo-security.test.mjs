@@ -590,6 +590,44 @@ test("stopChrome skips wait for exited processes, escalates SIGTERM to SIGKILL, 
   await stopChrome({ browser: stubborn, cdp: { close() {} }, profile: stubbornProfile });
   assert.equal(stubborn.signalCode, "SIGKILL", "stopChrome must escalate to SIGKILL after timeout");
   assert.equal(existsSync(stubbornProfile), false, "profile directory must be removed after SIGKILL");
+
+  // 3. Failed spawn (pid: undefined) removes temp profile immediately without waiting or killing.
+  const noPidProfile = await mkdtemp(join(tmpdir(), "bgow-demo-005-nopid-"));
+  let killCalled = false;
+  const noPidStart = Date.now();
+  await stopChrome({
+    browser: {
+      pid: undefined,
+      exitCode: null,
+      signalCode: null,
+      kill() { killCalled = true; return false; },
+      once() { throw new Error("must not register exit listener when pid is undefined"); },
+      off() {},
+    },
+    cdp: { close() {} },
+    profile: noPidProfile,
+  });
+  assert.equal(killCalled, false, "stopChrome must not call kill when pid is undefined");
+  assert.ok(Date.now() - noPidStart < 1_000, "stopChrome must not wait when pid is undefined");
+  assert.equal(existsSync(noPidProfile), false, "profile directory must be removed when pid is undefined");
+
+  // 4. Process whose kill('SIGTERM') returns false does not wait for an exit event.
+  const deadSignalProfile = await mkdtemp(join(tmpdir(), "bgow-demo-005-killfalse-"));
+  const deadSignalStart = Date.now();
+  await stopChrome({
+    browser: {
+      pid: 999_999,
+      exitCode: null,
+      signalCode: null,
+      kill() { return false; },
+      once() { throw new Error("must not await exit when kill('SIGTERM') returns false"); },
+      off() {},
+    },
+    cdp: { close() {} },
+    profile: deadSignalProfile,
+  });
+  assert.ok(Date.now() - deadSignalStart < 1_000, "stopChrome must not wait when kill returns false");
+  assert.equal(existsSync(deadSignalProfile), false, "profile directory must be removed when kill returns false");
 });
 
 test("startPortalFixture honors AbortSignal before spawn and during startup", async (t) => {

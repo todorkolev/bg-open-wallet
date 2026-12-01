@@ -67,7 +67,7 @@ ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/w
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/WalletJourney.kt	100644	6aa72a08f2d195c3d48a3f33c0b6dfac0ff566b44278a91cb31af350109c1473
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/WalletLabels.kt	100644	ed1b6fb76eb0a90da609059918fe78f4d0d220f436cba7cc422f550b2f83757a
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/WalletScreens.kt	100644	ec1ee9fa03b5453c015fdb7a0f9b7290c651e9b747411f695830ab2849468a6f
-ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/WalletSession.kt	100644	39301f34dc324373bfaf63963dbdf9f7e85246bc436cc079a856fde83fba3c39
+ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/WalletSession.kt	100644	336d5b9a64a446ece75a8855b3fd12dd107bc42c66dbd69c04152fb9250a909d
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/WalletTheme.kt	100644	3d522ee7ba7ec844c01ddc2994f4f1025f372eda6cdd992f86291377edd6e73a
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/WalletWindowProtection.kt	100644	f35e4125eee21928c74cda8681f6046a0be7d1d0704b58e2d1b9667bf1f3f231
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/WalletWire.kt	100644	4f7e00ec9409df31f9c63a3c28eaaa13936d7cfd633baac40a598ac93dffab7f
@@ -77,7 +77,7 @@ ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/w
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/net/LiveConnection.kt	100644	71d690e5cd1c96927b3abb6f24e460a0985d7c14e355769f1aebd48bb9c3fce2
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/net/LiveDeferredMembership.kt	100644	1a5a91c5496d584e1a2af284b323d4a3b4300a09a6d85e2d74d2b7183e807787
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/net/LivePreferences.kt	100644	6125d9ecc280a43d7bf4a8e640c1454047cd500b3dc7fe8fda683f6e66ebd1df
-ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/net/LiveSyntheticHttpGateway.kt	100644	7236976b221dde2f98202d79ccb15c1b19734b956bd0cd2829e034397c2ca92f
+ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/net/LiveSyntheticHttpGateway.kt	100644	23c22348b7e469e1c0d94fc08b830f2912ed3c6d102fe00edf1c857632652504
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/net/WalletProviderTransport.kt	100644	dd96cbc4a37042038a4ba843f85fe10dc8dfa7af1549e8099b645f0fce7d0135
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/storage/EncryptedWalletStorage.kt	100644	6a625602e832a311c9edab56fb546add7f80d466088cd4ee9dda32695abef780
 ANDROID_WALLET	apps/android-wallet	app/src/main/kotlin/bg/openwallet/synthetic/wallet/zkp/LongfellowAndroidProver.kt	100644	95217f96e84813f64df1d4f91d407bc369f6371096fff8efc34981cfb2bc8822
@@ -142,7 +142,7 @@ ANDROID_WALLET	apps/android-wallet	app/src/syntheticDebug/res/xml/network_securi
 ANDROID_WALLET	apps/android-wallet	app/src/syntheticRelease/kotlin/bg/openwallet/synthetic/wallet/WalletWindowStatus.kt	100644	53ec8e08c7b1224318afe5801537dfcb4cfcaded8bcd5ebdb87aeab036a89fcd
 ANDROID_WALLET	apps/android-wallet	app/src/syntheticRelease/kotlin/bg/openwallet/synthetic/wallet/net/SyntheticLoopback.kt	100644	de3b62ac3975dd9dcbbe0bb944ee086ed4f7da18cded94f5289183dd98b1dd34
 ANDROID_WALLET	apps/android-wallet	app/src/test/kotlin/bg/openwallet/synthetic/wallet/PlatformSigningPromptTest.kt	100644	eefac905076a34defda97b03e344631a3403aebb9de7487577fc0e21361c98b4
-ANDROID_WALLET	apps/android-wallet	app/src/test/kotlin/bg/openwallet/synthetic/wallet/WalletShellTest.kt	100644	8c4a83ea4e682dc3824e54f1773614a0630476654597cc2a3a9f151f140f937e
+ANDROID_WALLET	apps/android-wallet	app/src/test/kotlin/bg/openwallet/synthetic/wallet/WalletShellTest.kt	100644	0a32a598c7f2351055c227e4042f4dd5a24a181bc782ea56c1e50eea2e92a1fd
 ANDROID_WALLET	apps/android-wallet	app/src/testProduction/kotlin/bg/openwallet/synthetic/wallet/PhysicalWalletKeysTest.kt	100644	3bbbd74a7e3b0fbf04ef188468353a379abc689ae334e5b6632ec66b97f9f29b
 ANDROID_WALLET	apps/android-wallet	app/src/testProduction/kotlin/bg/openwallet/synthetic/wallet/ProductionBoundaryTest.kt	100644	3ffb360e4a301d646bf24c1a02f0a789ca4af0ab1f16b31e53b6fe4a919a09ae
 ANDROID_WALLET	apps/android-wallet	app/src/testProduction/resources/attestation/1-1.pem	100644	efbcdaf2c501ab1db63d14d8dfd9b7b5ba306d000b1e15b5f9d7fa3c691323dc
@@ -152,7 +152,7 @@ ANDROID_WALLET	apps/android-wallet	app/src/testProduction/resources/attestation/
 ANDROID_WALLET	apps/android-wallet	app/src/testProduction/resources/attestation/activation-leaf.pem	100644	f301ee13db83f28b650645cde37faaee1b48c2a6ee823d8c7ac8d5992bf6ed0d
 ANDROID_WALLET	apps/android-wallet	app/src/testProduction/resources/attestation/activation-root.pem	100644	1b70de1929f626e70717ea06933eb692a82d14a9245607c8b0e6b623ebd0a584
 ANDROID_WALLET	apps/android-wallet	app/src/testProduction/resources/attestation/root.pem	100644	fbf5395db6250aeece26e46b9a10fbbf6bef9a4af6c6da8862d3c84b341770af
-ANDROID_WALLET	apps/android-wallet	app/src/testSynthetic/kotlin/bg/openwallet/synthetic/wallet/LiveSyntheticHttpGatewayTest.kt	100644	168e1cb53b93c26301dd7fe9f7cf3595c3dca05d66e829f754bf08d64728533c
+ANDROID_WALLET	apps/android-wallet	app/src/testSynthetic/kotlin/bg/openwallet/synthetic/wallet/LiveSyntheticHttpGatewayTest.kt	100644	0751836bf882474a19674d78100af92a450f1807bc7ae1555bd04b5e417f0c27
 ANDROID_WALLET	apps/android-wallet	app/src/testSynthetic/kotlin/bg/openwallet/synthetic/wallet/SyntheticDemoGatewayTest.kt	100644	c8006e3b9e79ec35a4ee8e91c55e6ed4043f3fea758dabc71827eb661c41cbb8
 ANDROID_WALLET	apps/android-wallet	app/src/testSynthetic/kotlin/bg/openwallet/synthetic/wallet/SyntheticFullGatewayTest.kt	100644	a7519d6bd103624dbf0186f5d3c2e28a16311dc2186125269de596c3d07a1eca
 ANDROID_WALLET	apps/android-wallet	app/src/testSynthetic/kotlin/bg/openwallet/synthetic/wallet/WalletSecurityTest.kt	100644	b21009c5fab60de826cf1dc0f49bbc6b7fafc59bd50b16c3ba42669ca998b0e1

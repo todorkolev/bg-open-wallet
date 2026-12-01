@@ -2,6 +2,9 @@ package bg.openwallet.adapters.support
 
 import java.net.URI
 import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Duration
@@ -666,7 +669,7 @@ class SyntheticSupportReporting(
         val suppliedText = buildList {
             request.fields.forEach { add(it.value) }
             request.attachments.forEach { attachment ->
-                add(attachment.content().toString(Charsets.ISO_8859_1))
+                add(decodeAttachmentText(attachment.mediaType, attachment.content()).first)
                 attachment.metadata().forEach { (key, value) ->
                     add(key)
                     add(value)
@@ -705,7 +708,7 @@ class SyntheticSupportReporting(
             field.id to clean
         }
         val attachments = request.attachments.map { attachment ->
-            val original = attachment.content().toString(Charsets.ISO_8859_1)
+            val (original, charset) = decodeAttachmentText(attachment.mediaType, attachment.content())
             val clean = redactText(original)
             prohibitedContentDetected = prohibitedContentDetected || containsProhibitedContent(original)
             attachment.metadata().forEach { (metadataKey, metadataValue) ->
@@ -713,14 +716,15 @@ class SyntheticSupportReporting(
                     containsProhibitedContent(metadataKey) ||
                     containsProhibitedContent(metadataValue)
             }
-            StoredAttachment(attachment.id, attachment.mediaType, clean.toByteArray(Charsets.ISO_8859_1))
+            StoredAttachment(attachment.id, attachment.mediaType, clean.toByteArray(charset))
         }
         return RedactionResult(SanitizedPayload(fields, attachments), prohibitedContentDetected)
     }
 
     private fun stripMetadata(redacted: RedactionResult): RedactionResult {
         val strippedAttachments = redacted.payload.attachments.map { attachment ->
-            var text = attachment.content().toString(Charsets.ISO_8859_1)
+            val (decoded, charset) = decodeAttachmentText(attachment.mediaType, attachment.content())
+            var text = decoded
             var iterations = 0
             while (SYNTHETIC_EXIF_REGEX.containsMatchIn(text)) {
                 if (iterations >= MAX_METADATA_STRIP_ITERATIONS) {
@@ -733,7 +737,7 @@ class SyntheticSupportReporting(
                 throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
             }
             val cleaned = redactText(text)
-            StoredAttachment(attachment.id, attachment.mediaType, cleaned.toByteArray(Charsets.ISO_8859_1))
+            StoredAttachment(attachment.id, attachment.mediaType, cleaned.toByteArray(charset))
         }
         return redacted.copy(payload = redacted.payload.copy(attachments = strippedAttachments))
     }
@@ -742,11 +746,27 @@ class SyntheticSupportReporting(
         val residual = redacted.payload.fields.values.any { value ->
             containsProhibitedContent(value) || containsProhibitedMarker(value) || value.contains(SYNTHETIC_BAD_SIGNATURE)
         } || redacted.payload.attachments.any { attachment ->
-            val text = attachment.content().toString(Charsets.ISO_8859_1)
+            val (text, _) = decodeAttachmentText(attachment.mediaType, attachment.content())
             containsProhibitedContent(text) || containsProhibitedMarker(text) || text.contains(SYNTHETIC_BAD_SIGNATURE)
         }
         if (redacted.prohibitedContentDetected || residual) {
             throw RequestRefused(SupportRefusal.PROHIBITED_CONTENT)
+        }
+    }
+
+    private fun decodeAttachmentText(mediaType: String, bytes: ByteArray): Pair<String, Charset> {
+        if (mediaType != "text/plain") {
+            return bytes.toString(Charsets.ISO_8859_1) to Charsets.ISO_8859_1
+        }
+        return try {
+            val decoded = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+            decoded to Charsets.UTF_8
+        } catch (_: CharacterCodingException) {
+            bytes.toString(Charsets.ISO_8859_1) to Charsets.ISO_8859_1
         }
     }
 

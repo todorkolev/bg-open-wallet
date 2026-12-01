@@ -45,6 +45,7 @@ private val TESTS: Map<String, () -> Unit> = linkedMapOf(
     "portal-kotlin-bff-pid-session-csrf-and-typed-results" to ::verifierBffPid,
     "portal-kotlin-bff-static-assets" to ::verifierBffStaticAssets,
     "result-expiry-governed-by-result-ttl" to ::resultExpiryGovernedByResultTtl,
+    "svc01-strict-json-unicode-escape" to ::strictJsonUnicodeEscape,
 ) + fullPresentationTests
 
 fun main(args: Array<String>) {
@@ -701,4 +702,18 @@ private fun topLevelKeys(json: String): Set<String> {
         index += 1
     }
     return keys
+}
+
+private fun strictJsonUnicodeEscape() {
+    check(StrictJson.value("\"\\u0041\\u00e9\\u00E9\"".toByteArray(StandardCharsets.UTF_8)) == "A\u00e9\u00e9") {
+        "valid 4-hex-digit unicode escapes must be accepted"
+    }
+    for (malformed in listOf("\"\\u+041\"", "\"\\u-001\"", "\"\\u004g\"", "\"\\u 041\"")) {
+        val failure = runCatching {
+            StrictJson.value(malformed.toByteArray(StandardCharsets.UTF_8))
+        }.exceptionOrNull()
+        check(failure is IllegalArgumentException && failure.message == "invalid JSON unicode escape") {
+            "expected invalid JSON unicode escape for $malformed, got $failure"
+        }
+    }
 }

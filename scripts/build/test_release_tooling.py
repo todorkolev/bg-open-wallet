@@ -10546,6 +10546,144 @@ class LockIndexAndOciTests(unittest.TestCase):
                     media_type="application/vnd.oci.image.layer.v1.tar",
                 )
 
+    def test_oci_whiteouts_apply_only_to_lower_layers_and_require_directory_ancestors(
+        self,
+    ) -> None:
+        profile_bytes = b'{"profile":"fixture"}'
+        source_commit = "1f2e3d4c5b6a798807162534435261708f9e0d1c"
+        profile_digest = canonical.sha256_hex(profile_bytes)
+
+        def build_closure(
+            uncompressed_layers: list[bytes],
+        ) -> tuple[bytes, bytes, dict[str, bytes]]:
+            compressed_layers = [
+                gzip.compress(raw, mtime=0) for raw in uncompressed_layers
+            ]
+            layer_digests = [
+                "sha256:" + canonical.sha256_hex(blob) for blob in compressed_layers
+            ]
+            config = {
+                "architecture": "amd64",
+                "os": "linux",
+                "config": {
+                    "User": "65532:65532",
+                    "Env": [],
+                    "Entrypoint": [oci.ENTRYPOINT],
+                    "Cmd": [],
+                    "WorkingDir": oci.WORKING_DIR,
+                    "Labels": {
+                        "org.opencontainers.image.revision": source_commit,
+                        "org.opencontainers.image.version": "1.0.0",
+                        "bg.open-wallet.artifact-id": "oci-wallet-provider",
+                        "bg.open-wallet.active-local-profile-manifest-sha256": profile_digest,
+                    },
+                },
+                "rootfs": {
+                    "type": "layers",
+                    "diff_ids": [
+                        "sha256:" + canonical.sha256_hex(raw)
+                        for raw in uncompressed_layers
+                    ],
+                },
+                "history": [],
+            }
+            config_raw = canonical.canonicalize(config)
+            manifest_raw = canonical.canonicalize(
+                {
+                    "schemaVersion": 2,
+                    "mediaType": oci.MANIFEST_MEDIA_TYPE,
+                    "config": {
+                        "mediaType": oci.CONFIG_MEDIA_TYPE,
+                        "digest": "sha256:" + canonical.sha256_hex(config_raw),
+                        "size": len(config_raw),
+                    },
+                    "layers": [
+                        {
+                            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                            "digest": digest,
+                            "size": len(blob),
+                        }
+                        for digest, blob in zip(layer_digests, compressed_layers)
+                    ],
+                }
+            )
+            return manifest_raw, config_raw, dict(zip(layer_digests, compressed_layers))
+
+        # (a) Same-layer whiteout must not erase a symlink defined in the same layer.
+        same_layer = _ustar(
+            [
+                {
+                    "path": "opt/bgow/bin",
+                    "type": tarfile.SYMTYPE,
+                    "linkname": "/evil",
+                },
+                {"path": "opt/bgow/.wh.bin", "mode": 0o600},
+                {
+                    "path": "opt/bgow/bin/entrypoint",
+                    "mode": 0o555,
+                    "content": b"#!/bin/sh\n",
+                },
+                {
+                    "path": "opt/bgow/profile/active-local-profile-manifest.json",
+                    "mode": 0o444,
+                    "content": profile_bytes,
+                },
+            ]
+        )
+        manifest_raw, config_raw, layers = build_closure([same_layer])
+        with self.assertRaisesRegex(CanonicalError, "is not a directory"):
+            oci.validate_image_closure(
+                manifest_raw,
+                config_raw=config_raw,
+                layer_blobs_by_digest=layers,
+                artifact_id="oci-wallet-provider",
+                source_commit=source_commit,
+                release_version="1.0.0",
+                active_local_profile_manifest_sha256=profile_digest,
+                active_local_profile_manifest_bytes=profile_bytes,
+            )
+
+        # (b) Whiteout beneath a lower-layer symlink ancestor must be rejected.
+        base_with_symlink = _ustar(
+            [
+                {
+                    "path": "opt/bgow/alias",
+                    "type": tarfile.SYMTYPE,
+                    "linkname": "/evil",
+                },
+                {
+                    "path": "opt/bgow/bin/entrypoint",
+                    "mode": 0o555,
+                    "content": b"#!/bin/sh\n",
+                },
+                {
+                    "path": "opt/bgow/profile/active-local-profile-manifest.json",
+                    "mode": 0o444,
+                    "content": profile_bytes,
+                },
+            ]
+        )
+        for whiteout_path in (
+            "opt/bgow/alias/.wh.entrypoint",
+            "opt/bgow/alias/.wh..wh..opq",
+        ):
+            with self.subTest(whiteout_path=whiteout_path):
+                upper_whiteout = _ustar([{"path": whiteout_path, "mode": 0o600}])
+                manifest_raw, config_raw, layers = build_closure(
+                    [base_with_symlink, upper_whiteout]
+                )
+                with self.assertRaisesRegex(CanonicalError, "is not a directory"):
+                    oci.validate_image_closure(
+                        manifest_raw,
+                        config_raw=config_raw,
+                        layer_blobs_by_digest=layers,
+                        artifact_id="oci-wallet-provider",
+                        source_commit=source_commit,
+                        release_version="1.0.0",
+                        active_local_profile_manifest_sha256=profile_digest,
+                        active_local_profile_manifest_bytes=profile_bytes,
+                    )
+
 
 class ArchiveSafetyTests(unittest.TestCase):
     def test_osv_refuses_ambiguous_end_records_and_unaccounted_members(self) -> None:

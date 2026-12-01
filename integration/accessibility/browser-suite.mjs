@@ -134,9 +134,9 @@ async function launchChrome() {
 
 export async function stopChrome(chrome) {
   chrome.cdp?.close();
-  if (chrome.browser && chrome.browser.exitCode === null && chrome.browser.signalCode === null) {
-    chrome.browser.kill("SIGTERM");
-    if (chrome.browser.exitCode === null && chrome.browser.signalCode === null) {
+  if (chrome.browser?.pid != null && chrome.browser.exitCode === null && chrome.browser.signalCode === null) {
+    const signalled = chrome.browser.kill("SIGTERM");
+    if (signalled && chrome.browser.exitCode === null && chrome.browser.signalCode === null) {
       await new Promise((resolve) => {
         const onExit = () => { clearTimeout(timeout); resolve(); };
         const timeout = setTimeout(() => {

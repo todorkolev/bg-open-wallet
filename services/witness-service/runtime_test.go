@@ -814,3 +814,79 @@ func TestArchiveObserveRejectsUnchainedAndNonTipPredecessor(t *testing.T) {
 		t.Fatalf("unexpected recovered heads: heads=%v err=%v", heads, err)
 	}
 }
+
+func TestArchiveObserveRejectsMismatchedIdentityWithoutCorruptingDisk(t *testing.T) {
+	archive, err := OpenArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+
+	origin := "bg-open-wallet.test/release-transparency/run"
+	leafA := LeafHash([]byte("manifest-a"))
+	leafB := LeafHash([]byte("manifest-b"))
+	rootAB := NodeHash(leafA, leafB)
+	headA := TreeHead{Origin: origin, Size: 1, Root: leafA}
+	headAB := TreeHead{Origin: origin, Size: 2, Root: rootAB}
+	artifact := ArtifactIdentity{
+		Version: "1.0.0", BuildID: "1", SourceCommit: "0123456789abcdef0123456789abcdef01234567",
+		ArtifactSetDigest: digest([]byte("artifact-set")), ImplementationLockIndexDigest: digest([]byte("lock-index")), CandidateCutRecordDigest: digest([]byte("cut-record")),
+	}
+	releaseA := AcceptedRelease{
+		Sequence: 0, ManifestDigest: digest([]byte("a")), BundleDigest: digest([]byte("bundle-a")),
+		ApplicationID: "bg.openwallet.synthetic.r0123456789abcdef.wallet", SignerIdentity: digest([]byte("manifest-signer")), Artifact: artifact,
+		ArtifactOriginSequence: 0, ArtifactOriginManifestDigest: digest([]byte("a")), ArtifactOriginBundleDigest: digest([]byte("bundle-a")),
+	}
+	releaseB := AcceptedRelease{
+		Sequence: 1, ManifestDigest: digest([]byte("b")), BundleDigest: digest([]byte("bundle-b")),
+		ApplicationID: releaseA.ApplicationID, SignerIdentity: releaseA.SignerIdentity, Artifact: artifact,
+		ArtifactOriginSequence: 0, ArtifactOriginManifestDigest: releaseA.ManifestDigest, ArtifactOriginBundleDigest: releaseA.BundleDigest,
+	}
+	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+
+	if err := archive.Observe(Observation{
+		Head: headA, ManifestDigest: releaseA.ManifestDigest, NoteDigest: digest([]byte("note-a")),
+		Accepted: releaseA,
+	}, now); err != nil {
+		t.Fatalf("genesis observe failed: %v", err)
+	}
+
+	wrongApp := releaseB
+	wrongApp.ApplicationID = "bg.openwallet.synthetic.rfedcba9876543210.wallet"
+	if err := archive.Observe(Observation{
+		Head: headAB, ManifestDigest: wrongApp.ManifestDigest, NoteDigest: digest([]byte("note-b-app")),
+		Accepted: wrongApp, Previous: &headA, ConsistencyPath: [][32]byte{leafB},
+	}, now.Add(time.Minute)); !errors.Is(err, errObservationConflict) {
+		t.Fatalf("direct Observe with mismatched ApplicationID: expected errObservationConflict, got %v", err)
+	}
+
+	wrongSigner := releaseB
+	wrongSigner.SignerIdentity = digest([]byte("other-manifest-signer"))
+	if err := archive.Observe(Observation{
+		Head: headAB, ManifestDigest: wrongSigner.ManifestDigest, NoteDigest: digest([]byte("note-b-signer")),
+		Accepted: wrongSigner, Previous: &headA, ConsistencyPath: [][32]byte{leafB},
+	}, now.Add(2*time.Minute)); !errors.Is(err, errObservationConflict) {
+		t.Fatalf("direct Observe with mismatched SignerIdentity: expected errObservationConflict, got %v", err)
+	}
+
+	// Rejected observations must not write size-2 history record or corrupt recovery.
+	if _, err := os.Stat(archive.historyPath(origin, headAB.Size)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rejected observation left history file on disk: %v", err)
+	}
+	heads, err := archive.Recover(origin)
+	if err != nil || len(heads) != 1 || heads[0] != headA {
+		t.Fatalf("archive corrupted after rejected observations: heads=%v err=%v", heads, err)
+	}
+
+	// A subsequent valid observation still advances cleanly.
+	if err := archive.Observe(Observation{
+		Head: headAB, ManifestDigest: releaseB.ManifestDigest, NoteDigest: digest([]byte("note-b")),
+		Accepted: releaseB, Previous: &headA, ConsistencyPath: [][32]byte{leafB},
+	}, now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("valid observe after rejected mismatched identities failed: %v", err)
+	}
+	heads, err = archive.Recover(origin)
+	if err != nil || len(heads) != 2 || heads[0] != headA || heads[1] != headAB {
+		t.Fatalf("unexpected recovered heads after valid advance: heads=%v err=%v", heads, err)
+	}
+}

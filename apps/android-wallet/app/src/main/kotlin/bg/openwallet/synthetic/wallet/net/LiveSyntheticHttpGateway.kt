@@ -22,6 +22,9 @@ import java.time.format.DateTimeParseException
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.net.ssl.HttpsURLConnection
@@ -340,19 +343,31 @@ internal class LiveSyntheticHttpGateway(
         val request = fetchPresentation(ref)
         val result = try { authorizer.admit(ref, request) } finally { request.fill(0) }
         if (result is DisclosureRequest.Consent) {
-            val accepted = presentationLock.withLock {
-                if (disclosureRevision == epoch) {
-                    activePresentation = ActivePresentation(ref, result.id)
-                    true
-                } else {
-                    false
+            var denied = false
+            try {
+                val accepted = presentationLock.withLock {
+                    if (disclosureRevision == epoch && currentCoroutineContext().isActive) {
+                        activePresentation = ActivePresentation(ref, result.id)
+                        true
+                    } else {
+                        false
+                    }
                 }
-            }
-            if (!accepted) {
-                withContext(NonCancellable) {
-                    runCatching { authorizer.deny(result.id) }
+                if (!accepted) {
+                    denied = true
+                    withContext(NonCancellable) {
+                        runCatching { authorizer.deny(result.id) }
+                    }
+                    currentCoroutineContext().ensureActive()
+                    throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
                 }
-                throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+            } catch (cancelled: CancellationException) {
+                if (!denied) {
+                    withContext(NonCancellable) {
+                        runCatching { authorizer.deny(result.id) }
+                    }
+                }
+                throw cancelled
             }
         }
         return result
@@ -374,15 +389,17 @@ internal class LiveSyntheticHttpGateway(
             }
             throw failure
         }
-        val stillCurrent = presentationLock.withLock { disclosureRevision == epoch }
-        if (!stillCurrent) {
-            response.compactJwe.fill(0)
-            throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
-        }
         try {
+            val stillCurrent = presentationLock.withLock {
+                disclosureRevision == epoch && currentCoroutineContext().isActive
+            }
+            if (!stillCurrent) {
+                currentCoroutineContext().ensureActive()
+                throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+            }
             submitPresentation(current.ref, response.compactJwe)
             return response
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
             response.compactJwe.fill(0)
             throw failure
         }

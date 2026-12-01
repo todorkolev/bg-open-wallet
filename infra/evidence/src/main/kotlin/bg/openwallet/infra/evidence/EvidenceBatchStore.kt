@@ -251,18 +251,21 @@ class EvidenceBatchStore(
                             refuse(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH)
                         }
                     } else {
-                        validateRestored(
+                        val chainVerified = validateRestored(
                             candidate,
                             stagedRecords,
                             stagedSuccessors,
                             stagedDeleted,
                             stagedExpired,
                             stagedExpiredSuccessors,
+                            allowPurgedPredecessor = true,
                         )
-                        stagedExpired[candidate.contentAddress] = candidate
-                        if (candidate.supersedesDigest != EvidenceProfile.NO_SUPERSEDED_OBJECT) {
-                            stagedSuccessors[candidate.supersedesDigest] = candidate.contentAddress
-                            stagedExpiredSuccessors += candidate.supersedesDigest
+                        if (chainVerified) {
+                            stagedExpired[candidate.contentAddress] = candidate
+                            if (candidate.supersedesDigest != EvidenceProfile.NO_SUPERSEDED_OBJECT) {
+                                stagedSuccessors[candidate.supersedesDigest] = candidate.contentAddress
+                                stagedExpiredSuccessors += candidate.supersedesDigest
+                            }
                         }
                     }
                     refused += candidate.contentAddress
@@ -317,7 +320,8 @@ class EvidenceBatchStore(
         stagedDeleted: Set<String>,
         stagedExpired: Map<String, StoredEvidence>,
         stagedExpiredSuccessors: Set<String>,
-    ) {
+        allowPurgedPredecessor: Boolean = false,
+    ): Boolean {
         if (candidate.batchClass != batchClass) refuse(EvidenceStoreRejectionReason.WRONG_BATCH_CLASS)
         if (batchClass.requiresCounterpartArtefact) {
             val declaration = counterparts.declaration(batchClass)
@@ -351,12 +355,13 @@ class EvidenceBatchStore(
             if (candidate.lineageId != candidate.contentAddress) {
                 refuse(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH)
             }
-            return
+            return true
         }
         val predecessorAddress = candidate.supersedesDigest
         val predecessor = stagedRecords[predecessorAddress]
             ?: stagedExpired[predecessorAddress]
             ?: if (predecessorAddress in stagedDeleted) {
+                if (allowPurgedPredecessor) return false
                 refuse(EvidenceStoreRejectionReason.PREDECESSOR_RETENTION_EXPIRED)
             } else {
                 refuse(EvidenceStoreRejectionReason.UNKNOWN_PREDECESSOR)
@@ -370,6 +375,7 @@ class EvidenceBatchStore(
         if (candidate.lineageId != predecessor.lineageId) {
             refuse(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH)
         }
+        return true
     }
 
     private fun sameStored(left: StoredEvidence, right: StoredEvidence): Boolean =

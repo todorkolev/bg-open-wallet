@@ -1888,6 +1888,77 @@ private fun testEvidenceSupersessionMonotonicityAndExpiredPredecessorRestore() {
         "restore(now) did not keep live successor current")
 }
 
+private fun testEvidencePostPurgeBackupRestore() {
+    val composition = provisionComposition()
+    val sourceStore = composition.store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    val tW = Instant.parse("2026-08-20T00:00:00Z")
+    val tX = tW.plus(Duration.ofDays(5))
+    val tY = tW.plus(Duration.ofDays(10))
+    val tZ = tW.plus(Duration.ofDays(12))
+
+    // Create [W -> X] and an unrelated live object Y (plus live successor Z of X for negative check).
+    val w = sourceStore.submit(submission(seed = 980, createdAt = tW))
+    val x = sourceStore.submit(submission(seed = 981, createdAt = tX, supersedes = Sha256Digest.of(w.contentAddress)))
+    val y = sourceStore.submit(submission(seed = 982, createdAt = tY))
+    val z = sourceStore.submit(submission(seed = 983, createdAt = tZ, supersedes = Sha256Digest.of(x.contentAddress)))
+
+    // Purge W from source; a backup taken now contains [X, Y] without W.
+    val purgeWSource = sourceStore.reconcileRetention(w.retentionUntil)
+    checkThat(purgeWSource.expired == listOf(w.contentAddress), "source purge did not expire W")
+    val postPurgeSnapshot = listOf(x, y)
+
+    // Target store had [W, X], purged W, then purged X (both now in deletionJournal), and needs to restore [X, Y].
+    val targetStore = evidenceRestoreStore(composition)
+    checkThat(
+        targetStore.restore(listOf(w, x)).restored == listOf(w.contentAddress, x.contentAddress),
+        "target seed [W, X] failed",
+    )
+    checkThat(targetStore.reconcileRetention(w.retentionUntil).expired == listOf(w.contentAddress), "target purge W failed")
+    checkThat(targetStore.reconcileRetention(x.retentionUntil).expired == listOf(x.contentAddress), "target purge X failed")
+    checkThat(targetStore.isDeleted(w.contentAddress) && targetStore.isDeleted(x.contentAddress), "W and X must be in deletionJournal")
+
+    // Restoring [X, Y] refuses X as deleted without throwing PREDECESSOR_RETENTION_EXPIRED and restores Y cleanly.
+    val outcome = targetStore.restore(postPurgeSnapshot)
+    checkThat(outcome.restored == listOf(y.contentAddress), "expected restored=[Y], got ${outcome.restored}")
+    checkThat(outcome.refusedAsDeleted == listOf(x.contentAddress), "expected refusedAsDeleted=[X], got ${outcome.refusedAsDeleted}")
+    checkThat(targetStore.record(w.contentAddress) == null && targetStore.record(x.contentAddress) == null, "purged W/X resurrected")
+    checkThat(targetStore.record(y.contentAddress)?.contentAddress == y.contentAddress, "live Y missing after restore")
+
+    // X was NOT added to stagedExpired because W was absent, so a live successor Z cannot chain from X alone.
+    val chainCheckStore = evidenceRestoreStore(composition)
+    chainCheckStore.restore(listOf(w, x))
+    chainCheckStore.reconcileRetention(w.retentionUntil)
+    chainCheckStore.reconcileRetention(x.retentionUntil)
+    expectStoreRejection(
+        EvidenceStoreRejectionReason.PREDECESSOR_RETENTION_EXPIRED,
+        "live successor Z must not chain from deleted X whose predecessor W was absent",
+    ) {
+        chainCheckStore.restore(listOf(x, z))
+    }
+
+    // Tampered X in stagedDeleted must still fail cryptographic/metadata verification.
+    val tamperedEnvelope = x.envelopeBytes.clone()
+    tamperedEnvelope[tamperedEnvelope.size - 2] = (tamperedEnvelope[tamperedEnvelope.size - 2].toInt() xor 0x01).toByte()
+    val tamperedX = StoredEvidence(
+        batchClass = x.batchClass,
+        contentAddress = x.contentAddress,
+        lineageId = x.lineageId,
+        keyVersionId = x.keyVersionId,
+        createdAt = x.createdAt,
+        retentionUntil = x.retentionUntil,
+        supersedesDigest = x.supersedesDigest,
+        payloadBytes = x.payloadBytes,
+        envelopeBytes = tamperedEnvelope,
+        signerSpki = x.signerSpki,
+    )
+    expectStoreRejection(
+        EvidenceStoreRejectionReason.SIGNATURE_SELF_CHECK_FAILED,
+        "tampered deleted X must fail DSSE signature verification",
+    ) {
+        chainCheckStore.restore(listOf(tamperedX, y))
+    }
+}
+
 private fun testGenericClassCounterpartFailClosed() {
     val composition = provisionComposition()
     val declaration = composition.counterparts.declaration(EvidenceBatchClass.OPERATIONAL_AUDIT)
@@ -2021,6 +2092,7 @@ private val obligations: Map<String, String> = linkedMapOf(
     "O-AC2-02-partial-erasure-and-stale-restore-fail-closed" to "protected-deletion-erasure-restore",
     "O-F02-protected-read-auth-first-and-bounded-audit" to "protected-read-auth-first-bounded-audit",
     "O-F03-evidence-supersession-monotonicity-and-expired-predecessor-restore" to "evidence-supersession-monotonicity-expired-predecessor-restore",
+    "O-RA02-post-purge-backup-restore" to "post-purge-backup-restore",
 )
 
 private val approvedCatchTypes = setOf(
@@ -2083,6 +2155,7 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "protected-receipt-restore-admission" to ::testProtectedReceiptRestoreAdmission,
     "protected-read-auth-first-bounded-audit" to ::testProtectedReadAuthFirstAndBoundedAudit,
     "evidence-supersession-monotonicity-expired-predecessor-restore" to ::testEvidenceSupersessionMonotonicityAndExpiredPredecessorRestore,
+    "post-purge-backup-restore" to ::testEvidencePostPurgeBackupRestore,
     "generic-class-counterpart-fail-closed" to ::testGenericClassCounterpartFailClosed,
 )
 

@@ -316,6 +316,11 @@ private func localized(_ language: String, table: String = "Localizable") throws
     let keyBridge = try String(contentsOf: appRoot.appendingPathComponent("SecureEnclaveKeyBridge.swift"), encoding: .utf8)
     #expect(keyBridge.contains("try signUnitFresh(payload, unitID: unitID, expectedDigest: expectedDigest)"))
     #expect(!keyBridge.contains("appleOperations.readPublicKey(tag:"))
+
+    // REAUDIT-01 & REAUDIT-04: SecureEnclaveOperationFacade relies on physicalKeys.removeKey and maps cancellation
+    let enclaveFacade = try String(contentsOf: appRoot.appendingPathComponent("SecureEnclaveOperationFacade.swift"), encoding: .utf8)
+    #expect(!enclaveFacade.contains("deleteLegacyEnrollmentKey"))
+    #expect(enclaveFacade.contains("if Task.isCancelled { throw CancellationError() }"))
 }
 
 @Test @MainActor func backgroundGraceWindowPreservesNavigationShortTermAndClearsAfterTimeout() async throws {

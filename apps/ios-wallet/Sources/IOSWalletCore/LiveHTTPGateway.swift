@@ -320,7 +320,9 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         guard !activationBusy else { throw WalletIssue.invalidTransition }
         let state = try activationState()
         guard state.unit == nil, state.pending?.submitted != true else { throw WalletIssue.invalidTransition }
-        try discardPending(state, to: .device)
+        if state.pending != nil {
+            try discardPending(state, to: .device)
+        }
         activationBusy = true
         defer { activationBusy = false }
 
@@ -335,6 +337,7 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         try enrollmentKeys?.stage(bootstrap.unitHandle)
         do {
             try saveActivation(LiveActivationState(pending: .init(bootstrap: bootstrap)))
+            inactiveStep = .device
         } catch {
             try? enrollmentKeys?.resolve(bootstrap.unitHandle, committed: false)
             throw error

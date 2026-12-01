@@ -19,8 +19,11 @@ import java.time.ZoneOffset
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -768,6 +771,72 @@ class LiveSyntheticHttpGatewayTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             bg.openwallet.androidwallet.demo.DemoCbor.decode(overflowNeg)
+        }
+    }
+
+    @Test
+    fun reaudit02DisclosureCancellationDeniesConsentAndZeroesJweBuffer() = runBlocking {
+        Services().use { runtime ->
+            val submissions = AtomicInteger(0)
+            runtime.route("/oid4vp/request/${runtime.requestId}") {
+                Services.respond(it, 200, "signed.request.object".toByteArray(), "application/oauth-authz-req+jwt")
+            }
+            runtime.route("/oid4vp/response/${runtime.requestId}") {
+                submissions.incrementAndGet()
+                Services.respond(it, 200, "{}".toByteArray())
+            }
+
+            fun makeConsent(id: String) = DisclosureRequest.Consent(
+                id = id,
+                relyingParty = "rp.example.org",
+                purpose = "Purpose",
+                controller = "Controller",
+                recipients = listOf("rp.example.org"),
+                retentionSeconds = 0,
+                lawfulBasis = "consent",
+                claims = mapOf("family_name" to bg.openwallet.androidwallet.TextDisclosureValue("Ivanova")),
+            )
+
+            // 1. Cancellation arriving just before admit() returns must deny consent, never install activePresentation, and throw CancellationException.
+            val denied = mutableListOf<String>()
+            val admitCancelAuth = object : LivePresentationAuthorization {
+                override suspend fun requestReference() = runtime.requestId
+                override suspend fun admit(reference: String, requestObject: ByteArray): DisclosureRequest {
+                    currentCoroutineContext()[Job]!!.cancel()
+                    return makeConsent("req-cancel-admit")
+                }
+                override suspend fun encrypt(requestId: String, claims: Set<String>) = error("unused")
+                override suspend fun deny(requestId: String) { denied += requestId }
+            }
+            val admitGateway = LiveSyntheticHttpGateway(
+                runtime.settings(), SyntheticTransport(true), runtime.checkpoints, presentationAuthorization = admitCancelAuth,
+            )
+            val requestJob = async { admitGateway.requestDisclosure(RequestScenario.STANDARD) }
+            assertTrue(runCatching { requestJob.await() }.exceptionOrNull() is CancellationException)
+            assertEquals(listOf("req-cancel-admit"), denied)
+            assertEquals(LiveIssue.AUTHORIZATION_REQUIRED, liveFailure {
+                admitGateway.allowDisclosure("req-cancel-admit", setOf("family_name"))
+            })
+
+            // 2. Cancellation arriving just before encrypt() returns must zeroize compactJwe, abort submitPresentation, and throw CancellationException.
+            var returnedJwe: ByteArray? = null
+            val encryptCancelAuth = object : LivePresentationAuthorization {
+                override suspend fun requestReference() = runtime.requestId
+                override suspend fun admit(reference: String, requestObject: ByteArray) = makeConsent("req-cancel-encrypt")
+                override suspend fun encrypt(requestId: String, claims: Set<String>): DisclosureResult {
+                    currentCoroutineContext()[Job]!!.cancel()
+                    return DisclosureResult(claims, "a.b.c.d.e".toByteArray().also { returnedJwe = it })
+                }
+                override suspend fun deny(requestId: String) { denied += requestId }
+            }
+            val encryptGateway = LiveSyntheticHttpGateway(
+                runtime.settings(), SyntheticTransport(true), runtime.checkpoints, presentationAuthorization = encryptCancelAuth,
+            )
+            assertEquals("req-cancel-encrypt", (encryptGateway.requestDisclosure(RequestScenario.STANDARD) as DisclosureRequest.Consent).id)
+            val allowJob = async { encryptGateway.allowDisclosure("req-cancel-encrypt", setOf("family_name")) }
+            assertTrue(runCatching { allowJob.await() }.exceptionOrNull() is CancellationException)
+            assertEquals(0, submissions.get())
+            assertTrue(requireNotNull(returnedJwe).all { it == 0.toByte() })
         }
     }
 

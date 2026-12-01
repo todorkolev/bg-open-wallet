@@ -975,6 +975,8 @@ def _apply_layer(
     """Validate and apply one byte-derived OCI layer changeset."""
 
     seen: set[str] = set()
+    whiteouts: list[tuple[str, str | None, list[str], str]] = []
+    regular_entries: list[tuple[str, dict[str, Any], str]] = []
     for index, entry in enumerate(entries):
         label = f"oci layer[{layer_index}] entry[{index}]"
         relative = entry["path"].rstrip("/")
@@ -994,8 +996,22 @@ def _apply_layer(
         parent, _, name = relative.rpartition("/")
         whiteout, target = _classify_whiteout(parent, name, entry, label)
         _require_safe_entry_type(entry["type"], label)
+        path = "/" + relative
+        _reject_duplicate_layer_path(path, seen, label)
+        seen.add(path)
+        if whiteout is not None:
+            whiteouts.append((whiteout, target, components, label))
+        else:
+            regular_entries.append((path, entry, label))
+
+    # Pass 1 (whiteouts): verify every whiteout's ancestor path against the
+    # lower-layer filesystem before applying deletions strictly to lower-layer
+    # entries, matching OCI Image Spec semantics.
+    for _, _, components, label in whiteouts:
+        _require_directory_ancestors(filesystem, components, label)
+    for whiteout, target, components, _ in whiteouts:
         if whiteout == "opaque":
-            parent_parts = tuple(part for part in parent.split("/") if part)
+            parent_parts = tuple(components[:-1])
             for existing in [
                 path
                 for path in filesystem
@@ -1009,16 +1025,15 @@ def _apply_layer(
                 )
             ]:
                 del filesystem[existing]
-            continue
-        if whiteout == "remove":
+        elif whiteout == "remove":
             assert target is not None
             prefix = target.rstrip("/") + "/"
             for existing in [p for p in filesystem if p == target or p.startswith(prefix)]:
                 del filesystem[existing]
-            continue
-        path = "/" + relative
-        _reject_duplicate_layer_path(path, seen, label)
-        seen.add(path)
+
+    # Pass 2 (non-whiteout entries): apply all regular/directory/symlink entries
+    # in order against the post-whiteout filesystem.
+    for path, entry, label in regular_entries:
         _require_safe_parent_types(filesystem, path, entry["type"], label)
         filesystem[path] = entry
 

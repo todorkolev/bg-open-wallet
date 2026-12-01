@@ -796,6 +796,11 @@ private val TESTS = listOf(
         "AC1",
         ::testAttachmentMetadataKeySecretAndBulgarianEmailRedactionRegression,
     ),
+    TestCase(
+        "utf8-plain-text-attachment-redaction-regression",
+        "AC1",
+        ::testUtf8PlainTextAttachmentRedactionRegression,
+    ),
 )
 
 private fun testExifStrippingPipelineBypassRegression() {
@@ -1110,6 +1115,89 @@ private fun testAttachmentMetadataKeySecretAndBulgarianEmailRedactionRegression(
     val bgStoredDesc = requireNotNull(bgSupport.snapshot(bgAccepted.handle)?.payload?.fields?.get("description"))
     requireThat("пример.бг" !in bgStoredDesc && "xn--90ae" !in bgStoredDesc && bgStoredDesc == "Подател: [REDACTED] и [REDACTED]") {
         "Bulgarian/Punycode emails survived redaction in stored report: $bgStoredDesc"
+    }
+}
+
+private fun testUtf8PlainTextAttachmentRedactionRegression() {
+    // 1. UTF-8 text/plain attachment containing Bulgarian/Cyrillic emails is fully redacted.
+    val utf8Support = service()
+    val utf8Attachment = SuppliedAttachment(
+        id = "contacts-bg.txt",
+        mediaType = "text/plain",
+        content = "Податели: user@пример.бг, user@example.бг и иван@example.com. Скрит: user@приEXIF{gps=42}мер.бг"
+            .toByteArray(Charsets.UTF_8),
+        metadata = emptyMap(),
+        contentClass = SuppliedContentClass.USER_SELECTED_ATTACHMENT,
+    )
+    val utf8Accepted = accepted(
+        utf8Support.submit(
+            request(
+                utf8Support,
+                "request-utf8-plain-text-attachment",
+                suppliedAttachments = listOf(utf8Attachment),
+            ),
+        ),
+    )
+    val storedUtf8Text = requireNotNull(utf8Support.snapshot(utf8Accepted.handle)?.payload)
+        .attachments.single().content().toString(Charsets.UTF_8)
+    requireThat(
+        storedUtf8Text == "Податели: [REDACTED], [REDACTED] и [REDACTED]. Скрит: [REDACTED]",
+    ) {
+        "UTF-8 text/plain attachment emails were not fully redacted: $storedUtf8Text"
+    }
+    listOf("user@пример.бг", "user@example.бг", "иван@example.com", "пример.бг", "example.бг", "иван@", "EXIF{").forEach { token ->
+        requireThat(token !in storedUtf8Text) { "residual token '$token' survived in UTF-8 text/plain attachment: $storedUtf8Text" }
+    }
+
+    // 2. Binary media types (image/jpeg) preserve raw non-UTF-8 bytes losslessly via ISO-8859-1 round-trip.
+    val binarySupport = service()
+    val rawJpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x80.toByte(), 0xFE.toByte())
+    val binaryAttachment = SuppliedAttachment(
+        id = "photo.jpg",
+        mediaType = "image/jpeg",
+        content = rawJpegBytes,
+        metadata = emptyMap(),
+        contentClass = SuppliedContentClass.USER_SELECTED_ATTACHMENT,
+    )
+    val binaryAccepted = accepted(
+        binarySupport.submit(
+            request(
+                binarySupport,
+                "request-binary-jpeg-preserve",
+                suppliedAttachments = listOf(binaryAttachment),
+            ),
+        ),
+    )
+    val storedBinaryBytes = requireNotNull(binarySupport.snapshot(binaryAccepted.handle)?.payload)
+        .attachments.single().content()
+    requireThat(storedBinaryBytes.contentEquals(rawJpegBytes)) {
+        "binary image/jpeg bytes did not round-trip losslessly"
+    }
+
+    // 3. Invalid UTF-8 bytes in text/plain fall back to ISO-8859-1 without failing and still redact ASCII emails.
+    val fallbackSupport = service()
+    val malformedUtf8Bytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x20) + "user@example.com".toByteArray(Charsets.US_ASCII)
+    val fallbackAttachment = SuppliedAttachment(
+        id = "latin1.txt",
+        mediaType = "text/plain",
+        content = malformedUtf8Bytes,
+        metadata = emptyMap(),
+        contentClass = SuppliedContentClass.USER_SELECTED_ATTACHMENT,
+    )
+    val fallbackAccepted = accepted(
+        fallbackSupport.submit(
+            request(
+                fallbackSupport,
+                "request-invalid-utf8-fallback",
+                suppliedAttachments = listOf(fallbackAttachment),
+            ),
+        ),
+    )
+    val storedFallback = requireNotNull(fallbackSupport.snapshot(fallbackAccepted.handle)?.payload)
+        .attachments.single().content()
+    val expectedFallback = byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x20) + "[REDACTED]".toByteArray(Charsets.US_ASCII)
+    requireThat(storedFallback.contentEquals(expectedFallback)) {
+        "malformed UTF-8 text/plain fallback did not preserve prefix or redact ASCII email"
     }
 }
 

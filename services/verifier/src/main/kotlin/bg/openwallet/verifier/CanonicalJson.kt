@@ -171,7 +171,11 @@ internal object StrictJson {
             'u' -> {
                 val end = index + 4
                 require(end <= source.length) { "truncated JSON unicode escape" }
-                source.substring(index, end).toInt(16).toChar().also { index = end }
+                val hex = source.substring(index, end)
+                require(hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                    "invalid JSON unicode escape"
+                }
+                hex.toInt(16).toChar().also { index = end }
             }
             else -> error("invalid JSON escape")
         }

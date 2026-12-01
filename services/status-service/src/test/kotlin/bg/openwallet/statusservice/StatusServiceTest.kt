@@ -29,6 +29,7 @@ fun main(args: Array<String>) {
         "KOT05_HTTP_GET_ONLY_CACHE_CONTROL_AND_CHAIN_PAGE" to ::kot05HttpGetOnlyCacheControlAndChainPage,
         "KOT07_MDOC_CRL_EXACT_DER_AND_CRITICAL_EXTENSIONS" to ::kot07MdocCrlExactDerAndCriticalExtensions,
         "KOT08_NETTY_IDLE_TIMEOUT_CUSTOMIZER" to ::kot08NettyIdleTimeoutCustomizer,
+        "SVC03_IN_MEMORY_DUE_STALEST_FIRST_UNDER_LIMIT" to ::svc03InMemoryDueStalestFirstUnderLimit,
         "OBLIGATION_LEDGER_CLOSURE" to { obligationLedger(tests = setOf(
             "AC1_LIST_ALLOCATION_ROLLOVER", "AC2_PID_PAIR_ATOMIC_EPOCH", "AC3_NO_DEVICE_CONTACT_CASCADE",
             "AC4_FIVE_COVER_TOMBSTONE", "AC5_CRL_FAIL_CLOSED", "PRODUCTION_LITE_MODE",
@@ -579,4 +580,48 @@ private fun kot08NettyIdleTimeoutCustomizer() {
     val factory = org.springframework.boot.reactor.netty.NettyReactiveWebServerFactory()
     StatusServiceConfiguration().nettyIdleTimeoutCustomizer().customize(factory)
     check(factory.serverCustomizers.isNotEmpty()) { "expected NettyServerCustomizer to configure idleTimeout" }
+}
+
+private fun svc03InMemoryDueStalestFirstUnderLimit() {
+    val t0 = Instant.parse("2026-08-03T00:00:00Z")
+    val repo = InMemoryAssociationRepository()
+    fun assoc(seed: Byte, createdAt: Instant) = LifecycleAssociation(
+        "onboarding-synthetic-v1", "run-svc03", B64.encodeToString(ByteArray(16) { seed }),
+        StatusReference("https://status.bg-open-wallet.test/wia/v1/run-svc03/list-1", seed.toInt()),
+        t0.plus(Duration.ofDays(31)),
+        StatusReference("https://status.bg-open-wallet.test/ka/v1/run-svc03/list-1", seed.toInt()),
+        t0.plus(Duration.ofDays(31)),
+        (0..29).map {
+            PoaStatusReference(
+                it, "https://status.bg-open-wallet.test/poa/v1/run-svc03/list-1",
+                seed.toInt() * 30 + it, t0.plus(Duration.ofDays(15)),
+            )
+        },
+        createdAt, t0.plus(Duration.ofDays(15)),
+    )
+    // Register fresher associations BEFORE staler ones, plus two tied at the same stalest deadline.
+    val newest = repo.register(assoc(1, t0.plus(Duration.ofMinutes(20))))
+    val middle = repo.register(assoc(2, t0.plus(Duration.ofMinutes(10))))
+    val staleB = repo.register(assoc(4, t0))
+    val staleA = repo.register(assoc(3, t0))
+    check(staleA.associationId < staleB.associationId)
+
+    // Advance newest's lastCheck even further so it remains due at checkTime but is still freshest.
+    repo.completeValidCheck(newest.associationId, t0.plus(Duration.ofMinutes(25)))
+    val checkTime = t0.plus(Duration.ofMinutes(60))
+
+    val top1 = repo.due(checkTime, limit = 1)
+    check(top1.map { it.association.associationId } == listOf(staleA.associationId)) {
+        "limit=1 must return stalest association (tie-broken by id), got ${top1.map { it.association.associationId }}"
+    }
+    val top2 = repo.due(checkTime, limit = 2)
+    check(top2.map { it.association.associationId } == listOf(staleA.associationId, staleB.associationId)) {
+        "limit=2 must return stalest associations first, got ${top2.map { it.association.associationId }}"
+    }
+    val all = repo.due(checkTime, limit = 10)
+    check(all.map { it.association.associationId } == listOf(
+        staleA.associationId, staleB.associationId, middle.associationId, newest.associationId,
+    )) {
+        "expected stalest-first deadline ordering with id tie-breaker, got ${all.map { it.association.associationId }}"
+    }
 }

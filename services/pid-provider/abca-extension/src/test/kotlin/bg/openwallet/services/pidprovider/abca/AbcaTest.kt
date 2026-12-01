@@ -21,6 +21,7 @@ fun main() {
         "association-shortest-lifetime" to ::expiry,
         "ambiguous-or-malformed-broker-mac-refused" to ::badBrokerResponses,
         "kot10-abca-critical-ext-cache-control-and-rollback-hygiene" to ::kot10AbcaHygiene,
+        "svc02-intermediate-ca-unsupported-critical-extension" to ::svc02IntermediateCaCriticalExtension,
     )
     System.getProperty("bgow.abca.test.jdbc")?.let { jdbc ->
         tests["postgres-atomic-challenge-and-status-association"] = { postgres(jdbc) }
@@ -364,6 +365,115 @@ private fun kot10AbcaHygiene() {
     check(thrown === originalError) { "original exception must be preserved, got $thrown" }
     check(thrown.suppressed.contains(rollbackError)) { "rollback exception must be attached as suppressed" }
     check(autoCommitState && closed) { "autoCommit must be restored to true ($autoCommitState) and connection closed ($closed)" }
+}
+
+private fun svc02IntermediateCaCriticalExtension() {
+    val path = java.nio.file.Files.createTempDirectory("bgow-abca-inter-crit-")
+    val storeFile = path.resolve("chain.p12")
+    val csrFile = path.resolve("leaf.csr")
+    val leafCerFile = path.resolve("leaf.cer")
+    try {
+        val keytool = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "keytool").toString()
+        fun runKeytool(vararg args: String) {
+            val process = ProcessBuilder(keytool, *args).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            check(process.waitFor() == 0) { output }
+        }
+        runKeytool(
+            "-genkeypair", "-alias", "inter", "-keyalg", "EC", "-groupname", "secp256r1",
+            "-dname", "CN=ABCA intermediate CA critical ext",
+            "-ext", "BC:critical=ca:true",
+            "-ext", "KU=keyCertSign",
+            "-ext", "1.3.6.1.4.1.55555.99.3:critical=04:01:01",
+            "-validity", "1", "-storetype", "PKCS12",
+            "-keystore", storeFile.toString(), "-storepass", "fixture-only",
+        )
+        runKeytool(
+            "-genkeypair", "-alias", "leaf", "-keyalg", "EC", "-groupname", "secp256r1",
+            "-dname", "CN=ABCA clean leaf",
+            "-ext", "KU=digitalSignature",
+            "-validity", "1", "-storetype", "PKCS12",
+            "-keystore", storeFile.toString(), "-storepass", "fixture-only",
+        )
+        runKeytool(
+            "-certreq", "-alias", "leaf",
+            "-keystore", storeFile.toString(), "-storepass", "fixture-only",
+            "-file", csrFile.toString(),
+        )
+        runKeytool(
+            "-gencert", "-alias", "inter",
+            "-infile", csrFile.toString(), "-outfile", leafCerFile.toString(),
+            "-ext", "KU=digitalSignature",
+            "-validity", "1",
+            "-keystore", storeFile.toString(), "-storepass", "fixture-only",
+        )
+        val store = java.security.KeyStore.getInstance("PKCS12")
+        java.nio.file.Files.newInputStream(storeFile).use { store.load(it, "fixture-only".toCharArray()) }
+        val interCert = store.getCertificate("inter") as java.security.cert.X509Certificate
+        val leafCert = java.nio.file.Files.newInputStream(leafCerFile).use {
+            java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(it) as java.security.cert.X509Certificate
+        }
+        check(!leafCert.hasUnsupportedCriticalExtension()) { "leaf cert must not carry unsupported critical extension" }
+        check(interCert.hasUnsupportedCriticalExtension()) { "intermediate CA cert must carry unsupported critical extension" }
+        val leafKey = store.getKey("leaf", "fixture-only".toCharArray()) as java.security.PrivateKey
+        val holder = java.security.KeyPairGenerator.getInstance("EC").apply {
+            initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair()
+        val holderKey = holder.public as java.security.interfaces.ECPublicKey
+        fun coord(value: java.math.BigInteger): String {
+            val bytes = value.toByteArray()
+            val canonical = ByteArray(32)
+            val len = minOf(bytes.size, 32)
+            bytes.copyInto(canonical, 32 - len, bytes.size - len)
+            return encode(canonical)
+        }
+        val now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val validStatus = STATUS.copy(expiresAt = now.plusSeconds(3_000_000))
+        val mapper = com.fasterxml.jackson.databind.ObjectMapper()
+        fun jwt(header: Map<String, Any>, claims: Map<String, Any>, key: java.security.PrivateKey): String {
+            val input = "${encode(mapper.writeValueAsBytes(header))}.${encode(mapper.writeValueAsBytes(claims))}"
+            val sig = java.security.Signature.getInstance("SHA256withECDSAinP1363Format").run {
+                initSign(key); update(input.toByteArray(Charsets.US_ASCII)); sign()
+            }
+            return "$input.${encode(sig)}"
+        }
+        val wiaClaims = mapOf(
+            "sub" to BINDING.clientId, "exp" to now.epochSecond + 900, "client_status" to validStatus.claim(),
+            "cnf" to mapOf("jwk" to mapOf("kty" to "EC", "crv" to "P-256", "x" to coord(holderKey.w.affineX), "y" to coord(holderKey.w.affineY))),
+        )
+        val pop = jwt(
+            mapOf("alg" to "ES256", "typ" to "oauth-client-attestation-pop+jwt"),
+            mapOf("iss" to BINDING.clientId, "aud" to "https://pid.bg-open-wallet.test", "iat" to now.epochSecond,
+                "jti" to encode(ByteArray(16) { 6 })),
+            holder.private,
+        )
+        val leafOnlyWia = jwt(
+            mapOf("alg" to "ES256", "typ" to "oauth-client-attestation+jwt",
+                "x5c" to listOf(java.util.Base64.getEncoder().encodeToString(leafCert.encoded))),
+            wiaClaims,
+            leafKey,
+        )
+        val multiCertWia = jwt(
+            mapOf("alg" to "ES256", "typ" to "oauth-client-attestation+jwt",
+                "x5c" to listOf(
+                    java.util.Base64.getEncoder().encodeToString(leafCert.encoded),
+                    java.util.Base64.getEncoder().encodeToString(interCert.encoded),
+                )),
+            wiaClaims,
+            leafKey,
+        )
+        // Control: clean leaf cert alone succeeds.
+        verifyAbcaProof(leafOnlyWia, pop, BINDING, "https://pid.bg-open-wallet.test", now, { _, _ -> true }, { _, _ -> true })
+        // Intermediate CA with unsupported critical extension must be rejected.
+        check(runCatching {
+            verifyAbcaProof(multiCertWia, pop, BINDING, "https://pid.bg-open-wallet.test", now, { _, _ -> true }, { _, _ -> true })
+        }.isFailure) { "intermediate CA cert with unsupported critical extension must be rejected" }
+    } finally {
+        java.nio.file.Files.deleteIfExists(leafCerFile)
+        java.nio.file.Files.deleteIfExists(csrFile)
+        java.nio.file.Files.deleteIfExists(storeFile)
+        java.nio.file.Files.delete(path)
+    }
 }
 
 private class MinimalJaxRsDelegate : jakarta.ws.rs.ext.RuntimeDelegate() {

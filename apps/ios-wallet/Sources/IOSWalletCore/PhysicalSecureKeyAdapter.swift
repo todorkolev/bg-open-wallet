@@ -166,9 +166,22 @@ open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sen
     }
 
     public final func removeKey(id: String, purpose: WalletKeyPurpose) throws {
-        let tag = try Self.tag(id: id, purpose: purpose)
-        _ = lock.withLock { beginRemove(tag: tag) }
-        try finishRemove(tag: tag)
+        let primaryTag = try Self.tag(id: id, purpose: purpose)
+        let tagsToRemove = purpose == .unit ? [primaryTag, "bg.openwallet.unit." + id] : [primaryTag]
+        lock.withLock {
+            for tag in tagsToRemove {
+                beginRemove(tag: tag)
+            }
+        }
+        var firstError: (any Error)?
+        for tag in tagsToRemove {
+            do {
+                try finishRemove(tag: tag)
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+        if let firstError { throw firstError }
     }
 
     private static func tag(id: String, purpose: WalletKeyPurpose) throws -> String {
@@ -239,7 +252,13 @@ open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sen
         }
         try Task.checkCancellation()
         // Never hold `lock` across `operations.sign`, which blocks synchronously on OS biometric / passcode prompts.
-        let signature = try performSign(payload, prepared.tag)
+        let signature: Data
+        do {
+            signature = try performSign(payload, prepared.tag)
+        } catch {
+            try Task.checkCancellation()
+            throw error
+        }
         try lock.withLock {
             let stillValid = !pendingRemoval.contains(prepared.tag)
                 && keys[prepared.tag]?.handle == handle

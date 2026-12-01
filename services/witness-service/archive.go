@@ -159,6 +159,14 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 			return fmt.Errorf("%w: observation does not advance the archived tip", errObservationConflict)
 		}
 	}
+	history := make([]AcceptedRelease, 0, len(records)+1)
+	for _, existing := range records {
+		history = append(history, existing.Accepted)
+	}
+	history = append(history, observation.Accepted)
+	if _, err := validateAcceptedHistory(history, history[0].ApplicationID, history[0].SignerIdentity); err != nil {
+		return fmt.Errorf("%w: %w", errObservationConflict, err)
+	}
 	record := archiveRecord{ObservedAt: observedAt.UTC().Format(time.RFC3339), Origin: observation.Head.Origin, TreeSize: observation.Head.Size, RootHash: hex.EncodeToString(observation.Head.Root[:]), ManifestDigest: observation.ManifestDigest, NoteDigest: observation.NoteDigest, Accepted: observation.Accepted, ConsistencyPath: encodeHashPath(observation.ConsistencyPath)}
 	if observation.Previous != nil {
 		size := observation.Previous.Size

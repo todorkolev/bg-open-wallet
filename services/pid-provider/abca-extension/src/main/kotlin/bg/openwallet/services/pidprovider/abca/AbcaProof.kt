@@ -56,7 +56,7 @@ internal fun verifyAbcaProof(
     require(
         chain.first().basicConstraints == -1 &&
             chain.first().keyUsage?.get(0) == true &&
-            !chain.first().hasUnsupportedCriticalExtension(),
+            chain.all { !it.hasUnsupportedCriticalExtension() },
     )
     require(admitsIssuer(chain, now))
     wia.verify(chain.first().publicKey)

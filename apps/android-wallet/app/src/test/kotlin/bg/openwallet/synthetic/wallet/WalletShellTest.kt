@@ -212,11 +212,15 @@ class WalletShellTest {
         assertTrue(migration.contains("val copy = exported.packet.compact.copyOf()"))
         assertTrue(migration.contains("val compactCopy = exportedPacket.compact.copyOf()"))
 
-        // MOB-06: selectConnection persists mode on Dispatchers.IO, clears LIVE/DEMO sessions, saveConnection resets journeys.
-        assertTrue(session.contains("livePreferences.saveMode(mode)"))
-        assertTrue(session.contains("ConnectionMode.LIVE -> synchronized(gatewayLock) { liveGateway }"))
+        // MOB-06 & REAUDIT-05: selectConnection/saveConnection persist preferences only after session cleanup (and validate first).
+        val selectConnectionBlock = session.substringAfter("fun selectConnection(").substringBefore("fun saveConnection(")
+        assertTrue(selectConnectionBlock.contains("livePreferences.saveMode(mode)"))
+        assertTrue(selectConnectionBlock.contains("ConnectionMode.LIVE -> synchronized(gatewayLock) { liveGateway }"))
+        assertTrue(selectConnectionBlock.indexOf("cancelSigning()") < selectConnectionBlock.indexOf("livePreferences.saveMode(mode)"))
         val saveConnectionBlock = session.substringAfter("fun saveConnection(").substringBefore("var wallet by")
         assertTrue(saveConnectionBlock.contains("resetJourneyState()"))
+        assertTrue(saveConnectionBlock.indexOf("factory.validate(liveSettings = settings)") < saveConnectionBlock.indexOf("full.clearFullSession()"))
+        assertTrue(saveConnectionBlock.indexOf("cancelSigning()") < saveConnectionBlock.indexOf("livePreferences.saveSettings(settings)"))
 
         // MOB-10: HomeScreen disabled FlowOverview rows merge descendants for TalkBack.
         val homeScreen = ktRoot.resolve("HomeScreen.kt").readText()

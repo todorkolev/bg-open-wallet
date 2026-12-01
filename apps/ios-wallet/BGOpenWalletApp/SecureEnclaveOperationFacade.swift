@@ -40,6 +40,7 @@ enum SecureEnclaveOperationFacade {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            if Task.isCancelled { throw CancellationError() }
             throw WalletIssue.reauthentication
         }
         #endif
@@ -185,6 +186,7 @@ enum SecureEnclaveOperationFacade {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            if Task.isCancelled { throw CancellationError() }
             throw WalletIssue.reauthentication
         }
         let integrity: AppIntegritySignal
@@ -198,6 +200,7 @@ enum SecureEnclaveOperationFacade {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            if Task.isCancelled { throw CancellationError() }
             throw WalletIssue.reauthentication
         }
         let evidence = WalletDeviceEvidence(
@@ -228,23 +231,9 @@ enum SecureEnclaveOperationFacade {
         } else {
             try physicalKeys.removeKey(id: reference, purpose: .unit)
             try AppAttestKeychain().removeKeyId(for: reference)
-            // Also reconcile staged unit keys from builds that predate the new namespace.
-            try deleteLegacyEnrollmentKey(reference: reference)
         }
         #endif
     }
-
-    #if !targetEnvironment(simulator)
-    nonisolated private static func deleteLegacyEnrollmentKey(reference: String) throws {
-        let identity: [CFString: Any] = [
-            kSecClass: kSecClassKey, kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
-            kSecAttrKeyClass: kSecAttrKeyClassPrivate, kSecAttrSynchronizable: false,
-            kSecAttrApplicationTag: Data(("bg.openwallet.unit." + reference).utf8),
-        ]
-        let status = SecItemDelete(identity as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw WalletIssue.storage }
-    }
-    #endif
 }
 
 #if canImport(LocalAuthentication)
@@ -294,6 +283,7 @@ private struct PlatformOperationSigner: WalletOperationSigner {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            if Task.isCancelled { throw CancellationError() }
             throw WalletIssue.reauthentication
         }
         return WalletDeviceEvidence(publicKey: publicKey, signature: signature, keyReference: keyReference,

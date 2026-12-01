@@ -123,7 +123,6 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
             resetJourneyState()
         }, after = ::open) {
             withContext(Dispatchers.IO) {
-                livePreferences.saveMode(mode)
                 val existing = when (previous) {
                     ConnectionMode.DEMO -> if (hadWallet) gateway(previous, settings) else null
                     ConnectionMode.LIVE -> synchronized(gatewayLock) { liveGateway }
@@ -133,6 +132,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
                     cancelPid()
                     cancelSigning()
                 }
+                livePreferences.saveMode(mode)
             }
         }
     }
@@ -151,12 +151,12 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
                 } catch (_: Exception) {
                     throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
                 }
-                livePreferences.saveSettings(settings)
                 synchronized(gatewayLock) { liveGateway }?.apply {
                     full.clearFullSession()
                     cancelPid()
                     cancelSigning()
                 }
+                livePreferences.saveSettings(settings)
             }
         }
     }
