@@ -25,6 +25,10 @@ fun main(args: Array<String>) {
         "SECURITY_ACKNOWLEDGEMENT_FRAMING" to ::securityAcknowledgementFraming,
         "STATUS_LIST_1BIT_REJECTS_SUSPENDED" to ::statusListOneBitRejectsSuspended,
         "CRL_EARLIEST_UNPUBLISHED_CHANGE_PRESERVED" to ::crlEarliestUnpublishedChangePreserved,
+        "KOT04_POST_SEAL_NO_MUTATION_AND_BOUNDED_DUE" to ::kot04PostSealNoMutationAndBoundedDue,
+        "KOT05_HTTP_GET_ONLY_CACHE_CONTROL_AND_CHAIN_PAGE" to ::kot05HttpGetOnlyCacheControlAndChainPage,
+        "KOT07_MDOC_CRL_EXACT_DER_AND_CRITICAL_EXTENSIONS" to ::kot07MdocCrlExactDerAndCriticalExtensions,
+        "KOT08_NETTY_IDLE_TIMEOUT_CUSTOMIZER" to ::kot08NettyIdleTimeoutCustomizer,
         "OBLIGATION_LEDGER_CLOSURE" to { obligationLedger(tests = setOf(
             "AC1_LIST_ALLOCATION_ROLLOVER", "AC2_PID_PAIR_ATOMIC_EPOCH", "AC3_NO_DEVICE_CONTACT_CASCADE",
             "AC4_FIVE_COVER_TOMBSTONE", "AC5_CRL_FAIL_CLOSED", "PRODUCTION_LITE_MODE",
@@ -422,4 +426,157 @@ private fun crlEarliestUnpublishedChangePreserved() {
     publisher.noteRevocationChange(t0.plus(Duration.ofMinutes(20)))
     val second = publisher.publish("eu.europa.ec.eudi.pid.1", CrlKind.DOCUMENT_SIGNER, t0.plus(Duration.ofMinutes(35)), listOf(BigInteger.ONE, BigInteger.TWO))
     check(second.crlNumber == 1L)
+}
+
+private fun kot04PostSealNoMutationAndBoundedDue() {
+    val created = Instant.parse("2026-08-03T00:00:00Z")
+    val repo = InMemoryAssociationRepository()
+    fun assoc(seed: Byte) = LifecycleAssociation(
+        "onboarding-synthetic-v1", "run-kot04", B64.encodeToString(ByteArray(16) { seed }),
+        StatusReference("https://status.bg-open-wallet.test/wia/v1/run-kot04/list-1", seed.toInt()),
+        created.plus(Duration.ofDays(31)),
+        StatusReference("https://status.bg-open-wallet.test/ka/v1/run-kot04/list-1", seed.toInt()),
+        created.plus(Duration.ofDays(31)),
+        (0..29).map { PoaStatusReference(it, "https://status.bg-open-wallet.test/poa/v1/run-kot04/list-1", seed.toInt() * 30 + it, created.plus(Duration.ofDays(15))) },
+        created, created.plus(Duration.ofDays(15)),
+    )
+    val a1 = repo.register(assoc(1))
+    repo.register(assoc(2))
+    repo.register(assoc(3))
+    val checkTime = created.plus(DEFAULT_CASCADE_CHECK_INTERVAL).plusSeconds(1)
+    check(repo.due(checkTime, limit = 2).size == 2)
+    check(repo.due(checkTime, limit = 10).size == 3)
+
+    val seal = PrivateOperationSeal.inMemoryForTest()
+    var upstreamCalls = 0
+    val cascade = LifecycleCascadeService(repo, UpstreamStatusReader { upstreamCalls++; UpstreamState.INVALID }, seal)
+    val scheduler = LifecycleCascadeScheduler(cascade, MutableClock(checkTime))
+    seal.seal()
+    check(cascade.checkDue(checkTime).isEmpty())
+    scheduler.observeDue()
+    check(upstreamCalls == 0) { "sealed cascade service must not consult upstream or mutate repository" }
+    // Verify a1 was not cascaded while sealed
+    check(repo.due(checkTime, limit = 10).any { it.association.associationId == a1.associationId })
+}
+
+private fun kot05HttpGetOnlyCacheControlAndChainPage() {
+    val now = Instant.parse("2026-08-01T00:00:00Z")
+    val clock = MutableClock(now)
+    val runId = "run-kot05"
+    val chain = PairSnapshotChain("onboarding-synthetic-v1", runId, InMemorySnapshotPersistence(), clock)
+    var previousDigest = "0".repeat(64)
+    for (seq in 0L until 125L) {
+        val compactBytes = ascii("hdr.payload-$seq.sig")
+        val head = PairSnapshotHead(seq, now, now.plus(Duration.ofHours(24)), previousDigest, ExactBytes(compactBytes))
+        check(chain.compareAndSwap(if (seq == 0L) null else previousDigest, head))
+        previousDigest = sha256Hex(compactBytes)
+    }
+    val page = chain.chainPage(0L, 124L)
+    check(page["first_sequence"].asLong() == 0L && page["last_sequence"].asLong() == 119L)
+    check(page["has_more"].asBoolean() && page["objects"].size() == 120)
+    check(Jcs.encode(page).size <= 33_554_432)
+
+    val routes = StatusServiceConfiguration().statusRoutes(StatusHttpHandler(chain, runId))
+    val httpHandler = org.springframework.web.reactive.function.server.RouterFunctions.toHttpHandler(routes)
+    val server = reactor.netty.http.server.HttpServer.create().host("127.0.0.1").port(0)
+        .handle(org.springframework.http.server.reactive.ReactorHttpHandlerAdapter(httpHandler))
+        .bindNow()
+    try {
+        val client = java.net.http.HttpClient.newHttpClient()
+        val base = "http://127.0.0.1:${server.port()}"
+        val getPage = client.send(
+            java.net.http.HttpRequest.newBuilder(java.net.URI("$base/pid-pair-snapshot/v1/$runId/chain-page/0/through/5.json")).GET().build(),
+            java.net.http.HttpResponse.BodyHandlers.ofByteArray(),
+        )
+        check(getPage.statusCode() == 200) { "expected 200, got ${getPage.statusCode()}" }
+        val cc = getPage.headers().firstValue("Cache-Control").orElse("")
+        check("no-cache" in cc && "must-revalidate" in cc) { "missing Cache-Control on chainPage: $cc" }
+
+        val postCurrent = client.send(
+            java.net.http.HttpRequest.newBuilder(java.net.URI("$base/pid-pair-snapshot/v1/$runId/current.jws"))
+                .POST(java.net.http.HttpRequest.BodyPublishers.noBody()).build(),
+            java.net.http.HttpResponse.BodyHandlers.discarding(),
+        )
+        check(postCurrent.statusCode() == 404 || postCurrent.statusCode() == 405) {
+            "POST on current.jws must be rejected, got ${postCurrent.statusCode()}"
+        }
+        val postPage = client.send(
+            java.net.http.HttpRequest.newBuilder(java.net.URI("$base/pid-pair-snapshot/v1/$runId/chain-page/0/through/5.json"))
+                .POST(java.net.http.HttpRequest.BodyPublishers.noBody()).build(),
+            java.net.http.HttpResponse.BodyHandlers.discarding(),
+        )
+        check(postPage.statusCode() == 404 || postPage.statusCode() == 405) {
+            "POST on chain-page must be rejected, got ${postPage.statusCode()}"
+        }
+        val badRange = client.send(
+            java.net.http.HttpRequest.newBuilder(java.net.URI("$base/pid-pair-snapshot/v1/$runId/chain-page/not-a-num/through/5.json"))
+                .GET().build(),
+            java.net.http.HttpResponse.BodyHandlers.discarding(),
+        )
+        check(badRange.statusCode() == 400) { "expected 400 on invalid sequence, got ${badRange.statusCode()}" }
+    } finally {
+        server.disposeNow()
+    }
+}
+
+private fun kot07MdocCrlExactDerAndCriticalExtensions() {
+    val at = Instant.parse("2026-08-01T00:00:00Z")
+    val keyPair = KeyPairGenerator.getInstance("EC").also { it.initialize(256) }.generateKeyPair()
+    val cert = selfSignedCa(keyPair, at.minusSeconds(60), at.plus(Duration.ofDays(62)))
+    val profileId = "onboarding-synthetic-v1"
+    val runId = "run-kot07"
+    val keyVersion = "mdoc-crl-root.v1"
+    val docType = "eu.europa.ec.eudi.pid.1"
+    val dp = "https://trust.bg-open-wallet.test/mdoc/$docType/crl/$runId.crl"
+    val publisher = CrlPublisher(profileId, runId, keyVersion, cert, keyPair.private)
+    val valid = publisher.publish(docType, CrlKind.DOCUMENT_SIGNER, at, emptyList())
+    val consumer = MdocCrlConsumer(mapOf(keyVersion to cert))
+
+    // 1. Trailing garbage bytes after valid DER must fail exact DER equality
+    val trailing = valid.copy(der = ExactBytes(valid.der.bytes() + byteArrayOf(0x00, 0x01)))
+    expectRefusal(RefusalCode.CRL_UNAVAILABLE) { consumer.validate(trailing, at) }
+
+    fun customCrl(addExt: (org.bouncycastle.cert.X509v2CRLBuilder) -> Unit): CrlPublication {
+        val builder = org.bouncycastle.cert.X509v2CRLBuilder(
+            org.bouncycastle.cert.jcajce.JcaX509CertificateHolder(cert).subject,
+            java.util.Date.from(at),
+        ).setNextUpdate(java.util.Date.from(at.plus(Duration.ofHours(24))))
+        builder.addExtension(org.bouncycastle.asn1.x509.Extension.cRLNumber, false, org.bouncycastle.asn1.x509.CRLNumber(BigInteger.ONE))
+        builder.addExtension(
+            org.bouncycastle.asn1.ASN1ObjectIdentifier("1.3.6.1.4.1.55555.1.1"), false,
+            org.bouncycastle.asn1.DERSequence(arrayOf(
+                org.bouncycastle.asn1.DERUTF8String(profileId),
+                org.bouncycastle.asn1.DERUTF8String(runId),
+                org.bouncycastle.asn1.DERUTF8String(keyVersion),
+                org.bouncycastle.asn1.DERUTF8String(dp),
+            )),
+        )
+        addExt(builder)
+        val der = builder.build(org.bouncycastle.operator.jcajce.JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.private)).encoded
+        return valid.copy(crlNumber = 1L, der = ExactBytes(der))
+    }
+
+    // 2. issuingDistributionPoint (2.5.29.28) rejected
+    val idp = customCrl { b ->
+        b.addExtension(org.bouncycastle.asn1.x509.Extension.issuingDistributionPoint, false, org.bouncycastle.asn1.DERSequence())
+    }
+    expectRefusal(RefusalCode.CRL_STALE) { consumer.validate(idp, at) }
+
+    // 3. deltaCRLIndicator (2.5.29.27) rejected
+    val delta = customCrl { b ->
+        b.addExtension(org.bouncycastle.asn1.x509.Extension.deltaCRLIndicator, false, org.bouncycastle.asn1.ASN1Integer(BigInteger.ZERO))
+    }
+    expectRefusal(RefusalCode.CRL_STALE) { consumer.validate(delta, at) }
+
+    // 4. Unknown critical extension rejected
+    val crit = customCrl { b ->
+        b.addExtension(org.bouncycastle.asn1.ASN1ObjectIdentifier("1.3.6.1.4.1.55555.99.2"), true, org.bouncycastle.asn1.DEROctetString(byteArrayOf(1)))
+    }
+    expectRefusal(RefusalCode.CRL_STALE) { consumer.validate(crit, at) }
+}
+
+private fun kot08NettyIdleTimeoutCustomizer() {
+    val factory = org.springframework.boot.reactor.netty.NettyReactiveWebServerFactory()
+    StatusServiceConfiguration().nettyIdleTimeoutCustomizer().customize(factory)
+    check(factory.serverCustomizers.isNotEmpty()) { "expected NettyServerCustomizer to configure idleTimeout" }
 }

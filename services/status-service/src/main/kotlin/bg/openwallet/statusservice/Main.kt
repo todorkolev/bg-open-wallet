@@ -6,7 +6,10 @@ import org.flywaydb.core.Flyway
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.boot.reactor.netty.NettyReactiveWebServerFactory
+import org.springframework.boot.reactor.netty.NettyServerCustomizer
 import org.springframework.boot.runApplication
+import org.springframework.boot.web.server.WebServerFactoryCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.DependsOn
@@ -19,7 +22,7 @@ import org.springframework.transaction.reactive.TransactionalOperator
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerResponse
-import org.springframework.web.reactive.function.server.RequestPredicates.path
+import org.springframework.web.reactive.function.server.RequestPredicates.GET
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -73,8 +76,15 @@ class StatusServiceConfiguration {
     @Bean fun statusHttpHandler(chain: PairSnapshotChain, inputs: StatusRuntimeInputs): StatusHttpHandler =
         StatusHttpHandler(chain, inputs.runId)
     @Bean fun statusRoutes(handler: StatusHttpHandler): RouterFunction<ServerResponse> = RouterFunctions
-        .route(path("/pid-pair-snapshot/v1/{run_id}/current.jws"), handler::current)
-        .andRoute(path("/pid-pair-snapshot/v1/{run_id}/chain-page/{first_sequence}/through/{target_head_sequence}.json"), handler::chainPage)
+        .route(GET("/pid-pair-snapshot/v1/{run_id}/current.jws"), handler::current)
+        .andRoute(GET("/pid-pair-snapshot/v1/{run_id}/chain-page/{first_sequence}/through/{target_head_sequence}.json"), handler::chainPage)
+
+    @Bean fun nettyIdleTimeoutCustomizer(): WebServerFactoryCustomizer<NettyReactiveWebServerFactory> =
+        WebServerFactoryCustomizer { factory ->
+            factory.addServerCustomizers(NettyServerCustomizer { httpServer ->
+                httpServer.idleTimeout(Duration.ofSeconds(30))
+            })
+        }
 
     @Bean fun transportBinding(environment: Environment): SmartInitializingSingleton = SmartInitializingSingleton {
         require(environment.getProperty("server.ssl.enabled") == "true") { "status publication requires TLS" }
@@ -138,7 +148,10 @@ class LifecycleCascadeScheduler(
     private val clock: Clock,
 ) {
     @Scheduled(fixedDelay = 250)
-    fun observeDue() { service.checkDue(clock.instant()) }
+    fun observeDue() {
+        if (!service.isOperationOpen()) return
+        service.checkDue(clock.instant())
+    }
 }
 
 fun main(args: Array<String>) { runApplication<StatusServiceApplication>(*args) }

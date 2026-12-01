@@ -1757,6 +1757,74 @@ private fun testCrossProfileRunAndChannelReplayRefuse() {
             ),
         )
     }
+
+    // F-07: Cross-RP key reuse on proximity channel must be refused, while same-RP renewal succeeds.
+    val readerKey = harness.readerKey
+    val proximityA = binding(CANON.proximity)
+    val proximityB = proximityA.copy(rpId = "rp-syn-other-reader")
+    harness.ca.issue(
+        request(
+            harness,
+            requestId = "request-reader-a",
+            rpBinding = proximityA,
+            purpose = AccessPurpose.PROXIMITY_READER_AUTH,
+            keyBinding = readerKey,
+        ),
+    )
+    // Same-RP renewal with same key succeeds.
+    harness.ca.issue(
+        request(
+            harness,
+            requestId = "request-reader-a-renew",
+            rpBinding = proximityA,
+            purpose = AccessPurpose.PROXIMITY_READER_AUTH,
+            keyBinding = readerKey,
+        ),
+    )
+    // Different RP reusing same SPKI is refused.
+    requireThat(
+        refusalReason {
+            harness.ca.issue(
+                request(
+                    harness,
+                    requestId = "request-reader-b-reuse",
+                    rpBinding = proximityB,
+                    purpose = AccessPurpose.PROXIMITY_READER_AUTH,
+                    keyBinding = readerKey,
+                ),
+            )
+        } == Refusal.CROSS_CHANNEL_KEY_REUSE,
+    ) { "cross-RP key reuse must be refused" }
+
+    // F-07: CA public key used as leaf key must be refused.
+    val caSpki = certificate(harness.ca.rootCertificate.der()).publicKey.encoded
+    requireThat(
+        refusalReason {
+            harness.ca.issue(
+                request(
+                    harness,
+                    requestId = "request-ca-key-as-online-leaf",
+                    keyBinding = OnlineLeafKeyBinding(
+                        "${CANON.onlineKeyId}.${independentSha256(caSpki)}",
+                        caSpki,
+                    ),
+                ),
+            )
+        } == Refusal.WRONG_KEY_BINDING,
+    ) { "CA public key as online leaf must be refused" }
+    requireThat(
+        refusalReason {
+            harness.ca.issue(
+                request(
+                    harness,
+                    requestId = "request-ca-key-as-reader-leaf",
+                    rpBinding = proximityA,
+                    purpose = AccessPurpose.PROXIMITY_READER_AUTH,
+                    keyBinding = ReaderAuthLeafKeyBinding("reader-device-local:ca-key", caSpki),
+                ),
+            )
+        } == Refusal.WRONG_KEY_BINDING,
+    ) { "CA public key as reader leaf must be refused" }
 }
 
 private fun testRealCaAttemptIsRefusedWithNoRouteOrFallback() {
@@ -2131,6 +2199,49 @@ private fun testFullActorSeparationRefusalsAtTheAdapterBoundary() {
 
     val issuedA = harnessA.ca.issue(harnessA.request())
     requireValid(harnessA.validate(issuedA))
+    // F-07: Same-actor renewal with same key succeeds, while another actor reusing the same SPKI is refused.
+    val renewedA = harnessA.ca.issue(harnessA.request(requestId = "full-request-0002-renew"))
+    requireValid(harnessA.validate(renewedA))
+    val actorBReusingKeyA = OnlineLeafKeyBinding(
+        "${actorB.keyId}.${independentSha256(harnessA.key.publicKeySpki)}",
+        harnessA.key.publicKeySpki,
+        actorB,
+    )
+    requireThat(
+        refusalReason {
+            harnessA.ca.issue(
+                IssueRequest(
+                    "full-request-cross-actor-key-reuse",
+                    FULL_PROFILE_ID,
+                    RUN_ID,
+                    harnessB.binding(),
+                    AccessPurpose.ONLINE_OPENID4VP,
+                    actorBReusingKeyA,
+                    NOW,
+                    TEARDOWN,
+                    actorB.domain,
+                ),
+            )
+        } == Refusal.CROSS_CHANNEL_KEY_REUSE,
+    ) { "distinct FULL actor reusing another actor's SPKI must be refused" }
+
+    // F-07: FULL CA public key cannot be issued as an actor leaf.
+    val fullCaSpki = certificate(harnessA.ca.rootCertificate.der()).publicKey.encoded
+    requireThat(
+        refusalReason {
+            harnessA.ca.issue(
+                harnessA.request(
+                    requestId = "full-request-ca-key-as-leaf",
+                    keyBinding = OnlineLeafKeyBinding(
+                        "${actorA.keyId}.${independentSha256(fullCaSpki)}",
+                        fullCaSpki,
+                        actorA,
+                    ),
+                ),
+            )
+        } == Refusal.WRONG_KEY_BINDING,
+    ) { "FULL CA public key as leaf must be refused" }
+
     requireFinding(harnessA.validate(issuedA, expectedActor = actorB), "WRONG_ACTOR")
     requireFinding(harnessA.validate(issuedA, expectedActor = actorA.copy(purpose = "OTHER_PURPOSE")), "WRONG_PURPOSE")
     requireFinding(harnessA.validate(issuedA, expectedActor = actorA.copy(namespace = "other-namespace")), "WRONG_NAMESPACE")

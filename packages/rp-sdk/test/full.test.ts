@@ -149,6 +149,58 @@ test("browser forward rejects oversized JAR stream even when content-length is s
   assert.deepEqual(terminated, [requestId]);
 });
 
+test("browser forward accepts absent content-length and parameterized content-type on CORS/HTTP2 responses", async () => {
+  for (const contentType of [
+    "application/oauth-authz-req+jwt",
+    "application/oauth-authz-req+jwt; charset=utf-8",
+    "Application/OAuth-Authz-Req+JWT; charset=\"UTF-8\"",
+  ]) {
+    const calls: string[] = [];
+    const send = (async (url: string, options: RequestInit) => {
+      calls.push(url);
+      if (calls.length === 1) {
+        return new Response(jar, { status: 200, headers: { "content-type": contentType } });
+      }
+      assert.equal(options.method, "POST");
+      assert.equal(String(options.body), "response=aaa..bbb.ccc.ddd");
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+    await forwardBrowserPresentation(browserSession, {
+      async get(options) {
+        assert.deepEqual(options.digital.requests, [{ protocol: "openid4vp-v1-signed", data: { request: jar } }]);
+        return { protocol: "openid4vp-v1-signed", data: { response: "aaa..bbb.ccc.ddd" } };
+      },
+    }, async () => { assert.fail("unexpected browser cancellation"); }, { origin, fetch: send, now: () => now });
+    assert.deepEqual(calls, [browserSession.engagement, `${intermediary}/oid4vp/browser-response/${requestId}`]);
+  }
+});
+
+test("browser forward rejects oversized, empty, malformed content-length, and invalid content-type responses", async () => {
+  const badResponses = [
+    () => new Response("", { status: 200, headers: { "content-type": "application/oauth-authz-req+jwt" } }),
+    () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(40_000).fill(0x61));
+        controller.enqueue(new Uint8Array(40_000).fill(0x61));
+        controller.close();
+      },
+    }), { status: 200, headers: { "content-type": "application/oauth-authz-req+jwt" } }),
+    () => new Response(jar, { status: 200, headers: { "content-type": "application/oauth-authz-req+jwt", "content-length": "abc" } }),
+    () => new Response(jar, { status: 200, headers: { "content-type": "application/oauth-authz-req+jwt", "content-length": "0" } }),
+    () => new Response(jar, { status: 200, headers: { "content-type": "application/oauth-authz-req+jwt", "content-length": String(jar.length + 1) } }),
+    () => new Response(jar, { status: 200, headers: { "content-type": "application/json; charset=utf-8" } }),
+    () => new Response(jar, { status: 200, headers: { "content-type": "application/oauth-authz-req+jwt; badparam" } }),
+  ];
+  for (const makeResponse of badResponses) {
+    const terminated: string[] = [];
+    const send = (async () => makeResponse()) as typeof fetch;
+    await assert.rejects(forwardBrowserPresentation(browserSession, {
+      async get() { throw new Error("must not invoke credentials.get"); },
+    }, async (id) => { terminated.push(id); }, { origin, fetch: send, now: () => now }), /BROWSER_PRESENTATION_TERMINAL/);
+    assert.deepEqual(terminated, [requestId]);
+  }
+});
+
 test("FULL mDL car rental and EHIC health lanes enforce exact claims and RP origins", async () => {
   const mdl = {
     channel: "SYNTHETIC_MDL_CAR_RENTAL",

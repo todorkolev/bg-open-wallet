@@ -76,6 +76,7 @@ public struct PartitionedLiveActivationStateStore: LiveActivationStateStore {
 struct LiveActivationState: Codable {
     var pending: Pending?
     var unit: Unit?
+    var revoked: Bool?
 
     struct Bootstrap: Codable {
         let attemptId: String

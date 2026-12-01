@@ -383,14 +383,20 @@ class SyntheticRpAccessCa(
     private val clock: () -> Instant,
     private val random: SecureRandom = SecureRandom(),
 ) {
+    private data class KeyOwner(
+        val purpose: AccessPurpose,
+        val actorId: String?,
+        val rpId: String,
+    )
+
     private val issuedByRequest = ConcurrentHashMap<String, Pair<String, IssuedAccessCertificate>>()
     private val issuedBySerial = ConcurrentHashMap<BigInteger, IssuedAccessCertificate>()
-    private val channelBySpki = ConcurrentHashMap<String, AccessPurpose>()
+    private val ownerBySpki = ConcurrentHashMap<String, KeyOwner>()
     private val revoked = ConcurrentHashMap<BigInteger, Instant>()
     private val issuerName = X500Name("CN=BGOW Synthetic RP Access CA ${horizon.runId}")
-    private val issuerSpki = SubjectPublicKeyInfo.getInstance(
-        caBroker.publicKeySpki().clone().also(::requireP256),
-    )
+    private val issuerSpkiBytes = caBroker.publicKeySpki().clone().also(::requireP256)
+    private val issuerSpkiDigest = sha256(issuerSpkiBytes)
+    private val issuerSpki = SubjectPublicKeyInfo.getInstance(issuerSpkiBytes)
     private val extensionUtils = JcaX509ExtensionUtils()
 
     val rootCertificate: IssuedRootCertificate = createRoot()
@@ -409,8 +415,16 @@ class SyntheticRpAccessCa(
         }
 
         val spkiDigest = sha256(request.keyBinding.publicKeySpki)
-        val priorPurpose = channelBySpki[spkiDigest]
-        if (priorPurpose != null && priorPurpose != request.purpose) {
+        if (spkiDigest == issuerSpkiDigest) {
+            throw RequestRefused(Refusal.WRONG_KEY_BINDING)
+        }
+        val keyOwner = KeyOwner(
+            purpose = request.purpose,
+            actorId = (request.keyBinding as? OnlineLeafKeyBinding)?.actor?.actorId,
+            rpId = request.binding.rpId,
+        )
+        val priorOwner = ownerBySpki[spkiDigest]
+        if (priorOwner != null && priorOwner != keyOwner) {
             throw RequestRefused(Refusal.CROSS_CHANNEL_KEY_REUSE)
         }
 
@@ -443,7 +457,7 @@ class SyntheticRpAccessCa(
         // every fallible certificate construction/parsing step has completed.
         issuedByRequest[request.requestId] = digest to issued
         issuedBySerial[serial] = issued
-        channelBySpki[spkiDigest] = request.purpose
+        ownerBySpki[spkiDigest] = keyOwner
         return issued
     }
 

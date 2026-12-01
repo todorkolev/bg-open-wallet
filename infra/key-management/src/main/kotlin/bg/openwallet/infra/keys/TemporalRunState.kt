@@ -441,8 +441,9 @@ internal class TemporalRunState(
             "trusted-time" -> "trusted-time-signer"
             else -> denied(KeyBrokerRefusalReason.WRONG_OPERATION)
         }
+        val requiredPhase = if (domain == "trust") TemporalPhase.CUTOVER else TemporalPhase.VERIFIED
         if (keyId != expected || !payloadDigest.matches(hex) || state.finalUsed.containsKey(keyId) ||
-            state.phase !in setOf(TemporalPhase.VERIFIED, TemporalPhase.NEXT, TemporalPhase.CUTOVER) ||
+            state.phase != requiredPhase ||
             !atSecond(binding().horizon.expiresAt)) denied(KeyBrokerRefusalReason.MISSED_EXACT_TIME)
         // A crash after this point cannot produce a second final signature.
         persist(state.copy(phase = TemporalPhase.FINAL_PENDING,

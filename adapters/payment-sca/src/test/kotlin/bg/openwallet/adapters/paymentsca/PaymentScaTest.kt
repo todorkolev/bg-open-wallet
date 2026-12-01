@@ -138,6 +138,62 @@ internal fun paymentScaTests() {
         check(futureFailure is ScaRefusal && futureFailure.code == ScaRefusalCode.INVALID_REQUEST_JAR) {
             "expected ScaRefusal(INVALID_REQUEST_JAR) for not-yet-valid leaf, got $futureFailure"
         }
+
+        // F-04: extra properties in dcql_query, credential object, or meta are refused with WRONG_POLICY.
+        clock.now = baseTime
+        val extraDcqlQueries = listOf(
+            mapOf(
+                "credentials" to listOf(
+                    mapOf("id" to "sca", "format" to "dc+sd-jwt", "meta" to mapOf("vct_values" to listOf(SCA_VCT))),
+                ),
+                "credential_sets" to listOf(mapOf("options" to listOf(listOf("sca")))),
+            ),
+            mapOf(
+                "credentials" to listOf(
+                    mapOf(
+                        "id" to "sca",
+                        "format" to "dc+sd-jwt",
+                        "meta" to mapOf("vct_values" to listOf(SCA_VCT)),
+                        "claims" to listOf(mapOf("path" to listOf("given_name"))),
+                    ),
+                ),
+            ),
+            mapOf(
+                "credentials" to listOf(
+                    mapOf(
+                        "id" to "sca",
+                        "format" to "dc+sd-jwt",
+                        "meta" to mapOf("vct_values" to listOf(SCA_VCT)),
+                        "claim_sets" to listOf(listOf("given_name")),
+                    ),
+                ),
+            ),
+            mapOf(
+                "credentials" to listOf(
+                    mapOf(
+                        "id" to "sca",
+                        "format" to "dc+sd-jwt",
+                        "meta" to mapOf("vct_values" to listOf(SCA_VCT), "doctype_value" to "eu.europa.ec.eudi.pid.1"),
+                    ),
+                ),
+            ),
+        )
+        extraDcqlQueries.forEachIndexed { idx, extraDcql ->
+            val badDcqlJar = buildSignedJar(
+                leafKeys = leafKeys,
+                certDer = certDer,
+                policyBytes = policyBytes,
+                requestId = requestId,
+                iat = baseTime,
+                jwkX = fixed32(validEncPub.w.affineX),
+                jwkY = fixed32(validEncPub.w.affineY),
+                dcqlQuery = extraDcql,
+            )
+            val failure = runCatching { connector.forward(PAYMENT_RP_ID, requestId, badDcqlJar) }.exceptionOrNull()
+            check(failure is ScaRefusal && failure.code == ScaRefusalCode.WRONG_POLICY) {
+                "expected ScaRefusal(WRONG_POLICY) for extra dcql_query property case #$idx, got $failure"
+            }
+        }
     }
     test("payment-connector-has-no-issuer-entry-point") {
         val methods = ScaConnector::class.java.declaredMethods
@@ -213,6 +269,15 @@ private fun buildSignedJar(
     iat: Instant,
     jwkX: ByteArray,
     jwkY: ByteArray,
+    dcqlQuery: Map<String, Any> = mapOf(
+        "credentials" to listOf(
+            mapOf(
+                "id" to "sca",
+                "format" to "dc+sd-jwt",
+                "meta" to mapOf("vct_values" to listOf(SCA_VCT)),
+            ),
+        ),
+    ),
 ): ByteArray {
     val header = b64Url(
         scaJson.writeValueAsBytes(
@@ -239,15 +304,7 @@ private fun buildSignedJar(
                 "client_id" to "x509_hash:${b64Url(sha256(certDer))}",
                 "transaction_data" to listOf(txData),
                 "sca_attestation_policy" to b64Url(policyBytes),
-                "dcql_query" to mapOf(
-                    "credentials" to listOf(
-                        mapOf(
-                            "id" to "sca",
-                            "format" to "dc+sd-jwt",
-                            "meta" to mapOf("vct_values" to listOf(SCA_VCT)),
-                        ),
-                    ),
-                ),
+                "dcql_query" to dcqlQuery,
                 "response_mode" to SCA_RESPONSE_MODE,
                 "response_type" to "vp_token",
                 "response_uri" to "$PAYMENT_ORIGIN/oid4vp/response/$requestId",

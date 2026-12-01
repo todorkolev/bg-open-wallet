@@ -202,9 +202,15 @@ class PostgresAbcaState(
                 }
                 operation(connection)
                 connection.commit()
-            } catch (failure: Exception) {
-                connection.rollback()
+            } catch (failure: Throwable) {
+                try {
+                    connection.rollback()
+                } catch (rollbackFailure: Throwable) {
+                    failure.addSuppressed(rollbackFailure)
+                }
                 throw failure
+            } finally {
+                runCatching { connection.autoCommit = true }
             }
         }
     }

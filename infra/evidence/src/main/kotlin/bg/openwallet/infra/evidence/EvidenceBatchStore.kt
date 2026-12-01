@@ -17,6 +17,7 @@ enum class EvidenceStoreRejectionReason {
     RESTORED_PAYLOAD_INVALID,
     CONTENT_ADDRESS_MISMATCH,
     RESTORED_METADATA_MISMATCH,
+    PREDECESSOR_TIMESTAMP_AFTER_SUCCESSOR,
 }
 
 class EvidenceStoreRejection(val reason: EvidenceStoreRejectionReason) :
@@ -122,6 +123,9 @@ class EvidenceBatchStore(
             if (predecessorAddress in successors) {
                 refuse(EvidenceStoreRejectionReason.PREDECESSOR_ALREADY_SUPERSEDED)
             }
+            if (submission.createdAt.isBefore(predecessor.createdAt)) {
+                refuse(EvidenceStoreRejectionReason.PREDECESSOR_TIMESTAMP_AFTER_SUCCESSOR)
+            }
             predecessor.lineageId
         }
 
@@ -195,10 +199,14 @@ class EvidenceBatchStore(
         val expired = records.values
             .filter { !it.retentionUntil.isAfter(now) }
             .map { it.contentAddress }
+        val expiredSet = expired.toSet()
         expired.forEach { address ->
             records.remove(address)
             successors.remove(address)
             deletionJournal += address
+        }
+        if (expiredSet.isNotEmpty()) {
+            successors.entries.removeIf { (_, successorAddress) -> successorAddress in expiredSet }
         }
         return RetentionReconciliation(expired, records.keys.toList())
     }
@@ -217,6 +225,11 @@ class EvidenceBatchStore(
         val stagedDeleted = LinkedHashSet(deletionJournal)
         val stagedExpired = LinkedHashMap<String, StoredEvidence>()
         val stagedExpiredSuccessors = LinkedHashSet<String>()
+        stagedRecords.values.forEach { existing ->
+            if (existing.supersedesDigest != EvidenceProfile.NO_SUPERSEDED_OBJECT) {
+                stagedSuccessors.putIfAbsent(existing.supersedesDigest, existing.contentAddress)
+            }
+        }
         if (now != null) {
             val expiredExisting = stagedRecords.values.filter { !it.retentionUntil.isAfter(now) }
             expiredExisting.forEach { existing ->
@@ -231,14 +244,43 @@ class EvidenceBatchStore(
         }
         snapshot.forEach { candidate ->
             when {
-                candidate.contentAddress in stagedDeleted -> refused += candidate.contentAddress
+                candidate.contentAddress in stagedDeleted -> {
+                    val existingExpired = stagedExpired[candidate.contentAddress]
+                    if (existingExpired != null) {
+                        if (!sameStored(existingExpired, candidate)) {
+                            refuse(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH)
+                        }
+                    } else {
+                        validateRestored(
+                            candidate,
+                            stagedRecords,
+                            stagedSuccessors,
+                            stagedDeleted,
+                            stagedExpired,
+                            stagedExpiredSuccessors,
+                        )
+                        stagedExpired[candidate.contentAddress] = candidate
+                        if (candidate.supersedesDigest != EvidenceProfile.NO_SUPERSEDED_OBJECT) {
+                            stagedSuccessors[candidate.supersedesDigest] = candidate.contentAddress
+                            stagedExpiredSuccessors += candidate.supersedesDigest
+                        }
+                    }
+                    refused += candidate.contentAddress
+                }
                 candidate.contentAddress in stagedRecords -> {
                     if (!sameStored(stagedRecords.getValue(candidate.contentAddress), candidate)) {
                         refuse(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH)
                     }
                 }
                 else -> {
-                    validateRestored(candidate, stagedRecords, stagedSuccessors, stagedExpired, stagedExpiredSuccessors)
+                    validateRestored(
+                        candidate,
+                        stagedRecords,
+                        stagedSuccessors,
+                        stagedDeleted,
+                        stagedExpired,
+                        stagedExpiredSuccessors,
+                    )
                     if (now != null && !candidate.retentionUntil.isAfter(now)) {
                         stagedDeleted += candidate.contentAddress
                         stagedExpired[candidate.contentAddress] = candidate
@@ -257,6 +299,9 @@ class EvidenceBatchStore(
                 }
             }
         }
+        stagedSuccessors.entries.removeIf { (predecessorAddress, successorAddress) ->
+            predecessorAddress in stagedDeleted || successorAddress in stagedDeleted
+        }
         records.clear()
         records.putAll(stagedRecords)
         successors.clear()
@@ -269,6 +314,7 @@ class EvidenceBatchStore(
         candidate: StoredEvidence,
         stagedRecords: Map<String, StoredEvidence>,
         stagedSuccessors: Map<String, String>,
+        stagedDeleted: Set<String>,
         stagedExpired: Map<String, StoredEvidence>,
         stagedExpiredSuccessors: Set<String>,
     ) {
@@ -308,14 +354,18 @@ class EvidenceBatchStore(
             return
         }
         val predecessorAddress = candidate.supersedesDigest
-        if (predecessorAddress in deletionJournal) {
-            refuse(EvidenceStoreRejectionReason.PREDECESSOR_RETENTION_EXPIRED)
-        }
         val predecessor = stagedRecords[predecessorAddress]
             ?: stagedExpired[predecessorAddress]
-            ?: refuse(EvidenceStoreRejectionReason.UNKNOWN_PREDECESSOR)
+            ?: if (predecessorAddress in stagedDeleted) {
+                refuse(EvidenceStoreRejectionReason.PREDECESSOR_RETENTION_EXPIRED)
+            } else {
+                refuse(EvidenceStoreRejectionReason.UNKNOWN_PREDECESSOR)
+            }
         if (predecessorAddress in stagedSuccessors || predecessorAddress in stagedExpiredSuccessors) {
             refuse(EvidenceStoreRejectionReason.PREDECESSOR_ALREADY_SUPERSEDED)
+        }
+        if (candidate.createdAt.isBefore(predecessor.createdAt)) {
+            refuse(EvidenceStoreRejectionReason.PREDECESSOR_TIMESTAMP_AFTER_SUCCESSOR)
         }
         if (candidate.lineageId != predecessor.lineageId) {
             refuse(EvidenceStoreRejectionReason.RESTORED_METADATA_MISMATCH)

@@ -38,12 +38,14 @@ type fixtureOptions struct {
 	predecessorMutations []func(map[string]any)
 	mutateManifest       func(map[string]any)
 	forkGenesis          bool
+	retrySeq1AtSize3     bool
 }
 
 type verificationFixture struct {
 	input             VerifyInput
 	predecessorInputs []VerifyInput
 	genesisFork       VerifyInput
+	seq1AtSize3       VerifyInput
 }
 
 const zeroDigestForTest = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -749,16 +751,16 @@ func newVerificationFixture(t *testing.T, options fixtureOptions) verificationFi
 		}
 	}
 
-	signedInput := func(sequence uint64, manifest, capsule []byte, root [32]byte, proofHashes []string) VerifyInput {
+	signedInputAtSize := func(sequence, treeSize uint64, manifest, capsule []byte, root [32]byte, proofHashes []string) VerifyInput {
 		sequenceIssued := issued.Add(time.Duration(sequence) * 5 * time.Minute)
 		integratedAt := sequenceIssued.Add(time.Minute)
 		witnessedAt := integratedAt.Add(options.witnessOffset)
-		proof := mustJCS(t, inclusionProof{LeafIndex: sequence, TreeSize: sequence + 1, Hashes: proofHashes})
+		proof := mustJCS(t, inclusionProof{LeafIndex: sequence, TreeSize: treeSize, Hashes: proofHashes})
 		origin := keys.Log.Name[:len(keys.Log.Name)-len("/checkpoint")]
 		if sequence == options.sequence && options.wrongOrigin {
 			origin = "wrong.example/release-transparency/" + runID
 		}
-		noteBodyBytes := []byte(origin + "\n" + strconv.FormatUint(sequence+1, 10) + "\n" + base64.StdEncoding.EncodeToString(root[:]) + "\n")
+		noteBodyBytes := []byte(origin + "\n" + strconv.FormatUint(treeSize, 10) + "\n" + base64.StdEncoding.EncodeToString(root[:]) + "\n")
 		logID, err := logKeyID(&logPrivate.PublicKey)
 		if err != nil {
 			t.Fatal(err)
@@ -766,7 +768,7 @@ func newVerificationFixture(t *testing.T, options fixtureOptions) verificationFi
 		logSignature := signECDSADER(t, logPrivate, noteBodyBytes)
 		logRaw := append(logID[:], logSignature...)
 		note := append(append(append([]byte{}, noteBodyBytes...), '\n'), []byte("— "+keys.Log.Name+" "+base64.StdEncoding.EncodeToString(logRaw)+"\n")...)
-		checkpointPayload := mustJCS(t, checkpointBinding{ProfileID: ProfileID, RunID: runID, ManifestDigest: digest(manifest), LogOrigin: origin, TreeSize: sequence + 1, RootHash: hex.EncodeToString(root[:]), NoteDigest: digest(note), InclusionDigest: digest(proof), IntegratedAt: integratedAt.Format("2006-01-02T15:04:05Z")})
+		checkpointPayload := mustJCS(t, checkpointBinding{ProfileID: ProfileID, RunID: runID, ManifestDigest: digest(manifest), LogOrigin: origin, TreeSize: treeSize, RootHash: hex.EncodeToString(root[:]), NoteDigest: digest(note), InclusionDigest: digest(proof), IntegratedAt: integratedAt.Format("2006-01-02T15:04:05Z")})
 		checkpointJWS := signJWS(t, checkpointPrivate, keys.Checkpoint.VersionID, CheckpointType, checkpointPayload)
 		rows := make([]witnessRow, 0, 2)
 		for _, domain := range []string{"audit", "independent-review"} {
@@ -790,6 +792,9 @@ func newVerificationFixture(t *testing.T, options fixtureOptions) verificationFi
 		}
 		bundleBytes := mustJCS(t, bundle{SchemaVersion: 1, ProfileID: ProfileID, RunID: runID, ManifestDigest: digest(manifest), CapsuleDigest: digest(capsule), CheckpointJWS: string(checkpointJWS), CheckpointNote: base64.RawURLEncoding.EncodeToString(note), InclusionProof: base64.RawURLEncoding.EncodeToString(proof), WitnessBindings: rows})
 		return VerifyInput{ManifestBytes: manifest, BundleBytes: bundleBytes, CapsuleBytes: capsule, ExpectedBootstrapSPKI: bootstrapPin, ProjectionHistory: map[string][]byte{}, DurableAt: sequenceIssued.Add(options.durableOffset)}
+	}
+	signedInput := func(sequence uint64, manifest, capsule []byte, root [32]byte, proofHashes []string) VerifyInput {
+		return signedInputAtSize(sequence, sequence+1, manifest, capsule, root, proofHashes)
 	}
 
 	leaves := make([][32]byte, len(manifests))
@@ -835,6 +840,12 @@ func newVerificationFixture(t *testing.T, options fixtureOptions) verificationFi
 	result := verificationFixture{input: currentInput, predecessorInputs: predecessorInputs}
 	if forkManifest != nil {
 		result.genesisFork = signedInput(0, forkManifest, capsules[0], LeafHash(forkManifest), []string{})
+	}
+	if options.retrySeq1AtSize3 && options.sequence >= 2 {
+		root3 := NodeHash(NodeHash(leaves[0], leaves[1]), leaves[2])
+		retry := signedInputAtSize(1, 3, manifests[1], capsules[1], root3, []string{hex.EncodeToString(leaves[0][:]), hex.EncodeToString(leaves[2][:])})
+		retry.ConsistencyPath = [][32]byte{leaves[1], leaves[2]}
+		result.seq1AtSize3 = retry
 	}
 	return result
 }

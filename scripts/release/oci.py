@@ -1012,7 +1012,9 @@ def _apply_layer(
             continue
         if whiteout == "remove":
             assert target is not None
-            filesystem.pop(target, None)
+            prefix = target.rstrip("/") + "/"
+            for existing in [p for p in filesystem if p == target or p.startswith(prefix)]:
+                del filesystem[existing]
             continue
         path = "/" + relative
         _reject_duplicate_layer_path(path, seen, label)

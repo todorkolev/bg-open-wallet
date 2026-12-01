@@ -4,35 +4,65 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpHandler
 import com.sun.net.httpserver.HttpsExchange
 import tools.jackson.databind.node.ObjectNode
+import java.io.ByteArrayOutputStream
+import java.net.SocketTimeoutException
+import java.time.Duration
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 
 /** Install on the dedicated membership HTTPS origin only when FULL is selected. */
-class MembershipHttpApi(private val issuer: MembershipIssuer) : HttpHandler {
+class MembershipHttpApi(
+    private val issuer: MembershipIssuer,
+    private val permits: Semaphore = Semaphore(MembershipApplication.DEFAULT_MAX_CONCURRENT_REQUESTS),
+    private val deadlines: ScheduledThreadPoolExecutor? = null,
+    private val requestTimeout: Duration = MembershipApplication.DEFAULT_REQUEST_TIMEOUT,
+) : HttpHandler {
     override fun handle(exchange: HttpExchange) {
         exchange.use {
-            val response = try {
-                route(exchange)
-            } catch (failure: MembershipRefusal) {
-                error(failure.reason)
-            } catch (_: ProtocolFailure) {
-                error(MembershipFailure.INVALID_PROOF)
-            } catch (_: tools.jackson.core.JacksonException) {
-                error(MembershipFailure.INVALID_REQUEST)
-            } catch (_: IllegalArgumentException) {
-                error(MembershipFailure.INVALID_REQUEST)
-            } catch (_: Exception) {
-                error(MembershipFailure.UNAVAILABLE)
+            if (!permits.tryAcquire()) {
+                runCatching { writeResponse(exchange, error(MembershipFailure.CAPACITY)) }
+                return
             }
-            exchange.responseHeaders.set("Cache-Control", "no-store")
-            if (response.body != null) exchange.responseHeaders.set("Content-Type", "application/json")
-            if (response.status == 401) exchange.responseHeaders.set("WWW-Authenticate", "DPoP")
-            exchange.sendResponseHeaders(response.status, response.body?.size?.toLong() ?: -1)
-            response.body?.let { exchange.responseBody.write(it) }
+            val worker = Thread.currentThread()
+            val deadlineNanos = System.nanoTime() + requestTimeout.toNanos()
+            val timeout = deadlines?.schedule({
+                runCatching { exchange.close() }
+                worker.interrupt()
+            }, requestTimeout.toNanos(), TimeUnit.NANOSECONDS)
+            try {
+                val response = try {
+                    route(exchange, deadlineNanos)
+                } catch (failure: MembershipRefusal) {
+                    error(failure.reason)
+                } catch (_: ProtocolFailure) {
+                    error(MembershipFailure.INVALID_PROOF)
+                } catch (_: tools.jackson.core.JacksonException) {
+                    error(MembershipFailure.INVALID_REQUEST)
+                } catch (_: IllegalArgumentException) {
+                    error(MembershipFailure.INVALID_REQUEST)
+                } catch (_: Exception) {
+                    error(MembershipFailure.UNAVAILABLE)
+                }
+                runCatching { writeResponse(exchange, response) }
+            } finally {
+                timeout?.cancel(false)
+                permits.release()
+            }
         }
+    }
+
+    private fun writeResponse(exchange: HttpExchange, response: Response) {
+        exchange.responseHeaders.set("Cache-Control", "no-store")
+        if (response.body != null) exchange.responseHeaders.set("Content-Type", "application/json")
+        if (response.status == 401) exchange.responseHeaders.set("WWW-Authenticate", "DPoP")
+        exchange.sendResponseHeaders(response.status, response.body?.size?.toLong() ?: -1)
+        response.body?.let { exchange.responseBody.write(it) }
     }
 
     private data class Response(val status: Int, val body: ByteArray? = null)
 
-    private fun route(exchange: HttpExchange): Response {
+    private fun route(exchange: HttpExchange, deadlineNanos: Long): Response {
         if (exchange !is HttpsExchange || exchange.singleHeader("Host") != "membership.issuer.bg-open-wallet.test" ||
             exchange.requestURI.rawQuery != null) return Response(404)
         val path = exchange.requestURI.rawPath
@@ -42,7 +72,7 @@ class MembershipHttpApi(private val issuer: MembershipIssuer) : HttpHandler {
         if (exchange.requestMethod != "POST") return Response(404)
         return when (path) {
             "/credential-offer" -> {
-                val payload = exchange.objectBody("mode")
+                val payload = exchange.objectBody(deadlineNanos, "mode")
                 Response(200, issuer.offer(MembershipMode.valueOf(payload.memberText("mode"))).json().bytes())
             }
             "/nonce" -> {
@@ -50,7 +80,7 @@ class MembershipHttpApi(private val issuer: MembershipIssuer) : HttpHandler {
                 response(200, JSON.createObjectNode().put("c_nonce", issuer.nonce()))
             }
             "/credential" -> {
-                val body = exchange.objectBody("credential_configuration_id", "proofs")
+                val body = exchange.objectBody(deadlineNanos, "credential_configuration_id", "proofs")
                 if (body.memberText("credential_configuration_id") != bg.openwallet.services.catalogue.MEMBERSHIP_PROFILE) {
                     membershipRefusal(MembershipFailure.INVALID_REQUEST)
                 }
@@ -67,7 +97,7 @@ class MembershipHttpApi(private val issuer: MembershipIssuer) : HttpHandler {
                     exchange.requiredHeader("OAuth-Client-Attestation"), jwts)))
             }
             "/deferred_credential", "/deferred_credential/cancel" -> {
-                val transaction = exchange.objectBody("transaction_id").memberText("transaction_id")
+                val transaction = exchange.objectBody(deadlineNanos, "transaction_id").memberText("transaction_id")
                 val token = exchange.token()
                 val dpop = exchange.requiredHeader("DPoP")
                 if (path.endsWith("/cancel")) {
@@ -91,11 +121,25 @@ class MembershipHttpApi(private val issuer: MembershipIssuer) : HttpHandler {
             .put("transaction_id", result.transactionId).put("interval", result.interval))
     }
 
-    private fun HttpExchange.objectBody(vararg fields: String): ObjectNode {
+    private fun HttpExchange.objectBody(deadlineNanos: Long, vararg fields: String): ObjectNode {
         if (singleHeader("Content-Type")?.substringBefore(';')?.trim()?.lowercase() != "application/json") {
             membershipRefusal(MembershipFailure.INVALID_REQUEST)
         }
-        val bytes = requestBody.readNBytes(MAX_BODY + 1)
+        val output = ByteArrayOutputStream(minOf(MAX_BODY, 4096))
+        val chunk = ByteArray(4096)
+        val bytes = try {
+            while (true) {
+                if (System.nanoTime() > deadlineNanos) throw SocketTimeoutException("request body deadline exceeded")
+                val remaining = MAX_BODY + 1 - output.size()
+                val read = requestBody.read(chunk, 0, minOf(chunk.size, remaining))
+                if (read == -1) break
+                output.write(chunk, 0, read)
+                if (output.size() > MAX_BODY) membershipRefusal(MembershipFailure.INVALID_REQUEST)
+            }
+            output.toByteArray()
+        } finally {
+            chunk.fill(0)
+        }
         if (bytes.size !in 2..MAX_BODY) membershipRefusal(MembershipFailure.INVALID_REQUEST)
         val parsed = JSON.readTree(bytes) as? ObjectNode ?: membershipRefusal(MembershipFailure.INVALID_REQUEST)
         if (parsed.propertyNames().toSet() != fields.toSet()) membershipRefusal(MembershipFailure.INVALID_REQUEST)

@@ -504,6 +504,90 @@ internal fun temporalTrustedClockTest() {
     }
 }
 
+/** Final operation on domain=trust requires CUTOVER; VERIFIED and NEXT must be refused. */
+internal fun temporalTrustFinalRequiresCutoverTest() {
+    val fixture = temporalFixture()
+    val horizon = fixture.binding.horizon
+    val compact = RunBootstrapJws.sign(fixture.payload, fixture.binding) { message ->
+        Signature.getInstance("SHA256withECDSA").run {
+            initSign(fixture.key.private); update(message); sign()
+        }
+    }
+    val epoch = horizon.generatedAt.minusSeconds(10)
+    val root = Files.createTempDirectory("bgow-temporal-trust-final-cutover-")
+    try {
+        // 1. domain=trust in VERIFIED phase at exact expiresAt must refuse reserveFinalOperation.
+        val verifiedNow = arrayOf(horizon.generatedAt)
+        val verifiedTrust = TemporalRunState(
+            root.resolve("trust-verified"), horizon.runId, "trust",
+            { verifiedNow[0] }, { ChronoUnit.NANOS.between(epoch, verifiedNow[0]) },
+        )
+        verifiedTrust.prepareProspective(horizon, fixture.binding.lockSha256)
+        verifiedTrust.bindBootstrapInputs(fixture.binding)
+        verifiedTrust.acceptSignedBootstrap(compact)
+        check(verifiedTrust.phase() == TemporalPhase.VERIFIED)
+        verifiedNow[0] = horizon.runStart.plusNanos(250_000_000)
+        verifiedTrust.acceptTimeAnchor(fixture.anchor0)
+        verifiedNow[0] = horizon.expiresAt.plusNanos(250_000_000)
+        val anchorFinalFromVerified = timeAnchor(
+            fixture, 1, horizon.expiresAt, finalHeadExpiry(horizon.expiresAt), fixture.anchor0,
+        )
+        verifiedTrust.acceptTimeAnchor(anchorFinalFromVerified)
+        refuse(KeyBrokerRefusalReason.MISSED_EXACT_TIME) {
+            verifiedTrust.reserveFinalOperation("trust-projection-signer", "c".repeat(64))
+        }
+        check(verifiedTrust.phase() == TemporalPhase.VERIFIED)
+
+        // 2. domain=trust in NEXT phase (without cutover) at exact expiresAt must refuse reserveFinalOperation.
+        val nextNow = arrayOf(horizon.generatedAt)
+        val nextTrust = TemporalRunState(
+            root.resolve("trust-next"), horizon.runId, "trust",
+            { nextNow[0] }, { ChronoUnit.NANOS.between(epoch, nextNow[0]) },
+        )
+        nextTrust.prepareProspective(horizon, fixture.binding.lockSha256)
+        nextTrust.bindBootstrapInputs(fixture.binding)
+        nextTrust.acceptSignedBootstrap(compact)
+        nextTrust.beginNextStaging()
+        nextTrust.finishNextStaging(
+            version("trust-projection-signer", fixture.nextKey),
+            fixture.nextKey.public.encoded,
+        )
+        check(nextTrust.phase() == TemporalPhase.NEXT)
+        nextNow[0] = horizon.runStart.plusNanos(250_000_000)
+        nextTrust.acceptTimeAnchor(fixture.anchor0)
+        nextNow[0] = horizon.expiresAt.plusNanos(250_000_000)
+        val anchorFinalFromNext = timeAnchor(
+            fixture, 1, horizon.expiresAt, finalHeadExpiry(horizon.expiresAt), fixture.anchor0,
+        )
+        nextTrust.acceptTimeAnchor(anchorFinalFromNext)
+        refuse(KeyBrokerRefusalReason.MISSED_EXACT_TIME) {
+            nextTrust.reserveFinalOperation("trust-projection-signer", "c".repeat(64))
+        }
+        check(nextTrust.phase() == TemporalPhase.NEXT)
+
+        // 3. Non-cutover domain (trusted-time) still reserves its final operation from VERIFIED.
+        val timeNow = arrayOf(horizon.generatedAt)
+        val trustedTime = TemporalRunState(
+            root.resolve("trusted-time-verified"), horizon.runId, "trusted-time",
+            { timeNow[0] }, { ChronoUnit.NANOS.between(epoch, timeNow[0]) },
+        )
+        trustedTime.prepareProspective(horizon, fixture.binding.lockSha256)
+        trustedTime.bindBootstrapInputs(fixture.binding)
+        trustedTime.acceptSignedBootstrap(compact)
+        timeNow[0] = horizon.runStart.plusNanos(250_000_000)
+        trustedTime.acceptTimeAnchor(fixture.anchor0)
+        timeNow[0] = horizon.expiresAt.plusNanos(250_000_000)
+        trustedTime.acceptTimeAnchor(
+            timeAnchor(fixture, 1, horizon.expiresAt, finalHeadExpiry(horizon.expiresAt), fixture.anchor0),
+        )
+        trustedTime.reserveFinalOperation("trusted-time-signer", "c".repeat(64))
+        check(trustedTime.phase() == TemporalPhase.FINAL_PENDING)
+        println("NON_LIVE_CONTRACT_ONLY trust final operation requires CUTOVER passed")
+    } finally {
+        Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
+    }
+}
+
 internal fun genesisPayload(fixture: TemporalFixture, artefact: GenesisJws.Artefact,
     edit: (LinkedHashMap<String, JsonValue>) -> Unit = {}): ByteArray {
     val h = fixture.binding.horizon

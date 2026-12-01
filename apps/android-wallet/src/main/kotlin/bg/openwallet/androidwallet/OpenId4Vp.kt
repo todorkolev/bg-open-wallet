@@ -240,8 +240,22 @@ object OpenId4VpRequestValidator {
                 reject(OpenId4VpRejection.X5C_CHAIN_INVALID)
             }
             val factory = CertificateFactory.getInstance("X.509")
-            val chain = chainBytes.map { factory.generateCertificate(ByteArrayInputStream(it)) as X509Certificate }
-            val root = factory.generateCertificate(ByteArrayInputStream(rootBytes)) as X509Certificate
+            fun parseExactDer(raw: ByteArray): X509Certificate {
+                val input = ByteArrayInputStream(raw)
+                val cert = factory.generateCertificate(input) as X509Certificate
+                if (input.available() != 0 || !cert.encoded.contentEquals(raw)) {
+                    reject(OpenId4VpRejection.X5C_CHAIN_INVALID)
+                }
+                return cert
+            }
+            val chain = chainBytes.map(::parseExactDer)
+            val root = parseExactDer(rootBytes)
+            if (chain.any { it.encoded.contentEquals(root.encoded) }) {
+                reject(OpenId4VpRejection.X5C_ROOT_INCLUDED)
+            }
+            if (chain.map { Encoding.lowercaseHex(Encoding.sha256(it.encoded)) }.toSet().size != chain.size) {
+                reject(OpenId4VpRejection.X5C_CHAIN_INVALID)
+            }
             root.verify(root.publicKey)
             if (root.subjectX500Principal != root.issuerX500Principal || root.basicConstraints < 0) {
                 reject(OpenId4VpRejection.X5C_CHAIN_INVALID)

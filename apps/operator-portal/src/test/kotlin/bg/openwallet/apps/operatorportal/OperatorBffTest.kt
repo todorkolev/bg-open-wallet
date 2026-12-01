@@ -238,6 +238,8 @@ private class Fixture : AutoCloseable {
 
 private class App(val config: OperatorConfig, private val server: OperatorBffServer, private val client: HttpClient, private val tls: Boolean)
     : AutoCloseable {
+    val port: Int get() = server.port
+
     fun call(
         path: String,
         cookies: List<String> = emptyList(),
@@ -764,6 +766,98 @@ private fun jsonFailureCases() {
     check(parseJson(encodeJson(strings).toByteArray(UTF_8)) == strings)
 }
 
+private fun directTlsRequiresTls13() = Fixture().use { fixture ->
+    fixture.app(AUDIT, trusted = emptyList(), directTls = true).use { app ->
+        val target = URI("https://127.0.0.1:${app.port}/healthz")
+        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).sslContext(fixture.tls)
+            .sslParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.2") }).build().use { tls12Client ->
+                val request = HttpRequest.newBuilder(target).header("Host", app.config.authority).GET().build()
+                val failure = runCatching { tls12Client.send(request, HttpResponse.BodyHandlers.ofString()) }.exceptionOrNull()
+                check(generateSequence(failure) { it.cause }.any { it is javax.net.ssl.SSLHandshakeException }) {
+                    "Expected direct-TLS listener to reject TLS 1.2 client, got $failure"
+                }
+            }
+        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).sslContext(fixture.tls)
+            .sslParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.3") }).build().use { tls13Client ->
+                val request = HttpRequest.newBuilder(target).header("Host", app.config.authority).GET().build()
+                val response = tls13Client.send(request, HttpResponse.BodyHandlers.ofString())
+                response.expect(200)
+                check(response.sslSession().orElseThrow().protocol == "TLSv1.3")
+            }
+    }
+}
+
+private fun duplicateAcceptOnLoginNoSideEffects() = Fixture().use { fixture ->
+    fixture.app(AUDIT).use { app ->
+        val route = app.config.auth + "/login"
+        val source = "192.0.2.50"
+        val target = URI("http://127.0.0.1:${app.port}$route")
+        repeat(25) {
+            val request = HttpRequest.newBuilder(target)
+                .timeout(Duration.ofSeconds(5))
+                .header("Host", app.config.authority)
+                .header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-For", source)
+                .header("Accept", "application/json")
+                .header("Accept", "text/html")
+                .GET()
+                .build()
+            val response = fixture.client.send(request, HttpResponse.BodyHandlers.ofString())
+            response.expect(404, "ROUTE_REFUSED")
+            check(response.headers().allValues("Set-Cookie").isEmpty()) {
+                "Duplicate Accept on login must not emit Set-Cookie: ${response.headers().allValues("Set-Cookie")}"
+            }
+        }
+        val headers = mapOf("X-Forwarded-For" to source)
+        repeat(20) { app.call(route, headers = headers).expect(303) }
+        app.call(route, headers = headers).expect(429, "SOURCE_RATE_LIMITED")
+    }
+}
+
+private fun malformedModuleCookieRecovery() = Fixture().use { fixture ->
+    fixture.app(AUDIT).use { app ->
+        val badSession = "${app.config.cookie}=corrupt!value"
+        val badTransaction = "${app.config.transactionCookie}=corrupt!tx"
+
+        val refusedSession = app.call("${app.config.api}/session", listOf(badSession)).expect(401, "SESSION_REFUSED")
+        check(refusedSession.cookie(app.config.cookie).contains("Max-Age=0"))
+
+        val duplicateSession = app.call(
+            "${app.config.api}/session",
+            listOf("${app.config.cookie}=${randomCredential()}", "${app.config.cookie}=${randomCredential()}"),
+        ).expect(401, "SESSION_REFUSED")
+        check(duplicateSession.cookie(app.config.cookie).contains("Max-Age=0"))
+
+        val refusedTxOnApi = app.call("${app.config.api}/session", listOf(badTransaction)).expect(401, "SESSION_REFUSED")
+        check(refusedTxOnApi.cookie(app.config.transactionCookie).contains("Max-Age=0"))
+        check(refusedTxOnApi.cookie(app.config.transactionCookie).contains("SameSite=Lax"))
+
+        val refusedTxOnCallback = app.call("${app.config.auth}/callback?state=s&code=c", listOf(badTransaction))
+            .expect(401, "SESSION_REFUSED")
+        check(refusedTxOnCallback.cookie(app.config.transactionCookie).contains("Max-Age=0"))
+
+        val crossModuleLogin = app.call("${app.config.auth}/login", listOf("${OperatorConfig(APPROVAL).cookie}=${randomCredential()}"))
+            .expect(403, "MODULE_BINDING_REJECTED")
+        check(crossModuleLogin.headers().allValues("Set-Cookie").isEmpty())
+
+        val recoveredLogin = app.call("${app.config.auth}/login?lang=en", listOf(badSession, badTransaction)).expect(303)
+        check(recoveredLogin.cookie(app.config.cookie).contains("Max-Age=0"))
+        val txCookie = recoveredLogin.cookie(app.config.transactionCookie)
+        check(txCookie.contains("Max-Age=120") && txCookie.contains("SameSite=Lax"))
+        val query = decodeForm(URI(recoveredLogin.header("Location")!!).rawQuery)
+        val login = BrowserLogin(
+            txCookie.substringBefore(';'),
+            query.getValue("state"),
+            query.getValue("nonce"),
+            query.getValue("code_challenge"),
+            query.getValue("redirect_uri"),
+        )
+        val (code) = fixture.issue(app, login, Alg.ES256, listOf(AUDITOR))
+        val sessionCookie = app.complete(login, code).expect(303).cookie(app.config.cookie).substringBefore(';')
+        app.session(sessionCookie).expect(200)
+    }
+}
+
 fun main() {
     val cases = listOf(
         "ES256 and RS256 login across all modules and roles" to ::loginMatrix,
@@ -785,6 +879,9 @@ fun main() {
         "token and login transaction expiry" to ::tokenAndTransactionExpiry,
         "per-source pending login cap" to ::pendingLoginLimit,
         "Operator HTTPS peer requires TLS 1.3" to ::rejectsTls12OnlyPeer,
+        "Operator direct TLS listener requires TLS 1.3" to ::directTlsRequiresTls13,
+        "duplicate Accept on login refuses without side effects" to ::duplicateAcceptOnLoginNoSideEffects,
+        "malformed module cookies are cleared and login recovers" to ::malformedModuleCookieRecovery,
         "trusted proxy, direct TLS and spoofing refusal" to ::trustedProxy,
         "read-only bilingual static assets" to ::staticAssets,
         "strict JSON parsing" to ::jsonFailureCases,

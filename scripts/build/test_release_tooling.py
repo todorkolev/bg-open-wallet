@@ -10054,6 +10054,125 @@ class LockIndexAndOciTests(unittest.TestCase):
                     media_type="application/vnd.oci.image.layer.v1.tar",
                 )
 
+    def test_oci_directory_whiteout_removes_descendants_and_is_rejected_by_closure(self) -> None:
+        profile_bytes = b'{"profile":"fixture"}'
+        source_commit = "1f2e3d4c5b6a798807162534435261708f9e0d1c"
+        profile_digest = canonical.sha256_hex(profile_bytes)
+        base_uncompressed = _ustar(
+            [
+                {
+                    "path": "opt/bgow/bin/entrypoint",
+                    "mode": 0o555,
+                    "content": b"#!/bin/sh\n",
+                },
+                {
+                    "path": "opt/bgow/bin2/sibling",
+                    "mode": 0o444,
+                    "content": b"keep",
+                },
+                {
+                    "path": "opt/bgow/profile/active-local-profile-manifest.json",
+                    "mode": 0o444,
+                    "content": profile_bytes,
+                },
+            ]
+        )
+        base_layer = gzip.compress(base_uncompressed, mtime=0)
+        base_layer_digest = "sha256:" + canonical.sha256_hex(base_layer)
+
+        def build_two_layer(whiteout_path: str) -> tuple[bytes, bytes, dict[str, bytes]]:
+            upper_uncompressed = _ustar(
+                [{"path": whiteout_path, "mode": 0o600}]
+            )
+            upper_layer = gzip.compress(upper_uncompressed, mtime=0)
+            upper_digest = "sha256:" + canonical.sha256_hex(upper_layer)
+            config = {
+                "architecture": "amd64",
+                "os": "linux",
+                "config": {
+                    "User": "65532:65532",
+                    "Env": [],
+                    "Entrypoint": [oci.ENTRYPOINT],
+                    "Cmd": [],
+                    "WorkingDir": oci.WORKING_DIR,
+                    "Labels": {
+                        "org.opencontainers.image.revision": source_commit,
+                        "org.opencontainers.image.version": "1.0.0",
+                        "bg.open-wallet.artifact-id": "oci-wallet-provider",
+                        "bg.open-wallet.active-local-profile-manifest-sha256": profile_digest,
+                    },
+                },
+                "rootfs": {
+                    "type": "layers",
+                    "diff_ids": [
+                        "sha256:" + canonical.sha256_hex(base_uncompressed),
+                        "sha256:" + canonical.sha256_hex(upper_uncompressed),
+                    ],
+                },
+                "history": [],
+            }
+            config_raw = canonical.canonicalize(config)
+            manifest_raw = canonical.canonicalize(
+                {
+                    "schemaVersion": 2,
+                    "mediaType": oci.MANIFEST_MEDIA_TYPE,
+                    "config": {
+                        "mediaType": oci.CONFIG_MEDIA_TYPE,
+                        "digest": "sha256:" + canonical.sha256_hex(config_raw),
+                        "size": len(config_raw),
+                    },
+                    "layers": [
+                        {
+                            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                            "digest": base_layer_digest,
+                            "size": len(base_layer),
+                        },
+                        {
+                            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                            "digest": upper_digest,
+                            "size": len(upper_layer),
+                        },
+                    ],
+                }
+            )
+            return manifest_raw, config_raw, {base_layer_digest: base_layer, upper_digest: upper_layer}
+
+        for whiteout_path, expected_error in (
+            ("opt/bgow/.wh.profile", "active-local-profile-manifest.*absent"),
+            ("opt/bgow/.wh.bin", "entrypoint.*absent"),
+        ):
+            with self.subTest(whiteout_path=whiteout_path):
+                manifest_raw, config_raw, layers = build_two_layer(whiteout_path)
+                with self.assertRaisesRegex(CanonicalError, expected_error):
+                    oci.validate_image_closure(
+                        manifest_raw,
+                        config_raw=config_raw,
+                        layer_blobs_by_digest=layers,
+                        artifact_id="oci-wallet-provider",
+                        source_commit=source_commit,
+                        release_version="1.0.0",
+                        active_local_profile_manifest_sha256=profile_digest,
+                        active_local_profile_manifest_bytes=profile_bytes,
+                    )
+
+        # Sibling directory with a shared prefix (/opt/bgow/bin2) must survive .wh.bin.
+        filesystem: dict[str, dict[str, object]] = {}
+        oci._apply_layer(
+            filesystem,
+            oci.parse_ustar(base_uncompressed, label="oci layer"),
+            0,
+        )
+        oci._apply_layer(
+            filesystem,
+            oci.parse_ustar(
+                _ustar([{"path": "opt/bgow/.wh.bin", "mode": 0o600}]),
+                label="oci layer",
+            ),
+            1,
+        )
+        self.assertNotIn("/opt/bgow/bin/entrypoint", filesystem)
+        self.assertIn("/opt/bgow/bin2/sibling", filesystem)
+
     @covers_abuse_cases("OCI_ENTRYPOINT_SYMLINK")
     def test_oci_closure_requires_a_regular_file_entrypoint(self) -> None:
         _ac1_rejection(

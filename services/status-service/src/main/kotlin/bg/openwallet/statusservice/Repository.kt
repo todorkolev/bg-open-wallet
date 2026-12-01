@@ -84,18 +84,42 @@ class R2dbcStatusRepository(
         return loadAssociation(association.associationId) ?: throw StatusRefusal(RefusalCode.ASSOCIATION_CONFLICT)
     }
 
-    override fun due(at: Instant, checkInterval: Duration): List<DueAssociation> {
+    override fun due(at: Instant, checkInterval: Duration, limit: Int): List<DueAssociation> {
         require(!checkInterval.isNegative && !checkInterval.isZero && checkInterval <= LIFECYCLE_CASCADE_SLA) {
             "checkInterval must be in (0, 24h]"
         }
-        val rows = database.sql(
-            """SELECT association_id,last_upstream_check_at FROM poa_association WHERE cascaded_at IS NULL AND expires_at>:at
-               AND last_upstream_check_at<=:checkCutoff ORDER BY association_id""",
-        ).bind("at", at).bind("checkCutoff", at.minus(checkInterval)).map { row, _ ->
-            row.get("association_id", String::class.java)!! to row.get("last_upstream_check_at", Instant::class.java)!!
-        }.all()
-            .collectList().block().orEmpty()
-        return rows.mapNotNull { (id, lastCheck) -> loadAssociation(id)?.let { DueAssociation(it, lastCheck.plus(LIFECYCLE_CASCADE_SLA)) } }
+        require(limit > 0) { "limit must be positive" }
+        val heads = database.sql(
+            """SELECT profile_id,run_id,association_id,wia_status_uri,wia_status_index,wia_status_exp,
+               ka_status_uri,ka_status_index,ka_status_exp,created_at,expires_at,last_upstream_check_at
+               FROM poa_association WHERE cascaded_at IS NULL AND expires_at>:at
+               AND last_upstream_check_at<=:checkCutoff ORDER BY last_upstream_check_at,association_id LIMIT :limit""",
+        ).bind("at", at).bind("checkCutoff", at.minus(checkInterval)).bind("limit", limit).map { row, _ ->
+            LifecycleAssociation(
+                row.get("profile_id", String::class.java)!!, row.get("run_id", String::class.java)!!,
+                row.get("association_id", String::class.java)!!,
+                StatusReference(row.get("wia_status_uri", String::class.java)!!, row.get("wia_status_index", Int::class.javaObjectType)!!),
+                row.get("wia_status_exp", Instant::class.java)!!,
+                StatusReference(row.get("ka_status_uri", String::class.java)!!, row.get("ka_status_index", Int::class.javaObjectType)!!),
+                row.get("ka_status_exp", Instant::class.java)!!, emptyList(), row.get("created_at", Instant::class.java)!!,
+                row.get("expires_at", Instant::class.java)!!,
+            ) to row.get("last_upstream_check_at", Instant::class.java)!!
+        }.all().collectList().block().orEmpty()
+        if (heads.isEmpty()) return emptyList()
+        val ids = heads.map { it.first.associationId }
+        val refsByAssociation = database.sql(
+            """SELECT association_id,credential_ordinal,list_uri,status_index,credential_valid_until
+               FROM poa_status_reference WHERE association_id IN (:ids)
+               ORDER BY association_id,credential_ordinal""",
+        ).bind("ids", ids).map { row, _ ->
+            row.get("association_id", String::class.java)!! to PoaStatusReference(
+                row.get("credential_ordinal", Int::class.javaObjectType)!!, row.get("list_uri", String::class.java)!!,
+                row.get("status_index", Int::class.javaObjectType)!!, row.get("credential_valid_until", Instant::class.java)!!,
+            )
+        }.all().collectList().block().orEmpty().groupBy({ it.first }, { it.second })
+        return heads.map { (head, lastCheck) ->
+            DueAssociation(head.copy(poa = refsByAssociation[head.associationId].orEmpty()), lastCheck.plus(LIFECYCLE_CASCADE_SLA))
+        }
     }
 
     override fun completeValidCheck(associationId: String, at: Instant) {

@@ -1672,4 +1672,34 @@ final class LocalHistoryTests: XCTestCase {
         XCTAssertEqual(store.exportableIdentifiers().count, identifiers.count - 1)
         print("LOCAL HISTORY CORE TRACE OK (ios)")
     }
+
+    func testMOB03MinimumRetentionHandlesInt64MaxWithoutOverflow() throws {
+        let written = try traceEpoch
+        let maxStore = LocalHistoryStore(minimumRetention: try MinimumRetentionPolicy.pinned(seconds: Int64.max))
+        try maxStore.write(otherRecord("mob03-max-retention"))
+        XCTAssertEqual(
+            try maxStore.deleteByUser("mob03-max-retention", observedAtEpochSeconds: Int64.max, warning: nil),
+            .refusedMissingConsequenceWarning
+        )
+        XCTAssertEqual(
+            try maxStore.deleteByUser(
+                "mob03-max-retention", observedAtEpochSeconds: Int64.max,
+                warning: ConsequenceWarning(shown: true, text: "Permanent deletion warning.")
+            ),
+            .deleted
+        )
+
+        let boundaryStore = LocalHistoryStore(
+            minimumRetention: try MinimumRetentionPolicy.pinned(seconds: Int64.max - written)
+        )
+        try boundaryStore.write(otherRecord("mob03-exact-boundary"))
+        XCTAssertEqual(
+            try boundaryStore.deleteByUser("mob03-exact-boundary", observedAtEpochSeconds: Int64.max - 1, warning: nil),
+            .refusedMissingConsequenceWarning
+        )
+        XCTAssertEqual(
+            try boundaryStore.deleteByUser("mob03-exact-boundary", observedAtEpochSeconds: Int64.max, warning: nil),
+            .deleted
+        )
+    }
 }

@@ -334,6 +334,7 @@ class InMemoryWalletRepository internal constructor(
         if (issuances.any { (leg, stored) -> leg.first == preparation.processId && stored.invalidated }) {
             throw WalletProviderException("WUA_ATTESTATION_REPLAY")
         }
+        lifecycleStore?.load()?.requireIssuanceEligible(preparation.unit.unitHandle)
         val currentNonce = nonces[preparation.nonce.receiptId]
             ?: throw WalletProviderException("WUA_NONCE_BINDING_MISMATCH")
         if (currentNonce != preparation.nonce || currentNonce.consumed) {
@@ -932,6 +933,7 @@ class JdbcWalletRepository internal constructor(
                 connection.commit()
                 return@use stored.result
             }
+            lifecycleStore?.lockAndRequireIssuanceEligible(connection, preparation.unit.unitHandle)
             val currentNonce = queryOne(
                 connection, "SELECT * FROM wp_issuer_nonce WHERE receipt_id=? FOR UPDATE",
                 preparation.nonce.receiptId, mapper = ::nonce,

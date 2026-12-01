@@ -205,6 +205,22 @@ class WalletShellTest {
         }
         assertEquals("Sample data only", en["full_demo_only"])
         assertEquals("Само с примерни данни", bg["full_demo_only"])
+
+        // MOB-05: fileSaver & Migration export take a defensive copy on Main and writeTo wipes it in finally.
+        assertTrue(historyRights.contains("val copy = bytes.copyOf()"))
+        assertTrue(historyRights.contains("bytes.fill(0)"))
+        assertTrue(migration.contains("val copy = exported.packet.compact.copyOf()"))
+        assertTrue(migration.contains("val compactCopy = exportedPacket.compact.copyOf()"))
+
+        // MOB-06: selectConnection persists mode on Dispatchers.IO, clears LIVE/DEMO sessions, saveConnection resets journeys.
+        assertTrue(session.contains("livePreferences.saveMode(mode)"))
+        assertTrue(session.contains("ConnectionMode.LIVE -> synchronized(gatewayLock) { liveGateway }"))
+        val saveConnectionBlock = session.substringAfter("fun saveConnection(").substringBefore("var wallet by")
+        assertTrue(saveConnectionBlock.contains("resetJourneyState()"))
+
+        // MOB-10: HomeScreen disabled FlowOverview rows merge descendants for TalkBack.
+        val homeScreen = ktRoot.resolve("HomeScreen.kt").readText()
+        assertTrue(homeScreen.contains("modifier.semantics(mergeDescendants = true)"))
     }
 
     private fun localizedStrings(directory: String): Map<String, String> =

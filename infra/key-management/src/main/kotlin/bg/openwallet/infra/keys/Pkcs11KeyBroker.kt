@@ -1344,7 +1344,7 @@ class Pkcs11KeyBroker(
         val ring = existingEnvelope(keyId) ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
         synchronized(ring) {
             val current = ring.current
-            if (!distinctApprovals(approvals, "MAKER", "CHECKER", "ROTATE_ENVELOPE", domain, keyId, current.key.versionId)) {
+            if (!distinctApprovals(approvals, "MAKER", "CHECKER", "ROTATE_ENVELOPE", domain, keyId, current.key.versionId, consume = false)) {
                 refused(KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL)
             }
             val now = lifecycleNow()
@@ -1352,9 +1352,14 @@ class Pkcs11KeyBroker(
                 refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
             }
             if (now < current.createdAt.plus(ROTATION_DUE_AFTER)) refused(KeyBrokerRefusalReason.ROTATION_NOT_DUE)
-            if (ring.retired != null) {
+            if (ring.retired != null && now < (ring.retiredUntil ?: now)) {
                 // A second version may not become decryptable while the last one still is.
-                if (now < (ring.retiredUntil ?: now)) refused(KeyBrokerRefusalReason.ROTATION_NOT_DUE)
+                refused(KeyBrokerRefusalReason.ROTATION_NOT_DUE)
+            }
+            if (!distinctApprovals(approvals, "MAKER", "CHECKER", "ROTATE_ENVELOPE", domain, keyId, current.key.versionId, consume = true)) {
+                refused(KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL)
+            }
+            if (ring.retired != null) {
                 expireRetired(ring)
             }
             val next = newEnvelopeVersion(definition)
@@ -1524,6 +1529,7 @@ class Pkcs11KeyBroker(
         domain: String,
         keyId: String,
         keyVersionId: String,
+        consume: Boolean = true,
     ): Boolean = hasDistinctFourEyesApprovals(
         approvals = approvals,
         first = first,
@@ -1536,6 +1542,7 @@ class Pkcs11KeyBroker(
         operatorApprovalKeys = operatorApprovalKeys,
         now = clock(),
         replayTracker = approvalReplayTracker,
+        consume = consume,
     )
 
     override fun close() {
@@ -1566,6 +1573,19 @@ internal class ApprovalReplayTracker(
     private val consumed = HashMap<String, Long>()
 
     @Synchronized
+    fun canConsumePair(
+        firstKey: String,
+        secondKey: String,
+        nowEpochSecond: Long,
+    ): Boolean {
+        evictExpired(nowEpochSecond)
+        if (firstKey == secondKey) return false
+        if (consumed.containsKey(firstKey) || consumed.containsKey(secondKey)) return false
+        if (consumed.size + 2 > maxEntries) return false
+        return true
+    }
+
+    @Synchronized
     fun tryConsumePair(
         firstKey: String,
         firstExp: Long,
@@ -1573,16 +1593,20 @@ internal class ApprovalReplayTracker(
         secondExp: Long,
         nowEpochSecond: Long,
     ): Boolean {
-        val iterator = consumed.entries.iterator()
-        while (iterator.hasNext()) {
-            if (iterator.next().value <= nowEpochSecond) iterator.remove()
-        }
+        evictExpired(nowEpochSecond)
         if (firstKey == secondKey) return false
         if (consumed.containsKey(firstKey) || consumed.containsKey(secondKey)) return false
         if (consumed.size + 2 > maxEntries) return false
         consumed[firstKey] = firstExp
         consumed[secondKey] = secondExp
         return true
+    }
+
+    private fun evictExpired(nowEpochSecond: Long) {
+        val iterator = consumed.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().value <= nowEpochSecond) iterator.remove()
+        }
     }
 }
 
@@ -1598,6 +1622,7 @@ internal fun hasDistinctFourEyesApprovals(
     operatorApprovalKeys: Map<String, PublicKey>,
     now: Instant = Instant.now(),
     replayTracker: ApprovalReplayTracker? = null,
+    consume: Boolean = true,
 ): Boolean {
     // Fail CLOSED: never bypass cryptographic verification when no operator keys are pinned.
     if (operatorApprovalKeys.isEmpty()) return false
@@ -1623,9 +1648,12 @@ internal fun hasDistinctFourEyesApprovals(
             if (replayTracker != null) {
                 val leftKey = "$action\u0000$domain\u0000$keyId\u0000${l.jti}"
                 val rightKey = "$action\u0000$domain\u0000$keyId\u0000${r.jti}"
-                if (!replayTracker.tryConsumePair(leftKey, l.expiresAtEpochSecond, rightKey, r.expiresAtEpochSecond, nowEpoch)) {
-                    continue
+                val allowed = if (consume) {
+                    replayTracker.tryConsumePair(leftKey, l.expiresAtEpochSecond, rightKey, r.expiresAtEpochSecond, nowEpoch)
+                } else {
+                    replayTracker.canConsumePair(leftKey, rightKey, nowEpoch)
                 }
+                if (!allowed) continue
             }
             return true
         }

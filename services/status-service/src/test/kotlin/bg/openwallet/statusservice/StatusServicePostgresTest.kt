@@ -338,9 +338,17 @@ private fun scheduledAssociationCascadeProof(repository: R2dbcStatusRepository) 
     check(beanMethod.getAnnotation(Bean::class.java) != null)
     // Proactive check well before 24h SLA (with realistic non-exact wall-clock offset) cascades immediately
     clock.advanceSeconds(DEFAULT_CASCADE_CHECK_INTERVAL.seconds + 1)
+    // Verify bounded LIMIT and batch-loaded 30 references on R2dbcStatusRepository.due()
+    val extra = association(created).copy(associationId = B64.encodeToString(ByteArray(16) { 11 }))
+    repository.register(extra)
+    val limited = repository.due(clock.instant(), limit = 1)
+    check(limited.size == 1 && limited.single().association.poa.size == 30)
+    val both = repository.due(clock.instant(), limit = 10)
+    check(both.size == 2 && both.all { it.association.poa.size == 30 })
     scheduler.observeDue()
     check(repository.poaInvalidCount(item.associationId) == 30L)
     check(repository.outboxCount(item.associationId, "POA_CASCADE_INVALID") == 1L)
+    check(repository.poaInvalidCount(extra.associationId) == 30L)
 
     // Late check past the 24h SLA still cascades all 30 credentials AND reports LIFECYCLE_DEADLINE_MISSED
     val late = association(created).copy(associationId = B64.encodeToString(ByteArray(16) { 10 }))

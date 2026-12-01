@@ -30,6 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLParameters
 import kotlin.concurrent.withLock
 
 private const val MAX_COUNTERPART_RESPONSE_BYTES = 1_048_576
@@ -56,7 +58,7 @@ object ProductionRegistryRuntime {
             Instant.parse(required("BGOW_RUN_START")),
             Instant.parse(required("BGOW_PLANNED_TEARDOWN")),
         )
-        val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
+        val client = productionCounterpartHttpClient()
         val projectionPublicKey = publicKey("BGOW_RPREG_PROJECTION_PUBLIC_KEY_X509")
         val projectionKeyVersion = required("BGOW_RPREG_PROJECTION_KEY_VERSION")
         val signer = Ctr036ProjectionSigner(
@@ -99,6 +101,13 @@ object ProductionRegistryRuntime {
         )
     }
 }
+
+internal fun productionCounterpartHttpClient(sslContext: SSLContext? = null): HttpClient = HttpClient.newBuilder()
+    .connectTimeout(Duration.ofSeconds(5))
+    .apply { if (sslContext != null) sslContext(sslContext) }
+    .sslParameters(SSLParameters().apply { protocols = arrayOf("TLSv1.3") })
+    .followRedirects(HttpClient.Redirect.NEVER)
+    .build()
 
 private fun requireP256(publicKey: PublicKey) {
     val ec = publicKey as? ECPublicKey ?: error("configured signing key must be EC")

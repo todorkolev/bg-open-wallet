@@ -11,10 +11,18 @@ val DEFAULT_CASCADE_CHECK_INTERVAL: Duration = Duration.ofMinutes(15)
 
 interface AssociationRepository {
     fun register(association: LifecycleAssociation): LifecycleAssociation
-    fun due(at: Instant, checkInterval: Duration = DEFAULT_CASCADE_CHECK_INTERVAL): List<DueAssociation>
+    fun due(
+        at: Instant,
+        checkInterval: Duration = DEFAULT_CASCADE_CHECK_INTERVAL,
+        limit: Int = DEFAULT_DUE_LIMIT,
+    ): List<DueAssociation>
     fun completeValidCheck(associationId: String, at: Instant)
     fun cascade(association: LifecycleAssociation, at: Instant): CascadeResult
     fun retire(associationId: String, ordered: List<PoaStatusReference>, at: Instant): CascadeResult
+
+    companion object {
+        const val DEFAULT_DUE_LIMIT: Int = 256
+    }
 }
 
 class InMemoryAssociationRepository : AssociationRepository {
@@ -34,10 +42,11 @@ class InMemoryAssociationRepository : AssociationRepository {
         return association
     }
 
-    @Synchronized override fun due(at: Instant, checkInterval: Duration): List<DueAssociation> {
+    @Synchronized override fun due(at: Instant, checkInterval: Duration, limit: Int): List<DueAssociation> {
         require(!checkInterval.isNegative && !checkInterval.isZero && checkInterval <= LIFECYCLE_CASCADE_SLA) {
             "checkInterval must be in (0, 24h]"
         }
+        require(limit > 0) { "limit must be positive" }
         val checkCutoff = at.minus(checkInterval)
         return associations.values.filter {
             cascadeResults[it.associationId] == null && it.poa.any { row -> row.credentialValidUntil > at }
@@ -45,7 +54,7 @@ class InMemoryAssociationRepository : AssociationRepository {
             val lastCheck = lastChecks.getValue(association.associationId)
             val deadline = lastCheck.plus(LIFECYCLE_CASCADE_SLA)
             DueAssociation(association, deadline).takeIf { !lastCheck.isAfter(checkCutoff) }
-        }
+        }.take(limit)
     }
 
     @Synchronized override fun completeValidCheck(associationId: String, at: Instant) {
@@ -98,25 +107,30 @@ class LifecycleCascadeService(
         }
     }
 
+    internal fun isOperationOpen(): Boolean = operationSeal.isOpen()
+
     fun register(association: LifecycleAssociation): LifecycleAssociation {
         operationSeal.requireOpen()
         return repository.register(association)
     }
 
     fun checkDue(at: Instant): List<CascadeResult> {
+        if (!operationSeal.isOpen()) return emptyList()
         var firstFailure: StatusRefusal? = null
-        val results = repository.due(at, checkInterval).mapNotNull { due ->
+        val results = mutableListOf<CascadeResult>()
+        for (due in repository.due(at, checkInterval)) {
+            if (!operationSeal.isOpen()) break
             if (at > due.deadline && firstFailure == null) {
                 firstFailure = StatusRefusal(RefusalCode.LIFECYCLE_DEADLINE_MISSED)
             }
             val association = due.association
             val wia = runCatching { upstream.status(association.wia) }.getOrDefault(UpstreamState.UNVERIFIABLE)
             val ka = runCatching { upstream.status(association.ka) }.getOrDefault(UpstreamState.UNVERIFIABLE)
+            if (!operationSeal.isOpen()) break
             if (wia == UpstreamState.VALID && ka == UpstreamState.VALID) {
                 repository.completeValidCheck(association.associationId, at)
-                null
             } else {
-                repository.cascade(association, at)
+                results += repository.cascade(association, at)
             }
         }
         firstFailure?.let { throw it }

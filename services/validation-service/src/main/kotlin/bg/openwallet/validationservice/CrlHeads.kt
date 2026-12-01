@@ -22,7 +22,11 @@ internal enum class CrlPurpose {
 }
 
 /** Service-lifetime high-water marks containing only CRL metadata and digests. */
-internal class CrlHeads {
+internal class CrlHeads(private val maxEntries: Int = DEFAULT_MAX_ENTRIES) {
+    init {
+        require(maxEntries > 0) { "maxEntries must be positive" }
+    }
+
     private data class IssuerScope(val profileId: String, val rootKeyVersion: String, val purpose: CrlPurpose)
     private data class Namespace(
         val profileId: String,
@@ -56,6 +60,10 @@ internal class CrlHeads {
             refuse(FindingDimension.STATUS, FindingCode.CRL_FAILED, ValidationObservation.STATUS_UNKNOWN,
                 "CRL signature, issuer or exact DER invalid")
         }
+        val criticalOids = crl.criticalExtensionOIDs.orEmpty()
+        if (crl.hasUnsupportedCriticalExtension() || criticalOids.any { it !in UNDERSTOOD_CRITICAL_EXTENSION_OIDS }) {
+            invalidScope("CRL contains unsupported critical extension")
+        }
         val thisUpdate = crl.thisUpdate.toInstant()
         val nextUpdate = crl.nextUpdate?.toInstant() ?: refuse(FindingDimension.STATUS, FindingCode.CRL_STALE,
             ValidationObservation.STALE, "CRL nextUpdate absent")
@@ -86,8 +94,8 @@ internal class CrlHeads {
 
     @Synchronized private fun accept(namespace: Namespace, head: Head, unboundIssuer: IssuerScope?) {
         val scoped = namespace.distributionPoint != null
+        val priorMode = unboundIssuer?.let { unboundLeafScopeModes[it] }
         if (unboundIssuer != null) {
-            val priorMode = unboundLeafScopeModes[unboundIssuer]
             requireRule(priorMode == null || priorMode == scoped, FindingDimension.STATUS, FindingCode.CRL_ROLLBACK,
                 ValidationObservation.STATUS_INVALID, "CRL namespace binding changed under the same issuer")
         }
@@ -95,8 +103,19 @@ internal class CrlHeads {
         requireRule(previous == null || head.number > previous.number || head == previous,
             FindingDimension.STATUS, FindingCode.CRL_ROLLBACK, ValidationObservation.STATUS_INVALID,
             "CRL number rolled back or the same number has divergent DER")
+        if (previous == null && heads.size >= maxEntries) {
+            invalidScope("CRL high-water mark capacity exceeded")
+        }
+        if (unboundIssuer != null && priorMode == null && unboundLeafScopeModes.size >= maxEntries) {
+            invalidScope("CRL issuer scope capacity exceeded")
+        }
         if (head != previous) heads[namespace] = head
         if (unboundIssuer != null) unboundLeafScopeModes[unboundIssuer] = scoped
+    }
+
+    companion object {
+        internal const val DEFAULT_MAX_ENTRIES = 4096
+        private val UNDERSTOOD_CRITICAL_EXTENSION_OIDS: Set<String> = emptySet()
     }
 
     private fun publishedNamespace(crl: X509CRL, scope: IssuerScope, docType: String?): Namespace? {

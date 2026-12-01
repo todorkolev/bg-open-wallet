@@ -291,6 +291,34 @@ private val regressions: List<Regression> = listOf(
             ),
             "C2SP_DETACHED_NOTE_TEXT_ACCEPTED",
         )
+        checkThat(
+            !C2spCheckpointBuilder.verify(
+                checkpoint.copy(signedNote = checkpoint.signedNote + "— attacker AAAAAAAA\n".toByteArray(Charsets.UTF_8)),
+                "iam-audit.test/checkpoint",
+                signingKey.public,
+            ),
+            "C2SP_TRAILING_LINE_ACCEPTED",
+        )
+        checkThat(
+            !C2spCheckpointBuilder.verify(
+                checkpoint.copy(signedNote = checkpoint.signedNote + "trailing-garbage".toByteArray(Charsets.UTF_8)),
+                "iam-audit.test/checkpoint",
+                signingKey.public,
+            ),
+            "C2SP_TRAILING_TEXT_ACCEPTED",
+        )
+        val keyId = Canon.sha256(signingKey.public.encoded).copyOfRange(0, 4)
+        val malformedEnvelope = byteArrayOf(0x02) + keyId + byteArrayOf(0x00, 0x01, 0x02)
+        val malformedLine = "— iam-audit.test/checkpoint ${Base64.getEncoder().encodeToString(malformedEnvelope)}\n"
+            .toByteArray(Charsets.UTF_8)
+        checkThat(
+            !C2spCheckpointBuilder.verify(
+                checkpoint.copy(signedNote = checkpoint.noteText + malformedLine),
+                "iam-audit.test/checkpoint",
+                signingKey.public,
+            ),
+            "C2SP_MALFORMED_DER_ACCEPTED_OR_THREW",
+        )
     },
     Regression("interior-record-edit-breaks-rfc6962-binding") {
         val value = fixture()

@@ -782,3 +782,136 @@ internal fun testPkcs11DestroyOrderingAndRpcCheckedException(moduleRoot: Path) {
         Files.walk(stateRoot).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
     }
 }
+
+internal fun testRunBootstrapShortDerToJose() {
+    // 30-byte r and 31-byte low-S s -> total DER length = 2 + (2 + 30) + (2 + 31) = 67 bytes (< 68).
+    val rBytes = ByteArray(30) { index -> (index + 1).toByte() }
+    val sBytes = ByteArray(31) { index -> (index + 1).toByte() }
+    val der67 = byteArrayOf(0x30, (2 + rBytes.size + 2 + sBytes.size).toByte(), 0x02, rBytes.size.toByte()) +
+        rBytes + byteArrayOf(0x02, sBytes.size.toByte()) + sBytes
+    check(der67.size == 67) { "expected 67-byte DER fixture, got ${der67.size}" }
+    val jose67 = RunBootstrapJws.derToJose(der67)
+    check(jose67.size == 64) { "expected 64-byte JOSE signature, got ${jose67.size}" }
+    val expected67 = ByteArray(2) + rBytes + ByteArray(1) + sBytes
+    check(jose67.contentEquals(expected67)) { "67-byte DER did not convert to expected 64-byte P1363" }
+
+    // Minimum valid 8-byte DER signature (r=1, s=1).
+    val der8 = byteArrayOf(0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01)
+    val jose8 = RunBootstrapJws.derToJose(der8)
+    val expected8 = ByteArray(31) + byteArrayOf(1) + ByteArray(31) + byteArrayOf(1)
+    check(jose8.contentEquals(expected8)) { "8-byte DER did not convert to expected 64-byte P1363" }
+
+    // Malformed / truncated / mismatched-length DER must still be refused.
+    for (bad in listOf(
+        byteArrayOf(0x30, 0x05, 0x02, 0x01, 0x01, 0x02, 0x01),
+        byteArrayOf(0x30, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x01),
+        der67 + byteArrayOf(0x00),
+    )) {
+        check(runCatching { RunBootstrapJws.derToJose(bad) }.isFailure) {
+            "malformed DER signature was accepted"
+        }
+    }
+}
+
+internal fun testRotateEnvelopeDoesNotBurnApprovalsBeforeDue(moduleRoot: Path) {
+    val catalogue = KeyCatalogue.load(moduleRoot.resolve("catalogue.json"))
+    val keyId = "syn-data-wallet-provider"
+    val pattern = requireNotNull(catalogue.pattern(keyId))
+    val ownerDef = StaticKeyDefinition(keyId, pattern.purpose, pattern.keyClass, pattern.serviceOwner, "wallet-data")
+    val t0 = Instant.now()
+    val wallClock = java.util.concurrent.atomic.AtomicReference(t0)
+    val lifecycleClock = java.util.concurrent.atomic.AtomicReference(t0)
+    val issuer = TypedKeyBroker("aud2-05-issuer", catalogue, clock = wallClock::get).provisionStaticCatalogue()
+    val root = CertificateFactory.getInstance("X.509")
+        .generateCertificate(issuer.trustRootDer().inputStream()) as X509Certificate
+    val svid = issuer.issue(authorisedSpiffeId(ownerDef))
+    val approver = TestOperatorApprover()
+    val aesKeyGen = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }
+    val fakeToken = object : SoftHsmToken() {
+        private val secrets = java.util.concurrent.ConcurrentHashMap<String, javax.crypto.SecretKey>()
+        override fun requireAbsent(keyId: String) {
+            check(!secrets.containsKey(keyId)) { "duplicate key: $keyId" }
+        }
+        override fun provisionSecret(keyId: String, hmac: Boolean) {
+            secrets[keyId] = aesKeyGen.generateKey()
+        }
+        override fun encrypt(keyId: String, nonce: ByteArray, aad: ByteArray, plaintext: ByteArray): ByteArray {
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, secrets.getValue(keyId), javax.crypto.spec.GCMParameterSpec(128, nonce))
+            cipher.updateAAD(aad)
+            return cipher.doFinal(plaintext)
+        }
+        override fun decrypt(keyId: String, nonce: ByteArray, aad: ByteArray, ciphertext: ByteArray): ByteArray {
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, secrets.getValue(keyId), javax.crypto.spec.GCMParameterSpec(128, nonce))
+            cipher.updateAAD(aad)
+            return cipher.doFinal(ciphertext)
+        }
+        override fun destroy(keyId: String) {
+            secrets.remove(keyId)
+        }
+        override fun destroyIfPresent(keyId: String): Boolean = secrets.remove(keyId) != null
+        override fun close() {}
+    }
+
+    val stateRoot = Files.createTempDirectory("bgow-aud2-05-rotate-")
+    try {
+        Pkcs11KeyBroker(
+            catalogue = catalogue,
+            domain = "wallet-data",
+            token = fakeToken,
+            trustRoot = root,
+            clock = wallClock::get,
+            lifecycleClock = lifecycleClock::get,
+            runId = null,
+            operatorApprovalKeys = approver.publicKeys,
+            tokenStateRoot = stateRoot,
+        ).use { broker ->
+            val plaintext = "aud2-05-payload".toByteArray()
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(plaintext)
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val wrapped = broker.wrap(svid, keyId, pattern.purpose, "wallet-data", "aad".toByteArray(), plaintext.inputStream(), digest, 1024)
+
+            // Move lifecycle clock to 60 seconds before ROTATION_DUE_AFTER (day 23).
+            lifecycleClock.set(t0.plus(Duration.ofDays(23)).minusSeconds(60))
+
+            // Same-actor / unapproved call before ROTATION_DUE_AFTER still refuses with MISSING_DISTINCT_APPROVAL.
+            val unapprovedRefusal = runCatching {
+                broker.rotateEnvelope(
+                    svid, keyId, pattern.purpose, "wallet-data",
+                    setOf(Approval("MAKER", "same"), Approval("CHECKER", "same")),
+                )
+            }.exceptionOrNull() as? KeyBrokerRefusalException
+            check(unapprovedRefusal?.reason == KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL) {
+                "expected MISSING_DISTINCT_APPROVAL for invalid approvals, got $unapprovedRefusal"
+            }
+
+            // Valid approvals submitted too early must fail with ROTATION_NOT_DUE without burning their JTIs.
+            val earlyApprovals = approver.makerChecker(
+                "ROTATE_ENVELOPE", "wallet-data", keyId, "", wrapped.keyVersionId, wallClock.get(),
+            )
+            val earlyRefusal = runCatching {
+                broker.rotateEnvelope(svid, keyId, pattern.purpose, "wallet-data", earlyApprovals)
+            }.exceptionOrNull() as? KeyBrokerRefusalException
+            check(earlyRefusal?.reason == KeyBrokerRefusalReason.ROTATION_NOT_DUE) {
+                "expected ROTATION_NOT_DUE before day 23, got $earlyRefusal"
+            }
+
+            // Once ROTATION_DUE_AFTER is reached, the exact same approvals must still be accepted.
+            wallClock.set(t0.plusSeconds(60))
+            lifecycleClock.set(t0.plus(Duration.ofDays(23)))
+            val rotatedVersion = broker.rotateEnvelope(svid, keyId, pattern.purpose, "wallet-data", earlyApprovals)
+            check(rotatedVersion != wrapped.keyVersionId) { "rotation did not produce a new key version" }
+
+            // Replaying those now-consumed approvals must be refused with MISSING_DISTINCT_APPROVAL.
+            val replayRefusal = runCatching {
+                broker.rotateEnvelope(svid, keyId, pattern.purpose, "wallet-data", earlyApprovals)
+            }.exceptionOrNull() as? KeyBrokerRefusalException
+            check(replayRefusal?.reason == KeyBrokerRefusalReason.MISSING_DISTINCT_APPROVAL) {
+                "replayed consumed approvals were not refused with MISSING_DISTINCT_APPROVAL: $replayRefusal"
+            }
+        }
+    } finally {
+        Files.walk(stateRoot).sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}

@@ -197,10 +197,15 @@ class ProtectedAccessAudit internal constructor(
 class ProtectedObjectStore(
     private val broker: TypedKeyBroker,
     private val evidenceSvid: WorkloadSvid,
+    private val maxAuditEntries: Int = DEFAULT_MAX_AUDIT_ENTRIES,
 ) {
+    init {
+        require(maxAuditEntries > 0) { "maxAuditEntries must be positive" }
+    }
+
     private val records = LinkedHashMap<String, ProtectedObjectRecord>()
     private val receipts = LinkedHashMap<String, ProtectedDeletionReceipt>()
-    private val accessAudit = mutableListOf<ProtectedAccessAudit>()
+    private val accessAudit = ArrayDeque<ProtectedAccessAudit>()
 
     @Synchronized
     fun submit(
@@ -264,23 +269,27 @@ class ProtectedObjectStore(
 
     @Synchronized
     fun read(request: ProtectedAccessRequest, now: Instant): ProtectedObjectResponse {
-        if (!now.isBefore(request.capabilityExpiresAt)) {
-            rejectProtected(ProtectedObjectRejectionReason.STALE_CAPABILITY)
-        }
-        val record = records[request.contentAddress]
-            ?: rejectProtected(ProtectedObjectRejectionReason.NOT_FOUND)
-        if (!record.retentionUntil.isAfter(now)) {
-            rejectProtected(ProtectedObjectRejectionReason.CUSTODY_UNAVAILABLE)
-        }
         val identity = try {
             broker.verifiedWorkloadIdentity(request.svid)
         } catch (_: KeyBrokerRefusalException) {
             audit("UNAUTHORISED", "UNVERIFIED", request, now)
             rejectProtected(ProtectedObjectRejectionReason.UNAUTHORISED_WORKLOAD)
         }
+        if (identity !in ALL_ALLOWED_SPIFFE_IDS) {
+            audit("UNAUTHORISED", identity, request, now)
+            rejectProtected(ProtectedObjectRejectionReason.UNAUTHORISED_WORKLOAD)
+        }
+        if (!now.isBefore(request.capabilityExpiresAt)) {
+            rejectProtected(ProtectedObjectRejectionReason.STALE_CAPABILITY)
+        }
+        val record = records[request.contentAddress]
+            ?: rejectProtected(ProtectedObjectRejectionReason.NOT_FOUND)
         if (identity !in record.objectClass.allowedSpiffeIds) {
             audit("UNAUTHORISED", identity, request, now)
             rejectProtected(ProtectedObjectRejectionReason.UNAUTHORISED_WORKLOAD)
+        }
+        if (!record.retentionUntil.isAfter(now)) {
+            rejectProtected(ProtectedObjectRejectionReason.CUSTODY_UNAVAILABLE)
         }
         if (request.runId != record.runId) {
             audit("WRONG_RUN", identity, request, now)
@@ -538,14 +547,28 @@ class ProtectedObjectStore(
         request: ProtectedAccessRequest,
         now: Instant,
     ) {
-        accessAudit += ProtectedAccessAudit(
-            identity,
-            request.runId,
-            request.contentAddress,
-            request.purpose,
-            decision,
-            now,
+        while (accessAudit.size >= maxAuditEntries) {
+            accessAudit.removeFirst()
+        }
+        accessAudit.addLast(
+            ProtectedAccessAudit(
+                workloadIdentity = sanitizeAuditField(identity),
+                runId = sanitizeAuditField(request.runId),
+                contentAddress = sanitizeAuditField(request.contentAddress),
+                purpose = sanitizeAuditField(request.purpose),
+                decision = decision,
+                decidedAt = now,
+            ),
         )
+    }
+
+    private fun sanitizeAuditField(value: String): String {
+        val bounded = if (value.length <= MAX_AUDIT_FIELD_LENGTH) value else value.substring(0, MAX_AUDIT_FIELD_LENGTH)
+        return buildString(bounded.length) {
+            for (ch in bounded) {
+                if (ch.code in 0x20..0x7E) append(ch) else append('?')
+            }
+        }
     }
 
     private data class RetentionFields(
@@ -597,6 +620,10 @@ class ProtectedObjectStore(
     private companion object {
         const val CUSTODY_PURPOSE = "SYNTHETIC_EVIDENCE_OBJECT_ENCRYPTION_AND_CRYPTO_ERASURE"
         const val CUSTODY_DOMAIN = "evidence"
+        const val DEFAULT_MAX_AUDIT_ENTRIES = 4096
+        const val MAX_AUDIT_FIELD_LENGTH = 128
+        val ALL_ALLOWED_SPIFFE_IDS: Set<String> =
+            ProtectedObjectClass.entries.flatMapTo(HashSet()) { it.allowedSpiffeIds }
         val IPA_AFTER_TEARDOWN: Duration = Duration.ofDays(31)
         val MAPPING_RETENTION: Duration = Duration.ofDays(180)
     }

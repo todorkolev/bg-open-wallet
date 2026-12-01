@@ -95,11 +95,21 @@ class MdocCrlConsumer(
     private val acceptedByNamespace = mutableMapOf<CrlNamespace, AcceptedCrl>()
 
     @Synchronized fun validate(publication: CrlPublication?, at: Instant): X509CRL {
-        if (publication == null || publication.mediaType != "application/pkix-crl" || publication.der.bytes().size > maximumBytes) {
+        if (publication == null || publication.mediaType != "application/pkix-crl") {
             throw StatusRefusal(RefusalCode.CRL_UNAVAILABLE)
         }
-        val crl = try { CertificateFactory.getInstance("X.509").generateCRL(publication.der.bytes().inputStream()) as X509CRL }
+        val der = publication.der.bytes()
+        if (der.size > maximumBytes) throw StatusRefusal(RefusalCode.CRL_UNAVAILABLE)
+        val crl = try { CertificateFactory.getInstance("X.509").generateCRL(der.inputStream()) as X509CRL }
         catch (failure: Exception) { throw StatusRefusal(RefusalCode.CRL_UNAVAILABLE, failure) }
+        if (!crl.encoded.contentEquals(der)) throw StatusRefusal(RefusalCode.CRL_UNAVAILABLE)
+        if (crl.getExtensionValue(Extension.issuingDistributionPoint.id) != null ||
+            crl.getExtensionValue(Extension.deltaCRLIndicator.id) != null ||
+            crl.hasUnsupportedCriticalExtension() ||
+            !crl.criticalExtensionOIDs.isNullOrEmpty()
+        ) {
+            throw StatusRefusal(RefusalCode.CRL_STALE)
+        }
         val namespace = readNamespace(crl)
         if (publication.namespace() != namespace ||
             namespace.distributionPointUri != mdocDistributionPoint(publication.documentType, namespace.runId)

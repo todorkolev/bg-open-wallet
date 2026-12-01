@@ -132,7 +132,11 @@ object Json {
                     't' -> result.append('\t')
                     'u' -> {
                         require(index + 4 <= source.length) { "truncated unicode escape" }
-                        result.append(source.substring(index, index + 4).toInt(16).toChar())
+                        val hex = source.substring(index, index + 4)
+                        require(hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                            "invalid unicode escape"
+                        }
+                        result.append(hex.toInt(16).toChar())
                         index += 4
                     }
                     else -> error("invalid JSON escape: $escape")

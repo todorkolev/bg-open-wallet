@@ -147,11 +147,14 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val exported = journey.step as? MigrationStep.Exported
         if (uri != null && exported != null) {
+            val copy = exported.packet.compact.copyOf()
             scope.launch {
-                val ok = writeTo(resolver, uri, exported.packet.compact)
-                saveStatus = ok
-                if (ok) journey.transition(exported.copy(saved = true))
-            }
+                val ok = writeTo(resolver, uri, copy)
+                if (journey.step === exported) {
+                    saveStatus = ok
+                    if (ok) journey.transition(exported.copy(saved = true))
+                }
+            }.invokeOnCompletion { copy.fill(0) }
         }
     }
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -345,17 +348,24 @@ internal fun MigrationScreen(modifier: Modifier, actions: FullActions, journey: 
                                     ActionButton(R.string.migration_import, "migration_import", !actions.busy && passphraseValid) {
                                         if (actions.busy) return@ActionButton
                                         val secret = passphrase.toCharArray()
+                                        val compactCopy = exportedPacket.compact.copyOf()
                                         passphrase = ""
                                         val launched = actions.run({ imported ->
-                                            journey.transition(export.copy(result = imported))
+                                            if (journey.step === export) journey.transition(export.copy(result = imported))
                                         }) {
                                             try {
-                                                exportedPacket.compact.inputStream().use {
+                                                compactCopy.inputStream().use {
                                                     importMigration(it, exportedPacket.ownerLock, secret)
                                                 }
-                                            } finally { secret.fill('0') }
+                                            } finally {
+                                                secret.fill('0')
+                                                compactCopy.fill(0)
+                                            }
                                         }
-                                        if (!launched) secret.fill('0')
+                                        if (!launched) {
+                                            secret.fill('0')
+                                            compactCopy.fill(0)
+                                        }
                                     }
                                 }
                             }

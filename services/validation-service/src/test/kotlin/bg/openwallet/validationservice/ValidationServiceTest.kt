@@ -43,6 +43,9 @@ private val regressions = listOf(
     Regression("mdoc-stale-ds-crl") { mdocEnforcementKat("stale-ds-crl") },
     Regression("mdoc-revoked-ds-crl") { mdocEnforcementKat("revoked-ds-crl") },
     Regression("pades-engine") { padesEngineKat() },
+    Regression("pades-duplicate-and-multivalued-signed-attributes") { padesDuplicateAndMultivaluedAttributesKat() },
+    Regression("crl-heads-critical-extensions-and-capacity") { crlHeadsCriticalExtensionsAndCapacityKat() },
+    Regression("isolated-age-worker-cleanup") { isolatedAgeWorkerCleanupKat() },
     Regression("release-transparency-engine") { releaseEngineKat() },
 ) + (scaTests + ageTests + longfellowNativeTests).map { (name, test) -> Regression(name, test) }
 

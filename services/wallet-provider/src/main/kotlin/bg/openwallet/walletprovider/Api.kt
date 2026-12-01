@@ -16,6 +16,7 @@ import io.ktor.server.routing.routing
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.core.readBytes
 import io.ktor.utils.io.readRemaining
+import kotlinx.coroutines.CancellationException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -71,6 +72,8 @@ fun Application.walletProviderApi(
                         ) to HttpStatusCode.OK
                     } catch (error: SelfCareRejected) {
                         Json.objectOf("error" to Json.quote(error.code)) to HttpStatusCode.BadRequest
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: RuntimeException) {
                         "{\"error\":\"REQUEST_REJECTED\"}" to HttpStatusCode.BadRequest
                     }
@@ -79,7 +82,6 @@ fun Application.walletProviderApi(
             }
         }
         get("/internal/v1/w2w/verifier-unit-status") {
-            call.response.header(HttpHeaders.CacheControl, "no-store")
             publicResponse {
                 service.requireVerifierProfile()
                 if (call.request.queryParameters.names().isNotEmpty()) throw WalletProviderException("W2W_REQUEST_INVALID")
@@ -87,7 +89,6 @@ fun Application.walletProviderApi(
             }
         }
         post("/v1/w2w/verifier-provisioning") {
-            call.response.header(HttpHeaders.CacheControl, "no-store")
             publicResponse {
                 service.requireVerifierProfile()
                 call.requireJsonContentType()
@@ -166,7 +167,6 @@ fun Application.walletProviderApi(
             }
         }
         post("/v1/unit/session/challenge") {
-            call.response.header(HttpHeaders.CacheControl, "no-store")
             publicResponse {
                 call.requireJsonContentType()
                 call.rejectUnexpectedRequest(BOOTSTRAP_AND_SESSION_HEADERS)
@@ -180,7 +180,6 @@ fun Application.walletProviderApi(
             }
         }
         post("/v1/unit/session/reauthenticate") {
-            call.response.header(HttpHeaders.CacheControl, "no-store")
             publicResponse {
                 call.requireJsonContentType()
                 call.rejectUnexpectedRequest(BOOTSTRAP_AND_SESSION_HEADERS)
@@ -204,7 +203,6 @@ fun Application.walletProviderApi(
             }
         }
         post("/v1/device-evidence/apple-assertion/challenge") {
-            call.response.header(HttpHeaders.CacheControl, "no-store")
             publicResponse {
                 call.rejectUnexpectedRequest(APPLE_ASSERTION_HEADERS)
                 val body = call.receiveBoundedBody(limit = 1024)
@@ -223,7 +221,6 @@ fun Application.walletProviderApi(
             }
         }
         post("/v1/device-evidence/apple-assertion") {
-            call.response.header(HttpHeaders.CacheControl, "no-store")
             publicResponse {
                 call.requireJsonContentType()
                 call.rejectUnexpectedRequest(APPLE_ASSERTION_HEADERS)
@@ -872,8 +869,12 @@ private val HEALTH_HEADERS = setOf(
 private class UnsupportedJsonContentTypeException : RuntimeException()
 
 private suspend fun io.ktor.server.routing.RoutingContext.healthResponse(block: suspend () -> Unit) {
+    call.response.header(HttpHeaders.CacheControl, "no-store")
+    call.response.header("X-Content-Type-Options", "nosniff")
     try {
         block()
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: RuntimeException) {
         call.respondText(
             "{\"code\":\"WUA_WIA_WIRE_INVALID\"}", ContentType.Application.Json, HttpStatusCode.BadRequest,
@@ -882,6 +883,8 @@ private suspend fun io.ktor.server.routing.RoutingContext.healthResponse(block: 
 }
 
 private suspend fun io.ktor.server.routing.RoutingContext.publicResponse(block: suspend () -> String) {
+    call.response.header(HttpHeaders.CacheControl, "no-store")
+    call.response.header("X-Content-Type-Options", "nosniff")
     try {
         call.respondText(block(), ContentType.Application.Json)
     } catch (_: UnsupportedJsonContentTypeException) {
@@ -909,6 +912,8 @@ private suspend fun io.ktor.server.routing.RoutingContext.publicResponse(block: 
         call.respondText(
             "{\"code\":\"WUA_WIA_WIRE_INVALID\"}", ContentType.Application.Json, HttpStatusCode.BadRequest,
         )
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: RuntimeException) {
         call.respondText(
             "{\"code\":\"WUA_WIA_WIRE_INVALID\"}", ContentType.Application.Json, HttpStatusCode.BadRequest,
@@ -923,11 +928,14 @@ private suspend fun io.ktor.server.routing.RoutingContext.canonicalAttestationRe
         Json.objectOf("code" to Json.quote(error.stableCode())) to error.httpStatus()
     } catch (error: LifecycleRejected) {
         Json.objectOf("code" to Json.quote(error.stableCode())) to HttpStatusCode.Conflict
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: RuntimeException) {
         "{\"code\":\"WUA_WIA_WIRE_INVALID\"}" to HttpStatusCode.BadRequest
     }
     call.response.header(HttpHeaders.ContentEncoding, BGOW_PAD_CONTENT_ENCODING)
     call.response.header(HttpHeaders.CacheControl, "no-store")
+    call.response.header("X-Content-Type-Options", "nosniff")
     call.respondBytes(
         BgowPad.encode(body.toByteArray(StandardCharsets.UTF_8), WALLET_ATTESTATION_BODY_BYTES),
         ContentType.parse(WALLET_ATTESTATION_RESPONSE_MEDIA_TYPE),
@@ -936,18 +944,24 @@ private suspend fun io.ktor.server.routing.RoutingContext.canonicalAttestationRe
 }
 
 private suspend fun io.ktor.server.routing.RoutingContext.internalCleanupResponse(block: suspend () -> String) {
+    call.response.header(HttpHeaders.CacheControl, "no-store")
+    call.response.header("X-Content-Type-Options", "nosniff")
     try {
         call.respondText(block(), ContentType.parse(WALLET_CLEANUP_RECEIPT_MEDIA_TYPE))
     } catch (error: WalletProviderException) {
         call.respondText(
             Json.objectOf("code" to Json.quote(error.stableCode())), ContentType.Application.Json, error.httpStatus(),
         )
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: RuntimeException) {
         call.respondText("{\"code\":\"WUA_BINDING_FAILED\"}", ContentType.Application.Json, HttpStatusCode.BadRequest)
     }
 }
 
 private suspend fun io.ktor.server.routing.RoutingContext.internalResponse(block: suspend () -> String) {
+    call.response.header(HttpHeaders.CacheControl, "no-store")
+    call.response.header("X-Content-Type-Options", "nosniff")
     try {
         call.respondText(block(), ContentType.Application.Json)
     } catch (_: UnsupportedJsonContentTypeException) {
@@ -980,6 +994,8 @@ private suspend fun io.ktor.server.routing.RoutingContext.internalResponse(block
             ContentType.Application.Json,
             status,
         )
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: RuntimeException) {
         call.respondText(
             "{\"code\":\"WUA_BINDING_FAILED\"}",

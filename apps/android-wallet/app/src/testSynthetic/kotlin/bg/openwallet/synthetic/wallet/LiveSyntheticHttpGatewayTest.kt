@@ -661,6 +661,116 @@ class LiveSyntheticHttpGatewayTest {
         }
     }
 
+    @Test
+    fun mob02DisclosureBindsRequestIdRejectsSupersededEncryptAndDeniesPriorState() = runBlocking {
+        Services().use { runtime ->
+            val submissions = AtomicInteger(0)
+            runtime.route("/oid4vp/request/${runtime.requestId}") {
+                Services.respond(it, 200, "signed.request.object".toByteArray(), "application/oauth-authz-req+jwt")
+            }
+            runtime.route("/oid4vp/response/${runtime.requestId}") {
+                submissions.incrementAndGet()
+                Services.respond(it, 200, "{}".toByteArray())
+            }
+
+            fun makeConsent(id: String) = DisclosureRequest.Consent(
+                id = id,
+                relyingParty = "rp.example.org",
+                purpose = "Purpose",
+                controller = "Controller",
+                recipients = listOf("rp.example.org"),
+                retentionSeconds = 0,
+                lawfulBasis = "consent",
+                claims = mapOf("family_name" to bg.openwallet.androidwallet.TextDisclosureValue("Ivanova")),
+            )
+
+            // 1. Mismatched requestId is rejected without consuming activePresentation; superseded requestDisclosure denies previous.
+            val denied = mutableListOf<String>()
+            val nextConsentId = AtomicInteger(0)
+            var encryptEntered = CompletableDeferred<Unit>()
+            var releaseEncrypt = CompletableDeferred<Unit>()
+            var returnedJwe: ByteArray? = null
+            val auth = object : LivePresentationAuthorization {
+                override suspend fun requestReference() = runtime.requestId
+                override suspend fun admit(reference: String, requestObject: ByteArray) =
+                    makeConsent("req-${nextConsentId.incrementAndGet()}")
+                override suspend fun encrypt(requestId: String, claims: Set<String>): DisclosureResult {
+                    encryptEntered.complete(Unit)
+                    releaseEncrypt.await()
+                    return DisclosureResult(claims, "a.b.c.d.e".toByteArray().also { returnedJwe = it })
+                }
+                override suspend fun deny(requestId: String) { denied += requestId }
+            }
+            val gateway = LiveSyntheticHttpGateway(
+                runtime.settings(), SyntheticTransport(true), runtime.checkpoints, presentationAuthorization = auth,
+            )
+
+            val first = gateway.requestDisclosure(RequestScenario.STANDARD) as DisclosureRequest.Consent
+            assertEquals("req-1", first.id)
+            assertEquals(LiveIssue.AUTHORIZATION_REQUIRED, liveFailure {
+                gateway.allowDisclosure("wrong-request-id", setOf("family_name"))
+            })
+
+            // Superseded requestDisclosure must deny req-1.
+            val second = gateway.requestDisclosure(RequestScenario.STANDARD) as DisclosureRequest.Consent
+            assertEquals("req-2", second.id)
+            assertEquals(listOf("req-1"), denied)
+
+            // clearFullSession while idle with pending consent denies req-2.
+            gateway.clearFullSession()
+            assertEquals(listOf("req-1", "req-2"), denied)
+            assertEquals(LiveIssue.AUTHORIZATION_REQUIRED, liveFailure {
+                gateway.allowDisclosure("req-2", setOf("family_name"))
+            })
+
+            // clearFullSession arriving while allowDisclosure is inside encrypt() zeroes JWE and aborts submitPresentation.
+            val third = gateway.requestDisclosure(RequestScenario.STANDARD) as DisclosureRequest.Consent
+            assertEquals("req-3", third.id)
+            val inFlight = async { runCatching { gateway.allowDisclosure("req-3", setOf("family_name")) } }
+            encryptEntered.await()
+            gateway.clearFullSession()
+            releaseEncrypt.complete(Unit)
+            assertEquals(LiveIssue.AUTHORIZATION_REQUIRED, (inFlight.await().exceptionOrNull() as LiveRefusal).issue)
+            assertEquals(0, submissions.get())
+            assertTrue(requireNotNull(returnedJwe).all { it == 0.toByte() })
+
+            // denyDisclosure with a different id also denies the active presentation id.
+            val fourth = gateway.requestDisclosure(RequestScenario.STANDARD) as DisclosureRequest.Consent
+            assertEquals("req-4", fourth.id)
+            gateway.denyDisclosure("other-id")
+            assertEquals(listOf("req-1", "req-2", "req-4", "other-id"), denied)
+        }
+    }
+
+    @Test
+    fun mob08DemoCborRoundTrips64BitIntegersAndRejectsNonMinimalOrOutOfRange() {
+        val values = listOf(
+            0L, 23L, 24L, 255L, 256L, 65_535L, 65_536L, 0xffff_ffffL,
+            0x1_0000_0000L, Long.MAX_VALUE,
+            -1L, -24L, -25L, -256L, -65_536L, -0x1_0000_0000L, -0x1_0000_0001L,
+            Long.MIN_VALUE,
+        )
+        for (value in values) {
+            val encoded = bg.openwallet.androidwallet.demo.DemoCbor.encode(value)
+            val decoded = bg.openwallet.androidwallet.demo.DemoCbor.decode(encoded)
+            assertEquals("round-trip failed for $value", value, decoded)
+        }
+        // Non-minimal AI 27 encoding of 0xffff_ffffL must be rejected.
+        val nonMinimal64 = byteArrayOf(0x1b, 0x00, 0x00, 0x00, 0x00, 0xff.toByte(), 0xff.toByte(), 0xff.toByte(), 0xff.toByte())
+        assertThrows(IllegalArgumentException::class.java) {
+            bg.openwallet.androidwallet.demo.DemoCbor.decode(nonMinimal64)
+        }
+        // Unsigned 64-bit value >= 2^63 (high bit set) must be rejected for both major 0 and major 1.
+        val overflowPos = byteArrayOf(0x1b, 0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+        val overflowNeg = byteArrayOf(0x3b, 0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)
+        assertThrows(IllegalArgumentException::class.java) {
+            bg.openwallet.androidwallet.demo.DemoCbor.decode(overflowPos)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            bg.openwallet.androidwallet.demo.DemoCbor.decode(overflowNeg)
+        }
+    }
+
     private suspend fun liveFailure(action: suspend () -> Unit): LiveIssue =
         (runCatching { action() }.exceptionOrNull() as LiveRefusal).issue
 

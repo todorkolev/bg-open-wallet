@@ -297,7 +297,7 @@ private struct PDFSignatureTemplate {
 
     static func extract(_ pdf: Data) throws -> (content: Data, cms: Data) {
         let bytes = Data(pdf)
-        guard let text = String(data: bytes, encoding: .ascii),
+        guard let text = String(data: bytes, encoding: .isoLatin1),
               let match = try Self.lastMatch(#"/ByteRange \[([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+)\] /Contents (<[a-fA-F0-9]+>)"#, in: text),
               let gap = Range(match.range(at: 5), in: text) else {
             throw WalletContractError.rejected("PDF signature ByteRange and Contents are absent")
@@ -314,7 +314,7 @@ private struct PDFSignatureTemplate {
 
     static func create(original: Data, capacity: Int, claimedSigningTime: String) throws -> Self {
         guard fullyMatches(claimedSigningTime, #"D:[0-9]{14}Z"#),
-              let text = String(data: original, encoding: .ascii),
+              let text = String(data: original, encoding: .isoLatin1),
               let trailer = try match(#"trailer\s*<<[^>]*?/Root ([1-9][0-9]*) 0 R[^>]*>>\s*startxref\s+([0-9]+)\s+%%EOF\s*\z"#, in: text),
               let root = capture(1, trailer, in: text).flatMap(Int.init),
               let previousXref = capture(2, trailer, in: text).flatMap(Int.init)
@@ -343,17 +343,20 @@ private struct PDFSignatureTemplate {
         var bytes = Data(original)
         if bytes.last != 0x0a { bytes.append(0x0a) }
         var offsets: [Int: Int] = [:]
-        func appendObject(_ id: Int, _ body: String) {
+        func appendObject(_ id: Int, _ body: String) throws {
             offsets[id] = bytes.count
-            bytes.append(Data("\(id) 0 obj\n\(body)\nendobj\n".utf8))
+            guard let encoded = "\(id) 0 obj\n\(body)\nendobj\n".data(using: .isoLatin1) else {
+                throw WalletContractError.rejected("PDF object cannot be encoded")
+            }
+            bytes.append(encoded)
         }
-        appendObject(root, String(catalog.dropLast(2)) + "/AcroForm \(form) 0 R >>")
+        try appendObject(root, String(catalog.dropLast(2)) + "/AcroForm \(form) 0 R >>")
         if let page, let body = objects[page] {
-            appendObject(page, String(body.dropLast(2)) + "/Annots [\(widget) 0 R] >>")
+            try appendObject(page, String(body.dropLast(2)) + "/Annots [\(widget) 0 R] >>")
         }
-        appendObject(form, "<< /Fields [\(widget) 0 R] /SigFlags 3 >>")
+        try appendObject(form, "<< /Fields [\(widget) 0 R] /SigFlags 3 >>")
         let pageReference = page.map { " /P \($0) 0 R" } ?? ""
-        appendObject(widget, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (WalletSignature) /F 4 " +
+        try appendObject(widget, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (WalletSignature) /F 4 " +
                      "/Rect [0 0 0 0] /V \(signature) 0 R" + pageReference + " >>")
         offsets[signature] = bytes.count
         bytes.append(Data(("\(signature) 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached " +

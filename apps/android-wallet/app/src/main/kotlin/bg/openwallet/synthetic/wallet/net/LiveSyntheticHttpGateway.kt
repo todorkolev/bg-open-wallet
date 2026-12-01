@@ -86,8 +86,10 @@ internal class LiveSyntheticHttpGateway(
             }
         }
     }
+    private data class ActivePresentation(val ref: String, val requestId: String)
     private val presentationLock = Mutex()
-    private var activePresentation: String? = null
+    private var activePresentation: ActivePresentation? = null
+    private var disclosureRevision: Long = 0L
     private val activationLock get() = activationStore.lock
     private var inactiveProgress = ActivationProgress(WalletUnitActivationState.INSTALLED)
     private val providerSession = LiveProviderSession()
@@ -323,20 +325,45 @@ internal class LiveSyntheticHttpGateway(
     override suspend fun requestDisclosure(scenario: RequestScenario): DisclosureRequest {
         if (scenario != RequestScenario.STANDARD) unavailable()
         val authorizer = presentationAuthorization ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
-        return presentationLock.withLock {
-            val ref = authorizer.requestReference().presentationId()
-            val request = fetchPresentation(ref)
-            val result = try { authorizer.admit(ref, request) } finally { request.fill(0) }
-            activePresentation = ref.takeIf { result is DisclosureRequest.Consent }
-            result
+        val (epoch, previous) = presentationLock.withLock {
+            val nextEpoch = ++disclosureRevision
+            val prev = activePresentation
+            activePresentation = null
+            nextEpoch to prev
         }
+        if (previous != null) {
+            withContext(NonCancellable) {
+                runCatching { authorizer.deny(previous.requestId) }
+            }
+        }
+        val ref = authorizer.requestReference().presentationId()
+        val request = fetchPresentation(ref)
+        val result = try { authorizer.admit(ref, request) } finally { request.fill(0) }
+        if (result is DisclosureRequest.Consent) {
+            val accepted = presentationLock.withLock {
+                if (disclosureRevision == epoch) {
+                    activePresentation = ActivePresentation(ref, result.id)
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!accepted) {
+                withContext(NonCancellable) {
+                    runCatching { authorizer.deny(result.id) }
+                }
+                throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+            }
+        }
+        return result
     }
 
     override suspend fun allowDisclosure(requestId: String, claims: Set<String>): DisclosureResult {
-        val ref = presentationLock.withLock {
-            val current = activePresentation ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        val (current, epoch) = presentationLock.withLock {
+            val active = activePresentation ?: throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+            if (active.requestId != requestId) throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
             activePresentation = null
-            current
+            active to disclosureRevision
         }
         val authorizer = requireNotNull(presentationAuthorization)
         val response = try {
@@ -347,8 +374,13 @@ internal class LiveSyntheticHttpGateway(
             }
             throw failure
         }
+        val stillCurrent = presentationLock.withLock { disclosureRevision == epoch }
+        if (!stillCurrent) {
+            response.compactJwe.fill(0)
+            throw LiveRefusal(LiveIssue.AUTHORIZATION_REQUIRED)
+        }
         try {
-            submitPresentation(ref, response.compactJwe)
+            submitPresentation(current.ref, response.compactJwe)
             return response
         } catch (failure: Exception) {
             response.compactJwe.fill(0)
@@ -357,10 +389,17 @@ internal class LiveSyntheticHttpGateway(
     }
 
     override suspend fun denyDisclosure(requestId: String) {
-        presentationLock.withLock {
-            activePresentation = null
+        val previous = presentationLock.withLock {
+            disclosureRevision++
+            activePresentation.also { activePresentation = null }
         }
-        presentationAuthorization?.deny(requestId)
+        val authorizer = presentationAuthorization ?: return
+        if (previous != null && previous.requestId != requestId) {
+            withContext(NonCancellable) {
+                runCatching { authorizer.deny(previous.requestId) }
+            }
+        }
+        authorizer.deny(requestId)
     }
 
     // The protected /v1/presentations API belongs to the RP. Wallets use these two public routes.
@@ -989,8 +1028,14 @@ internal class LiveSyntheticHttpGateway(
         unavailable()
     }
     override suspend fun clearFullSession() {
-        presentationLock.withLock {
-            activePresentation = null
+        val previous = presentationLock.withLock {
+            disclosureRevision++
+            activePresentation.also { activePresentation = null }
+        }
+        if (previous != null) {
+            withContext(NonCancellable) {
+                runCatching { presentationAuthorization?.deny(previous.requestId) }
+            }
         }
     }
 

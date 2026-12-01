@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,41 +81,80 @@ async function launchChrome() {
   const version = execFileSync(CHROME_PATH, ["--version"], { env, encoding: "utf8" }).trim();
   assert(version === `Google Chrome for Testing ${manifest.browser.version}`, `CHROME_VERSION_MISMATCH:${version}`);
   const profile = mkdtempSync(join(WORK_ROOT, "accessibility-browser-"));
-  const browser = spawn(CHROME_PATH, [
-    "--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-proxy-server",
-    "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank",
-  ], { env: { ...env, TMPDIR: profile } });
-  const webSocketUrl = await new Promise((resolve, reject) => {
-    let output = "";
-    const timeout = setTimeout(() => reject(new Error(`CHROME_START_TIMEOUT:${output}`)), 15_000);
-    browser.stderr.on("data", (chunk) => {
-      output += String(chunk);
-      const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(output);
-      if (match !== null) {
+  let browser;
+  let cdp;
+  try {
+    browser = spawn(CHROME_PATH, [
+      "--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-proxy-server",
+      "--remote-debugging-port=0", "--remote-allow-origins=*", "about:blank",
+    ], { env: { ...env, TMPDIR: profile } });
+    const webSocketUrl = await new Promise((resolve, reject) => {
+      let output = "";
+      const onData = (chunk) => {
+        output += String(chunk);
+        const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(output);
+        if (match !== null) {
+          cleanup();
+          browser.stderr.resume();
+          resolve(match[1]);
+        }
+      };
+      const onExit = (code) => {
+        cleanup();
+        reject(new Error(`CHROME_EXITED:${code}:${output}`));
+      };
+      const onError = (error) => {
+        cleanup();
+        reject(error);
+      };
+      const timeout = setTimeout(() => {
+        cleanup();
+        reject(new Error(`CHROME_START_TIMEOUT:${output}`));
+      }, 15_000);
+      const cleanup = () => {
         clearTimeout(timeout);
-        resolve(match[1]);
-      }
+        browser.stderr.off("data", onData);
+        browser.off("exit", onExit);
+        browser.off("error", onError);
+      };
+      browser.stderr.on("data", onData);
+      browser.once("exit", onExit);
+      browser.once("error", onError);
     });
-    browser.once("exit", (code) => {
-      clearTimeout(timeout);
-      reject(new Error(`CHROME_EXITED:${code}:${output}`));
-    });
-  });
-  const cdp = await Cdp.connect(webSocketUrl);
-  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
-  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
-  await cdp.send("Page.enable", {}, sessionId);
-  return { browser, cdp, profile, sessionId };
+    cdp = await Cdp.connect(webSocketUrl);
+    const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+    await cdp.send("Page.enable", {}, sessionId);
+    return { browser, cdp, profile, sessionId };
+  } catch (error) {
+    await stopChrome({ browser, cdp, profile });
+    throw error;
+  }
 }
 
-async function stopChrome(chrome) {
-  chrome.cdp.close();
-  chrome.browser.kill("SIGTERM");
-  await new Promise((resolve) => {
-    const timeout = setTimeout(resolve, 2_000);
-    chrome.browser.once("exit", () => { clearTimeout(timeout); resolve(); });
-  });
-  execFileSync("find", [chrome.profile, "-depth", "-delete"]);
+export async function stopChrome(chrome) {
+  chrome.cdp?.close();
+  if (chrome.browser && chrome.browser.exitCode === null && chrome.browser.signalCode === null) {
+    chrome.browser.kill("SIGTERM");
+    if (chrome.browser.exitCode === null && chrome.browser.signalCode === null) {
+      await new Promise((resolve) => {
+        const onExit = () => { clearTimeout(timeout); resolve(); };
+        const timeout = setTimeout(() => {
+          chrome.browser.off("exit", onExit);
+          if (chrome.browser.exitCode === null && chrome.browser.signalCode === null) {
+            chrome.browser.kill("SIGKILL");
+            const killFallback = setTimeout(resolve, 1_000);
+            killFallback.unref();
+            chrome.browser.once("exit", () => { clearTimeout(killFallback); resolve(); });
+          } else {
+            resolve();
+          }
+        }, 2_000);
+        chrome.browser.once("exit", onExit);
+      });
+    }
+  }
+  if (chrome.profile) rmSync(chrome.profile, { recursive: true, force: true });
 }
 
 export function toCdpResponseHeaders(headers) {
@@ -358,8 +397,11 @@ async function withBrowser(names, run, options) {
     await run(chrome, fixtures);
     if (chrome.fixtureError) throw chrome.fixtureError;
   } finally {
-    if (chrome) await stopChrome(chrome);
-    await Promise.all(Object.values(fixtures).map(fixture => fixture.close()));
+    try {
+      if (chrome) await stopChrome(chrome);
+    } finally {
+      await Promise.all(Object.values(fixtures).map(fixture => fixture.close()));
+    }
   }
 }
 

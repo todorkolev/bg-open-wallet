@@ -4,7 +4,10 @@ import io.r2dbc.spi.ConnectionFactory
 import io.r2dbc.spi.ConnectionFactories
 import org.flywaydb.core.Flyway
 import org.springframework.boot.autoconfigure.SpringBootApplication
+import org.springframework.boot.reactor.netty.NettyReactiveWebServerFactory
+import org.springframework.boot.reactor.netty.NettyServerCustomizer
 import org.springframework.boot.runApplication
+import org.springframework.boot.web.server.WebServerFactoryCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.scheduling.annotation.Scheduled
@@ -151,6 +154,14 @@ class PidProviderApplication {
             "kty" to jwk.kty, "crv" to jwk.crv, "x" to jwk.x, "y" to jwk.y,
         )))
     }
+
+    @Bean
+    fun nettyIdleTimeoutCustomizer(): WebServerFactoryCustomizer<NettyReactiveWebServerFactory> =
+        WebServerFactoryCustomizer { factory ->
+            factory.addServerCustomizers(NettyServerCustomizer { httpServer ->
+                httpServer.idleTimeout(java.time.Duration.ofSeconds(30))
+            })
+        }
 
     /**
      * The schema migration is the only producer in this composition that performs I/O while the

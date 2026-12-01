@@ -163,7 +163,10 @@ export async function startOperatorStack({ port = 0, smoke = false, writable = f
   let peers, edge;
   const close = async () => {
     await closeServer(edge);
-    await Promise.all(children.map(({ child, stopped }) => { child.kill(); return stopped; }));
+    await Promise.all(children.map(({ child, stopped }) => {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      return stopped;
+    }));
     await closeServer(peers?.server);
     await rm(directory, { recursive: true, force: true });
   };
@@ -190,14 +193,26 @@ export async function startOperatorStack({ port = 0, smoke = false, writable = f
         OPERATOR_ORIGIN: moduleConfig(id).origin, OPERATOR_TRUSTED_PROXY_CIDRS: "127.0.0.1/32",
         OPERATOR_ISSUER: peers.issuer(), OPERATOR_BACKEND_ORIGIN: peers.origin(), OPERATOR_BACKEND_WRITES: String(writable),
       } });
-      const stopped = new Promise(resolve => child.once("close", resolve));
+      let spawnError;
+      const failed = new Promise((_, reject) => {
+        child.once("error", error => {
+          spawnError = error;
+          reject(error);
+        });
+      });
+      failed.catch(() => {});
+      const stopped = new Promise(resolve => {
+        child.once("close", resolve);
+        child.once("error", () => resolve(null));
+      });
       children.push({ child, stopped });
       const output = createInterface({ input: child.stdout });
       try {
         const waitSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
         const [line] = await Promise.race([
           once(output, "line", { signal: waitSignal }),
-          stopped.then(code => { throw new Error(`Operator BFF ${id} exited (${code})`); }),
+          failed,
+          stopped.then(code => { throw spawnError ?? new Error(`Operator BFF ${id} exited (${code})`); }),
         ]);
         const match = /^OPERATOR_PORT (\d+)$/.exec(line);
         if (!match) throw new Error(`Missing Operator BFF port for ${id}`);

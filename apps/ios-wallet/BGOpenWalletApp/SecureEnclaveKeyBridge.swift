@@ -5,9 +5,13 @@ import LocalAuthentication
 import Security
 
 final class SecureEnclaveKeyBridge: PhysicalSecureKeyAdapter, @unchecked Sendable {
-    private let appleOperations = AppleSecureEnclaveOperations()
+    private let appleOperations: AppleSecureEnclaveOperations
 
-    init() { super.init(operations: AppleSecureEnclaveOperations()) }
+    init() {
+        let operations = AppleSecureEnclaveOperations()
+        self.appleOperations = operations
+        super.init(operations: operations)
+    }
 
     func signWithAuthenticatedContext(
         _ payload: Data,
@@ -15,23 +19,9 @@ final class SecureEnclaveKeyBridge: PhysicalSecureKeyAdapter, @unchecked Sendabl
         expectedDigest: String,
         context: LAContext
     ) throws -> (publicKey: WalletECPublicKey, signature: Data) {
-        let primaryTag = "bg.openwallet.se.unit." + unitID
-        let legacyTag = "bg.openwallet.unit." + unitID
-        let tag: String
-        let spki: Data
-        do {
-            spki = try appleOperations.readPublicKey(tag: primaryTag)
-            tag = primaryTag
-        } catch SecureEnclaveKeyLookupError.notFound {
-            spki = try appleOperations.readPublicKey(tag: legacyTag)
-            tag = legacyTag
+        try signUnitFresh(payload, unitID: unitID, expectedDigest: expectedDigest) { data, tag in
+            try appleOperations.sign(data, tag: tag, context: context)
         }
-        guard try WalletEncoding.sha256Hex(spki) == expectedDigest else {
-            throw WalletIssue.reauthentication
-        }
-        let publicKey = try WalletECDSA.publicKey(fromSPKI: spki)
-        let signature = try appleOperations.sign(payload, tag: tag, context: context)
-        return (publicKey, signature)
     }
 }
 

@@ -44,7 +44,7 @@ fun main() {
     val cases = listOf(::offerAndImmediate, ::offerRedemptionRefusals, ::boundedConsumedOffers, ::deferredCompletion, ::deferredCancellationAndExpiry,
         ::batchKeys, ::userReissuance, ::issuerReissuance, ::invalidProofs, ::crossedAttestationSigners,
         ::catalogueRefusal, ::deferredStatusRefusal, ::nonceAuthenticationAndExpiry, ::credentialOverHttpsAfterAnonymousRequests,
-        ::issuedMembershipPassesFullSdJwtVerifier)
+        ::boundedConcurrencyAndSlowlorisDeadline, ::issuedMembershipPassesFullSdJwtVerifier)
     cases.forEach { it(); println("PASS membership issuer ${it.name}") }
 }
 
@@ -505,6 +505,74 @@ private fun credentialOverHttpsAfterAnonymousRequests() {
         val result = post("/credential", body, listOf("Authorization: DPoP ${req.accessToken}",
             "DPoP: ${req.dpop}", "OAuth-Client-Attestation: ${req.wia}"))
         f.verify(result["credentials"][0]["credential"].asString(), bundle.holderKeys.single())
+    }
+}
+
+private fun boundedConcurrencyAndSlowlorisDeadline() {
+    val f = MembershipFixture()
+    f.refresh()
+    val key = CatalogueFixture.keyPair()
+    val leaf = JcaX509CertificateConverter().getCertificate(JcaX509v3CertificateBuilder(
+        X500Name("CN=membership.issuer.bg-open-wallet.test"), BigInteger.TWO,
+        Date.from(f.clock.instant().minusSeconds(60)), Date.from(f.teardown),
+        X500Name("CN=membership.issuer.bg-open-wallet.test"), key.public,
+    ).build(JcaContentSignerBuilder("SHA256withECDSA").build(key.private)))
+    val password = "synthetic-fixture".toCharArray()
+    val serverStore = KeyStore.getInstance("PKCS12").apply { load(null); setKeyEntry("server", key.private, password, arrayOf(leaf)) }
+    val serverKeys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(serverStore, password) }
+    val clientStore = KeyStore.getInstance("PKCS12").apply { load(null); setCertificateEntry("server", leaf) }
+    val clientTrust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(clientStore) }
+    val serverContext = SSLContext.getInstance("TLS").apply { init(serverKeys.keyManagers, null, null) }
+    val clientContext = SSLContext.getInstance("TLS").apply { init(null, clientTrust.trustManagers, null) }
+    val loopback = InetAddress.getLoopbackAddress()
+    MembershipApplication.start(
+        f.issuer, serverContext, InetSocketAddress(loopback, 0),
+        maxConcurrentRequests = 2, requestTimeout = java.time.Duration.ofMillis(400),
+    ).use { app ->
+        check((System.getProperty("sun.net.httpserver.maxReqTime")?.toIntOrNull() ?: 0) > 0)
+        check((System.getProperty("sun.net.httpserver.maxRspTime")?.toIntOrNull() ?: 0) > 0)
+        val stalled = List(2) {
+            (clientContext.socketFactory.createSocket(loopback, app.localPort) as SSLSocket).apply {
+                soTimeout = 2_000
+                startHandshake()
+                getOutputStream().write(
+                    ("POST /credential-offer HTTP/1.1\r\n" +
+                        "Host: membership.issuer.bg-open-wallet.test\r\n" +
+                        "Content-Type: application/json\r\n" +
+                        "Content-Length: 100\r\n\r\n{\"").toByteArray(Charsets.US_ASCII),
+                )
+                getOutputStream().flush()
+            }
+        }
+        try {
+            val waitDeadline = System.nanoTime() + java.time.Duration.ofSeconds(3).toNanos()
+            while (app.availablePermits() > 0 && System.nanoTime() < waitDeadline) Thread.sleep(10)
+            check(app.availablePermits() == 0) { "expected stalled TLS requests to occupy permits" }
+
+            (clientContext.socketFactory.createSocket(loopback, app.localPort) as SSLSocket).use { socket ->
+                socket.soTimeout = 3_000
+                val req = "GET /.well-known/openid-credential-issuer HTTP/1.1\r\n" +
+                    "Host: membership.issuer.bg-open-wallet.test\r\nConnection: close\r\n\r\n"
+                socket.getOutputStream().apply { write(req.toByteArray(Charsets.US_ASCII)); flush() }
+                val resp = socket.getInputStream().readAllBytes().decodeToString()
+                check(resp.startsWith("HTTP/1.1 503 ")) { "expected 503 when saturated, got ${resp.substringBefore("\r\n")}" }
+                check("temporarily_unavailable" in resp)
+            }
+
+            val releaseDeadline = System.nanoTime() + java.time.Duration.ofSeconds(3).toNanos()
+            while (app.availablePermits() < 2 && System.nanoTime() < releaseDeadline) Thread.sleep(20)
+            check(app.availablePermits() == 2) { "stalled TLS requests did not release permits: ${app.availablePermits()}" }
+        } finally {
+            stalled.forEach { runCatching { it.close() } }
+        }
+        (clientContext.socketFactory.createSocket(loopback, app.localPort) as SSLSocket).use { socket ->
+            socket.soTimeout = 3_000
+            val req = "GET /.well-known/openid-credential-issuer HTTP/1.1\r\n" +
+                "Host: membership.issuer.bg-open-wallet.test\r\nConnection: close\r\n\r\n"
+            socket.getOutputStream().apply { write(req.toByteArray(Charsets.US_ASCII)); flush() }
+            val resp = socket.getInputStream().readAllBytes().decodeToString()
+            check(resp.startsWith("HTTP/1.1 200 ")) { "expected 200 after recovery, got ${resp.substringBefore("\r\n")}" }
+        }
     }
 }
 

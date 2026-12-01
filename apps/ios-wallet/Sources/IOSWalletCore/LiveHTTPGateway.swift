@@ -310,6 +310,7 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         if state?.unit != nil { step = .active }
         else if state?.pending?.recovery != nil { step = .ready }
         else if state?.pending?.stagedEvidence != nil { step = .recovery }
+        else if state?.revoked == true { step = .reenrollmentRequired }
         else { step = inactiveStep }
         return WalletSnapshot(activation: step, documents: [], history: [],
                               units: state?.unit.map { [$0.summary] } ?? [], quarantine: nil)
@@ -524,11 +525,15 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
     }
 
     private func discardPending(_ state: LiveActivationState, to step: WalletActivationStep) throws {
+        let revoked: Bool? = step == .reenrollmentRequired ? true : nil
         if let pending = state.pending {
-            try saveActivation(LiveActivationState())
+            try saveActivation(LiveActivationState(revoked: revoked))
             inactiveStep = step
             try enrollmentKeys?.resolve(pending.bootstrap.unitHandle, committed: false)
         } else {
+            if state.revoked != revoked {
+                try saveActivation(LiveActivationState(revoked: revoked))
+            }
             inactiveStep = step
         }
     }
@@ -1100,7 +1105,8 @@ public actor LiveSyntheticHTTPGateway: WalletFlowGateway {
         let result = try await transport.exchange(request, limit: limit)
         if service == .walletProvider && result.status == 401 { providerSession = nil }
         if allowActivationRejection, Self.isActivationRejection(result.status) { return result }
-        let actual = result.contentType?.split(separator: ";").first.map { $0.lowercased() }
+        let actual = result.contentType?.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first?
+            .trimmingCharacters(in: .whitespaces).lowercased()
         let allowEmptyUnauthorized = result.status == 401 && statuses.contains(401) && result.body.isEmpty
         guard statuses.contains(result.status), result.body.count <= limit,
               accept == nil || actual == accept || allowEmptyUnauthorized

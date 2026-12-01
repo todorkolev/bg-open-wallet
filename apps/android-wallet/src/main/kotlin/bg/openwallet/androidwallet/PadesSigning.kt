@@ -337,7 +337,7 @@ private class PdfSignatureTemplate private constructor(
             val offsets = linkedMapOf<Int, Int>()
             fun appendObject(id: Int, body: String) {
                 offsets[id] = output.size()
-                output.write("$id 0 obj\n$body\nendobj\n".toByteArray(StandardCharsets.US_ASCII))
+                output.write("$id 0 obj\n$body\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
             }
             appendObject(root, catalog.dropLast(2) + "/AcroForm $form 0 R >>")
             if (page != null) {

@@ -104,27 +104,34 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
         }
     }
 
+    private fun resetJourneyState() {
+        transition(WalletJourney.Idle)
+        resetFullScreenStates()
+        historyExport.reset()
+        rights.reset()
+    }
+
     fun selectConnection(mode: ConnectionMode) {
         if (!SYNTHETIC_UI || busy || connectionMode == mode) return
         val previous = connectionMode
         val settings = liveSettings
+        val hadWallet = wallet != null
         execute(onDone = {
             connectionMode = mode
-            livePreferences.saveMode(mode)
             closeLiveGateway()
             wallet = null
-            transition(WalletJourney.Idle)
-            resetFullScreenStates()
-            historyExport.reset()
-            rights.reset()
+            resetJourneyState()
         }, after = ::open) {
-            if (previous == ConnectionMode.DEMO && wallet != null) {
-                withContext(Dispatchers.IO) {
-                    gateway(previous, settings).apply {
-                        full.clearFullSession()
-                        cancelPid()
-                        cancelSigning()
-                    }
+            withContext(Dispatchers.IO) {
+                livePreferences.saveMode(mode)
+                val existing = when (previous) {
+                    ConnectionMode.DEMO -> if (hadWallet) gateway(previous, settings) else null
+                    ConnectionMode.LIVE -> synchronized(gatewayLock) { liveGateway }
+                }
+                existing?.apply {
+                    full.clearFullSession()
+                    cancelPid()
+                    cancelSigning()
                 }
             }
         }
@@ -135,6 +142,7 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
             liveSettings = settings
             closeLiveGateway()
             wallet = null
+            resetJourneyState()
             onDone()
         }, after = ::open) {
             withContext(Dispatchers.IO) {
@@ -144,6 +152,11 @@ internal class WalletSession(application: Application) : AndroidViewModel(applic
                     throw LiveRefusal(LiveIssue.INVALID_CONFIGURATION)
                 }
                 livePreferences.saveSettings(settings)
+                synchronized(gatewayLock) { liveGateway }?.apply {
+                    full.clearFullSession()
+                    cancelPid()
+                    cancelSigning()
+                }
             }
         }
     }

@@ -16,13 +16,14 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
-import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.server.ServerWebExchange
+import org.springframework.web.server.ServerWebInputException
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
 import reactor.netty.http.server.HttpServerRequest
@@ -235,10 +236,12 @@ class PidController @Autowired constructor(
 
     @PostMapping("/openid4vci/{runId}/nonce")
     fun nonce(
-        @PathVariable runId: String, @RequestBody(required = false) body: ByteArray?, exchange: ServerWebExchange,
-    ): Mono<ResponseEntity<Map<String, String>>> = blocking {
-        if (body != null && body.isNotEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
-        noStore(mapOf("c_nonce" to service.nonce(runId, nonceSourceIp(exchange)).nonce))
+        @PathVariable runId: String, exchange: ServerWebExchange,
+    ): Mono<ResponseEntity<Map<String, String>>> = exactBodyBytes(exchange, 0).flatMap { body ->
+        blocking {
+            if (body.isNotEmpty()) throw ProtocolFailure(FailureReason.WRONG_BODY)
+            noStore(mapOf("c_nonce" to service.nonce(runId, nonceSourceIp(exchange)).nonce))
+        }
     }
 
     private fun nonceSourceIp(exchange: ServerWebExchange): String {
@@ -354,10 +357,30 @@ class PidController @Autowired constructor(
     @PostMapping("/openid4vci/{runId}/pid-pair-activation", consumes = [MediaType.APPLICATION_JSON_VALUE])
     fun activate(
         @PathVariable runId: String,
-        @RequestBody request: ActivationHttpRequest,
         exchange: ServerWebExchange,
-    ): Mono<ResponseEntity<ActivationResult>> = blocking {
-        noStore(service.activate(ActivationCommand(runId, request.issuance_transaction_id, requestEndpoint(exchange), request.idempotency_key, request.proofs.toList())))
+    ): Mono<ResponseEntity<ActivationResult>> = exactBodyBytes(exchange, MAX_CREDENTIAL_REQUEST_BYTES).flatMap { requestBytes ->
+        blocking {
+            requireUtf8(requestBytes) { throw ProtocolFailure(it) }
+            val request = try {
+                STRICT_JSON.readTree(requestBytes.copyOf()) as? ObjectNode
+                    ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+            } catch (_: tools.jackson.core.JacksonException) {
+                throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
+            if (request.propertyNames().toSet() != setOf("issuance_transaction_id", "idempotency_key", "proofs")) {
+                throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
+            val issuanceTransactionId = (request["issuance_transaction_id"] as? StringNode)?.asString()
+                ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+            val idempotencyKey = (request["idempotency_key"] as? StringNode)?.asString()
+                ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+            val proofsNode = request["proofs"]?.takeIf { it.isArray }
+                ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+            val proofs = (0 until proofsNode.size()).map { index ->
+                (proofsNode[index] as? StringNode)?.asString() ?: throw ProtocolFailure(FailureReason.WRONG_BODY)
+            }
+            noStore(service.activate(ActivationCommand(runId, issuanceTransactionId, requestEndpoint(exchange), idempotencyKey, proofs)))
+        }
     }
 
     private fun exactForm(form: MultiValueMap<String, String>, expected: Set<String>): Map<String, String> {
@@ -479,4 +502,26 @@ class PidFailureAdvice {
     fun protocolFailure(failure: ProtocolFailure): ResponseEntity<ErrorHttpResponse> =
         ResponseEntity.status(if (failure.reason == FailureReason.NONCE_CAPACITY) HttpStatus.TOO_MANY_REQUESTS else HttpStatus.BAD_REQUEST)
             .cacheControl(CacheControl.noStore()).body(ErrorHttpResponse(failure.reason.name))
+
+    @ExceptionHandler(ServerWebInputException::class)
+    fun inputFailure(@Suppress("UNUSED_PARAMETER") failure: ServerWebInputException): ResponseEntity<ErrorHttpResponse> =
+        ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            .contentType(MediaType.APPLICATION_JSON)
+            .cacheControl(CacheControl.noStore()).body(ErrorHttpResponse(FailureReason.WRONG_BODY.name))
+
+    @ExceptionHandler(DataBufferLimitException::class)
+    fun bodyLimitFailure(@Suppress("UNUSED_PARAMETER") failure: DataBufferLimitException): ResponseEntity<ErrorHttpResponse> =
+        ResponseEntity.status(HttpStatus.BAD_REQUEST)
+            .contentType(MediaType.APPLICATION_JSON)
+            .cacheControl(CacheControl.noStore()).body(ErrorHttpResponse(FailureReason.WRONG_BODY.name))
+
+    @ExceptionHandler(Exception::class)
+    fun unexpectedFailure(failure: Exception): ResponseEntity<ErrorHttpResponse> {
+        if (failure is ResponseStatusException) {
+            return ResponseEntity.status(failure.statusCode).cacheControl(CacheControl.noStore()).build()
+        }
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+            .contentType(MediaType.APPLICATION_JSON)
+            .cacheControl(CacheControl.noStore()).body(ErrorHttpResponse("INTERNAL_ERROR"))
+    }
 }

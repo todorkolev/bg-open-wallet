@@ -10,7 +10,7 @@ object DemoCbor {
     fun encode(value: Any?): ByteArray = when (value) {
         null -> CborEncoding.nullValue()
         is Boolean -> byteArrayOf(if (value) 0xf5.toByte() else 0xf4.toByte())
-        is Number -> CborEncoding.integer(value.toLong())
+        is Byte, is Short, is Int, is Long -> CborEncoding.integer(value.toLong())
         is String -> CborEncoding.text(value)
         is ByteArray -> CborEncoding.bytes(value)
         is List<*> -> CborEncoding.array(*value.map(::encode).toTypedArray())
@@ -36,10 +36,16 @@ object DemoCbor {
             val short = initial and 31
             val count = when {
                 short < 24 -> short.toLong()
-                short in 24..26 -> {
+                short in 24..27 -> {
                     var number = 0L
-                    repeat(1 shl (short - 24)) { number = (number shl 8) + octet() }
-                    require(number >= when (short) { 24 -> 24; 25 -> 256; else -> 65_536 })
+                    repeat(1 shl (short - 24)) { number = (number shl 8) or octet().toLong() }
+                    val min = when (short) {
+                        24 -> 24L
+                        25 -> 256L
+                        26 -> 65_536L
+                        else -> 0x1_0000_0000L
+                    }
+                    require(number >= min)
                     number
                 }
                 else -> throw IllegalArgumentException("Unexpected synthetic CBOR length")

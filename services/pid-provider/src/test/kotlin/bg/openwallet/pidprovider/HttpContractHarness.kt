@@ -315,6 +315,17 @@ internal class HttpContractHarness(private val service: PidIssuanceService, nonc
             Instant.parse(result["expiresAt"].asString()), result["idempotent"].asBoolean())
     }
 
+    fun activateRaw(runId: String, rawBody: ByteArray) {
+        val endpoint = "https://pid.bg-open-wallet.test/openid4vci/$runId/pid-pair-activation"
+        exchange("POST", requestTarget(URI(endpoint)), rawBody, mapOf("Content-Type" to "application/json"), endpoint)
+    }
+
+    fun nonceRaw(runId: String, rawBody: ByteArray?): String {
+        val endpoint = "https://pid.bg-open-wallet.test/openid4vci/$runId/nonce"
+        val response = exchange("POST", requestTarget(URI(endpoint)), rawBody, emptyMap(), endpoint)
+        return JSON.readTree(response.body())["c_nonce"].asString()
+    }
+
     fun issuerMetadata(): tools.jackson.databind.node.ObjectNode {
         val endpoint = "https://pid.bg-open-wallet.test/.well-known/openid-credential-issuer"
         return exactJcsMetadata(endpoint)

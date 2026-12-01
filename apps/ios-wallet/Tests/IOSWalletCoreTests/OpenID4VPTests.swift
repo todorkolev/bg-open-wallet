@@ -484,6 +484,48 @@ final class OpenID4VPTests: XCTestCase {
     XCTAssertEqual(caughtReason { throw OpenID4VPRefusal(reason: .jarUnsigned) }, .jarUnsigned)
     XCTAssertNotEqual(caughtReason { throw OpenID4VPRefusal(reason: .jarUnsigned) }, .jarAbsent)
   }
+
+  func testMOB01RejectsTrailingBytesInX5CRootAndDuplicateCertSmuggling() throws {
+    let f = try OpenID4VPFixture()
+    // Trailing-byte root smuggling: [leaf, root || 0x00] must be rejected with .x5cChainInvalid.
+    assertReject(.x5cChainInvalid) {
+      try f.validate(
+        try f.jar { header, _ in
+          header["x5c"] = [
+            f.leafDER.base64EncodedString(),
+            (f.rootDER + Data([0x00])).base64EncodedString(),
+          ]
+        })
+    }
+    // Trailing-byte duplicate leaf smuggling: [leaf, leaf || 0x00] must be rejected with .x5cChainInvalid.
+    assertReject(.x5cChainInvalid) {
+      try f.validate(
+        try f.jar { header, _ in
+          header["x5c"] = [
+            f.leafDER.base64EncodedString(),
+            (f.leafDER + Data([0x00])).base64EncodedString(),
+          ]
+        })
+    }
+    // Trailing-byte duplicate intermediate smuggling: [leaf, intermediate, intermediate || 0x00].
+    let withIntermediate = try adversarialPath(now: f.now, includeIntermediate: true)
+    let smuggled = AdversarialCertificatePath(
+      leafKey: withIntermediate.leafKey,
+      chain: withIntermediate.chain + [withIntermediate.chain.last! + Data([0x00])],
+      root: withIntermediate.root)
+    assertReject(.x5cChainInvalid) { try f.validateBound(smuggled) }
+    // Trailing-byte acceptedRootDER must also be rejected with .x5cChainInvalid.
+    assertReject(.x5cChainInvalid) {
+      try f.validate(try f.jar(), trust: try f.trust(acceptedRootDER: f.rootDER + Data([0x00])))
+    }
+    // Exact root included remains rejected with .x5cRootIncluded.
+    assertReject(.x5cRootIncluded) {
+      try f.validate(
+        try f.jar { header, _ in
+          header["x5c"] = [f.leafDER.base64EncodedString(), f.rootDER.base64EncodedString()]
+        })
+    }
+  }
 }
 
 final class OpenID4VPFixture {

@@ -51,6 +51,10 @@ internal class JdbcLifecycleStore(
         }
     }
 
+    internal fun lockAndRequireIssuanceEligible(connection: Connection, unitHandle: String) {
+        loadForUpdate(connection, clock.instant()).requireIssuanceEligible(unitHandle)
+    }
+
     internal fun registerIssued(connection: Connection, unitHandle: String, wia: IssuedWia, ka: IssuedKa) =
         mutate(connection) { it.registerIssued(unitHandle, wia, ka) }
 
@@ -274,12 +278,14 @@ private val ALLOWED_LIFECYCLE_SNAPSHOT_CLASSES = setOf(
     "java.util.HashSet",
     "java.util.LinkedHashMap",
     "java.util.LinkedHashSet",
+    "java.util.Map\$Entry",
     "kotlin.collections.EmptyList",
     "kotlin.collections.EmptyMap",
     "kotlin.collections.EmptySet",
 )
 
-private fun isAllowedSnapshotType(type: Class<*>): Boolean {
+private fun isAllowedSnapshotType(type: Class<*>, depth: Long): Boolean {
+    if (type == Array<Any>::class.java && depth >= 2L) return true
     var current: Class<*> = type
     while (current.isArray) {
         current = current.componentType ?: return false
@@ -310,7 +316,7 @@ internal fun deserializeLifecycleSnapshot(payload: ByteArray, limit: Long = 100_
                     val type = info.serialClass()
                     when {
                         type == null -> ObjectInputFilter.Status.UNDECIDED
-                        isAllowedSnapshotType(type) -> ObjectInputFilter.Status.ALLOWED
+                        isAllowedSnapshotType(type, info.depth()) -> ObjectInputFilter.Status.ALLOWED
                         else -> ObjectInputFilter.Status.REJECTED
                     }
                 }

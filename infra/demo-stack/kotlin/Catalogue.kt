@@ -80,9 +80,11 @@ internal fun catalogue() {
 
 internal fun attest() {
     val member = keyPair(MEMBER)
+    val memberCert = certificate("Demo membership credential signer", "Demo membership credential signer", member, member, 60, false)
     val signer = object : MembershipSigning {
         override val publicKey = member.public
         override val expiresAt = teardown
+        override val certificateChainDer = listOf(memberCert.encoded)
         override fun sign(input: ByteArray) = sign(member, input)
     }
     val statusKey = keyPair("membership-status-signer")

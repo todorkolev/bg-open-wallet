@@ -481,6 +481,92 @@ class MobileStaticAssessmentTest(unittest.TestCase):
         with self.assertRaisesRegex(wrapper.AssessmentError, "sorted unique"):
             wrapper.validate_redaction_evidence(evidence, request, raw_report, policy_raw)
 
+    def test_validate_lock_and_inputs_accepts_committed_toolchains_lock_and_rejects_drift(self) -> None:
+        toolchains_raw = (ROOT / "scripts/build/toolchains.lock.json").read_bytes()
+        toolchains = wrapper.parse_json(toolchains_raw, jcs=True, label="toolchains lock")
+        policy_raw = (ASSESSMENT_DIR / "mobsf-policy-v1.jcs.json").read_bytes()
+        config_raw = (ASSESSMENT_DIR / "mobsf-config-v1.jcs.json").read_bytes()
+        rules_raw = (ASSESSMENT_DIR / "mobsf-rule-data-v1.jcs.json").read_bytes()
+        request_schema_raw = (
+            ROOT / "packages/contracts/generated/evidence/mobile-static-assessment-request-v1.schema.json"
+        ).read_bytes()
+        result_schema_raw = (
+            ROOT / "packages/contracts/generated/evidence/mobile-static-assessment-result-v1.schema.json"
+        ).read_bytes()
+        android_schema = json.loads(
+            (ROOT / "packages/contracts/generated/implementation-locks/android-qualification-v1.schema.json").read_bytes()
+        )
+        ios_schema = json.loads(
+            (ROOT / "packages/contracts/generated/implementation-locks/apple-development-signing-v1.schema.json").read_bytes()
+        )
+        qualification_schemas = {"ANDROID": android_schema, "IOS": ios_schema}
+        real_file_sha256 = wrapper.file_sha256
+
+        def run_validation(toolchains_obj: dict[str, object], raw_bytes: bytes | None = None) -> dict[str, object]:
+            lock_bytes = wrapper.canonical_bytes(toolchains_obj) if raw_bytes is None else raw_bytes
+            with tempfile.TemporaryDirectory() as directory:
+                artifact = Path(directory) / "android-wallet-apk.apk"
+                artifact.write_bytes(b"synthetic-apk-payload")
+                artifact_sha = wrapper.sha256_bytes(artifact.read_bytes())
+                qualification = schema_example(android_schema, [0])
+                qualification["run_id"] = "A" * 22
+                qualification["toolchains_lock_sha256"] = wrapper.sha256_bytes(lock_bytes)
+                qualification["baseline_versions_lock_sha256"] = toolchains["baseline_versions_lock_sha256"]
+                qualification["static_assessment_tool"] = copy.deepcopy(toolchains["mobile_static_assessment"])
+                qualification_raw = wrapper.canonical_bytes(qualification)
+                request = self.request()
+                request["artifact_sha256"] = artifact_sha
+                request["toolchains_lock_sha256"] = wrapper.sha256_bytes(lock_bytes)
+                request["qualification_lock_sha256"] = wrapper.sha256_bytes(qualification_raw)
+                proof_raw = trusted_time_proof(request)
+                request["trusted_time_proof_jws_sha256"] = wrapper.sha256_bytes(proof_raw)
+                request_raw = wrapper.canonical_bytes(request)
+
+                def fake_file_sha256(path: Path, maximum_bytes: int | None = None) -> tuple[str, int]:
+                    rel = path.as_posix().lstrip("/")
+                    if rel in wrapper.RULE_FILE_HASHES:
+                        return wrapper.RULE_FILE_HASHES[rel], 1
+                    return real_file_sha256(path, maximum_bytes)
+
+                with (
+                    mock.patch.object(wrapper, "EMBEDDED_COMMAND", ASSESSMENT_DIR / "mobsf-command-v1.jcs.json"),
+                    mock.patch.object(wrapper, "file_sha256", side_effect=fake_file_sha256),
+                ):
+                    return wrapper.validate_lock_and_inputs(
+                        request, request_raw, qualification, qualification_raw,
+                        toolchains_obj, lock_bytes, proof_raw, artifact,
+                        self.policy, policy_raw, self.config, config_raw,
+                        self.rules, rules_raw, self.request_schema,
+                        request_schema_raw, result_schema_raw, qualification_schemas,
+                    )
+
+        validated_tool = run_validation(toolchains, toolchains_raw)
+        self.assertEqual(validated_tool, toolchains["mobile_static_assessment"])
+
+        missing_af = copy.deepcopy(toolchains)
+        del missing_af["android_foundation"]
+        with self.assertRaisesRegex(wrapper.AssessmentError, "exact fields drift"):
+            run_validation(missing_af)
+
+        tampered_af = copy.deepcopy(toolchains)
+        tampered_af["android_foundation"]["owner_task"] = "BGOW-999.99"
+        with self.assertRaisesRegex(wrapper.AssessmentError, "android_foundation"):
+            run_validation(tampered_af)
+
+        stale_five_rows = copy.deepcopy(toolchains)
+        stale_five_rows["toolchains"] = [
+            {k: row[k] for k in ("artifact_sha256", "tool_id", "version")}
+            for row in stale_five_rows["toolchains"]
+            if row["tool_id"] in {"GO", "GRADLE", "NODE", "NPM", "TEMURIN_JDK"}
+        ]
+        with self.assertRaisesRegex(wrapper.AssessmentError, "toolchain set"):
+            run_validation(stale_five_rows)
+
+        extra_field = copy.deepcopy(toolchains)
+        extra_field["unexpected"] = "rejected"
+        with self.assertRaisesRegex(wrapper.AssessmentError, "exact fields drift"):
+            run_validation(extra_field)
+
 
 if __name__ == "__main__":
     unittest.main()

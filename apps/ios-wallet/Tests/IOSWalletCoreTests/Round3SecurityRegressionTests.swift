@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Testing
 @testable import IOSWalletCore
 
@@ -180,4 +183,102 @@ import Testing
     var r256 = DERReader(Data([0x30, 0x82, 0x01, 0x00]) + minimal256Payload)
     #expect(try r256.read(tag: 0x30) == minimal256Payload)
     #expect(r256.isAtEnd)
+}
+
+// MARK: - MOB-04: PDFSignatureTemplate handles binary PDFs (>= 0x80) and preserves ISO-8859-1 dictionaries
+
+@Test func mob04PadesSignsAndVerifiesBinaryPDFWithHighByteHeaderAndIsoLatin1Dictionaries() throws {
+    let fixedDate = Date(timeIntervalSince1970: 1_903_867_200) // 2030-05-01T12:00:00Z
+    let adapter = try SyntheticOpaqueKeyAdapter(profile: .synthetic)
+    let client = try SyntheticDeviceSigningClient(
+        manifest: KeyLaneManifest(signatureVerified: true, selectedLanes: [.syntheticOpaque], profile: .synthetic),
+        synthetic: adapter,
+        physical: nil,
+        now: { fixedDate }
+    )
+    let stage = try client.stage(
+        keyID: "mob04-pades-key",
+        csrDER: Data("synthetic-pkcs10-csr-der".utf8),
+        requestID: WalletEncoding.base64URL(Data((1...16).map(UInt8.init))),
+        runID: WalletEncoding.base64URL(Data((21...36).map(UInt8.init))),
+        challenge: try SyntheticSigningChallenge(
+            value: WalletEncoding.base64URL(Data((41...72).map(UInt8.init))),
+            issuedAt: 1_000,
+            expiresAt: 1_300
+        ),
+        trustedNow: 1_001
+    )
+    let publicKey = try WalletECDSA.publicKey(fromSPKI: client.publicKeySPKI())
+    let chain = try X509SyntheticIssuer.issue(
+        publicKey: publicKey,
+        options: SyntheticLeafOptions(purpose: .documentSigning, validityDays: 10),
+        now: fixedDate
+    )
+    try client.acceptCertificate(chain)
+
+    // Standard PDF binary header comment %âãÏÓ (0x25 0xE2 0xE3 0xCF 0xD3) + high-byte ISO-8859-1 catalog/page text.
+    let highBytes = Data([0xE2, 0xE3, 0xCF, 0xD3])
+    let highNote = try #require(String(data: highBytes, encoding: .isoLatin1))
+    var pdf = Data("%PDF-1.7\n%".utf8) + highBytes + Data("\n".utf8)
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /Note (\(highNote)) >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Label (\(highNote)) >>",
+    ]
+    var offsets: [Int] = []
+    for (idx, body) in objects.enumerated() {
+        offsets.append(pdf.count)
+        pdf.append(try #require("\(idx + 1) 0 obj\n\(body)\nendobj\n".data(using: .isoLatin1)))
+    }
+    let xref = pdf.count
+    pdf.append(Data("xref\n0 \(objects.count + 1)\n0000000000 65535 f \n".utf8))
+    for offset in offsets {
+        pdf.append(Data((String(format: "%010ld", offset) + " 00000 n \n").utf8))
+    }
+    pdf.append(Data("trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n".utf8))
+
+    let signed = try client.signPDF(
+        handle: stage.handle,
+        freshAuthorization: try adapter.freshAuthorization(for: stage.handle, operation: "SIGN", sequence: 2),
+        pdfBytes: pdf
+    )
+    // Verify CMS signature over the binary PDF and check ISO-8859-1 bytes in appended dictionaries were preserved verbatim.
+    try SyntheticDeviceSigningClient.verify(signed, chain: chain)
+    #expect(signed.prefix(pdf.count) == pdf)
+    let incremental = try #require(String(data: signed.dropFirst(pdf.count), encoding: .isoLatin1))
+    #expect(incremental.contains("/Note (\(highNote)) /AcroForm 4 0 R >>"))
+    #expect(incremental.contains("/Label (\(highNote)) /Annots [5 0 R] >>"))
+}
+
+// MARK: - MOB-11: LiveSyntheticHTTPGateway trims OWS around `;` in Content-Type
+
+private final class ContentTypeTransportFixture: WalletHTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var contentType: String?
+
+    init(_ contentType: String?) { self.contentType = contentType }
+    func setContentType(_ value: String?) { lock.withLock { contentType = value } }
+
+    func exchange(_ request: URLRequest, limit: Int) async throws -> WalletHTTPResponse {
+        let ct = lock.withLock { contentType }
+        return WalletHTTPResponse(status: 200, contentType: ct, body: Data("{\"ok\":true}".utf8))
+    }
+}
+
+@Test func mob11LiveGatewayTrimsContentTypeWhitespaceAroundSemicolon() async throws {
+    let transport = ContentTypeTransportFixture("application/json ; charset=utf-8")
+    let gateway = LiveSyntheticHTTPGateway(transport: transport)
+    _ = try await gateway.issuerMetadata(.pid)
+
+    transport.setContentType("  APPLICATION/JSON ;charset=utf-8 ")
+    _ = try await gateway.issuerMetadata(.pid)
+
+    transport.setContentType("\tapplication/json\t")
+    _ = try await gateway.issuerMetadata(.pid)
+
+    // Leading semicolon with no media type must still be rejected.
+    transport.setContentType(";application/json")
+    await #expect(throws: LiveWalletError.unexpectedResponse) {
+        _ = try await gateway.issuerMetadata(.pid)
+    }
 }

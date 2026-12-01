@@ -164,16 +164,20 @@ internal class NormalizedAttributes(val original: MatchingAttributes) {
             (birthPlace == null || birthPlace == subject.birthPlace)
 }
 
+internal const val MAX_ATTRIBUTE_LENGTH = 512
+
 private val cyrillicToLatin = "абвгдежзийклмнопрстуфхцчшщъьюя"
     .asIterable().zip("a b v g d e zh z i y k l m n o p r s t u f h ts ch sh sht a y yu ya".split(' ')).toMap()
 private val combiningMarks = Regex("\\p{M}+")
 private val whitespace = Regex("[\\p{Z}\\s]+")
 
 private fun normalize(value: String?): String? = value?.let {
+    require(it.length <= MAX_ATTRIBUTE_LENGTH) { "matching attribute exceeds maximum length of $MAX_ATTRIBUTE_LENGTH" }
     val composed = Normalizer.normalize(it.lowercase(Locale.ROOT), Normalizer.Form.NFC)
-    val transliterated = buildString {
-        for (character in composed) append(cyrillicToLatin[character] ?: character.toString())
+    val preservedShortI = composed.replace("й", "y").replace("и\u0306", "y")
+    val stripped = Normalizer.normalize(preservedShortI, Normalizer.Form.NFD).replace(combiningMarks, "")
+    val transliterated = buildString(stripped.length) {
+        for (character in stripped) append(cyrillicToLatin[character] ?: character)
     }
-    Normalizer.normalize(transliterated, Normalizer.Form.NFD)
-        .replace(combiningMarks, "").replace(whitespace, " ").trim().takeIf(String::isNotEmpty)
+    transliterated.replace(whitespace, " ").trim().takeIf(String::isNotEmpty)
 }

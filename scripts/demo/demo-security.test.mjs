@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
@@ -10,10 +12,11 @@ import test from "node:test";
 import { promisify } from "node:util";
 import vm from "node:vm";
 
-import { toCdpResponseHeaders } from "../../integration/accessibility/browser-suite.mjs";
+import { stopChrome, toCdpResponseHeaders } from "../../integration/accessibility/browser-suite.mjs";
+import { startPortalFixture } from "../../integration/accessibility/portal-fixtures.mjs";
 import { portalHttp } from "../../integration/accessibility/portal-http.mjs";
 import { createOperatorPeers, HOST, moduleConfig, opaque, operatorOrigin } from "./local-peers.mjs";
-import { closeServer, listen, operatorEdge } from "./operator-stack.mjs";
+import { closeServer, listen, operatorEdge, startOperatorStack } from "./operator-stack.mjs";
 import { localPortal } from "./run-synthetic-stack.mjs";
 
 const run = promisify(execFile);
@@ -469,6 +472,8 @@ test("Self-Care Portal restricts non-loopback http mailboxUrl, blocks function-p
     URLSearchParams,
     URL,
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
+    AbortController,
+    AbortSignal,
     DOMException,
     TextDecoder,
     atob,
@@ -535,4 +540,91 @@ test("Self-Care Portal restricts non-loopback http mailboxUrl, blocks function-p
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(vm.runInContext("enrollment", context), undefined, "enrollment must stay undefined after pagehide");
   assert.equal(cancelledUrls.some((u) => u.endsWith("enrollment/cancel")), true, "orphaned enrollment challenge should be cancelled");
+});
+
+test("startOperatorStack handles spawn ENOENT without leaking temp TLS keys", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "bgow-demo-004-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fakeBuildRoot = join(dir, "build");
+  await mkdir(join(fakeBuildRoot, "apps/operator-portal/build/operator-bff"), { recursive: true });
+  const fakeJavaHome = join(dir, "java-home");
+  await mkdir(join(fakeJavaHome, "bin"), { recursive: true });
+  const { stdout: keytoolPath } = await run("which", ["keytool"]);
+  await symlink(keytoolPath.trim(), join(fakeJavaHome, "bin/keytool"));
+
+  const before = new Set((await readdir(tmpdir())).filter((name) => name.startsWith("bgow-demo-operator-")));
+  const previousJavaHome = process.env.JAVA_HOME;
+  process.env.JAVA_HOME = fakeJavaHome;
+  t.after(() => {
+    if (previousJavaHome === undefined) delete process.env.JAVA_HOME;
+    else process.env.JAVA_HOME = previousJavaHome;
+  });
+
+  await assert.rejects(
+    () => startOperatorStack({ buildRoot: fakeBuildRoot }),
+    (error) => error?.code === "ENOENT",
+  );
+  const leaked = (await readdir(tmpdir())).filter((name) => name.startsWith("bgow-demo-operator-") && !before.has(name));
+  assert.deepEqual(leaked, [], "temp TLS directory must be cleaned up after spawn ENOENT");
+});
+
+test("stopChrome skips wait for exited processes, escalates SIGTERM to SIGKILL, and removes profiles", async () => {
+  // 1. Already exited process completes immediately and removes profile.
+  const exitedProfile = await mkdtemp(join(tmpdir(), "bgow-demo-005-exited-"));
+  const exited = spawn(process.execPath, ["-e", "process.exit(0)"]);
+  await once(exited, "exit");
+  let cdpClosed = false;
+  const start = Date.now();
+  await stopChrome({ browser: exited, cdp: { close() { cdpClosed = true; } }, profile: exitedProfile });
+  assert.equal(cdpClosed, true);
+  assert.ok(Date.now() - start < 1_000, "stopChrome must not wait 2s when browser already exited");
+  assert.equal(existsSync(exitedProfile), false, "profile directory must be removed");
+
+  // 2. Process ignoring SIGTERM is terminated with SIGKILL and profile is removed.
+  const stubbornProfile = await mkdtemp(join(tmpdir(), "bgow-demo-005-sigkill-"));
+  const stubborn = spawn(process.execPath, [
+    "-e",
+    "process.on('SIGTERM', () => {}); console.log('READY'); setInterval(() => {}, 10_000);",
+  ], { stdio: ["ignore", "pipe", "ignore"] });
+  await once(stubborn.stdout, "data");
+  await stopChrome({ browser: stubborn, cdp: { close() {} }, profile: stubbornProfile });
+  assert.equal(stubborn.signalCode, "SIGKILL", "stopChrome must escalate to SIGKILL after timeout");
+  assert.equal(existsSync(stubbornProfile), false, "profile directory must be removed after SIGKILL");
+});
+
+test("startPortalFixture honors AbortSignal before spawn and during startup", async (t) => {
+  // 1. Already-aborted signal rejects immediately before spawning.
+  const aborted = new AbortController();
+  aborted.abort("SIGINT");
+  await assert.rejects(
+    () => startPortalFixture("selfcare", "/nonexistent-root", { signal: aborted.signal }),
+    (error) => error === "SIGINT",
+  );
+
+  // 2. Abort during startup kills child promptly instead of waiting 25s.
+  const dir = await mkdtemp(join(tmpdir(), "bgow-demo-007-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const fakeBuildRoot = join(dir, "build");
+  await mkdir(join(fakeBuildRoot, "services/wallet-provider/build"), { recursive: true });
+  await writeFile(join(fakeBuildRoot, "services/wallet-provider/build/portal-fixture-classpath.txt"), "/tmp\n");
+  const fakeJavaHome = join(dir, "java-home");
+  await mkdir(join(fakeJavaHome, "bin"), { recursive: true });
+  const fakeJava = join(fakeJavaHome, "bin/java");
+  await writeFile(fakeJava, "#!/bin/sh\nexec sleep 30\n");
+  await chmod(fakeJava, 0o755);
+
+  const previousJavaHome = process.env.JAVA_HOME;
+  process.env.JAVA_HOME = fakeJavaHome;
+  t.after(() => {
+    if (previousJavaHome === undefined) delete process.env.JAVA_HOME;
+    else process.env.JAVA_HOME = previousJavaHome;
+  });
+
+  const controller = new AbortController();
+  const startedAt = Date.now();
+  setTimeout(() => controller.abort("SIGTERM"), 100);
+  await assert.rejects(
+    () => startPortalFixture("selfcare", fakeBuildRoot, { interactive: true, signal: controller.signal }),
+  );
+  assert.ok(Date.now() - startedAt < 5_000, "startPortalFixture must abort promptly on signal");
 });

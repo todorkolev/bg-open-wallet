@@ -3,7 +3,11 @@ import { requireRequestId, type PortalSession } from "./portal.ts";
 const BROWSER_PROTOCOL = "openid4vp-v1-signed";
 const INTERMEDIARY_ORIGIN = "https://egov-login.rp.bg-open-wallet.test";
 const RP_ORIGIN = "https://membership.rp.bg-open-wallet.test";
-const JAR_TYPE = "application/oauth-authz-req+jwt";
+const MEDIA_TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+const MEDIA_QUOTED = String.raw`"(?:[\t\x20-\x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t\x20-\x7e\x80-\xff])*"`;
+const JAR_MEDIA_TYPE = new RegExp(
+  `^application/oauth-authz-req\\+jwt(?:[ \t]*;[ \t]*${MEDIA_TOKEN}=(?:${MEDIA_TOKEN}|${MEDIA_QUOTED}))*[ \t]*$`, "i",
+);
 const MAX_BODY = 65_536;
 
 export interface BrowserDigitalCredentials {
@@ -36,14 +40,17 @@ export async function forwardBrowserPresentation(
   const options: RequestInit = { signal, redirect: "error", cache: "no-store", credentials: "omit" };
   try {
     const request = await environment.fetch(session.engagement, options);
-    const length = Number(request.headers.get("content-length"));
-    if (!request.ok || request.headers.get("content-type") !== JAR_TYPE ||
-        !Number.isSafeInteger(length) || length <= 0 || length > MAX_BODY) {
+    const contentLengthHeader = request.headers.get("content-length");
+    const length = contentLengthHeader === null ? null : Number(contentLengthHeader);
+    if (!request.ok || !JAR_MEDIA_TYPE.test(request.headers.get("content-type") ?? "") ||
+        (contentLengthHeader !== null &&
+          (!/^\d+$/.test(contentLengthHeader.trim()) || !Number.isSafeInteger(length) || length! <= 0 || length! > MAX_BODY))) {
       void request.body?.cancel().catch(() => {});
       throw new Error("REQUEST_JAR_REJECTED");
     }
     const jar = await readBoundedAscii(request, MAX_BODY);
-    if (jar.length !== length || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(jar)) {
+    if (jar.length === 0 || (length !== null && jar.length !== length) ||
+        !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(jar)) {
       throw new Error("REQUEST_JAR_REJECTED");
     }
     const credential = await credentials.get({

@@ -899,8 +899,24 @@ func liveRecoveryFailsClosed(fullSelfCareEnabled: Bool) async throws {
     #expect(try fixture.appKeys.keyId(for: "provider-unit") == nil)
     let state = try JSONDecoder().decode(LiveActivationState.self, from: #require(try store.load()))
     #expect(state.pending == nil && state.unit == nil)
+    #expect(state.revoked == true)
+
+    // MOB-09: Restarting after REVOKED preserves .reenrollmentRequired until explicitly cleared.
+    let restartedAfterRevoked = LiveSyntheticHTTPGateway(
+        transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+        recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
+    )
+    #expect(await restartedAfterRevoked.snapshot().activation == .reenrollmentRequired)
 
     try await gateway.cancelActivation()
+    let clearedAfterCancel = try JSONDecoder().decode(LiveActivationState.self, from: #require(try store.load()))
+    #expect(clearedAfterCancel.revoked == nil)
+    let restartedAfterCancel = LiveSyntheticHTTPGateway(
+        transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+        recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
+    )
+    #expect(await restartedAfterCancel.snapshot().activation == .device)
+
     let challenge = try await gateway.beginActivation()
     #expect(challenge == "fresh-challenge")
     #expect(try await gateway.activationKeyReference(challenge: challenge) == "fresh-unit")
@@ -1078,4 +1094,124 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     }
     #expect(throws: LiveWalletError.trustRequired) { try LiveTrustStore(pinnedRootDER: Data()) }
     #expect(throws: LiveWalletError.trustRequired) { try LiveTrustStore(pinnedRootDER: provisioned + Data([0])) }
+}
+
+@Test func mob07SignUnitFreshEnforcesRemovalCancellationDigestAndDERVerification() async throws {
+    let ops = EnclaveFixture()
+    let hardware = PhysicalSecureKeyAdapter(operations: ops)
+    let handle = try hardware.createKey(id: "u1", purpose: .unit)
+    let spki = try hardware.publicKey(for: handle)
+    let digest = try WalletEncoding.sha256Hex(spki)
+    let payload = Data("authenticated-payment-challenge".utf8)
+
+    // 1. Succeeds on primary unit key and verifies DER signature.
+    let signed = try hardware.signUnitFresh(payload, unitID: "u1", expectedDigest: digest) { data, tag in
+        #expect(tag == "bg.openwallet.se.unit.u1")
+        return try ops.sign(data, tag: tag)
+    }
+    #expect(signed.publicKey.spkiDER == spki)
+    #expect(WalletECDSA.verifyDER(signed.signature, data: payload, publicKey: signed.publicKey))
+
+    // 2. Rejects mismatched expectedDigest without invoking performSign.
+    var called = false
+    #expect(throws: WalletContractError.self) {
+        _ = try hardware.signUnitFresh(payload, unitID: "u1", expectedDigest: String(repeating: "0", count: 64)) { _, _ in
+            called = true
+            return Data()
+        }
+    }
+    #expect(!called)
+
+    // 3. Rejects invalid/corrupted DER signature via WalletECDSA.verifyDER.
+    #expect(throws: WalletContractError.self) {
+        _ = try hardware.signUnitFresh(payload, unitID: "u1", expectedDigest: digest) { data, tag in
+            var bad = try ops.sign(data, tag: tag)
+            bad[bad.count - 1] ^= 0xff
+            return bad
+        }
+    }
+
+    // 4. Rejects when key is removed concurrently during performSign (inFlightSigns invalidated).
+    #expect(throws: WalletContractError.self) {
+        _ = try hardware.signUnitFresh(payload, unitID: "u1", expectedDigest: digest) { data, tag in
+            let sig = try ops.sign(data, tag: tag)
+            try hardware.removeKey(id: "u1", purpose: .unit)
+            return sig
+        }
+    }
+
+    // 5. Rejects when key is already in pendingRemoval.
+    let handle2 = try hardware.createKey(id: "u2", purpose: .unit)
+    let digest2 = try WalletEncoding.sha256Hex(hardware.publicKey(for: handle2))
+    ops.fail(.remove)
+    #expect(throws: PlatformFailure.remove) { try hardware.removeKey(id: "u2", purpose: .unit) }
+    #expect(throws: WalletContractError.self) {
+        _ = try hardware.signUnitFresh(payload, unitID: "u2", expectedDigest: digest2) { data, tag in
+            try ops.sign(data, tag: tag)
+        }
+    }
+    ops.fail(nil)
+    try hardware.removeKey(id: "u2", purpose: .unit)
+
+    // 6. Checks Task.checkCancellation() before and after signing.
+    let handle3 = try hardware.createKey(id: "u3", purpose: .unit)
+    let digest3 = try WalletEncoding.sha256Hex(hardware.publicKey(for: handle3))
+    let cancelledTask = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try hardware.signUnitFresh(payload, unitID: "u3", expectedDigest: digest3) { _, _ in
+            Issue.record("performSign should not run after task cancellation")
+            return Data()
+        }
+    }
+    await #expect(throws: CancellationError.self) { _ = try await cancelledTask.value }
+
+    let midCancelTask = Task {
+        try hardware.signUnitFresh(payload, unitID: "u3", expectedDigest: digest3) { data, tag in
+            let sig = try ops.sign(data, tag: tag)
+            withUnsafeCurrentTask { $0?.cancel() }
+            return sig
+        }
+    }
+    await #expect(throws: CancellationError.self) { _ = try await midCancelTask.value }
+
+    // 7. Supports legacy bg.openwallet.unit.<id> key lookup.
+    let legacySPKI = try ops.create(tag: "bg.openwallet.unit.legacy-u")
+    let legacyDigest = try WalletEncoding.sha256Hex(legacySPKI)
+    let legacySigned = try hardware.signUnitFresh(payload, unitID: "legacy-u", expectedDigest: legacyDigest) { data, tag in
+        #expect(tag == "bg.openwallet.unit.legacy-u")
+        return try ops.sign(data, tag: tag)
+    }
+    #expect(WalletECDSA.verifyDER(legacySigned.signature, data: payload, publicKey: legacySigned.publicKey))
+}
+
+@Test func mob09BeginActivationDirectlyFromPersistedRevokedClearsRevokedState() async throws {
+    let transport = try ProviderTransportFixture([
+        bootstrapReply(),
+        providerResponse(["state": "REVOKED", "idempotent_replay": true,
+                          "unit_handle": "provider-unit", "account_handle": "account"]),
+        bootstrapReply(attempt: "reenroll-attempt", challenge: "reenroll-challenge", unit: "reenroll-unit"),
+    ])
+    let fixture = LiveHardwareFixture()
+    let store = PartitionedLiveActivationStateStore(storage: fixture.storage)
+    let gateway = LiveSyntheticHTTPGateway(
+        transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+        recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
+    )
+    try await gateway.submitDeviceEvidence(fixture.enrollDevice(using: gateway))
+    try await gateway.confirmRecovery()
+    try await gateway.finishActivation(failBootstrap: false)
+    #expect(await gateway.snapshot().activation == .reenrollmentRequired)
+
+    // Restart: persisted revoked flag still reports .reenrollmentRequired.
+    let restarted = LiveSyntheticHTTPGateway(
+        transport: transport, enrollmentKeys: fixture.staging, activationStore: store,
+        recoveryRegistrar: RecoveryRegistrarFixture(), clock: { liveNow }
+    )
+    #expect(await restarted.snapshot().activation == .reenrollmentRequired)
+
+    // Starting activation directly clears revoked and transitions to pending bootstrap.
+    let challenge = try await restarted.beginActivation()
+    #expect(challenge == "reenroll-challenge")
+    let updated = try JSONDecoder().decode(LiveActivationState.self, from: #require(try store.load()))
+    #expect(updated.revoked == nil && updated.pending != nil)
 }

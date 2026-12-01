@@ -2392,6 +2392,9 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "softhsm-low-s-ecdsa-normalization" to ::testSoftHsmTokenLowSEcdsaNormalization,
     "broker-rpc-preread-auth-and-limits" to { testBrokerRpcPreReadAuthAndWrappedLimits(moduleRoot) },
     "pkcs11-destroy-ordering-and-rpc-checked-exception" to { testPkcs11DestroyOrderingAndRpcCheckedException(moduleRoot) },
+    "temporal-trust-final-requires-cutover" to ::temporalTrustFinalRequiresCutoverTest,
+    "run-bootstrap-short-der-to-jose" to ::testRunBootstrapShortDerToJose,
+    "rotate-envelope-approvals-not-burned-early" to { testRotateEnvelopeDoesNotBurnApprovalsBeforeDue(moduleRoot) },
 )
 
 fun main() {

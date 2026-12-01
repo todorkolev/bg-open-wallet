@@ -117,9 +117,14 @@ class ScaConnector(
             require(catalogue.validates(type, transaction["payload"]))
             val policy = body["sca_attestation_policy"].asString()
             admitPolicy(decode(policy))
-            val dcql = one(body["dcql_query"]["credentials"])
+            val dcqlQuery = body["dcql_query"]
+            require(dcqlQuery != null && dcqlQuery.isObject && dcqlQuery.propertyNames().toSet() == setOf("credentials"))
+            val dcql = one(dcqlQuery["credentials"])
+            require(dcql.isObject && dcql.propertyNames().toSet() == setOf("id", "format", "meta"))
+            val dcqlMeta = dcql["meta"]
+            require(dcqlMeta != null && dcqlMeta.isObject && dcqlMeta.propertyNames().toSet() == setOf("vct_values"))
             require(dcql["id"].asString() == "sca" && dcql["format"].asString() == "dc+sd-jwt" &&
-                one(dcql["meta"]["vct_values"]).asString() == SCA_VCT)
+                one(dcqlMeta["vct_values"]).asString() == SCA_VCT)
             val mode = body["response_mode"].asString()
             require(mode == SCA_RESPONSE_MODE && body["response_type"].asString() == "vp_token" &&
                 body["response_uri"].asString() == "$PAYMENT_ORIGIN/oid4vp/response/$requestId")

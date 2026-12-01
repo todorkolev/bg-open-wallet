@@ -251,6 +251,7 @@ private data class RouteResponse(
     val contentType: String?,
     val contentEncoding: String?,
     val cacheControl: String?,
+    val contentTypeOptions: String? = null,
 ) {
     val body: String get() = bodyBytes.toString(StandardCharsets.UTF_8)
 }
@@ -329,6 +330,7 @@ private class RunningRoutes(service: WalletProviderService, lifecycle: WalletLif
         response.headers().firstValue("Content-Type").orElse(null),
         response.headers().firstValue("Content-Encoding").orElse(null),
         response.headers().firstValue("Cache-Control").orElse(null),
+        response.headers().firstValue("X-Content-Type-Options").orElse(null),
     )
 
     override fun close() {
@@ -3559,6 +3561,91 @@ fun main(args: Array<String>) {
                 context.testClock.advance(Duration.ofMinutes(5))
                 routes.post("/v1/device-evidence/apple-assertion/challenge", "{}", headers = authHeaders)
                     .requireStatus(200)
+            }
+        }
+        put("security-kot01-hold-bypass-in-register-issued-and-commit-issuance") {
+            val now = Instant.parse("2026-08-24T12:00:00Z")
+            val lifecycleStore = InMemoryLifecycleStore()
+            val repo = InMemoryWalletRepository(lifecycleStore = lifecycleStore)
+            val deviceKey = DeviceKey("dev-1", ecKeyPair().public.toJwk())
+            val recovery = WebAuthnCredential("cred-kot01", ecKeyPair().public.toJwk(), 1)
+            val bootstrap = Bootstrap("att-kot01", "dig", "acc-kot01", "unit-kot01", "wc", "dc", now, now.plusSeconds(300))
+            check(repo.insertBootstrap(bootstrap))
+            val unit = UnitRecord(
+                "acc-kot01", "unit-kot01", UnitState.OPERATIONAL, recovery, mapOf(deviceKey.handle to deviceKey),
+                "sess-kot01", "tokhash", now, now.plusSeconds(900),
+            )
+            check(repo.commitActivation("att-kot01", "act-dig", unit).newlyCommitted)
+            val wia = IssuedWia("wia.jwt", "d1", now, now.plusSeconds(600), StatusReference("https://status.test/wia", 1, now.plusSeconds(900)))
+            val ka = IssuedKa("ka.jwt", "d2", now, now.plusSeconds(600), StatusReference("https://status.test/ka", 2, now.plusSeconds(900)), listOf(deviceKey))
+
+            // 1. LifecycleSnapshot.registerIssued rejects active user hold
+            val userHeldSnapshot = lifecycleStore.load().let { snap ->
+                snap.copy(userHolds = snap.userHolds + ("uh-1" to UserRequestedHold("uh-1", unit.unitHandle, "req-1", "ch-1", now)))
+            }
+            val userErr = runCatching { userHeldSnapshot.registerIssued(unit.unitHandle, wia, ka) }.exceptionOrNull()
+            check(userErr is LifecycleRejected && userErr.reason == LifecycleRejection.CONFLICTING_ACTION)
+
+            // 2. LifecycleSnapshot.registerIssued rejects active risk hold
+            val riskHeldSnapshot = lifecycleStore.load().let { snap ->
+                snap.copy(riskHolds = snap.riskHolds + ("rh-1" to EvidenceBasedRiskHold("rh-1", unit.unitHandle, "ev-1", "auth-1", now)))
+            }
+            val riskErr = runCatching { riskHeldSnapshot.registerIssued(unit.unitHandle, wia, ka) }.exceptionOrNull()
+            check(riskErr is LifecycleRejected && riskErr.reason == LifecycleRejection.CONFLICTING_ACTION)
+
+            // 3. Released hold permits registerIssued
+            val releasedSnapshot = riskHeldSnapshot.copy(
+                riskHolds = mapOf("rh-1" to EvidenceBasedRiskHold("rh-1", unit.unitHandle, "ev-1", "auth-1", now, releasedAt = now.plusSeconds(10))),
+            )
+            check(releasedSnapshot.registerIssued(unit.unitHandle, wia, ka).statusSources[unit.unitHandle]?.size == 2)
+
+            // 4. InMemoryWalletRepository.commitIssuance rejects held unit BEFORE build() runs
+            lifecycleStore.save(userHeldSnapshot)
+            val nonce = IssuerNonce("rcpt-kot01", unit.accountHandle, unit.unitHandle, unit.sessionHandle, IssuanceKind.PID_MDOC, "https://pid.test", "n1", now, now.plusSeconds(300), now.plusSeconds(600))
+            check(repo.saveNonce(nonce))
+            val prep = IssuancePreparation("req-dig", "proc-kot01", IssuanceKind.PID_MDOC, unit, nonce, listOf(DeviceKey("t-0", ecKeyPair().public.toJwk())))
+            var buildCalled = false
+            val commitErr = runCatching {
+                repo.commitIssuance(prep) { _, _ ->
+                    buildCalled = true
+                    error("build must not run when unit is held")
+                }
+            }.exceptionOrNull()
+            check(commitErr is LifecycleRejected && commitErr.reason == LifecycleRejection.CONFLICTING_ACTION)
+            check(!buildCalled) { "build() must not be invoked when unit has an active hold" }
+        }
+        put("security-kot06-wallet-api-security-headers-and-cancellation") {
+            val context = TestContext()
+            RunningRoutes(context.service).use { routes ->
+                val live = routes.get("/livez").requireStatus(200)
+                check(live.cacheControl == "no-store" && live.contentTypeOptions == "nosniff") { "livez headers: $live" }
+                val ready = routes.get("/readyz").requireStatus(200)
+                check(ready.cacheControl == "no-store" && ready.contentTypeOptions == "nosniff") { "readyz headers: $ready" }
+                val boot = routes.post("/v1/bootstrap", "{}").requireStatus(200)
+                check(boot.cacheControl == "no-store" && boot.contentTypeOptions == "nosniff") { "bootstrap headers: $boot" }
+                val badInternal = routes.post("/internal/v1/issuer-nonces", "{}")
+                check(badInternal.cacheControl == "no-store" && badInternal.contentTypeOptions == "nosniff") { "internal headers: $badInternal" }
+                val badCleanup = routes.post("/internal/v1/wia-ka-cleanups", "{}")
+                check(badCleanup.cacheControl == "no-store" && badCleanup.contentTypeOptions == "nosniff") { "cleanup headers: $badCleanup" }
+            }
+            // Verify CancellationException is rethrown rather than converted to HTTP 400
+            val cancellingRepo = object : WalletRepository by InMemoryWalletRepository() {
+                override fun ping(): Boolean = throw kotlinx.coroutines.CancellationException("cancelled")
+            }
+            val cancellingService = context.newService(cancellingRepo, context.keyOperations)
+            RunningRoutes(cancellingService).use { routes ->
+                val result = runCatching { routes.get("/readyz") }
+                check(result.isFailure || result.getOrNull()?.status != 400) {
+                    "CancellationException must not be swallowed into HTTP 400, got $result"
+                }
+            }
+        }
+        put("security-kot10-json-unicode-escape-strict-hex") {
+            val valid = Json.parse("\"\\u0041\\u0061\\u00e9\"") as JsonValue.StringValue
+            check(valid.value == "Aa\u00e9")
+            for (bad in listOf("\"\\u+004\"", "\"\\u-004\"", "\"\\u 004\"", "\"\\u004g\"", "\"\\u004\"", "\"\\u004Z\"")) {
+                val err = runCatching { Json.parse(bad) }.exceptionOrNull()
+                check(err is IllegalArgumentException) { "expected IllegalArgumentException for $bad, got $err" }
             }
         }
         putAll(lifecycleTests())

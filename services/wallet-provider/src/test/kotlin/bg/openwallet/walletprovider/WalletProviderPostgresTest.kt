@@ -69,6 +69,8 @@ fun walletProviderPostgresTest(args: Array<String>) {
         testCrossProcessFormatClaim(database, scratch.resolve("children"))
         reset(database)
         testLifecycleSnapshotBudgetAndLegacyRecovery(database)
+        reset(database)
+        testJdbcCommitIssuanceRejectsHeldUnitBeforeBuild(database)
     }
 }
 
@@ -347,6 +349,49 @@ private fun testFullUnitQuotaTransactions(database: EmbeddedPostgres) {
     }
     verifier.bindVerifierFixture("new-run", "new-fixture", setOf("fresh-key"))
     println("PASS postgres-verifier-provisioning-quota-persists-across-repositories")
+}
+
+private fun testJdbcCommitIssuanceRejectsHeldUnitBeforeBuild(database: EmbeddedPostgres) {
+    val clock = PostgresClock()
+    val lifecycle = JdbcLifecycleStore(database.jdbcUrl, database.user, database.password, clock)
+    val repo = JdbcWalletRepository(database.jdbcUrl, database.user, database.password, lifecycleStore = lifecycle)
+    val entropy = SecureValues()
+    val now = clock.instant()
+    val credential = WebAuthnCredential(entropy.id128(), p256Jwk(), 1)
+    val bootstrap = Bootstrap(
+        entropy.id128(), "binding", entropy.id128(), entropy.id128(),
+        entropy.challenge256(), entropy.challenge256(), now, now.plusSeconds(300),
+    )
+    check(repo.insertBootstrap(bootstrap))
+    val deviceKey = DeviceKey("device-key", p256Jwk())
+    val unit = UnitRecord(
+        bootstrap.accountHandle, bootstrap.unitHandle, UnitState.OPERATIONAL, credential,
+        mapOf(deviceKey.handle to deviceKey), entropy.id128(), entropy.sessionToken(), now, now.plusSeconds(900),
+    )
+    check(repo.commitActivation(bootstrap.attemptId, "act-hold-test", unit).newlyCommitted)
+    val held = lifecycle.load().let { snap ->
+        snap.copy(userHolds = snap.userHolds + ("hold-pg-1" to UserRequestedHold("hold-pg-1", unit.unitHandle, "req-pg-1", "ch-pg-1", now)))
+    }
+    lifecycle.save(held)
+    val nonce = IssuerNonce(
+        entropy.id128(), unit.accountHandle, unit.unitHandle, unit.sessionHandle,
+        IssuanceKind.PID_MDOC, "https://pid.bg-open-wallet.test", entropy.challenge256(),
+        now, now.plusSeconds(300), now.plusSeconds(600),
+    )
+    check(repo.saveNonce(nonce))
+    val prep = IssuancePreparation(
+        "0".repeat(64), entropy.id128(), IssuanceKind.PID_MDOC, unit, nonce, listOf(DeviceKey("target-0", p256Jwk())),
+    )
+    var buildCalled = false
+    val err = runCatching {
+        repo.commitIssuance(prep) { _, _ ->
+            buildCalled = true
+            error("build must not execute when unit has active hold")
+        }
+    }.exceptionOrNull()
+    check(err is LifecycleRejected && err.reason == LifecycleRejection.CONFLICTING_ACTION) { "expected CONFLICTING_ACTION, got $err" }
+    check(!buildCalled) { "JdbcWalletRepository.commitIssuance invoked build() on a held unit" }
+    println("PASS postgres-kot01-commit-issuance-rejects-held-unit-before-build")
 }
 
 private fun testFullRecoveryEnrollmentPersistsAndSeparatesKeys(database: EmbeddedPostgres) {

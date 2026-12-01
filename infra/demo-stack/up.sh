@@ -37,6 +37,8 @@ if [[ ! -f .runtime/compose.env ]]; then
     printf '%s\n' 'Another checkout owns the demo project on the selected Docker daemon.' >&2
     exit 1
   fi
+  rm -f -- .runtime/compose.env.new
+  trap 'rm -f -- .runtime/compose.env.new' EXIT
   BGOW_RUN_ID=$(random_token 16)
   mount_uid=$(id -u)
   mount_gid=$(id -g)
@@ -44,23 +46,38 @@ if [[ ! -f .runtime/compose.env ]]; then
     mount_uid=1000
     mount_gid=1000
   fi
-  cat > .runtime/compose.env <<ENV
+  source_commit=$(git rev-parse HEAD)
+  postgres_password=$(random_token 32)
+  kc_db_password=$(random_token 32)
+  wp_database_password=$(random_token 32)
+  pid_database_password=$(random_token 32)
+  demo_migration_password=$(random_token 32)
+  pid_status_database_password=$(random_token 32)
+  demo_issuer_callback_secret=$(random_token 32)
+  verifier_backend_token=$(random_token 32)
+  mailbox_ingress_key=$(random_token 32)
+  cat > .runtime/compose.env.new <<ENV
 BGOW_RUN_ID=$BGOW_RUN_ID
 BGOW_DEMO_UID=$mount_uid
 BGOW_DEMO_GID=$mount_gid
-BGOW_DEMO_SOURCE_COMMIT=$(git rev-parse HEAD)
-POSTGRES_PASSWORD=$(random_token 32)
-KC_DB_PASSWORD=$(random_token 32)
-BGOW_WP_DATABASE_PASSWORD=$(random_token 32)
-BGOW_PID_DATABASE_PASSWORD=$(random_token 32)
-BGOW_DEMO_MIGRATION_PASSWORD=$(random_token 32)
-BGOW_PID_STATUS_DATABASE_PASSWORD=$(random_token 32)
-BGOW_DEMO_ISSUER_CALLBACK_SECRET=$(random_token 32)
-BGOW_VERIFIER_BACKEND_TOKEN=$(random_token 32)
-BGOW_MAILBOX_INGRESS_KEY=$(random_token 32)
+BGOW_DEMO_SOURCE_COMMIT=$source_commit
+POSTGRES_PASSWORD=$postgres_password
+KC_DB_PASSWORD=$kc_db_password
+BGOW_WP_DATABASE_PASSWORD=$wp_database_password
+BGOW_PID_DATABASE_PASSWORD=$pid_database_password
+BGOW_DEMO_MIGRATION_PASSWORD=$demo_migration_password
+BGOW_PID_STATUS_DATABASE_PASSWORD=$pid_status_database_password
+BGOW_DEMO_ISSUER_CALLBACK_SECRET=$demo_issuer_callback_secret
+BGOW_VERIFIER_BACKEND_TOKEN=$verifier_backend_token
+BGOW_MAILBOX_INGRESS_KEY=$mailbox_ingress_key
 BGOW_DEMO_BIND_IP=${BGOW_DEMO_BIND_IP:-127.0.0.1}
 BGOW_DEMO_HTTPS_PORT=${BGOW_DEMO_HTTPS_PORT:-443}
 ENV
+  test -s .runtime/compose.env.new
+  grep -qE '^BGOW_RUN_ID=[A-Za-z0-9_-]{22}$' .runtime/compose.env.new
+  ! grep -qE '^[A-Z0-9_]+=$' .runtime/compose.env.new
+  mv -- .runtime/compose.env.new .runtime/compose.env
+  trap - EXIT
 fi
 read_run_id
 owner_status=0
@@ -126,7 +143,7 @@ mkdir -p .runtime/{jvm,web,go,keycloak/providers}
 build=$(mktemp -d)
 kc_container=
 cleanup() {
-  rm -rf -- "$build"
+  rm -rf -- "$build" .runtime/compose.env.new
   if [[ -n "$kc_container" ]]; then docker rm -f "$kc_container" >/dev/null || true; fi
 }
 trap cleanup EXIT
@@ -194,8 +211,12 @@ if [[ $(id -u) == 0 ]]; then
 fi
 # Setgid checkouts can give the key a different group from the JVM mounts.
 BGOW_EDGE_KEY_GID=$(stat -c '%g' .runtime/tls/edge.key)
-sed -i '/^BGOW_EDGE_KEY_GID=/d' .runtime/compose.env
-printf 'BGOW_EDGE_KEY_GID=%s\n' "$BGOW_EDGE_KEY_GID" >> .runtime/compose.env
+{
+  sed '/^BGOW_EDGE_KEY_GID=/d' .runtime/compose.env
+  printf 'BGOW_EDGE_KEY_GID=%s\n' "$BGOW_EDGE_KEY_GID"
+} > .runtime/compose.env.new
+test -s .runtime/compose.env.new
+mv -- .runtime/compose.env.new .runtime/compose.env
 unset BGOW_EDGE_KEY_GID
 "${compose[@]}" up -d --build --wait --wait-timeout 180
 rm -f -- .runtime/workforce-realm.json

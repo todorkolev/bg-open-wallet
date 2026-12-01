@@ -93,7 +93,7 @@ func (r *RuntimeVerifier) verifyAndArchive(ctx context.Context, input VerifyInpu
 	}
 	input.ExpectedBootstrapSPKI = pin
 	origin := "bg-open-wallet.test/release-transparency/" + capsule.RunID
-	previous, err := r.Archive.VerificationPredecessor(origin, digest(input.ManifestBytes))
+	previous, expectedTreeSize, err := r.Archive.VerificationPredecessor(origin, digest(input.ManifestBytes))
 	if err != nil {
 		return Verification{}, fmt.Errorf("%w: %w", errArchiveUnavailable, err)
 	}
@@ -103,6 +103,9 @@ func (r *RuntimeVerifier) verifyAndArchive(ctx context.Context, input VerifyInpu
 	})
 	if err != nil {
 		return Verification{}, err
+	}
+	if expectedTreeSize != 0 && verified.Head.Size != expectedTreeSize {
+		return Verification{}, fmt.Errorf("%w: manifest already archived at tree size %d", errObservationConflict, expectedTreeSize)
 	}
 	var envelope bundle
 	if err := decodeExactJCS(input.BundleBytes, &envelope); err != nil {

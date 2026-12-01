@@ -764,9 +764,14 @@ await check("Kotlin Attestation issues a verified Membership SD-JWT and signed s
   assert.equal(issued.credentials.length, 1);
   const [compact, disclosure, end] = issued.credentials[0].credential.split("~");
   assert.equal(end, "");
-  const { payload } = compactJws(compact, pin("membership-credential-signer"));
+  const { header, payload } = compactJws(compact, pin("membership-credential-signer"));
+  assert.ok(Array.isArray(header.x5c) && header.x5c.length >= 1);
+  const leafCert = new X509Certificate(Buffer.from(header.x5c[0], "base64"));
+  assert.ok(leafCert.publicKey.export({ format: "der", type: "spki" }).equals(runtime("material/membership-credential-signer.pub")));
   assert.equal(payload.vct, membership.vct);
   assert.equal(payload.iss, metadata.credential_issuer);
+  assert.equal(typeof payload.nbf, "number");
+  assert.equal(payload.nbf, payload.iat);
   assert.deepEqual(payload.cnf.jwk, holderJwk);
   assert.deepEqual(payload._sd, [sha256(disclosure).toString("base64url")]);
   assert.deepEqual(JSON.parse(b64(disclosure)).slice(1), ["member", true]);
@@ -1476,7 +1481,7 @@ await check("Standalone Self-Care rejects a trusted TLS 1.2-only peer and resolv
   const peerHost = host("selfcare-test-peer");
   try {
     docker(["run", "-d", "--rm", "--name", peer, "--network", ingress, "--network-alias", peerHost,
-      ...(settings.BGOW_DEMO_GID === "1000" ? [] : ["--group-add", settings.BGOW_DEMO_GID]),
+      ...(settings.BGOW_EDGE_KEY_GID === "1000" ? [] : ["--group-add", settings.BGOW_EDGE_KEY_GID]),
       "--mount", `type=bind,src=${directory}.runtime/tls/edge.key,dst=/run/tls/edge.key,readonly`,
       "--mount", `type=bind,src=${directory}.runtime/tls/edge.pem,dst=/run/tls/edge.pem,readonly`,
       "--entrypoint", "node", "bgow-demo-stack-web", "--input-type=module", "-e", `

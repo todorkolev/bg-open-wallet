@@ -92,12 +92,24 @@ RULE_FILE_HASHES = {
     "home/mobsf/Mobile-Security-Framework-MobSF/mobsf/StaticAnalyzer/views/ios/rules/objective_c_rules.yaml": "6fc85ac7fd9fd6e2d9480ca1910aa3510a23625db7561ca6f1fd7432f1a51124",
     "home/mobsf/Mobile-Security-Framework-MobSF/mobsf/StaticAnalyzer/views/ios/rules/swift_rules.yaml": "f5946465bc3df2e7be8a92ba01d2339268c0f5072577966c47d5f6eb6842f5fb",
 }
+ACCEPTED_ANDROID_FOUNDATION_SHA256 = (
+    "9957f4b423fdbf0b57112c497759e026dbcc53c41ccc3b20597d48a0ae3b5b9e"
+)
 EXPECTED_TOOLCHAINS = [
-    {"artifact_sha256": "b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b", "tool_id": "GO", "version": "1.26.4"},
-    {"artifact_sha256": "03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6", "tool_id": "GRADLE", "version": "9.5.0"},
-    {"artifact_sha256": "6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d", "tool_id": "NODE", "version": "24.18.0"},
-    {"artifact_sha256": "6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d", "tool_id": "NPM", "version": "11.16.0"},
-    {"artifact_sha256": "03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6", "tool_id": "TEMURIN_JDK", "version": "25.0.3.9"},
+    {"artifact_sha256": "ca5903a236a19a54a883a8695958d8516f9e39cc333bd1e3077f92ae38271cd6", "licence": {"expression": "Apache-2.0", "materials": [{"path": "maven:org/jetbrains/kotlin/kotlin-gradle-plugin/2.4.0/kotlin-gradle-plugin-2.4.0-gradle813.jar!/META-INF/LICENSE", "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"}, {"path": "maven:org/jetbrains/kotlin/kotlin-gradle-plugin/2.4.0/kotlin-gradle-plugin-2.4.0-gradle813.jar!/META-INF/NOTICE.txt", "sha256": "28a309fd415da6e802ecf85061a451f7ac4353f3610f2982f7af29e9d1529289"}], "verifier": "ANDROID_FOUNDATION"}, "tool_id": "ANDROID", "version": "2.4.0"},
+    {"artifact_sha256": "01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060", "licence": {"expression": "Android-SDK-License", "materials": [{"path": "/android-toolchain/sdk/build-tools/37.0.0/package.xml#license:android-sdk-license", "sha256": "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16"}], "verifier": "ANDROID_FOUNDATION"}, "tool_id": "ANDROID_BUILD_TOOLS", "version": "37.0.0"},
+    {"artifact_sha256": "0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8", "licence": {"expression": "Android-SDK-License", "materials": [{"path": "/android-toolchain/sdk/cmdline-tools/latest/package.xml#license:android-sdk-license", "sha256": "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16"}], "verifier": "ANDROID_FOUNDATION"}, "tool_id": "ANDROID_CMDLINE_TOOLS", "version": "23.0"},
+    {"artifact_sha256": "95771e0ae431897b2a4bd2d97fa095f29a8b0624a7b216baf529f9306161c266", "licence": {"expression": "Android-SDK-License", "materials": [{"path": "/android-toolchain/sdk/emulator/package.xml#license:android-sdk-license", "sha256": "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16"}], "verifier": "ANDROID_FOUNDATION"}, "tool_id": "ANDROID_EMULATOR", "version": "37.1.11"},
+    {"artifact_sha256": "840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d", "licence": {"expression": "Android-SDK-License", "materials": [{"path": "/android-toolchain/sdk/platforms/android-37.0/package.xml#license:android-sdk-license", "sha256": "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16"}], "verifier": "ANDROID_FOUNDATION"}, "tool_id": "ANDROID_PLATFORM", "version": "37.0.2"},
+    {"artifact_sha256": "d230f13842f60f782a8645f9c813f8f845bf36089ea7289f28c48f17979313f1", "licence": {"expression": "Android-SDK-License", "materials": [{"path": "/android-toolchain/sdk/platform-tools/package.xml#license:android-sdk-license", "sha256": "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16"}], "verifier": "ANDROID_FOUNDATION"}, "tool_id": "ANDROID_PLATFORM_TOOLS", "version": "37.0.1"},
+    {"artifact_sha256": "43f1d4eadf9117a505bbd815704ac5d9aaf4c7ce61c9d99f66305245ce00a191", "licence": {"expression": "Android-SDK-License", "materials": [{"path": "/android-toolchain/sdk/system-images/android-37.0/google_apis/x86_64/package.xml#license:android-sdk-license", "sha256": "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16"}], "verifier": "ANDROID_FOUNDATION"}, "tool_id": "ANDROID_SYSTEM_IMAGE", "version": "37.0.6"},
+    {"artifact_sha256": "b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4bef997bf927e8c0bfd2b", "licence": {"expression": "BSD-3-Clause", "materials": [{"path": "/usr/local/go/LICENSE", "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"}], "verifier": "FOUNDATION_IMAGE"}, "tool_id": "GO", "version": "1.26.4"},
+    {"artifact_sha256": "03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6", "licence": {"expression": "Apache-2.0", "materials": [{"path": "/opt/gradle/LICENSE", "sha256": "cf234c4188d773406f640bf89be680d9288f40ff96901c70d643fcea96ad46df"}], "verifier": "FOUNDATION_IMAGE"}, "tool_id": "GRADLE", "version": "9.5.0"},
+    {"artifact_sha256": "6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d", "licence": {"expression": "MIT", "materials": [{"path": "/opt/bgow/licenses/node-LICENSE", "sha256": "148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5"}], "verifier": "FOUNDATION_IMAGE"}, "tool_id": "NODE", "version": "24.18.0"},
+    {"artifact_sha256": "6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d", "licence": {"expression": "Artistic-2.0", "materials": [{"path": "/usr/local/lib/node_modules/npm/LICENSE", "sha256": "7610d223851f421d315df5e77974f1c68a04b97e02060e5bbbcf13d95e3ca257"}], "verifier": "FOUNDATION_IMAGE"}, "tool_id": "NPM", "version": "11.16.0"},
+    {"artifact_sha256": "5660a92e47b0ab41a432952c08914998c5efa22eed74bb5025c3ddd9dd7ed9de", "licence": {"expression": "Apache-2.0", "materials": [{"path": "/opt/bgow/licenses/swift-LICENSE", "sha256": "770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55"}], "verifier": "FOUNDATION_IMAGE"}, "tool_id": "SWIFT", "version": "6.2.4"},
+    {"artifact_sha256": "03305b464e024b29cfaad1c4a41fed61d06d15453176d2180f65bd4358b789a6", "licence": {"expression": "GPL-2.0-only WITH Classpath-exception-2.0", "materials": [{"path": "/opt/java/openjdk/legal/java.base/LICENSE", "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726"}, {"path": "/opt/java/openjdk/legal/java.base/ASSEMBLY_EXCEPTION", "sha256": "75292f03bf23d3db7c985aecc191029b93883200721ed23ed34a2e601463df33"}], "verifier": "FOUNDATION_IMAGE"}, "tool_id": "TEMURIN_JDK", "version": "25.0.3.9"},
+    {"artifact_sha256": "ce79869e1307ed8ee1e2baa86a412b1eb5b75d10a01006d788a6f968bcfaee94", "licence": {"expression": "GPL-2.0-only WITH Classpath-exception-2.0", "materials": [{"path": "/android-toolchain/jdk/legal/java.base/LICENSE", "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726"}, {"path": "/android-toolchain/jdk/legal/java.base/ASSEMBLY_EXCEPTION", "sha256": "75292f03bf23d3db7c985aecc191029b93883200721ed23ed34a2e601463df33"}], "verifier": "ANDROID_FOUNDATION"}, "tool_id": "TEMURIN_JDK_ANDROID", "version": "21.0.12.1.1"},
 ]
 
 
@@ -410,7 +422,7 @@ def validate_lock_and_inputs(
     validate_policy(policy)
     validate_rules(rules)
     validate_config(config, rules)
-    exact_fields(toolchains, ("schema_version", "profile_id", "execution_overlay", "owner_task", "status", "baseline_versions_lock_sha256", "toolchains", "mobile_static_assessment"), "toolchains lock")
+    exact_fields(toolchains, ("schema_version", "profile_id", "execution_overlay", "owner_task", "status", "baseline_versions_lock_sha256", "toolchains", "mobile_static_assessment", "android_foundation"), "toolchains lock")
     if toolchains.get("schema_version") != 1 or toolchains.get("profile_id") != PROFILE_ID or toolchains.get("execution_overlay") != OVERLAY or toolchains.get("owner_task") != "BGOW-001.02" or toolchains.get("status") != "ACCEPTED_FOUNDATION_INPUT":
         raise AssessmentError("toolchains lock common owner header drift")
     require_digest(toolchains.get("baseline_versions_lock_sha256"), "toolchains baseline digest")
@@ -418,6 +430,9 @@ def validate_lock_and_inputs(
         raise AssessmentError("toolchains baseline digest differs from the accepted baseline/versions.lock")
     if toolchains.get("toolchains") != EXPECTED_TOOLCHAINS:
         raise AssessmentError("toolchains lock rows differ from the exact accepted G1 toolchain set")
+    android_foundation = toolchains.get("android_foundation")
+    if not isinstance(android_foundation, dict) or sha256_bytes(canonical_bytes(android_foundation)) != ACCEPTED_ANDROID_FOUNDATION_SHA256:
+        raise AssessmentError("toolchains lock android_foundation differs from the exact accepted G1 foundation lock")
     static_tool = validate_static_tool(toolchains.get("mobile_static_assessment"), "toolchains mobile_static_assessment")
     if sha256_bytes(toolchains_raw) != request["toolchains_lock_sha256"]:
         raise AssessmentError("request toolchains lock digest mismatch")

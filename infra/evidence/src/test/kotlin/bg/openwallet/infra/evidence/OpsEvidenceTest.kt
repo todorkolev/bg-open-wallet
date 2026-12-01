@@ -1731,6 +1731,163 @@ private fun testProtectedReceiptRestoreAdmission() {
     }
 }
 
+private fun testProtectedReadAuthFirstAndBoundedAudit() {
+    val composition = provisionComposition()
+    val foreignComposition = provisionComposition()
+    val store = ProtectedObjectStore(composition.broker, composition.svid, maxAuditEntries = 4)
+    val issuer = composition.broker.provisionStaticCatalogue()
+    val foreignIssuer = foreignComposition.broker.provisionStaticCatalogue()
+    val foreignSvid = foreignIssuer.issue("spiffe://bg-open-wallet.test/reviewer/mobile-release")
+    val unrelatedSvid = issuer.issue("spiffe://bg-open-wallet.test/runner/android-qualification")
+    val runId = reference(960)
+    val createdAt = Instant.parse("2026-08-21T12:00:00Z")
+    val now = createdAt.plusSeconds(60)
+    val plaintext = "synthetic-protected-auth-first-probe".toByteArray()
+    val record = store.submit(
+        ProtectedObjectClass.APPLE_TRUST_REVIEW_WORKFORCE_MAPPING.wireName,
+        runId,
+        Sha256Digest.of(Digests.sha256(plaintext)),
+        createdAt,
+        WorkforceMappingProtectedRetention,
+        ByteArrayInputStream(plaintext),
+    )
+
+    // Unverified SVID must fail with UNAUTHORISED_WORKLOAD regardless of existence, expiry, or stale capability.
+    expectProtectedRejection(ProtectedObjectRejectionReason.UNAUTHORISED_WORKLOAD, "unverified SVID on existing object") {
+        store.read(protectedRequest(foreignSvid, runId.value, record.contentAddress, record.objectClass.purpose, now), now)
+    }
+    expectProtectedRejection(ProtectedObjectRejectionReason.UNAUTHORISED_WORKLOAD, "unverified SVID on absent object") {
+        store.read(protectedRequest(foreignSvid, runId.value, "f".repeat(64), record.objectClass.purpose, now), now)
+    }
+    expectProtectedRejection(ProtectedObjectRejectionReason.UNAUTHORISED_WORKLOAD, "unverified SVID on expired object") {
+        val afterExpiry = record.retentionUntil.plusSeconds(1)
+        store.read(protectedRequest(foreignSvid, runId.value, record.contentAddress, record.objectClass.purpose, afterExpiry), afterExpiry)
+    }
+    expectProtectedRejection(ProtectedObjectRejectionReason.UNAUTHORISED_WORKLOAD, "unverified SVID with stale capability") {
+        store.read(ProtectedAccessRequest(foreignSvid, runId.value, record.contentAddress, record.objectClass.purpose, now), now)
+    }
+    // Unrelated authenticated workload must also fail with UNAUTHORISED_WORKLOAD before existence/expiry lookup.
+    expectProtectedRejection(ProtectedObjectRejectionReason.UNAUTHORISED_WORKLOAD, "unrelated SVID on absent object") {
+        store.read(protectedRequest(unrelatedSvid, runId.value, "f".repeat(64), record.objectClass.purpose, now), now)
+    }
+
+    // Audit entries are bounded in count and have sanitized, length-capped fields.
+    val hugeRunId = "R".repeat(500) + "\r\nINJECTED"
+    val hugeAddress = "a".repeat(500) + "\u0000"
+    val hugePurpose = "P".repeat(500) + "\t\n"
+    repeat(10) { idx ->
+        expectProtectedRejection(ProtectedObjectRejectionReason.UNAUTHORISED_WORKLOAD, "flood probe $idx") {
+            store.read(
+                ProtectedAccessRequest(foreignSvid, "$hugeRunId-$idx", hugeAddress, hugePurpose, now.plusSeconds(60)),
+                now,
+            )
+        }
+    }
+    val history = store.accessHistory()
+    checkThat(history.size == 4, "accessAudit exceeded maxAuditEntries bound: ${history.size}")
+    history.forEach { entry ->
+        checkThat(entry.runId.length <= 128 && entry.contentAddress.length <= 128 && entry.purpose.length <= 128,
+            "accessAudit retained unbounded request field lengths")
+        checkThat(
+            listOf(entry.workloadIdentity, entry.runId, entry.contentAddress, entry.purpose).all { field ->
+                field.all { ch -> ch.code in 0x20..0x7E }
+            },
+            "accessAudit retained unsanitized control characters",
+        )
+    }
+}
+
+private fun testEvidenceSupersessionMonotonicityAndExpiredPredecessorRestore() {
+    val composition = provisionComposition()
+    val store = composition.store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    val t0 = Instant.parse("2026-08-20T00:00:00Z")
+    val t1 = t0.plus(Duration.ofDays(5))
+    val tEarlier = t0.minusSeconds(1)
+
+    val root = store.submit(submission(seed = 970, createdAt = t0))
+    // 1. Backdated successor is refused in submit().
+    expectStoreRejection(
+        EvidenceStoreRejectionReason.PREDECESSOR_TIMESTAMP_AFTER_SUCCESSOR,
+        "backdated successor in submit",
+    ) {
+        store.submit(submission(seed = 971, createdAt = tEarlier, supersedes = Sha256Digest.of(root.contentAddress)))
+    }
+
+    // Backdated successor is also refused in validateRestored() when restoring a tampered/foreign chain.
+    val foreignComp = provisionComposition()
+    val foreignStore = foreignComp.store(EvidenceBatchClass.SYNTHETIC_RESULT)
+    val foreignRoot = foreignStore.submit(submission(seed = 970, createdAt = t0))
+    val backdatedSubmission = submission(seed = 972, createdAt = tEarlier, supersedes = Sha256Digest.of(foreignRoot.contentAddress))
+    val backdatedPayload = PublicEvidencePayload.canonicalBytes(backdatedSubmission)
+    val backdatedSig = foreignComp.broker.sign(
+        foreignComp.svid,
+        EvidenceBatchClass.SYNTHETIC_RESULT.keyId,
+        EvidenceBatchClass.SYNTHETIC_RESULT.keyPurpose,
+        EvidenceBatchClass.SYNTHETIC_RESULT.keyDomain,
+        Dsse.preAuthenticationEncoding(EvidenceBatchClass.SYNTHETIC_RESULT.payloadType, backdatedPayload),
+    )
+    val backdatedEnvelope = Dsse.envelope(
+        EvidenceBatchClass.SYNTHETIC_RESULT.payloadType,
+        backdatedPayload,
+        backdatedSig.keyVersionId,
+        backdatedSig.signature,
+    )
+    val backdatedStored = StoredEvidence(
+        batchClass = EvidenceBatchClass.SYNTHETIC_RESULT,
+        contentAddress = Digests.sha256(backdatedPayload),
+        lineageId = foreignRoot.lineageId,
+        keyVersionId = backdatedSig.keyVersionId,
+        createdAt = backdatedSubmission.createdAt,
+        retentionUntil = backdatedSubmission.retentionUntil,
+        supersedesDigest = backdatedSubmission.supersedesDigest,
+        payloadBytes = backdatedPayload,
+        envelopeBytes = backdatedEnvelope,
+        signerSpki = backdatedSig.publicKeySpki,
+    )
+    expectStoreRejection(
+        EvidenceStoreRejectionReason.PREDECESSOR_TIMESTAMP_AFTER_SUCCESSOR,
+        "backdated successor in restore",
+    ) {
+        evidenceRestoreStore(foreignComp).restore(listOf(foreignRoot, backdatedStored))
+    }
+
+    // 2. Valid later successor + predecessor expiry + restore with deleted predecessor in deletionJournal.
+    val successor = store.submit(submission(seed = 973, createdAt = t1, supersedes = Sha256Digest.of(root.contentAddress)))
+    val snapshot = listOf(root, successor)
+
+    // Store B has only `root`, which expires at root.retentionUntil, entering deletionJournal.
+    val targetStore = evidenceRestoreStore(composition)
+    checkThat(targetStore.restore(listOf(root)).restored == listOf(root.contentAddress), "seed root failed")
+    val reconciled = targetStore.reconcileRetention(root.retentionUntil)
+    checkThat(reconciled.expired == listOf(root.contentAddress), "root did not expire")
+    checkThat(targetStore.isDeleted(root.contentAddress), "root not in deletionJournal")
+
+    // Restoring [root, successor] refuses root as deleted without resurrecting it, and cleanly restores successor!
+    val restoreOutcome = targetStore.restore(snapshot, now = root.retentionUntil)
+    checkThat(restoreOutcome.refusedAsDeleted == listOf(root.contentAddress), "expired root was not refused as deleted")
+    checkThat(restoreOutcome.restored == listOf(successor.contentAddress), "valid live successor did not restore: ${restoreOutcome.restored}")
+    checkThat(targetStore.record(root.contentAddress) == null, "expired root was resurrected")
+    checkThat(targetStore.record(successor.contentAddress)?.lineageId == root.lineageId, "restored successor lost lineage")
+    checkThat(targetStore.current(root.lineageId)?.contentAddress == successor.contentAddress, "restored successor is not current")
+
+    // 3. Reconciling retention when only predecessor expires leaves successor current and cleans successors map.
+    val midStore = evidenceRestoreStore(composition)
+    checkThat(midStore.restore(snapshot).restored == listOf(root.contentAddress, successor.contentAddress), "midStore seed failed")
+    val partialExpiry = midStore.reconcileRetention(root.retentionUntil)
+    checkThat(partialExpiry.expired == listOf(root.contentAddress) && partialExpiry.retained == listOf(successor.contentAddress),
+        "partial expiry mismatch")
+    checkThat(midStore.current(root.lineageId)?.contentAddress == successor.contentAddress,
+        "live successor stopped being current after predecessor expired")
+
+    // Also verify restore(snapshot, now) removes expired entries from successors before publishing.
+    val nowRestoreStore = evidenceRestoreStore(composition)
+    val nowOutcome = nowRestoreStore.restore(snapshot, now = root.retentionUntil)
+    checkThat(nowOutcome.refusedAsDeleted == listOf(root.contentAddress) && nowOutcome.restored == listOf(successor.contentAddress),
+        "restore(now) did not split expired root and live successor")
+    checkThat(nowRestoreStore.current(root.lineageId)?.contentAddress == successor.contentAddress,
+        "restore(now) did not keep live successor current")
+}
+
 private fun testGenericClassCounterpartFailClosed() {
     val composition = provisionComposition()
     val declaration = composition.counterparts.declaration(EvidenceBatchClass.OPERATIONAL_AUDIT)
@@ -1862,6 +2019,8 @@ private val obligations: Map<String, String> = linkedMapOf(
     "O-AC4-01-exactly-two-protected-classes" to "protected-classes-access-custody",
     "O-AC2-01-exact-retention-atomic-deletion-and-immutable-receipts" to "protected-deletion-erasure-restore",
     "O-AC2-02-partial-erasure-and-stale-restore-fail-closed" to "protected-deletion-erasure-restore",
+    "O-F02-protected-read-auth-first-and-bounded-audit" to "protected-read-auth-first-bounded-audit",
+    "O-F03-evidence-supersession-monotonicity-and-expired-predecessor-restore" to "evidence-supersession-monotonicity-expired-predecessor-restore",
 )
 
 private val approvedCatchTypes = setOf(
@@ -1922,6 +2081,8 @@ private val tests = linkedMapOf<String, () -> Unit>(
     "protected-classes-access-custody" to ::testProtectedObjectClassesAccessAndCustody,
     "protected-deletion-erasure-restore" to ::testProtectedDeletionCryptoErasureAndRestore,
     "protected-receipt-restore-admission" to ::testProtectedReceiptRestoreAdmission,
+    "protected-read-auth-first-bounded-audit" to ::testProtectedReadAuthFirstAndBoundedAudit,
+    "evidence-supersession-monotonicity-expired-predecessor-restore" to ::testEvidenceSupersessionMonotonicityAndExpiredPredecessorRestore,
     "generic-class-counterpart-fail-closed" to ::testGenericClassCounterpartFailClosed,
 )
 

@@ -95,7 +95,7 @@ internal object C2spCheckpointBuilder {
         if (!checkpoint.noteText.contentEquals(expectedNote) || checkpoint.signedNote.size < expectedNote.size) return false
         if (!checkpoint.signedNote.copyOfRange(0, expectedNote.size).contentEquals(expectedNote)) return false
         val lines = checkpoint.signedNote.toString(Charsets.UTF_8).lines()
-        if (lines.size < 5 || lines[0] != checkpoint.origin || lines[1] != checkpoint.treeSize.toString()) return false
+        if (lines.size != 5 || lines[4].isNotEmpty() || lines[0] != checkpoint.origin || lines[1] != checkpoint.treeSize.toString()) return false
         if (lines[2] != Base64.getEncoder().encodeToString(checkpoint.rootHash)) return false
         val prefix = "— $keyName "
         if (!lines[3].startsWith(prefix)) return false
@@ -103,10 +103,12 @@ internal object C2spCheckpointBuilder {
         if (envelope.size < 6 || envelope[0] != 0x02.toByte()) return false
         val keyId = Canon.sha256(publicKey.encoded).copyOfRange(0, 4)
         if (!envelope.copyOfRange(1, 5).contentEquals(keyId)) return false
-        val verifier = Signature.getInstance("SHA256withECDSA")
-        verifier.initVerify(publicKey)
-        verifier.update(checkpoint.noteText)
-        return verifier.verify(envelope.copyOfRange(5, envelope.size))
+        return runCatching {
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(publicKey)
+            verifier.update(checkpoint.noteText)
+            verifier.verify(envelope.copyOfRange(5, envelope.size))
+        }.getOrDefault(false)
     }
 
     private fun lowS(der: ByteArray, privateKey: ECPrivateKey): ByteArray {

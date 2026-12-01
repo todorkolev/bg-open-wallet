@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import com.sun.net.httpserver.HttpsConfigurator
 import com.sun.net.httpserver.HttpsExchange
+import com.sun.net.httpserver.HttpsParameters
 import com.sun.net.httpserver.HttpsServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -50,7 +51,11 @@ internal class OperatorBffServer(
         )
     }.orEmpty()
     private val server = if (tls == null) HttpServer.create(address, 64) else HttpsServer.create(address, 64).apply {
-        httpsConfigurator = HttpsConfigurator(tls)
+        httpsConfigurator = object : HttpsConfigurator(tls) {
+            override fun configure(parameters: HttpsParameters) {
+                parameters.setSSLParameters(tls.defaultSSLParameters.apply { protocols = arrayOf("TLSv1.3") })
+            }
+        }
     }
     private val workers = Executors.newVirtualThreadPerTaskExecutor()
     private val sweeper = Executors.newSingleThreadScheduledExecutor { Thread(it, "operator-session-expiry").apply { isDaemon = true } }
@@ -100,8 +105,13 @@ internal class OperatorBffServer(
         try {
             route(request, response)
         } catch (failure: OperatorRefusal) {
-            if (request.sessionKey != null && request.sessionRefused && failure.status == 401) {
-                response.cookie(config.cookie, "", 0)
+            if (failure.status == 401) {
+                if ((request.sessionKey != null && request.sessionRefused) || request.malformedSessionCookie) {
+                    response.cookie(config.cookie, "", 0)
+                }
+                if (request.malformedTransactionCookie) {
+                    response.cookie(config.transactionCookie, "", 0, "Lax")
+                }
             }
             response.json(failure.status, mapOf("error" to failure.code))
         } catch (_: Exception) {
@@ -139,14 +149,15 @@ internal class OperatorBffServer(
         if (!path.startsWith(config.auth + "/") && !path.startsWith(config.api + "/")) {
             throw OperatorRefusal("MODULE_BINDING_REJECTED")
         }
-        request.readCredentials()
+        val isLogin = path == "${config.auth}/login" && method == "GET"
+        request.readCredentials(allowMalformed = isLogin)
         val logout = path == "${config.auth}/logout" && method == "POST"
         if (config.module == OperatorModule.AUDIT && request.sessionKey != null &&
             method !in setOf("GET", "HEAD", "OPTIONS") && !logout
         ) authenticated(request) { throw OperatorRefusal("AUDITOR_WRITE_DENIED") }
 
         when {
-            path == "${config.auth}/login" && method == "GET" -> login(request, response, ingress.clientAddress)
+            isLogin -> login(request, response, ingress.clientAddress)
             path == "${config.auth}/callback" && method == "GET" -> callback(request, response)
             logout -> authenticated(request) { session ->
                 val fields = checkedMutation(request, session)
@@ -189,6 +200,7 @@ internal class OperatorBffServer(
         if (fetchSite != null && fetchSite != "same-origin" && fetchSite != "none") {
             throw OperatorRefusal("ORIGIN_REFUSED")
         }
+        val wantsJson = request.exchange.requestHeaders.single("Accept") == "application/json"
         val locale = if (request.query()["lang"] == listOf("en")) "en" else "bg"
         val login = OperatorLogin(randomCredential(), randomCredential(), randomCredential(), locale)
         val transactionId = randomCredential()
@@ -203,9 +215,12 @@ internal class OperatorBffServer(
             val prior = request.sessionKey?.takeIf(sessions::containsKey)
             transactions[transactionId] = Transaction(login, now + LOGIN_TTL, prior, source)
         }
+        if (request.malformedSessionCookie) {
+            response.cookie(config.cookie, "", 0)
+        }
         response.cookie(config.transactionCookie, transactionId, LOGIN_TTL, "Lax")
         val location = oidc.authorization(login)
-        if (request.exchange.requestHeaders.single("Accept") == "application/json") {
+        if (wantsJson) {
             response.json(200, mapOf("authorizationUrl" to location))
         } else {
             response.redirect(location)
@@ -311,9 +326,13 @@ internal class OperatorBffServer(
             private set
         var transactionKey: String? = null
             private set
+        var malformedSessionCookie = false
+            private set
+        var malformedTransactionCookie = false
+            private set
         var sessionRefused = false
 
-        fun readCredentials() {
+        fun readCredentials(allowMalformed: Boolean = false) {
             if ("Authorization" in exchange.requestHeaders) throw OperatorRefusal("MODULE_BINDING_REJECTED")
             val cookies = exchange.requestHeaders["Cookie"].orEmpty().flatMap { it.split(';') }.map { it.trim() }
             val relevant = cookies.filter { it.substringBefore('=').trim().startsWith("__Host-operator-") }
@@ -322,13 +341,22 @@ internal class OperatorBffServer(
                 throw OperatorRefusal("MODULE_BINDING_REJECTED")
             }
 
-            fun credential(name: String): String? {
-                val matches = relevant[name] ?: return null
+            fun parseCookie(name: String): Pair<String?, Boolean> {
+                val matches = relevant[name] ?: return null to false
                 val value = matches.singleOrNull()?.substringAfter('=', "")
-                return value?.takeIf(opaqueCredential::matches) ?: throw OperatorRefusal("SESSION_REFUSED", 401)
+                val valid = value?.takeIf(opaqueCredential::matches)
+                return valid to (valid == null)
             }
-            sessionKey = credential(config.cookie)
-            transactionKey = credential(config.transactionCookie)
+            val (session, badSession) = parseCookie(config.cookie)
+            val (transaction, badTransaction) = parseCookie(config.transactionCookie)
+            sessionKey = session
+            transactionKey = transaction
+            malformedSessionCookie = badSession
+            malformedTransactionCookie = badTransaction
+            if (!allowMalformed && (badSession || badTransaction)) {
+                sessionRefused = badSession
+                throw OperatorRefusal("SESSION_REFUSED", 401)
+            }
         }
 
         fun query(): Map<String, List<String>> = fields(exchange.requestURI.rawQuery.orEmpty(), 8_192)

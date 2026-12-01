@@ -140,11 +140,11 @@ async function main() {
     const buildRoot = await preparePortalFixtures(fixtureNames, { operator: true, signal: stop.signal });
     const mailbox = createMailbox();
     const mailboxUrl = await demo(ports.mailbox, mailbox, (origin) => createMailboxHandler({ origin, key: mailboxKey, mailbox }));
-    const selfcare = await startPortalFixture("selfcare", buildRoot, { interactive: true, mailboxUrl });
+    const selfcare = await startPortalFixture("selfcare", buildRoot, { interactive: true, mailboxUrl, signal: stop.signal });
     cleanups.push(selfcare.close);
     let verifierBackend = verifier.backend;
     if (!verifierBackend) {
-      const fixture = await startPortalFixture("verifier", buildRoot, { interactive: true });
+      const fixture = await startPortalFixture("verifier", buildRoot, { interactive: true, signal: stop.signal });
       verifierBackend = fixture.base;
       cleanups.push(fixture.close);
     }

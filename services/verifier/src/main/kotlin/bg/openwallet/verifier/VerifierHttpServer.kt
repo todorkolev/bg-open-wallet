@@ -2,14 +2,21 @@ package bg.openwallet.verifier
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 private const val MAX_BODY_BYTES = 65_536
+private const val DEFAULT_MAX_REQ_TIME_SECONDS = "30"
+private const val DEFAULT_MAX_RSP_TIME_SECONDS = "30"
 private val REQUEST_PATH = Regex("/oid4vp/request/([A-Za-z0-9_-]{43})")
 private val RESPONSE_PATH = Regex("/oid4vp/(browser-response|response)/([A-Za-z0-9_-]{43})")
 private val CONTROL_PATH = Regex("/v1/presentations(?:/([A-Za-z0-9_-]{43})(/result)?)?")
@@ -22,15 +29,44 @@ class VerifierHttpServer(
     trustedProxyCidrs: List<String> = System.getenv("BGOW_VERIFIER_TRUSTED_PROXY_CIDRS").orEmpty()
         .split(',').map(String::trim).filter(String::isNotEmpty),
     portalUseCases: Set<String> = configuredPortalUseCases(),
+    maxConcurrentRequests: Int = DEFAULT_MAX_CONCURRENT_REQUESTS,
+    private val requestTimeout: Duration = DEFAULT_REQUEST_TIMEOUT,
 ) : AutoCloseable {
+    companion object {
+        internal const val DEFAULT_MAX_CONCURRENT_REQUESTS = 32
+        internal val DEFAULT_REQUEST_TIMEOUT: Duration = Duration.ofSeconds(30)
+
+        internal fun configureServerTimeouts() {
+            if (System.getProperty("sun.net.httpserver.maxReqTime") == null) {
+                System.setProperty("sun.net.httpserver.maxReqTime", DEFAULT_MAX_REQ_TIME_SECONDS)
+            }
+            if (System.getProperty("sun.net.httpserver.maxRspTime") == null) {
+                System.setProperty("sun.net.httpserver.maxRspTime", DEFAULT_MAX_RSP_TIME_SECONDS)
+            }
+        }
+
+        init {
+            configureServerTimeouts()
+        }
+    }
+
+    init {
+        configureServerTimeouts()
+        require(maxConcurrentRequests > 0) { "maxConcurrentRequests must be positive" }
+        require(!requestTimeout.isNegative && !requestTimeout.isZero) { "requestTimeout must be positive" }
+    }
+
     private val bearer = "Bearer ${token.also { require(it.matches(Regex("[A-Za-z0-9_-]{32,256}"))) }}".toByteArray(UTF_8)
     private val portal = VerifierPortalBff(backend, trustedProxyCidrs, portalUseCases)
+    private val permits = Semaphore(maxConcurrentRequests)
     private val server = HttpServer.create(address.also {
         require(it.address?.isLoopbackAddress == true) { "terminate TLS at the local ingress" }
-    }, 16)
-    private val executor = Executors.newFixedThreadPool(4)
+    }, maxOf(32, maxConcurrentRequests))
+    private val executor = Executors.newVirtualThreadPerTaskExecutor()
+    private val deadlines = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     private val cleanup = Executors.newSingleThreadScheduledExecutor()
     val port: Int get() = server.address.port
+    internal fun availablePermits(): Int = permits.availablePermits()
 
     init {
         server.executor = executor
@@ -51,10 +87,21 @@ class VerifierHttpServer(
     override fun close() {
         server.stop(0)
         executor.shutdownNow()
+        deadlines.shutdownNow()
         cleanup.shutdownNow()
     }
 
     private fun handle(exchange: HttpExchange) = exchange.use {
+        if (!permits.tryAcquire()) {
+            runCatching { error(exchange, 503, "BACKEND_UNAVAILABLE") }
+            return@use
+        }
+        val worker = Thread.currentThread()
+        val deadlineNanos = System.nanoTime() + requestTimeout.toNanos()
+        val timeout = deadlines.schedule({
+            runCatching { exchange.close() }
+            worker.interrupt()
+        }, requestTimeout.toNanos(), TimeUnit.NANOSECONDS)
         try {
             if (portal.handles(exchange.requestURI.rawPath)) {
                 exchange.responseHeaders.set("Cache-Control", "no-store, private")
@@ -86,7 +133,7 @@ class VerifierHttpServer(
                     require(contentType(exchange) == "application/x-www-form-urlencoded")
                     val limit = backend.responseBodyLimit(id)
                     val bytes = try {
-                        readBody(exchange, limit)
+                        readBody(exchange, limit, deadlineNanos)
                     } catch (oversize: BodyLimitExceeded) {
                         if (limit == MAX_BODY_BYTES) throw oversize
                         runCatching { backend.cancel(id) }
@@ -112,7 +159,7 @@ class VerifierHttpServer(
                 }
                 control != null -> {
                     if (!authorized(exchange)) return@use error(exchange, 403, "RP_REVOKED")
-                    control(exchange, control.groupValues[1], control.groupValues[2].isNotEmpty())
+                    control(exchange, control.groupValues[1], control.groupValues[2].isNotEmpty(), deadlineNanos)
                 }
                 else -> error(exchange, 404, "ROUTE_NOT_FOUND")
             }
@@ -127,19 +174,22 @@ class VerifierHttpServer(
                 RefusalCode.RESPONSE_REPLAY, RefusalCode.RESULT_ALREADY_DELIVERED, RefusalCode.REQUEST_TERMINAL -> 409
                 else -> 400
             }
-            error(exchange, status, failure.code.name)
+            runCatching { error(exchange, status, failure.code.name) }
         } catch (_: IllegalArgumentException) {
-            error(exchange, 400, "MALFORMED_INPUT_REJECTED")
+            runCatching { error(exchange, 400, "MALFORMED_INPUT_REJECTED") }
         } catch (_: Exception) {
-            error(exchange, 503, "BACKEND_UNAVAILABLE")
+            runCatching { error(exchange, 503, "BACKEND_UNAVAILABLE") }
+        } finally {
+            timeout.cancel(false)
+            permits.release()
         }
     }
 
-    private fun control(exchange: HttpExchange, id: String, result: Boolean) {
+    private fun control(exchange: HttpExchange, id: String, result: Boolean, deadlineNanos: Long) {
         if (id.isEmpty()) {
             requireMethod(exchange, "POST")
             require(contentType(exchange) == "application/json")
-            val body = try { StrictJson.objectValue(readBody(exchange)) } catch (_: Exception) {
+            val body = try { StrictJson.objectValue(readBody(exchange, MAX_BODY_BYTES, deadlineNanos)) } catch (_: Exception) {
                 throw IllegalArgumentException("invalid request body")
             }
             val channel = body["channel"] as? String ?: throw IllegalArgumentException("channel required")
@@ -172,6 +222,7 @@ class VerifierHttpServer(
 
     private fun allowOrigin(exchange: HttpExchange, origin: String) {
         exchange.responseHeaders.set("Access-Control-Allow-Origin", origin)
+        exchange.responseHeaders.set("Access-Control-Expose-Headers", "Content-Length")
         exchange.responseHeaders.set("Vary", "Origin")
     }
 
@@ -184,16 +235,26 @@ class VerifierHttpServer(
 
     private class BodyLimitExceeded : IllegalArgumentException()
 
-    private fun readBody(exchange: HttpExchange, limit: Int = MAX_BODY_BYTES): ByteArray {
+    private fun readBody(exchange: HttpExchange, limit: Int = MAX_BODY_BYTES, deadlineNanos: Long): ByteArray {
         val length = exchange.requestHeaders["Content-Length"]?.singleOrNull()?.toLongOrNull()
         if (length != null && length > limit) throw BodyLimitExceeded()
-        val bytes = exchange.requestBody.readNBytes(limit + 1)
-        if (bytes.size > limit) {
-            bytes.fill(0)
-            throw BodyLimitExceeded()
+        val output = ByteArrayOutputStream(minOf(limit, 4096))
+        val chunk = ByteArray(4096)
+        try {
+            while (true) {
+                if (System.nanoTime() > deadlineNanos) throw SocketTimeoutException("request body deadline exceeded")
+                val remaining = limit + 1 - output.size()
+                val read = exchange.requestBody.read(chunk, 0, minOf(chunk.size, remaining))
+                if (read == -1) break
+                output.write(chunk, 0, read)
+                if (output.size() > limit) throw BodyLimitExceeded()
+            }
+            val bytes = output.toByteArray()
+            require(bytes.isNotEmpty())
+            return bytes
+        } finally {
+            chunk.fill(0)
         }
-        require(bytes.isNotEmpty())
-        return bytes
     }
 
     private fun sendPresentation(exchange: HttpExchange, status: Int, request: PortalPresentation) = json(exchange, status, mapOf(

@@ -181,10 +181,10 @@ internal object RunBootstrapJws {
 
     /** SoftHSM returns DER ECDSA. JOSE uses fixed-width P1363 with low-S. */
     internal fun derToJose(der: ByteArray): ByteArray {
-        require(der.size in 68..72 && der[0] == 0x30.toByte() && der[1].toInt() == der.size - 2)
+        require(der.size in 8..72 && der[0] == 0x30.toByte() && (der[1].toInt() and 0xff) == der.size - 2)
         var offset = 2
         fun integer(): BigInteger {
-            require(der[offset++] == 0x02.toByte())
+            require(offset + 2 <= der.size && der[offset++] == 0x02.toByte())
             val length = der[offset++].toInt() and 0xff
             require(length in 1..33 && offset + length <= der.size)
             val bytes = der.copyOfRange(offset, offset + length)

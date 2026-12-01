@@ -510,11 +510,20 @@ internal fun LifecycleSnapshot.registerLifecycleUnit(unit: LifecycleUnit): Lifec
     return copy(units = units + (unit.unitHandle to unit))
 }
 
-internal fun LifecycleSnapshot.registerIssued(unitHandle: String, wia: IssuedWia, ka: IssuedKa): LifecycleSnapshot {
+internal fun LifecycleSnapshot.requireIssuanceEligible(unitHandle: String) {
     val unit = units[unitHandle] ?: throw LifecycleRejected(LifecycleRejection.WRONG_ACCOUNT)
     if (unit.state == UnitState.REVOKED || terminal.values.any { it.unitHandle == unitHandle }) {
         throw LifecycleRejected(LifecycleRejection.UNIT_TERMINAL)
     }
+    if (userHolds.values.any { it.unitHandle == unitHandle && it.releasedAt == null } ||
+        riskHolds.values.any { it.unitHandle == unitHandle && it.releasedAt == null }
+    ) {
+        throw LifecycleRejected(LifecycleRejection.CONFLICTING_ACTION)
+    }
+}
+
+internal fun LifecycleSnapshot.registerIssued(unitHandle: String, wia: IssuedWia, ka: IssuedKa): LifecycleSnapshot {
+    requireIssuanceEligible(unitHandle)
     val issued = setOf(
         StatusIndexRef(StatusIndexKind.WIA_CLIENT_STATUS, wia.status.uri, wia.status.index, wia.status.expiresAt),
         StatusIndexRef(StatusIndexKind.KA_KEY_STORAGE_STATUS, ka.status.uri, ka.status.index, ka.status.expiresAt),

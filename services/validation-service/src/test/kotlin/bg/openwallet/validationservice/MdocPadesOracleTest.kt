@@ -399,3 +399,234 @@ private fun padesPdf(
     val hex = cms.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     return template.also { hex.toByteArray(StandardCharsets.US_ASCII).copyInto(it, contentsStart) }
 }
+
+internal fun padesDuplicateAndMultivaluedAttributesKat() {
+    val rootPair = Oracle.p256()
+    val root = Oracle.certificate("synthetic-signing-ca-v1", "synthetic-signing-ca-v1", rootPair, rootPair, 1,
+        notBefore = NOW.minusSeconds(86_400), notAfter = NOW.plusSeconds(40L * 86_400))
+    val leafPair = Oracle.p256()
+    val leaf = Oracle.certificate("Synthetic Test Signer No Identity", "synthetic-signing-ca-v1", leafPair,
+        rootPair, null, root, NOW.minusSeconds(86_400), NOW.plusSeconds(29L * 86_400))
+    val crl = Oracle.crl(root, rootPair, NOW.plusSeconds(3_500))
+    val service = ValidationService()
+
+    fun buildCustomPades(buildVector: (ByteArray) -> org.bouncycastle.asn1.ASN1EncodableVector): ByteArray {
+        val placeholderOctets = 8_192
+        val prefix = "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Sig 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached ".toByteArray(StandardCharsets.US_ASCII)
+        val marker = "/ByteRange [0000000000 0000000000 0000000000 0000000000] /Contents <".toByteArray(StandardCharsets.US_ASCII)
+        val placeholder = ByteArray(placeholderOctets * 2) { '0'.code.toByte() }
+        val suffix = ">\n>>\nendobj\n%%EOF\n".toByteArray(StandardCharsets.US_ASCII)
+        val template = prefix + marker + placeholder + suffix
+        val contentsStart = prefix.size + marker.size
+        val gapStart = contentsStart - 1
+        val gapEnd = contentsStart + placeholder.size + 1
+        val range = listOf(0, gapStart, gapEnd, template.size - gapEnd).joinToString(" ") { it.toString().padStart(10, '0') }
+        val markerOffset = template.toString(StandardCharsets.ISO_8859_1).indexOf("/ByteRange [") + "/ByteRange [".length
+        range.toByteArray(StandardCharsets.US_ASCII).copyInto(template, markerOffset)
+        val signedContent = template.copyOfRange(0, gapStart) + template.copyOfRange(gapEnd, template.size)
+        val vector = buildVector(signedContent)
+        val generator = CMSSignedDataGenerator()
+        val signerBuilder = JcaSignerInfoGeneratorBuilder(JcaDigestCalculatorProviderBuilder().build())
+            .setSignedAttributeGenerator(SimpleAttributeTableGenerator(AttributeTable(vector)))
+        generator.addSignerInfoGenerator(signerBuilder.build(JcaContentSignerBuilder("SHA256withECDSA").build(leafPair.private), leaf))
+        generator.addCertificates(JcaCertStore(listOf(leaf, root)))
+        val cms = ASN1Primitive.fromByteArray(
+            generator.generate(CMSProcessableByteArray(signedContent), false).encoded,
+        ).getEncoded(ASN1Encoding.DER)
+        val hex = cms.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return template.also { hex.toByteArray(StandardCharsets.US_ASCII).copyInto(it, contentsStart) }
+    }
+
+    val certId = ESSCertIDv2(AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256), Oracle.sha(leaf.encoded))
+    val scv2 = SigningCertificateV2(certId)
+
+    // 1. Duplicate signed attribute (two contentType entries)
+    val dupPdf = buildCustomPades { signedContent ->
+        org.bouncycastle.asn1.ASN1EncodableVector().apply {
+            add(CmsAttribute(CMSAttributes.contentType, DERSet(PKCSObjectIdentifiers.data)))
+            add(CmsAttribute(CMSAttributes.contentType, DERSet(PKCSObjectIdentifiers.data)))
+            add(CmsAttribute(CMSAttributes.messageDigest, DERSet(DEROctetString(Oracle.sha(signedContent)))))
+            add(CmsAttribute(PKCSObjectIdentifiers.id_aa_signingCertificateV2, DERSet(scv2)))
+        }
+    }
+    expect(service.validate(PadesRequest(context("PAdES-B-B"), dupPdf, root.encoded, crl.encoded, NOW)),
+        ValidationOutcome.INVALID, FindingCode.PADES_ATTRIBUTES)
+
+    // 2. Multi-valued contentType set
+    val multiCtPdf = buildCustomPades { signedContent ->
+        org.bouncycastle.asn1.ASN1EncodableVector().apply {
+            add(CmsAttribute(CMSAttributes.contentType, DERSet(arrayOf(PKCSObjectIdentifiers.data, PKCSObjectIdentifiers.signedData))))
+            add(CmsAttribute(CMSAttributes.messageDigest, DERSet(DEROctetString(Oracle.sha(signedContent)))))
+            add(CmsAttribute(PKCSObjectIdentifiers.id_aa_signingCertificateV2, DERSet(scv2)))
+        }
+    }
+    expect(service.validate(PadesRequest(context("PAdES-B-B"), multiCtPdf, root.encoded, crl.encoded, NOW)),
+        ValidationOutcome.INVALID, FindingCode.PADES_ATTRIBUTES)
+
+    // 3. Multi-valued messageDigest set
+    val multiMdPdf = buildCustomPades { signedContent ->
+        org.bouncycastle.asn1.ASN1EncodableVector().apply {
+            add(CmsAttribute(CMSAttributes.contentType, DERSet(PKCSObjectIdentifiers.data)))
+            add(CmsAttribute(CMSAttributes.messageDigest, DERSet(arrayOf(DEROctetString(Oracle.sha(signedContent)), DEROctetString(ByteArray(32))))))
+            add(CmsAttribute(PKCSObjectIdentifiers.id_aa_signingCertificateV2, DERSet(scv2)))
+        }
+    }
+    expect(service.validate(PadesRequest(context("PAdES-B-B"), multiMdPdf, root.encoded, crl.encoded, NOW)),
+        ValidationOutcome.INVALID, FindingCode.PADES_ATTRIBUTES)
+
+    // 4. Multi-valued signingCertificateV2 set
+    val multiScv2Pdf = buildCustomPades { signedContent ->
+        org.bouncycastle.asn1.ASN1EncodableVector().apply {
+            add(CmsAttribute(CMSAttributes.contentType, DERSet(PKCSObjectIdentifiers.data)))
+            add(CmsAttribute(CMSAttributes.messageDigest, DERSet(DEROctetString(Oracle.sha(signedContent)))))
+            add(CmsAttribute(PKCSObjectIdentifiers.id_aa_signingCertificateV2, DERSet(arrayOf(scv2, SigningCertificateV2(ESSCertIDv2(AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256), ByteArray(32)))))))
+        }
+    }
+    expect(service.validate(PadesRequest(context("PAdES-B-B"), multiScv2Pdf, root.encoded, crl.encoded, NOW)),
+        ValidationOutcome.INVALID, FindingCode.PADES_ATTRIBUTES)
+
+    // 5. Non-OID contentType value does not throw ClassCastException
+    val nonOidCtPdf = buildCustomPades { signedContent ->
+        org.bouncycastle.asn1.ASN1EncodableVector().apply {
+            add(CmsAttribute(CMSAttributes.contentType, DERSet(DEROctetString(byteArrayOf(1, 2, 3)))))
+            add(CmsAttribute(CMSAttributes.messageDigest, DERSet(DEROctetString(Oracle.sha(signedContent)))))
+            add(CmsAttribute(PKCSObjectIdentifiers.id_aa_signingCertificateV2, DERSet(scv2)))
+        }
+    }
+    expect(service.validate(PadesRequest(context("PAdES-B-B"), nonOidCtPdf, root.encoded, crl.encoded, NOW)),
+        ValidationOutcome.INVALID, FindingCode.PADES_ATTRIBUTES)
+}
+
+internal fun crlHeadsCriticalExtensionsAndCapacityKat() {
+    fun buildCrl(
+        issuer: java.security.cert.X509Certificate,
+        issuerPair: java.security.KeyPair,
+        number: Long = 1,
+        criticalOid: String? = null,
+        criticalCrlNumber: Boolean = false,
+    ): ByteArray {
+        val builder = org.bouncycastle.cert.X509v2CRLBuilder(
+            org.bouncycastle.cert.jcajce.JcaX509CertificateHolder(issuer).subject,
+            java.util.Date.from(NOW.minusSeconds(60)),
+        ).setNextUpdate(java.util.Date.from(NOW.plusSeconds(3_600)))
+        builder.addExtension(
+            org.bouncycastle.asn1.x509.Extension.cRLNumber,
+            criticalCrlNumber,
+            org.bouncycastle.asn1.x509.CRLNumber(java.math.BigInteger.valueOf(number)),
+        )
+        if (criticalOid != null) {
+            builder.addExtension(org.bouncycastle.asn1.ASN1ObjectIdentifier(criticalOid), true, DEROctetString(byteArrayOf(1)))
+        }
+        return builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(issuerPair.private)).encoded
+    }
+
+    val c1 = Oracle.chain("crl-ca-1", "crl-leaf-1")
+    val c2 = Oracle.chain("crl-ca-2", "crl-leaf-2")
+    val c3 = Oracle.chain("crl-ca-3", "crl-leaf-3")
+
+    // Unknown critical extension rejected
+    val heads = CrlHeads(maxEntries = 2)
+    val unknownCrit = runCatching {
+        heads.validate(
+            buildCrl(c1.root, c1.rootPair, criticalOid = "1.3.6.1.4.1.55555.99.1"),
+            c1.root, c1.leaf, NOW, java.time.Duration.ofHours(24), "onboarding-synthetic-v1", CrlPurpose.DocumentSigner,
+        )
+    }.exceptionOrNull()
+    check(unknownCrit is Refusal && unknownCrit.code == FindingCode.CRL_FAILED) { "expected CRL_FAILED, got $unknownCrit" }
+
+    // Known-to-JDK critical extension not in allowlist rejected
+    val critCrlNum = runCatching {
+        heads.validate(
+            buildCrl(c1.root, c1.rootPair, criticalCrlNumber = true),
+            c1.root, c1.leaf, NOW, java.time.Duration.ofHours(24), "onboarding-synthetic-v1", CrlPurpose.DocumentSigner,
+        )
+    }.exceptionOrNull()
+    check(critCrlNum is Refusal && critCrlNum.code == FindingCode.CRL_FAILED) { "expected CRL_FAILED, got $critCrlNum" }
+
+    // Bounded capacity (maxEntries = 2): 2 distinct namespaces admitted, existing update admitted, 3rd refused, rollback still refused
+    heads.validate(buildCrl(c1.root, c1.rootPair, number = 2), c1.root, c1.leaf, NOW, java.time.Duration.ofHours(24), "onboarding-synthetic-v1", CrlPurpose.DocumentSigner)
+    heads.validate(buildCrl(c2.root, c2.rootPair, number = 1), c2.root, c2.leaf, NOW, java.time.Duration.ofHours(24), "onboarding-synthetic-v1", CrlPurpose.DocumentSigner)
+    heads.validate(buildCrl(c1.root, c1.rootPair, number = 3), c1.root, c1.leaf, NOW, java.time.Duration.ofHours(24), "onboarding-synthetic-v1", CrlPurpose.DocumentSigner)
+    val capErr = runCatching {
+        heads.validate(buildCrl(c3.root, c3.rootPair, number = 1), c3.root, c3.leaf, NOW, java.time.Duration.ofHours(24), "onboarding-synthetic-v1", CrlPurpose.DocumentSigner)
+    }.exceptionOrNull()
+    check(capErr is Refusal && capErr.code == FindingCode.CRL_FAILED) { "expected CRL_FAILED on cap, got $capErr" }
+    val rollbackErr = runCatching {
+        heads.validate(buildCrl(c1.root, c1.rootPair, number = 1), c1.root, c1.leaf, NOW, java.time.Duration.ofHours(24), "onboarding-synthetic-v1", CrlPurpose.DocumentSigner)
+    }.exceptionOrNull()
+    check(rollbackErr is Refusal && rollbackErr.code == FindingCode.CRL_ROLLBACK) { "expected CRL_ROLLBACK, got $rollbackErr" }
+}
+
+internal fun isolatedAgeWorkerCleanupKat() {
+    val javaExe = java.nio.file.Path.of(System.getProperty("java.home"), "bin", "java")
+    val dummyJar = java.nio.file.Files.createTempFile("bgow-dummy-worker-", ".jar")
+    try {
+        val dummyBytes = "dummy-worker".toByteArray(StandardCharsets.UTF_8)
+        java.nio.file.Files.write(dummyJar, dummyBytes)
+        val engine = IsolatedAgeCircuitEngine(javaExe, dummyJar, Digests.sha256Hex(dummyBytes))
+
+        val destroyed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val outClosed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val inClosed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val errClosed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val writerExited = java.util.concurrent.CountDownLatch(1)
+        val exitFuture = java.util.concurrent.CompletableFuture<Process>()
+        val blockingOut = object : java.io.OutputStream() {
+            override fun write(b: Int) {
+                try {
+                    Thread.sleep(10_000)
+                } finally {
+                    writerExited.countDown()
+                }
+            }
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                try {
+                    Thread.sleep(10_000)
+                } finally {
+                    writerExited.countDown()
+                }
+            }
+            override fun close() {
+                outClosed.set(true)
+            }
+        }
+        val trackedIn = object : java.io.InputStream() {
+            override fun read(): Int = -1
+            override fun close() { inClosed.set(true) }
+        }
+        val trackedErr = object : java.io.InputStream() {
+            override fun read(): Int = -1
+            override fun close() { errClosed.set(true) }
+        }
+        val fakeProcess = object : Process() {
+            override fun getOutputStream(): java.io.OutputStream = blockingOut
+            override fun getInputStream(): java.io.InputStream = trackedIn
+            override fun getErrorStream(): java.io.InputStream = trackedErr
+            override fun waitFor(): Int = 137
+            override fun waitFor(timeout: Long, unit: java.util.concurrent.TimeUnit): Boolean {
+                Thread.sleep(minOf(timeout, 50))
+                return false
+            }
+            override fun exitValue(): Int = 137
+            override fun isAlive(): Boolean = !destroyed.get()
+            override fun destroy() { destroyForcibly() }
+            override fun destroyForcibly(): Process {
+                destroyed.set(true)
+                exitFuture.complete(this)
+                return this
+            }
+            override fun onExit(): java.util.concurrent.CompletableFuture<Process> = exitFuture
+        }
+        val failure = runCatching {
+            engine.executeWorkerProcess(fakeProcess, ByteArray(16_384), ByteArray(64), ByteArray(64), timeoutMillis = 40)
+        }.exceptionOrNull()
+        check(failure is IllegalStateException) { "expected timeout failure, got $failure" }
+        check(destroyed.get()) { "process was not forcibly destroyed" }
+        check(outClosed.get() && inClosed.get() && errClosed.get()) {
+            "all process streams must be closed: out=${outClosed.get()} in=${inClosed.get()} err=${errClosed.get()}"
+        }
+        check(writerExited.await(2, java.util.concurrent.TimeUnit.SECONDS)) { "writer virtual thread was not cancelled" }
+    } finally {
+        java.nio.file.Files.deleteIfExists(dummyJar)
+    }
+}

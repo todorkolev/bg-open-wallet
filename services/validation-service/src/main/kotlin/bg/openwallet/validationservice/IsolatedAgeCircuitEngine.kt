@@ -54,9 +54,21 @@ class IsolatedAgeCircuitEngine @JvmOverloads constructor(
         exited.thenRun {
             runCatching { scratch.toFile().deleteRecursively() }
         }
+        return executeWorkerProcess(process, circuit, proof, transcript)
+    }
+
+    internal fun executeWorkerProcess(
+        process: Process,
+        circuit: ByteArray,
+        proof: ByteArray,
+        transcript: ByteArray,
+        timeoutMillis: Long = 5_000,
+    ): Boolean {
+        val exited = process.onExit()
+        var writer: FutureTask<Unit>? = null
         try {
             // Drain cancellation through the coordinator even if the worker stops reading its input.
-            val writer = FutureTask {
+            writer = FutureTask {
                 DataOutputStream(process.outputStream.buffered()).use { output ->
                     output.writeLong(AGE_PROOF_WORKER_MAGIC)
                     for (bytes in listOf(circuit, transcript, proof)) {
@@ -66,7 +78,7 @@ class IsolatedAgeCircuitEngine @JvmOverloads constructor(
                 }
             }
             Thread.ofVirtual().start(writer)
-            check(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0)
+            check(process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS) && process.exitValue() == 0)
             writer.get(50, TimeUnit.MILLISECONDS)
             return process.inputStream.use { output ->
                 val finding = output.read()
@@ -74,10 +86,14 @@ class IsolatedAgeCircuitEngine @JvmOverloads constructor(
                 finding == 1
             }
         } finally {
+            writer?.cancel(true)
             if (process.isAlive) {
-                process.destroyForcibly()
-                exited.join()
+                runCatching { process.destroyForcibly() }
+                runCatching { exited.join() }
             }
+            runCatching { process.outputStream.close() }
+            runCatching { process.inputStream.close() }
+            runCatching { process.errorStream.close() }
         }
     }
 

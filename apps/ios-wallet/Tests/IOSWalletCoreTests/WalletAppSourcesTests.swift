@@ -311,6 +311,11 @@ private func localized(_ language: String, table: String = "Localizable") throws
     #expect(detail.contains(".locale(walletLocale(language))"))
     #expect(docsView.contains(".locale(walletLocale(language))"))
     #expect(peerView.contains(".locale(walletLocale(language))"))
+
+    // MOB-07: SecureEnclaveKeyBridge routes authenticated-context signing through PhysicalSecureKeyAdapter.signUnitFresh
+    let keyBridge = try String(contentsOf: appRoot.appendingPathComponent("SecureEnclaveKeyBridge.swift"), encoding: .utf8)
+    #expect(keyBridge.contains("try signUnitFresh(payload, unitID: unitID, expectedDigest: expectedDigest)"))
+    #expect(!keyBridge.contains("appleOperations.readPublicKey(tag:"))
 }
 
 @Test @MainActor func backgroundGraceWindowPreservesNavigationShortTermAndClearsAfterTimeout() async throws {

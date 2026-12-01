@@ -231,7 +231,7 @@ internal object CborEncoding {
         val bytes = value.toByteArray(StandardCharsets.UTF_8)
         return major(3, bytes.size.toLong()) + bytes
     }
-    fun integer(value: Long): ByteArray = if (value >= 0) major(0, value) else major(1, -1 - value)
+    fun integer(value: Long): ByteArray = if (value >= 0) major(0, value) else major(1, -1L - value)
     fun nullValue(): ByteArray = byteArrayOf(0xf6.toByte())
 
     private fun major(type: Int, value: Long): ByteArray {
@@ -244,8 +244,19 @@ internal object CborEncoding {
                 (value ushr 8).toByte(),
                 value.toByte(),
             )
-            else -> byteArrayOf(
+            value <= 0xffff_ffffL -> byteArrayOf(
                 ((type shl 5) or 26).toByte(),
+                (value ushr 24).toByte(),
+                (value ushr 16).toByte(),
+                (value ushr 8).toByte(),
+                value.toByte(),
+            )
+            else -> byteArrayOf(
+                ((type shl 5) or 27).toByte(),
+                (value ushr 56).toByte(),
+                (value ushr 48).toByte(),
+                (value ushr 40).toByte(),
+                (value ushr 32).toByte(),
                 (value ushr 24).toByte(),
                 (value ushr 16).toByte(),
                 (value ushr 8).toByte(),

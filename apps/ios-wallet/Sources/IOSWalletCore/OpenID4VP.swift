@@ -10,6 +10,9 @@ import Security
   _ certificate: UnsafeMutablePointer<OpaquePointer?>?,
   _ input: UnsafeMutablePointer<UnsafePointer<UInt8>?>?, _ count: Int
 ) -> OpaquePointer?
+@_silgen_name("i2d_X509") private func oid4vpI2DX509(
+  _ certificate: OpaquePointer?, _ output: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?
+) -> Int32
 @_silgen_name("X509_free") private func oid4vpX509Free(_ certificate: OpaquePointer?)
 @_silgen_name("X509_get_pubkey") private func oid4vpX509GetPublicKey(_ certificate: OpaquePointer?)
   -> OpaquePointer?
@@ -459,11 +462,28 @@ private enum OpenID4VPX509 {
     if Set(try chainWithoutRoot.map(WalletEncoding.sha256Hex)).count != chainWithoutRoot.count {
       throw OpenID4VPRefusal(reason: .x5cChainInvalid)
     }
-    let certificates = try chainWithoutRoot.map(parse)
+    var certificates: [OpaquePointer] = []
+    defer { certificates.forEach(oid4vpX509Free) }
+    for raw in chainWithoutRoot {
+      certificates.append(try parse(raw))
+    }
     let root = try parse(acceptedRootDER)
-    defer {
-      certificates.forEach(oid4vpX509Free)
-      oid4vpX509Free(root)
+    defer { oid4vpX509Free(root) }
+    let canonicalChainDER = try certificates.map(exportDER)
+    let canonicalRootDER = try exportDER(root)
+    for (raw, canonical) in zip(chainWithoutRoot, canonicalChainDER) {
+      if canonical != raw {
+        throw OpenID4VPRefusal(reason: .x5cChainInvalid)
+      }
+    }
+    if canonicalRootDER != acceptedRootDER {
+      throw OpenID4VPRefusal(reason: .x5cChainInvalid)
+    }
+    if canonicalChainDER.contains(canonicalRootDER) || canonicalChainDER.contains(acceptedRootDER) {
+      throw OpenID4VPRefusal(reason: .x5cRootIncluded)
+    }
+    if Set(canonicalChainDER).count != canonicalChainDER.count {
+      throw OpenID4VPRefusal(reason: .x5cChainInvalid)
     }
     do {
       guard oid4vpX509NameCompare(oid4vpX509Subject(root), oid4vpX509Issuer(root)) == 0,
@@ -508,12 +528,32 @@ private enum OpenID4VPX509 {
     }
   }
   private static func parse(_ der: Data) throws -> OpaquePointer {
+    guard !der.isEmpty else { throw OpenID4VPRefusal(reason: .x5cChainInvalid) }
+    var consumedAll = false
     let certificate: OpaquePointer? = der.withUnsafeBytes { bytes in
-      var cursor = bytes.bindMemory(to: UInt8.self).baseAddress
-      return oid4vpD2IX509(nil, &cursor, der.count)
+      let start = bytes.bindMemory(to: UInt8.self).baseAddress
+      var cursor = start
+      let parsed = oid4vpD2IX509(nil, &cursor, der.count)
+      consumedAll = parsed != nil && cursor == start?.advanced(by: der.count)
+      return parsed
     }
     guard let certificate else { throw OpenID4VPRefusal(reason: .x5cChainInvalid) }
+    guard consumedAll else {
+      oid4vpX509Free(certificate)
+      throw OpenID4VPRefusal(reason: .x5cChainInvalid)
+    }
     return certificate
+  }
+  private static func exportDER(_ certificate: OpaquePointer) throws -> Data {
+    let count = Int(oid4vpI2DX509(certificate, nil))
+    guard count > 0 else { throw OpenID4VPRefusal(reason: .x5cChainInvalid) }
+    var output = [UInt8](repeating: 0, count: count)
+    let written = output.withUnsafeMutableBufferPointer { buffer -> Int32 in
+      var cursor = buffer.baseAddress
+      return oid4vpI2DX509(certificate, &cursor)
+    }
+    guard written == count else { throw OpenID4VPRefusal(reason: .x5cChainInvalid) }
+    return Data(output)
   }
   private static func hasExactReaderAuthenticationEKU(_ certificate: OpaquePointer) throws -> Bool {
     guard let object = "2.5.29.37".withCString({
@@ -590,8 +630,12 @@ private enum OpenID4VPX509 {
             let all = chainWithoutRoot + [acceptedRootDER]
             guard all.count >= 2, Set(all).count == all.count else { throw refusal }
             let certificates = try all.map { der in
-                guard let cert = SecCertificateCreateWithData(nil, der as CFData) else { throw refusal }
+                guard let cert = SecCertificateCreateWithData(nil, der as CFData),
+                      (SecCertificateCopyData(cert) as Data) == der else { throw refusal }
                 return cert
+            }
+            if certificates.dropLast().contains(where: { (SecCertificateCopyData($0) as Data) == acceptedRootDER }) {
+                throw OpenID4VPRefusal(reason: .x5cRootIncluded)
             }
             let extensions = try all.map(certificateExtensions)
             let keyUsage = DerEncoding.oid("2.5.29.15")
@@ -635,7 +679,7 @@ private enum OpenID4VPX509 {
                   let point = SecKeyCopyExternalRepresentation(key, nil) as Data?,
                   point.count == 65, point.first == 4 else { throw refusal }
             return try WalletECDSA.publicKey(x: Data(point[1..<33]), y: Data(point[33..<65])).spkiDER
-        } catch { throw refusal }
+        } catch let error as OpenID4VPRefusal { throw error } catch { throw refusal }
     }
 
     private static func certificateExtensions(_ der: Data) throws -> [Data: Data] {

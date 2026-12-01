@@ -283,7 +283,10 @@ internal fun HistoryExportScreen(
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var passwordMismatch by remember { mutableStateOf(false) }
-    val save = fileSaver(state.result?.ciphertext) { state.saveStatus = it }
+    val currentResult = state.result
+    val save = fileSaver(currentResult?.ciphertext) { ok ->
+        if (state.result === currentResult) state.saveStatus = ok
+    }
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
             password = ""
@@ -431,7 +434,10 @@ private fun fileSaver(bytes: ByteArray?, onSaved: (Boolean) -> Unit): (String) -
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null && bytes != null) scope.launch { onSaved(writeTo(resolver, uri, bytes)) }
+        if (uri != null && bytes != null) {
+            val copy = bytes.copyOf()
+            scope.launch { onSaved(writeTo(resolver, uri, copy)) }.invokeOnCompletion { copy.fill(0) }
+        }
     }
     return { name -> launcher.launch(name) }
 }
@@ -446,6 +452,8 @@ internal suspend fun writeTo(resolver: ContentResolver, uri: Uri, bytes: ByteArr
         false
     } catch (_: IllegalArgumentException) {
         false
+    } finally {
+        bytes.fill(0)
     }
 }
 

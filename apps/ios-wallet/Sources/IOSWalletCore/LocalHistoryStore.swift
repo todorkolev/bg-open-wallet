@@ -50,7 +50,8 @@ public struct MinimumRetentionPolicy: Equatable, Sendable {
 
     func isEarly(writtenAt: Int64, observedAt: Int64) -> Bool {
         guard let seconds else { return true }
-        return observedAt < writtenAt + seconds
+        let (deadline, overflow) = writtenAt.addingReportingOverflow(seconds)
+        return overflow || observedAt < deadline
     }
 }
 

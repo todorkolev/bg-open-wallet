@@ -658,3 +658,159 @@ func TestArchiveJournalRecoveryChecksObservationTimeAndLegacyIntegrity(t *testin
 		t.Fatal("invalid legacy digest bypassed journal recovery validation")
 	}
 }
+
+func TestRetryManifestAtDifferentTreeSizeRejectedWithoutArchiveCorruption(t *testing.T) {
+	fixture := newVerificationFixture(t, fixtureOptions{
+		sequence:         2,
+		retrySeq1AtSize3: true,
+		witnessOffset:    time.Minute,
+		durableOffset:    2 * time.Minute,
+	})
+	m0, m1, m2 := fixture.predecessorInputs[0], fixture.predecessorInputs[1], fixture.input
+	archive, err := OpenArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+
+	now := func() time.Time { return m2.DurableAt }
+	runtime := NewRuntimeVerifier(archive, now, testTrustPins(t, m0))
+
+	v0, err := runtime.VerifyAndArchive(m0)
+	if err != nil {
+		t.Fatalf("genesis archive failed: %v", err)
+	}
+	v1, err := runtime.VerifyAndArchive(m1)
+	if err != nil {
+		t.Fatalf("M1 archive failed: %v", err)
+	}
+
+	// Idempotent retry at the exact archived TreeSize = 2 must still succeed.
+	if _, err := runtime.VerifyAndArchive(m1); err != nil {
+		t.Fatalf("exact idempotent retry of M1 at TreeSize=2 failed: %v", err)
+	}
+
+	// Retrying M1 at TreeSize = 3 must be rejected with errObservationConflict and HTTP 409.
+	if _, err := runtime.VerifyAndArchive(fixture.seq1AtSize3); !errors.Is(err, errObservationConflict) {
+		t.Fatalf("retry of M1 at TreeSize=3: expected errObservationConflict, got %v", err)
+	}
+	wire := publicationWire(fixture.seq1AtSize3)
+	req := httptest.NewRequest(http.MethodPost, "/verify-and-archive", bytes.NewReader(mustJCS(t, VerifyHTTPRequest{
+		ManifestBase64URL: wire.ManifestBase64URL, BundleBase64URL: wire.BundleBase64URL,
+		CapsuleBase64URL: wire.CapsuleBase64URL, ExpectedBootstrapSPKI: wire.ExpectedBootstrapSPKI,
+		ProjectionHistory: wire.ProjectionHistory, ConsistencyPath: wire.ConsistencyPath,
+		DurableAt: fixture.seq1AtSize3.DurableAt.Format(time.RFC3339),
+	})))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	NewRuntimeHandler(runtime).ServeHTTP(res, req)
+	if res.Code != http.StatusConflict {
+		t.Fatalf("HTTP retry of M1 at TreeSize=3: got %d want %d (%q)", res.Code, http.StatusConflict, res.Body.String())
+	}
+
+	// Archive must remain intact at [M0, M1] and accept subsequent valid M2 at TreeSize = 3.
+	heads, err := archive.Recover(v0.Head.Origin)
+	if err != nil || len(heads) != 2 || heads[0] != v0.Head || heads[1] != v1.Head {
+		t.Fatalf("archive altered after rejected retry: heads=%v err=%v", heads, err)
+	}
+	v2, err := runtime.VerifyAndArchive(m2)
+	if err != nil {
+		t.Fatalf("valid M2 after rejected retry failed: %v", err)
+	}
+	heads, err = archive.Recover(v0.Head.Origin)
+	if err != nil || len(heads) != 3 || heads[0] != v0.Head || heads[1] != v1.Head || heads[2] != v2.Head {
+		t.Fatalf("unexpected final recovered heads: heads=%v err=%v", heads, err)
+	}
+}
+
+func TestArchiveObserveRejectsUnchainedAndNonTipPredecessor(t *testing.T) {
+	archive, err := OpenArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+
+	origin := "bg-open-wallet.test/release-transparency/run"
+	leafA := LeafHash([]byte("manifest-a"))
+	leafB := LeafHash([]byte("manifest-b"))
+	leafC := LeafHash([]byte("manifest-c"))
+	rootAB := NodeHash(leafA, leafB)
+	rootABC := NodeHash(rootAB, leafC)
+	headA := TreeHead{Origin: origin, Size: 1, Root: leafA}
+	headAB := TreeHead{Origin: origin, Size: 2, Root: rootAB}
+	headABC := TreeHead{Origin: origin, Size: 3, Root: rootABC}
+	artifact := ArtifactIdentity{
+		Version: "1.0.0", BuildID: "1", SourceCommit: "0123456789abcdef0123456789abcdef01234567",
+		ArtifactSetDigest: digest([]byte("artifact-set")), ImplementationLockIndexDigest: digest([]byte("lock-index")), CandidateCutRecordDigest: digest([]byte("cut-record")),
+	}
+	releaseA := AcceptedRelease{
+		Sequence: 0, ManifestDigest: digest([]byte("a")), BundleDigest: digest([]byte("bundle-a")),
+		ApplicationID: "bg.openwallet.synthetic.r0123456789abcdef.wallet", SignerIdentity: digest([]byte("manifest-signer")), Artifact: artifact,
+		ArtifactOriginSequence: 0, ArtifactOriginManifestDigest: digest([]byte("a")), ArtifactOriginBundleDigest: digest([]byte("bundle-a")),
+	}
+	releaseB := AcceptedRelease{
+		Sequence: 1, ManifestDigest: digest([]byte("b")), BundleDigest: digest([]byte("bundle-b")),
+		ApplicationID: releaseA.ApplicationID, SignerIdentity: releaseA.SignerIdentity, Artifact: artifact,
+		ArtifactOriginSequence: 0, ArtifactOriginManifestDigest: releaseA.ManifestDigest, ArtifactOriginBundleDigest: releaseA.BundleDigest,
+	}
+	releaseC := AcceptedRelease{
+		Sequence: 2, ManifestDigest: digest([]byte("c")), BundleDigest: digest([]byte("bundle-c")),
+		ApplicationID: releaseA.ApplicationID, SignerIdentity: releaseA.SignerIdentity, Artifact: artifact,
+		ArtifactOriginSequence: 0, ArtifactOriginManifestDigest: releaseA.ManifestDigest, ArtifactOriginBundleDigest: releaseA.BundleDigest,
+	}
+	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+
+	// Empty archive rejects non-genesis sequence or predecessor.
+	if err := archive.Observe(Observation{
+		Head: headAB, ManifestDigest: releaseB.ManifestDigest, NoteDigest: digest([]byte("note-b")),
+		Accepted: releaseB, Previous: &headA, ConsistencyPath: [][32]byte{leafB},
+	}, now); !errors.Is(err, errObservationConflict) {
+		t.Fatalf("empty archive accepted non-genesis observation: %v", err)
+	}
+	if err := archive.Observe(Observation{
+		Head: headA, ManifestDigest: releaseA.ManifestDigest, NoteDigest: digest([]byte("note-a")),
+		Accepted: releaseA,
+	}, now); err != nil {
+		t.Fatalf("genesis observe failed: %v", err)
+	}
+	if err := archive.Observe(Observation{
+		Head: headAB, ManifestDigest: releaseB.ManifestDigest, NoteDigest: digest([]byte("note-b")),
+		Accepted: releaseB, Previous: &headA, ConsistencyPath: [][32]byte{leafB},
+	}, now.Add(time.Minute)); err != nil {
+		t.Fatalf("tip-advancing observe failed: %v", err)
+	}
+
+	// Non-tip predecessor (headA instead of tip headAB) with valid consistency proof to headABC must be rejected.
+	if err := archive.Observe(Observation{
+		Head: headABC, ManifestDigest: releaseC.ManifestDigest, NoteDigest: digest([]byte("note-c")),
+		Accepted: releaseC, Previous: &headA, ConsistencyPath: [][32]byte{leafB, leafC},
+	}, now.Add(2*time.Minute)); !errors.Is(err, errObservationConflict) {
+		t.Fatalf("direct Observe with non-tip Previous: expected errObservationConflict, got %v", err)
+	}
+	// Retrying tip manifest B at larger TreeSize=3 must be rejected even with a valid consistency proof.
+	if err := archive.Observe(Observation{
+		Head: headABC, ManifestDigest: releaseB.ManifestDigest, NoteDigest: digest([]byte("note-b-3")),
+		Accepted: releaseB, Previous: &headA, ConsistencyPath: [][32]byte{leafB, leafC},
+	}, now.Add(2*time.Minute)); !errors.Is(err, errObservationConflict) {
+		t.Fatalf("direct Observe retrying manifest at different TreeSize: expected errObservationConflict, got %v", err)
+	}
+	// Missing predecessor on non-empty archive must be rejected.
+	if err := archive.Observe(Observation{
+		Head: headABC, ManifestDigest: releaseC.ManifestDigest, NoteDigest: digest([]byte("note-c")),
+		Accepted: releaseC,
+	}, now.Add(2*time.Minute)); !errors.Is(err, errObservationConflict) {
+		t.Fatalf("direct Observe without Previous on non-empty archive: expected errObservationConflict, got %v", err)
+	}
+
+	// Tip-advancing observation from headAB -> headABC succeeds and archive recovers cleanly.
+	if err := archive.Observe(Observation{
+		Head: headABC, ManifestDigest: releaseC.ManifestDigest, NoteDigest: digest([]byte("note-c")),
+		Accepted: releaseC, Previous: &headAB, ConsistencyPath: [][32]byte{leafC},
+	}, now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("valid tip-advancing observe after refusals failed: %v", err)
+	}
+	heads, err := archive.Recover(origin)
+	if err != nil || len(heads) != 3 || heads[0] != headA || heads[1] != headAB || heads[2] != headABC {
+		t.Fatalf("unexpected recovered heads: heads=%v err=%v", heads, err)
+	}
+}

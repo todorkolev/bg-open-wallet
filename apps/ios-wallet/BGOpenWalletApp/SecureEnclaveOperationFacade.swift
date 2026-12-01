@@ -180,6 +180,7 @@ enum SecureEnclaveOperationFacade {
                 try await signing.value
             } onCancel: {
                 signing.cancel()
+                box.context.invalidate()
             }
         } catch is CancellationError {
             throw CancellationError()

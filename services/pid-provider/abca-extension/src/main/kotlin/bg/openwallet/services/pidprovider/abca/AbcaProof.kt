@@ -53,7 +53,11 @@ internal fun verifyAbcaProof(
             it.checkValidity(Date.from(now))
         }
     }
-    require(chain.first().basicConstraints == -1 && chain.first().keyUsage?.get(0) == true)
+    require(
+        chain.first().basicConstraints == -1 &&
+            chain.first().keyUsage?.get(0) == true &&
+            !chain.first().hasUnsupportedCriticalExtension(),
+    )
     require(admitsIssuer(chain, now))
     wia.verify(chain.first().publicKey)
     require(wia.claims.text("sub") == binding.clientId)

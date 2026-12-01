@@ -1470,6 +1470,30 @@ internal val localHistoryRegressions: List<Regression> = listOf(
         check(guidanceRefusal == HistoryDeletionOutcome.REFUSED_MISSING_EXPORT_GUIDANCE)
         check(deleted == HistoryDeletionOutcome.DELETED)
         check(store.exportableIdentifiers().size == identifiers.size - 1)
+        // MOB-03: Signed 64-bit integer overflow in minimum-retention check must not bypass consequence warning.
+        val maxRetentionStore = LocalHistoryStore(MinimumRetentionPolicy.Pinned(Long.MAX_VALUE))
+        maxRetentionStore.write(otherRecord("mob03-max-retention"))
+        check(
+            maxRetentionStore.deleteByUser("mob03-max-retention", Long.MAX_VALUE, null) ==
+                HistoryDeletionOutcome.REFUSED_MISSING_CONSEQUENCE_WARNING,
+        )
+        check(
+            maxRetentionStore.deleteByUser(
+                "mob03-max-retention",
+                Long.MAX_VALUE,
+                ConsequenceWarning(true, "Permanent deletion warning."),
+            ) == HistoryDeletionOutcome.DELETED,
+        )
+        val exactBoundaryStore = LocalHistoryStore(MinimumRetentionPolicy.Pinned(Long.MAX_VALUE - TRACE_EPOCH))
+        exactBoundaryStore.write(otherRecord("mob03-exact-boundary"))
+        check(
+            exactBoundaryStore.deleteByUser("mob03-exact-boundary", Long.MAX_VALUE - 1, null) ==
+                HistoryDeletionOutcome.REFUSED_MISSING_CONSEQUENCE_WARNING,
+        )
+        check(
+            exactBoundaryStore.deleteByUser("mob03-exact-boundary", Long.MAX_VALUE, null) ==
+                HistoryDeletionOutcome.DELETED,
+        )
         println("LOCAL HISTORY CORE TRACE OK (android)")
     },
 )

@@ -257,6 +257,33 @@ internal val openId4VpRegressions = listOf(
             ))
         }
     },
+    Regression("MOB-01 x5c rejects trailing-byte root smuggling and trailing-byte duplicate certs", 16) {
+        val fixture = OpenId4VpFixture()
+        // Trailing-byte root smuggling: [leaf, root || 0x00] must be rejected, not silently parsed as valid.
+        expectOid4vp(OpenId4VpRejection.X5C_CHAIN_INVALID) {
+            fixture.validate(fixture.jar(header = {
+                it["x5c"] = listOf(fixture.leafDER.base64(), (fixture.rootDER + byteArrayOf(0x00)).base64())
+            }))
+        }
+        // Trailing-byte duplicate leaf smuggling: [leaf, leaf || 0x00] must be rejected.
+        expectOid4vp(OpenId4VpRejection.X5C_CHAIN_INVALID) {
+            fixture.validate(fixture.jar(header = {
+                it["x5c"] = listOf(fixture.leafDER.base64(), (fixture.leafDER + byteArrayOf(0x00)).base64())
+            }))
+        }
+        // Trailing-byte duplicate intermediate smuggling: [leaf, intermediate, intermediate || 0x00].
+        val withIntermediate = adversarialPath(fixture.now, includeIntermediate = true)
+        val smuggledIntermediate = withIntermediate.copy(
+            chain = withIntermediate.chain + listOf(withIntermediate.chain.last() + byteArrayOf(0x00)),
+        )
+        expectOid4vp(OpenId4VpRejection.X5C_CHAIN_INVALID) {
+            fixture.validateBound(smuggledIntermediate)
+        }
+        // Trailing-byte acceptedRootDer must also be rejected.
+        expectOid4vp(OpenId4VpRejection.X5C_CHAIN_INVALID) {
+            fixture.validate(fixture.jar(), fixture.trust(acceptedRoot = fixture.rootDER + byteArrayOf(0x00)))
+        }
+    },
     rejection("BGOW-001.78 DCQL mismatch has its own reason", 18, OpenId4VpRejection.DCQL_NOT_SATISFIED) { f -> f.validate(f.jar(payload = { p -> credential(p)["format"] = "mso_mdoc" })) },
     rejection("BGOW-001.78 DCQL claim order has its own reason", 18, OpenId4VpRejection.DCQL_NOT_SATISFIED) { f ->
         f.validate(f.jar(payload = { p ->

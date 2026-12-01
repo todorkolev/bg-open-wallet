@@ -536,9 +536,10 @@ class SyntheticSupportReporting(
                     receipts += DeletedReceipt(SupportReference(record.handle))
                 }
                 if (!now.isBefore(record.metadataExpiresAt)) {
-                    records.remove(entry.key, record)
-                    acceptedRequestKeys.remove(record.requestKey.value)
-                    audit.removeIf { it.handleDigest == record.handleDigest }
+                    if (records.remove(entry.key, record)) {
+                        acceptedRequestKeys.remove(record.requestKey.value, record.requestDigest)
+                        audit.removeIf { it.handleDigest == record.handleDigest }
+                    }
                 }
             }
         }
@@ -707,8 +708,10 @@ class SyntheticSupportReporting(
             val original = attachment.content().toString(Charsets.ISO_8859_1)
             val clean = redactText(original)
             prohibitedContentDetected = prohibitedContentDetected || containsProhibitedContent(original)
-            attachment.metadata().values.forEach { metadataValue ->
-                prohibitedContentDetected = prohibitedContentDetected || containsProhibitedContent(metadataValue)
+            attachment.metadata().forEach { (metadataKey, metadataValue) ->
+                prohibitedContentDetected = prohibitedContentDetected ||
+                    containsProhibitedContent(metadataKey) ||
+                    containsProhibitedContent(metadataValue)
             }
             StoredAttachment(attachment.id, attachment.mediaType, clean.toByteArray(Charsets.ISO_8859_1))
         }
@@ -811,9 +814,9 @@ private val prohibitedContentPatterns = listOf(
 private fun isAsciiLetter(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z'
 private fun isAsciiDigit(c: Char): Boolean = c in '0'..'9'
 private fun isEmailLocalChar(c: Char): Boolean =
-    isAsciiLetter(c) || isAsciiDigit(c) || c == '.' || c == '_' || c == '%' || c == '+' || c == '-'
+    Character.isLetterOrDigit(c) || c == '.' || c == '_' || c == '%' || c == '+' || c == '-'
 private fun isEmailDomainChar(c: Char): Boolean =
-    isAsciiLetter(c) || isAsciiDigit(c) || c == '.' || c == '-'
+    Character.isLetterOrDigit(c) || c == '.' || c == '-'
 
 private fun utf8ByteLength(value: String): Long {
     var bytes = 0L
@@ -850,15 +853,30 @@ internal fun redactText(value: String): String {
         if (localStart < at && domainEnd > at + 1) {
             var dot = domainEnd - 1
             while (dot > at + 1) {
-                if (value[dot] == '.' && dot + 2 < domainEnd &&
-                    isAsciiLetter(value[dot + 1]) && isAsciiLetter(value[dot + 2])
-                ) {
-                    var tldEnd = dot + 3
-                    while (tldEnd < domainEnd && isAsciiLetter(value[tldEnd])) {
-                        tldEnd++
+                if (value[dot] == '.') {
+                    val tldStart = dot + 1
+                    if (value.regionMatches(tldStart, "xn--", 0, 4, ignoreCase = true)) {
+                        var tldEnd = tldStart + 4
+                        while (tldEnd < domainEnd && (isAsciiLetter(value[tldEnd]) || isAsciiDigit(value[tldEnd]) || value[tldEnd] == '-')) {
+                            tldEnd++
+                        }
+                        while (tldEnd > tldStart + 4 && value[tldEnd - 1] == '-') {
+                            tldEnd--
+                        }
+                        if (tldEnd > tldStart + 4) {
+                            matchEnd = tldEnd
+                            break
+                        }
+                    } else if (tldStart + 1 < domainEnd &&
+                        Character.isLetter(value[tldStart]) && Character.isLetter(value[tldStart + 1])
+                    ) {
+                        var tldEnd = tldStart + 2
+                        while (tldEnd < domainEnd && Character.isLetter(value[tldEnd])) {
+                            tldEnd++
+                        }
+                        matchEnd = tldEnd
+                        break
                     }
-                    matchEnd = tldEnd
-                    break
                 }
                 dot--
             }

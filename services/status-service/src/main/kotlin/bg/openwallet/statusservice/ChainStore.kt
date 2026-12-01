@@ -54,19 +54,38 @@ class PairSnapshotChain(
             .put("target_head_sequence", target).put("target_head_digest", sha256Hex(targetHead.compact.bytes()))
             .put("has_more", first < target).set("objects", JSON.createArrayNode())
         val objects = page["objects"] as ArrayNode
+        val baseBytes = Jcs.encode(page).size
+        val initialLastSeqLen = first.toString().length
+        val initialHasMoreLen = if (first < target) 4 else 5
+        var objectsBytes = 0
         for (sequence in first..minOf(target, first + 119)) {
             val compact = heads[sequence.toInt()].compact.bytes()
             if (compact.size > 262_144) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
-            objects.add(compact.toString(Charsets.US_ASCII))
-            page.put("last_sequence", sequence).put("has_more", sequence < target)
-            if (Jcs.encode(page).size > 33_554_432) {
-                objects.remove(objects.size() - 1)
+            val entry = compact.toString(Charsets.US_ASCII)
+            val entryBytes = JSON.writeValueAsBytes(entry).size
+            val commaBytes = if (objects.isEmpty) 0 else 1
+            val seqDelta = sequence.toString().length - initialLastSeqLen
+            val hasMoreDelta = (if (sequence < target) 4 else 5) - initialHasMoreLen
+            val projectedSize = baseBytes + objectsBytes + commaBytes + entryBytes + seqDelta + hasMoreDelta
+            if (projectedSize > MAX_CHAIN_PAGE_BYTES) {
                 if (objects.isEmpty) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
                 page.put("last_sequence", sequence - 1).put("has_more", true)
                 break
             }
+            objects.add(entry)
+            objectsBytes += commaBytes + entryBytes
+            page.put("last_sequence", sequence).put("has_more", sequence < target)
+        }
+        while (Jcs.encode(page).size > MAX_CHAIN_PAGE_BYTES) {
+            objects.remove(objects.size() - 1)
+            if (objects.isEmpty) throw StatusRefusal(RefusalCode.CHAIN_INVALID)
+            page.put("last_sequence", first + objects.size() - 1).put("has_more", true)
         }
         return page
+    }
+
+    private companion object {
+        const val MAX_CHAIN_PAGE_BYTES = 33_554_432
     }
 
     fun heartbeatDue(): Boolean = synchronized(this) {

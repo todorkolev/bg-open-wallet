@@ -141,6 +141,24 @@ func (a *Archive) Observe(observation Observation, observedAt time.Time) error {
 		}
 		return a.recoverCheckpointJournalLocked(*recorded, observedAt)
 	}
+	heads, records, err := a.recoverLocked(observation.Head.Origin)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errArchiveUnavailable, err)
+	}
+	if len(records) == 0 {
+		if observation.Previous != nil || observation.Accepted.Sequence != 0 {
+			return fmt.Errorf("%w: genesis observation must have sequence 0 and no predecessor", errObservationConflict)
+		}
+	} else {
+		latest := heads[len(heads)-1]
+		latestRec := records[len(records)-1]
+		if latestRec.ManifestDigest == observation.ManifestDigest {
+			return fmt.Errorf("%w: manifest already archived at tree size %d", errObservationConflict, latest.Size)
+		}
+		if observation.Previous == nil || observation.Previous.Size != latest.Size || observation.Previous.Root != latest.Root || observation.Head.Size <= latest.Size || observation.Accepted.Sequence != latestRec.Accepted.Sequence+1 {
+			return fmt.Errorf("%w: observation does not advance the archived tip", errObservationConflict)
+		}
+	}
 	record := archiveRecord{ObservedAt: observedAt.UTC().Format(time.RFC3339), Origin: observation.Head.Origin, TreeSize: observation.Head.Size, RootHash: hex.EncodeToString(observation.Head.Root[:]), ManifestDigest: observation.ManifestDigest, NoteDigest: observation.NoteDigest, Accepted: observation.Accepted, ConsistencyPath: encodeHashPath(observation.ConsistencyPath)}
 	if observation.Previous != nil {
 		size := observation.Previous.Size
@@ -282,19 +300,20 @@ func (a *Archive) recoverLocked(origin string) ([]TreeHead, []archiveRecord, err
 }
 
 // VerificationPredecessor returns the archived predecessor for an idempotent
-// retry of manifestDigest, or the latest archived head for a new manifest.
-func (a *Archive) VerificationPredecessor(origin, manifestDigest string) (*Predecessor, error) {
+// retry of manifestDigest (along with its archived tree size), or the latest
+// archived head (with expectedTreeSize 0) for a new manifest.
+func (a *Archive) VerificationPredecessor(origin, manifestDigest string) (*Predecessor, uint64, error) {
 	if releasewire.RequireDigest(manifestDigest) != nil {
-		return nil, errors.New("manifest digest invalid")
+		return nil, 0, errors.New("manifest digest invalid")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.lock == nil {
-		return nil, os.ErrClosed
+		return nil, 0, os.ErrClosed
 	}
 	heads, records, err := a.recoverLocked(origin)
 	if err != nil || len(heads) == 0 {
-		return nil, err
+		return nil, 0, err
 	}
 	latest := heads[len(heads)-1]
 	record := records[len(records)-1]
@@ -303,29 +322,29 @@ func (a *Archive) VerificationPredecessor(origin, manifestDigest string) (*Prede
 		for i := range records {
 			history[i] = records[i].Accepted
 		}
-		return &Predecessor{Head: latest, ManifestDigest: record.ManifestDigest, AcceptedHistory: history}, nil
+		return &Predecessor{Head: latest, ManifestDigest: record.ManifestDigest, AcceptedHistory: history}, 0, nil
 	}
 	if record.PreviousSize == nil {
-		return nil, nil
+		return nil, latest.Size, nil
 	}
 	if len(records) < 2 {
-		return nil, errors.New("archived predecessor missing")
+		return nil, 0, errors.New("archived predecessor missing")
 	}
 	raw, err := hex.DecodeString(record.PreviousRoot)
 	if err != nil || len(raw) != 32 {
-		return nil, errors.New("archived predecessor invalid")
+		return nil, 0, errors.New("archived predecessor invalid")
 	}
 	var root [32]byte
 	copy(root[:], raw)
 	previousRecord := records[len(records)-2]
 	if previousRecord.RootHash != record.PreviousRoot || releasewire.RequireDigest(previousRecord.ManifestDigest) != nil {
-		return nil, errors.New("archived predecessor manifest invalid")
+		return nil, 0, errors.New("archived predecessor manifest invalid")
 	}
 	history := make([]AcceptedRelease, len(records)-1)
 	for i := range history {
 		history[i] = records[i].Accepted
 	}
-	return &Predecessor{Head: TreeHead{Origin: origin, Size: *record.PreviousSize, Root: root}, ManifestDigest: previousRecord.ManifestDigest, AcceptedHistory: history}, nil
+	return &Predecessor{Head: TreeHead{Origin: origin, Size: *record.PreviousSize, Root: root}, ManifestDigest: previousRecord.ManifestDigest, AcceptedHistory: history}, latest.Size, nil
 }
 
 func (a *Archive) PurgeJournals(now time.Time) error {

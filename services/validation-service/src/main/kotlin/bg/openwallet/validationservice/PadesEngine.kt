@@ -104,15 +104,28 @@ internal object PadesEngine {
             ValidationObservation.SYNTAX_INVALID, "CMS signed attributes absent")
         val expected = setOf(CMSAttributes.contentType, CMSAttributes.messageDigest, signingCertificateV2)
         val vector = attributes.toASN1EncodableVector()
+        requireRule(vector.size() == expected.size, FindingDimension.POLICY, FindingCode.PADES_ATTRIBUTES,
+            ValidationObservation.POLICY_INVALID, "CMS signed attributes contain duplicates or unexpected count")
         val actual = (0 until vector.size()).map {
             org.bouncycastle.asn1.cms.Attribute.getInstance(vector.get(it)).attrType
         }.toSet()
         requireRule(actual == expected, FindingDimension.POLICY, FindingCode.PADES_ATTRIBUTES,
             ValidationObservation.POLICY_INVALID, "CMS signed attributes are not exact B-B set")
-        val contentType = attributes.get(CMSAttributes.contentType).attrValues.getObjectAt(0) as ASN1ObjectIdentifier
+        val contentTypeValues = attributes.get(CMSAttributes.contentType).attrValues
+        requireRule(contentTypeValues.size() == 1, FindingDimension.POLICY, FindingCode.PADES_ATTRIBUTES,
+            ValidationObservation.POLICY_INVALID, "contentType attribute cardinality mismatch")
+        val contentType = contentTypeValues.getObjectAt(0) as? ASN1ObjectIdentifier
+            ?: refuse(FindingDimension.SYNTAX, FindingCode.PADES_ATTRIBUTES,
+                ValidationObservation.SYNTAX_INVALID, "contentType attribute is not an OID")
         requireRule(contentType == PKCSObjectIdentifiers.data, FindingDimension.POLICY,
             FindingCode.PADES_ATTRIBUTES, ValidationObservation.POLICY_INVALID, "contentType attribute mismatch")
-        val signing = try { SigningCertificateV2.getInstance(attributes.get(signingCertificateV2).attrValues.getObjectAt(0)) }
+        val messageDigestValues = attributes.get(CMSAttributes.messageDigest).attrValues
+        requireRule(messageDigestValues.size() == 1, FindingDimension.POLICY, FindingCode.PADES_ATTRIBUTES,
+            ValidationObservation.POLICY_INVALID, "messageDigest attribute cardinality mismatch")
+        val signingCertValues = attributes.get(signingCertificateV2).attrValues
+        requireRule(signingCertValues.size() == 1, FindingDimension.POLICY, FindingCode.PADES_ATTRIBUTES,
+            ValidationObservation.POLICY_INVALID, "SigningCertificateV2 attribute cardinality mismatch")
+        val signing = try { SigningCertificateV2.getInstance(signingCertValues.getObjectAt(0)) }
         catch (_: Exception) { refuse(FindingDimension.SYNTAX, FindingCode.PADES_ATTRIBUTES,
             ValidationObservation.SYNTAX_INVALID, "SigningCertificateV2 malformed") }
         val certId = signing.certs.singleOrNull() ?: refuse(FindingDimension.POLICY,

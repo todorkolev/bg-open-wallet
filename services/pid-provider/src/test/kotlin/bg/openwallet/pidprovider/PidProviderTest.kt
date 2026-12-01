@@ -4256,6 +4256,7 @@ private val TESTS: LinkedHashMap<String, () -> Unit> = linkedMapOf(
     "poa-grant-expired-dpop-and-family-preservation" to ::testPoaGrantExpiredDpopAndFamilyPreservation,
     "attestation-status-multi-block-zlib" to ::testAttestationStatusMultiBlockZlib,
     "wallet-status-list-uri-canonical-list-1" to ::testWalletStatusListUriCanonicalList1,
+    "kot08-error-hardening-strict-activation-zero-nonce-and-netty-timeout" to ::testKot08ErrorHardeningStrictActivationZeroNonceAndNettyTimeout,
     "obligation-map" to ::testObligationMap,
 )
 
@@ -4284,6 +4285,45 @@ private fun testBulgarianPersonalIdValidation() {
     check(!BulgarianPersonalId.isValidProductionId("SYN-BG-0001"))
     check(BulgarianPersonalId.parse("9099990001", allowSynthetic = true)?.kind == PersonalIdKind.SYNTHETIC_TEST)
     check(BulgarianPersonalId.parse("SYN-BG-0001", allowSynthetic = true)?.kind == PersonalIdKind.SYNTHETIC_TEST)
+}
+
+private fun testKot08ErrorHardeningStrictActivationZeroNonceAndNettyTimeout() {
+    // 1. PidFailureAdvice handles ServerWebInputException, DataBufferLimitException, and unexpected Exception with Cache-Control: no-store
+    val advice = PidFailureAdvice()
+    val inputResp = advice.inputFailure(org.springframework.web.server.ServerWebInputException("bad input"))
+    check(inputResp.statusCode.value() == 400 && inputResp.body == ErrorHttpResponse(FailureReason.WRONG_BODY.name))
+    check(inputResp.headers.cacheControl == "no-store")
+    val limitResp = advice.bodyLimitFailure(org.springframework.core.io.buffer.DataBufferLimitException("too large"))
+    check(limitResp.statusCode.value() == 400 && limitResp.body == ErrorHttpResponse(FailureReason.WRONG_BODY.name))
+    check(limitResp.headers.cacheControl == "no-store")
+    val unexpectedResp = advice.unexpectedFailure(RuntimeException("boom"))
+    check(unexpectedResp.statusCode.value() == 500 && unexpectedResp.body == ErrorHttpResponse("INTERNAL_ERROR"))
+    check(unexpectedResp.headers.cacheControl == "no-store")
+
+    // 2. NettyReactiveWebServerFactory idleTimeout customizer is registered
+    val factory = org.springframework.boot.reactor.netty.NettyReactiveWebServerFactory()
+    PidProviderApplication().nettyIdleTimeoutCustomizer().customize(factory)
+    check(factory.serverCustomizers.isNotEmpty()) { "expected NettyServerCustomizer for idleTimeout" }
+
+    // 3. STRICT_JSON on /pid-pair-activation & 0-byte enforcement on /nonce over HTTP
+    val f = Fixture()
+    try {
+        // Duplicate JSON key rejected on /pid-pair-activation
+        val dupJson = """{"issuance_transaction_id":"tx1","issuance_transaction_id":"tx2","idempotency_key":"k1","proofs":["p1","p2"]}"""
+        expectReason(FailureReason.WRONG_BODY) { f.http.activateRaw(f.runId, dupJson.toByteArray(StandardCharsets.UTF_8)) }
+        // Extra unknown field rejected on /pid-pair-activation
+        val extraJson = """{"issuance_transaction_id":"tx1","idempotency_key":"k1","proofs":["p1","p2"],"extra":"x"}"""
+        expectReason(FailureReason.WRONG_BODY) { f.http.activateRaw(f.runId, extraJson.toByteArray(StandardCharsets.UTF_8)) }
+        // Non-string proof element rejected
+        val badProofsJson = """{"issuance_transaction_id":"tx1","idempotency_key":"k1","proofs":[123]}"""
+        expectReason(FailureReason.WRONG_BODY) { f.http.activateRaw(f.runId, badProofsJson.toByteArray(StandardCharsets.UTF_8)) }
+        // /nonce rejects non-empty body (even 1 byte) and accepts 0-byte body
+        expectReason(FailureReason.WRONG_BODY) { f.http.nonceRaw(f.runId, byteArrayOf('x'.code.toByte())) }
+        val validNonce = f.http.nonceRaw(f.runId, ByteArray(0))
+        check(validNonce.isNotEmpty())
+    } finally {
+        f.http.close()
+    }
 }
 
 private fun testEcCurveValidationAndFailClosedCrypto() {

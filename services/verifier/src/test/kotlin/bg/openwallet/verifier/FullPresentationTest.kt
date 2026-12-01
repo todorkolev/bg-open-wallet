@@ -404,6 +404,66 @@ internal val fullPresentationTests = linkedMapOf<String, () -> Unit>(
             }
         }
     } },
+    "security-kot02-verifier-cors-expose-and-concurrency-bounds" to { FullFixture().use { fixture ->
+        val token = "B".repeat(32)
+        val browser = fixture.browser()
+        VerifierHttpServer(
+            InetSocketAddress(InetAddress.getLoopbackAddress(), 0),
+            fixture.backend,
+            token,
+            maxConcurrentRequests = 2,
+            requestTimeout = java.time.Duration.ofMillis(400),
+        ).use { server ->
+            check((System.getProperty("sun.net.httpserver.maxReqTime")?.toIntOrNull() ?: 0) > 0)
+            check((System.getProperty("sun.net.httpserver.maxRspTime")?.toIntOrNull() ?: 0) > 0)
+            server.start()
+            HttpClient.newHttpClient().use { client ->
+                val fetch = HttpRequest.newBuilder(URI("http://127.0.0.1:${server.port}/oid4vp/request/${browser.requestId}"))
+                    .header("Origin", MEMBERSHIP_ORIGIN)
+                    .GET().build()
+                val fetched = client.send(fetch, HttpResponse.BodyHandlers.ofByteArray())
+                check(fetched.statusCode() == 200)
+                check(fetched.headers().firstValue("Access-Control-Allow-Origin").orElse(null) == MEMBERSHIP_ORIGIN)
+                check(fetched.headers().firstValue("Access-Control-Expose-Headers").orElse(null) == "Content-Length") {
+                    "missing Access-Control-Expose-Headers: ${fetched.headers().map()}"
+                }
+
+                // Hold both permits with stalled POST bodies and verify 3rd concurrent request gets 503
+                val stalled = List(2) {
+                    java.net.Socket("127.0.0.1", server.port).apply {
+                        soTimeout = 2_000
+                        getOutputStream().write(
+                            ("POST /v1/presentations HTTP/1.1\r\n" +
+                                "Host: 127.0.0.1:${server.port}\r\n" +
+                                "Authorization: Bearer $token\r\n" +
+                                "X-BGOW-Run: $FULL_RUN\r\n" +
+                                "Content-Type: application/json\r\n" +
+                                "Content-Length: 100\r\n\r\n{\"").toByteArray(Charsets.US_ASCII),
+                        )
+                        getOutputStream().flush()
+                    }
+                }
+                try {
+                    val waitDeadline = System.nanoTime() + java.time.Duration.ofSeconds(3).toNanos()
+                    while (server.availablePermits() > 0 && System.nanoTime() < waitDeadline) Thread.sleep(10)
+                    check(server.availablePermits() == 0) { "expected stalled requests to occupy permits" }
+
+                    val overflow = HttpRequest.newBuilder(URI("http://127.0.0.1:${server.port}/v1/presentations/ready"))
+                        .header("Authorization", "Bearer $token").header("X-BGOW-Run", FULL_RUN)
+                        .GET().build()
+                    val overflowResp = client.send(overflow, HttpResponse.BodyHandlers.ofString())
+                    check(overflowResp.statusCode() == 503) { "expected 503 when saturated, got ${overflowResp.statusCode()}" }
+
+                    // Wait for 400ms request deadline to abort stalled handlers and release permits
+                    val releaseDeadline = System.nanoTime() + java.time.Duration.ofSeconds(3).toNanos()
+                    while (server.availablePermits() < 2 && System.nanoTime() < releaseDeadline) Thread.sleep(20)
+                    check(server.availablePermits() == 2) { "stalled requests did not release permits: ${server.availablePermits()}" }
+                } finally {
+                    stalled.forEach { runCatching { it.close() } }
+                }
+            }
+        }
+    } },
 )
 
 private fun slowAgeValidationDoesNotBlockOrOverwrite() {

@@ -89,8 +89,9 @@ object AbcaAuthenticator : ClientAuthenticator {
             context.success()
         } catch (_: Exception) {
             session.removeAttribute(NOTE)
+            val response = ClientAuthUtil.errorResponse(400, "invalid_client_attestation", "Client attestation was refused")
             context.failure(AuthenticationFlowError.INVALID_CLIENT_CREDENTIALS,
-                ClientAuthUtil.errorResponse(400, "invalid_client_attestation", "Client attestation was refused"))
+                Response.fromResponse(response).header("Cache-Control", "no-store").build())
         }
     }
 

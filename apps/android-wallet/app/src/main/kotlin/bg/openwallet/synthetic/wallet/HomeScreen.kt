@@ -335,7 +335,7 @@ private fun FlowOverview(projection: ShellProjection, active: Boolean, onFlow: (
                         if (enabled) {
                             modifier.clickable(role = Role.Button, onClick = { onFlow(flow) })
                         } else {
-                            modifier.semantics {
+                            modifier.semantics(mergeDescendants = true) {
                                 role = Role.Button
                                 disabled()
                             }

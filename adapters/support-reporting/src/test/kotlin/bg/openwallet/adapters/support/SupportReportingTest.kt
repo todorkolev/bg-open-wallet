@@ -786,6 +786,16 @@ private val TESTS = listOf(
         "AC3",
         ::testStoreCapacityCapAndInlineEvictionRegression,
     ),
+    TestCase(
+        "expire-purge-replay-key-race-regression",
+        "AC3",
+        ::testExpirePurgeReplayKeyRaceRegression,
+    ),
+    TestCase(
+        "attachment-metadata-key-secret-and-bulgarian-email-redaction-regression",
+        "AC1",
+        ::testAttachmentMetadataKeySecretAndBulgarianEmailRedactionRegression,
+    ),
 )
 
 private fun testExifStrippingPipelineBypassRegression() {
@@ -995,6 +1005,111 @@ private fun testStoreCapacityCapAndInlineEvictionRegression() {
     accepted(support.submit(request(support, "cap-3-full")))
     requireThat(support.metadataRecordCount() == 1) {
         "inline eviction did not purge expired metadata entries: count=${support.metadataRecordCount()}"
+    }
+}
+
+private fun testExpirePurgeReplayKeyRaceRegression() {
+    val clock = MutableClock()
+    val support = SyntheticSupportReporting(
+        EXPECTED_PROFILE_ID,
+        RUN_ID,
+        clock,
+        intakeRateLimit = IntakeRateLimit(maxAdmittedPerWindow = 1000),
+    )
+    val executor = java.util.concurrent.Executors.newFixedThreadPool(4)
+    try {
+        repeat(40) { round ->
+            val reqId = "race-req-$round"
+            val firstReq = request(support, reqId, suppliedFields = fields("first body $round"), suppliedAttachments = emptyList())
+            accepted(support.submit(firstReq))
+            clock.now = clock.now.plus(Duration.ofDays(30))
+            val secondReq = request(support, reqId, suppliedFields = fields("second body $round"), suppliedAttachments = emptyList())
+
+            val startLatch = java.util.concurrent.CountDownLatch(1)
+            val purger1 = executor.submit<List<HandoffReceipt>> {
+                startLatch.await()
+                support.expireAndPurge()
+            }
+            val purger2 = executor.submit<List<HandoffReceipt>> {
+                startLatch.await()
+                support.expireAndPurge()
+            }
+            val resubmitter = executor.submit<SubmissionResult> {
+                startLatch.await()
+                support.submit(secondReq)
+            }
+            startLatch.countDown()
+            purger1.get()
+            purger2.get()
+            val secondOutcome = resubmitter.get()
+            if (secondOutcome is SubmissionResult.Accepted) {
+                // Once the new submission succeeded, its live replay key must still block replays.
+                refused(support.submit(secondReq), SupportRefusal.REPLAY)
+            }
+            // Advance past retention of round's live record and clean up.
+            clock.now = clock.now.plus(Duration.ofDays(31))
+            support.expireAndPurge()
+        }
+    } finally {
+        executor.shutdownNow()
+    }
+}
+
+private fun testAttachmentMetadataKeySecretAndBulgarianEmailRedactionRegression() {
+    // 1. Secret embedded in attachment metadata KEY (not just value) is refused with PROHIBITED_CONTENT.
+    val keySecretSupport = service()
+    val keySecretAttachment = attachment(
+        id = "meta-key-secret.txt",
+        content = "harmless body",
+        metadata = mapOf("password=hunter2" to "benign-value"),
+    )
+    val keySecretResult = keySecretSupport.submit(
+        request(keySecretSupport, "request-meta-key-secret", suppliedAttachments = listOf(keySecretAttachment)),
+    )
+    refused(keySecretResult, SupportRefusal.PROHIBITED_CONTENT)
+    requireThat(keySecretSupport.metadataRecordCount() == 0) { "secret in metadata key reached storage" }
+
+    val pemKeySupport = service()
+    val pemKeyAttachment = attachment(
+        id = "meta-pem-key.txt",
+        content = "harmless body",
+        metadata = mapOf("-----BEGIN EC PRIVATE KEY-----" to "x"),
+    )
+    refused(
+        pemKeySupport.submit(
+            request(pemKeySupport, "request-meta-pem-key", suppliedAttachments = listOf(pemKeyAttachment)),
+        ),
+        SupportRefusal.PROHIBITED_CONTENT,
+    )
+    requireThat(pemKeySupport.metadataRecordCount() == 0)
+
+    // 2. Bulgarian Unicode (.бг) and Punycode (.xn--90ae) emails are completely redacted.
+    requireThat(redactText("contact user@пример.бг now") == "contact [REDACTED] now") {
+        "Unicode .бг email not redacted: ${redactText("contact user@пример.бг now")}"
+    }
+    requireThat(redactText("contact иван@пример.бг.") == "contact [REDACTED].") {
+        "Unicode local+.бг email not redacted: ${redactText("contact иван@пример.бг.")}"
+    }
+    requireThat(redactText("contact user@example.xn--90ae now") == "contact [REDACTED] now") {
+        "Punycode .xn--90ae email not redacted: ${redactText("contact user@example.xn--90ae now")}"
+    }
+    requireThat(redactText("contact user@xn--e1afmkfd.xn--90ae.") == "contact [REDACTED].") {
+        "Punycode domain+TLD email not redacted: ${redactText("contact user@xn--e1afmkfd.xn--90ae.")}"
+    }
+    val bgSupport = service()
+    val bgAccepted = accepted(
+        bgSupport.submit(
+            request(
+                bgSupport,
+                "request-bg-email-redaction",
+                suppliedFields = fields("Подател: user@пример.бг и user@example.xn--90ae"),
+                suppliedAttachments = emptyList(),
+            ),
+        ),
+    )
+    val bgStoredDesc = requireNotNull(bgSupport.snapshot(bgAccepted.handle)?.payload?.fields?.get("description"))
+    requireThat("пример.бг" !in bgStoredDesc && "xn--90ae" !in bgStoredDesc && bgStoredDesc == "Подател: [REDACTED] и [REDACTED]") {
+        "Bulgarian/Punycode emails survived redaction in stored report: $bgStoredDesc"
     }
 }
 

@@ -122,7 +122,7 @@ open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sen
     public final func sign(_ payload: Data, with handle: OpaqueKeyHandle,
                            authorization: FreshAuthorization) throws -> Data {
         let prepared = try lock.withLock { try beginConsume(handle: handle, authorization: authorization) }
-        return try finishConsume(payload, handle: handle, prepared: prepared)
+        return try finishConsume(payload, handle: handle, prepared: prepared) { try operations.sign($0, tag: $1) }
     }
 
     public final func signFresh(_ payload: Data, with handle: OpaqueKeyHandle) throws -> Data {
@@ -132,7 +132,32 @@ open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sen
             let authorization = try authorize(handle: handle, operation: "SIGN", sequence: sequence + 1)
             return try beginConsume(handle: handle, authorization: authorization)
         }
-        return try finishConsume(payload, handle: handle, prepared: prepared)
+        return try finishConsume(payload, handle: handle, prepared: prepared) { try operations.sign($0, tag: $1) }
+    }
+
+    public final func signUnitFresh(
+        _ payload: Data,
+        unitID: String,
+        expectedDigest: String,
+        performSign: (Data, String) throws -> Data
+    ) throws -> (publicKey: WalletECPublicKey, signature: Data) {
+        let primaryTag = try Self.tag(id: unitID, purpose: .unit)
+        let legacyTag = "bg.openwallet.unit." + unitID
+        let (handle, prepared): (OpaqueKeyHandle, PreparedSign) = try lock.withLock {
+            let handle: OpaqueKeyHandle
+            do {
+                handle = try open(tag: primaryTag, expectedDigest: expectedDigest)
+            } catch SecureEnclaveKeyLookupError.notFound {
+                handle = try open(tag: legacyTag, expectedDigest: expectedDigest)
+            }
+            let sequence = try keyTag(for: handle).key.sequence
+            try requireContract(sequence < UInt64.max, "hardware key authorization exhausted")
+            let authorization = try authorize(handle: handle, operation: "SIGN", sequence: sequence + 1)
+            let prepared = try beginConsume(handle: handle, authorization: authorization)
+            return (handle, prepared)
+        }
+        let signature = try finishConsume(payload, handle: handle, prepared: prepared, performSign: performSign)
+        return (prepared.publicKey, signature)
     }
 
     public final func destroy(_ handle: OpaqueKeyHandle) throws {
@@ -198,7 +223,12 @@ open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sen
         return PreparedSign(tag: tag, publicKey: key.publicKey, deadline: pending.deadline, token: token)
     }
 
-    private func finishConsume(_ payload: Data, handle: OpaqueKeyHandle, prepared: PreparedSign) throws -> Data {
+    private func finishConsume(
+        _ payload: Data,
+        handle: OpaqueKeyHandle,
+        prepared: PreparedSign,
+        performSign: (Data, String) throws -> Data
+    ) throws -> Data {
         defer {
             lock.withLock {
                 if var tokens = inFlightSigns[prepared.tag] {
@@ -209,7 +239,7 @@ open class PhysicalSecureKeyAdapter: PhysicalSecureEnclaveBridge, @unchecked Sen
         }
         try Task.checkCancellation()
         // Never hold `lock` across `operations.sign`, which blocks synchronously on OS biometric / passcode prompts.
-        let signature = try operations.sign(payload, tag: prepared.tag)
+        let signature = try performSign(payload, prepared.tag)
         try lock.withLock {
             let stillValid = !pendingRemoval.contains(prepared.tag)
                 && keys[prepared.tag]?.handle == handle

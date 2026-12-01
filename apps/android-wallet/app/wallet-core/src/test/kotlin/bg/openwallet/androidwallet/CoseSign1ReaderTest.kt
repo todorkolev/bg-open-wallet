@@ -97,4 +97,20 @@ class CoseSign1ReaderTest {
             assertThrows(IllegalArgumentException::class.java) { CoseSign1Reader(overflowFfffffff).read() }.message,
         )
     }
+
+    @Test
+    fun cborEncodingHandles64BitIntegersAndLongMinValueWithoutTruncation() {
+        // Boundary: 0xffff_ffffL uses AI 26 (5 bytes).
+        assertEquals("1affffffff", Encoding.lowercaseHex(CborEncoding.integer(0xffff_ffffL)))
+        // 0x1_0000_0000L uses AI 27 (9 bytes).
+        assertEquals("1b0000000100000000", Encoding.lowercaseHex(CborEncoding.integer(0x1_0000_0000L)))
+        // Long.MAX_VALUE uses AI 27 (9 bytes).
+        assertEquals("1b7fffffffffffffff", Encoding.lowercaseHex(CborEncoding.integer(Long.MAX_VALUE)))
+        // Negative boundary: -0x1_0000_0000L -> -1 - (-0x1_0000_0000L) = 0xffff_ffffL -> AI 26.
+        assertEquals("3affffffff", Encoding.lowercaseHex(CborEncoding.integer(-0x1_0000_0000L)))
+        // -0x1_0000_0001L -> -1 - (-0x1_0000_0001L) = 0x1_0000_0000L -> AI 27.
+        assertEquals("3b0000000100000000", Encoding.lowercaseHex(CborEncoding.integer(-0x1_0000_0001L)))
+        // Long.MIN_VALUE -> -1L - Long.MIN_VALUE == Long.MAX_VALUE -> AI 27 (9 bytes).
+        assertEquals("3b7fffffffffffffff", Encoding.lowercaseHex(CborEncoding.integer(Long.MIN_VALUE)))
+    }
 }

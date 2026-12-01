@@ -104,7 +104,10 @@ class LocalHistoryStore(private val minimumRetention: MinimumRetentionPolicy) {
         // whitespace-only text as well as the empty string.
         val early = when (val policy = minimumRetention) {
             is MinimumRetentionPolicy.Unknown -> true
-            is MinimumRetentionPolicy.Pinned -> observedAtEpochSeconds < writtenAt(record) + policy.seconds
+            is MinimumRetentionPolicy.Pinned -> {
+                val written = writtenAt(record)
+                written > Long.MAX_VALUE - policy.seconds || observedAtEpochSeconds < written + policy.seconds
+            }
         }
         if (early && (warning == null || !warning.shown || warning.text.isBlank())) {
             return HistoryDeletionOutcome.REFUSED_MISSING_CONSEQUENCE_WARNING

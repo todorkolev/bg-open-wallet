@@ -35,6 +35,7 @@ fun main() {
         "source-timeout-interrupts-lookup" to ::sourceTimeout,
         "duplicate-request-race" to ::duplicateRequestRace,
         "replay-marker-inline-prune-and-capacity" to ::replayMarkerInlinePruneAndCapacity,
+        "bulgarian-precomposed-i-grave-short-i-and-length-bound" to ::bulgarianPrecomposedIGraveShortIAndLengthBound,
     )
     tests.forEach { (name, test) -> test(); println("PASS $name") }
     println("IDENTITY_MATCHER_TESTS passed=${tests.size}")
@@ -252,6 +253,47 @@ private fun replayMarkerInlinePruneAndCapacity() {
     clock.now = start.plusSeconds(MATCH_REPLAY_TTL_SECONDS)
     check(matcher.match(MatchingActor.SVC_PID, b3, request(binding = b3, submittedAt = clock.now)).outcome == MatchingOutcome.MATCH)
     check(matcher.retainedReplayMarkers() == 1)
+}
+
+private fun bulgarianPrecomposedIGraveShortIAndLengthBound() {
+    // Precomposed Bulgarian ѝ (U+045D) and Ѝ (U+040D) must decompose to и and transliterate to "i",
+    // while й/Й (and decomposed и+U+0306 / И+U+0306) must map to "y".
+    val iGraveSample = NormalizedAttributes(
+        MatchingAttributes("Иван ѝ", "Българиѝ", attributes.birthDate, "Софиѝ"),
+    )
+    check(iGraveSample.givenNames == "ivan i") { "expected 'ivan i', got '${iGraveSample.givenNames}'" }
+    check(iGraveSample.familyName == "balgarii") { "expected 'balgarii', got '${iGraveSample.familyName}'" }
+    check(iGraveSample.birthPlace == "sofii") { "expected 'sofii', got '${iGraveSample.birthPlace}'" }
+
+    val upperIGraveAndShortI = NormalizedAttributes(
+        MatchingAttributes("Йордан И\u0306ордан", "Ѝванов", attributes.birthDate, "и\u0300зток"),
+    )
+    check(upperIGraveAndShortI.givenNames == "yordan yordan") {
+        "expected 'yordan yordan', got '${upperIGraveAndShortI.givenNames}'"
+    }
+    check(upperIGraveAndShortI.familyName == "ivanov") {
+        "expected 'ivanov', got '${upperIGraveAndShortI.familyName}'"
+    }
+    check(upperIGraveAndShortI.birthPlace == "iztok") {
+        "expected 'iztok', got '${upperIGraveAndShortI.birthPlace}'"
+    }
+
+    // End-to-end match between precomposed ѝ and Latin "i".
+    val matcher = matcher(source = MatchingFixtureSource { _, _ ->
+        evidence(candidates = listOf(MatchingAttributes("Иван ѝ", "Йорданов", attributes.birthDate, "Софиѝ")))
+    })
+    val result = matcher.match(
+        MatchingActor.SVC_PID,
+        binding,
+        request(attributes = MatchingAttributes("Ivan i", "Yordanov", attributes.birthDate, "Sofii")),
+    )
+    check(result.outcome == MatchingOutcome.MATCH) { "expected MATCH for ѝ/й transliteration, got ${result.outcome}" }
+
+    // Oversized attribute exceeds MAX_ATTRIBUTE_LENGTH and fails before normalization.
+    val oversized = MatchingAttributes("а".repeat(MAX_ATTRIBUTE_LENGTH + 1), "Ivanov", attributes.birthDate, "Sofiya")
+    check(runCatching { NormalizedAttributes(oversized) }.exceptionOrNull() is IllegalArgumentException) {
+        "expected IllegalArgumentException for oversized attribute"
+    }
 }
 
 private class MutableClock(var now: Instant = start) : Clock() {
