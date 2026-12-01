@@ -400,24 +400,65 @@ private object IndependentWysiwysOracle {
 
     private fun predictedByteRangeContent(document: ByteArray, claimedSigningTime: String): ByteArray {
         val text = document.toString(StandardCharsets.ISO_8859_1)
-        val previousXref = Regex("startxref\\s+(\\d+)\\s+%%EOF").findAll(text).last().groupValues[1].toInt()
-        val nextObject = Regex("(?m)^(\\d+)\\s+0\\s+obj\\s*$").findAll(text).maxOf { it.groupValues[1].toInt() } + 1
-        val prefix = document + if (document.last() == '\n'.code.toByte()) ByteArray(0) else byteArrayOf('\n'.code.toByte())
-        val before = ("$nextObject 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached " +
+        val trailerMatch = Regex(
+            "trailer\\s*<<[^>]*?/Root\\s+([1-9][0-9]*)\\s+0\\s+R[^>]*>>\\s*startxref\\s+(\\d+)\\s+%%EOF\\s*\\z",
+            setOf(RegexOption.DOT_MATCHES_ALL),
+        ).find(text) ?: throw IllegalArgumentException("IOS_SIGNATURE_BYTE_RANGE_REJECTED")
+        val root = trailerMatch.groupValues[1].toInt()
+        val previousXref = trailerMatch.groupValues[2].toInt()
+        val objects = linkedMapOf<Int, String>()
+        Regex("^([1-9][0-9]*)\\s+0\\s+obj\\r?\\n(.*?)\\r?\\nendobj$", setOf(RegexOption.MULTILINE, RegexOption.DOT_MATCHES_ALL))
+            .findAll(text)
+            .forEach { objects[it.groupValues[1].toInt()] = it.groupValues[2] }
+        val catalog = objects.getValue(root)
+        val highest = objects.keys.max()
+        val form = highest + 1
+        val widget = form + 1
+        val signatureId = widget + 1
+        val page = objects.keys.sorted().firstOrNull { id ->
+            val body = objects[id].orEmpty()
+            body.contains("/Type /Page ") && body.endsWith(">>") && !body.contains("/Annots")
+        }
+        val output = java.io.ByteArrayOutputStream(document.size + 16_384 + 1024)
+        output.write(document)
+        if (document.last() != '\n'.code.toByte()) output.write('\n'.code)
+        val offsets = linkedMapOf<Int, Int>()
+        fun appendObject(id: Int, body: String) {
+            offsets[id] = output.size()
+            output.write("$id 0 obj\n$body\nendobj\n".toByteArray(StandardCharsets.ISO_8859_1))
+        }
+        appendObject(root, catalog.dropLast(2) + "/AcroForm $form 0 R >>")
+        if (page != null) {
+            appendObject(page, objects.getValue(page).dropLast(2) + "/Annots [$widget 0 R] >>")
+        }
+        appendObject(form, "<< /Fields [$widget 0 R] /SigFlags 3 >>")
+        val pageReference = page?.let { " /P $it 0 R" }.orEmpty()
+        appendObject(
+            widget,
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (WalletSignature) /F 4 /Rect [0 0 0 0] /V $signatureId 0 R$pageReference >>",
+        )
+        offsets[signatureId] = output.size()
+        val before = ("$signatureId 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached " +
             "/M ($claimedSigningTime) /ByteRange [0000000000 0000000000 0000000000 0000000000] /Contents <")
             .toByteArray(StandardCharsets.US_ASCII)
-        val placeholder = ByteArray(16_384) { '0'.code.toByte() }
-        val after = ">\n>>\nendobj\n".toByteArray(StandardCharsets.US_ASCII)
-        val objectOffset = prefix.size
-        val xrefOffset = prefix.size + before.size + placeholder.size + after.size
+        output.write(before)
+        val hexStart = output.size()
+        output.write(ByteArray(16_384) { '0'.code.toByte() })
+        val hexEnd = output.size()
+        output.write(">\n>>\nendobj\n".toByteArray(StandardCharsets.US_ASCII))
+        val xrefOffset = output.size()
         val xref = buildString {
-            append("xref\n$nextObject 1\n")
-            append(objectOffset.toString().padStart(10, '0')).append(" 00000 n \n")
-            append("trailer\n<< /Size ${nextObject + 1} /Prev $previousXref >>\nstartxref\n$xrefOffset\n%%EOF\n")
+            append("xref\n")
+            offsets.entries.sortedBy { it.key }.forEach { (id, offset) ->
+                append("$id 1\n")
+                append(offset.toString().padStart(10, '0')).append(" 00000 n \n")
+            }
+            append("trailer\n<< /Size ${signatureId + 1} /Root $root 0 R /Prev $previousXref >>\nstartxref\n$xrefOffset\n%%EOF\n")
         }.toByteArray(StandardCharsets.US_ASCII)
-        val template = prefix + before + placeholder + after + xref
-        val tokenStart = prefix.size + before.size - 1
-        val tokenEnd = prefix.size + before.size + placeholder.size + 1
+        output.write(xref)
+        val template = output.toByteArray()
+        val tokenStart = hexStart - 1
+        val tokenEnd = hexEnd + 1
         val range = listOf(0, tokenStart, tokenEnd, template.size - tokenEnd)
             .joinToString(" ") { it.toString().padStart(10, '0') }
         val marker = "/ByteRange [0000000000 0000000000 0000000000 0000000000]".toByteArray(StandardCharsets.US_ASCII)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly expected_lock_sha256="fe5312431045e52a2dcad649bcdb45b0bb86ceeccb9a5dbde64cf43cfc2989fb"
+readonly expected_lock_sha256="00f5e1697e9f4b331650fdbe3d2be57776826c140e916b059aebb92b8cdbb1d9"
 readonly dependency_verification_mode="strict"
 readonly required_targets="bootstrap dependency-probe web-dependency-probe npm-additivity-probe format-check lint unit-test contract-test integration-test security-test sbom provenance verify"
 readonly target="${1:-}"

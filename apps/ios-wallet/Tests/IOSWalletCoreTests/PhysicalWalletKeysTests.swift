@@ -1273,7 +1273,7 @@ func liveAmbiguousActivationReplaysAfterRestartThenReauthenticatesAfterBackgroun
     #expect(ops.tags.isEmpty)
 }
 
-@Test func reaudit03FailedBootstrapFromRevokedPreservesReenrollmentRequiredAcrossRestart() async throws {
+@Test func reaudit03FailedBootstrapFromRevokedRetainsReenrollmentRequiredAcrossRestart() async throws {
     let transport = try ProviderTransportFixture([
         bootstrapReply(),
         providerResponse(["state": "REVOKED", "idempotent_replay": true,

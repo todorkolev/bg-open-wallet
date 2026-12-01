@@ -126,21 +126,6 @@ internal class RealPoaChain(
     private var currentRefreshToken = flow.refreshToken
     val service get() = application.service
 
-    init {
-        deleteTree(stateRoot)
-        Files.createDirectories(stateRoot)
-        status.allocationIntentProbe = { associationId ->
-            if (!Files.exists(statePath)) false else {
-                val intents = JSON.readTree(Files.readAllBytes(statePath))["allocation_intents"]
-                intents.isArray && intents.size() == 1 &&
-                    intents[0].propertyNames().toSet() == setOf("association_id", "grant_jti", "request_digest") &&
-                    intents[0]["association_id"].asString() == associationId
-            }
-        }
-        wireRealWalletCleanup()
-        application = newApplication()
-    }
-
     private val upstreamStatusProjections = mutableMapOf<Pair<UpstreamStatusRole, String>, Pair<Long, String>>()
     private val validUpstreamStatusList = ByteArrayOutputStream().also { buffer ->
         DeflaterOutputStream(buffer).use { it.write(ByteArray(CanonicalAttestationProfile.statusEntriesPerList / 8)) }
@@ -156,6 +141,21 @@ internal class RealPoaChain(
         if (prior?.first == now) prior.second else signedUpstreamStatusProjection(role, uri, Instant.ofEpochSecond(now)).also {
             upstreamStatusProjections[key] = now to it
         }
+    }
+
+    init {
+        deleteTree(stateRoot)
+        Files.createDirectories(stateRoot)
+        status.allocationIntentProbe = { associationId ->
+            if (!Files.exists(statePath)) false else {
+                val intents = JSON.readTree(Files.readAllBytes(statePath))["allocation_intents"]
+                intents.isArray && intents.size() == 1 &&
+                    intents[0].propertyNames().toSet() == setOf("association_id", "grant_jti", "request_digest") &&
+                    intents[0]["association_id"].asString() == associationId
+            }
+        }
+        wireRealWalletCleanup()
+        application = newApplication()
     }
 
     private fun signedUpstreamStatusProjection(role: UpstreamStatusRole, uri: String, issuedAt: Instant): String {

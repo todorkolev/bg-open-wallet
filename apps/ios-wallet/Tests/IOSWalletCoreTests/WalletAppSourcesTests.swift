@@ -323,7 +323,7 @@ private func localized(_ language: String, table: String = "Localizable") throws
     #expect(enclaveFacade.contains("if Task.isCancelled { throw CancellationError() }"))
 }
 
-@Test @MainActor func backgroundGraceWindowPreservesNavigationShortTermAndClearsAfterTimeout() async throws {
+@Test @MainActor func backgroundGraceWindowKeepsNavigationShortTermAndClearsAfterTimeout() async throws {
     let clock = AuditClock()
     let gateway = try SyntheticDemoGateway(clock: clock.read)
     try await activate(gateway)

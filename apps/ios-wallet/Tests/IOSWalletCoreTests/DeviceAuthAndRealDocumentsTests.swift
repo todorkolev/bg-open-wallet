@@ -129,7 +129,7 @@ private let testClockDate = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(try await gateway.decideDisclosure(id: consent.id, selected: Set(consent.claims.keys), allow: true))
 }
 
-@Test func bulgarianClaimDisplayTransliteratesForEnglishAndPreservesCyrillicForBulgarian() {
+@Test func bulgarianClaimDisplayTransliteratesForEnglishAndRetainsCyrillicForBulgarian() {
     #expect(WalletClaimDisplay.format(name: "family_name", value: .text("Петров"), locale: .bg) == "Петров")
     #expect(WalletClaimDisplay.format(name: "family_name", value: .text("Петров"), locale: .en) == "Petrov")
 

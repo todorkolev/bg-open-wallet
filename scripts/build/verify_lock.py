@@ -63,7 +63,7 @@ BUILD_IMAGES = {
     "docker.io/library/swift@sha256:5660a92e47b0ab41a432952c08914998c5efa22eed74bb5025c3ddd9dd7ed9de",
     "quay.io/keycloak/keycloak@sha256:f9ba7b2af90db8dc749a57ca9aedca51e840cb9224441ab546a968da941da900",
 }
-EXPECTED_MOBSF_MANIFEST = "5707fa55cfcd20fb76ea270300741ba49116f6d5d7cbe50537eb09b4c792232a"
+EXPECTED_MOBSF_MANIFEST = "5fcbcfd9a91107ad009270d0e256a19507e9fcc8e052f2cc34e45631c0dd7536"
 # The exact root npm workspace closure. BGOW-001.130 registers the
 # operator-portal frontend, the PKG-TESTKIT mailbox viewer and the iOS web
 # rendering package beside the build foundation, so the previously frozen
