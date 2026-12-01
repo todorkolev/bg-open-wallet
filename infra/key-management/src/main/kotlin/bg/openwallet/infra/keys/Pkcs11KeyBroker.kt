@@ -1312,8 +1312,19 @@ class Pkcs11KeyBroker(
             if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) {
                 refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
             }
-            if (!endLife(pendingLife, KeyLifeEnd.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            return true
+            val liveKey = synchronized(lifeLock) {
+                val live = keys[keyId]
+                if (live == null) {
+                    if (!endLife(pendingLife, KeyLifeEnd.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                    return true
+                }
+                live
+            }
+            synchronized(liveKey) {
+                if (liveKey.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                if (!endLife(pendingLife, KeyLifeEnd.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                return true
+            }
         }
         authorised(svid, keyId, purpose, domain)
         refused(KeyBrokerRefusalReason.UNKNOWN_KEY)
@@ -1365,6 +1376,7 @@ class Pkcs11KeyBroker(
         }
         val key = keys[keyId] ?: return false
         synchronized(key) {
+            if (key.createdAt == null) endedIfDue(keyId)
             if (key.status.get() != KeyStatus.CURRENT) return false
             if (!identityMatches(svid, domain, key.definition) ||
                 !distinctApprovals(approvals, "MAKER", "CHECKER", "REVOKE", domain, keyId, key.versionId)) return false
@@ -1373,9 +1385,15 @@ class Pkcs11KeyBroker(
                 key.status.set(KeyStatus.REVOKED)
                 return true
             }
-            if (key.createdAt != null) persistStatic(key, KeyStatus.REVOKED)
-            key.status.set(KeyStatus.REVOKED)
-            return true
+            if (key.createdAt != null) {
+                persistStatic(key, KeyStatus.REVOKED)
+                key.status.set(KeyStatus.REVOKED)
+                return true
+            }
+            return synchronized(lifeLock) {
+                if (lives[keyId]?.end != null) return@synchronized false
+                key.status.compareAndSet(KeyStatus.CURRENT, KeyStatus.REVOKED)
+            }
         }
     }
 
@@ -1400,6 +1418,7 @@ class Pkcs11KeyBroker(
         }
         val key = keys[keyId] ?: return false
         synchronized(key) {
+            if (key.createdAt == null) endedIfDue(keyId)
             if (key.status.get() == KeyStatus.DESTROYED) return false
             if (!identityMatches(svid, domain, key.definition) ||
                 !distinctApprovals(approvals, "KEY_CUSTODIAN", "CHECKER", "DESTROY", domain, keyId, key.versionId)) return false
