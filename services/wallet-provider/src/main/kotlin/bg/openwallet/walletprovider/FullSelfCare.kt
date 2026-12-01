@@ -1,5 +1,6 @@
 package bg.openwallet.walletprovider
 
+import java.security.GeneralSecurityException
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -176,6 +177,8 @@ internal class FullSelfCare(
                 registered.copy(signCount = count)
             }
         } catch (_: RuntimeException) {
+            throw SelfCareRejected("ENROLLMENT_REFUSED")
+        } catch (_: GeneralSecurityException) {
             throw SelfCareRejected("ENROLLMENT_REFUSED")
         }
         if (!repository.saveRecoveryEnrollment(enrollment.attempt, credential, now)) {

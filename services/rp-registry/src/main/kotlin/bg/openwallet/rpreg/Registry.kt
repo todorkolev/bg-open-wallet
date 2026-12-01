@@ -185,7 +185,7 @@ class RpRegistryService(
         }
         proofVerifier.requireCurrent(maker)
         proofVerifier.requireCurrent(checker)
-        if (full && (body["expected_sequence"]?.takeIf { it.isIntegralNumber }?.asLong() != projections.last().sequence)) {
+        if (full && (body["expected_sequence"]?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.asLong() != projections.last().sequence)) {
             throw RegistryRefusal(RefusalCode.INVALID_APPROVAL)
         }
         val effectiveAt = instant(body, "effective_at")
@@ -248,7 +248,7 @@ class RpRegistryService(
             "use_case_id", "channel", "audience", "intended_use", "credential_format", "access_leaf_spki_sha256",
             "requested_attributes", "requested_predicates", "identity_requested", "pseudonym_requested",
         )
-        val scope = if (profile.profileId == FULL_PROFILE_ID) when (parsed["use_case_id"]?.asString()) {
+        val scope = if (profile.profileId == FULL_PROFILE_ID) when (parsed["use_case_id"]?.takeIf { it.isString }?.asString()) {
             FullRegistration.PAYMENT -> "transaction_type"
             FullRegistration.INTERMEDIARY -> "downstream_rp"
             else -> null

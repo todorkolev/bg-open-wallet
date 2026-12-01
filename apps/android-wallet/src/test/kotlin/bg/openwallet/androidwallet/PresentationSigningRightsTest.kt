@@ -587,6 +587,91 @@ internal val presentationSigningRightsRegressions = listOf(
             check(forbidden !in source) { "forbidden rights surface exists: $forbidden" }
         }
     },
+    Regression("Round 4 X.509 constraint, critical-extension and purpose isolation for ReaderAuth and PAdES leaves", 14) {
+        val now = Instant.now().minusSeconds(60)
+        fun x509Name(cn: String): ByteArray = DerEncoding.sequence(
+            DerEncoding.set(DerEncoding.sequence(DerEncoding.oid("2.5.4.3"), DerEncoding.utf8String(cn))),
+        )
+        fun x509Ext(oid: String, critical: Boolean, value: ByteArray): ByteArray = DerEncoding.sequence(
+            *buildList {
+                add(DerEncoding.oid(oid))
+                if (critical) add(DerEncoding.boolean(true))
+                add(DerEncoding.octetString(value))
+            }.toTypedArray(),
+        )
+        fun signCert(
+            subjectKey: java.security.PublicKey,
+            issuerCn: String,
+            subjectCn: String,
+            issuerPrivate: java.security.PrivateKey,
+            extensions: List<ByteArray>,
+            days: Long = 10,
+        ): ByteArray {
+            val serial = BigInteger(1, ByteArray(16) { (it + 11).toByte() }.also { it[0] = 0x11 })
+            val tbs = DerEncoding.sequence(
+                DerEncoding.explicit(0, DerEncoding.integer(BigInteger.valueOf(2))),
+                DerEncoding.integer(serial),
+                DerEncoding.sequence(DerEncoding.oid(X509Certificates.ECDSA_SHA256_OID)),
+                x509Name(issuerCn),
+                DerEncoding.sequence(DerEncoding.utcTime(now), DerEncoding.utcTime(now.plusSeconds(days * 86_400L))),
+                x509Name(subjectCn),
+                subjectKey.encoded,
+                DerEncoding.explicit(3, DerEncoding.sequence(*extensions.toTypedArray())),
+            )
+            val signature = Signature.getInstance("SHA256withECDSA").run {
+                initSign(issuerPrivate)
+                update(tbs)
+                sign()
+            }
+            return DerEncoding.sequence(
+                tbs,
+                DerEncoding.sequence(DerEncoding.oid(X509Certificates.ECDSA_SHA256_OID)),
+                DerEncoding.bitString(signature, 0),
+            )
+        }
+        val bcFalse = x509Ext("2.5.29.19", true, DerEncoding.sequence())
+        val bcTrue = x509Ext("2.5.29.19", true, DerEncoding.sequence(DerEncoding.boolean(true)))
+        val kuDigSig = x509Ext("2.5.29.15", true, DerEncoding.bitString(byteArrayOf(0x80.toByte()), 7))
+        val kuCertSign = x509Ext("2.5.29.15", true, DerEncoding.bitString(byteArrayOf(0x04), 2))
+        val ekuReader = x509Ext("2.5.29.37", false, DerEncoding.sequence(DerEncoding.oid(X509Certificates.READER_AUTH_EKU_OID)))
+        val unknownCrit = x509Ext("1.3.6.1.4.1.99999.1.1", true, DerEncoding.sequence())
+
+        // 1. ReaderAuth rejections: CA-flagged leaf, unknown critical extension, QCStatements leaf, root without keyCertSign.
+        val readerCa = p256Pair()
+        val readerLeafKey = p256Pair()
+        val goodReaderRoot = signCert(readerCa.public, "rp-access-ca-v1", "rp-access-ca-v1", readerCa.private, listOf(bcTrue, kuCertSign), 31)
+        val noKeyCertSignReaderRoot = signCert(readerCa.public, "rp-access-ca-v1", "rp-access-ca-v1", readerCa.private, listOf(bcTrue, kuDigSig), 31)
+        val caReaderLeaf = signCert(readerLeafKey.public, "rp-access-ca-v1", "Reader", readerCa.private, listOf(bcTrue, kuDigSig, ekuReader))
+        val critReaderLeaf = signCert(readerLeafKey.public, "rp-access-ca-v1", "Reader", readerCa.private, listOf(bcFalse, kuDigSig, ekuReader, unknownCrit))
+        val qcReaderChain = X509Certificates.issue(readerLeafKey.public, SyntheticCertificateOptions(SyntheticLeafPurpose.READER_AUTH, includeQcStatements = true))
+        val goodReaderLeaf = signCert(readerLeafKey.public, "rp-access-ca-v1", "Reader", readerCa.private, listOf(bcFalse, kuDigSig, ekuReader))
+        val readerAuthPayload = "reader-auth-payload".toByteArray()
+        val readerSig = CoseSign1.signDetached(readerLeafKey.private, readerAuthPayload)
+        fun checkReaderRejected(leafDer: ByteArray, rootDer: ByteArray) {
+            val binding = AcceptedReaderBinding("ref", digestPsr(leafDer), leafDer, rootDer)
+            assertPsrFails { HolderReaderAuthVerifier().verify(binding, readerAuthPayload, readerSig) }
+        }
+        checkReaderRejected(caReaderLeaf, goodReaderRoot)
+        checkReaderRejected(critReaderLeaf, goodReaderRoot)
+        checkReaderRejected(qcReaderChain.leafDer, qcReaderChain.rootDer)
+        checkReaderRejected(goodReaderLeaf, noKeyCertSignReaderRoot)
+
+        // 2. PAdES synthetic signing rejections: CA-flagged leaf, unknown critical extension, ReaderAuth EKU leaf, root without keyCertSign.
+        val signCa = p256Pair()
+        val goodSignRoot = signCert(signCa.public, "synthetic-signing-ca-v1", "synthetic-signing-ca-v1", signCa.private, listOf(bcTrue, kuCertSign), 31)
+        val noKeyCertSignRoot = signCert(signCa.public, "synthetic-signing-ca-v1", "synthetic-signing-ca-v1", signCa.private, listOf(bcTrue, kuDigSig), 31)
+        fun checkSigningRejected(leafExtensions: List<ByteArray>, rootDer: ByteArray) {
+            val client = SyntheticDeviceSigningClient(SyntheticTestSigningKeyAdapter())
+            val proof = client.startCertificateRequest(SyntheticSigningChallenge(psrB64(71, 32), 1_000, 1_300))
+            val leafPub = java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(proof.publicKeySpki))
+            val leafDer = signCert(leafPub, "synthetic-signing-ca-v1", "Synthetic Test Signer No Identity", signCa.private, leafExtensions)
+            assertPsrFails { client.acceptCertificate(SyntheticCertificateChain(leafDer, rootDer)) }
+        }
+        checkSigningRejected(listOf(bcTrue, kuDigSig), goodSignRoot)
+        checkSigningRejected(listOf(bcFalse, kuDigSig, unknownCrit), goodSignRoot)
+        checkSigningRejected(listOf(bcFalse, kuDigSig, ekuReader), goodSignRoot)
+        checkSigningRejected(listOf(bcFalse, kuDigSig), noKeyCertSignRoot)
+    },
 )
 
 private fun disclosureCache(attributes: Map<String, DisclosureValue>): LocalDisclosureCache {

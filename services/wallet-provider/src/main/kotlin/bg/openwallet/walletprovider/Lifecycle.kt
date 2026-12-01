@@ -5,6 +5,7 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.AlgorithmParameters
+import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
@@ -1094,6 +1095,8 @@ class WalletLifecycleService internal constructor(
             )
         } catch (_: RuntimeException) {
             rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.UNAUTHENTICATED)
+        } catch (_: GeneralSecurityException) {
+            rejectAuthentication(snapshot, assertion.accountHandle, LifecycleRejection.UNAUTHENTICATED)
         }
         val updatedCredential = credential.copy(signCount = signCount)
         return snapshot.copy(
@@ -1217,10 +1220,16 @@ internal class WebAuthnLifecycleAssertionVerifier(
         require(flags and 0x01 != 0 && flags and 0x04 != 0)
         val signCount = ByteBuffer.wrap(authBytes, 33, 4).int.toLong() and 0xffffffffL
         require(credential.signCount == 0L || signCount > credential.signCount)
-        val verifier = Signature.getInstance("SHA256withECDSA")
-        verifier.initVerify(publicKey(credential.publicKey))
-        verifier.update(authBytes + Encoding.sha256(clientBytes))
-        require(verifier.verify(signatureBytes))
+        requireSignatureDer(signatureBytes)
+        val verified = try {
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(publicKey(credential.publicKey))
+            verifier.update(authBytes + Encoding.sha256(clientBytes))
+            verifier.verify(signatureBytes)
+        } catch (failure: GeneralSecurityException) {
+            throw IllegalArgumentException("invalid WebAuthn signature", failure)
+        }
+        require(verified)
         return signCount
     }
 

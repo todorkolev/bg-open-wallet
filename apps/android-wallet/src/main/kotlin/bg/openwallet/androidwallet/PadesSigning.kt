@@ -191,6 +191,12 @@ class SyntheticDeviceSigningClient(
             if (it.size > 1 && it[0] == 0.toByte()) it.copyOfRange(1, it.size) else it
         }
         require(serial.size == 16) { "synthetic signing leaf serial is not 128-bit" }
+        require(leaf.basicConstraints < 0) { "synthetic signing leaf must be an end-entity certificate" }
+        require(!leaf.hasUnsupportedCriticalExtension()) { "synthetic signing leaf has an unsupported critical extension" }
+        require(!root.hasUnsupportedCriticalExtension()) { "synthetic signing root has an unsupported critical extension" }
+        require(X509Certificates.READER_AUTH_EKU_OID !in leaf.extendedKeyUsage.orEmpty()) {
+            "synthetic signing leaf must not carry ReaderAuth EKU"
+        }
         val usage = leaf.keyUsage ?: throw IllegalArgumentException("synthetic signing leaf KeyUsage is absent")
         require(usage.isNotEmpty() && usage[0] && usage.drop(1).none { it }) {
             "synthetic signing leaf KeyUsage is not digitalSignature-only"
@@ -205,6 +211,8 @@ class SyntheticDeviceSigningClient(
         require(root.basicConstraints >= 0 && root.subjectX500Principal.name == "CN=synthetic-signing-ca-v1") {
             "synthetic signing issuer is not synthetic-signing-ca-v1"
         }
+        require(root.keyUsage?.getOrNull(5) == true) { "synthetic signing root lacks keyCertSign" }
+        require(root.subjectX500Principal == root.issuerX500Principal) { "synthetic signing root is not self-issued" }
         require(leaf.issuerX500Principal == root.subjectX500Principal) { "synthetic signing issuer mismatch" }
         runCatching { root.verify(root.publicKey) }
             .getOrElse { throw IllegalArgumentException("synthetic signing root is invalid", it) }

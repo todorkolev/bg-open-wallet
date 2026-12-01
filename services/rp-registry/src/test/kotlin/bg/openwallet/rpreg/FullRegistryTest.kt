@@ -50,6 +50,12 @@ internal fun fullRegistrarRefusals() {
     }
     val replay = fixture.action(FullRegistration.PAYMENT, "REGISTERED", 1, "replay")
     fixture.expect(RefusalCode.INVALID_APPROVAL) { fixture.apply(service, replay.copy(maker = action.maker)) }
+    // Non-string use_case_id in FULL admit and out-of-range expected_sequence in FULL lifecycle must refuse cleanly, not throw JsonNodeException.
+    fixture.expect(RefusalCode.WRONG_BODY) { service.admit("""{"use_case_id":123}""".toByteArray(Charsets.UTF_8)) }
+    fixture.expect(RefusalCode.WRONG_BODY) { service.admit("""{"use_case_id":null}""".toByteArray(Charsets.UTF_8)) }
+    fixture.expect(RefusalCode.INVALID_APPROVAL) {
+        fixture.apply(service, fixture.actionWithRawSequence(FullRegistration.PAYMENT, "REGISTERED", "100000000000000000000", "huge-seq"))
+    }
     check(service.current().sequence == 1L)
 }
 
@@ -137,6 +143,22 @@ private class FullRegistryFixture {
         }
         return Action(useCase, body, request, idem, approval(maker, "maker-key", "MAKER", "maker-user", makerScope),
             approval(checker, "checker-key", "CHECKER", checkerSub, "RP_REGISTRAR"))
+    }
+
+    fun actionWithRawSequence(useCase: String, target: String, rawSeq: String, tag: String): Action {
+        val body = """{"effective_at":"${clock.now}","expected_sequence":$rawSeq,"target_status":"$target","use_case_id":"$useCase"}"""
+            .toByteArray(Charsets.UTF_8)
+        val request = "request-full-registrar-$tag"
+        val idem = "idempotency-full-registrar-$tag"
+        fun approval(pair: KeyPair, kid: String, role: String, subject: String): String {
+            val payload = JSON.createObjectNode().put("role", role).put("body_sha256", sha256Hex(body))
+                .put("request_id", request).put("idempotency_key", idem).put("iat", clock.now.epochSecond)
+                .put("exp", clock.now.plusSeconds(300).epochSecond).put("jti", "full-registry-$role-$tag")
+                .put("iss", issuer).put("sub", subject).put("scope", "RP_REGISTRAR")
+            return proof(pair, kid, "application/vnd.bg-open-wallet.rp-lifecycle-approval.v1+jws", payload)
+        }
+        return Action(useCase, body, request, idem, approval(maker, "maker-key", "MAKER", "maker-user"),
+            approval(checker, "checker-key", "CHECKER", "checker-user"))
     }
 
     fun apply(service: RpRegistryService, action: Action): ProjectionHead =

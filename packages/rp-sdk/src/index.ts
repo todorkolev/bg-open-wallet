@@ -222,15 +222,15 @@ function pruneExpiredTombstones(expired: Map<string, number>, nowMs: number): vo
   }
 }
 
-function recordExpiredBinding(
+function recordReplayTombstone(
   guard: SessionGuard,
   expired: Map<string, number>,
   id: string,
-  expiresAtMs: number,
+  anchorMs: number,
   nowMs: number,
 ): void {
   const replayTtlMs = guard.profile.replayTtlSeconds * 1000;
-  const untilMs = Math.max(expiresAtMs, nowMs) + replayTtlMs;
+  const untilMs = Math.max(anchorMs, nowMs) + replayTtlMs;
   if (expired.has(id)) expired.delete(id);
   while (expired.size >= MAX_GUARD_BINDINGS) {
     const oldest = expired.keys().next().value;
@@ -238,6 +238,16 @@ function recordExpiredBinding(
     expired.delete(oldest);
   }
   expired.set(id, untilMs);
+}
+
+function recordExpiredBinding(
+  guard: SessionGuard,
+  expired: Map<string, number>,
+  id: string,
+  expiresAtMs: number,
+  nowMs: number,
+): void {
+  recordReplayTombstone(guard, expired, id, expiresAtMs, nowMs);
   try {
     guard.consume(id);
   } catch {
@@ -292,14 +302,14 @@ export class RpVerifierClient {
     ) {
       throw new Error("START_RESPONSE_REJECTED");
     }
+    const nowMs = this.now();
     const parsedExpiry = Date.parse(response.expiresAt);
-    if (!Number.isFinite(parsedExpiry)) {
+    if (!Number.isFinite(parsedExpiry) || parsedExpiry <= nowMs) {
       throw new Error("START_RESPONSE_REJECTED");
     }
     const bindings = guardBindingsFor(this.guard);
     const inFlight = guardInFlightFor(this.guard);
     const expired = guardExpiredFor(this.guard);
-    const nowMs = this.now();
     pruneExpiredBindings(this.guard, bindings, expired, inFlight, nowMs);
     if (bindings.has(response.requestId) || inFlight.has(response.requestId) || expired.has(response.requestId)) {
       throw new Error("DUPLICATE_REQUEST_BINDING_REJECTED");
@@ -385,6 +395,7 @@ export class RpVerifierClient {
       }
       this.guard.consume(requestId);
       bindings.delete(requestId);
+      recordReplayTombstone(this.guard, expired, requestId, bound?.expiresAtMs ?? completedAtMs, completedAtMs);
       const result: RpResult = {
         requestId,
         outcome,

@@ -191,6 +191,15 @@ internal data class StoredMdoc(val encoded: ByteArray, val issuerRoot: ByteArray
             val chain = SyntheticCertificateChain(headers[33L] as ByteArray, issuerRoot)
             val leaf = chain.leaf()
             val root = chain.root()
+            require(root.subjectX500Principal == root.issuerX500Principal) { "mDoc root is not self-issued" }
+            require(root.basicConstraints >= 0) { "mDoc root is not a CA" }
+            require(root.keyUsage?.getOrNull(5) == true) { "mDoc root lacks keyCertSign" }
+            require(!root.hasUnsupportedCriticalExtension()) { "mDoc root has unsupported critical extension" }
+            require(leaf.issuerX500Principal == root.subjectX500Principal) { "mDoc leaf issuer mismatch" }
+            require(leaf.basicConstraints < 0) { "mDoc leaf must be an end-entity certificate" }
+            require(leaf.keyUsage?.getOrNull(0) == true) { "mDoc leaf lacks digitalSignature keyUsage" }
+            require(leaf.sigAlgOID == "1.2.840.10045.4.3.2") { "mDoc leaf is not ECDSA/SHA-256" }
+            require(!leaf.hasUnsupportedCriticalExtension()) { "mDoc leaf has unsupported critical extension" }
             root.verify(root.publicKey)
             leaf.verify(root.publicKey)
             require(leaf.publicKey.encoded.contentEquals(issuer.encoded))

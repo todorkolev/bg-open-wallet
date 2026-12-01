@@ -53,6 +53,12 @@ object HolderReaderAuthVerifier {
         require(readerLeaf.sigAlgOID == X509Certificates.ECDSA_SHA256_OID) { "ReaderAuth leaf signature algorithm is not ES256" }
         val validity = Duration.between(readerLeaf.notBefore.toInstant(), readerLeaf.notAfter.toInstant())
         require(!validity.isNegative && validity <= Duration.ofDays(30)) { "ReaderAuth access leaf validity exceeds 30 days" }
+        require(readerLeaf.basicConstraints < 0) { "ReaderAuth leaf must be an end-entity certificate" }
+        require(!readerLeaf.hasUnsupportedCriticalExtension()) { "ReaderAuth leaf has an unsupported critical extension" }
+        require(!acceptedRoot.hasUnsupportedCriticalExtension()) { "accepted RP-access root has an unsupported critical extension" }
+        require(readerLeaf.getExtensionValue(X509Certificates.QC_STATEMENTS_OID) == null) {
+            "ReaderAuth leaf must not contain QCStatements"
+        }
         val usage = readerLeaf.keyUsage ?: throw IllegalArgumentException("ReaderAuth leaf KeyUsage is absent")
         require(usage.isNotEmpty() && usage[0] && usage.drop(1).none { it }) {
             "ReaderAuth leaf KeyUsage is not digitalSignature-only"
@@ -61,6 +67,10 @@ object HolderReaderAuthVerifier {
             "ReaderAuth leaf EKU is not the ISO reader-auth purpose"
         }
         require(acceptedRoot.basicConstraints >= 0) { "accepted RP-access root is not a CA" }
+        require(acceptedRoot.keyUsage?.getOrNull(5) == true) { "accepted RP-access root lacks keyCertSign" }
+        require(acceptedRoot.subjectX500Principal == acceptedRoot.issuerX500Principal) {
+            "accepted RP-access root is not self-issued"
+        }
         require(acceptedRoot.subjectX500Principal.name == "CN=rp-access-ca-v1") { "accepted root is outside the RP-access domain" }
         require(readerLeaf.issuerX500Principal == acceptedRoot.subjectX500Principal) { "ReaderAuth leaf issuer is not accepted" }
         runCatching { acceptedRoot.verify(acceptedRoot.publicKey) }

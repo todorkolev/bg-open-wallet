@@ -479,3 +479,61 @@ test("RpVerifierClient returns capped StartResponse without extra properties and
   await assert.rejects(client.takeResult("req-inflight"), /RESULT_BINDING_REJECTED/);
   assert.deepEqual(consumed, ["req-inflight"]);
 });
+
+test("RpVerifierClient records replay tombstone after normal consumption and rejects past expiresAt", async () => {
+  let now = Date.parse("2026-08-22T22:00:00Z");
+  let takeCalls = 0;
+  let nextExpiry = "2026-08-22T22:05:00Z";
+  const guard: SessionGuard = {
+    profile: { requestTtlSeconds: 300, resultTtlSeconds: 900, replayTtlSeconds: 86_400, backup: false },
+    create() {},
+    consume() {},
+  };
+  const transport: VerifierTransport = {
+    async start() {
+      return {
+        requestId: "req-once",
+        expiresAt: nextExpiry,
+        engagement: "openid4vp://?id=req-once",
+      };
+    },
+    async takeResult(requestId) {
+      takeCalls += 1;
+      if (takeCalls === 1) {
+        return { requestId, state: "VALID", findingCodes: [], claims: { age_over_18: true } };
+      }
+      return {
+        requestId,
+        state: "VALID",
+        findingCodes: [],
+        claims: { family_name: "SYNTHETIC", given_name: "USER", personal_administrative_number: "SYN-0001" },
+      };
+    },
+  };
+  const client = new RpVerifierClient(transport, guard, () => now);
+  const ageReq: StartRequest = { channel: "PROXIMITY_ISO_18013_5", requestedClaims: ["age_over_18"] };
+
+  // Already-expired StartResponse (<= now) is rejected.
+  nextExpiry = "2020-01-01T00:00:00Z";
+  await assert.rejects(client.start(ageReq), /START_RESPONSE_REJECTED/);
+  nextExpiry = "2026-08-22T22:00:00Z";
+  await assert.rejects(client.start(ageReq), /START_RESPONSE_REJECTED/);
+
+  // Valid start & single consumption succeeds.
+  nextExpiry = "2026-08-22T22:05:00Z";
+  await client.start(ageReq);
+  const first = await client.takeResult("req-once");
+  assert.equal(first.outcome, "VALID");
+  assert.deepEqual(first.claims, { age_over_18: true });
+
+  // Second takeResult and immediate re-start within 24h replay window are both rejected via tombstone.
+  await assert.rejects(client.takeResult("req-once"), /RESULT_BINDING_REJECTED/);
+  await assert.rejects(client.start(ageReq), /DUPLICATE_REQUEST_BINDING_REJECTED/);
+  assert.equal(takeCalls, 1);
+
+  // Once replay TTL passes, the tombstone expires cleanly.
+  now += 2_000_000 + 86_400_000;
+  nextExpiry = new Date(now + 300_000).toISOString();
+  const restarted = await client.start(ageReq);
+  assert.equal(restarted.requestId, "req-once");
+});
