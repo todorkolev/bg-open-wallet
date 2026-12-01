@@ -1312,7 +1312,9 @@ class Pkcs11KeyBroker(
             if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) {
                 refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
             }
+            temporal?.requireOrdinaryPrivateUse(keyId)
             val liveKey = synchronized(lifeLock) {
+                if (endedIfDue(keyId) != null) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
                 val live = keys[keyId]
                 if (live == null) {
                     if (!endLife(pendingLife, KeyLifeEnd.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
@@ -1321,7 +1323,9 @@ class Pkcs11KeyBroker(
                 live
             }
             synchronized(liveKey) {
-                if (liveKey.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                if (endedIfDue(keyId) != null || liveKey.status.get() != KeyStatus.CURRENT) {
+                    refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                }
                 if (!endLife(pendingLife, KeyLifeEnd.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
                 return true
             }
