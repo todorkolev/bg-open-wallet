@@ -1288,8 +1288,10 @@ class Pkcs11KeyBroker(
             if (lease.digest.get() != ciphertextDigestHex || !ciphertextDigestHex.matches(Regex("[0-9a-f]{64}"))) {
                 refused(KeyBrokerRefusalReason.CIPHERTEXT_ALREADY_BOUND)
             }
-            if (key.status.get() != KeyStatus.CURRENT) return false
-            return endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
+            synchronized(key) {
+                if (key.status.get() != KeyStatus.CURRENT) return false
+                return endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)
+            }
         }
     }
 
@@ -1298,9 +1300,11 @@ class Pkcs11KeyBroker(
         if (existing != null) {
             val key = authorised(svid, keyId, purpose, domain)
             if (key.definition.keyClass != KeyClass.PER_RECORD_AEAD_AES256) refused(KeyBrokerRefusalReason.WRONG_OPERATION)
-            if (key.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            if (!endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
-            return true
+            synchronized(key) {
+                if (key.status.get() != KeyStatus.CURRENT) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                if (!endLife(lives.getValue(keyId), KeyLifeEnd.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
+                return true
+            }
         }
         val pendingLife = lives[keyId]?.takeIf { it.end == null && it.keyClass == KeyClass.PER_RECORD_AEAD_AES256 }
         if (pendingLife != null) {
@@ -1308,7 +1312,7 @@ class Pkcs11KeyBroker(
             if (verifier.verifiedSpiffeId(svid) != authorisedSpiffeId(definition)) {
                 refused(KeyBrokerRefusalReason.WRONG_IDENTITY)
             }
-            endLife(pendingLife, KeyLifeEnd.DESTROYED)
+            if (!endLife(pendingLife, KeyLifeEnd.DESTROYED)) refused(KeyBrokerRefusalReason.NON_CURRENT_KEY_STATUS)
             return true
         }
         authorised(svid, keyId, purpose, domain)
@@ -1426,7 +1430,7 @@ class Pkcs11KeyBroker(
                 persistStatic(key, KeyStatus.DESTROYED)
                 key.status.set(KeyStatus.DESTROYED)
             } else {
-                endLife(lives[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY), KeyLifeEnd.DESTROYED)
+                return endLife(lives[keyId] ?: refused(KeyBrokerRefusalReason.UNKNOWN_KEY), KeyLifeEnd.DESTROYED)
             }
             return true
         }
